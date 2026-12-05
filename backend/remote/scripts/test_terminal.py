@@ -12,10 +12,13 @@ import unittest
 
 
 class TerminalTest(unittest.TestCase):
-    def start(self, command="exec /bin/sh -i", cols=80, rows=24):
+    def start(self, command="exec /bin/sh -i", cols=80, rows=24, bootstrap=None):
+        runner = [str(Path(__file__).with_name("terminal.py")),
+                  base64.b64encode(command.encode()).decode(), "--protocol"]
+        if bootstrap is not None:
+            runner = ["-c", bootstrap, *runner]
         process = subprocess.Popen(
-            [sys.executable, "-I", "-u", str(Path(__file__).with_name("terminal.py")),
-             base64.b64encode(command.encode()).decode(), "--protocol"],
+            [sys.executable, "-I", "-u", *runner],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.close, process)
         self.send(process, {"cols": cols, "rows": rows})
@@ -80,6 +83,23 @@ class TerminalTest(unittest.TestCase):
         process = self.start("sleep 30")
         process.stdin.close()
         self.assertIsNotNone(process.wait(timeout=5))
+
+    def test_disconnect_kills_child_before_its_process_group_is_ready(self):
+        process = self.start("exec sleep 30", bootstrap="""
+import os, runpy, sys
+
+kill_group = os.killpg
+
+def group_not_ready(pid, signal):
+    os.killpg = kill_group
+    raise ProcessLookupError()
+
+os.killpg = group_not_ready
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+""")
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=5), 137)
 
     def test_invalid_resize_rejected(self):
         process = self.start()

@@ -131,18 +131,66 @@ func mainTools() []providers.Tool {
 	}
 }
 
+func subagentTools() []providers.Tool {
+	return []providers.Tool{
+		{
+			Name:        "spawn_agent",
+			Description: "Start a direct subagent for substantial independent work. Explorer and reviewer have read-only tools. Worker can make reviewed changes. Inherits the current provider/model and shared reviewer by default. Reviewed. Retry with identical id and arguments.",
+			Schema: objectSchema(map[string]any{
+				"id":             textProperty("A unique retry key for this task, 1–128 letters, digits, underscores or hyphens."),
+				"name":           textProperty("A short name for the workstream."),
+				"task":           textProperty("Delegated work and expected evidence within the user's authorized scope."),
+				"agentType":      map[string]any{"type": "string", "enum": []string{"worker", "explorer", "reviewer"}},
+				"forkContext":    map[string]any{"type": "boolean", "description": "Include bounded public excerpts from this conversation as reference. Defaults to a focused assignment only."},
+				"providerId":     textProperty("Optional configured provider ID."),
+				"modelId":        textProperty("Optional configured model ID."),
+				"reasoningLevel": textProperty("Optional supported reasoning level."),
+			}, "id", "name", "task"),
+		},
+		{
+			Name:        "list_agents",
+			Description: "List your own direct subagents, with active agents first. Returns status and a pagination offset. Use inspect_agent for evidence from one child.",
+			Schema: objectSchema(map[string]any{
+				"limit": integerProperty(1, 50), "offset": integerProperty(0, 1000000),
+			}),
+		},
+		{
+			Name:        "wait_agent",
+			Description: "Wait for the specified direct children, new input or the deadline. Defaults to any child or report. Use waitFor=all when you need every result together. Failures and questions always return early. Returns each status, not proof of completion.",
+			Schema: objectSchema(map[string]any{
+				"ids": map[string]any{
+					"type": "array", "minItems": 1, "maxItems": 12, "items": map[string]any{"type": "string"},
+				},
+				"timeout_ms": integerProperty(1, 120000),
+				"waitFor":    map[string]any{"type": "string", "enum": []string{"any", "all"}},
+			}, "ids"),
+		},
+		{
+			Name:        "close_agent",
+			Description: "Request a stop for your own direct subagent and its running jobs. Reviewed. Retains the child's history for inspection or later steering. The receipt confirms a stop request.",
+			Schema:      objectSchema(map[string]any{"agentId": textProperty("ID of your direct project subagent.")}, "agentId"),
+		},
+		{
+			Name:        "resume_agent",
+			Description: "Resume your own direct subagent after your close_agent request, using the existing task. Reviewed. A user pause requires the user's resume.",
+			Schema:      objectSchema(map[string]any{"agentId": textProperty("ID of your direct project subagent.")}, "agentId"),
+		},
+	}
+}
+
 func workspaceInspectionTool() providers.Tool {
 	return providers.Tool{
 		Name: workspaceInspectionAction,
 		Description: "First choice for reading project files, searching text and finding files. Send all independent inspections needed for the next decision in one batch. " +
 			"The sandboxed, read-only helper runs independent items concurrently, preserves input order and returns bounded results. " +
+			"Use an instructions item to include applicable AGENTS.md guides for a project subdirectory. " +
 			"Use a narrower path, pattern or range when output is truncated. Use read_file for individually reviewed reads outside the workspace or on a machine without a sandbox.",
 		Schema: objectSchema(map[string]any{
 			"items": map[string]any{
 				"type": "array", "minItems": 1, "maxItems": maxWorkspaceInspections,
 				"items": objectSchema(map[string]any{
-					"action":  map[string]any{"type": "string", "enum": []string{"read", "search", "files"}},
-					"path":    textProperty("Project-relative file for read or directory for search/files. Defaults to the workspace root for search/files."),
+					"action":  map[string]any{"type": "string", "enum": []string{"read", "search", "files", "instructions"}},
+					"path":    textProperty("Project-relative file for read, or optional directory for search, files and instructions."),
 					"offset":  integerProperty(1, 10000000),
 					"limit":   integerProperty(1, 200),
 					"pattern": textProperty("Regular expression, required for search."),
@@ -164,13 +212,14 @@ func integerProperty(minimum, maximum int) map[string]any {
 func executionTool() providers.Tool {
 	return providers.Tool{
 		Name: "exec_command",
-		Description: "Run a POSIX shell command in the remote sandbox, starting in the project directory. " +
+		Description: "Run a POSIX shell command in the remote sandbox. Defaults to the project root. " +
 			"Choose an explicit finite timeout_ms appropriate for this command, including background and interactive jobs. " +
 			"Network and exceptional execution are reviewed independently for each call. " +
 			"Use inspect_workspace when you only need project file ranges, searches or file listings. Long commands return a jobId. Set interactive=true to keep stdin open, or tty=true for a real terminal. " +
 			"Use write_stdin for input or polling. job_wait/job_logs return only unread output with nextCursor.",
 		Schema: objectSchema(map[string]any{
-			"cmd":       textProperty("Shell command using project-relative paths. Use cd only to switch to a different directory. Batch independent inspections when their inputs are already known."),
+			"cmd":       textProperty("Shell command. Batch independent inspections when their inputs are already known."),
+			"workdir":   textProperty("Optional working directory relative to the project root. Defaults to the root for each command."),
 			"machineId": textProperty("Optional exact assigned machine for this job; does not change the agent's default machine."),
 			"gpu": map[string]any{
 				"type":        "boolean",

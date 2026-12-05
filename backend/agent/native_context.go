@@ -92,8 +92,8 @@ func (engine *Engine) tryNativeCompaction(
 		return agent, "", false, nil
 	}
 
-	system := engine.buildSystemPrompt(agent)
-	tools := engine.agentToolsForModel(configuration.Model)
+	system := engine.projectSystemPrompt(agent, configuration.Model)
+	tools := engine.agentToolsForModel(agent, configuration.Model)
 
 	if agent.Role == "approver" {
 		system, tools = approverInstructions, []providers.Tool{inspectTool()}

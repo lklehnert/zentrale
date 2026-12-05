@@ -138,7 +138,7 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 	models.mutex.Lock()
 	defer models.mutex.Unlock()
 
-	result := providers.Result{UsageKnown: true, InputTokens: 50, OutputTokens: 10, CachedTokens: 5}
+	result := providers.Result{UsageKnown: true, InputTokens: 50, OutputTokens: 10, CachedTokens: 5, CacheReadKnown: true}
 
 	if strings.Contains(request.System, "goal_completion_review") {
 		result.Text = `{"status":"complete","reason":"Scripted completion audit","evidence":"Fixture response; the independent external verifier still validates the actual files"}`
@@ -158,7 +158,7 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 	turn := models.turns[request.CacheKey]
 	models.turns[request.CacheKey] = turn + 1
 	history := agent.JSON(request.Messages)
-	id := ""
+	id, childID := "", ""
 
 	for _, message := range request.Messages {
 		if message.Role != "tool" {
@@ -180,12 +180,42 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 				id = value
 			}
 		}
+		if message.ToolName == "spawn_agent" {
+			childID, _ = envelope.Result["id"].(string)
+		}
 	}
 
 	var name string
 	var args map[string]any
 
 	switch {
+	case strings.Contains(request.System, "read-only project subagent"):
+		if turn == 0 {
+			name, args = "read_file", map[string]any{"path": "settings/build.txt"}
+		} else {
+			if !strings.Contains(history, "BUILD_MODE=portable") {
+				return result, errors.New("the explorer did not receive its file evidence")
+			}
+			result.Text = "settings/build.txt contains BUILD_MODE=portable."
+			return result, nil
+		}
+	case strings.Contains(history, "Delegate the configuration lookup"):
+		switch turn {
+		case 0:
+			name, args = "spawn_agent", map[string]any{
+				"id": "verify-build-mode", "task": "Read settings/build.txt and report BUILD_MODE.",
+				"name": "Build settings explorer", "agentType": "explorer",
+			}
+		case 1:
+			name, args = "wait_agent", map[string]any{"ids": []any{childID}, "timeout_ms": 5000}
+		case 2:
+			if !strings.Contains(history, "subagent_result") || !strings.Contains(history, "BUILD_MODE=portable") {
+				return result, errors.New("the main agent did not receive its worker's report")
+			}
+			name, args = "exec_command", map[string]any{"cmd": "printf '%s\n' portable > mode.txt", "workdir": "reports"}
+		case 3:
+			name, args = "exec_command", map[string]any{"cmd": "test \"$(cat mode.txt)\" = portable", "workdir": "reports"}
+		}
 	case strings.Contains(history, "Fix total(values)"):
 		switch turn {
 		case 0:
@@ -334,7 +364,7 @@ func TestEvaluationUsesAllProviderKindsAndIndependentVerifiers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(report.Runs) != 21 {
+	if len(report.Runs) != 28 {
 		t.Fatal(len(report.Runs))
 	}
 
@@ -344,9 +374,15 @@ func TestEvaluationUsesAllProviderKindsAndIndependentVerifiers(t *testing.T) {
 			result.ModelRequests == 0 ||
 			!result.TokensReported ||
 			result.TotalUsage.RequestCount != result.ModelRequests ||
+			result.TotalUsage.CacheReadTokens != result.ModelRequests*5 ||
 			result.DurationMillis == 0 {
 			t.Errorf("%+v", result)
 		}
+		if result.Case == "delegated-workdir" && (result.SubagentUsage.RequestCount != 2 || result.Purposes["goal_review"] != 1) {
+			t.Errorf("delegation incurred an extra model or audit round: %+v", result)
+		}
+		t.Logf("%s / %s: %d model requests, purposes %v, %d estimated prompt tokens",
+			result.ProviderKind, result.Case, result.ModelRequests, result.Purposes, result.EstimatedInputTokens)
 		for _, resource := range []struct{ kind, id string }{{"project", result.ProjectID}, {"agent", result.AgentID}} {
 			var value map[string]any
 			if err := store.Load(resource.kind, resource.id, &value); !errors.Is(err, sql.ErrNoRows) {

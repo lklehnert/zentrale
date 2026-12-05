@@ -56,7 +56,8 @@ def run_terminal(child, namespace_init=False, protocol=False):
         try:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
+            return False
+        return True
 
     previous = {
         number: signal.signal(number, stop)
@@ -106,7 +107,13 @@ def run_terminal(child, namespace_init=False, protocol=False):
                             raise ValueError("terminal buffer exceeded")
                 else:
                     if protocol:
-                        stop(signal.SIGTERM, None)
+                        if not stop(signal.SIGTERM, None):
+                            # The forked child may still be setting up its
+                            # process group. Its PID is ours until waitpid.
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
                         break
                     pending.extend(b"\x04")
                     input_open = False

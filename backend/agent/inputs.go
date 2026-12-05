@@ -21,6 +21,7 @@ var inputIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 type agentStopRecord struct {
 	AgentID   string `json:"agentId"`
 	Requested bool   `json:"requested"`
+	ByParent  bool   `json:"byParent,omitempty"`
 }
 
 // SubmitInput acknowledges a database commit, never an SSH handshake. Its worker
@@ -31,6 +32,10 @@ func (engine *Engine) SubmitInput(agentID, id, text, mode string) (domain.AgentI
 }
 
 func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string, attachmentIDs []string) (domain.AgentInput, error) {
+	return engine.submitInput(agentID, id, text, mode, attachmentIDs, "")
+}
+
+func (engine *Engine) submitInput(agentID, id, text, mode string, attachmentIDs []string, parentID string) (domain.AgentInput, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if engine.agentRemoving(agentID) {
@@ -70,6 +75,19 @@ func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string,
 
 	if record.Role == "approver" {
 		return previous, errors.New("send instructions to the main agent")
+	}
+	if parentID != "" {
+		if record.Role != "subagent" || record.ParentID != parentID {
+			return previous, errors.New("only the main agent can steer this subagent")
+		}
+		if _, err := engine.subagentStopForParent(record.ID); err != nil {
+			return previous, err
+		}
+	}
+	if record.Role == "subagent" && record.Status != "running" {
+		if err := engine.admitSubagent(record.ParentID, record.ProjectID); err != nil {
+			return previous, err
+		}
 	}
 	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
 		return previous, err
@@ -138,7 +156,7 @@ func (engine *Engine) wakeAcceptedInput(record domain.Agent, input domain.AgentI
 		}
 	}
 
-	if err := engine.startOrWakeAgent(record); err != nil {
+	if err := engine.startAgent(record, input.Mode == "steer"); err != nil {
 		engine.setRunState(agentID, "error", err)
 	}
 }
@@ -255,7 +273,7 @@ func (engine *Engine) deliverInputs(agentID string, allowQueued bool) (bool, err
 		return false, err
 	}
 
-	engine.invalidateProjectGrants(instructionScopeID(record))
+	engine.invalidateInputGrants(record)
 	engine.Emit("agent", agentID, record)
 
 	for _, message := range messages {
@@ -307,7 +325,7 @@ func (engine *Engine) setInputStatus(agentID, from, to string) error {
 
 // The final answer and completion receipts share a commit. Recovery must not
 // repeat a completed turn if the service stops immediately after its response.
-func (engine *Engine) persistFinalResponse(message domain.Message) error {
+func (engine *Engine) persistFinalResponse(record domain.Agent, message domain.Message) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if err := engine.questionGate(message.AgentID); err != nil {
@@ -326,6 +344,13 @@ func (engine *Engine) persistFinalResponse(message domain.Message) error {
 			Parent: message.AgentID,
 			Value:  message,
 		},
+	}
+	report, err := engine.subagentResult(record, message)
+	if err != nil {
+		return err
+	}
+	if report.ID != "" {
+		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: report.ID, Parent: report.AgentID, Value: report})
 	}
 
 	for _, input := range inputs {
@@ -348,6 +373,9 @@ func (engine *Engine) persistFinalResponse(message domain.Message) error {
 
 	engine.Emit("message", message.AgentID, message)
 	engine.Emit("input", message.AgentID, nil)
+	if report.ID != "" {
+		engine.Emit("message", report.AgentID, report)
+	}
 
 	return nil
 }
@@ -408,12 +436,18 @@ func (engine *Engine) ResumeInputs(agentID string) error {
 	if engine.agentRemoving(agentID) {
 		return errAgentRemoving
 	}
-
 	var record domain.Agent
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {
 		return err
 	}
+	return engine.resumeInputsLocked(record)
+}
 
+func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
+	agentID := record.ID
+	if engine.agentRemoving(agentID) {
+		return errAgentRemoving
+	}
 	if record.Role == "approver" {
 		return errors.New("send instructions to the main agent")
 	}

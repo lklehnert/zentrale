@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -30,6 +31,17 @@ func (engine *Engine) CreateWithModelsFor(
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
+	return engine.createWithModels(userID, projectID, name, mainChoice, approverChoice, parentID, nil)
+}
+
+// Caller holds configMu. A delegated task can commit its initial input and
+// retry receipt in the same transaction that publishes the child.
+func (engine *Engine) createWithModels(
+	userID, projectID, name string,
+	mainChoice, approverChoice domain.ModelChoice,
+	parentID string,
+	task *subagentSpawn,
+) (domain.Agent, error) {
 	if engine.agentRemoving(parentID) {
 		return domain.Agent{}, errAgentRemoving
 	}
@@ -109,6 +121,10 @@ func (engine *Engine) CreateWithModelsFor(
 			return domain.Agent{}, errors.New("subagents must use their main agent's shared auto-approver")
 		}
 		mainAgent.ApproverID = shared.ID
+		if task != nil {
+			mainAgent.AgentType = task.agentType
+			return mainAgent, engine.saveSubagentTask(mainAgent, *task)
+		}
 		if err := engine.saveAgent(mainAgent); err != nil {
 			return domain.Agent{}, err
 		}
@@ -218,6 +234,10 @@ func (engine *Engine) wakeNotPaused(agentRecord domain.Agent) error {
 }
 
 func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
+	return engine.startAgent(agentRecord, false)
+}
+
+func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error {
 	agentID := agentRecord.ID
 	if engine.agentRemoving(agentID) {
 		return errAgentRemoving
@@ -237,6 +257,9 @@ func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
 		return errors.New("this project is moving; wait for the move to finish")
 	}
 	engine.inputRevisions[agentID]++
+	if sampling := engine.activeSampling[agentID]; steering && sampling != nil && sampling.interruptible {
+		sampling.cancel(errSamplingSteered)
+	}
 
 	if wakeChannel := engine.wake[agentID]; wakeChannel != nil {
 		select {
@@ -297,6 +320,7 @@ func (engine *Engine) removeWorker(agentID string) {
 
 	delete(engine.running, agentID)
 	delete(engine.wake, agentID)
+	delete(engine.pendingChildReports, agentID)
 }
 
 func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel context.CancelFunc) {
@@ -440,7 +464,27 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 }
 
 func (engine *Engine) Stop(agentID string) error {
+	return engine.stopAgent(agentID, "Paused by the user", false)
+}
+
+func (engine *Engine) agentStop(agentID string) (agentStopRecord, error) {
+	var stop agentStopRecord
+	err := engine.Store.Load("agent_stop", agentID, &stop)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return stop, err
+}
+
+func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 	engine.configMu.Lock()
+	if byParent {
+		stop, err := engine.agentStop(agentID)
+		if err != nil || (stop.Requested && !stop.ByParent) {
+			engine.configMu.Unlock()
+			return err // Preserve a stronger user stop across a repeated stop request.
+		}
+	}
 	writes := []datastore.ResourceWrite{
 		{
 			Kind:   "agent_stop",
@@ -449,6 +493,7 @@ func (engine *Engine) Stop(agentID string) error {
 			Value: agentStopRecord{
 				AgentID:   agentID,
 				Requested: true,
+				ByParent:  byParent,
 			},
 		},
 	}
@@ -460,7 +505,7 @@ func (engine *Engine) Stop(agentID string) error {
 	}
 
 	if goal != nil && goal.Status == "active" {
-		goal.Status, goal.Reason = "paused", "Paused by the user"
+		goal.Status, goal.Reason = "paused", reason
 		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
 		goal.Revision++
 		goal.UpdatedAt = time.Now().UTC()

@@ -156,7 +156,7 @@ func TestStartupFailureKeepsDiagnosticWithoutProgressMarkers(t *testing.T) {
 	}
 }
 
-func TestValidatedAutoTerminalAvoidsRepeatedSelectionButStillStages(t *testing.T) {
+func TestAutoTerminalStagesWithoutSeparateSelection(t *testing.T) {
 	for _, prepared := range []string{"", SandboxMicroVM} {
 		t.Run("prepared="+prepared, func(t *testing.T) {
 			var probes, stages, runs atomic.Int32
@@ -188,11 +188,7 @@ func TestValidatedAutoTerminalAvoidsRepeatedSelectionButStillStages(t *testing.T
 				t.Fatal(err)
 			}
 			defer terminal.Close()
-			wantProbes := int32(1)
-			if prepared == SandboxMicroVM {
-				wantProbes = 0
-			}
-			if stages.Load() != 1 || runs.Load() != 1 || probes.Load() != wantProbes {
+			if stages.Load() != 1 || runs.Load() != 1 || probes.Load() != 0 {
 				t.Fatal("unexpected auto terminal SSH sequence", probes.Load(), stages.Load(), runs.Load())
 			}
 		})

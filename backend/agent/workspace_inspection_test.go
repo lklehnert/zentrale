@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,55 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
 )
+
+func TestExactSandboxReadReusesOnlyTheReviewedEvidenceInOneTurn(t *testing.T) {
+	var captures, version atomic.Int32
+	reviews := 0
+	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+		reviews++
+		if !strings.Contains(JSON(request.Messages), "sha256") {
+			t.Error("the file review omitted the complete snapshot digest")
+		}
+		return providers.Result{Text: `{"allowed":true,"reason":"Scoped file read","blanket":false}`}, nil
+	})
+	shell := shellPeerHandler("/bin/sh", os.Environ())
+	engine, record, project := executionTestEngine(t, provider, func(command string, stdin io.Reader, stdout, stderr io.Writer) int {
+		if !strings.Contains(command, "systemd-run --user --scope") || !strings.Contains(command, "def read_file(filename") {
+			return shell(command, stdin, stdout, stderr)
+		}
+		captures.Add(1)
+		content := fmt.Sprintf("contents %d", version.Load())
+		fmt.Fprintln(stdout, JSON(map[string]string{
+			"path": "checked.txt", "content": content, "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content))),
+		}))
+		return 0
+	})
+	machine, err := engine.Remote.Connector.Machine(project.MachineIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine.Sandbox = remote.SandboxBubblewrap
+	if err := engine.Store.Save("machine", machine.ID, "", machine); err != nil {
+		t.Fatal(err)
+	}
+	ctx := withToolFeedback(t.Context())
+	call := providers.Call{Name: "read_file", Arguments: map[string]any{"path": "checked.txt"}}
+	read := func(ctx context.Context, wantVersion, wantReviews, wantCaptures int) {
+		t.Helper()
+		result, err := engine.dispatch(ctx, record, call)
+		if err != nil || !strings.Contains(JSON(result), fmt.Sprintf("contents %d", wantVersion)) ||
+			reviews != wantReviews || captures.Load() != int32(wantCaptures) {
+			t.Fatal("unexpected evidence, captures or model reviews", result, captures.Load(), reviews, err)
+		}
+	}
+	read(ctx, 0, 1, 1)
+	read(ctx, 0, 1, 2)
+	version.Add(1)
+	read(ctx, 1, 2, 3)
+	engine.invalidateProjectGrants(record.ProjectID)
+	read(ctx, 1, 3, 4)
+	read(withToolFeedback(t.Context()), 1, 4, 5)
+}
 
 func TestWorkspaceInspectionBatchesApprovalAndWithholdsDeniedResults(t *testing.T) {
 	var captures atomic.Int32

@@ -20,6 +20,11 @@ type projectPrompt struct {
 	start int
 	limit int // Smaller input budget after an explicit context-limit rejection.
 
+	workspaceMachine            string
+	workspaceRevision           uint64
+	workspaceInstructions       string
+	workspaceInstructionsLoaded bool
+
 	observationAnchors []string
 	wire               map[string]*projectWireMetadata
 	wireBytes          int
@@ -88,7 +93,11 @@ func recentProjectContext(
 	prompt *projectPrompt,
 ) ([]domain.Message, error) {
 	prompt.retainRecentWire(history, nativeWire)
+	snapshots = projectRuntimeForModel(snapshots, window)
 	var checkpoint []domain.Message
+	if prompt != nil && prompt.workspaceInstructions != "" {
+		checkpoint = append(checkpoint, domain.Message{Role: "context", Content: prompt.workspaceInstructions})
+	}
 	if nativeWire != "" {
 		checkpoint = append(checkpoint, domain.Message{Role: "context", Wire: nativeWire})
 	}

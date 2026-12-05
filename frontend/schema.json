@@ -4,6 +4,18 @@
       {
         "fields": [
           {
+            "name": "agentType",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "approverId",
             "type": {
               "kind": "NON_NULL",

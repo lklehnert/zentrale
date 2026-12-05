@@ -82,13 +82,12 @@ func (engine *Engine) connectionEntry(agentID string) *agentConnection {
 }
 
 func (engine *Engine) connect(ctx context.Context, agentRecord domain.Agent) (*remote.Connection, domain.Machine, domain.Project, error) {
-	return engine.connectWithEditorCandidate(ctx, agentRecord, false, nil)
+	return engine.connectWithReadinessCandidate(ctx, agentRecord, false, nil)
 }
 
-// An editor candidate may reuse the resolved workspace only while a complete
-// readiness receipt exists. withEditorEnvironment must immediately validate its
-// fingerprint and live VM generation, or discard/reconnect it before use.
-func (engine *Engine) connectWithEditorCandidate(ctx context.Context, agentRecord domain.Agent, editorCandidate bool, excluded map[string]bool) (*remote.Connection, domain.Machine, domain.Project, error) {
+// A caller that requests a readiness candidate must validate the fingerprint
+// and live VM generation before use, or discard and reconnect it.
+func (engine *Engine) connectWithReadinessCandidate(ctx context.Context, agentRecord domain.Agent, candidate bool, excluded map[string]bool) (*remote.Connection, domain.Machine, domain.Project, error) {
 	// A cascade can detach an old connection asynchronously. Wait only for
 	// this agent's teardown before allocating another lease with its owner ID.
 	for {
@@ -236,7 +235,12 @@ func (engine *Engine) connectWithEditorCandidate(ctx context.Context, agentRecor
 
 		// A fresh connection already resolved the workspace above. Running the
 		// remote receipt script twice adds contention to simultaneous child startup.
-		if reused && project.ManagedWorkspace && !(editorCandidate && entry.ready != nil) {
+		useCandidate := false
+		if reused && project.ManagedWorkspace && candidate && entry.ready != nil {
+			known, err := engine.Remote.KnownProjectDirectory(project, entry.machine.ID)
+			useCandidate = err == nil && known != "" && known == entry.project.Directory
+		}
+		if reused && project.ManagedWorkspace && !useCandidate {
 			original, machine := entry.connection, entry.machine
 			retained, err := original.Retain()
 			if err != nil {
@@ -421,7 +425,7 @@ func (engine *Engine) checkAgentConnectionOnMachine(ctx context.Context, record 
 	agentID := record.ID
 	withProgress := context.WithValue(ctx, agentConnectionProgress{}, true)
 	connectContext, cancelConnect := context.WithTimeout(withProgress, 3*time.Minute)
-	connection, machine, project, err := engine.connectWithEditorCandidate(connectContext, record, false, excluded)
+	connection, machine, project, err := engine.connectWithReadinessCandidate(connectContext, record, reuseSources, excluded)
 	cancelConnect()
 	if err != nil {
 		return domain.MachineConnectionCheck{Error: err.Error(), HostKey: remote.HostKeyChallenge(err)}, err
@@ -442,7 +446,7 @@ func (engine *Engine) checkAgentConnectionOnMachine(ctx context.Context, record 
 			if reconnect {
 				connection.Close()
 				reconnectContext, cancel := context.WithTimeout(withProgress, 3*time.Minute)
-				connection, machine, project, err = engine.connectWithEditorCandidate(reconnectContext, record, false, excluded)
+				connection, machine, project, err = engine.connectWithReadinessCandidate(reconnectContext, record, false, excluded)
 				cancel()
 				if err != nil {
 					return domain.MachineConnectionCheck{Error: err.Error(), HostKey: remote.HostKeyChallenge(err)}, err

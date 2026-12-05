@@ -179,7 +179,7 @@ func (engine *Engine) withEditorEnvironmentOnMachine(ctx context.Context, projec
 	remote.ReportStartupPhase(ctx, "connecting")
 
 	if selected.ID != "" {
-		connection, machine, project, err = engine.connectWithEditorCandidate(ctx, selected, true, excluded)
+		connection, machine, project, err = engine.connectWithReadinessCandidate(ctx, selected, true, excluded)
 	} else {
 		owner := "ide-prepare:" + scope + ":" + NewID()
 		leaseOwner = owner
@@ -215,7 +215,7 @@ func (engine *Engine) withEditorEnvironmentOnMachine(ctx context.Context, projec
 			if reconnect {
 				ready = false // A readiness proof belongs to the old transport.
 				connection.Close()
-				connection, machine, project, err = engine.connectWithEditorCandidate(ctx, selected, false, excluded)
+				connection, machine, project, err = engine.connectWithReadinessCandidate(ctx, selected, false, excluded)
 				if err != nil {
 					return domain.EditorSession{}, err
 				}

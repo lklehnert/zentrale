@@ -129,11 +129,15 @@ func (engine *Engine) removeAgentRecords(agentID string, selected map[string]boo
 	engine.mu.Lock()
 	for id := range selected {
 		delete(engine.stopRequested, id)
+		delete(engine.delegationRevisions, id)
 	}
 	engine.mu.Unlock()
 	engine.scheduleRemovalCleanup(selected, "")
 
 	engine.Emit("resources", "", map[string]string{"removedAgent": agentID})
+	for _, id := range ids {
+		engine.signalSubagentStatus(id)
+	}
 	return nil
 }
 

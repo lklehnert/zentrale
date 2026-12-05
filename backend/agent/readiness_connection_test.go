@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,13 +15,16 @@ import (
 )
 
 func TestReadinessWarmTurnsSkipPreparationButExplicitChecksDoNot(t *testing.T) {
-	var prepares, stages, probes atomic.Int32
+	var prepares, stages, probes, workspaceResolutions atomic.Int32
 	var generation atomic.Value
 	generation.Store(strings.Repeat("a", 64))
 	shell := shellPeerHandler("/bin/sh", os.Environ())
 	engine, record, project := executionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
 		originalCommand := command
 		command = strings.ReplaceAll(command, `'"'"'`, `'`)
+		if strings.Contains(command, "Prepare a project directory inside configured persistent storage over SSH") {
+			workspaceResolutions.Add(1)
+		}
 		if strings.Contains(command, "guest dispatcher is unresponsive") {
 			probes.Add(1)
 			_, _ = io.Copy(io.Discard, input)
@@ -54,16 +58,21 @@ func TestReadinessWarmTurnsSkipPreparationButExplicitChecksDoNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine.Sandbox = remote.SandboxMicroVM
+	machine.WorkspaceRoot = filepath.Join(t.TempDir(), "persisted workspace")
 	if err := engine.Store.Save("machine", machine.ID, "", machine); err != nil {
+		t.Fatal(err)
+	}
+	project.ManagedWorkspace, project.Directory = true, ""
+	if err := engine.Store.Save("project", project.ID, "", project); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	if err := engine.requireConnection(ctx, record.ID); err != nil {
 		t.Fatal(err)
 	}
-	initialPrepare, initialStage, initialProbe := prepares.Load(), stages.Load(), probes.Load()
-	if initialPrepare != 1 || initialProbe != 1 {
-		t.Fatal("cold path did not establish readiness", initialPrepare, initialProbe)
+	initialPrepare, initialStage, initialProbe, initialWorkspace := prepares.Load(), stages.Load(), probes.Load(), workspaceResolutions.Load()
+	if initialPrepare != 1 || initialProbe != 1 || initialWorkspace != 1 {
+		t.Fatal("cold path did not establish readiness", initialPrepare, initialProbe, initialWorkspace)
 	}
 	engine.setRunState(record.ID, "tools", nil)
 	events, unsubscribe := engine.Subscribe()
@@ -75,6 +84,9 @@ func TestReadinessWarmTurnsSkipPreparationButExplicitChecksDoNot(t *testing.T) {
 	}
 	if prepares.Load() != initialPrepare || stages.Load() != initialStage || probes.Load() != initialProbe+3 || engine.RunState(record.ID).Phase != "tools" {
 		t.Fatal("warm turns repeated setup", prepares.Load(), stages.Load(), probes.Load(), engine.RunState(record.ID))
+	}
+	if workspaceResolutions.Load() != initialWorkspace {
+		t.Fatal("warm turns repeated the managed workspace receipt probe", workspaceResolutions.Load())
 	}
 	for len(events) > 0 {
 		event := <-events

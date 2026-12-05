@@ -8,19 +8,7 @@ import (
 )
 
 func (engine *Engine) ownInstructions(agent domain.Agent) ([]map[string]any, error) {
-	rows, err := engine.listAll("instruction", &agent.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-
-	result := []map[string]any{}
-	for _, row := range rows {
-		if stringArg(row, "agentId") == agent.ID {
-			result = append(result, row)
-		}
-	}
-
-	return result, nil
+	return engine.Store.AgentInstructions(instructionScopeID(agent), agent.ID, agent.ID)
 }
 
 // Only persisted user messages establish original instructions. A host-delivered

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,8 +96,15 @@ func humanizerConfigured(settings domain.HumanizerSettings) bool {
 	return settings.Model.ModelID != "" || settings.SpaceURL != "" || settings.Hosted.ProviderID != ""
 }
 
-func (engine *Engine) agentToolsForModel(model domain.LanguageModel) []providers.Tool {
-	return engine.withHumanizerTool(toolsForModel(model))
+func (engine *Engine) agentToolsForModel(record domain.Agent, model domain.LanguageModel) []providers.Tool {
+	tools := toolsForModel(model)
+	if readOnlySubagent(record) {
+		return slices.DeleteFunc(tools, func(tool providers.Tool) bool { return !subagentAllowsTool(record, tool.Name) })
+	}
+	if len(tools) > 1 && canManageSubagents(record) {
+		tools = append(tools, subagentTools()...)
+	}
+	return engine.withHumanizerTool(tools)
 }
 
 func (engine *Engine) withHumanizerTool(tools []providers.Tool) []providers.Tool {

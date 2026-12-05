@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -98,6 +99,78 @@ func TestSideSocketAnswersWithoutStartingMainWork(t *testing.T) {
 	response.Body.Close()
 }
 
+func TestAttachedSideSocketExposesOnlyItsCompletedExchanges(t *testing.T) {
+	fixture, headers := sideFixture(t, echoProvider{})
+	response, err := fixture.client.Get(fixture.server.URL + "/side/side-main?thread=new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusUpgradeRequired {
+		t.Fatal("an ordinary HTTP request was admitted to create an attached thread", response.StatusCode)
+	}
+	incomplete, err := http.NewRequest(http.MethodGet, fixture.server.URL+"/side/side-main?thread=new", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incomplete.Header.Set("Connection", "Upgrade")
+	incomplete.Header.Set("Upgrade", "websocket")
+	incomplete.Header.Set("Sec-WebSocket-Version", "13")
+	response, err = fixture.client.Do(incomplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatal("incomplete handshake was accepted", response.StatusCode)
+	}
+	address := strings.Replace(fixture.server.URL, "http", "ws", 1) + "/side/side-main?thread=new"
+	connection, _, err := websocket.DefaultDialer.Dial(address, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_ = connection.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var ready struct {
+		Type     string
+		ThreadID string
+	}
+	if err := connection.ReadJSON(&ready); err != nil || ready.Type != "ready" || ready.ThreadID == "" {
+		t.Fatal("missing attached side thread ID", ready, err)
+	}
+	if err := connection.WriteJSON(sideQuestion{Type: "question", ID: "first", Text: "What is the current status?"}); err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Type, Text string
+	}
+	if err := connection.ReadJSON(&answer); err != nil || answer.Type != "done" || !strings.Contains(answer.Text, "current status") {
+		t.Fatal("attached side answer", answer, err)
+	}
+
+	for _, path := range []string{"/side/side-main/threads", "/side/side-main/threads/" + ready.ThreadID} {
+		req, err := http.NewRequest(http.MethodGet, fixture.server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", fixture.server.URL)
+		response, err := fixture.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []map[string]any
+		readErr := json.NewDecoder(response.Body).Decode(&rows)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || readErr != nil || len(rows) != 1 {
+			t.Fatal("unreadable side metadata or exchange", response.StatusCode, rows, readErr)
+		}
+	}
+	messages, err := fixture.engine.Store.RecentMessages("side-main", 10)
+	if err != nil || len(messages) != 0 {
+		t.Fatal("attached thread contains a message in the main transcript", messages, err)
+	}
+}
+
 func TestSideSocketDisconnectCancelsInFlightInference(t *testing.T) {
 	started, canceled := make(chan struct{}), make(chan struct{})
 	fixture, headers := sideFixture(t, sideProvider(func(ctx context.Context, _ providers.Request) (providers.Result, error) {
@@ -122,6 +195,47 @@ func TestSideSocketDisconnectCancelsInFlightInference(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("side inference survived socket loss")
 	}
+}
+
+func TestSideSocketCancelsOneAnswerAndAcceptsAnother(t *testing.T) {
+	started := make(chan struct{})
+	fixture, headers := sideFixture(t, sideProvider(func(ctx context.Context, request providers.Request) (providers.Result, error) {
+		if request.Messages[len(request.Messages)-1].Content == "First question" {
+			close(started)
+			<-ctx.Done()
+			return providers.Result{}, ctx.Err()
+		}
+		for _, message := range request.Messages {
+			if strings.Contains(message.Content, "First question") {
+				t.Error("canceled question survived in the side prompt")
+			}
+		}
+		return providers.Result{Text: "Second answer."}, nil
+	}))
+	conn := openSideSocket(t, fixture, headers)
+	send := func(question sideQuestion) {
+		t.Helper()
+		if err := conn.WriteJSON(question); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(wantType, wantID string) {
+		t.Helper()
+		var response map[string]any
+		if err := conn.ReadJSON(&response); err != nil || response["type"] != wantType || response["id"] != wantID {
+			t.Fatal(response, err)
+		}
+	}
+	send(sideQuestion{Type: "question", ID: "first", Text: "First question"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("side question did not start")
+	}
+	send(sideQuestion{Type: "cancel", ID: "first"})
+	read("error", "first")
+	send(sideQuestion{Type: "question", ID: "second", Text: "Second question"})
+	read("done", "second")
 }
 
 func TestSideSocketRequiresSessionAndOriginAndClosesOnRevocation(t *testing.T) {

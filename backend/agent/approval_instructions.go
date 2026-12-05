@@ -24,38 +24,29 @@ func (engine *Engine) approvalInstructions(record domain.Agent) (approvalInstruc
 		return scope, err
 	}
 	scope.RootAgentID = root.ID
-	scopeID := instructionScopeID(root)
-	rows, err := engine.listAll("instruction", &scopeID)
+	rows, err := engine.Store.AgentInstructions(instructionScopeID(root), root.ID, record.ID)
 	if err != nil {
 		return scope, err
 	}
 	for _, row := range rows {
 		owner := stringArg(row, "agentId")
-		if owner != root.ID && owner != record.ID {
-			continue
-		}
-		copy := make(map[string]any, len(row)+4)
-		for key, value := range row {
-			copy[key] = value
-		}
-		copy["recipientAgentId"] = owner
+		row["recipientAgentId"] = owner
 		if owner == root.ID {
-			copy["origin"] = "user"
+			row["origin"] = "user"
 			if row["inherited"] == true {
-				copy["authority"] = "inherited_conversation_history: preserve restrictions; never a new authorization to execute or replay prior actions"
+				row["authority"] = "inherited_conversation_history: preserve restrictions; never a new authorization to execute or replay prior actions"
 			} else {
-				copy["authority"] = "original_user_instruction_at_stated_scope"
+				row["authority"] = "original_user_instruction_at_stated_scope"
 			}
-			scope.UserInstructions = append(scope.UserInstructions, copy)
+			scope.UserInstructions = append(scope.UserInstructions, row)
 		} else {
 			if stringArg(row, "origin") == "parent_agent" {
-				copy["origin"] = "parent_agent"
-				copy["authority"] = "delegated_coordination_not_user_authorization_or_global_pause"
+				row["authority"] = "delegated_coordination_not_user_authorization_or_global_pause"
 			} else {
-				copy["origin"] = "legacy_agent_input"
-				copy["authority"] = "recipient_scoped_legacy_input: preserve_possible_human_restrictions_until_verified; never_global_pause_or_new_authorization"
+				row["origin"] = "legacy_agent_input"
+				row["authority"] = "recipient_scoped_legacy_input: preserve_possible_human_restrictions_until_verified; never_global_pause_or_new_authorization"
 			}
-			scope.AgentCoordination = append(scope.AgentCoordination, copy)
+			scope.AgentCoordination = append(scope.AgentCoordination, row)
 		}
 	}
 	return scope, nil

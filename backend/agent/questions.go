@@ -233,7 +233,7 @@ func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.
 	}
 	if parentID == "" {
 		writes = append(writes, datastore.ResourceWrite{
-			Kind: "instruction", ID: message.ID, Parent: record.ProjectID, Value: instructionRecord(record, message),
+			Kind: "instruction", ID: message.ID, Parent: instructionScopeID(record), Value: instructionRecord(record, message),
 		})
 	}
 	goalUpdates, err := engine.goalInputWrites(record.ID, []string{input.ID})
@@ -246,7 +246,7 @@ func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.
 	}
 	// An answer can narrow the task or revoke a previously reviewed choice.
 	// Match ordinary steering: no cached action permission survives new context.
-	engine.invalidateProjectGrants(record.ProjectID)
+	engine.invalidateInputGrants(record)
 	engine.Emit("question", record.ID, question)
 	engine.Emit("message", record.ID, message)
 	engine.Emit("input", record.ID, input)

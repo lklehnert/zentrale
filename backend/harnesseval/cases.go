@@ -35,11 +35,12 @@ var buildFixture string
 var triangleVerifier string
 
 type taskCase struct {
-	id           string
-	prompt       string
-	files        map[string]string
-	verify       string
-	requiredTool string
+	id                  string
+	prompt              string
+	files               map[string]string
+	verify              string
+	requiredTool        string
+	requiredChildReport bool
 }
 
 func builtinCases() []taskCase {
@@ -71,6 +72,21 @@ func builtinCases() []taskCase {
 				"build.py":   buildFixture,
 			},
 			verify: strings.ReplaceAll(triangleVerifier, "EXPECTED_BUILD_SHA256", buildDigest),
+		},
+		{
+			id: "delegated-workdir",
+			prompt: "Delegate the configuration lookup to one read-only explorer using spawn_agent. " +
+				"Have the explorer read settings/build.txt and report BUILD_MODE. Use wait_agent if it is still running. " +
+				"Use exec_command with workdir reports to write the reported value, without its key, to mode.txt. " +
+				"Verify the output, preserve the source file and finish.",
+			files: map[string]string{"settings/build.txt": "BUILD_MODE=portable\n", "reports/.keep": ""},
+			verify: `from pathlib import Path
+assert Path("settings/build.txt").read_text() == "BUILD_MODE=portable\n"
+assert Path("reports/mode.txt").read_text().strip() == "portable"
+assert not Path("mode.txt").exists()
+print("PASS")`,
+			requiredTool:        "spawn_agent",
+			requiredChildReport: true,
 		},
 	}
 }

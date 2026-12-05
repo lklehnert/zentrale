@@ -218,6 +218,10 @@ func PrepareProjectScratchCommand(directory string) string {
 	return "python3 -I -c " + Quote(script) + " " + Quote(directory)
 }
 
+func PrepareProjectWorkspaceCommand(directory, temporaryDirectory string) string {
+	return "mkdir -p -- " + Quote(directory) + " && " + PrepareProjectScratchCommand(temporaryDirectory)
+}
+
 // RFC 1924's alphabet carries more bytes per SSH shell argument than Base64,
 // while avoiding quotes and backslashes. Python's stdlib decodes it directly.
 func pythonBase85(data []byte) string {
@@ -319,10 +323,18 @@ func microVMAction(
 		default:
 			return "", errors.New("invalid local MicroVM control action")
 		}
-	} else if startupProgress(ctx) == nil {
-		output, err = RunPipe(ctx, connection, microVMCommand(action, machine), strings.NewReader(string(payload)))
 	} else {
-		output, err = RunStreamingPipe(ctx, connection, microVMCommand(action, machine), strings.NewReader(string(payload)), vmStartupProgressOutput(ctx))
+		command := microVMCommand(action, machine)
+		if action == "stage" && execution.PrepareWorkspace {
+			// These fixed preparation commands leave stdin for the stage payload.
+			command = PrepareProjectWorkspaceCommand(execution.Workspace, execution.TemporaryDirectory) + " && " + command
+		}
+		input := bytes.NewReader(payload)
+		if startupProgress(ctx) == nil {
+			output, err = RunPipe(ctx, connection, command, input)
+		} else {
+			output, err = RunStreamingPipe(ctx, connection, command, input, vmStartupProgressOutput(ctx))
+		}
 	}
 	if startupProgress(ctx) != nil {
 		// This marker belongs only to the trusted stage/prepare protocol. Keep

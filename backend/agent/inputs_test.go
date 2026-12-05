@@ -198,7 +198,6 @@ func TestQueuedMessagesWaitForFinalAnswerAndReceiptsAreIdempotent(t *testing.T) 
 		t.Fatal(instructions, err)
 	}
 
-	proceed <- struct{}{}
 	steered := next()
 	if !strings.Contains(JSON(steered.Messages), "STEERING_NOW") ||
 		strings.Contains(JSON(steered.Messages), "QUEUED") {
@@ -233,7 +232,7 @@ func TestQueuedMessagesWaitForFinalAnswerAndReceiptsAreIdempotent(t *testing.T) 
 	}
 
 	history, _ := engine.loadHistory(record.ID)
-	if len(history) != 6 {
+	if len(history) != 5 {
 		t.Fatal("messages duplicated or lost", history)
 	}
 
@@ -326,6 +325,89 @@ func TestSteeringDoesNotAbortStartedToolBatches(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(project.Directory, name)); err != nil {
 					t.Fatal("batch did not complete", err)
 				}
+			}
+		})
+	}
+}
+
+func TestSteeringLetsQuotaBoundSamplingSettle(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	engine.mu.Lock()
+	engine.running[record.ID] = func() {}
+	engine.mu.Unlock()
+	defer engine.removeWorker(record.ID)
+
+	sampling, finish, ok := engine.beginSampling(t.Context(), record.ID, 0)
+	if !ok {
+		t.Fatal("model request was not admitted")
+	}
+	defer finish()
+	if err := engine.admitSamplingRequest(sampling, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.SubmitInput(record.ID, "quota-steering", "Refine the question.", "steer"); err != nil {
+		t.Fatal(err)
+	}
+	if sampling.Err() != nil {
+		t.Fatal("steering canceled a request that needs to settle its usage", sampling.Err())
+	}
+	if len(engine.activeSampling) != 1 {
+		t.Fatal("steering discarded settlement tracking")
+	}
+}
+
+func TestSteeringDiscardsLateAnswersAndRetainsTheirUsage(t *testing.T) {
+	for _, quotaBound := range []bool{false, true} {
+		t.Run(map[bool]string{false: "late_success", true: "quota_bound"}[quotaBound], func(t *testing.T) {
+			const obsolete = "OBSOLETE ANSWER FOR THE ORIGINAL TASK"
+			var engine *Engine
+			var record domain.Agent
+			var turns atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{}, 1)
+			defer close(release)
+			provider := providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
+				if request.Config.ID == "approver-provider" {
+					return goalVerdict("complete", "Verified", "Fixture", "", ""), nil
+				}
+				if turns.Add(1) == 1 {
+					if quotaBound && engine.admitSamplingRequest(ctx, true) != nil {
+						t.Error("could not admit quota-bound inference")
+					}
+					close(started)
+					<-release
+					if quotaBound && ctx.Err() != nil {
+						t.Error("steering canceled the usage settlement request")
+					}
+					return providers.Result{Text: obsolete, InputTokens: 250, OutputTokens: 19, UsageKnown: true}, nil
+				}
+				if messages := JSON(request.Messages); strings.Contains(messages, obsolete) || !strings.Contains(messages, "Updated task") {
+					t.Error("the resumed model saw obsolete output or missed the new direction")
+				}
+				return providers.Result{Text: "The updated task is complete."}, nil
+			})
+			engine, record = testEngine(t, provider)
+			if err := engine.Prompt(record.ID, "Original task"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("original request did not start")
+			}
+			if err := engine.Prompt(record.ID, "Updated task"); err != nil {
+				t.Fatal(err)
+			}
+			release <- struct{}{}
+			if final := waitForAgent(t, engine, record.ID); final.Status != "idle" || turns.Load() != 2 {
+				t.Fatal(final.Status, final.Error, turns.Load())
+			}
+			messages, err := engine.loadHistory(record.ID)
+			if err != nil || strings.Contains(JSON(messages), obsolete) {
+				t.Fatal("a superseded answer was committed", messages, err)
+			}
+			traces, err := engine.Store.RecentInferenceTraces(record.ID, 10, 0)
+			if err != nil || len(traces) != 2 || traces[1]["inputTokens"] != float64(250) || traces[1]["outputTokens"] != float64(19) {
+				t.Fatal("the obsolete request's bill was lost", traces, err)
 			}
 		})
 	}

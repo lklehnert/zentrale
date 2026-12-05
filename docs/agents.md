@@ -5,9 +5,10 @@
 ## Keep the conversation going
 
 Projects can have several conversations and subagents. Enter sends a message,
-Shift+Enter adds a line, and Tab queues the next message. Steering is delivered
-at the next safe boundary between tool batches. Queued messages wait until the
-current request finishes; an already running batch completes before steering.
+Shift+Enter adds a line, and Tab queues the next message. Steering can cancel
+model sampling. Started tools keep their receipts and a job or subagent wait
+can return early to deliver new input. Queued messages wait until the current
+request finishes.
 
 Inputs are persisted before SSH setup or model execution. The UI shows connecting,
 sandbox preparation, running, and interruption states. Closing the browser after
@@ -21,6 +22,13 @@ Main agents can send independently reviewed guidance to their own direct childre
 using `steer_agent {agentId,id,text}`. A stable `id` makes retries idempotent.
 Running children receive guidance at a safe tool-batch boundary; errored children
 can resume. Parent guidance never grants permissions beyond the user's task.
+
+Main agents can start a focused child with `spawn_agent` and use `wait_agent`
+to wait for results. `explorer` and `reviewer` children have read-only tools.
+When a parent needs several results together, `waitFor: "all"` can collect
+them in one wait. `resume_agent` can continue an existing assignment after
+the parent stopped it. A user pause waits for a user resume. See
+[harness design](harness-design.md) for the API contracts.
 
 Only main conversations accept user prompts. Subagent histories are read-only
 for the user, with pause/resume controls; user API calls cannot submit/queue

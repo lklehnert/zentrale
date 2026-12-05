@@ -185,7 +185,7 @@ func (engine *Engine) completeVisible(
 		if err != nil {
 			status = "failed"
 
-			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, errSamplingSteered) || ctx.Err() != nil {
 				status = "interrupted"
 			}
 		}
@@ -214,6 +214,9 @@ func (engine *Engine) completeVisible(
 		return result, err
 	}
 	result, err = engine.meteredInference(ctx, agentID, "main", request, true, complete)
+	if providers.IsOutputLimitError(err) && engine.samplingSuperseded(ctx) {
+		return result, message, errSamplingSteered
+	}
 	// Meter the failed generation before reserving another attempt. A quota
 	// reservation may only be retried if the first attempt reported its usage.
 	if ctx.Err() == nil && writer != nil && !request.SingleAttempt && !result.Refused &&
@@ -226,6 +229,9 @@ func (engine *Engine) completeVisible(
 		result, err = engine.meteredInference(ctx, agentID, "main", request, true, complete)
 	}
 	if err == nil {
+		if engine.samplingSuperseded(ctx) {
+			return result, message, errSamplingSteered
+		}
 		if images != nil {
 			images.snapshots, images.total = nil, 0
 		}

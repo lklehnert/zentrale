@@ -112,6 +112,46 @@ func TestSideCloseCancelsInferenceAndReleasesAdmission(t *testing.T) {
 	}
 }
 
+func TestSideInheritsFocusedHistoryWithStablePrefixAndLiveReads(t *testing.T) {
+	const recent = "The focused worker located the input."
+	const later = "The worker subsequently checked the input."
+	var fork string
+	engine, root := testEngine(t, providerFunction(func(_ context.Context, req providers.Request) (providers.Result, error) {
+		context := req.Messages[0]
+		if context.Role != "context" || !strings.Contains(context.Content, recent) ||
+			strings.Contains(context.Content, later) || strings.Contains(JSON(req.Messages), "PRIVATE_REASONING") {
+			t.Error("side chat did not receive the frozen public history of its focused conversation")
+		}
+		if fork != "" && context.Content != fork {
+			t.Error("new parent messages rewrote the side prefix")
+		}
+		fork = context.Content
+		return providers.Result{Text: "Answered from the visible evidence."}, nil
+	}))
+	child := steeringTestChild(t, engine, root)
+	if err := engine.appendMessage(child.ID, "assistant", recent, `{"encrypted_content":"PRIVATE_REASONING"}`, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	side, err := engine.OpenSide(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer side.Close()
+	if _, err := side.Ask("What happened initially?", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.appendMessage(child.ID, "assistant", later, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := side.Ask("What was available when we started?", nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := side.read(providers.Call{Name: "thread_history", Arguments: map[string]any{"limit": 1}})
+	if err != nil || !strings.Contains(JSON(fresh), later) {
+		t.Fatal("explicit retrieval did not see fresh worker evidence", fresh, err)
+	}
+}
+
 func TestSideAnswersAsSoonAsRetrievalRepeatsTheSameEvidence(t *testing.T) {
 	const question = "What did the run establish?"
 	const evidence = "This measurement passed on the first attempt."
@@ -119,10 +159,13 @@ func TestSideAnswersAsSoonAsRetrievalRepeatsTheSameEvidence(t *testing.T) {
 	attempts := 0
 	engine, root := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		attempts++
-		if attempts <= 2 {
+		if attempts == 2 {
+			return responseCalls(providers.Call{ID: "agents", Name: "thread_agents", Arguments: map[string]any{}}), nil
+		}
+		if attempts <= 3 {
 			return responseCalls(providers.Call{ID: fmt.Sprint(attempts), Name: "thread_history", Arguments: map[string]any{"messageId": id}}), nil
 		}
-		if attempts != 3 || len(request.Tools) != 0 || !strings.Contains(JSON(request.Messages), evidence) ||
+		if attempts != 4 || len(request.Tools) != 0 || !strings.Contains(JSON(request.Messages), evidence) ||
 			request.Messages[len(request.Messages)-1].Content != question {
 			t.Fatal("repeated reads did not transition directly to a grounded answer")
 		}
@@ -138,7 +181,7 @@ func TestSideAnswersAsSoonAsRetrievalRepeatsTheSameEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	answer, err := session.Ask(question, nil)
-	if err != nil || answer != evidence || attempts != 3 {
+	if err != nil || answer != evidence || attempts != 4 {
 		t.Fatalf("unexpected result %q after %d inferences: %v", answer, attempts, err)
 	}
 }

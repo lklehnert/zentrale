@@ -57,6 +57,12 @@ var toolPolicies = map[string]toolPolicy{
 	"storage_list":         {},
 	"storage_quota":        {},
 	"subagent":             {},
+	"spawn_agent":          {},
+	"list_agents":          {Review: reviewNone},
+	"wait_agent":           {Review: reviewNone},
+	"report_to_parent":     {Review: reviewNone},
+	"close_agent":          {},
+	"resume_agent":         {},
 	"steer_agent":          {},
 	"inspect_agent":        {},
 	"question_answer":      {},
@@ -119,6 +125,25 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 	if !exists {
 		return nil, errors.New("unknown action")
 	}
+	if !subagentAllowsTool(agentRecord, request.Action) || readOnlySubagent(agentRecord) && request.Network {
+		return nil, errors.New("this read-only subagent cannot perform the requested action")
+	}
+	switch request.Action {
+	case "spawn_agent", "subagent":
+		if !canManageSubagents(agentRecord) {
+			return nil, errors.New("only main agents may create their own project subagents")
+		}
+	case "steer_agent", "close_agent", "resume_agent":
+		child, err := engine.directSubagent(agentRecord, stringArg(request.Arguments, "agentId"))
+		if err != nil {
+			return nil, err
+		}
+		if request.Action != "close_agent" {
+			if _, err := engine.subagentStopForParent(child.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	if err := validateToolArguments(request); err != nil {
 		return nil, structuralToolFeedback(ctx, request, err)
@@ -150,6 +175,15 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 
 	switch policy.Review {
 	case reviewRequired, reviewReadSnapshot:
+		if request.Action == "spawn_agent" || request.Action == "subagent" {
+			child, found, err := engine.existingSubagentSpawn(agentRecord, subagentSpawnKey(agentRecord, request.Arguments))
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				return child, nil
+			}
+		}
 		if policy.Review == reviewReadSnapshot {
 			result, err := engine.approvedRead(ctx, agentRecord, request.Arguments, request.Justification, request.Network)
 			observeProjectToolResult(ctx, request.Action, result)
@@ -245,8 +279,12 @@ func decodeNativeInteraction(call providers.Call) (interaction, error) {
 		requiredArgument = "query"
 	case "write_stdin":
 		requiredArgument = "id"
-	case "steer_agent":
+	case "steer_agent", "close_agent", "resume_agent":
 		requiredArgument = "agentId"
+	case "spawn_agent":
+		requiredArgument = "id"
+	case "list_agents", "wait_agent":
+		requiredArgument = ""
 	case "question_ask":
 		requiredArgument = "title"
 	case humanizerAction:
@@ -292,6 +330,9 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		return engine.runCodeMode(ctx, agentRecord, arguments)
 	case "tool_search":
 		query := stringArg(arguments, "query")
+		if readOnlySubagent(agentRecord) {
+			return searchToolCatalogFor(query, func(name string) bool { return subagentAllowsTool(agentRecord, name) }), nil
+		}
 		if agentRecord.Role != "approver" && engine.humanizerEnabled() {
 			return searchToolCatalog(query, humanizerToolHelp), nil
 		}
@@ -342,6 +383,10 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		if err != nil {
 			return nil, err
 		}
+		workdir, err := projectRelativeDirectory(arguments, "workdir")
+		if err != nil {
+			return nil, err
+		}
 
 		return engine.executeRemote(ctx, agentRecord, executionRequest{
 			Timeout:        timeout,
@@ -349,6 +394,7 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 			GPU:            boolArg(arguments, "gpu"),
 			Background:     boolArg(arguments, "background"),
 			Command:        stringArg(arguments, "command"),
+			Workdir:        workdir,
 			Network:        request.Network,
 			OutsideSandbox: boolArg(arguments, "outsideSandbox"),
 			YieldTime:      time.Duration(yield) * time.Millisecond,
@@ -411,8 +457,18 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		return engine.storageQuota(ctx, agentRecord, arguments)
 	case "machine_select":
 		return engine.selectProjectMachine(ctx, agentRecord, stringArg(arguments, "machineId"))
-	case "subagent":
+	case "subagent", "spawn_agent":
 		return engine.spawn(agentRecord, arguments)
+	case "list_agents":
+		return engine.listSubagents(ctx, agentRecord, arguments)
+	case "wait_agent":
+		return engine.waitForSubagents(ctx, agentRecord, arguments)
+	case "report_to_parent":
+		return engine.reportToParent(agentRecord, arguments)
+	case "close_agent":
+		return engine.closeSubagent(agentRecord, arguments)
+	case "resume_agent":
+		return engine.resumeSubagent(agentRecord, arguments)
 	case "steer_agent":
 		return engine.steerChildAgent(agentRecord, arguments)
 	case "inspect_agent":

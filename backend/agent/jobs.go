@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ type executionRequest struct {
 
 	Command        string
 	DisplayCommand string
+	Workdir        string                                       // Relative to the selected workspace.
 	Input          io.Reader                                    `json:"-"`
 	OpenInput      func(context.Context) (io.ReadCloser, error) `json:"-"`
 
@@ -162,6 +164,9 @@ func (engine *Engine) executeRemote(
 
 	response := result.(map[string]any)
 	response["nextCursor"], response["hasMore"], response["omittedBytes"] = read.NextCursor, read.HasMore, read.OmittedBytes
+	if request.Workdir != "" && request.Workdir != "." {
+		response["workdir"] = request.Workdir
+	}
 
 	if read.TailCursor != "" {
 		response["tailCursor"] = read.TailCursor
@@ -207,7 +212,7 @@ func (engine *Engine) startJob(
 		execution:       request,
 		sandbox:         sandbox,
 		connection:      connection,
-		launchDirectory: paths.Workspace,
+		launchDirectory: path.Join(paths.Workspace, request.Workdir),
 		job: domain.Job{
 			ID:        NewID(),
 			AgentID:   agentRecord.ID,
@@ -524,6 +529,9 @@ func (engine *Engine) jobToolArguments(
 	action string,
 	arguments map[string]any,
 ) (any, error) {
+	if _, grouped := arguments["ids"]; grouped && action == "job_wait" {
+		return engine.waitForJobGroup(ctx, agentRecord, arguments)
+	}
 	jobID := stringArg(arguments, "id")
 	var job domain.Job
 	if err := engine.Store.Load("job", jobID, &job); err != nil {
@@ -565,7 +573,8 @@ func (engine *Engine) jobToolArguments(
 		case <-running.done:
 		case <-timer.C:
 		case <-wakeChannel:
-			return map[string]string{"status": "interrupted", "reason": "new user instruction"}, nil
+			interruptToolBatchAtWait(ctx)
+			return map[string]string{"status": "interrupted", "reason": "new conversation input"}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

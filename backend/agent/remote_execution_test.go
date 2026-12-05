@@ -73,6 +73,49 @@ func shellPeerHandler(shell string, environment []string) testssh.CommandHandler
 	}
 }
 
+func TestExecCommandUsesReviewedWorkspaceDirectory(t *testing.T) {
+	var reviews atomic.Int32
+	engine, record, project := executionTestEngine(t, providerFunction(func(_ context.Context, req providers.Request) (providers.Result, error) {
+		reviews.Add(1)
+		if !strings.Contains(JSON(req.Messages), "workdir") {
+			t.Error("review omitted the requested working directory")
+		}
+		return providers.Result{Text: `{"allowed":true,"reason":"","blanket":false}`}, nil
+	}), shellPeerHandler("/bin/sh", os.Environ()))
+	const subdir = "folder with space"
+	if err := os.MkdirAll(filepath.Join(project.Directory, subdir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(project.Directory, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	command := func(workdir string) (any, error) {
+		return engine.dispatch(t.Context(), record, providers.Call{Name: "exec_command", Arguments: map[string]any{
+			"cmd": "printf working-directory > proof.txt", "workdir": workdir, "timeout_ms": 10000,
+		}})
+	}
+	if _, err := command("../other"); err == nil || reviews.Load() != 0 {
+		t.Fatal("invalid working directory reached review", err)
+	}
+	value, err := command(subdir)
+	if err != nil || !strings.Contains(JSON(value), `"status":"completed"`) ||
+		!strings.Contains(JSON(value), `"workdir":"folder with space"`) {
+		t.Fatal("workspace-relative command failed", value, err)
+	}
+	data, err := os.ReadFile(filepath.Join(project.Directory, subdir, "proof.txt"))
+	if err != nil || string(data) != "working-directory" {
+		t.Fatal("command did not run in the chosen directory", string(data), err)
+	}
+	value, err = command("outside")
+	if err != nil || !strings.Contains(JSON(value), "workdir resolves outside the project workspace") {
+		t.Fatal("working directory symlink was not rejected", value, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "proof.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("command ran outside its approved workspace", err)
+	}
+}
+
 func executionTestEngine(
 	t *testing.T,
 	provider providers.Client,

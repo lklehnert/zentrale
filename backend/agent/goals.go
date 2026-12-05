@@ -284,10 +284,11 @@ func (engine *Engine) CancelGoal(agentID, goalID string) error {
 	return nil
 }
 
-func (engine *Engine) goalForCompletion(agentID string) (*domain.Goal, error) {
+func (engine *Engine) goalForCompletion(record domain.Agent) (*domain.Goal, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
+	agentID := record.ID
 	goal, err := engine.CurrentGoal(agentID)
 	if err != nil {
 		return nil, err
@@ -299,6 +300,13 @@ func (engine *Engine) goalForCompletion(agentID string) (*domain.Goal, error) {
 
 	if goal != nil && (goal.Status == "paused" || goal.Status == "blocked") {
 		return goal, &goalStoppedError{Status: goal.Status, Reason: goal.Reason}
+	}
+
+	// A delegated report remains a claim for its parent to verify. Keep any
+	// explicit child goal above, but do not spin up a second audit of every
+	// ordinary helper turn before the parent can use or verify the result.
+	if record.Role == "subagent" {
+		return nil, nil
 	}
 
 	inputs, err := engine.Store.AgentInputs(agentID)

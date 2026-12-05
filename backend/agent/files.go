@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,9 @@ var patchScript string
 //go:embed scripts/workspace_inspection.py
 var workspaceInspectionScript string
 
+//go:embed scripts/workspace_instructions.py
+var workspaceInstructionsScript string
+
 // Include connection, VM preparation and helper I/O, not only the final read.
 // A stalled filesystem must not pin the agent (or its reviewer) indefinitely.
 const fileOperationTimeout = 60 * time.Second
@@ -39,14 +43,22 @@ func fileOperationScript(action string) string {
 		operation = patchScript
 	case workspaceInspectionAction:
 		operation = workspaceInspectionScript
+	case workspaceInstructionsAction:
+		operation = workspaceInstructionsScript
 	default:
 		return fileScript
 	}
-	// Keep the helper library's CLI inactive while loading the operation.
-	return "import sys, types\n" +
+	// Keep helper libraries' CLIs inactive while loading the operation.
+	libraries := "import sys, types\n" +
 		"file_helpers = types.ModuleType('zentrale_files')\n" +
 		"exec(" + JSON(fileScript) + ", file_helpers.__dict__)\n" +
-		"sys.modules['zentrale_files'] = file_helpers\n" + operation
+		"sys.modules['zentrale_files'] = file_helpers\n"
+	if action == workspaceInspectionAction {
+		libraries += "instruction_helpers = types.ModuleType('zentrale_workspace_instructions')\n" +
+			"exec(" + JSON(workspaceInstructionsScript) + ", instruction_helpers.__dict__)\n" +
+			"sys.modules['zentrale_workspace_instructions'] = instruction_helpers\n"
+	}
+	return libraries + operation
 }
 
 func fileReadOptions(arguments map[string]any) (map[string]int, error) {
@@ -103,7 +115,8 @@ func (engine *Engine) fileOperation(
 	defer func() {
 		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			warning := ""
-			if phase == "remote helper" && action != "read_file" && action != "list_files" && action != "view_image" && action != workspaceInspectionAction && action != patchPreviewAction {
+			if phase == "remote helper" && action != "read_file" && action != "list_files" && action != "view_image" &&
+				action != workspaceInspectionAction && action != workspaceInstructionsAction && action != patchPreviewAction {
 				warning = "; changes may already have been applied: read affected files before retrying"
 			}
 			err = fmt.Errorf("%s timed out during %s%s: %w", action, phase, warning, ctx.Err())
@@ -126,6 +139,8 @@ func (engine *Engine) fileOperation(
 		}
 	} else if action == workspaceInspectionAction {
 		payload = JSON(args["items"])
+	} else if action == workspaceInstructionsAction {
+		payload = JSON(map[string]any{"maxBytes": args["maxBytes"], "includeSkills": args["includeSkills"]})
 	}
 
 	target := stringArg(args, "machineId")
@@ -181,19 +196,23 @@ func (engine *Engine) fileOperation(
 	}
 
 	phase = "workspace preparation"
-	if err := prepareRemoteWorkspace(ctx, connection, project.Directory, temporaryDirectory); err != nil {
-		return nil, err
+	prepareInStage := remote.BuiltInMicroVMTarget(machine)
+	if !prepareInStage {
+		if err := prepareRemoteWorkspace(ctx, connection, project.Directory, temporaryDirectory); err != nil {
+			return nil, err
+		}
 	}
 
 	phase = "sandbox preparation"
-	command, level, err := engine.sandbox(ctx, connection, machine, remote.Execution{
+	command, level, err := engine.sandboxWithRecovery(ctx, connection, machine, remote.Execution{
 		AgentID:   agentRecord.ID,
 		ProjectID: project.ID,
-		Tooling:   image == nil && action != workspaceInspectionAction,
+		Tooling:   image == nil && action != workspaceInspectionAction && action != workspaceInstructionsAction,
 
 		Workspace: project.Directory,
 
 		TemporaryDirectory: temporaryDirectory,
+		PrepareWorkspace:   prepareInStage,
 
 		Command:   command,
 		VMCommand: vmCommand,
@@ -201,12 +220,15 @@ func (engine *Engine) fileOperation(
 		Network: network,
 
 		OutsideSandbox: outside,
-	})
+	}, action != workspaceInstructionsAction)
 	if err != nil {
 		return nil, err
 	}
 	if action == workspaceInspectionAction && level != remote.SandboxMicroVM && level != remote.SandboxBubblewrap {
 		return nil, errors.New("inspect_workspace requires a configured sandbox; use individually reviewed reads on this machine")
+	}
+	if action == workspaceInstructionsAction && level != remote.SandboxMicroVM && level != remote.SandboxBubblewrap {
+		return nil, errors.New("workspace_instructions requires a configured sandbox; use individually reviewed reads on this machine")
 	}
 
 	if err := engine.rememberExecutionSandbox(machine, level, outside); err != nil {
@@ -299,7 +321,7 @@ func (engine *Engine) activeGrants(ctx context.Context, agentRecord domain.Agent
 		if err == nil &&
 			data["sha256"] == permission.Hash &&
 			data["machineId"] == permission.MachineID &&
-			data["sandbox"] != "none" && permission.Revision == engine.instructionRevision(agentRecord.ProjectID) {
+			data["sandbox"] != "none" && permission.Revision == engine.approvalRevision(agentRecord) {
 			active = append(active, permission)
 		} else {
 			engine.revokeReadGrant(agentRecord.ID, permission)
@@ -316,7 +338,7 @@ func (engine *Engine) approvedRead(
 	justification string,
 	network bool,
 ) (any, error) {
-	revision := engine.instructionRevision(agentRecord.ProjectID)
+	revision := engine.approvalRevision(agentRecord)
 	// Only the harness sees a file before approval. The bytes returned to the main
 	// agent are exactly those whose digest was reviewed, including external edits.
 	data, err := engine.file(ctx, agentRecord, "read_file", args, false, false)
@@ -332,8 +354,11 @@ func (engine *Engine) approvedRead(
 	permission, ok := engine.grants[agentRecord.ID][filename]
 	engine.mu.Unlock()
 
-	if engine.instructionRevision(agentRecord.ProjectID) != revision {
+	if engine.approvalRevision(agentRecord) != revision {
 		return nil, errors.New("user instructions changed; request the file again")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	if !network && level != "none" && ok && permission.Hash == hash && permission.MachineID == machine && permission.Revision == revision {
@@ -353,6 +378,16 @@ func (engine *Engine) approvedRead(
 	reviewed["sha256"] = hash
 	reviewed["sandbox"] = level
 	reviewed["machineId"] = machine
+	state, _ := ctx.Value(toolFeedbackKey{}).(*toolFeedback)
+	reusable := state != nil && !network && hash != "" && (level == remote.SandboxMicroVM || level == remote.SandboxBubblewrap)
+	var observation [32]byte
+	if reusable {
+		observation = sha256.Sum256([]byte(JSON([]any{"read_file", agentRecord.ID, agentRecord.ProjectID, revision, justification, reviewed, filename})))
+		if state.observationReviewed(observation) {
+			delete(data, "sha256")
+			return data, nil
+		}
+	}
 	blanket, err := engine.approve(
 		ctx,
 		agentRecord,
@@ -367,12 +402,15 @@ func (engine *Engine) approvedRead(
 		return nil, err
 	}
 
-	if engine.instructionRevision(agentRecord.ProjectID) != revision {
+	if engine.approvalRevision(agentRecord) != revision {
 		return nil, errors.New("user instructions changed; request the file again")
 	}
 
 	if blanket && level != "none" {
 		engine.rememberReadGrant(agentRecord, filename, hash, machine, revision)
+	}
+	if reusable {
+		state.rememberObservations([][32]byte{observation})
 	}
 
 	delete(data, "sha256")
@@ -381,7 +419,7 @@ func (engine *Engine) approvedRead(
 }
 
 func (engine *Engine) reviewAndApplyPatch(ctx context.Context, agent domain.Agent, request interaction) (any, error) {
-	revision := engine.instructionRevision(agent.ProjectID)
+	revision := engine.approvalRevision(agent)
 	patch := stringArg(request.Arguments, "input")
 	// Add-only patches already show their entire contents. For updates, read
 	// the nearby unchanged lines once instead of paying for a reviewer round
@@ -398,7 +436,7 @@ func (engine *Engine) reviewAndApplyPatch(ctx context.Context, agent domain.Agen
 		request.patchPreview = preview["files"]
 		ctx = context.WithValue(ctx, reviewedPatchKey{}, fingerprint)
 	}
-	if engine.instructionRevision(agent.ProjectID) != revision {
+	if engine.approvalRevision(agent) != revision {
 		return nil, errors.New("user instructions changed; request the patch again")
 	}
 
@@ -408,7 +446,7 @@ func (engine *Engine) reviewAndApplyPatch(ctx context.Context, agent domain.Agen
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if engine.instructionRevision(agent.ProjectID) != revision {
+	if engine.approvalRevision(agent) != revision {
 		return nil, errors.New("user instructions changed; request the patch again")
 	}
 	return engine.runTool(ctx, agent, request)

@@ -74,12 +74,19 @@ func (engine *Engine) runCodeMode(
 	receipts := []codeModeReceipt{}
 	var connectionFailure *ProjectConnectionError
 	names := codeModeTools()
-	if engine.humanizerEnabled() {
+	if readOnlySubagent(agent) {
+		names = slices.DeleteFunc(names, func(name string) bool { return !subagentAllowsTool(agent, name) })
+	} else if engine.humanizerEnabled() {
 		names = append(names, humanizerAction)
 	}
 	result, err := codemode.Run(ctx, stringArg(arguments, "code"), names, func(ctx context.Context, name string, args map[string]any) (any, error) {
 		if connectionFailure != nil {
 			return nil, connectionFailure
+		}
+		if toolBatchInterrupted(ctx) {
+			receipts = append(receipts, codeModeReceipt{Call: len(receipts) + 1, Tool: name, Status: "not_started"})
+			failures = append(failures, name+": "+errToolWaitInterrupted.Error())
+			return nil, errToolWaitInterrupted
 		}
 
 		call := codeModeCall(name, args)
@@ -176,8 +183,15 @@ func (engine *Engine) runCodeMode(
 }
 
 func searchToolCatalog(query string, additionalEntries ...string) []string {
+	return searchToolCatalogFor(query, nil, additionalEntries...)
+}
+
+func searchToolCatalogFor(query string, available func(string) bool, additionalEntries ...string) []string {
 	terms := strings.Fields(strings.ToLower(query))
 	exact := []string{}
+	if available == nil && len(terms) == 1 && terms[0] == "environment" {
+		exact = append(exact, workspaceEnvironmentHelp)
+	}
 	result := []string{}
 	for _, line := range append(strings.Split(toolHelp, "\n"), additionalEntries...) {
 		if !strings.Contains(line, "{") {
@@ -186,6 +200,9 @@ func searchToolCatalog(query string, additionalEntries ...string) []string {
 
 		lower := strings.ToLower(line)
 		name, _, _ := strings.Cut(lower, " ")
+		if available != nil && !available(name) {
+			continue
+		}
 		if slices.Contains(terms, name) {
 			exact = append(exact, line)
 			continue

@@ -55,8 +55,13 @@ func TestBackgroundGPUJobsOverlapOnDifferentHostsWithoutChangingDefault(t *testi
 
 			switch {
 			case strings.Contains(plain, " 'ensure'"):
-				fmt.Fprintln(stdout, "microvm")
+				t.Error("staging a built-in GPU job repeated its prerequisite probe")
+				return 1
 			case strings.Contains(plain, " 'stage'"):
+				if !strings.Contains(plain, "mkdir -p -- ") || !strings.Contains(plain, "prepare_project_scratch") {
+					t.Error("the stage call did not include host workspace preparation")
+					return 1
+				}
 				if id == "gpu-0" {
 					fmt.Fprintln(stderr, "VFIO group is held by another persistent VM")
 					return 1

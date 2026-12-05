@@ -18,14 +18,14 @@ func TestToolPolicyPreservesReviewAndDiscoveryBoundaries(t *testing.T) {
 		reviewRequired: `apply_patch list_files write_file delete_file exec python
 			venv_create packages_install microvm_info container websearch
 			webfetch github clone_source source_git machine_list machine_properties
-			machine_select resource_list storage_list storage_quota subagent steer_agent
+			machine_select resource_list storage_list storage_quota subagent spawn_agent close_agent resume_agent steer_agent
 			inspect_agent question_answer huggingface_files huggingface_download`,
 		reviewReadSnapshot: `read_file`,
 		reviewInHandler:    `inspect_workspace view_image write_stdin mcp_connect mcp_list mcp_tools mcp_call mcp_disconnect humanize_text run_hosted_model`,
 		reviewNone: `code_mode tool_search approval_clarify context_clear context_rotate
 			context_compact instructions_read update_plan create_goal get_goal update_goal
 			tool_output thread_history teamwork note_save note_list note_read note_delete question_ask question_list
-			question_withdraw job_status job_logs job_wait job_stop venv_cleanup huggingface_status`,
+			question_withdraw job_status job_logs job_wait job_stop venv_cleanup huggingface_status list_agents wait_agent report_to_parent`,
 	}
 	network := strings.Fields("packages_install websearch webfetch github clone_source huggingface_files huggingface_download")
 	lifetime := strings.Fields("exec python venv_create packages_install container source_git clone_source huggingface_download")

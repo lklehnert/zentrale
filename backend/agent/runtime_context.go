@@ -28,7 +28,7 @@ func (engine *Engine) captureRuntimeContext(ctx context.Context, agent domain.Ag
 			return nil, err
 		}
 
-		sources, err := engine.listAll("source", &agent.ProjectID)
+		sources, err := engine.listAll("source", &agent.ProjectID, "id", "name", "projectRoot", "readOnly", "repositoryName", "url")
 		if err != nil {
 			return nil, err
 		}
@@ -81,14 +81,14 @@ func (engine *Engine) captureRuntimeContext(ctx context.Context, agent domain.Ag
 			}
 		}
 
-		state["project"] = project
+		state["project"] = map[string]string{"id": project.ID, "name": project.Name, "directory": project.Directory}
 		state["mcpServers"] = engine.mcpServersFor(agent.ID)
 		goal, err := engine.CurrentGoal(agent.ID)
 		if err != nil {
 			return nil, err
 		}
 
-		state["goal"] = goal
+		state["goal"] = runtimeGoal(goal)
 		board, err := engine.CurrentTeamwork(agent.ID)
 		if err != nil {
 			return nil, err
@@ -139,6 +139,22 @@ func (engine *Engine) captureRuntimeContext(ctx context.Context, agent domain.Ag
 	}
 
 	return snapshots, nil
+}
+
+func runtimeGoal(goal *domain.Goal) any {
+	if goal == nil {
+		return nil
+	}
+	objective, _ := outputPreview(goal.Objective, 1200)
+	reason, _ := outputPreview(goal.Reason, 600)
+	view := map[string]any{
+		"id": goal.ID, "status": goal.Status, "objective": objective,
+		"reason": reason, "blocker": goal.Blocker, "requestedStatus": goal.RequestedStatus,
+	}
+	if objective != goal.Objective || reason != goal.Reason || goal.Evidence != "" {
+		view["details"] = "Read the complete goal and evidence with get_goal."
+	}
+	return view
 }
 
 func (engine *Engine) runningJobContext(agentID string) []map[string]string {

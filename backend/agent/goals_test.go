@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
@@ -94,6 +95,51 @@ func TestGoalReviewBoundsEvidenceAndSendsTheCandidateOnce(t *testing.T) {
 		evidence[0]["callId"] == "0" || !strings.Contains(JSON(evidence[len(evidence)-1]), "actual verification") ||
 		strings.Count(JSON(view), candidate.Content) != 1 {
 		t.Fatal("goal-review projection lost recent evidence or exceeded its optional history budget")
+	}
+}
+
+func TestGoalReviewLongCommandsKeepEvidenceAndOriginalAuthority(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	original := domain.Message{ID: "original-goal-task", AgentID: record.ID, Role: "user", Content: "Verify the test result and preserve unrelated files."}
+	if err := engine.persistMessage(original, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Store.Save("instruction", original.ID, record.ProjectID, instructionRecord(record, original)); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.appendMessage(record.ID, "assistant", "Original checksum abc123", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	command := strings.Repeat("echo setup-line\n", 1200) + "printf verified"
+	wire := responseCalls(providers.Call{ID: "verification-call", Name: "exec_command", Arguments: map[string]any{"cmd": command}}).Wire
+	if err := engine.appendMessage(record.ID, "assistant", "", wire, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.appendMessage(record.ID, "tool", "Test verification succeeded.", "", "verification-call", "exec_command"); err != nil {
+		t.Fatal(err)
+	}
+	job := domain.Job{ID: "verification-job", AgentID: record.ID, Status: "completed", Command: command}
+	if err := engine.Store.Save("job", job.ID, record.ID, job); err != nil {
+		t.Fatal(err)
+	}
+	goal := domain.Goal{ID: "goal", Objective: original.Content, Origin: "task", SourceInputIDs: []string{original.ID}}
+	view, err := engine.goalReviewContext(t.Context(), record, goal, domain.Message{Content: "Verified."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := JSON(view)
+	for _, marker := range []string{"Original checksum abc123", "Test verification succeeded.", "verification-call",
+		`"field":"calls"`, `"preview":true`, `"objectiveMessageId":"original-goal-task"`} {
+		if !strings.Contains(encoded, marker) {
+			t.Fatalf("audit lost %s", marker)
+		}
+	}
+	if strings.Count(encoded, original.Content) != 1 || strings.Contains(encoded, "printf verified") || len(encoded) > goalReviewHistoryBytes {
+		t.Fatal("audit duplicated authority or the complete command")
+	}
+	value, err := engine.Inspect(t.Context(), record, "job_status", map[string]any{"id": job.ID})
+	if err != nil || value.(domain.Job).Command != command {
+		t.Fatal("original command cannot be inspected", err)
 	}
 }
 
@@ -395,13 +441,19 @@ func TestInvalidGoalAuditCannotCompleteOrBlockAUserTask(t *testing.T) {
 func TestSteeringSupersedesAnInFlightGoalVerdict(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	mainTurns, audits := 0, 0
-	engine.Provider = providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+	engine.Provider = providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
 		if request.System == goalReviewInstructions {
 			audits++
 
 			if audits == 1 {
 				if err := engine.Prompt(record.ID, "Additional requirement: preserve the second deliverable"); err != nil {
 					t.Error(err)
+				}
+				select {
+				case <-ctx.Done():
+					return providers.Result{}, ctx.Err()
+				case <-time.After(2 * time.Second):
+					t.Error("new input did not cancel the old audit")
 				}
 			} else if !strings.Contains(JSON(request.Messages), "second deliverable") {
 				t.Error("fresh requirements missing from resumed audit")

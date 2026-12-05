@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -90,8 +91,7 @@ func (engine *Engine) approve(
 	defer cancel()
 	defer review.finish(engine)
 	review.phase = "review preparation"
-	scope := instructionScopeID(agentRecord)
-	revision := engine.instructionRevision(scope)
+	revision := engine.approvalRevision(agentRecord)
 
 	reviewContext, err := engine.approvalContext(agentRecord, request)
 	if err != nil {
@@ -114,7 +114,7 @@ func (engine *Engine) approve(
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if engine.instructionRevision(scope) != revision {
+	if engine.approvalRevision(agentRecord) != revision {
 		return false, errors.New("user instructions changed during review; request approval again")
 	}
 
@@ -206,26 +206,49 @@ func (engine *Engine) inspectForApprover(
 	mainAgent, approver domain.Agent,
 	calls []providers.Call,
 ) error {
-	for _, call := range calls {
+	for len(calls) != 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		value, inspectionError := engine.executeInspection(ctx, mainAgent, approver, call)
-		content := JSON(value)
-
-		if inspectionError != nil {
-			content = JSON(map[string]any{"error": inspectionError.Error()})
+		count := 1
+		if len(calls) > 1 && canOverlapInspection(calls[0]) && canOverlapInspection(calls[1]) {
+			count = 2
 		}
-
-		if err := engine.appendMessage(approver.ID, "tool", content, "", call.ID, call.Name); err != nil {
-			return fmt.Errorf("persist inspection result: %w", err)
+		var results [2]string
+		inspect := func(index int) {
+			value, err := engine.executeInspection(ctx, mainAgent, approver, calls[index])
+			if err != nil {
+				value = map[string]any{"error": err.Error()}
+			}
+			results[index] = JSON(value)
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		var other sync.WaitGroup
+		if count == 2 {
+			other.Go(func() { inspect(1) })
 		}
+		inspect(0)
+		other.Wait()
+		for i, call := range calls[:count] {
+			if err := engine.appendMessage(approver.ID, "tool", results[i], "", call.ID, call.Name); err != nil {
+				return fmt.Errorf("persist inspection result: %w", err)
+			}
+		}
+		calls = calls[count:]
 	}
+	return ctx.Err()
+}
 
-	return nil
+// Context changes, private notes and nested batches keep a sequential boundary.
+func canOverlapInspection(call providers.Call) bool {
+	if call.Name != "inspect" {
+		return false
+	}
+	switch stringArg(call.Arguments, "action") {
+	case "read_file", "list_files", "history", "instructions", "goal", "job_status", "job_logs", "resource_list":
+		return true
+	default:
+		return false
+	}
 }
 
 func (engine *Engine) executeInspection(

@@ -13,7 +13,7 @@ type toolFeedback struct {
 	fingerprint          [32]byte
 	count                int
 	observations         projectObservations
-	workspaceInspections map[[32]byte]bool
+	reviewedObservations map[[32]byte]bool
 }
 
 func withToolFeedback(ctx context.Context) context.Context {
@@ -23,20 +23,20 @@ func withToolFeedback(ctx context.Context) context.Context {
 // Reuse covers only the exact observation already disclosed to this agent.
 // A new snapshot is captured before lookup and a new instruction revision uses
 // a distinct key, even when the file contents have not changed.
-func (state *toolFeedback) workspaceInspectionReviewed(scope [32]byte) bool {
+func (state *toolFeedback) observationReviewed(scope [32]byte) bool {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
-	return state.workspaceInspections[scope]
+	return state.reviewedObservations[scope]
 }
 
-func (state *toolFeedback) rememberWorkspaceInspections(keys [][32]byte) {
+func (state *toolFeedback) rememberObservations(keys [][32]byte) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
-	if state.workspaceInspections == nil || len(state.workspaceInspections)+len(keys) > 64 {
-		state.workspaceInspections = make(map[[32]byte]bool)
+	if state.reviewedObservations == nil || len(state.reviewedObservations)+len(keys) > 64 {
+		state.reviewedObservations = make(map[[32]byte]bool)
 	}
 	for _, key := range keys {
-		state.workspaceInspections[key] = true
+		state.reviewedObservations[key] = true
 	}
 }
 

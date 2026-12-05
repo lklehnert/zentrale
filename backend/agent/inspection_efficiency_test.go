@@ -3,12 +3,65 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
+
+func TestIndependentReviewReadsOverlapAndKeepCallOrder(t *testing.T) {
+	secondReached := make(chan struct{})
+	var rounds int
+	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+		rounds++
+		if rounds == 1 {
+			read := func(id, filename string) providers.Call {
+				return providers.Call{ID: id, Name: "inspect", Arguments: map[string]any{
+					"action": "read_file", "arguments": JSON(map[string]string{"path": filename}),
+				}}
+			}
+			return responseCalls(read("first", "first.txt"), read("second", "second.txt")), nil
+		}
+		var results []domain.Message
+		for _, message := range request.Messages {
+			if message.Role == "tool" {
+				results = append(results, message)
+			}
+		}
+		if len(results) != 2 || results[0].CallID != "first" || !strings.Contains(results[0].Content, "first evidence") ||
+			results[1].CallID != "second" || !strings.Contains(results[1].Content, "second evidence") {
+			t.Error("independent results are missing or out of call order", results)
+		}
+		return providers.Result{Text: `{"allowed":true,"reason":"Verified both observations"}`}, nil
+	})
+	shell := shellPeerHandler("/bin/sh", os.Environ())
+	engine, record, _ := executionTestEngine(t, provider, func(command string, stdin io.Reader, stdout, stderr io.Writer) int {
+		switch {
+		case strings.Contains(command, "def read_file(filename") && strings.Contains(command, "first.txt"):
+			select {
+			case <-secondReached:
+			case <-time.After(5 * time.Second):
+				t.Error("independent second read waited for the first read to finish")
+				return 1
+			}
+			fmt.Fprintln(stdout, `{"content":"first evidence"}`)
+			return 0
+		case strings.Contains(command, "def read_file(filename") && strings.Contains(command, "second.txt"):
+			close(secondReached)
+			fmt.Fprintln(stdout, `{"content":"second evidence"}`)
+			return 0
+		default:
+			return shell(command, stdin, stdout, stderr)
+		}
+	})
+	if _, err := engine.approve(t.Context(), record, interaction{Action: "write_file", Arguments: map[string]any{"path": "result.txt"}}); err != nil || rounds != 2 {
+		t.Fatal("review did not complete after one paired inspection round", rounds, err)
+	}
+}
 
 func TestReviewerHistoryIsBoundedAndExactEvidenceRemainsRecoverable(t *testing.T) {
 	engine, record := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {

@@ -25,6 +25,9 @@ func (engine *Engine) listAll(kind string, parent *string, fields ...string) ([]
 }
 
 func (engine *Engine) Emit(kind, agentID string, value any) {
+	if kind == "agent" {
+		engine.signalSubagentStatus(agentID)
+	}
 	event, err := engine.Store.AppendEvent(kind, agentID, JSON(value))
 	if err != nil {
 		return

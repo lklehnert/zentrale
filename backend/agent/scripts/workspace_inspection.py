@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from zentrale_files import ToolInputError, read_file, run_cli
+from zentrale_workspace_instructions import workspace_instructions
 
 MAX_INPUT = 16 * 1024
 MAX_OUTPUT = 8000
@@ -76,6 +77,9 @@ def inspect_item(root, item, budget):
     action, filename = item["action"], item["path"]
     result = {"action": action, "path": filename}
     try:
+        if action == "instructions":
+            result.update(workspace_instructions(root, filename, budget))
+            return result
         if action not in ("read", "search", "files"):
             raise ToolInputError("unknown workspace inspection")
         with workspace_path(root, filename, directory=action != "read") as target:

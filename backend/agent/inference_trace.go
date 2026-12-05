@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,9 +16,21 @@ import (
 )
 
 type inferencePrefix struct {
-	id            string
-	configuration [32]byte
-	messages      [][32]byte
+	id                 string
+	configuration      [32]byte
+	messages           [][32]byte
+	projectStart       int
+	observationAnchors []string
+	model              domain.ModelChoice
+}
+
+func (engine *Engine) newProjectPrompt(agentID string, model domain.ModelChoice) *projectPrompt {
+	engine.inferenceMu.Lock()
+	defer engine.inferenceMu.Unlock()
+	if previous, found := engine.inferencePrefixes[agentID+":main"]; found && previous.model == model {
+		return &projectPrompt{start: previous.projectStart, observationAnchors: slices.Clone(previous.observationAnchors)}
+	}
+	return &projectPrompt{start: -1}
 }
 
 // Installation-wide requests use a destination chosen in global settings rather
@@ -74,6 +87,9 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 	if settle != nil {
 		defer func() { settle(settled) }()
 	}
+	if err := engine.admitSamplingRequest(ctx, request.SingleAttempt); err != nil {
+		return providers.Result{}, err
+	}
 
 	started := time.Now()
 	trace := domain.InferenceTrace{ID: NewID(), AgentID: agentID, ProviderID: request.Config.ID, ModelID: request.Model.ID,
@@ -86,13 +102,18 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 			account = request.Config.OAuth.AccessToken
 		}
 	}
-	prefix := inferencePrefix{id: trace.ID, configuration: sha256.Sum256([]byte(JSON([]any{
+	prefix := inferencePrefix{id: trace.ID, projectStart: -1, configuration: sha256.Sum256([]byte(JSON([]any{
 		request.Config.ID, request.Config.BaseURL, request.Config.AuthMode, request.Config.ResponsesTransport, request.Config.PromptCacheMode, account, request.Model.ID,
 		request.ReasoningLevel, request.System, request.Tools, request.OutputSchema,
 	})))}
 	var prompt *projectPrompt
 	if purpose == "main" {
 		prompt, _ = ctx.Value(projectPromptKey{}).(*projectPrompt)
+		if prompt != nil {
+			prefix.projectStart = prompt.start
+			prefix.observationAnchors = slices.Clone(prompt.observationAnchors)
+			prefix.model = domain.ModelChoice{ProviderID: request.Config.ID, ModelID: request.Model.ID, ReasoningLevel: request.ReasoningLevel}
+		}
 	}
 	for _, message := range request.Messages {
 		prefix.messages = append(prefix.messages, sha256.Sum256([]byte(JSON([]any{message.Role, message.Content, message.Wire, message.CallID, message.ToolName, message.Attachments}))))

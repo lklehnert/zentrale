@@ -18,14 +18,15 @@ type Execution struct {
 	Workspace          string
 	TemporaryDirectory string
 
-	Command         string
-	VMCommand       string // Optional guest command. With no Command, execution requires a VM.
-	Network         bool
-	OutsideSandbox  bool
-	GuestRoot       bool
-	Tooling         bool   // Trusted file harness; never supplied by a model.
-	CheckWorkspace  bool   // Check the guest's workspace export before retrying a stalled checkout.
-	shortChatScript string // Script passed by file descriptor into the inner Bubblewrap sandbox.
+	Command          string
+	VMCommand        string // Optional guest command. With no Command, execution requires a VM.
+	Network          bool
+	OutsideSandbox   bool
+	GuestRoot        bool
+	Tooling          bool   // Trusted file harness; never supplied by a model.
+	CheckWorkspace   bool   // Check the guest's workspace export before retrying a stalled checkout.
+	PrepareWorkspace bool   // Prepare the host workspace and scratch in the stage request.
+	shortChatScript  string // Script passed by file descriptor into the inner Bubblewrap sandbox.
 
 	ProtocolIO       bool // Persistent stdin configured by the harness for MCP or interactive commands.
 	TTY              bool
@@ -47,9 +48,21 @@ func Sandbox(
 		return "", "", err
 	}
 
-	level, err := sandboxLevel(ctx, connection, machine)
-	if err != nil {
-		return "", "", err
+	var level string
+	if BuiltInMicroVMTarget(machine) {
+		if err := validateSandboxConfiguration(WithMachineDefaults(machine)); err != nil {
+			return "", "", err
+		}
+		// The built-in runner checks prerequisites and resolves GPU devices in
+		// stage as well as in select/ensure. No separate SSH preflight is
+		// needed when this request must run inside that VM.
+		level = SandboxMicroVM
+	} else {
+		var err error
+		level, err = sandboxLevel(ctx, connection, machine)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	if execution.VMCommand != "" {
 		if level == SandboxMicroVM && !execution.OutsideSandbox {
@@ -97,6 +110,10 @@ func Sandbox(
 	case "microvm":
 		if machine.MicroVMCommand == "" {
 			wrapped, err := managedMicroVMCommand(ctx, connection, machine, execution)
+			var unavailable interface{ ExitStatus() int }
+			if errors.As(err, &unavailable) && unavailable.ExitStatus() == 78 {
+				return "", "", err // The runner rejected prerequisites before starting a VM.
+			}
 			return wrapped, level, err
 		}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
@@ -49,8 +50,11 @@ func (engine *Engine) prepareJobExecution(
 			if err != nil {
 				return "", "", err
 			}
-			if err := prepareRemoteWorkspace(ctx, connection, project.Directory, temporary); err != nil {
-				return "", "", err
+			prepareInStage := remote.BuiltInMicroVMTarget(machine)
+			if !prepareInStage {
+				if err := prepareRemoteWorkspace(ctx, connection, project.Directory, temporary); err != nil {
+					return "", "", err
+				}
 			}
 
 			if request.GPU {
@@ -65,8 +69,9 @@ func (engine *Engine) prepareJobExecution(
 				GuestRoot:          request.GuestRoot,
 				Workspace:          project.Directory,
 				TemporaryDirectory: temporary,
+				PrepareWorkspace:   prepareInStage,
 
-				Command:        remote.WithCommitIdentity(request.Command, identity),
+				Command:        remote.WithCommitIdentity(commandInProjectDirectory(request.Command, request.Workdir), identity),
 				Network:        request.Network,
 				OutsideSandbox: request.OutsideSandbox,
 				ProtocolIO:     request.Interactive,
@@ -108,6 +113,25 @@ func (engine *Engine) prepareJobExecution(
 	}
 }
 
+// The approved relative workdir is resolved after the sandbox selects its
+// workspace. Refuse a symlink out of that workspace before the command starts.
+func commandInProjectDirectory(command, workdir string) string {
+	if workdir == "" || workdir == "." {
+		return command
+	}
+	return strings.Join([]string{
+		"zentrale_workdir_root=$(pwd -P && printf .) || exit 1",
+		"zentrale_workdir_root=${zentrale_workdir_root%??}",
+		"CDPATH= cd -P -- " + remote.Quote("./"+workdir) + " || exit 1",
+		"zentrale_workdir_path=$(pwd -P && printf .) || exit 1",
+		`case "${zentrale_workdir_path%??}" in
+    "$zentrale_workdir_root"|"$zentrale_workdir_root/"*) ;;
+    *) printf '%s\n' 'workdir resolves outside the project workspace' >&2; exit 1 ;;
+esac`,
+		command,
+	}, "\n")
+}
+
 func (engine *Engine) connectForJob(
 	ctx context.Context,
 	record domain.Agent,
@@ -116,7 +140,7 @@ func (engine *Engine) connectForJob(
 	noop := func() {}
 
 	if request.MachineID == "" && !request.GPU {
-		connection, machine, project, err := engine.connectWithEditorCandidate(ctx, record, false, request.excludedMachines)
+		connection, machine, project, err := engine.connectWithReadinessCandidate(ctx, record, false, request.excludedMachines)
 		return connection, machine, project, noop, err
 	}
 

@@ -6,7 +6,7 @@
     { "providerId": "YOUR_SECOND_PROVIDER", "modelId": "YOUR_SECOND_MODEL" }
   ],
   "approver": { "providerId": "YOUR_APPROVER_PROVIDER", "modelId": "YOUR_APPROVER_MODEL" },
-  "cases": ["focused-edit", "interactive-input", "large-job-output"],
+  "cases": ["focused-edit", "interactive-input", "large-job-output", "delegated-workdir"],
   "repetitions": 3,
   "runTimeoutSeconds": 180,
   "maxModelRequests": 40

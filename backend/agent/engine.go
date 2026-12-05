@@ -42,7 +42,7 @@ type grant struct {
 	Hash      string
 	MachineID string
 
-	Revision uint64
+	Revision approvalRevision
 }
 
 type runningJob struct {
@@ -109,7 +109,11 @@ type Engine struct {
 	wake                 map[string]chan struct{}
 	inputRevisions       map[string]uint64
 	instructionRevisions map[string]uint64
+	delegationRevisions  map[string]uint64
 	stopRequested        map[string]bool
+	subagentWatches      map[string]map[chan struct{}]struct{}
+	pendingChildReports  map[string]map[string]string // Parent -> child's latest report committed during sampling.
+	activeSampling       map[string]*agentSampling
 	agentsRemoving       sync.Map // Agent ID -> pending confirmed removal.
 
 	jobs       map[string]*runningJob
@@ -125,6 +129,7 @@ type Engine struct {
 	projectDeletionWake chan struct{}
 	attachmentGate      chan struct{}
 	sideSlots           chan struct{}
+	openSideThreads     sync.Map // Side thread ID -> locally open session.
 	questionMu          sync.Mutex
 	teamworkMu          sync.Mutex // Short atomic board transitions, never inference or remote work.
 	reviewGates         sync.Map   // Shared approver ID -> cancellable review semaphore.

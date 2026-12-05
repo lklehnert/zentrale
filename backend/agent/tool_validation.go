@@ -13,6 +13,11 @@ import (
 // passing this check never grants permission or proves a mutation will succeed.
 func validateToolArguments(request interaction) error {
 	switch request.Action {
+	case "spawn_agent", "subagent":
+		return validateSubagentSpawn(request.Arguments, request.Action == "spawn_agent")
+	case "exec":
+		_, err := projectRelativeDirectory(request.Arguments, "workdir")
+		return err
 	case "note_save":
 		title := stringArg(request.Arguments, "title")
 		if title == "" || utf8.RuneCountInString(title) > 30 || utf8.RuneCountInString(stringArg(request.Arguments, "content")) > 350 {

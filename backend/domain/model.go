@@ -294,6 +294,7 @@ type Agent struct {
 	BranchMessageLineageID string `json:"branchMessageLineageId,omitempty"`
 
 	Role       string `json:"role"`
+	AgentType  string `json:"agentType,omitempty"` // The immutable specialization of a delegated worker.
 	ProviderID string `json:"providerId"`
 	ModelID    string `json:"modelId"`
 

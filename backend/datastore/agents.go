@@ -1,12 +1,60 @@
 package datastore
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 )
+
+// AgentInstructions accepts the verified scope and recipients from the caller.
+// Keep full original instructions in delivery order for independent review.
+func (instance *Instance) AgentInstructions(scopeID, rootAgentID, recipientID string) ([]map[string]any, error) {
+	return instance.queryResources(`SELECT data FROM resources WHERE kind='instruction' AND parent_id=?
+		AND json_extract(data,'$.agentId') IN (?,?) ORDER BY created_at,id`, scopeID, rootAgentID, recipientID)
+}
+
+func (instance *Instance) DirectSubagents(ctx context.Context, parentID, projectID string, limit, offset int) ([]domain.Agent, error) {
+	if instance == nil || instance.Closed() {
+		return nil, errClosed
+	}
+	rows, err := instance.readDB().QueryContext(ctx, `SELECT data FROM resources
+		WHERE kind='agent' AND parent_id=? AND json_extract(data,'$.parentId')=?
+		AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.role')='subagent'
+		ORDER BY CASE json_extract(data,'$.status') WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END,
+		created_at DESC,id DESC LIMIT ? OFFSET ?`, projectID, parentID, projectID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	children := []domain.Agent{}
+	for rows.Next() {
+		var data []byte
+		var child domain.Agent
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &child); err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	return children, rows.Err()
+}
+
+func (instance *Instance) ActiveSubagentCount(parentID, projectID string) (int, error) {
+	if instance == nil || instance.Closed() {
+		return 0, errClosed
+	}
+	var active int
+	err := instance.readDB().QueryRow(`SELECT count(*) FROM resources
+		WHERE kind='agent' AND parent_id=? AND json_extract(data,'$.parentId')=?
+		AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.role')='subagent'
+		AND json_extract(data,'$.status')='running'`, projectID, parentID, projectID).Scan(&active)
+	return active, err
+}
 
 // WriteAgentRun publishes status and phase together. A retiring engine may
 // finish after the replacement has claimed the same agent during a rollout.

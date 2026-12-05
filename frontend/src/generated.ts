@@ -1,5 +1,6 @@
 // Generated from the Go GraphQL schema. Run make generate.
 export type Agent = {
+  agentType: string;
   approverId: string;
   branchMessageId: string;
   branchMessageLineageId: string;

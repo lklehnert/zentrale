@@ -85,7 +85,7 @@ func (engine *Engine) approvedImage(ctx context.Context, record domain.Agent, re
 		return nil, errProjectImageBudget
 	}
 
-	revision := engine.instructionRevision(record.ProjectID)
+	revision := engine.approvalRevision(record)
 	var image domain.AttachmentImage
 	metadata, err := engine.fileOperation(ctx, record, request.Action, request.Arguments, false, false, &image)
 	if errors.Is(err, ErrWorkspaceFileTooLarge) {
@@ -100,7 +100,7 @@ func (engine *Engine) approvedImage(ctx context.Context, record domain.Agent, re
 
 	// Review the same immutable bytes that will be sent to the model. Visual
 	// observations never inherit blanket read_file grants.
-	if engine.instructionRevision(record.ProjectID) != revision {
+	if engine.approvalRevision(record) != revision {
 		return nil, errors.New("user instructions changed; request the image again")
 	}
 	metadata["sha256"] = fmt.Sprintf("%x", sha256.Sum256(image.Data))
@@ -108,7 +108,7 @@ func (engine *Engine) approvedImage(ctx context.Context, record domain.Agent, re
 	if _, err := engine.approve(ctx, record, request); err != nil {
 		return nil, err
 	}
-	if engine.instructionRevision(record.ProjectID) != revision {
+	if engine.approvalRevision(record) != revision {
 		return nil, errors.New("user instructions changed; request the image again")
 	}
 

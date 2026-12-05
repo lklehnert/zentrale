@@ -222,7 +222,7 @@ func TestArchiveChecksEachReceiptInAnIndependentMicroVM(t *testing.T) {
 	}
 	mutex.Lock()
 	defer mutex.Unlock()
-	want := []string{"ensure", "stage", "check", "remove", "retire", "scratch"}
+	want := []string{"stage", "check", "remove", "retire", "scratch"}
 	if scopes[directories[0]] == scopes[directories[1]] || !reflect.DeepEqual(steps, append(want, want...)) {
 		t.Fatalf("archive checks reused a VM identity or skipped cleanup: %v", steps)
 	}

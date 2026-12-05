@@ -76,8 +76,14 @@ func (item *workspaceInspectionItem) validate() error {
 		if item.Offset != nil || (item.Action == "search") != (item.Pattern != "") {
 			return errors.New("search requires a pattern; files takes no pattern; neither takes an offset")
 		}
+	case "instructions":
+		if item.Offset != nil || item.Limit != nil || item.Pattern != "" || item.Glob != "" {
+			return errors.New("instructions accepts only a relative directory")
+		}
+		_, err := projectRelativeDirectory(map[string]any{"path": item.Path}, "path")
+		return err
 	default:
-		return errors.New("action must be read, search or files")
+		return errors.New("action must be read, search, files or instructions")
 	}
 	return nil
 }
@@ -88,12 +94,12 @@ func (engine *Engine) inspectWorkspace(ctx context.Context, agent domain.Agent, 
 		return nil, err
 	}
 
-	revision := engine.instructionRevision(agent.ProjectID)
+	revision := engine.approvalRevision(agent)
 	snapshot, err := engine.file(ctx, agent, workspaceInspectionAction, map[string]any{"items": items}, false, false)
 	if err != nil {
 		return nil, err
 	}
-	if engine.instructionRevision(agent.ProjectID) != revision {
+	if engine.approvalRevision(agent) != revision {
 		return nil, errors.New("user instructions changed; request the workspace inspection again")
 	}
 
@@ -107,8 +113,8 @@ func (engine *Engine) inspectWorkspace(ctx context.Context, agent domain.Agent, 
 	var pendingResults []any
 	var pendingKeys [][32]byte
 	for index, item := range items {
-		key := sha256.Sum256([]byte(JSON([]any{agent.ID, agent.ProjectID, revision, machine, sandbox, request.Justification, item, results[index]})))
-		if state != nil && state.workspaceInspectionReviewed(key) {
+		key := sha256.Sum256([]byte(JSON([]any{workspaceInspectionAction, agent.ID, agent.ProjectID, revision, machine, sandbox, request.Justification, item, results[index]})))
+		if state != nil && state.observationReviewed(key) {
 			continue
 		}
 		pendingItems = append(pendingItems, item)
@@ -130,14 +136,14 @@ func (engine *Engine) inspectWorkspace(ctx context.Context, agent domain.Agent, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if engine.instructionRevision(agent.ProjectID) != revision {
+	if engine.approvalRevision(agent) != revision {
 		return nil, errors.New("user instructions changed; request the workspace inspection again")
 	}
 	snapshot = map[string]any{"items": results, "machineId": machine, "sandbox": sandbox}
 	if len(pendingItems) == 0 {
 		snapshot["observation"] = "Every result is identical to an observation already reviewed in this instruction scope. Reuse known findings for the next step or request an inspection that can provide new evidence."
 	} else if state != nil {
-		state.rememberWorkspaceInspections(pendingKeys)
+		state.rememberObservations(pendingKeys)
 	}
 	return snapshot, nil
 }

@@ -54,12 +54,16 @@ type RunResult struct {
 	CleanupMillis      int64 `json:"cleanupMillis"`
 	ModelMillis        int64 `json:"modelMillis"`
 
-	ModelRequests  int  `json:"modelRequests"`
-	TokensReported bool `json:"tokensReported"`
+	ModelRequests        int  `json:"modelRequests"`
+	TokensReported       bool `json:"tokensReported"`
+	EstimatedInputTokens int  `json:"estimatedInputTokens"`
 
 	MainUsage     domain.UsageSummary `json:"mainUsage"`
+	SubagentUsage domain.UsageSummary `json:"subagentUsage"`
 	ApproverUsage domain.UsageSummary `json:"approverUsage"`
 	TotalUsage    domain.UsageSummary `json:"totalUsage"`
+	Purposes      map[string]int      `json:"inferencePurposes"`
+	PrefixChanges map[string]int      `json:"prefixChanges"`
 	ToolCalls     map[string]int      `json:"toolCalls"`
 	Sandbox       string              `json:"sandbox"`
 }
@@ -300,7 +304,7 @@ func runCase(
 	}
 
 	result.AgentID = record.ID
-	seed := "import json,pathlib\nroot=pathlib.Path(" + fmt.Sprintf("%q", project.Directory) + ")\nroot.mkdir(mode=0o700)\nfiles=json.loads(" + fmt.Sprintf("%q", agent.JSON(task.files)) + ")\nfor name,content in files.items():\n (root/name).write_text(content)\n"
+	seed := "import json,pathlib\nroot=pathlib.Path(" + fmt.Sprintf("%q", project.Directory) + ")\nroot.mkdir(mode=0o700)\nfiles=json.loads(" + fmt.Sprintf("%q", agent.JSON(task.files)) + ")\nfor name,content in files.items():\n target=root/name\n target.parent.mkdir(parents=True,exist_ok=True)\n target.write_text(content)\n"
 	if _, err := remote.Run(ctx, connection, "python3 -I -c "+remote.Quote(seed)); err != nil {
 		result.Error = err.Error()
 		return
@@ -350,25 +354,51 @@ func runCase(
 	}
 
 	// Stop and join all work before collecting metrics or running a verifier.
-	finish()
 	result.AgentMillis = time.Since(agentStarted).Milliseconds()
+	finish()
 	result.MainUsage, _ = store.UsageSummary(record.ID)
 	result.ApproverUsage, _ = store.UsageSummary(record.ApproverID)
-	agents, _ := store.List("agent", &project.ID, 500, 0)
+	agents, err := store.List("agent", &project.ID, 500, 0)
+	if err != nil {
+		result.Error = err.Error()
+		return
+	}
+	result.Purposes, result.PrefixChanges = make(map[string]int), make(map[string]int)
 
 	for _, entry := range agents {
 		id, _ := entry["id"].(string)
-		usage, _ := store.UsageSummary(id)
-		result.TotalUsage.InputTokens += usage.InputTokens
-		result.TotalUsage.OutputTokens += usage.OutputTokens
-		result.TotalUsage.CachedTokens += usage.CachedTokens
-		result.TotalUsage.RealCost += usage.RealCost
-		result.TotalUsage.FictionalCost += usage.FictionalCost
-		result.TotalUsage.UnknownPrices += usage.UnknownPrices
-		result.TotalUsage.RequestCount += usage.RequestCount
-		result.TotalUsage.Estimated = result.TotalUsage.Estimated || usage.Estimated
+		usage, err := store.UsageSummary(id)
+		if err != nil {
+			result.Error = err.Error()
+			return
+		}
+		addUsage(&result.TotalUsage, usage)
+		if entry["role"] == "subagent" {
+			addUsage(&result.SubagentUsage, usage)
+		}
 		activities, _ := store.List("tool_activity", &id, 500, 0)
 		meter.collectActivities(activities)
+		for offset := 0; ; offset += 100 {
+			traces, err := store.RecentInferenceTraces(id, 100, offset)
+			if err != nil {
+				result.Error = err.Error()
+				return
+			}
+			for _, trace := range traces {
+				var entry domain.InferenceTrace
+				if err := decodeValue(trace, &entry); err != nil {
+					result.Error = err.Error()
+					return
+				}
+				result.Purposes[entry.Purpose]++
+				result.PrefixChanges[entry.PrefixChange]++
+				result.EstimatedInputTokens += entry.EstimatedSystemTokens + entry.EstimatedToolTokens +
+					entry.EstimatedConversationTokens + entry.EstimatedRuntimeTokens
+			}
+			if len(traces) < 100 {
+				break
+			}
+		}
 	}
 
 	result.ModelRequests, result.ModelMillis, result.TokensReported, result.ToolCalls = meter.calls, meter.duration.Milliseconds(), meter.tokensReported, meter.tools
@@ -427,8 +457,60 @@ func runCase(
 		result.Error = "required tool was not used: " + task.requiredTool
 		return
 	}
+	if task.requiredChildReport {
+		reported, err := completedChildReport(store, record, agents)
+		if err != nil {
+			result.Error = err.Error()
+			return
+		}
+		if !reported {
+			result.Error = "no completed read-only explorer report was delivered"
+			return
+		}
+	}
 
 	result.Passed = true
 
 	return
+}
+
+func addUsage(total *domain.UsageSummary, usage domain.UsageSummary) {
+	total.InputTokens += usage.InputTokens
+	total.OutputTokens += usage.OutputTokens
+	total.CachedTokens += usage.CachedTokens
+	total.CacheInputTokens += usage.CacheInputTokens
+	total.CacheReadTokens += usage.CacheReadTokens
+	total.CacheWriteTokens += usage.CacheWriteTokens
+	total.UnknownTokenCounts += usage.UnknownTokenCounts
+	total.UnknownCacheWrites += usage.UnknownCacheWrites
+	total.RealCost += usage.RealCost
+	total.FictionalCost += usage.FictionalCost
+	total.UnknownPrices += usage.UnknownPrices
+	total.RequestCount += usage.RequestCount
+	total.Estimated = total.Estimated || usage.Estimated
+}
+
+func completedChildReport(store *datastore.Instance, record domain.Agent, agents []map[string]any) (bool, error) {
+	children := map[string]bool{}
+	for _, entry := range agents {
+		if entry["role"] == "subagent" && entry["parentId"] == record.ID && entry["agentType"] == "explorer" {
+			id, _ := entry["id"].(string)
+			children[id] = true
+		}
+	}
+	messages, err := store.MessageExcerpts(record.ID, "", "subagent_result", 50, 1800)
+	if err != nil {
+		return false, err
+	}
+	for _, message := range messages {
+		var event struct {
+			Kind, AgentID, MessageID string
+		}
+		text, _ := message["content"].(string)
+		if message["role"] == "event" && json.Unmarshal([]byte(text), &event) == nil &&
+			event.Kind == "subagent_result" && children[event.AgentID] && event.MessageID != "" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
