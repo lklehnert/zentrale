@@ -1,5 +1,30 @@
 # Efficient agent workflows
 
+## FreeHand: the project harness
+
+[Microsoft FreeHand](https://microsoft.github.io/FreeHand/) gives the model a
+shell, memory it can manage, and a usage meter instead of prescribing a workflow.
+Microsoft reports gains with frontier models, but the same approach did worse
+with lower-tier models in its paired comparison. Those results are not Zentrale
+benchmarks.
+
+Zentrale uses this design for all project agents. Main agents and workers get
+two direct tools at every model context size: `exec_command` for the workspace
+shell and `harness` for actions discoverable through `tool_search`. Explorers and
+reviewers get read-only inspection tools instead of the shell. Approval agents
+and short chats are separate roles and keep their dedicated tool surfaces.
+
+Agents can save notes, retrieve history, or compact their context as needed.
+Main agents and workers can also query their own recorded token and cost totals
+via `harness` → `usage_summary`. The result marks estimates and missing usage
+data. Notes and history remain available for existing projects and conversations;
+no settings change or data migration is needed.
+
+This is Zentrale's implementation of the design, not an external runtime or a
+full reproduction of FreeHand. Typed tools and discovered actions use the same
+dispatcher. Zentrale retains its context safeguards, approval checks, sandbox,
+and per-action network controls. There is no legacy project harness or switch.
+
 ## Research baseline (2026-11-15)
 
 Public source checkouts were inspected, not installed or executed. They live in

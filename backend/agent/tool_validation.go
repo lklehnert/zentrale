@@ -18,6 +18,10 @@ func validateToolArguments(request interaction) error {
 	case "exec":
 		_, err := projectRelativeDirectory(request.Arguments, "workdir")
 		return err
+	case "usage_summary":
+		if len(request.Arguments) != 0 || request.Network {
+			return errors.New("usage_summary takes no arguments and does not use the network")
+		}
 	case "note_save":
 		title := stringArg(request.Arguments, "title")
 		if title == "" || utf8.RuneCountInString(title) > 30 || utf8.RuneCountInString(stringArg(request.Arguments, "content")) > 350 {

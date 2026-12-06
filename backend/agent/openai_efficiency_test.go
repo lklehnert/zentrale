@@ -36,7 +36,8 @@ func TestLargeNativeCheckpointRemainsUsableWithoutRepeatedCompaction(t *testing.
 		Provider: domain.Provider{ID: "openai", Kind: "openai"},
 		Model:    domain.LanguageModel{ID: "test", ContextWindow: 20000},
 	}
-	overhead := estimatedPromptTokens(engine.buildSystemPrompt(agent), toolsForModel(configuration.Model))
+	system, tools := freeHandSurface(agent)
+	overhead := estimatedPromptTokens(system, tools)
 	updated, messages, err := engine.prepareContext(context.Background(), agent, configuration, true, overhead)
 	if err != nil || compactions != 1 || updated.ContextStart != 1 || messages[0].Wire != wire {
 		t.Fatal("native checkpoint rejected or rewritten", err, compactions, updated.ContextStart)

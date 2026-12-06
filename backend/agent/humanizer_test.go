@@ -134,9 +134,9 @@ func TestHumanizerRequiresFreshApprovalAndSendsOnlyReviewedText(t *testing.T) {
 		"text": "original text", "network": true, "model": "unapproved-model", "destination": "https://wrong.example",
 	}}
 	ctx := context.Background()
-	model := domain.LanguageModel{ContextWindow: 4096}
 	advertised := func() bool {
-		return slices.ContainsFunc(engine.agentToolsForModel(record, model), func(tool providers.Tool) bool { return tool.Name == humanizerAction })
+		result, err := engine.dispatch(ctx, record, providers.Call{Name: "tool_search", Arguments: map[string]any{"query": humanizerAction}})
+		return err == nil && strings.Contains(JSON(result), humanizerAction)
 	}
 	if _, err := engine.dispatch(ctx, record, call); err == nil || advertised() || len(phases) != 0 {
 		t.Fatalf("disabled Humanizer: phases %v, error %v", phases, err)

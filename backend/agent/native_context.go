@@ -92,11 +92,12 @@ func (engine *Engine) tryNativeCompaction(
 		return agent, "", false, nil
 	}
 
-	system := engine.projectSystemPrompt(agent, configuration.Model)
-	tools := engine.agentToolsForModel(agent, configuration.Model)
-
+	var system string
+	var tools []providers.Tool
 	if agent.Role == "approver" {
 		system, tools = approverInstructions, []providers.Tool{inspectTool()}
+	} else {
+		system, tools = freeHandSurface(agent)
 	}
 
 	result, err := engine.traceInference(ctx, agent.ID, "native_compaction", providers.Request{

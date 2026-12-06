@@ -228,24 +228,13 @@ func TestRequiredChildQuestionPreventsGoalCompletionButNotParentWork(t *testing.
 	}
 }
 
-func TestQuestionModesAreExplicitInPromptSchemaAndValidation(t *testing.T) {
-	prompt := (&Engine{}).buildSystemPrompt(domain.Agent{Role: "main"})
-	if !strings.Contains(prompt, "not a turn-ending signal") || !strings.Contains(prompt, "silence as consent") || !strings.Contains(toolHelp, "mode?:advisory|blocking") {
+func TestQuestionModesAreExplicitInPromptDiscoveryAndValidation(t *testing.T) {
+	prompt, _ := freeHandSurface(domain.Agent{Role: "main"})
+	if !strings.Contains(prompt, "advisory questions") || !strings.Contains(prompt, "Silence is not consent") || !strings.Contains(toolHelp, "mode?:advisory|blocking") {
 		t.Fatal("missing unattended-work or authorization guidance")
 	}
-	found := false
-	for _, tool := range mainTools() {
-		if tool.Name == "question_ask" {
-			found = true
-			properties := tool.Schema["properties"].(map[string]any)
-			mode := properties["mode"].(map[string]any)
-			if mode["default"] != "advisory" || !strings.Contains(JSON(mode["enum"]), "blocking") {
-				t.Fatal("native question tool does not expose both modes", tool.Schema)
-			}
-		}
-	}
-	if !found || toolPolicies["question_answer"].Review != reviewRequired {
-		t.Fatal("question schema disappeared or parent-answer approval changed")
+	if toolPolicies["question_answer"].Review != reviewRequired {
+		t.Fatal("parent-answer approval changed")
 	}
 	engine, record := testEngine(t, nil)
 	for _, mode := range []any{"", "guess", true} {

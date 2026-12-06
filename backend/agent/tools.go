@@ -95,6 +95,7 @@ var toolPolicies = map[string]toolPolicy{
 	"note_list":         {Review: reviewNone},
 	"note_read":         {Review: reviewNone},
 	"note_delete":       {Review: reviewNone},
+	"usage_summary":     {Review: reviewNone},
 	"question_ask":      {Review: reviewNone},
 	"question_list":     {Review: reviewNone},
 	"question_withdraw": {Review: reviewNone},
@@ -349,6 +350,8 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		return engine.toolOutput(agentRecord, arguments)
 	case "note_save", "note_list", "note_read", "note_delete":
 		return engine.note(agentRecord, request.Action, arguments)
+	case "usage_summary":
+		return engine.Store.UsageSummary(agentRecord.ID)
 	case "context_clear", "context_rotate", "context_compact":
 		return engine.manageContext(ctx, agentRecord, request.Action, arguments)
 	case "question_ask", "question_list", "question_withdraw":

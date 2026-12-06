@@ -26,7 +26,7 @@ func TestProjectContextUsesCurrentRuntimeStateAndPreservesAuditHistory(t *testin
 		t.Fatal(err)
 	}
 
-	system := engine.buildSystemPrompt(agent)
+	system, _ := freeHandSurface(agent)
 	_, err = engine.updatePlan(
 		agent,
 		map[string]any{
@@ -43,8 +43,9 @@ func TestProjectContextUsesCurrentRuntimeStateAndPreservesAuditHistory(t *testin
 	}
 
 	_, second, err := engine.prepareContext(context.Background(), agent, configuration, false)
+	currentSystem, _ := freeHandSurface(agent)
 	if err != nil ||
-		engine.buildSystemPrompt(agent) != system ||
+		currentSystem != system ||
 		len(second) != len(first)+1 ||
 		!reflect.DeepEqual(first, second[:len(first)]) ||
 		!strings.Contains(second[len(first)].Content, "Verify the change") {

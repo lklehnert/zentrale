@@ -32,21 +32,6 @@ func TestSteerAgentDiscoveryAndDecoding(t *testing.T) {
 			t.Fatal("steering is not discoverable", query)
 		}
 	}
-	found := false
-	for _, tool := range mainTools() {
-		if tool.Name == "steer_agent" {
-			found = true
-			required := tool.Schema["required"].([]string)
-			for _, field := range []string{"agentId", "id", "text"} {
-				if !slices.Contains(required, field) {
-					t.Fatal("missing required schema field", field)
-				}
-			}
-		}
-	}
-	if !found {
-		t.Fatal("missing native schema")
-	}
 	arguments := map[string]any{"agentId": "child", "id": "retry-1", "text": "Continue"}
 	for _, call := range []providers.Call{
 		{Name: "steer_agent", Arguments: arguments},

@@ -48,6 +48,7 @@ resource_list {} (configured GPU hosts, current GPU-job reservations and pool li
 storage_list {} (project-scoped guest mounts)
 storage_quota {machineId?} (fixed configured read-only host query; no arbitrary command or cleanup; exitCode may report exceeded quota)
 note_save {id?,title,content} (title 1..30 and content 0..350 Unicode code points; max 10 notes; id updates an existing own note)
+usage_summary {} (recorded lifetime tokens, costs, and data completeness for the calling agent only)
 note_list {}
 note_read {id}
 note_delete {id}

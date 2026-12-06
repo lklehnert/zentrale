@@ -8,8 +8,9 @@ import (
 )
 
 func TestToolSchemasSerializeRequiredAsArrays(t *testing.T) {
-	for _, contextWindow := range []int{4096, 200000} {
-		for _, tool := range toolsForModel(domain.LanguageModel{ContextWindow: contextWindow}) {
+	for _, record := range []domain.Agent{{Role: "main"}, {Role: "subagent", AgentType: "explorer"}} {
+		_, tools := freeHandSurface(record)
+		for _, tool := range tools {
 			t.Run(tool.Name, func(t *testing.T) {
 				encoded, err := json.Marshal(tool.Schema)
 				if err != nil {

@@ -3,28 +3,7 @@ package agent
 import (
 	"strings"
 	"testing"
-
-	"github.com/lklehnert/zentrale/domain"
 )
-
-// These tests protect the prompt contract, not any model's measured code quality.
-func TestAgentPromptsRequireReadableCode(t *testing.T) {
-	for _, role := range []string{"main", "subagent"} {
-		t.Run(role, func(t *testing.T) {
-			prompt := (&Engine{}).buildSystemPrompt(domain.Agent{Role: role})
-			for _, guidance := range []string{
-				"Write clean, clear, human-readable code",
-				"proactively introduce appropriate abstractions",
-				"Do not sacrifice readability for compactness or add unnecessary abstraction",
-				"Non-human-readable code is allowed only when the user explicitly requests it",
-			} {
-				if !strings.Contains(prompt, guidance) {
-					t.Errorf("missing code-quality guidance: %q", guidance)
-				}
-			}
-		})
-	}
-}
 
 func TestReviewerPromptsCheckOnlyObviousCodeQualityViolations(t *testing.T) {
 	for name, prompt := range map[string]string{
