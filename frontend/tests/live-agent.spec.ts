@@ -430,10 +430,11 @@ for (const english of [false, true]) {
 
       await expect(latest).toHaveCount(0);
 
+      // Use Markdown hard breaks so the live response is tall enough to scroll.
       const longText =
         "\n\n" +
         Array.from({ length: 70 }, (_, index) => "Output line " + index).join(
-          "\n",
+          "  \n",
         );
       answer += longText;
       response({ ...draft, snapshot: false, revision: 31, delta: longText });

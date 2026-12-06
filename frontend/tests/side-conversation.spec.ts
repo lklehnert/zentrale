@@ -171,10 +171,11 @@ test("side chat follows new output until the reader scrolls back", async ({
 
   const id = fixture.questions[0].id;
   const scroll = modal.getByRole("region", { name: "Nebenunterhaltung" });
+  // Use Markdown hard breaks so the fixture overflows even on wide screens.
   const text = Array.from(
     { length: 90 },
     (_, index) => `Ergebnis ${index + 1}`,
-  ).join("\n");
+  ).join("  \n");
   fixture.connections[0].send(JSON.stringify({ type: "delta", id, text }));
   await expect(scroll).toContainText("Ergebnis 90");
   const remaining = () =>
