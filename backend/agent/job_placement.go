@@ -23,10 +23,6 @@ func (engine *Engine) prepareJobExecution(
 	record domain.Agent,
 	request *executionRequest,
 ) (*preparedExecution, error) {
-	if request.GPU && request.OutsideSandbox {
-		return nil, errors.New("GPU jobs require the managed MicroVM; outsideSandbox is incompatible")
-	}
-
 	var failures []error
 	placement := vmStorageFailover{}
 
@@ -71,11 +67,10 @@ func (engine *Engine) prepareJobExecution(
 				TemporaryDirectory: temporary,
 				PrepareWorkspace:   prepareInStage,
 
-				Command:        remote.WithCommitIdentity(commandInProjectDirectory(request.Command, request.Workdir), identity),
-				Network:        request.Network,
-				OutsideSandbox: request.OutsideSandbox,
-				ProtocolIO:     request.Interactive,
-				TTY:            request.TTY,
+				Command:    remote.WithCommitIdentity(commandInProjectDirectory(request.Command, request.Workdir), identity),
+				Network:    request.Network,
+				ProtocolIO: request.Interactive,
+				TTY:        request.TTY,
 			})
 		}
 

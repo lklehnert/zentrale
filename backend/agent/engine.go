@@ -149,6 +149,10 @@ type Engine struct {
 }
 
 func New(store *datastore.Instance, providerClient providers.Client) (*Engine, error) {
+	return newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+}
+
+func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager) (*Engine, error) {
 	installationID, _, err := store.InstallationIdentity()
 	if err != nil {
 		return nil, err
@@ -171,7 +175,7 @@ func New(store *datastore.Instance, providerClient providers.Client) (*Engine, e
 		hosted:               hostedClient,
 		deployModal:          hosted.DeployModalHumanizer,
 		modalDeployments:     make(map[string]*modalDeployment),
-		Remote:               remote.NewManager(&remote.Connector{Store: store}),
+		Remote:               remoteManager,
 		ctx:                  ctx,
 		runOwner:             NewID(),
 		attachmentGate:       make(chan struct{}, 1),

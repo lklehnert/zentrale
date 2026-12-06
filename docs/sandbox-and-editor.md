@@ -29,7 +29,9 @@ The SSH host needs Linux x86_64, accessible `/dev/kvm`, QEMU with `microvm`,
 Preparing a fallback kernel's modules also needs `depmod`.
 Automatic selection fails if these
 requirements are unavailable. It never silently switches to Bubblewrap or host
-execution. Weaker levels remain explicit administrator choices.
+execution. Agent commands cannot bypass the configured sandbox; in VM mode
+they run inside the guest or fail. Weaker levels remain explicit administrator
+choices for machines not configured to use a VM.
 
 A compatible readable host kernel is reused. Only when necessary does Zentrale
 download a guest kernel and modules and cache them privately. Alpine package
@@ -102,7 +104,8 @@ still depends on the selected sandbox. Network permission is per action;
 network-free guest jobs get their own namespace with loopback only, including
 guest-root jobs.
 
-In VM mode, agent commands cannot request execution outside the VM. Arbitrary
+Agent tools have no host-exec option. In VM mode, commands run in the guest;
+if the VM cannot start, commands do not fall back to the host. Arbitrary
 `guestRoot` execution and agent-triggered VM reset are unavailable. The reviewed
 `packages_install` helper installs guest RPMs with network permission.
 `microvm_info` reports VM state, boot identity and detected GPUs.

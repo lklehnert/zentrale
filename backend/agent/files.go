@@ -95,9 +95,8 @@ func (engine *Engine) file(
 	agentRecord domain.Agent,
 	action string,
 	args map[string]any,
-	network, outside bool,
 ) (map[string]any, error) {
-	return engine.fileOperation(ctx, agentRecord, action, args, network, outside, nil)
+	return engine.fileOperation(ctx, agentRecord, action, args, nil)
 }
 
 // A visual snapshot has a separate output so bytes cannot enter tool results.
@@ -106,7 +105,6 @@ func (engine *Engine) fileOperation(
 	agentRecord domain.Agent,
 	action string,
 	args map[string]any,
-	network, outside bool,
 	image *domain.AttachmentImage,
 ) (result map[string]any, err error) {
 	ctx, cancel := context.WithTimeout(ctx, fileOperationTimeout)
@@ -115,7 +113,7 @@ func (engine *Engine) fileOperation(
 	defer func() {
 		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			warning := ""
-			if phase == "remote helper" && action != "read_file" && action != "list_files" && action != "view_image" &&
+			if phase == "remote helper" && action != "read_file" && action != "view_image" &&
 				action != workspaceInspectionAction && action != workspaceInstructionsAction && action != patchPreviewAction {
 				warning = "; changes may already have been applied: read affected files before retrying"
 			}
@@ -130,7 +128,7 @@ func (engine *Engine) fileOperation(
 	}
 
 	script := fileOperationScript(action)
-	payload := remote.Encode(stringArg(args, "content"))
+	payload := ""
 
 	if action == "apply_patch" || action == patchPreviewAction {
 		payload = stringArg(args, "input")
@@ -144,7 +142,7 @@ func (engine *Engine) fileOperation(
 	}
 
 	target := stringArg(args, "machineId")
-	if target != "" && action != "read_file" && action != "list_files" {
+	if target != "" && action != "read_file" && action != workspaceInspectionAction {
 		return nil, errors.New("machineId is available for read-only file inspection; use targeted exec for mutations")
 	}
 
@@ -216,10 +214,6 @@ func (engine *Engine) fileOperation(
 
 		Command:   command,
 		VMCommand: vmCommand,
-
-		Network: network,
-
-		OutsideSandbox: outside,
 	}, action != workspaceInstructionsAction)
 	if err != nil {
 		return nil, err
@@ -231,7 +225,7 @@ func (engine *Engine) fileOperation(
 		return nil, errors.New("workspace_instructions requires a configured sandbox; use individually reviewed reads on this machine")
 	}
 
-	if err := engine.rememberExecutionSandbox(machine, level, outside); err != nil {
+	if err := engine.rememberExecutionSandbox(machine, level); err != nil {
 		return nil, err
 	}
 
@@ -314,7 +308,7 @@ func (engine *Engine) activeGrants(ctx context.Context, agentRecord domain.Agent
 		readCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		data, err := engine.file(readCtx, agentRecord, "read_file", map[string]any{
 			"path": permission.Path,
-		}, false, false)
+		})
 
 		cancel()
 
@@ -341,7 +335,7 @@ func (engine *Engine) approvedRead(
 	revision := engine.approvalRevision(agentRecord)
 	// Only the harness sees a file before approval. The bytes returned to the main
 	// agent are exactly those whose digest was reviewed, including external edits.
-	data, err := engine.file(ctx, agentRecord, "read_file", args, false, false)
+	data, err := engine.file(ctx, agentRecord, "read_file", args)
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +419,7 @@ func (engine *Engine) reviewAndApplyPatch(ctx context.Context, agent domain.Agen
 	// the nearby unchanged lines once instead of paying for a reviewer round
 	// to request them. Invalid hunks fail before spending a review request.
 	if strings.Contains(patch, "\n*** Update File: ") {
-		preview, err := engine.file(ctx, agent, patchPreviewAction, request.Arguments, false, false)
+		preview, err := engine.file(ctx, agent, patchPreviewAction, request.Arguments)
 		if err != nil {
 			return nil, err
 		}

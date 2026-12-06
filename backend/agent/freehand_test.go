@@ -48,11 +48,11 @@ func TestFreeHandToolSurfaceUsesDispatchGuards(t *testing.T) {
 	record := domain.Agent{Role: "main"}
 	for _, call := range []providers.Call{
 		{Name: "harness", Arguments: map[string]any{"action": "exec", "arguments": `{"command":"pwd","timeout_ms":1000,"outsideSandbox":true}`}},
-		{Name: "exec_command", Arguments: map[string]any{"cmd": "pwd", "timeout_ms": 1000, "outsideSandbox": true}},
+		{Name: "exec_command", Arguments: map[string]any{"cmd": "pwd", "timeout_ms": 1000, "outsideSandbox": true, "justification": "try a host command"}},
 	} {
 		t.Run(call.Name, func(t *testing.T) {
 			_, err := engine.dispatch(context.Background(), record, call)
-			if err == nil || !strings.Contains(err.Error(), "outsideSandbox requires") {
+			if err == nil || !strings.Contains(err.Error(), "outsideSandbox is unavailable") {
 				t.Fatalf("expected the dispatch guard, got %v", err)
 			}
 		})

@@ -58,13 +58,7 @@ func (engine *Engine) rememberSandboxStatus(machine domain.Machine, status domai
 func (engine *Engine) rememberExecutionSandbox(
 	machine domain.Machine,
 	level string,
-	outsideSandbox bool,
 ) error {
-	if outsideSandbox {
-		// An approved exception must not overwrite the result of automatic selection.
-		return nil
-	}
-
 	return engine.rememberSandboxStatus(machine, domain.SandboxStatus{
 		MachineID: machine.ID,
 		Mode:      machine.Sandbox,

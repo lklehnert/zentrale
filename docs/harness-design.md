@@ -244,9 +244,9 @@ published commit's CI or a deployed production environment.
   SSH command. Explicit environment checks still probe availability, and the
   stage call still verifies the live guest before launching work.
 - Separate read-only review calls can overlap in bounded pairs. The reviewer
-  receives the results in call order. `job_wait` also accepts `ids` and
-  `waitFor` to wait for several of the caller's background jobs in one model
-  round. Retrieve individual output separately with `job_logs`. A terminal
+  receives the results in call order. `job_poll` accepts `ids` and `waitFor`
+  to wait for several of the caller's background jobs in one model round.
+  Retrieve output with `job_poll` using one `id` and `output:true`. A terminal
   disconnect also cancels a child whose process group is still starting.
 - Project prompts keep common tools up front and load longer environment
   guidance with `tool_search`. Smaller model windows get a bounded view of

@@ -246,7 +246,7 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 			}
 		case 2:
 			name, args = "harness", map[string]any{
-				"action": "job_wait",
+				"action": "job_poll",
 				"arguments": agent.JSON(map[string]any{
 					"id":           id,
 					"wait_time_ms": 1000,
@@ -259,10 +259,11 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 			name, args = "exec_command", map[string]any{"cmd": "python3 build.py", "yield_time_ms": 1000}
 		case 1:
 			name, args = "harness", map[string]any{
-				"action": "job_logs",
+				"action": "job_poll",
 				"arguments": agent.JSON(map[string]any{
-					"id":   id,
-					"tail": true,
+					"id":     id,
+					"output": true,
+					"tail":   true,
 				}),
 			}
 		case 2:

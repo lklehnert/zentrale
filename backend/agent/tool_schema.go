@@ -70,9 +70,9 @@ func executionTool() providers.Tool {
 		Name: "exec_command",
 		Description: "Run a POSIX shell command in the remote sandbox. Defaults to the project root. " +
 			"Choose an explicit finite timeout_ms appropriate for this command, including background and interactive jobs. " +
-			"Network and exceptional execution are reviewed independently for each call. " +
+			"Network access is reviewed independently for each call. " +
 			"Use inspect_workspace when you only need project file ranges, searches or file listings. Long commands return a jobId. Set interactive=true to keep stdin open, or tty=true for a real terminal. " +
-			"Use write_stdin for input or polling. job_wait/job_logs return only unread output with nextCursor.",
+			"Use write_stdin for input. job_poll returns status and optional output with nextCursor.",
 		Schema: objectSchema(map[string]any{
 			"cmd":       textProperty("Shell command. Batch independent inspections when their inputs are already known."),
 			"workdir":   textProperty("Optional working directory relative to the project root. Defaults to the root for each command."),
@@ -91,8 +91,7 @@ func executionTool() providers.Tool {
 			"tty":              map[string]any{"type": "boolean"},
 			"max_output_bytes": integerProperty(256, 64000),
 			"network":          map[string]any{"type": "boolean"},
-			"outsideSandbox":   map[string]any{"type": "boolean"},
-			"justification":    textProperty("Why exceptional access or network is needed, when applicable."),
+			"justification":    textProperty("Why network access is needed, when applicable."),
 		}, "cmd", "timeout_ms"),
 	}
 }
@@ -116,8 +115,8 @@ func fileReadTool() providers.Tool {
 func inspectTool() providers.Tool {
 	return providers.Tool{
 		Name: "inspect",
-		Description: `Read-only inspection: read_file {path,machineId?,offset?:1-based line,limit?:lines}, list_files {path,machineId?}, history {agentId?,search?,before?,limit?:1..50} returns bounded recent excerpts and nextCursor (pass as before). Read exact content/calls via history {agentId?,messageId,field?:content|calls,offset?:UTF8Bytes,bytes?:4..16000}. instructions {}, grants {}, goal {}, job_status {id}, job_logs {id}, storage_quota {machineId?} (fixed configured host query), resource_list {}.
-Private context tools: tool_output {messageId,activity?:1-based inner Code Mode activity,offset?,limit?} reads your own saved results. recordingTruncated marks an inner result stored only as a preview. note_save {id?,title,content} (title 1..30, content 0..350 Unicode code points; max 10 notes), note_list {}, note_read {id}, note_delete {id}, context_clear {}, context_rotate {start}, context_compact {}.
+		Description: `Read-only inspection: read_file {path,machineId?,offset?:1-based line,limit?:lines}, inspect_workspace {machineId?,items:[{action:read|files|search,path?,offset?,limit?,pattern?,glob?}]}, history {agentId?,search?,before?,limit?:1..50} returns bounded recent excerpts and nextCursor (pass as before). Read exact content/calls via history {agentId?,messageId,field?:content|calls,offset?:UTF8Bytes,bytes?:4..16000}. instructions {}, grants {}, goal {}, job_poll {id,output?,cursor?,tail?,max_output_bytes?} or {ids} (immediate job snapshot; pass nextCursor as cursor to page, without advancing the owner's read position), storage_quota {machineId?} (fixed configured host query), resource_list {}.
+Private context tools: tool_output {messageId,activity?:1-based inner Code Mode activity,offset?,limit?} reads your own saved results. recordingTruncated marks an inner result stored only as a preview. note_save {id?,title,content} (title 1..30, content 0..350 Unicode code points; max 10 notes), note_list {}, note_read {id}, note_delete {id}, context_compact {}.
 Batch independent inspections with action=batch, arguments={"items":[{"action":"read_file","arguments":{"path":"a"}}]} (1..8 read-only inspections; no nesting/private context mutations). Results retain individual errors and positions. The arguments field contains a JSON object string. Commands and project mutations are unavailable.`,
 		Schema: objectSchema(map[string]any{
 			"action":    map[string]any{"type": "string"},

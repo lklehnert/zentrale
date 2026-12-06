@@ -311,7 +311,7 @@ func TestViewImageReadsTheVMFilesystem(t *testing.T) {
 	} {
 		t.Run(filename, func(t *testing.T) {
 			var snapshot domain.AttachmentImage
-			metadata, err := engine.fileOperation(t.Context(), record, "view_image", map[string]any{"path": filename}, false, false, &snapshot)
+			metadata, err := engine.fileOperation(t.Context(), record, "view_image", map[string]any{"path": filename}, &snapshot)
 			if err != nil || metadata["sandbox"] != remote.SandboxMicroVM ||
 				snapshot.MimeType != "image/png" || !bytes.Equal(snapshot.Data, pngFile.Bytes()) {
 				t.Fatalf("image from %q: metadata=%v, error=%v", filename, metadata, err)
@@ -320,7 +320,7 @@ func TestViewImageReadsTheVMFilesystem(t *testing.T) {
 	}
 	for _, filename := range []string{"../pipe.png", "../missing.png"} {
 		var snapshot domain.AttachmentImage
-		_, err := engine.fileOperation(t.Context(), record, "view_image", map[string]any{"path": filename}, false, false, &snapshot)
+		_, err := engine.fileOperation(t.Context(), record, "view_image", map[string]any{"path": filename}, &snapshot)
 		if err == nil || !strings.Contains(err.Error(), "unreadable in the VM") || len(snapshot.Data) != 0 {
 			t.Errorf("invalid guest image %q: %v", filename, err)
 		}

@@ -222,16 +222,4 @@ func TestGuestAdministrationNeverBecomesHostRoot(t *testing.T) {
 		}
 	}
 
-	if _, _, err := Sandbox(
-		context.Background(),
-		nil,
-		domain.Machine{},
-		Execution{
-			Workspace:      "/project",
-			GuestRoot:      true,
-			OutsideSandbox: true,
-		},
-	); err == nil {
-		t.Fatal("guestRoot accepted with host execution")
-	}
 }

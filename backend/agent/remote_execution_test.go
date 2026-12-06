@@ -244,7 +244,7 @@ func TestRemotePOSIXScriptsAndDiagnosticsWithFishLoginShell(t *testing.T) {
 		t.Fatalf("exit status or remote stderr was lost: %v", err)
 	}
 
-	result, err := engine.execute(context.Background(), record, "/bin/ls -d .", false, true)
+	result, err := engine.execute(context.Background(), record, "/bin/ls -d .", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,22 +322,10 @@ func TestAgentCreatesAndTestsPythonProjectOverSSH(t *testing.T) {
 						action    string
 						arguments map[string]any
 					}{
-						{"list_files", map[string]any{"path": "."}},
-						{"write_file", map[string]any{"path": "quicksort.py", "content": quicksortExample}},
-						{
-							"write_file",
-							map[string]any{
-								"path":    "test_quicksort.py",
-								"content": quicksortTests,
-							},
-						},
-						{
-							"write_file",
-							map[string]any{
-								"path":    "README.md",
-								"content": "# Quicksort demo\n\nRun python3 quicksort.py and python3 -m unittest -v.\n",
-							},
-						},
+						{"inspect_workspace", map[string]any{"items": []map[string]any{{"action": "files", "path": "."}}}},
+						{"apply_patch", map[string]any{"input": "*** Begin Patch\n" +
+							addFilePatch("quicksort.py", quicksortExample) + addFilePatch("test_quicksort.py", quicksortTests) +
+							addFilePatch("README.md", "# Quicksort demo\n\nRun python3 quicksort.py and python3 -m unittest -v.\n") + "*** End Patch"}},
 						{"exec", map[string]any{"command": "python3 -m unittest -v && python3 quicksort.py", "timeout_ms": float64(30000)}},
 					}
 
@@ -405,7 +393,7 @@ func TestAgentCreatesAndTestsPythonProjectOverSSH(t *testing.T) {
 
 			for _, change := range changes {
 				var message domain.Message
-				if err := engine.Store.Load("message", stringArg(change, "id"), &message); err != nil ||
+				if err := engine.Store.Load("message", stringArg(change, "messageId"), &message); err != nil ||
 					message.Role != "tool" ||
 					strings.Contains(message.Content, "patch") ||
 					!strings.Contains(stringArg(change, "patch"), "+++ b/") {
@@ -451,3 +439,7 @@ class QuicksortTests(unittest.TestCase):
         quicksort(values)
         self.assertEqual(values, [3, 1, 2])
 `
+
+func addFilePatch(path, content string) string {
+	return "*** Add File: " + path + "\n+" + strings.ReplaceAll(strings.TrimSuffix(content, "\n"), "\n", "\n+") + "\n"
+}

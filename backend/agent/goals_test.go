@@ -137,7 +137,7 @@ func TestGoalReviewLongCommandsKeepEvidenceAndOriginalAuthority(t *testing.T) {
 	if strings.Count(encoded, original.Content) != 1 || strings.Contains(encoded, "printf verified") || len(encoded) > goalReviewHistoryBytes {
 		t.Fatal("audit duplicated authority or the complete command")
 	}
-	value, err := engine.Inspect(t.Context(), record, "job_status", map[string]any{"id": job.ID})
+	value, err := engine.Inspect(t.Context(), record, "job_poll", map[string]any{"id": job.ID})
 	if err != nil || value.(domain.Job).Command != command {
 		t.Fatal("original command cannot be inspected", err)
 	}
@@ -522,7 +522,7 @@ func TestPauseDuringGoalReviewSurvivesRestartAndCanResume(t *testing.T) {
 
 	engine.Close()
 	var calls atomic.Int32
-	restarted, err := New(engine.Store, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+	restarted, err := newTestEngine(engine.Store, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		calls.Add(1)
 
 		if request.System == goalReviewInstructions {
@@ -534,7 +534,6 @@ func TestPauseDuringGoalReviewSurvivesRestartAndCanResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.Remote.Connector.NativeSessionsForTests = true
 
 	t.Cleanup(restarted.Close)
 
@@ -595,7 +594,7 @@ func TestActiveGoalRecoversWithoutAPendingInputReceipt(t *testing.T) {
 
 	goal := value.(*domain.Goal)
 	engine.Close()
-	restarted, err := New(engine.Store, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+	restarted, err := newTestEngine(engine.Store, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		if !strings.Contains(JSON(request.Messages), goal.Objective) {
 			t.Error("persistent objective missing from recovered context")
 		}
@@ -609,7 +608,6 @@ func TestActiveGoalRecoversWithoutAPendingInputReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.Remote.Connector.NativeSessionsForTests = true
 
 	t.Cleanup(restarted.Close)
 
@@ -627,14 +625,13 @@ func TestActiveGoalRecoversWithoutAPendingInputReceipt(t *testing.T) {
 	}
 
 	restarted.Close()
-	completed, err := New(engine.Store, providerFunction(func(_ context.Context, _ providers.Request) (providers.Result, error) {
+	completed, err := newTestEngine(engine.Store, providerFunction(func(_ context.Context, _ providers.Request) (providers.Result, error) {
 		t.Error("completed goal restarted without a new user instruction")
 		return providers.Result{}, errors.New("unexpected restart")
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed.Remote.Connector.NativeSessionsForTests = true
 
 	t.Cleanup(completed.Close)
 	completed.mu.Lock()
@@ -687,14 +684,13 @@ func TestDiscardedGoalStaysStoppedAcrossNotificationsAndRestart(t *testing.T) {
 	}
 
 	engine.Close()
-	restarted, err := New(engine.Store, providerFunction(func(_ context.Context, _ providers.Request) (providers.Result, error) {
+	restarted, err := newTestEngine(engine.Store, providerFunction(func(_ context.Context, _ providers.Request) (providers.Result, error) {
 		t.Error("discarded goal or its queue restarted automatically")
 		return providers.Result{}, errors.New("unexpected restart")
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted.Remote.Connector.NativeSessionsForTests = true
 
 	t.Cleanup(restarted.Close)
 	restarted.mu.Lock()

@@ -15,7 +15,7 @@ const (
 	projectObservationLines  = 256
 	projectObservationNotice = "Harness observation: The preceding tool results largely duplicated earlier evidence. " +
 		"Reuse it if still current, or use tool_output for a missing excerpt. " +
-		"Make and test the focused change when the evidence is sufficient. For a running job, use job_wait."
+		"Make and test the focused change when the evidence is sufficient. For a running job, use job_poll."
 )
 
 var observationLineNumber = regexp.MustCompile(`^(?:[^:\s]+:)?[0-9]+(?::|-|\t)\s*`)

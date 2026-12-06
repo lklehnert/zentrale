@@ -133,3 +133,33 @@ func TestJobReadPositionPersistsAndExplicitReplayDoesNotRewind(t *testing.T) {
 		t.Fatal("accepted another job's cursor")
 	}
 }
+
+func TestInspectionJobPollDoesNotConsumeOwnerOutput(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	content := strings.Repeat("root diagnostic\n", 40)
+	job := domain.Job{ID: "job-inspection", AgentID: record.ID, Status: "completed", Output: content}
+	if err := engine.Store.Save("job", job.ID, record.ID, job); err != nil {
+		t.Fatal(err)
+	}
+
+	owner, err := engine.readJobOutput(job, map[string]any{"max_output_bytes": 256})
+	if err != nil || len(owner.Output) != 256 {
+		t.Fatal(owner, err)
+	}
+
+	args := map[string]any{"id": job.ID, "output": true}
+	got, err := engine.Inspect(t.Context(), record, "job_poll", args)
+	if preview, ok := got.(jobOutputResult); err != nil || !ok || preview.Output != content {
+		t.Fatal("inspection must read from its own position", got, err)
+	}
+
+	rest, err := engine.readJobOutput(job, nil)
+	if err != nil || rest.Output != content[256:] {
+		t.Fatal("inspection advanced the owner's position", rest, err)
+	}
+
+	args["wait_time_ms"] = 1
+	if _, err := engine.Inspect(t.Context(), record, "job_poll", args); err == nil {
+		t.Fatal("read-only inspection accepted a blocking poll")
+	}
+}

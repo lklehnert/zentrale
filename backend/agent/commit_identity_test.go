@@ -27,7 +27,7 @@ func TestAgentCommitsUseGlobalIdentityProjectOverrideAndInheritance(t *testing.T
 
 	run := func(command string) string {
 		t.Helper()
-		result, err := engine.execute(context.Background(), record, command, false, true)
+		result, err := engine.execute(context.Background(), record, command, false)
 		if err != nil {
 			t.Fatal(err)
 		}

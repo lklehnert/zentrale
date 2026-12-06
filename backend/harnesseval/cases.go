@@ -66,7 +66,7 @@ func builtinCases() []taskCase {
 		},
 		{
 			id:     "large-job-output",
-			prompt: "Run build.py. Diagnose its final failure using job_logs with tail=true or the returned tailCursor if the output is abbreviated. Fix compute.py, preserve build.py, and verify the calculation. Avoid repeating the full progress log.",
+			prompt: "Run build.py. Diagnose its final failure using job_poll with output=true and tail=true or the returned tailCursor if the output is abbreviated. Fix compute.py, preserve build.py, and verify the calculation. Avoid repeating the full progress log.",
 			files: map[string]string{
 				"compute.py": computeFixture,
 				"build.py":   buildFixture,

@@ -21,7 +21,6 @@ type Execution struct {
 	Command          string
 	VMCommand        string // Optional guest command. With no Command, execution requires a VM.
 	Network          bool
-	OutsideSandbox   bool
 	GuestRoot        bool
 	Tooling          bool   // Trusted file harness; never supplied by a model.
 	CheckWorkspace   bool   // Check the guest's workspace export before retrying a stalled checkout.
@@ -65,37 +64,19 @@ func Sandbox(
 		}
 	}
 	if execution.VMCommand != "" {
-		if level == SandboxMicroVM && !execution.OutsideSandbox {
+		if level == SandboxMicroVM {
 			execution.Command = execution.VMCommand
 		} else if execution.Command == "" {
 			return "", "", errors.New("this path requires a VM")
 		}
 	}
-	command := hostExecutionCommand(execution)
 	if level == SandboxMicroVM && connection != nil && execution.ProjectID != "" {
 		execution.AgentID = EditorScopeID(execution.ProjectID, "")
 		execution.TemporaryDirectory = connection.ProjectTemporaryDirectory(execution.ProjectID)
 	}
 
-	if execution.OutsideSandbox {
-		if level == SandboxMicroVM {
-			return "", "", errors.New("host command execution is unavailable in VM mode; run the command inside the VM")
-		}
-		if execution.TTY {
-			execution.Command = terminalCommand(execution.Command)
-			command = hostExecutionCommand(execution)
-		}
-
-		if execution.GuestRoot {
-			return "", "", errors.New("guestRoot cannot be combined with outsideSandbox")
-		}
-
-		return command, SandboxDisabled, nil
-	}
-
 	if execution.TTY && (level != SandboxMicroVM || machine.MicroVMCommand != "") {
 		execution.Command = terminalCommandWithProtocol(execution.Command, execution.TerminalProtocol)
-		command = hostExecutionCommand(execution)
 	}
 
 	if level == SandboxDisabled {
@@ -103,7 +84,7 @@ func Sandbox(
 			return "", "", errors.New("guestRoot requires a managed Fedora MicroVM")
 		}
 
-		return command, level, nil
+		return commandWithWorkspace(execution), level, nil
 	}
 
 	switch level {
@@ -124,7 +105,7 @@ func Sandbox(
 		wrapped := Quote(machine.MicroVMCommand) +
 			" --root " + Quote(execution.Workspace) +
 			" --temporary-directory " + Quote(execution.TemporaryDirectory) +
-			fmt.Sprintf(" --network=%t -- /bin/sh -c ", execution.Network) + Quote(command)
+			fmt.Sprintf(" --network=%t -- /bin/sh -c ", execution.Network) + Quote(commandWithWorkspace(execution))
 
 		return wrapped, level, nil
 	case "bwrap":
@@ -226,9 +207,9 @@ func InspectSandboxWithError(
 	return status, err
 }
 
-// Host execution and non-VM sandboxes also receive the owner's scratch path.
-// Helpers can use TMPDIR without embedding a host path into a guest command.
-func hostExecutionCommand(execution Execution) string {
+// Set up the paths for a shell on an explicitly unsandboxed machine or inside
+// a custom VM runner. The built-in VM runner sets its guest paths separately.
+func commandWithWorkspace(execution Execution) string {
 	command := "cd " + Quote(execution.Workspace) + " && "
 	if execution.TemporaryDirectory != "" {
 		command += "export TMPDIR=" + Quote(execution.TemporaryDirectory) + " && "

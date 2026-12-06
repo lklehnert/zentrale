@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -65,26 +64,6 @@ func TestManagedVenvUsesOwnerScratchAndBoundedCleanup(t *testing.T) {
 	}
 	if !strings.Contains(<-commands, `python3 -m venv "$TMPDIR"/`) {
 		t.Fatal("venv command embedded a host scratch path")
-	}
-
-	executable := filepath.Join(directory, "bin", "python")
-	if err := os.MkdirAll(filepath.Dir(executable), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf managed-python"), 0700); err != nil {
-		t.Fatal(err)
-	}
-
-	// Guest-absolute paths are translated structurally to the current runtime.
-	pythonResult, err := engine.runPython(context.Background(), child, map[string]any{
-		"venv": "/tmp/zentrale/venv-" + id, "code": "pass",
-	}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	job := pythonResult.(map[string]any)["job"].(domain.Job)
-	if job.Status != "completed" || !strings.Contains(job.Output, "managed-python") {
-		t.Fatalf("managed interpreter failed: %+v", job)
 	}
 
 	if _, err := engine.cleanupVenv(parent, id); err == nil {

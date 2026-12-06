@@ -52,7 +52,7 @@ func (engine *Engine) rootWorkspaceInstructions(ctx context.Context, record doma
 	read, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	snapshot, err := engine.file(read, record, workspaceInstructionsAction,
-		map[string]any{"path": ".", "maxBytes": budget, "includeSkills": true}, false, false)
+		map[string]any{"path": ".", "maxBytes": budget, "includeSkills": true})
 	if err != nil {
 		return ""
 	}

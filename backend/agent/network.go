@@ -45,7 +45,6 @@ func (engine *Engine) research(
 		agentRecord,
 		"python3 -I -c "+remote.Quote(fetchScript)+" "+remote.Quote(address)+" "+remote.Quote(fmt.Sprint(raw))+" \"$TMPDIR\"",
 		true,
-		false,
 	)
 }
 

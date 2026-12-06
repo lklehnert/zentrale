@@ -135,7 +135,7 @@ func TestInspectionBatchPreservesPositionsErrorsAndRejectsMutationsBeforeStartin
 	engine, record := testEngine(t, nil)
 	result, err := engine.inspectBatch(context.Background(), record, map[string]any{"items": []any{
 		map[string]any{"action": "instructions", "arguments": map[string]any{}},
-		map[string]any{"action": "job_status", "arguments": map[string]any{"id": "missing"}},
+		map[string]any{"action": "job_poll", "arguments": map[string]any{"id": "missing"}},
 	}})
 	if err != nil {
 		t.Fatal(err)

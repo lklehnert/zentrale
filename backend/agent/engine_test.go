@@ -121,6 +121,13 @@ type testGoalCompactor struct {
 	providers.NativeCompactor
 }
 
+func newTestEngine(store *datastore.Instance, provider providers.Client) (*Engine, error) {
+	// Recovery can resume turns before the constructor returns. Configure the
+	// test SSH transport before starting any recovery work.
+	manager := remote.NewManager(&remote.Connector{Store: store, NativeSessionsForTests: true})
+	return newEngine(store, provider, manager)
+}
+
 func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent) {
 	t.Helper()
 	store, err := datastore.Open("")
@@ -208,11 +215,10 @@ func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent)
 		t.Fatal(err)
 	}
 
-	engine, err := New(store, withTestGoalReviewer(provider))
+	engine, err := newTestEngine(store, withTestGoalReviewer(provider))
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine.Remote.Connector.NativeSessionsForTests = true
 
 	t.Cleanup(engine.Close)
 	mainAgent, err := engine.Create("project", "Main", "main-provider", "approver-provider", "")
@@ -397,17 +403,12 @@ func TestNotesSurviveContextChangesAndLimitsUseCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, action := range []string{"context_compact", "context_clear", "context_rotate"} {
-		if _, err := engine.manageContext(context.Background(), mainAgent, action, map[string]any{
-			"start": float64(0),
-		}); err != nil {
-			t.Fatal(err)
-		}
-
-		notes, err := engine.note(mainAgent, "note_list", nil)
-		if err != nil || len(notes.([]map[string]any)) != 10 {
-			t.Fatalf("notes lost after %s: %v", action, err)
-		}
+	if _, err := engine.requestContextCompaction(context.Background(), mainAgent); err != nil {
+		t.Fatal(err)
+	}
+	notes, err := engine.note(mainAgent, "note_list", nil)
+	if err != nil || len(notes.([]map[string]any)) != 10 {
+		t.Fatalf("notes lost after compaction: %v", err)
 	}
 }
 
@@ -474,7 +475,7 @@ func TestJobWaitIsInterruptedByUserInput(t *testing.T) {
 	engine.wake[mainAgent.ID] = make(chan struct{}, 1)
 	engine.wake[mainAgent.ID] <- struct{}{}
 	engine.mu.Unlock()
-	result, err := engine.jobTool(ctx, mainAgent, "job_wait", "job")
+	result, err := engine.pollJob(ctx, mainAgent, map[string]any{"id": "job", "wait_time_ms": 30000, "output": true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +484,7 @@ func TestJobWaitIsInterruptedByUserInput(t *testing.T) {
 		t.Fatal("new instruction did not interrupt wait")
 	}
 
-	if _, err := engine.jobTool(ctx, domain.Agent{ID: "other-agent"}, "job_stop", "job"); err == nil {
+	if _, err := engine.stopOwnedJob("other-agent", "job"); err == nil {
 		t.Fatal("another agent stopped the job")
 	}
 }

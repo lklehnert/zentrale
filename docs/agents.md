@@ -98,14 +98,19 @@ assistant notes are evidence, not new permission. See
 
 ## Working tools
 
-Frequent tools have direct JSON arguments, including `inspect_workspace`,
-`exec_command`, `read_file`, `list_files`, `apply_patch`, and `update_plan`.
-`inspect_workspace` batches up to eight independent file ranges, searches or
-file listings in the sandbox. One review covers the new results. An exact
+Main agents and workers have `exec_command` and `harness`. Use `tool_search`
+through `harness` to find actions such as `inspect_workspace`, `read_file`,
+`apply_patch`, and `update_plan`. `inspect_workspace` batches up to eight
+independent file ranges, searches or file listings in the sandbox. One review
+covers the new results. An exact
 observation already shared with the same agent can be reused during the turn
 when the machine, sandbox and user instructions still match. File reads through
 `read_file` default to 200 lines.
-Patches preserve unrelated content and record real diffs for the UI. Long model
+Use `apply_patch` to create, edit or remove files with a reviewed diff. To run
+Python in the project, use `exec_command` with `python3` or the interpreter of
+a virtual environment. `venv_create` and `venv_cleanup` still manage temporary
+environments. The `container` action still checks runtime availability and
+container cleanup options. Long model
 outputs have bounded previews; `tool_output` retrieves exact omitted sections.
 With `activity`, it also reads the agent's own saved inner Code Mode results.
 `recordingTruncated` marks a stored preview whose omitted original data cannot
@@ -130,10 +135,13 @@ controlling terminal.
 reviewed with the original privileges and recent state. Launch approval does
 not grant blanket permission for later input. Empty polls only read output.
 
-`job_logs`, `job_wait`, and `write_stdin` normally return at most 8,000 unread
-bytes. Saved cursors avoid replaying full logs; `tail:true` jumps to recent
-diagnostics. Completed jobs appear on the next model turn without waking an idle
-agent. Interrupted commands are not silently rerun. See
+`job_poll` checks status immediately by default. Set `wait_time_ms` to wait
+briefly, or use `ids` and `waitFor` to wait for any or all of up to eight jobs.
+For a single job, set `output:true` to retrieve unread output (8,000 bytes by
+default). Pass `nextCursor` as `cursor` to continue or use `tail:true` for
+recent diagnostics. `write_stdin` can also return output from the interactive
+job. Completed jobs appear on the next model turn without waking an idle agent.
+Interrupted commands are not silently rerun. See
 [multi-host jobs](machines.md#parallel-work-and-failover) for GPU placement.
 
 ## MCP servers

@@ -30,7 +30,7 @@ func TestGroupedJobWaitWaitsForOutstandingJobsAndPreservesScope(t *testing.T) {
 	}()
 	ids := []any{first.ID, second.ID}
 	call := func(ctx context.Context, args map[string]any) (any, error) {
-		return engine.dispatch(ctx, record, codeModeCall("job_wait", args))
+		return engine.dispatch(ctx, record, codeModeCall("job_poll", args))
 	}
 	if result, err := call(t.Context(), map[string]any{"ids": ids, "wait_time_ms": 100}); err != nil ||
 		!strings.Contains(JSON(result), `"timedOut":false`) || strings.Contains(JSON(result), first.Output) {

@@ -30,7 +30,7 @@ func TestDefaultFileReadIsBoundedForNamedToolsAndDispatcher(t *testing.T) {
 
 	raw, err := engine.file(context.Background(), record, "read_file", map[string]any{
 		"path": "large.txt",
-	}, false, false)
+	})
 	if err != nil || raw["sha256"] != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) {
 		t.Fatal("default preview no longer hashes the entire file", err)
 	}

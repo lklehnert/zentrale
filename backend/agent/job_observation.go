@@ -38,7 +38,7 @@ func projectJobObservation(message, assistant domain.Message, budget int, readOu
 	}
 	action := jobObservationAction(message, assistant)
 	switch action {
-	case "exec_command", "exec", "job_status", "job_logs", "job_wait", "write_stdin":
+	case "exec_command", "exec", "job_poll", "write_stdin":
 	default:
 		return "", false
 	}

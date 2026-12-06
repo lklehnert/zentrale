@@ -33,15 +33,15 @@ func TestInterruptedWaitSkipsOnlyUnstartedNativeAndCodeModeCalls(t *testing.T) {
 				delete(engine.wake, record.ID)
 				engine.mu.Unlock()
 			}()
-			wait := codeModeCall("job_wait", map[string]any{"id": job.ID})
+			wait := codeModeCall("job_poll", map[string]any{"id": job.ID, "wait_time_ms": 5000})
 			if mode == "group" {
-				wait = codeModeCall("job_wait", map[string]any{"ids": []string{job.ID}, "waitFor": "all"})
+				wait = codeModeCall("job_poll", map[string]any{"ids": []string{job.ID}, "waitFor": "all", "wait_time_ms": 5000})
 			}
 			wait.ID = "initial-wait"
 			exec := providers.Call{ID: "unstarted", Name: "exec_command", Arguments: map[string]any{"cmd": "echo unwanted", "timeout_ms": 1000}}
 			if mode == "code_mode" {
 				wait = providers.Call{ID: "initial-wait", Name: "code_mode", Arguments: map[string]any{
-					"code": `print(await tools.job_wait({id:"existing"})); print(await tools.exec_command({cmd:"echo unwanted",timeout_ms:1000}));`,
+					"code": `print(await tools.job_poll({id:"existing",wait_time_ms:5000})); print(await tools.exec_command({cmd:"echo unwanted",timeout_ms:1000}));`,
 				}}
 			}
 			if err := engine.executeCalls(t.Context(), record, []providers.Call{wait, exec}); err != nil {

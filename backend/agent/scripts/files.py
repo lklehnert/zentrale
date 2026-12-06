@@ -1,13 +1,10 @@
 """Fixed remote file operations; never interpret caller input as Python code."""
 
-import base64
-import binascii
 import difflib
 import errno
 import hashlib
 import json
 import os
-import shutil
 import stat
 import sys
 import tempfile
@@ -94,19 +91,6 @@ def open_regular_file(filename):
         os.close(descriptor)
         raise
     return source
-
-
-def snapshot_file(filename):
-    if os.path.isdir(filename):
-        return {"exists": True, "text": None, "notice": "directory"}
-    try:
-        with open_regular_file(filename) as source:
-            return text_snapshot(source.read(MAX_DIFF_INPUT + 1))
-    except FileNotFoundError:
-        return text_snapshot(b"", exists=False)
-    except OSError:
-        # Optional presentation must not prevent an otherwise permitted write.
-        return {"exists": True, "text": None, "notice": "unavailable"}
 
 
 def file_change(filename, before, after, workspace):
@@ -204,32 +188,12 @@ def stage_file(filename, content, mode=None):
         raise
 
 
-def write_file(filename, encoded_content, workspace):
-    try:
-        content = base64.b64decode(encoded_content, validate=True)
-    except (binascii.Error, ValueError) as failure:
-        raise ToolInputError("write_file content must be valid base64") from failure
-    before = snapshot_file(filename)
-    mode = os.stat(filename).st_mode if os.path.isfile(filename) else None
-    temporary_file = stage_file(filename, content, mode)
-    try:
-        os.replace(temporary_file, filename)
-    finally:
-        if os.path.exists(temporary_file):
-            os.unlink(temporary_file)
-    return {
-        "path": filename,
-        "written": True,
-        "_change": file_change(filename, before, text_snapshot(content), workspace),
-    }
-
-
 def main():
-    workspace, temporary_directory, requested_path, action, content, *options = (
+    workspace, temporary_directory, requested_path, action, _, *options = (
         sys.argv[1:]
     )
-    if action == "write_file" and content == "-":
-        content = sys.stdin.read()
+    if action != "read_file":
+        raise ToolInputError("unknown file operation")
     if "\x00" in requested_path:
         raise ToolInputError("file path contains a NUL character")
     workspace = os.path.realpath(workspace)
@@ -241,50 +205,11 @@ def main():
     )
     if not any(within(root, filename) for root in (workspace, temporary_directory)):
         raise ToolInputError("path leaves the project and its managed temporary directory")
-    if action in ("write_file", "delete_file") and filename in (
-        workspace,
-        temporary_directory,
-    ):
-        raise ToolInputError("cannot overwrite or remove a workspace root")
-
-    if action == "read_file":
-        try:
-            read_options = json.loads(options[0]) if options else None
-        except json.JSONDecodeError as failure:
-            raise ToolInputError("invalid file line options JSON") from failure
-        result = read_file(filename, read_options)
-    elif action == "write_file":
-        result = write_file(filename, content, workspace)
-    elif action == "list_files":
-        entries = sorted(os.scandir(filename), key=lambda entry: entry.name)
-        result = {
-            "path": filename,
-            "entries": [
-                {
-                    "name": entry.name,
-                    "directory": entry.is_dir(follow_symlinks=False),
-                    "symlink": entry.is_symlink(),
-                }
-                for entry in entries[:500]
-            ],
-        }
-    elif action == "delete_file":
-        before = snapshot_file(filename)
-        if os.path.isdir(filename):
-            shutil.rmtree(filename)
-        else:
-            os.unlink(filename)
-        result = {
-            "path": filename,
-            "deleted": True,
-            "_change": file_change(
-                filename, before, text_snapshot(b"", exists=False), workspace
-            ),
-        }
-    else:
-        raise ToolInputError("unknown file operation")
-
-    print(json.dumps(result))
+    try:
+        read_options = json.loads(options[0]) if options else None
+    except json.JSONDecodeError as failure:
+        raise ToolInputError("invalid file line options JSON") from failure
+    print(json.dumps(read_file(filename, read_options)))
 
 
 if __name__ == "__main__":

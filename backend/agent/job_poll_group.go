@@ -22,21 +22,21 @@ type jobWaitStatus struct {
 	Tracked   bool   `json:"tracked"`
 }
 
-func (engine *Engine) waitForJobGroup(ctx context.Context, record domain.Agent, args map[string]any) (any, error) {
+func (engine *Engine) pollJobGroup(ctx context.Context, record domain.Agent, args map[string]any) (any, error) {
 	for key := range args {
 		if key != "ids" && key != "waitFor" && key != "wait_time_ms" {
-			return nil, errors.New("grouped job_wait accepts only ids, waitFor and wait_time_ms")
+			return nil, errors.New("grouped job_poll accepts only ids, waitFor and wait_time_ms")
 		}
 	}
 	ids, err := stringsArg(args, "ids")
 	if err != nil || len(ids) == 0 || len(ids) > 8 {
-		return nil, errors.New("grouped job_wait needs 1–8 job IDs")
+		return nil, errors.New("grouped job_poll needs 1–8 job IDs")
 	}
 	mode := stringArg(args, "waitFor")
 	if _, provided := args["waitFor"]; provided && mode != "any" && mode != "all" {
 		return nil, errors.New("waitFor must be any or all")
 	}
-	wait, err := outputInteger(args, "wait_time_ms", 30000, 1, 120000)
+	wait, err := outputInteger(args, "wait_time_ms", 0, 0, 120000)
 	if err != nil {
 		return nil, err
 	}
@@ -48,12 +48,11 @@ func (engine *Engine) waitForJobGroup(ctx context.Context, record domain.Agent, 
 			return nil, errors.New("job IDs must be distinct")
 		}
 		distinct[id] = true
-		if err := engine.Store.Load("job", id, &targets[i].job); err != nil {
+		job, err := engine.ownedJob(record.ID, id)
+		if err != nil {
 			return nil, err
 		}
-		if targets[i].job.AgentID != record.ID {
-			return nil, errors.New("job belongs to another agent")
-		}
+		targets[i].job = job
 	}
 	engine.mu.Lock()
 	for i, id := range ids {
@@ -108,14 +107,16 @@ func (engine *Engine) waitForJobGroup(ctx context.Context, record domain.Agent, 
 				attention = true
 			}
 		}
-		select {
-		case <-steering:
-			interruptToolBatchAtWait(ctx)
-			return map[string]any{"jobs": statuses, "interrupted": true}, nil
-		default:
+		if wait > 0 {
+			select {
+			case <-steering:
+				interruptToolBatchAtWait(ctx)
+				return map[string]any{"jobs": statuses, "interrupted": true}, nil
+			default:
+			}
 		}
 		ready := attention || completed == len(ids) || (mode != "all" && completed > 0)
-		if ready || timedOut {
+		if ready || timedOut || wait == 0 {
 			return map[string]any{"jobs": statuses, "timedOut": timedOut && !ready}, nil
 		}
 		selected, _, _ := reflect.Select(wake)

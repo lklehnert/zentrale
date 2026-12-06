@@ -126,13 +126,8 @@ func TestAutomaticWorkspaceIsStableAcrossAgentsRenamesAndDefaultRootChanges(t *t
 	if _, err := engine.file(
 		ctx,
 		record,
-		"write_file",
-		map[string]any{
-			"path":    "checkpoint.txt",
-			"content": "saved",
-		},
-		false,
-		false,
+		"apply_patch",
+		map[string]any{"input": "*** Begin Patch\n*** Add File: checkpoint.txt\n+saved\n*** End Patch"},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +156,7 @@ func TestAutomaticWorkspaceIsStableAcrossAgentsRenamesAndDefaultRootChanges(t *t
 	}
 
 	data, err := os.ReadFile(filepath.Join(after.Directory, "checkpoint.txt"))
-	if err != nil || string(data) != "saved" {
+	if err != nil || string(data) != "saved\n" {
 		t.Fatal(string(data), err)
 	}
 

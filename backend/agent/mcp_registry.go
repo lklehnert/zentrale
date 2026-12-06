@@ -168,7 +168,7 @@ func (engine *Engine) connectMCP(
 			return nil, err
 		}
 
-		if err := engine.rememberExecutionSandbox(machine, sandbox, false); err != nil {
+		if err := engine.rememberExecutionSandbox(machine, sandbox); err != nil {
 			stopLifetime()
 			stop()
 

@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,7 +20,7 @@ func TestExecutionPathsMatchTheSelectedEnvironment(t *testing.T) {
 		{"managed VM", SandboxMicroVM, "", true},
 		{"custom VM", SandboxMicroVM, "/usr/bin/custom-runner", false},
 		{"bubblewrap", "bwrap", "", false},
-		{"host or approved outsideSandbox", SandboxDisabled, "", false},
+		{"explicitly unsandboxed machine", SandboxDisabled, "", false},
 		{"unobserved automatic selection", SandboxAutomatic, "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -38,19 +40,17 @@ func TestExecutionPathsMatchTheSelectedEnvironment(t *testing.T) {
 func TestHostExecutionUsesItsOwnProjectAndScratch(t *testing.T) {
 	workspace := t.TempDir()
 	scratch := filepath.Join(t.TempDir(), "scratch 'quoted' $literal")
-	for _, outside := range []bool{false, true} {
-		command, level, err := Sandbox(context.Background(), nil, domain.Machine{Sandbox: SandboxDisabled}, Execution{
-			Workspace: workspace, TemporaryDirectory: scratch,
-			Command: `printf '%s\n%s' "$PWD" "$TMPDIR"`, OutsideSandbox: outside,
-		})
-		if err != nil || level != SandboxDisabled {
-			t.Fatal(level, err)
-		}
+	command, level, err := Sandbox(context.Background(), nil, domain.Machine{Sandbox: SandboxDisabled}, Execution{
+		Workspace: workspace, TemporaryDirectory: scratch,
+		Command: `printf '%s\n%s' "$PWD" "$TMPDIR"`,
+	})
+	if err != nil || level != SandboxDisabled {
+		t.Fatal(level, err)
+	}
 
-		output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
-		if err != nil || string(output) != workspace+"\n"+scratch {
-			t.Fatalf("host environment = %q, %v", output, err)
-		}
+	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	if err != nil || string(output) != workspace+"\n"+scratch {
+		t.Fatalf("host environment = %q, %v", output, err)
 	}
 
 	wrapped := bubblewrapCommand(Execution{Workspace: workspace, TemporaryDirectory: scratch, Command: "true"})
@@ -71,5 +71,31 @@ func TestWorkspaceRelativeDoesNotDependOnTheMountPoint(t *testing.T) {
 		if _, err := WorkspaceRelative("/host/project", requested); err == nil {
 			t.Fatalf("escaped project: %q", requested)
 		}
+	}
+}
+
+func TestCustomVMRunnerFailureDoesNotExecuteTheCommand(t *testing.T) {
+	workspace := t.TempDir()
+	runner := filepath.Join(t.TempDir(), "custom VM runner")
+	if err := os.WriteFile(runner, []byte("#!/bin/sh\nprintf 'runner refused to start'\nexit 78\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	command, level, err := Sandbox(context.Background(), nil, domain.Machine{
+		Sandbox: SandboxMicroVM, MicroVMCommand: runner,
+	}, Execution{
+		Workspace:          workspace,
+		TemporaryDirectory: t.TempDir(),
+		Command:            `printf 'unexpected host execution'`,
+		VMCommand:          `printf 'unexpected guest execution'`,
+	})
+	if err != nil || level != SandboxMicroVM {
+		t.Fatal(level, err)
+	}
+
+	output, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 78 || string(output) != "runner refused to start" {
+		t.Fatalf("VM runner failure did not propagate: output=%q, err=%v", output, err)
 	}
 }

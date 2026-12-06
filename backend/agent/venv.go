@@ -86,7 +86,7 @@ func (engine *Engine) createVenv(
 		return nil, err
 	}
 
-	result, err := engine.execute(ctx, agentRecord, command, network, false)
+	result, err := engine.execute(ctx, agentRecord, command, network)
 	if err != nil {
 		return nil, err
 	}

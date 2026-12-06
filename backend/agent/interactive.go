@@ -96,8 +96,6 @@ func (engine *Engine) writeStdin(ctx context.Context, record domain.Agent, reque
 				"sandbox": running.sandbox,
 				"network": running.execution.Network,
 
-				"outsideSandbox": running.execution.OutsideSandbox,
-
 				"guestRoot": running.execution.GuestRoot,
 				"tty":       running.execution.TTY,
 

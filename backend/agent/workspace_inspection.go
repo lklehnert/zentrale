@@ -88,6 +88,21 @@ func (item *workspaceInspectionItem) validate() error {
 	return nil
 }
 
+// Private approvers can inspect a target directly without reviewing their own
+// inspection. Other roles use inspectWorkspace, which reviews the snapshot.
+func (engine *Engine) workspaceSnapshot(ctx context.Context, agent domain.Agent, args map[string]any) (map[string]any, error) {
+	for key := range args {
+		if key != "items" && key != "machineId" {
+			return nil, fmt.Errorf("unknown workspace inspection option %q", key)
+		}
+	}
+	items, err := workspaceInspectionItems(interaction{Arguments: map[string]any{"items": args["items"]}})
+	if err != nil {
+		return nil, err
+	}
+	return engine.file(ctx, agent, workspaceInspectionAction, map[string]any{"items": items, "machineId": args["machineId"]})
+}
+
 func (engine *Engine) inspectWorkspace(ctx context.Context, agent domain.Agent, request interaction) (any, error) {
 	items, err := workspaceInspectionItems(request)
 	if err != nil {
@@ -95,7 +110,7 @@ func (engine *Engine) inspectWorkspace(ctx context.Context, agent domain.Agent, 
 	}
 
 	revision := engine.approvalRevision(agent)
-	snapshot, err := engine.file(ctx, agent, workspaceInspectionAction, map[string]any{"items": items}, false, false)
+	snapshot, err := engine.file(ctx, agent, workspaceInspectionAction, map[string]any{"items": items})
 	if err != nil {
 		return nil, err
 	}

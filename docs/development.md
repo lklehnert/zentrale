@@ -54,8 +54,10 @@ Managed Fedora commands, VS Code and terminals use `/home/zentrale/project`
 and the project's shared `/tmp/zentrale` scratch directory on that host. Runtime
 context reports this execution view; persisted project/cleanup records describe
 host-backed storage. `remote.PathsForExecution` selects paths from the actual
-sandbox level. VM execution rejects `outsideSandbox`; explicitly selected
-non-VM levels retain their documented host contract. Never rewrite arbitrary command strings to translate between views.
+sandbox level. Agent actions cannot request host execution in place of the
+configured sandbox. VM commands run in the guest or fail; explicitly configured
+non-VM machines retain their documented execution behavior. Never rewrite
+arbitrary command strings to translate between views.
 
 Internal file, Git, download, attachment and Python-environment helpers use the
 process working directory and `TMPDIR`. Git inventories store project-relative

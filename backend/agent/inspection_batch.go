@@ -25,7 +25,7 @@ func (engine *Engine) inspectBatch(ctx context.Context, record domain.Agent, arg
 	}
 	for _, item := range batch.Items {
 		switch item.Action {
-		case "read_file", "list_files", "history", "instructions", "goal", "job_status", "job_logs", "resource_list", "storage_quota":
+		case "read_file", workspaceInspectionAction, "history", "instructions", "goal", "job_poll", "resource_list", "storage_quota":
 		default:
 			return nil, errors.New("inspection batch contains an unsupported action")
 		}

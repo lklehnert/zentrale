@@ -11,7 +11,7 @@ func subagentAllowsTool(record domain.Agent, name string) bool {
 		return true
 	}
 	switch name {
-	case "harness", "code_mode", "tool_search", workspaceInspectionAction, "read_file", "list_files", "view_image",
+	case "harness", "code_mode", "tool_search", workspaceInspectionAction, "read_file", "view_image",
 		"thread_history", "tool_output", "instructions_read", "note_list", "note_read", "note_save", "note_delete",
 		"update_plan", "get_goal", "create_goal", "update_goal", "question_list", "question_ask", "question_withdraw",
 		"teamwork", "report_to_parent":

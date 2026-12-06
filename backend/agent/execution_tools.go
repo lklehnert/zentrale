@@ -57,45 +57,6 @@ func stringsArg(arguments map[string]any, key string) ([]string, error) {
 	return result, nil
 }
 
-func (engine *Engine) runPython(
-	ctx context.Context,
-	agentRecord domain.Agent,
-	arguments map[string]any,
-	network bool,
-) (any, error) {
-	environment := stringArg(arguments, "venv")
-	executable := "python3"
-
-	if environment != "" {
-		project, err := engine.project(agentRecord)
-		if err != nil {
-			return nil, err
-		}
-
-		temporary, err := engine.temporaryDirectory(agentRecord.ID)
-		if err != nil {
-			return nil, err
-		}
-		managed := strings.HasPrefix(environment, temporary+"/venv-") ||
-			strings.HasPrefix(environment, remote.ManagedGuestTemporaryDirectory+"/venv-")
-		if managed {
-			executable, err = filePathArgument(project.Directory, temporary, environment+"/bin/python")
-		} else {
-			var relative string
-			relative, err = remote.WorkspaceRelative(project.Directory, environment+"/bin/python")
-			executable = remote.Quote(relative)
-		}
-
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	command := executable + " -c " + remote.Quote(stringArg(arguments, "code"))
-
-	return engine.execute(ctx, agentRecord, command, network, false)
-}
-
 func (engine *Engine) runContainer(
 	ctx context.Context,
 	agentRecord domain.Agent,
@@ -133,7 +94,6 @@ func (engine *Engine) runContainer(
 	return engine.executeRemote(ctx, agentRecord, executionRequest{
 		Command:           strings.Join(commandParts, " "),
 		Network:           request.Network,
-		OutsideSandbox:    false,
 		RequireContainers: true,
 	})
 }

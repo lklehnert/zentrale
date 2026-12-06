@@ -28,7 +28,7 @@ func codeModeTools() []string {
 
 func codeModeCall(name string, arguments map[string]any) providers.Call {
 	switch name {
-	case "exec_command", "write_stdin", "read_file", "list_files", workspaceInspectionAction, "apply_patch", "update_plan":
+	case "exec_command", "write_stdin", "read_file", workspaceInspectionAction, "apply_patch", "update_plan":
 		return providers.Call{Name: name, Arguments: arguments}
 	}
 

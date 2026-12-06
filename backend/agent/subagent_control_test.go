@@ -247,8 +247,8 @@ func TestReadOnlySubagentHasScopedToolsAndOptionalBoundedParentContext(t *testin
 	}
 	for _, call := range []providers.Call{
 		{Name: "exec_command", Arguments: map[string]any{"cmd": "echo unwanted", "timeout_ms": 1000}},
-		{Name: "harness", Arguments: map[string]any{"action": "write_file", "arguments": `{"path":"file","content":"unexpected"}`}},
-		codeModeCall("delete_file", map[string]any{"path": "file"}),
+		{Name: "harness", Arguments: map[string]any{"action": "apply_patch", "arguments": `{"input":"*** Begin Patch\n*** Add File: file\n+unexpected\n*** End Patch"}`}},
+		codeModeCall("exec", map[string]any{"command": "echo unwanted", "timeout_ms": 1000}),
 	} {
 		if _, err := engine.dispatch(t.Context(), child, call); err == nil || !strings.Contains(err.Error(), "read-only subagent") {
 			t.Fatal("read-only boundary was bypassed", call.Name, err)

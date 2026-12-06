@@ -54,7 +54,7 @@ func TestSandboxStatusDoesNotWaitForLifecycleLock(t *testing.T) {
 	}
 }
 
-func TestSandboxSelectionTracksPreflightExecutionAndBypass(t *testing.T) {
+func TestSandboxSelectionTracksPreflightAndExecution(t *testing.T) {
 	var selection atomic.Value
 	selection.Store("microvm")
 	var probes atomic.Int32
@@ -68,9 +68,9 @@ func TestSandboxSelectionTracksPreflightExecutionAndBypass(t *testing.T) {
 			}
 
 			_, _ = fmt.Fprintln(stdout, level)
-		} else if strings.Contains(command, "written") {
+		} else if strings.Contains(command, "read_file") {
 			_, _ = io.Copy(io.Discard, input)
-			_, _ = fmt.Fprintln(stdout, `{"written":true}`)
+			_, _ = fmt.Fprintln(stdout, `{"content":"example"}`)
 		}
 
 		_, _ = io.Copy(io.Discard, input)
@@ -122,30 +122,16 @@ func TestSandboxSelectionTracksPreflightExecutionAndBypass(t *testing.T) {
 	result, err := engine.file(
 		context.Background(),
 		record,
-		"write_file",
+		"read_file",
 		map[string]any{
-			"path":    "example.py",
-			"content": "print(42)",
+			"path": "example.py",
 		},
-		false,
-		false,
 	)
 	if err != nil || result["sandbox"] != "microvm" {
 		t.Fatalf("file execution selection: %+v, %v", result, err)
 	}
 
 	assertSelection("microvm")
-	beforeBypass := probes.Load()
-
-	if _, err := engine.execute(context.Background(), record, "true", false, true); err == nil || !strings.Contains(err.Error(), "host command execution is unavailable") {
-		t.Fatalf("VM command escaped to the host: %v", err)
-	}
-	if probes.Load() <= beforeBypass {
-		t.Fatal("host escape did not validate the current VM isolation")
-	}
-
-	assertSelection("microvm")
-
 	selection.Store("none")
 	checked := engine.CheckMachineConnection(context.Background(), project.MachineIDs[0])
 	if !checked.Connected || checked.Sandbox.Level != "" || !strings.Contains(checked.Sandbox.Error, "unexpected sandbox detection") {
@@ -273,7 +259,7 @@ func TestSandboxSelectionFromOlderRunnerMustBeRechecked(t *testing.T) {
 		t.Fatalf("old runner selection remained current: %+v %v", statuses, err)
 	}
 
-	if err := engine.rememberExecutionSandbox(machine, remote.SandboxMicroVM, false); err != nil {
+	if err := engine.rememberExecutionSandbox(machine, remote.SandboxMicroVM); err != nil {
 		t.Fatal(err)
 	}
 
@@ -305,7 +291,7 @@ func TestPoolSandboxObservationUsesQualifiedMachineAndRejectsOldConfiguration(t 
 	qualified := original
 	qualified.ID = pool.ID + "/" + original.ID
 
-	if err := engine.rememberExecutionSandbox(qualified, "bwrap", false); err != nil {
+	if err := engine.rememberExecutionSandbox(qualified, "bwrap"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -320,7 +306,7 @@ func TestPoolSandboxObservationUsesQualifiedMachineAndRejectsOldConfiguration(t 
 		t.Fatal(err)
 	}
 
-	if err := engine.rememberExecutionSandbox(qualified, "microvm", false); err != nil {
+	if err := engine.rememberExecutionSandbox(qualified, "microvm"); err != nil {
 		t.Fatal(err)
 	}
 

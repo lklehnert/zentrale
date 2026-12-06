@@ -95,7 +95,7 @@ func TestInteractivePipePreservesProcessAndReviewsInput(t *testing.T) {
 		t.Fatal(final, err)
 	}
 
-	completed, err := engine.jobTool(context.Background(), record, "job_wait", id)
+	completed, err := engine.pollJob(context.Background(), record, map[string]any{"id": id, "wait_time_ms": 30000, "output": true}, false)
 	if err != nil || completed.(jobOutputResult).Status != "completed" {
 		t.Fatal(completed, err)
 	}
@@ -176,7 +176,7 @@ func TestInteractivePTYHasControllingTerminalAndReviewedControlCharacters(t *tes
 	}
 	awaitOutput(final.(jobOutputResult).Output, "bye")
 
-	completed, err := engine.jobTool(context.Background(), record, "job_wait", id)
+	completed, err := engine.pollJob(context.Background(), record, map[string]any{"id": id, "wait_time_ms": 30000, "output": true}, false)
 	if err != nil || completed.(jobOutputResult).Status != "completed" {
 		t.Fatal(completed, err)
 	}
@@ -232,7 +232,7 @@ func TestBackgroundCompletionIsContextDataAndNeverRestartsIdleAgent(t *testing.T
 	}
 
 	id := result.(map[string]any)["jobId"].(string)
-	finished, err := engine.jobTool(context.Background(), record, "job_wait", id)
+	finished, err := engine.pollJob(context.Background(), record, map[string]any{"id": id, "wait_time_ms": 30000, "output": true}, false)
 	if err != nil || finished.(jobOutputResult).Output != "finished" {
 		t.Fatal(finished, err)
 	}

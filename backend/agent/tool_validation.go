@@ -13,7 +13,7 @@ import (
 // passing this check never grants permission or proves a mutation will succeed.
 func validateToolArguments(request interaction) error {
 	switch request.Action {
-	case "spawn_agent", "subagent":
+	case "spawn_agent":
 		return validateSubagentSpawn(request.Arguments, request.Action == "spawn_agent")
 	case "exec":
 		_, err := projectRelativeDirectory(request.Arguments, "workdir")

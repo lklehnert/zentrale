@@ -133,7 +133,7 @@ func (engine *Engine) prepareSandbox(ctx context.Context, connection *remote.Con
 		}
 		command, level, err = remote.Sandbox(ctx, connection, machine, execution)
 	}
-	if level == remote.SandboxMicroVM && !execution.OutsideSandbox {
+	if level == remote.SandboxMicroVM {
 		// Staging can start a guest before failing. Keep it discoverable by idle
 		// cleanup, including read-only inspections on an additional machine.
 		operation.stopped = false

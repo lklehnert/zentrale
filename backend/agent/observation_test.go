@@ -22,7 +22,7 @@ func TestJobObservationsKeepEvidenceWithoutRepeatingLaunchScripts(t *testing.T) 
 		}
 
 		original := JSON(map[string]any{"result": result})
-		message := domain.Message{ID: "message", Role: "tool", ToolName: "job_wait", Content: original}
+		message := domain.Message{ID: "message", Role: "tool", ToolName: "job_poll", Content: original}
 		projected := modelHistory([]domain.Message{message}, 128000)[0]
 		if len(projected.Content)*5 >= len(original) {
 			t.Fatalf("observation did not remove repeated script: %d -> %d bytes", len(original), len(projected.Content))

@@ -87,17 +87,34 @@ func TestPoolRejectsVMTypeOnPoolAndMembers(t *testing.T) {
 	}
 }
 
-func TestExplicitGPUNeverFallsBackToHostExecution(t *testing.T) {
+func TestUnavailableMicroVMNeverFallsBackToHostExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		properties []string
+	}{
+		{name: "automatic", mode: SandboxAutomatic},
+		{name: "explicit MicroVM", mode: SandboxMicroVM},
+		{name: "explicit GPU", mode: SandboxAutomatic, properties: []string{"GPU"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testUnavailableMicroVM(t, tc.mode, tc.properties)
+		})
+	}
+}
+
+func testUnavailableMicroVM(t *testing.T, mode string, properties []string) {
+	t.Helper()
+
 	var attempts atomic.Int32
 	peer, err := testssh.StartWithCommandHandler(func(command string, _ io.Reader, _, stderr io.Writer) int {
 		attempts.Add(1)
 
-		if strings.Contains(command, "GPU_HOST_FALLBACK_SENTINEL") ||
+		if strings.Contains(command, "HOST_FALLBACK_SENTINEL") ||
 			strings.Contains(command, "systemd-run --user") {
-			t.Error("GPU requirement weakened isolation")
+			t.Error("guest command appeared in a host command line")
 		}
 
-		_, _ = io.WriteString(stderr, "MicroVM unavailable: GPU unavailable")
+		_, _ = io.WriteString(stderr, "MicroVM prerequisites unavailable")
 
 		return 78
 	})
@@ -123,14 +140,14 @@ func TestExplicitGPUNeverFallsBackToHostExecution(t *testing.T) {
 	}
 
 	machine := WithMachineDefaults(domain.Machine{
-		ID:         "gpu",
-		Name:       "GPU",
+		ID:         "vm",
+		Name:       "VM",
 		Host:       peer.Host,
 		Port:       peer.Port,
 		User:       "user",
 		KeyID:      key.ID,
-		Sandbox:    SandboxAutomatic,
-		Properties: []string{"GPU"},
+		Sandbox:    mode,
+		Properties: properties,
 	})
 	if err := store.Save("machine", machine.ID, "", machine); err != nil {
 		t.Fatal(err)
@@ -149,14 +166,14 @@ func TestExplicitGPUNeverFallsBackToHostExecution(t *testing.T) {
 		machine,
 		Execution{
 			Workspace: "/project",
-			Command:   "GPU_HOST_FALLBACK_SENTINEL",
+			Command:   "HOST_FALLBACK_SENTINEL",
 		},
 	)
 	if err == nil ||
 		command != "" ||
 		level != "" ||
 		attempts.Load() != 1 ||
-		!strings.Contains(err.Error(), "GPU unavailable") {
+		!strings.Contains(err.Error(), "MicroVM prerequisites unavailable") {
 		t.Fatal(command, level, err, attempts.Load())
 	}
 }

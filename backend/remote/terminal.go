@@ -17,10 +17,6 @@ import (
 //go:embed scripts/terminal.py
 var terminalRelay string
 
-func terminalCommand(command string) string {
-	return terminalCommandWithProtocol(command, false)
-}
-
 // Terminal uses the sandbox's controlling PTY, never a host SSH PTY.
 type Terminal struct {
 	*Process

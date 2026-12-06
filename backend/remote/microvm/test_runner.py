@@ -280,22 +280,27 @@ class MicroVMRunnerTests(unittest.TestCase):
         self.assertFalse(list(self.cache.glob("fedora-build-*")))
 
     def test_shared_cache_cannot_be_exported_by_another_project(self):
-        with patch.object(
-            runner, "private_directory", side_effect=lambda directory: directory
+        with (
+            patch.dict(os.environ, {"ZENTRALE_LOCAL_VM_ROOT": ""}),
+            patch.object(runner, "private_directory", side_effect=lambda path: path),
+            patch.object(runner, "offload_available") as offload,
         ):
-            cache = runner.cache_directory([Path("/home/example/project")])
-            self.assertEqual(
-                cache, Path("/tmp/zentrale-microvm-" + str(os.getuid()))
-            )
-            for workspace in [Path("/"), Path("/tmp"), cache]:
-                with self.subTest(workspace=workspace), self.assertRaises(RuntimeError):
-                    runner.cache_directory([workspace])
-            with self.assertRaisesRegex(RuntimeError, "protected MicroVM disk cache"):
-                runner.cache_directory([Path("/var/tmp")])
-            with self.assertRaisesRegex(RuntimeError, "protected daemon runtime storage"):
-                runner.cache_directory(
-                    [Path("/var/tmp") / ("zentrale-daemon-data-" + str(os.getuid()))]
-                )
+            regular_cache, offloaded_cache = runner.runtime_caches()
+            for use_offload, selected_cache in [(False, regular_cache), (True, offloaded_cache)]:
+                with self.subTest(use_offload=use_offload):
+                    offload.return_value = use_offload
+                    self.assertEqual(
+                        runner.cache_directory([Path("/home/example/project")]), selected_cache
+                    )
+                    for workspace in [Path("/"), Path("/tmp"), regular_cache, offloaded_cache]:
+                        with self.subTest(workspace=workspace), self.assertRaises(RuntimeError):
+                            runner.cache_directory([workspace])
+                    with self.assertRaisesRegex(RuntimeError, "protected MicroVM disk cache"):
+                        runner.cache_directory([Path("/var/tmp")])
+                    with self.assertRaisesRegex(RuntimeError, "protected daemon runtime storage"):
+                        runner.cache_directory(
+                            [Path("/var/tmp") / ("zentrale-daemon-data-" + str(os.getuid()))]
+                        )
 
     def test_offload_keeps_original_until_conversion_succeeds(self):
         scope = runner.private_directory(self.cache / "projects" / "project")

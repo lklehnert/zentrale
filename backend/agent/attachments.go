@@ -259,7 +259,7 @@ func (engine *Engine) runAttachmentOperation(ctx context.Context, connection *re
 		return "", level, err
 	}
 	if input == nil {
-		if err := engine.rememberExecutionSandbox(machine, level, false); err != nil {
+		if err := engine.rememberExecutionSandbox(machine, level); err != nil {
 			return "", level, err
 		}
 	}

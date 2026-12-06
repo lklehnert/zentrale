@@ -27,45 +27,6 @@ func (engine *Engine) Inspect(
 		}
 
 		return engine.Remote.ResourceState(project)
-	case "job_status", "job_logs":
-		var job domain.Job
-		if err := engine.Store.Load("job", stringArg(args, "id"), &job); err != nil {
-			return nil, err
-		}
-
-		if job.AgentID != agentRecord.ID {
-			return nil, errors.New("job belongs to another agent")
-		}
-
-		engine.mu.Lock()
-		running := engine.jobs[job.ID]
-		engine.mu.Unlock()
-
-		if running != nil {
-			running.mu.Lock()
-			job = running.job
-
-			if action == "job_logs" && running.output != nil {
-				window := running.output.Window()
-				start := uint64(0)
-
-				if window.Total > 8000 {
-					start = window.Total - 8000
-				}
-
-				job.Output, _, _ = readJobWindow(window, start, 8000, job.Status != "running")
-			}
-
-			running.mu.Unlock()
-		}
-
-		if action == "job_status" {
-			job.Output = ""
-		} else if len(job.Output) > 8000 {
-			job.Output = job.Output[len(job.Output)-8000:]
-		}
-
-		return job, nil
 	case "history":
 		id := stringArg(args, "agentId")
 		if id == "" {
@@ -84,8 +45,14 @@ func (engine *Engine) Inspect(
 		return engine.messageHistoryPage(target, args)
 	case "grants":
 		return engine.activeGrants(ctx, agentRecord)
-	case "read_file", "list_files":
-		return engine.file(ctx, agentRecord, action, args, false, false)
+	case "job_poll":
+		// Approvers and goal reviews only take snapshots. They must not block
+		// waiting for a job while a decision is pending.
+		return engine.pollJob(ctx, agentRecord, args, true)
+	case workspaceInspectionAction:
+		return engine.workspaceSnapshot(ctx, agentRecord, args)
+	case "read_file":
+		return engine.file(ctx, agentRecord, action, args)
 	default:
 		return nil, errors.New("unknown read-only inspection")
 	}

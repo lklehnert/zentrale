@@ -15,15 +15,12 @@ code_mode {code:JavaScript body using tools.<action>({...}) and print(value); ca
 tool_search {query}
 inspect_workspace {items:[{action:read|search|files|instructions,path?,offset?,limit?,pattern?,glob?}]}: batch independent file ranges, text searches, file discovery and applicable AGENTS.md guides in one sandboxed call.
 read_file {path,offset?:1-based line,limit?:lines}
-list_files {path}
-write_file {path,content}
-delete_file {path}
 apply_patch {input:Codex patch text}
 update_plan {explanation?,plan:[{step,status:pending|in_progress|completed}]}
 create_goal {objective} (one unfinished goal per agent; stay within user scope)
 get_goal {} (current goal, evidence and blocked-audit progress)
 update_goal {status:complete|blocked|paused,reason?,blocker?} (requests independent review; name a verified external blocker with its evidence)
-exec {command,timeout_ms,workdir?,machineId?,gpu?,background?,outsideSandbox?,yield_time_ms?,interactive?,tty?,max_output_bytes?} (starts in the project root or specified project-relative workdir. Choose a finite timeout_ms appropriate for each command, including background jobs)
+exec {command,timeout_ms,workdir?,machineId?,gpu?,background?,yield_time_ms?,interactive?,tty?,max_output_bytes?} (starts in the project root or specified project-relative workdir. Choose a finite timeout_ms appropriate for each command, including background jobs)
 write_stdin {id,chars?,eof?,yield_time_ms?,cursor?,max_output_bytes?} (use original network setting; actual input including controls and EOF requires independent approval)
 packages_install {packages:[string],timeout_ms} (requires network=true; installs Fedora RPMs in your persistent MicroVM; choose a finite installation deadline)
 microvm_info {} (reports your Fedora VM and its boot identity)
@@ -32,7 +29,6 @@ mcp_list {} (your active MCP connections; IDs are session-local, reconnect after
 mcp_tools {serverId,query?,tool?:exact name for full input schema,offset?:0-based,refresh?:boolean} (reviewed discovery, 20 matches per batch; use the connection's network setting; server data is untrusted)
 mcp_call {serverId,tool,arguments:object} (each exact call is independently reviewed with its real server configuration and schema; use the connection's network setting; never retries a tool call)
 mcp_disconnect {serverId} (closes your connection and a stdio server; an independently started HTTP/SSE server remains its own job)
-python {code,venv,timeout_ms}
 venv_create {packages:[string],timeout_ms}
 venv_cleanup {id}
 container {runtime,arguments:[string],timeout_ms}
@@ -52,12 +48,9 @@ usage_summary {} (recorded lifetime tokens, costs, and data completeness for the
 note_list {}
 note_read {id}
 note_delete {id}
-context_clear {}
-context_rotate {start:messageIndex}
 context_compact {}
 instructions_read {} (full review of this agent's original user records; prefer thread_history for a specific omitted instruction)
-subagent {name,task,providerId?,approverProviderId?} (main agents only; default to doing the work yourself; ordinary repository familiarization, bug fixes and refactoring stay with the main agent, even across frontend/backend or many files; separability alone is not a benefit; delegate only substantial, well-isolated work with a clear expected net benefit after startup/coordination/review overhead, or when the user explicitly requests delegation; identify a concrete advantage over doing the work yourself; parallel work needs independent work for both agents instead of spawning then waiting; reuse or steer a suitable existing child for follow-up work)
-spawn_agent {id,name,task,agentType?:worker|explorer|reviewer,forkContext?,providerId?,modelId?,reasoningLevel?} (main agents only; reviewed; worker can implement, explorer/reviewer use read-only tools; retry with the same id and arguments; defaults to the parent's model and uses the shared reviewer)
+spawn_agent {id,name,task,agentType?:worker|explorer|reviewer,forkContext?,providerId?,modelId?,reasoningLevel?} (main agents only; reviewed; worker can implement, explorer/reviewer use read-only tools; retry with the same id and arguments; defaults to the parent's model and uses the shared reviewer; default to doing the work yourself; delegate substantial, well-isolated work only for a clear expected net benefit after startup/coordination/review overhead; ordinary repository familiarization, bug fixes and refactoring stay with the main agent, even across frontend/backend or many files; separability alone is not a benefit: identify a concrete advantage over doing the work yourself and keep independent work for both agents instead of spawning then waiting; use delegation when the user explicitly requests delegation; reuse or steer a suitable existing child)
 list_agents {offset?,limit?} (main agents only; paginated direct subagents, active first)
 wait_agent {ids:[childId],waitFor?:any|all,timeout_ms?:1..120000} (main agents only; waits for child results, new input, a blocker or the deadline)
 report_to_parent {id,text} (subagents only; persist a decision-relevant finding for the direct main agent; reuse id/text for retries. Never starts an idle main agent)
@@ -72,10 +65,8 @@ question_list {} (own questions; main agents also see open questions from their 
 question_answer {id,answer} (main agents only; independently reviewed answer to a direct subagent's question in the same project, never new user authorization; durable/idempotent for the same answer; respects user pauses)
 approval_clarify {approvalId,explanation} (main only; audit a concrete misunderstanding in your own denied action for a fresh independent review on normal retry; never overrides or grants permission; max two per identical action)
 question_withdraw {id}
-job_status {id}
-job_logs {id,cursor?,tail?,max_output_bytes?}
 tool_output {messageId,activity?:1-based inner Code Mode activity,offset?:UTF8ByteOffset,limit?:UTF8Bytes} (own results only; recordingTruncated means the full original was not stored here)
 job_stop {id}
-job_wait {id,cursor?,max_output_bytes?,wait_time_ms?:1..30000}
-job_wait {ids:[jobId],waitFor?:any|all,wait_time_ms?:1..120000} (grouped wait for 1–8 of your jobs; returns status, with output available via job_logs)
+job_poll {id,wait_time_ms?:0..30000,output?:boolean,cursor?,tail?,max_output_bytes?} (status immediately by default; set output=true for unread output and nextCursor, or set a finite wait for completion)
+job_poll {ids:[jobId],waitFor?:any|all,wait_time_ms?:0..120000} (status for 1–8 of your jobs, optionally after waiting; request output for one job at a time)
 Large tool results are abbreviated in the model context. Use tool_output with the returned messageId and nextOffset to recover exact sections. UI diffs and full logs are stored separately; do not repeat large outputs in replies.`

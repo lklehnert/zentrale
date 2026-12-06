@@ -87,7 +87,7 @@ func (engine *Engine) approvedImage(ctx context.Context, record domain.Agent, re
 
 	revision := engine.approvalRevision(record)
 	var image domain.AttachmentImage
-	metadata, err := engine.fileOperation(ctx, record, request.Action, request.Arguments, false, false, &image)
+	metadata, err := engine.fileOperation(ctx, record, request.Action, request.Arguments, &image)
 	if errors.Is(err, ErrWorkspaceFileTooLarge) {
 		return nil, errors.New("project image exceeds 8 MiB; resize it before viewing")
 	}

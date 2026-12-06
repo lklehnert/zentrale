@@ -27,7 +27,7 @@ func TestFileOperationDeadlineCancelsConnectionWait(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := engine.file(ctx, record, action, map[string]any{"path": "file.txt"}, false, false)
+				_, err := engine.file(ctx, record, action, map[string]any{"path": "file.txt"})
 				done <- err
 			}()
 			select {

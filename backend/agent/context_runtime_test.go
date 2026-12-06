@@ -721,7 +721,8 @@ func TestProviderSwitchPreservesAnExplicitlyClearedContext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := engine.manageContext(context.Background(), agent, "context_clear", nil); err != nil {
+	// Conversations created before the context tools were removed can still have a saved boundary.
+	if err := engine.Store.Save("context_boundary", agent.ID, "", map[string]any{"start": 1}); err != nil {
 		t.Fatal(err)
 	}
 

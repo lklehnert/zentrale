@@ -7,14 +7,14 @@ import (
 
 func TestSubagentDiscoveryIncludesDelegationThreshold(t *testing.T) {
 	var help string
-	for _, entry := range searchToolCatalog("subagent") {
-		if strings.HasPrefix(entry, "subagent {") {
+	for _, entry := range searchToolCatalog("spawn_agent") {
+		if strings.HasPrefix(entry, "spawn_agent {") {
 			help = entry
 			break
 		}
 	}
 	for _, guidance := range []string{
-		"subagent {name,task,providerId?,approverProviderId?}",
+		"spawn_agent {id,name,task,",
 		"main agents only",
 		"default to doing the work yourself",
 		"substantial, well-isolated work",
@@ -32,7 +32,7 @@ func TestSubagentDiscoveryIncludesDelegationThreshold(t *testing.T) {
 			t.Errorf("discovery missing delegation guidance: %q", guidance)
 		}
 	}
-	if policy, ok := toolPolicies["subagent"]; !ok || policy.Review != reviewRequired {
+	if policy, ok := toolPolicies["spawn_agent"]; !ok || policy.Review != reviewRequired {
 		t.Fatal("delegation must still require independent approval")
 	}
 }

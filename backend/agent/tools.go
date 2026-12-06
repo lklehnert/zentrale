@@ -33,11 +33,7 @@ var toolPolicies = map[string]toolPolicy{
 	"apply_patch":          {},
 	"read_file":            {Review: reviewReadSnapshot},
 	"view_image":           {Review: reviewInHandler, HideInCodeMode: true},
-	"list_files":           {},
-	"write_file":           {},
-	"delete_file":          {},
 	"exec":                 {CommandLifetime: true},
-	"python":               {CommandLifetime: true},
 	"venv_create":          {CommandLifetime: true},
 	"packages_install":     {RequiresNetwork: true, CommandLifetime: true},
 	"microvm_info":         {},
@@ -56,7 +52,6 @@ var toolPolicies = map[string]toolPolicy{
 	"resource_list":        {},
 	"storage_list":         {},
 	"storage_quota":        {},
-	"subagent":             {},
 	"spawn_agent":          {},
 	"list_agents":          {Review: reviewNone},
 	"wait_agent":           {Review: reviewNone},
@@ -80,8 +75,6 @@ var toolPolicies = map[string]toolPolicy{
 	"code_mode":         {Review: reviewNone, HideInCodeMode: true},
 	"tool_search":       {Review: reviewNone, HideInCodeMode: true},
 	"approval_clarify":  {Review: reviewNone, HideInCodeMode: true},
-	"context_clear":     {Review: reviewNone, HideInCodeMode: true},
-	"context_rotate":    {Review: reviewNone, HideInCodeMode: true},
 	"context_compact":   {Review: reviewNone, HideInCodeMode: true},
 	"instructions_read": {Review: reviewNone},
 	"update_plan":       {Review: reviewNone},
@@ -99,9 +92,7 @@ var toolPolicies = map[string]toolPolicy{
 	"question_ask":      {Review: reviewNone},
 	"question_list":     {Review: reviewNone},
 	"question_withdraw": {Review: reviewNone},
-	"job_status":        {Review: reviewNone},
-	"job_logs":          {Review: reviewNone},
-	"job_wait":          {Review: reviewNone},
+	"job_poll":          {Review: reviewNone},
 	"job_stop":          {Review: reviewNone},
 	"venv_cleanup":      {Review: reviewNone},
 }
@@ -118,6 +109,9 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 	if request.Action == "microvm_reset" {
 		return nil, errors.New("VM reset is a user action in the project menu")
 	}
+	if boolArg(request.Arguments, "outsideSandbox") {
+		return nil, errors.New("outsideSandbox is unavailable to agents; run commands in the configured sandbox")
+	}
 	if boolArg(request.Arguments, "guestRoot") {
 		return nil, errors.New("arbitrary guest administration is unavailable to agents; use packages_install for packages")
 	}
@@ -130,7 +124,7 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 		return nil, errors.New("this read-only subagent cannot perform the requested action")
 	}
 	switch request.Action {
-	case "spawn_agent", "subagent":
+	case "spawn_agent":
 		if !canManageSubagents(agentRecord) {
 			return nil, errors.New("only main agents may create their own project subagents")
 		}
@@ -158,9 +152,6 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 		if policy.RequiresNetwork && !request.Network {
 			return nil, errors.New("request network=true for this individual interaction")
 		}
-		if boolArg(request.Arguments, "outsideSandbox") && request.Justification == "" {
-			return nil, errors.New("outsideSandbox requires justification and script inspection")
-		}
 	}
 
 	// A required question can be asked inside a multi-call batch or code_mode.
@@ -176,7 +167,7 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 
 	switch policy.Review {
 	case reviewRequired, reviewReadSnapshot:
-		if request.Action == "spawn_agent" || request.Action == "subagent" {
+		if request.Action == "spawn_agent" {
 			child, found, err := engine.existingSubagentSpawn(agentRecord, subagentSpawnKey(agentRecord, request.Arguments))
 			if err != nil {
 				return nil, err
@@ -263,7 +254,7 @@ func decodeNativeInteraction(call providers.Call) (interaction, error) {
 		if _, exists := arguments["limit"]; !exists {
 			arguments["limit"] = float64(200)
 		}
-	case "list_files", "view_image":
+	case "view_image":
 	case workspaceInspectionAction:
 		requiredArgument = ""
 	case "apply_patch":
@@ -352,20 +343,20 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		return engine.note(agentRecord, request.Action, arguments)
 	case "usage_summary":
 		return engine.Store.UsageSummary(agentRecord.ID)
-	case "context_clear", "context_rotate", "context_compact":
-		return engine.manageContext(ctx, agentRecord, request.Action, arguments)
+	case "context_compact":
+		return engine.requestContextCompaction(ctx, agentRecord)
 	case "question_ask", "question_list", "question_withdraw":
 		return engine.question(agentRecord, request.Action, arguments)
-	case "job_status", "job_logs", "job_wait", "job_stop":
-		return engine.jobToolArguments(ctx, agentRecord, request.Action, arguments)
+	case "job_poll":
+		return engine.pollJob(ctx, agentRecord, arguments, false)
+	case "job_stop":
+		return engine.stopOwnedJob(agentRecord.ID, stringArg(arguments, "id"))
 	case "venv_cleanup":
 		return engine.cleanupVenv(agentRecord, stringArg(arguments, "id"))
-	case "list_files", "write_file", "delete_file", "apply_patch":
-		if request.Action != "list_files" {
-			engine.invalidate(agentRecord.ID)
-		}
+	case "apply_patch":
+		engine.invalidate(agentRecord.ID)
 
-		return engine.file(ctx, agentRecord, request.Action, arguments, false, false)
+		return engine.file(ctx, agentRecord, request.Action, arguments)
 	case "exec":
 		timeout, err := commandTimeout(arguments)
 		if err != nil {
@@ -392,25 +383,22 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		}
 
 		return engine.executeRemote(ctx, agentRecord, executionRequest{
-			Timeout:        timeout,
-			MachineID:      stringArg(arguments, "machineId"),
-			GPU:            boolArg(arguments, "gpu"),
-			Background:     boolArg(arguments, "background"),
-			Command:        stringArg(arguments, "command"),
-			Workdir:        workdir,
-			Network:        request.Network,
-			OutsideSandbox: boolArg(arguments, "outsideSandbox"),
-			YieldTime:      time.Duration(yield) * time.Millisecond,
-			Interactive:    boolArg(arguments, "interactive"),
-			TTY:            boolArg(arguments, "tty"),
-			OutputBytes:    outputLimit,
+			Timeout:     timeout,
+			MachineID:   stringArg(arguments, "machineId"),
+			GPU:         boolArg(arguments, "gpu"),
+			Background:  boolArg(arguments, "background"),
+			Command:     stringArg(arguments, "command"),
+			Workdir:     workdir,
+			Network:     request.Network,
+			YieldTime:   time.Duration(yield) * time.Millisecond,
+			Interactive: boolArg(arguments, "interactive"),
+			TTY:         boolArg(arguments, "tty"),
+			OutputBytes: outputLimit,
 		})
 	case "packages_install":
 		return engine.installPackages(ctx, agentRecord, arguments)
 	case "microvm_info":
 		return engine.microVMTool(ctx, agentRecord, request.Action)
-	case "python":
-		return engine.runPython(ctx, agentRecord, arguments, request.Network)
 	case "venv_create":
 		return engine.createVenv(ctx, agentRecord, arguments, request.Network)
 	case "container":
@@ -460,7 +448,7 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 		return engine.storageQuota(ctx, agentRecord, arguments)
 	case "machine_select":
 		return engine.selectProjectMachine(ctx, agentRecord, stringArg(arguments, "machineId"))
-	case "subagent", "spawn_agent":
+	case "spawn_agent":
 		return engine.spawn(agentRecord, arguments)
 	case "list_agents":
 		return engine.listSubagents(ctx, agentRecord, arguments)

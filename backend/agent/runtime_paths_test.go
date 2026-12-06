@@ -52,7 +52,7 @@ func TestRuntimeProjectUsesCurrentExecutionPathsWithoutChangingStorage(t *testin
 				t.Fatal(err)
 			}
 			if test.observed != "" {
-				if err := engine.rememberExecutionSandbox(machine, test.observed, false); err != nil {
+				if err := engine.rememberExecutionSandbox(machine, test.observed); err != nil {
 					t.Fatal(err)
 				}
 			}

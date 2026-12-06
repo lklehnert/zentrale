@@ -108,9 +108,9 @@ configured machine; destination is literal and project-relative. External
 storage paths, automatic archive extraction and whole-snapshot synchronization
 are deliberately not part of this file tool.
 
-Use returned job IDs with ordinary `job_logs`, `job_wait`, `job_status` and
-`job_stop`. No interrupted call is automatically replayed, resumed or allowed to
-overwrite a destination. Success reports path, byte count and computed SHA-256;
+Use returned job IDs with `job_poll` for status, a bounded wait or output, and
+with `job_stop` to cancel. No interrupted call is automatically replayed, resumed
+or allowed to overwrite a destination. Success reports path, byte count and computed SHA-256;
 file contents are not copied into model context. Local Parquet/CSV/etc. files
 can subsequently be used by dataset libraries through separately reviewed
 execution. The connection does not implicitly authenticate every SDK/shell in

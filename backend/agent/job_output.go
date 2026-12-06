@@ -117,6 +117,12 @@ func readJobWindow(
 }
 
 func (engine *Engine) readJobOutput(job domain.Job, arguments map[string]any) (jobOutputResult, error) {
+	return engine.jobOutputPage(job, arguments, true)
+}
+
+// Read-only observers use explicit cursors, independent of the job owner's
+// default read position.
+func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, advanceCursor bool) (jobOutputResult, error) {
 	limit, err := outputInteger(arguments, "max_output_bytes", 8000, 256, 64000)
 	if err != nil {
 		return jobOutputResult{}, err
@@ -154,7 +160,9 @@ func (engine *Engine) readJobOutput(job domain.Job, arguments map[string]any) (j
 
 	cursor := jobCursor{ID: job.ID}
 	saved := jobCursor{ID: job.ID, AgentID: job.AgentID}
-	_ = engine.Store.Load("job_cursor", job.ID, &saved)
+	if advanceCursor {
+		_ = engine.Store.Load("job_cursor", job.ID, &saved)
+	}
 
 	if encoded := stringArg(arguments, "cursor"); encoded != "" {
 		cursor.Offset, err = decodeJobCursor(job.ID, encoded)
@@ -181,11 +189,11 @@ func (engine *Engine) readJobOutput(job domain.Job, arguments map[string]any) (j
 
 	var omitted uint64
 	job.Output, cursor.Offset, omitted = readJobWindow(checkpoint.Window, cursor.Offset, limit, job.Status != "running")
-	saved.Offset = max(saved.Offset, cursor.Offset)
-	saved.AgentID = job.AgentID
-
-	if err := engine.Store.Save("job_cursor", job.ID, job.AgentID, saved); err != nil {
-		return jobOutputResult{}, err
+	if advanceCursor {
+		saved.Offset = max(saved.Offset, cursor.Offset)
+		if err := engine.Store.Save("job_cursor", job.ID, job.AgentID, saved); err != nil {
+			return jobOutputResult{}, err
+		}
 	}
 
 	result := jobOutputResult{

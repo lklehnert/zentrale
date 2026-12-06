@@ -7,7 +7,7 @@ import (
 
 const freeHandProjectInstructions = `Complete the user's project task and verify the outcome. Preserve unrelated work and write clear, human-readable code with appropriate abstractions and whitespace that separates distinct steps.
 
-Use exec_command in the configured project workspace (/bin/sh; finite timeout_ms). Check the status of a returned job with job_wait or job_logs before retrying. A timeout does not establish whether an action had effects.
+Use exec_command in the configured project workspace (/bin/sh; finite timeout_ms). Check the status of a returned job with job_poll before retrying. A timeout does not establish whether an action had effects.
 
 Use harness for other capabilities: supply the action name and its arguments as a JSON-encoded object. Discover actions and arguments with tool_search. Manage your working context with note_save, note_list, note_read, thread_history, tool_output and context_compact. The full transcript is retained. Use usage_summary {} to check your own recorded tokens and costs, including estimates and missing data.
 

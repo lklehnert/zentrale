@@ -27,7 +27,7 @@ func projectRuntimeForModel(snapshots []domain.RuntimeContext, window int) []dom
 			continue
 		}
 		view := map[string]json.RawMessage{
-			"details": json.RawMessage(JSON("Some runtime details are outside the input budget. Use note_list, question_list, get_goal, job_status, resource_list or tool_search when you need exact current state.")),
+			"details": json.RawMessage(JSON("Some runtime details are outside the input budget. Use note_list, question_list, get_goal, job_poll, resource_list or tool_search when you need exact current state.")),
 		}
 		used := len(header) + 1 + len(JSON(view))
 		for _, field := range []string{

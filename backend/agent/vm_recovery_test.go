@@ -263,7 +263,7 @@ func TestFilePatchWaitsForBusyVMBeforeLaunching(t *testing.T) {
 		}
 		return 0
 	})
-	result, err := engine.file(context.Background(), main, "apply_patch", map[string]any{"input": patch}, false, false)
+	result, err := engine.file(context.Background(), main, "apply_patch", map[string]any{"input": patch})
 	if err != nil || result["applied"] != true || stages.Load() != 2 || launches.Load() != 1 || stops.Load() != 0 {
 		t.Fatalf("patch after delayed VM response: result=%v err=%v stages=%d launches=%d stops=%d", result, err, stages.Load(), launches.Load(), stops.Load())
 	}

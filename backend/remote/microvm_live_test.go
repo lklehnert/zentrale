@@ -481,10 +481,22 @@ print('guest administration stays inside Fedora')`), false, true)
 			t.Fatal("large command failed")
 		}
 
-		script, err := os.ReadFile("../agent/scripts/files.py")
+		patchScript, err := os.ReadFile("../agent/scripts/patch.py")
 		if err != nil {
 			t.Fatal(err)
 		}
+		fileScript, err := os.ReadFile("../agent/scripts/files.py")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fileSource, err := json.Marshal(string(fileScript))
+		if err != nil {
+			t.Fatal(err)
+		}
+		script := "import sys, types\n" +
+			"file_helpers = types.ModuleType('zentrale_files')\n" +
+			"exec(" + string(fileSource) + ", file_helpers.__dict__)\n" +
+			"sys.modules['zentrale_files'] = file_helpers\n" + string(patchScript)
 
 		run(first, `printf '%s' "raise RuntimeError('project module executed')" > json.py`, false, false)
 		probe := "python3 -I -c " + Quote(`import os
@@ -497,15 +509,14 @@ print('tool filesystem is isolated')`)
 			t.Fatalf("tool isolation: %q %v", output, err)
 		}
 
-		content := strings.Repeat("checkpoint line\n", 20000)
-		command := "python3 -I -c " + Quote(string(script)) + " " + Quote(first.Workspace) + " " + Quote(first.TemporaryDirectory) + " large.txt write_file '-'"
-		output, err = RunPipe(ctx, connection, wrap(first, command, false, false, true), strings.NewReader(Encode(content)))
+		patch := "*** Begin Patch\n*** Add File: large.txt\n" + strings.Repeat("+checkpoint line\n", 20000) + "*** End Patch\n"
+		command := "python3 -I -c " + Quote(script) + " " + Quote(first.Workspace) + " " + Quote(first.TemporaryDirectory)
+		output, err = RunPipe(ctx, connection, wrap(first, command, false, false, true), strings.NewReader(patch))
 		var result map[string]any
 		if err != nil ||
 			json.Unmarshal([]byte(output), &result) != nil ||
-			result["written"] != true ||
-			result["_change"] == nil {
-			t.Fatalf("large file write: %q %v", output, err)
+			result["_changes"] == nil {
+			t.Fatalf("large patch: %q %v", output, err)
 		}
 
 		if run(first, "wc -l < large.txt", false, false) != "20000" {
