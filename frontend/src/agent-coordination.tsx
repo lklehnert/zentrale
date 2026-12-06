@@ -11,6 +11,10 @@ export function AgentCoordination({
 }) {
   const { t, showDiagnostics } = useI18n();
   const text = typeof value.text === "string" ? value.text : "";
+  const label =
+    value.kind === "subagent_report"
+      ? t("Bericht des Subagenten")
+      : t("Anweisung des Hauptagenten");
 
   return (
     <Accordion hideSeparator className="min-w-0">
@@ -19,9 +23,7 @@ export function AgentCoordination({
           <>
             <Accordion.Heading>
               <Accordion.Trigger className="min-h-11 min-w-0 gap-3 text-left text-sm">
-                <span className="min-w-0 flex-1 font-medium">
-                  {t("Anweisung des Hauptagenten")}
-                </span>
+                <span className="min-w-0 flex-1 font-medium">{label}</span>
                 <Accordion.Indicator className="shrink-0" />
               </Accordion.Trigger>
             </Accordion.Heading>

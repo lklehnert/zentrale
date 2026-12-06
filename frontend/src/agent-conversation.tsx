@@ -296,7 +296,10 @@ const MessageContent = memo(function MessageContent({
 }) {
   const { t } = useI18n();
   if (feedback) {
-    if (feedback.kind === "agent_coordination") {
+    if (
+      feedback.kind === "agent_coordination" ||
+      feedback.kind === "subagent_report"
+    ) {
       return <AgentCoordination value={feedback} />;
     }
 
@@ -596,7 +599,8 @@ export const AgentConversation = memo(function AgentConversation({
                   message.role === "event"
                     ? record(parseJSON(message.content))
                     : undefined;
-                const question =
+                const compactEvent =
+                  feedback?.kind === "subagent_report" ||
                   feedback?.kind === "subagent_question" ||
                   feedback?.kind === "parent_question_answer";
 
@@ -618,7 +622,7 @@ export const AgentConversation = memo(function AgentConversation({
                     className={
                       user
                         ? "my-6 ml-auto w-fit min-w-0 max-w-[90%] first:mt-0"
-                        : question
+                        : compactEvent
                           ? "min-w-0 py-0.5"
                           : "min-w-0 py-5"
                     }

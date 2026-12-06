@@ -119,6 +119,7 @@ export const english: Record<string, string> = {
     "Enter one directory per line. The initial checkout includes these directories and top-level files. Leave blank for a full checkout.",
   Befehle: "Commands",
   "Anweisung des Hauptagenten": "Instruction from main agent",
+  "Bericht des Subagenten": "Subagent report",
   "Nebenfrage zum aktuellen Verlauf stellen":
     "Ask a side question about this thread",
   "Teamwork-Board öffnen; mit Aufgabe Teamwork beauftragen":

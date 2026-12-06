@@ -627,6 +627,62 @@ test("parent steering is collapsed like questions without redundant System heade
   await expect(disclosure).toHaveAttribute("aria-expanded", "false");
 });
 
+test("subagent reports are individually expandable and render Markdown", async ({
+  page,
+}) => {
+  const report = (id: string, text: string, minute: number) =>
+    message(
+      id,
+      "event",
+      JSON.stringify({
+        kind: "subagent_report",
+        agentId: "worker",
+        text,
+        notice: "MODEL_ROUTING_NOTICE",
+      }),
+      minute,
+    );
+  await fixture(page, [
+    report("report-one", "**Unabhängig geprüft.**", 1),
+    report("report-two", "Zweiter Bericht.", 2),
+  ]);
+
+  const first = page.locator('[data-message-id="report-one"]');
+  const second = page.locator('[data-message-id="report-two"]');
+  const label = { name: "Bericht des Subagenten", exact: true };
+  const firstDisclosure = first.getByRole("button", label);
+  const secondDisclosure = second.getByRole("button", label);
+  const firstBody = first
+    .locator("strong")
+    .filter({ hasText: "Unabhängig geprüft." });
+  const secondBody = second.getByText("Zweiter Bericht.");
+
+  await expect(firstDisclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(secondDisclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(first.getByText("Unabhängig geprüft.")).toHaveCount(0);
+  await expect(secondBody).toHaveCount(0);
+
+  await firstDisclosure.focus();
+  await firstDisclosure.press("Enter");
+  await expect(firstDisclosure).toHaveAttribute("aria-expanded", "true");
+  await expect(firstBody).toBeVisible();
+  await expect(secondDisclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(secondBody).toHaveCount(0);
+
+  await secondDisclosure.click();
+  await expect(secondBody).toBeVisible();
+  await expect(firstBody).toBeVisible();
+  await expect(page.getByText("MODEL_ROUTING_NOTICE")).toHaveCount(0);
+  await expect(page.getByText("subagent_report", { exact: true })).toHaveCount(
+    0,
+  );
+
+  await firstDisclosure.click();
+  await expect(firstDisclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(firstBody).toHaveCount(0);
+  await expect(secondBody).toBeVisible();
+});
+
 for (const surface of ["command", "markdown", "file"] as const) {
   test(`embedded here-doc highlighting in ${surface}`, async ({
     page,
