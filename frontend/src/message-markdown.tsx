@@ -39,7 +39,6 @@ const components: Components = {
   ),
   h3: ({ children }) => <h4 className="pt-2 font-medium">{children}</h4>,
   h4: ({ children }) => <h4 className="font-medium">{children}</h4>,
-  p: ({ children }) => <p className="whitespace-pre-wrap">{children}</p>,
   ul: ({ children }) => (
     <ul className="list-disc space-y-1 pl-5">{children}</ul>
   ),
@@ -147,7 +146,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     };
   }, [files, documentPath]);
   return (
-    <div className="min-w-0 space-y-3 break-words text-sm leading-7 [overflow-wrap:anywhere]">
+    <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
       <Markdown remarkPlugins={[remarkGfm]} components={renderers}>
         {content}
       </Markdown>

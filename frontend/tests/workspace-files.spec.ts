@@ -12,6 +12,61 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
+test("workspace Markdown wraps prose without losing explicit line breaks", async ({
+  page,
+}) => {
+  const resolve = (query: string) => {
+    if (query.includes("status{"))
+      return { status: { authenticated: true, needsSetup: false } };
+    if (isTranscriptQuery(query))
+      return bootstrapData(query, {
+        ...transcript,
+        messages: [
+          {
+            ...transcript.messages[0],
+            id: "markdown-link",
+            role: "assistant",
+            content: "[Markdown preview](docs/wrapping.md)",
+            wire: "",
+          },
+        ],
+      });
+    if (query.includes("agents(projectId:")) return { project, agents };
+    return config;
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", async (route) => {
+    await route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    });
+  });
+  await page.route("**/workspace-file/**", (route) =>
+    route.fulfill({
+      body:
+        "[FreeHand](https://microsoft.github.io/FreeHand/) gives the model a\nshell and memory.\n\n" +
+        "Two trailing spaces.  \nA backslash.\\\nA third line.",
+    }),
+  );
+
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  await page.getByRole("link", { name: "Markdown preview" }).click();
+
+  const preview = page.getByRole("dialog", { name: "wrapping.md" });
+  const prose = preview.locator("p").filter({ hasText: "gives the model a" });
+  const explicitBreaks = preview
+    .locator("p")
+    .filter({ hasText: "Two trailing spaces." });
+
+  await expect(prose).toHaveJSProperty(
+    "innerText",
+    "FreeHand gives the model a shell and memory.",
+  );
+  await expect(explicitBreaks).toHaveJSProperty(
+    "innerText",
+    "Two trailing spaces.\nA backslash.\nA third line.",
+  );
+});
+
 test("workspace Office links reuse a warmed editor and read the current file", async ({
   page,
 }) => {
