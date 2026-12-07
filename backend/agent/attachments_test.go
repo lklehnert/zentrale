@@ -177,7 +177,18 @@ func TestAttachmentRestoresOnCurrentMachineAfterProjectMove(t *testing.T) {
 		case strings.Contains(command, " 'ensure'"), strings.Contains(command, " 'select'"):
 			fmt.Fprintln(stdout, "microvm")
 		case strings.Contains(command, " 'stage'"):
-			io.Copy(io.Discard, input)
+			var request struct {
+				Execution struct {
+					Command string
+				}
+			}
+			if err := json.NewDecoder(input).Decode(&request); err != nil {
+				t.Errorf("decode staged attachment operation: %v", err)
+				return 1
+			}
+			if !strings.HasPrefix(request.Execution.Command, "exec python3 -I -c ") {
+				t.Error("attachment helper must replace the guest shell without forking")
+			}
 			fmt.Fprintf(stdout, "/tmp/test-vm/session/requests/%032x\n", stages.Add(1))
 		case strings.Contains(command, " 'run'"):
 			if runs.Add(1) == 1 {

@@ -201,8 +201,10 @@ func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, 
 	}
 
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	// Replace the guest shell so active jobs using the same UID cannot block
+	// attachment staging by filling its process limit.
 	baseCommand := strings.Join([]string{
-		"python3", "-I", "-c", remote.Quote(attachmentScript),
+		"exec python3", "-I", "-c", remote.Quote(attachmentScript),
 		`"$TMPDIR"`,
 		remote.Quote(attachment.ID),
 		remote.Quote(filename),
