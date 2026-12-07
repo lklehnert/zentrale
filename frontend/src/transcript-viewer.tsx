@@ -1,3 +1,4 @@
+import { gunzipSync, strToU8 } from "fflate";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentConversation } from "./agent-conversation";
@@ -100,7 +101,10 @@ function TranscriptViewer({ archive }: { archive: ExportDocument }) {
 const source = document.getElementById("transcript-data")?.textContent;
 
 if (source && !source.startsWith("__")) {
-  const archive: ExportDocument = JSON.parse(source);
+  const compressed = strToU8(atob(source), true);
+  const archive: ExportDocument = JSON.parse(
+    new TextDecoder().decode(gunzipSync(compressed)),
+  );
   document.title = `${archive.threads[0].name || "Zentrale"} · Zentrale`;
 
   createRoot(document.getElementById("root")!).render(
