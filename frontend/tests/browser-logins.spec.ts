@@ -192,7 +192,7 @@ test("Forgejo instance setup explains broad access and uses browser consent with
   page,
 }) => {
   const state = await loginFixture(page);
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/connections");
   await page
     .getByRole("button", { name: "Forgejo hinzufügen", exact: true })
     .click();

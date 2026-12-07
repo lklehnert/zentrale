@@ -39,7 +39,7 @@ export function ShortChatSettings() {
         : "off";
 
   return (
-    <section className="space-y-3 border-t border-separator pt-6">
+    <section className="space-y-3">
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
       <p className="text-sm text-muted">
         {t(

@@ -1,11 +1,4 @@
-import {
-  Button,
-  Card,
-  FieldError,
-  Input,
-  Label,
-  TextField,
-} from "@heroui/react";
+import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 
 import { useAPI, useQuery } from "./api";
@@ -106,36 +99,34 @@ export function CommitIdentitySettings() {
       aria-labelledby="commit-identity-title"
       className="border-t border-border pt-8"
     >
-      <Card variant="secondary">
-        <Card.Content className="gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="commit-identity-title" className="text-base font-medium">
-              {t("Standard-Identität für Commits")}
-            </h2>
-            <Button
-              variant="secondary"
-              className="min-h-11"
-              isDisabled={!data}
-              onPress={() => setEditing(true)}
-            >
-              {t("Bearbeiten")}
-            </Button>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="commit-identity-title" className="text-base font-medium">
+            {t("Standard-Identität für Commits")}
+          </h2>
+          <Button
+            variant="secondary"
+            className="min-h-11"
+            isDisabled={!data}
+            onPress={() => setEditing(true)}
+          >
+            {t("Bearbeiten")}
+          </Button>
+        </div>
+        {loading && !data ? (
+          <Loading />
+        ) : (
+          <div className="min-w-0 text-sm">
+            <p className="break-words">
+              {saved?.name || t("Noch nicht festgelegt")}
+            </p>
+            {saved?.email && (
+              <p className="break-all text-muted">{saved.email}</p>
+            )}
           </div>
-          {loading && !data ? (
-            <Loading />
-          ) : (
-            <div className="min-w-0 text-sm">
-              <p className="break-words">
-                {saved?.name || t("Noch nicht festgelegt")}
-              </p>
-              {saved?.email && (
-                <p className="break-all text-muted">{saved.email}</p>
-              )}
-            </div>
-          )}
-          <Failure message={error} onRetry={() => api.refresh()} />
-        </Card.Content>
-      </Card>
+        )}
+        <Failure message={error} onRetry={() => api.refresh()} />
+      </div>
       {editing && (
         <Inspect
           title={t("Standard-Identität für Commits")}

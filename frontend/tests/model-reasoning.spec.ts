@@ -64,7 +64,7 @@ test("personal standards can use a private model without global releases", async
     if (query.includes("setPersonalModelDefaults(")) await push.push();
   });
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/models");
   const chatSettings = page
     .getByRole("heading", { name: "Unterhaltungen", exact: true })
     .locator("..");
@@ -248,10 +248,6 @@ test("the conversation menu changes both models and their reasoning while the ag
     if (query.includes("setConversationModel(")) await push.push();
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  const controls = page.getByRole("group", { name: "Agentensteuerung" });
-  await expect(
-    controls.getByText("original · xhigh", { exact: true }),
-  ).toBeVisible();
   const open = async () => {
     await page
       .getByRole("button", { name: "Projektaktionen", exact: true })
@@ -262,6 +258,9 @@ test("the conversation menu changes both models and their reasoning while the ag
   };
   await open();
   const dialog = page.getByRole("dialog", { name: "Modelle der Unterhaltung" });
+  await expect(
+    dialog.getByRole("button", { name: /Denkintensität/ }),
+  ).toContainText("xhigh");
   await dialog.getByRole("button", { name: /Provider/ }).click();
   await page
     .getByRole("option", { name: "Weiterer Provider", exact: true })
@@ -296,9 +295,6 @@ test("the conversation menu changes both models and their reasoning while the ag
     },
   ]);
   await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
-  await expect(
-    controls.getByText("new-main · high", { exact: true }),
-  ).toBeVisible();
   await expect(page.getByText("Arbeitet …", { exact: true })).toBeVisible();
   await open();
   await expect(
@@ -372,7 +368,7 @@ for (const known of [true, false]) {
         });
       return send(config);
     });
-    await page.goto("/#/admin-settings");
+    await page.goto("/#/admin-settings/models");
     const projectSettings = page.locator("div.rounded-xl").filter({
       has: page.getByRole("heading", { name: "Projekte", exact: true }),
     });

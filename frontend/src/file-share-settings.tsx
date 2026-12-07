@@ -32,7 +32,7 @@ export function FileShareSettings() {
   const [editing, setEditing] = useState<FileShareConfig | null>(null);
 
   return (
-    <section className="space-y-3 border-t border-border pt-6">
+    <section className="space-y-3">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-medium">{t("Dateifreigaben")}</h2>
         <Button variant="secondary" onPress={() => setEditing(defaultShare)}>

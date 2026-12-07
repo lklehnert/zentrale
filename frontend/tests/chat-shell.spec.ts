@@ -492,7 +492,12 @@ test("the command palette opens the diff review and sends one batch of line feed
     });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page.getByText("Aktueller Stand", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Projektaktionen", exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Aktueller Stand", exact: true })
+    .click();
   const latestResult = page.getByRole("button", { name: "Letztes Ergebnis" });
   await expect(latestResult).toBeVisible();
   await latestResult.click();

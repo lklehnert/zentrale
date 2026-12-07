@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chatActions, openChatContext } from "./fixtures/chat-actions";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { mkdir } from "node:fs/promises";
 
@@ -522,12 +523,10 @@ for (const variant of [
       animations: "disabled",
     });
 
-    await page
-      .getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      })
-      .click();
-    dialog = page.getByRole("dialog");
+    await openChatContext(page);
+    dialog = page.getByRole("dialog", {
+      name: label("Kontextfenster", "Context window"),
+    });
 
     await expect(
       dialog.getByRole("heading", { name: /Freigaben|Approvals/ }),
@@ -545,11 +544,7 @@ for (const variant of [
     });
     await page.keyboard.press("Escape");
 
-    await expect(
-      page.getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      }),
-    ).toBeFocused();
+    await expect(chatActions(page)).toBeFocused();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - innerWidth,

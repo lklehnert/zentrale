@@ -1,5 +1,12 @@
-import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
-import { useState } from "react";
+import {
+  Button,
+  FieldError,
+  Input,
+  Label,
+  Link,
+  TextField,
+} from "@heroui/react";
+import { useState, type ReactNode } from "react";
 
 import { useAPI } from "./api";
 import { CommitIdentitySettings } from "./commit-identity";
@@ -8,6 +15,8 @@ import { HuggingFaceSettings } from "./huggingface-connection";
 import { ModelPresetSettings } from "./model-presets";
 import { HumanizerSettings } from "./humanizer-settings";
 import { useI18n } from "./preferences";
+import { useRoute } from "./navigation";
+import { useSidebar } from "./shell";
 import { Failure, Inspect, Title, useAction } from "./ui";
 import { AccountSettings } from "./account-settings";
 import { FileShareSettings } from "./file-share-settings";
@@ -15,37 +24,160 @@ import { ShortChatSettings } from "./short-chat-settings";
 import { ShortChatMemorySettings } from "./short-chat-memory";
 import { PolicyHandoverSettings } from "./policy-handover-settings";
 
-export function Settings({ admin }: { admin: boolean }) {
+type SettingsSection = { id: string; label: string; content: ReactNode };
+
+function SettingsPage({
+  title,
+  page,
+  sections,
+}: {
+  title: string;
+  page: "settings" | "admin-settings";
+  sections: [SettingsSection, ...SettingsSection[]];
+}) {
   const { t } = useI18n();
+  const { projectId: sectionId } = useRoute();
+  const active = sections.find(({ id }) => id === sectionId) ?? sections[0];
+
   return (
     <>
-      <Title>{t("Persönliche Einstellungen")}</Title>
-      <div className="max-w-4xl space-y-8">
-        <ShortChatMemorySettings />
-        <GitConnections />
-        <HuggingFaceSettings />
-        <CommitIdentitySettings />
-        {admin && <ModelPresetSettings personal />}
+      <Title>{t(title)}</Title>
+      <nav
+        aria-label={t(title)}
+        className="mb-6 flex flex-wrap gap-x-4 border-b border-separator"
+      >
+        {sections.map(({ id, label }) => (
+          <Link
+            key={id}
+            href={`#/${page}/${id}`}
+            aria-current={id === active.id ? "page" : undefined}
+            className="min-h-11 border-b-2 border-transparent px-1 text-sm text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+          >
+            {t(label)}
+          </Link>
+        ))}
+      </nav>
+      <div
+        key={active.id}
+        className="max-w-4xl min-w-0 space-y-6 divide-y divide-separator [&>*+*]:pt-6"
+      >
+        {active.content}
       </div>
     </>
   );
 }
 
-export function AdminSettings({ oidc }: { oidc: boolean }) {
+export function Settings({
+  admin,
+  initialAccount,
+}: {
+  admin: boolean;
+  initialAccount: boolean;
+}) {
   const { t } = useI18n();
+  const sidebar = useSidebar();
+  const sections: [SettingsSection, ...SettingsSection[]] = [
+    {
+      id: "account",
+      label: "Konto",
+      content: (
+        <>
+          {sidebar && (
+            <Button
+              variant="secondary"
+              className="min-h-11"
+              onPress={sidebar.preferences}
+            >
+              {t("Darstellung und Sprache")}
+            </Button>
+          )}
+          <CommitIdentitySettings />
+        </>
+      ),
+    },
+    {
+      id: "connections",
+      label: "Verbindungen",
+      content: (
+        <>
+          <GitConnections />
+          <HuggingFaceSettings />
+          {admin && initialAccount && (
+            <div>
+              <Link className="min-h-11" href="#/admin-settings/connections">
+                {t("GitHub-API-Zugang")}
+              </Link>
+            </div>
+          )}
+        </>
+      ),
+    },
+    { id: "chat", label: "Chat", content: <ShortChatMemorySettings /> },
+  ];
+  if (admin)
+    sections.splice(2, 0, {
+      id: "models",
+      label: "Modelle",
+      content: <ModelPresetSettings personal />,
+    });
+
   return (
-    <>
-      <Title>{t("Admin-Einstellungen")}</Title>
-      <div className="max-w-4xl space-y-8">
-        <AccountSettings oidc={oidc} />
-        <ModelPresetSettings />
-        <ShortChatSettings />
-        <FileShareSettings />
-        <HumanizerSettings />
-        <PolicyHandoverSettings />
-        <GitHubAPIAccess />
-      </div>
-    </>
+    <SettingsPage
+      title="Persönliche Einstellungen"
+      page="settings"
+      sections={sections}
+    />
+  );
+}
+
+export function AdminSettings({
+  oidc,
+  initialAccount,
+}: {
+  oidc: boolean;
+  initialAccount: boolean;
+}) {
+  const sections: [SettingsSection, ...SettingsSection[]] = [
+    {
+      id: "accounts",
+      label: "Konten",
+      content: <AccountSettings oidc={oidc} />,
+    },
+    { id: "models", label: "Modelle", content: <ModelPresetSettings /> },
+    {
+      id: "chat",
+      label: "Chat",
+      content: (
+        <>
+          <ShortChatSettings />
+          <HumanizerSettings />
+        </>
+      ),
+    },
+    {
+      id: "sharing",
+      label: "Freigaben und Richtlinien",
+      content: (
+        <>
+          <FileShareSettings />
+          <PolicyHandoverSettings />
+        </>
+      ),
+    },
+  ];
+  if (initialAccount)
+    sections.push({
+      id: "connections",
+      label: "Verbindungen",
+      content: <GitHubAPIAccess />,
+    });
+
+  return (
+    <SettingsPage
+      title="Admin-Einstellungen"
+      page="admin-settings"
+      sections={sections}
+    />
   );
 }
 
@@ -61,7 +193,10 @@ function GitHubAPIAccess() {
     action.clearError();
   };
   return (
-    <div className="border-t border-separator pt-6">
+    <section aria-labelledby="github-api-access-title" className="space-y-3">
+      <h2 id="github-api-access-title" className="font-medium">
+        {t("GitHub-API-Zugang")}
+      </h2>
       <Button
         variant="ghost"
         className="min-h-11 text-muted"
@@ -146,6 +281,6 @@ function GitHubAPIAccess() {
           </form>
         </Inspect>
       )}
-    </div>
+    </section>
   );
 }

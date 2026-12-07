@@ -2,13 +2,12 @@ import { Button } from "@heroui/react";
 import { memo, useEffect, useRef, useState, type Ref } from "react";
 import { useAPI } from "./api";
 import { useDraft } from "./drafts";
-import type { Agent, AgentInput } from "./generated";
+import type { AgentInput } from "./generated";
 import type { ModelSelection } from "./model-selection";
 import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
 import { AgentInbox } from "./agent-inbox";
 import { ChatInput } from "./chat-input";
-import { ContextWindow } from "./context-window";
 import { Icon } from "./icons";
 import { useComposerAttachments } from "./composer-attachments";
 import { SideConversation } from "./side-conversation";
@@ -19,26 +18,22 @@ import { ComposerCommandMenu } from "./composer-command-menu";
 // Keystrokes stay in this small subtree, never in the transcript owner.
 export const AgentComposer = memo(function AgentComposer({
   agentId,
-  current,
   inputs,
   following,
   latest,
   composerRef,
   autoFocus,
-  draftContextWindow,
   persistDraft = true,
   shortChat = false,
   initialChatModel,
   onShortChatStarted,
 }: {
   agentId: string;
-  current?: Agent;
   inputs: AgentInput[];
   following: boolean;
   latest: () => void;
   composerRef?: Ref<HTMLFormElement>;
   autoFocus: boolean;
-  draftContextWindow?: number | null;
   persistDraft?: boolean;
   shortChat?: boolean;
   initialChatModel?: ModelSelection;
@@ -331,11 +326,6 @@ export const AgentComposer = memo(function AgentComposer({
                 {renderInput}
               </ComposerCommandMenu>
             )}
-            <ContextWindow
-              agentId={current?.id}
-              tokens={current?.contextTokens}
-              limit={current?.contextWindow ?? draftContextWindow}
-            />
             <Button
               isIconOnly
               type="submit"

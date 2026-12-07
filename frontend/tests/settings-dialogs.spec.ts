@@ -77,7 +77,13 @@ for (const width of [1440, 390]) {
       .getByRole("button", { name: "Schließen", exact: true })
       .click();
 
-    await page.goto("/#/admin-settings");
+    await page.getByRole("link", { name: "Verbindungen", exact: true }).click();
+    await page
+      .getByRole("link", { name: "GitHub-API-Zugang", exact: true })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "Verbindungen", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
     const openAccess = page.getByRole("button", {
       name: "Erweiterter API-Zugang",
       exact: true,

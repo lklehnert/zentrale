@@ -173,7 +173,7 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
   const { shortChatLocalIssue } = await graphql<{
     shortChatLocalIssue: string | null;
   }>(page.request, "{shortChatLocalIssue}");
-  await page.goto("/#/admin-settings");
+  await page.goto("/#/admin-settings/chat");
   const configure = page.getByRole("button", {
     name: "Kurzchats konfigurieren",
   });
@@ -227,7 +227,7 @@ test("an admin can extend the short-chat prompt and manage references", async ({
       ? 'mutation{setup(password:"browser test password",commitIdentity:{name:"Browser Test Agent",email:"browser-agent@example.test"})}'
       : 'mutation{login(password:"browser test password")}',
   );
-  await page.goto("/#/admin-settings");
+  await page.goto("/#/admin-settings/chat");
   const promptButton = page.getByRole("button", {
     name: "Systemprompt ergänzen",
   });

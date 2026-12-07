@@ -258,16 +258,16 @@ for (const variant of [
       }),
     ).toHaveCount(0);
 
-    const controls = page.getByRole("group", {
-      name: label("Agentensteuerung", "Agent controls"),
-      exact: true,
-    });
-
+    await page
+      .getByRole("button", {
+        name: label("Projektaktionen", "Project actions"),
+      })
+      .click();
+    const workspaceLabel = label("Arbeitsbereich", "Workspace");
+    await page.getByRole("menuitem", { name: workspaceLabel }).click();
+    const workspace = page.getByRole("dialog", { name: workspaceLabel });
     await expect(
-      controls.getByRole("heading", { name: project.name, exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      controls.getByRole("link", {
+      workspace.getByRole("link", {
         name: label(
           "VS Code in neuem Tab öffnen ↗",
           "Open VS Code in a new tab ↗",
@@ -489,7 +489,7 @@ for (const variant of [
 
     await shot("browser-login-error");
     await page.keyboard.press("Escape");
-    await page.goto("/#/admin-settings");
+    await page.goto("/#/admin-settings/models");
 
     await expect(
       page.getByRole("heading", {

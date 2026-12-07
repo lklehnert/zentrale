@@ -101,10 +101,18 @@ export default function App() {
           {page === "providers" && (
             <Providers key={String(personal)} personal={personal} />
           )}
-          {page === "settings" && <Settings admin={admin} />}
+          {page === "settings" && (
+            <Settings
+              admin={admin}
+              initialAccount={userId === "initial-admin"}
+            />
+          )}
           {page === "admin-settings" &&
             (admin ? (
-              <AdminSettings oidc={Boolean(data?.status.oidc)} />
+              <AdminSettings
+                oidc={oidc}
+                initialAccount={userId === "initial-admin"}
+              />
             ) : (
               <Failure message={t("Nur für Administratoren verfügbar.")} />
             ))}

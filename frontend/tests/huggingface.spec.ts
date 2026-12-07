@@ -147,7 +147,7 @@ async function connectionFixture(page: Page, locale = "de") {
     }
   });
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/connections");
   const section = page.getByRole("region", {
     name: "Hugging Face",
     exact: true,
@@ -268,7 +268,7 @@ test("Hugging Face permission failure permits retry and closing discards token d
     dialog.getByText("Hugging Face access unavailable (HTTP 403)"),
   ).toBeVisible();
   await expect(token).toHaveValue("hf_DummyDeniedCredential123456789");
-  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(page).toHaveURL(/#\/settings\/connections$/);
   state.failLogin = false;
   await token.press("Enter");
   await expect(dialog).toHaveCount(0);
@@ -388,7 +388,7 @@ for (const locale of ["de", "en"]) {
       german ? "Anmeldung übermittelt" : "Sign-in submitted",
     );
     expect(state.completions).toEqual(["private-browser-grant"]);
-    await page.goto("/#/settings");
+    await page.goto("/#/settings/connections");
     await expect(
       section.getByText("oauth-owner", { exact: true }),
     ).toBeVisible();

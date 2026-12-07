@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chatActions, openChatContext } from "./fixtures/chat-actions";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
 import { adminStatus, agent, config } from "./fixtures/visual-data";
@@ -73,7 +74,7 @@ test("a private model shows its catalog context limit in the chat draft", async 
   const chooser = page.getByRole("dialog", { name: "Persönliches Modell" });
   await chooser.getByRole("option", { name: /Private Code/ }).click();
   await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
-  await page.getByRole("button", { name: "Kontextfenster" }).click();
+  await openChatContext(page, false);
   await expect(
     page.getByRole("dialog", { name: "Kontextfenster" }),
   ).toContainText("262.144");
@@ -161,55 +162,48 @@ test("chat model popover uses catalog names and disambiguates by provider", asyn
   await expect(model).toHaveText("Beta · Provider B · high");
   await expect(options).not.toBeVisible();
   expect(mutationChoices).toEqual([]);
-  const context = page.getByRole("button", { name: "Kontextfenster" });
-  await context.click();
+  await openChatContext(page, false);
   const contextPanel = page.getByRole("dialog", { name: "Kontextfenster" });
   await expect(contextPanel).toContainText("160.000");
   await expect(
     contextPanel.getByRole("button", { name: /compact|verdichten/i }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(context).toBeFocused();
+  await expect(chatActions(page, false)).toBeFocused();
 
   await page.goto(`/#/chats/${chat.id}`);
-  await expect(model).toHaveText("Alpha · low");
-  await expect(context).toHaveAccessibleDescription(/25\s*% belegt/);
-  await expect(context.locator("circle[stroke-dasharray]")).toHaveAttribute(
-    "stroke-dasharray",
-    "25 100",
+  const stop = page.getByRole("button", { name: "Stoppen", exact: true });
+  await expect(stop).toBeVisible();
+  await openChatContext(page, false);
+  await expect(contextPanel).toContainText(/25\s*%/);
+  await page.keyboard.press("Escape");
+  await chatActions(page, false).click();
+  await page
+    .getByRole("menuitem", { name: "Modelle ändern", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Modelle der Unterhaltung" });
+  await expect(dialog.locator('[data-slot="select-value"]').first()).toHaveText(
+    "Alpha · low",
   );
-  await model.click();
+  const conversationModel = dialog.getByRole("button", { name: / Modell$/ });
+  await conversationModel.click();
   await options
     .getByRole("option", { name: "Beta · Provider A · high" })
     .click();
-  await expect(model).toHaveText("Beta · Provider A · high");
+  await expect(conversationModel).toHaveText("Beta · Provider A · high");
   expect(mutationChoices).toEqual([
     { providerId: "a", modelId: "beta-a-code", reasoningLevel: "high" },
   ]);
 
+  await dialog.getByText("Persönliches Modell", { exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Stoppen", exact: true }),
-  ).toHaveCount(0);
-  const actions = page.getByRole("button", {
-    name: "Unterhaltungsaktionen",
-    exact: true,
-  });
-  await actions.click();
-  await page
-    .getByRole("menuitem", { name: "Persönliches Modell", exact: true })
-    .click();
-  const personal = page.getByRole("dialog", { name: "Persönliches Modell" });
-  await expect(
-    personal.getByRole("option", { name: /Private Code/ }),
+    dialog.getByRole("option", { name: /Private Code/ }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(personal).not.toBeVisible();
+  await expect(dialog).not.toBeVisible();
 
-  await actions.click();
-  const stop = page.getByRole("menuitem", { name: "Stoppen", exact: true });
   await stop.click();
   await expect.poll(() => stoppedAgents).toEqual([chat.id]);
-  await actions.click();
   await expect(stop).toHaveCount(0);
 });
 

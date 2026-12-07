@@ -1,6 +1,5 @@
 import {
   Button,
-  Card,
   Chip,
   Input,
   Label,
@@ -37,84 +36,82 @@ export function HuggingFaceSettings() {
       aria-labelledby="huggingface-settings-title"
       className="border-t border-separator pt-8"
     >
-      <Card variant="secondary">
-        <Card.Content className="gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="huggingface-settings-title" className="font-medium">
-              Hugging Face
-            </h2>
-            {connection && (
-              <Chip
-                size="sm"
-                variant="soft"
-                color={connection.connected ? "success" : "default"}
-              >
-                {t(connection.connected ? "Verbunden" : "Nicht verbunden")}
-              </Chip>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="huggingface-settings-title" className="font-medium">
+            Hugging Face
+          </h2>
+          {connection && (
+            <Chip
+              size="sm"
+              variant="soft"
+              color={connection.connected ? "success" : "default"}
+            >
+              {t(connection.connected ? "Verbunden" : "Nicht verbunden")}
+            </Chip>
+          )}
+        </div>
+        <p className="text-sm leading-6 text-muted">
+          {t("Datensätze für Agenten freigeben.")}
+        </p>
+        <Failure message={resource.error} onRetry={resource.retry} />
+        {resource.loading && !connection && <Loading />}
+        {connection?.connected && (
+          <div className="min-w-0 space-y-1 text-sm">
+            <p className="break-all">{connection.userName}</p>
+            {connection.authMode === "oauth" && (
+              <p className="text-muted">{t("Über OAuth verbunden")}</p>
             )}
           </div>
-          <p className="text-sm leading-6 text-muted">
-            {t("Datensätze für Agenten freigeben.")}
-          </p>
-          <Failure message={resource.error} onRetry={resource.retry} />
-          {resource.loading && !connection && <Loading />}
-          {connection?.connected && (
-            <div className="min-w-0 space-y-1 text-sm">
-              <p className="break-all">{connection.userName}</p>
-              {connection.authMode === "oauth" && (
-                <p className="text-muted">{t("Über OAuth verbunden")}</p>
-              )}
-            </div>
-          )}
-          {connection && (
-            <div className="flex items-center justify-between gap-2">
-              <Button
-                variant="secondary"
-                className="min-h-11"
-                onPress={() =>
-                  setDialog({
-                    method: connection.oauthConfigured ? "oauth" : "token",
-                  })
-                }
-              >
-                {t(connection.connected ? "Verwalten" : "Verbinden")}
-              </Button>
-              <ActionsMenu
-                label={t("Aktionen für {name}", { name: "Hugging Face" })}
-                isDisabled={resource.busy}
-                actions={[
-                  {
-                    id: "configure",
-                    label: t("OAuth-App konfigurieren"),
-                    onAction: () =>
-                      setDialog({ method: "oauth", configure: true }),
-                  },
-                  {
-                    id: "token",
-                    label: t(
-                      connection.connected
-                        ? "Token ersetzen"
-                        : "Mit Token verbinden",
-                    ),
-                    onAction: () => setDialog({ method: "token" }),
-                  },
-                  ...(connection.connected
-                    ? [
-                        {
-                          id: "disconnect",
-                          label: t("Trennen"),
-                          destructive: true,
-                          onAction: () =>
-                            resource.mutate("mutation{disconnectHuggingFace}"),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            </div>
-          )}
-        </Card.Content>
-      </Card>
+        )}
+        {connection && (
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              className="min-h-11"
+              onPress={() =>
+                setDialog({
+                  method: connection.oauthConfigured ? "oauth" : "token",
+                })
+              }
+            >
+              {t(connection.connected ? "Verwalten" : "Verbinden")}
+            </Button>
+            <ActionsMenu
+              label={t("Aktionen für {name}", { name: "Hugging Face" })}
+              isDisabled={resource.busy}
+              actions={[
+                {
+                  id: "configure",
+                  label: t("OAuth-App konfigurieren"),
+                  onAction: () =>
+                    setDialog({ method: "oauth", configure: true }),
+                },
+                {
+                  id: "token",
+                  label: t(
+                    connection.connected
+                      ? "Token ersetzen"
+                      : "Mit Token verbinden",
+                  ),
+                  onAction: () => setDialog({ method: "token" }),
+                },
+                ...(connection.connected
+                  ? [
+                      {
+                        id: "disconnect",
+                        label: t("Trennen"),
+                        destructive: true,
+                        onAction: () =>
+                          resource.mutate("mutation{disconnectHuggingFace}"),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
+        )}
+      </div>
       {connection && dialog && (
         <HuggingFaceConnect
           key={`${dialog.method}:${Boolean(dialog.configure)}`}

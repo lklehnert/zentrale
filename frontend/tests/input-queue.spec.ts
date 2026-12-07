@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatContext } from "./fixtures/chat-actions";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -322,11 +323,7 @@ for (const english of [false, true]) {
         page.getByText("python3 completed.py", { exact: true }),
       ).toHaveCount(0);
 
-      await page
-        .getByRole("button", {
-          name: label("Kontextfenster", "Context window"),
-        })
-        .click();
+      await openChatContext(page);
       await expect(
         page.getByRole("dialog", {
           name: label("Kontextfenster", "Context window"),

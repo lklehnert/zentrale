@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatContext } from "./fixtures/chat-actions";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 
 import {
@@ -95,16 +96,12 @@ test("usage shows reported cache counts separately from missing measurements", a
     });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  const trigger = page.getByRole("button", { name: "Kontextfenster" });
-  await expect(trigger.locator("circle[stroke-dasharray]")).toHaveAttribute(
-    "stroke-dasharray",
-    "25 100",
-  );
   await expect(
     page.getByRole("button", { name: /Agentendetails/ }),
   ).toHaveCount(0);
-  await trigger.click();
+  await openChatContext(page);
   const panel = page.getByRole("dialog", { name: "Kontextfenster" });
+  await expect(panel).toContainText(/25\s*%/);
   await expect(panel).toContainText("32.000");
   await expect(panel).toContainText("96.000");
   await expect(panel).toContainText("128.000");
@@ -206,7 +203,7 @@ test("failed model rounds remain inspectable before any successful usage", async
     });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page.getByRole("button", { name: "Kontextfenster" }).click();
+  await openChatContext(page);
   expect(diagnostics).toBe(0);
   const dialog = page.getByRole("dialog", { name: "Kontextfenster" });
   await dialog.getByText("Modellrunden und Diagnose", { exact: true }).click();

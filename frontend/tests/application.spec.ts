@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openChatContext } from "./fixtures/chat-actions";
 
 import {
   chooseContextAction,
@@ -79,37 +80,27 @@ async function navigateToPage(page: Page, name: string) {
 }
 
 async function selectPreference(page: Page, label: RegExp, value: string) {
-  const control = page.getByRole("button", { name: label });
-  let appearance = false;
-  if (!(await control.isVisible())) {
-    await openNavigation(page);
-    await page
-      .getByRole("button", {
-        name: /^(Einstellungen öffnen|Open settings)$/,
-      })
-      .click();
-    await page
-      .getByRole("menuitem", {
-        name: /^(Darstellung und Sprache|Appearance and language)$/,
-      })
-      .click();
-    appearance = true;
-  }
-
-  const controlId = await control.getAttribute("id");
-  await control.click();
+  await openNavigation(page);
   await page
-    .locator('[data-slot="select-popover"]:not([data-exiting])')
-    .getByRole("option", { name: value, exact: true })
+    .getByRole("button", { name: /^(Einstellungen öffnen|Open settings)$/ })
+    .click();
+  await page
+    .getByRole("menuitem", {
+      name: /^(Darstellung und Sprache|Appearance and language)$/,
+    })
     .click();
 
-  await expect(page.locator('[data-slot="select-popover"]')).toHaveCount(0);
-  await expect(page.locator(`[id="${controlId}"]`)).toBeFocused();
+  const dialog = page.getByRole("dialog", {
+    name: /^(Darstellung und Sprache|Appearance and language)$/,
+  });
+  const control = dialog.getByRole("button", { name: label });
+  await control.click();
+  await page.getByRole("option", { name: value, exact: true }).click();
 
-  if (appearance) {
-    await page.keyboard.press("Escape");
-    await expect(page.locator('[data-slot="modal-dialog"]')).toHaveCount(0);
-  }
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(control).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 
   await closeNavigation(page);
 }
@@ -377,6 +368,7 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
   ).toBeVisible();
 
   await navigateToPage(page, "Admin-Einstellungen");
+  await page.getByRole("link", { name: "Modelle", exact: true }).click();
   const projectModels = page.locator("div.rounded-xl").filter({
     has: page.getByRole("heading", { name: "Projekte", exact: true }),
   });
@@ -473,7 +465,7 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
     page.getByText(/^Nicht durch den Auftrag gedeckt \(approvalId:/),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Kontextfenster" }).click();
+  await openChatContext(page);
   const detailsDialog = page.getByRole("dialog", { name: "Kontextfenster" });
 
   await expect(
@@ -567,7 +559,7 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
     fullPage: true,
   });
   // Preferences keep the current task and survive browser navigation.
-  await selectPreference(page, /Sprache/, "English");
+  await selectPreference(page, /Sprache|Language/, "English");
 
   await expect(
     page.getByRole("heading", { name: "Projects", exact: true }),

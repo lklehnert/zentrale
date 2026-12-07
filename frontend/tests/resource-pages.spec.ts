@@ -230,7 +230,7 @@ test("Git connections retain their unpaginated grid", async ({ page }) => {
       json: { data: read(route.request().postDataJSON().query) },
     }),
   );
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/connections");
   await expect(
     page
       .getByRole("region", { name: "Git-Verbindungen", exact: true })

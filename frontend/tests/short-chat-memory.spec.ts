@@ -18,7 +18,7 @@ test("short chat memories can be enabled, edited, disabled and removed", async (
     await request('mutation{login(password:"browser test password")}');
   }
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/chat");
   const memory = page.getByRole("region", {
     name: "Erinnerungen für Kurzchats",
   });

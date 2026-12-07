@@ -256,14 +256,20 @@ for (const english of [false, true])
         captures.push({ name, file });
       }
       await page.goto("/#/projects/" + project.id + "?agent=" + agent.id);
-      const panel = page.getByRole("region", {
-        name: label("Zielstatus", "Goal status"),
-        exact: true,
-      });
-
-      await expect(panel).toContainText(
-        label("Abschluss wird geprüft", "Completion under review"),
-      );
+      const openRecap = async () => {
+        await page
+          .getByRole("button", {
+            name: label("Projektaktionen", "Project actions"),
+            exact: true,
+          })
+          .click();
+        await page
+          .getByRole("menuitem", {
+            name: label("Aktueller Stand", "Current status"),
+            exact: true,
+          })
+          .click();
+      };
       await expect(
         page.getByText(
           label(
@@ -273,6 +279,15 @@ for (const english of [false, true])
           { exact: true },
         ),
       ).toBeVisible();
+      await openRecap();
+      const panel = page.getByRole("dialog").getByRole("region", {
+        name: label("Zielstatus", "Goal status"),
+        exact: true,
+      });
+
+      await expect(panel).toContainText(
+        label("Abschluss wird geprüft", "Completion under review"),
+      );
       await expect(
         panel.getByText(label("Ziel erreicht", "Goal achieved"), {
           exact: true,
@@ -307,6 +322,10 @@ for (const english of [false, true])
       });
       await update();
 
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: label("Schließen", "Close"), exact: true })
+        .click();
       await expect(
         page.getByText(
           label(
@@ -316,12 +335,12 @@ for (const english of [false, true])
           { exact: true },
         ),
       ).toBeVisible();
+      await openRecap();
       await expect(panel).toContainText(label("Aktiv", "Active"));
       await expect(
         page.getByText("PRIVATE_INTERNAL_NOTICE", { exact: false }),
       ).toHaveCount(0);
 
-      await panel.getByRole("button").first().click();
       await panel
         .getByRole("button", {
           name: label("Ziel pausieren", "Pause goal"),
@@ -446,9 +465,9 @@ for (const english of [false, true])
       phase = "model";
       await update();
 
+      await openRecap();
       await expect(panel).toContainText(goal.objective);
 
-      await panel.getByRole("button").first().click();
       await panel
         .getByRole("button", {
           name: label("Ziel pausieren", "Pause goal"),

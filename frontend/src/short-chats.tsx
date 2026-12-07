@@ -1,6 +1,6 @@
 import { Button, Link, buttonVariants } from "@heroui/react";
 import { useState } from "react";
-import { ActionsMenu } from "./actions-menu";
+import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { AgentComposer } from "./agent-composer";
 import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
@@ -12,8 +12,9 @@ import { ModelChooser } from "./models";
 import { useRoute } from "./navigation";
 import { useI18n } from "./preferences";
 import { RenameConversation } from "./rename-conversation";
-import { SidebarToggle } from "./shell";
-import { Failure, Loading, useAction } from "./ui";
+import { ChatHeader } from "./chat-header";
+import { ContextDetails } from "./context-window";
+import { Failure, Inspect, Loading, useAction } from "./ui";
 
 type Chat = { id: string; name: string; status: string };
 const chatPageSize = 8;
@@ -46,6 +47,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
   const [choice, setChoice] = useState<ModelSelection>();
   const [catalogModel, setCatalogModel] = useState<LanguageModel>();
   const [picking, setPicking] = useState(false);
+  const [showContext, setShowContext] = useState(false);
   const { data, error } = useQuery<{
     shortChatModelOptions: {
       presets: ModelChoice[] | null;
@@ -87,35 +89,55 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
         }
       : undefined;
   const selected = preset ?? personalChoice;
+  const actions: MenuAction[] = [];
+  if (privateProviders.length > 0) {
+    actions.push({
+      id: "personal-model",
+      label: t("Persönliches Modell"),
+      onAction: () => setPicking(true),
+    });
+  }
+  if (options) {
+    actions.push({
+      id: "context",
+      label: t("Kontextfenster"),
+      onAction: () => setShowContext(true),
+    });
+  }
 
   return (
     <section data-short-chat-draft>
-      <header className="flex min-h-16 items-center">
-        <SidebarToggle iconOnly />
-        {options && (
-          <div className="min-w-0 max-w-[70%]">
-            <ChatModelSelect
-              presets={personalChoice ? [personalChoice, ...presets] : presets}
-              value={selected ?? options.defaults.main}
-              onChange={setChoice}
-            />
-          </div>
+      <ChatHeader
+        title={
+          options ? (
+            <div className="min-w-0">
+              <ChatModelSelect
+                presets={
+                  personalChoice ? [personalChoice, ...presets] : presets
+                }
+                value={selected ?? options.defaults.main}
+                onChange={setChoice}
+              />
+            </div>
+          ) : (
+            <h1 className="truncate text-lg font-medium">{t("Kurzchat")}</h1>
+          )
+        }
+      >
+        {actions.length > 0 && (
+          <ActionsMenu label={t("Unterhaltungsaktionen")} actions={actions} />
         )}
-        {privateProviders.length > 0 && (
-          <div className="ml-auto">
-            <ActionsMenu
-              label={t("Unterhaltungsaktionen")}
-              actions={[
-                {
-                  id: "personal-model",
-                  label: t("Persönliches Modell"),
-                  onAction: () => setPicking(true),
-                },
-              ]}
-            />
-          </div>
-        )}
-      </header>
+      </ChatHeader>
+      {showContext && (
+        <Inspect
+          title={t("Kontextfenster")}
+          onClose={() => setShowContext(false)}
+        >
+          <ContextDetails
+            limit={(selected ?? options?.defaults.main)?.contextWindow}
+          />
+        </Inspect>
+      )}
       {picking && (
         <ModelChooser
           title={t("Persönliches Modell")}
@@ -142,7 +164,6 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
         latest={() => {}}
         autoFocus
         shortChat
-        draftContextWindow={(selected || options?.defaults.main)?.contextWindow}
         initialChatModel={selected ? choice : undefined}
         onShortChatStarted={(id) => {
           if (location.href === draftURL)
@@ -154,6 +175,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
 }
 
 function ShortChat({ chatId }: { chatId: string }) {
+  const { t } = useI18n();
   const { data, error } = useQuery<{ shortChat: Chat }>(
     "query($id:String!){shortChat(id:$id){id name}}",
     { id: chatId },
@@ -164,7 +186,9 @@ function ShortChat({ chatId }: { chatId: string }) {
 
   return (
     <section>
-      <SidebarToggle iconOnly />
+      <ChatHeader
+        title={<h1 className="text-lg font-medium">{t("Kurzchat")}</h1>}
+      />
       {error ? <Failure message={error} /> : <Loading />}
     </section>
   );
