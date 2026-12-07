@@ -43,6 +43,7 @@ const toolLabels: Record<string, string> = {
   update_plan: "Plan aktualisieren",
   delete_file: "Datei entfernen",
   list_files: "Dateien auflisten",
+  packages_install: "Pakete installieren",
   microvm_info: "MicroVM prüfen",
   microvm_reset: "MicroVM zurücksetzen",
   venv_create: "Python-Umgebung erstellen",
@@ -182,6 +183,10 @@ export function ActivityRequest({
     return <MCPRequest name={name} args={args} network={network} />;
   }
 
+  const packages =
+    name === "packages_install" && Array.isArray(args.packages)
+      ? args.packages
+      : undefined;
   const content = typeof args.content === "string" ? args.content : undefined;
   const command = typeof args.command === "string" ? args.command : undefined;
   const code = typeof args.code === "string" ? args.code : undefined;
@@ -191,7 +196,9 @@ export function ActivityRequest({
       : undefined;
   const remaining = Object.fromEntries(
     Object.entries(args).filter(
-      ([key]) => !["command", "code", "content"].includes(key),
+      ([key]) =>
+        !["command", "code", "content"].includes(key) &&
+        !(key === "packages" && packages),
     ),
   );
 
@@ -221,11 +228,23 @@ export function ActivityRequest({
       <ActivityFields
         value={{
           ...(showDiagnostics ? remaining : {}),
-          ...(network !== undefined && (showDiagnostics || network)
+          ...(network !== undefined && (showDiagnostics || network || packages)
             ? { network }
             : {}),
         }}
       />
+      {packages && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted">{t("Pakete")}</p>
+          <div className="flex flex-wrap gap-2">
+            {packages.map((item, index) => (
+              <Chip key={index} size="sm" variant="soft">
+                <span className="break-all font-mono">{String(item)}</span>
+              </Chip>
+            ))}
+          </div>
+        </div>
+      )}
       {content !== undefined && (
         <CodeSnippet
           text={content}
@@ -344,6 +363,15 @@ function JobResult({
   name: string;
 }) {
   const { t, showDiagnostics } = useI18n();
+  if (
+    name === "packages_install" &&
+    !showDiagnostics &&
+    !value.error &&
+    !value.exitCode
+  ) {
+    return null;
+  }
+
   return (
     <div className="min-w-0 space-y-3">
       {name.startsWith("job_") && typeof value.command === "string" && (

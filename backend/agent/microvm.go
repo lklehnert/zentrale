@@ -4,12 +4,58 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
 )
+
+var fedoraPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$`)
+
+func fedoraInstallCommand(arguments map[string]any) (string, error) {
+	packages, err := stringsArg(arguments, "packages")
+	if err != nil || len(packages) == 0 || len(packages) > 64 {
+		return "", errors.New("provide 1 to 64 Fedora package names")
+	}
+
+	quoted := make([]string, 0, len(packages))
+
+	for _, name := range packages {
+		if !fedoraPackageName.MatchString(name) || strings.HasSuffix(strings.ToLower(name), ".rpm") {
+			return "", errors.New("use Fedora package names, without options, URLs, RPM files or shell expressions")
+		}
+
+		quoted = append(quoted, remote.Quote(name))
+	}
+
+	// Keep the privileged package manager out of the project and its shared scratch.
+	return `cd / || exit 1
+export TMPDIR=/tmp XDG_CACHE_HOME=/root/.cache
+for manager in /usr/bin/microdnf /usr/bin/dnf5 /usr/bin/dnf; do
+    if [ -x "$manager" ]; then
+        exec "$manager" -y install ` + strings.Join(quoted, " ") + `
+    fi
+done
+printf '%s\n' 'No Fedora package manager found in the guest' >&2
+exit 127`, nil
+}
+
+func (engine *Engine) installPackages(
+	ctx context.Context,
+	agentRecord domain.Agent,
+	arguments map[string]any,
+) (any, error) {
+	command, err := fedoraInstallCommand(arguments)
+	if err != nil {
+		return nil, err
+	}
+
+	return engine.executeRemote(ctx, agentRecord, executionRequest{
+		Command: command, Network: true, GuestRoot: true,
+	})
+}
 
 func (engine *Engine) microVMTool(ctx context.Context, agentRecord domain.Agent, action string) (any, error) {
 	releaseEnvironment := engine.useEnvironment(agentRecord.ID)

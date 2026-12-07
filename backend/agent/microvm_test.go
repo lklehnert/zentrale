@@ -131,6 +131,127 @@ func TestFullMicroVMHostFallsBackBeforeStartingWork(t *testing.T) {
 	}
 }
 
+func TestFedoraInstallAcceptsNamesButRejectsOptionsAndShellInput(t *testing.T) {
+	command, err := fedoraInstallCommand(map[string]any{
+		"packages": []any{
+			"python3",
+			"gcc-c++",
+			"libstdc++-devel.x86_64",
+		},
+	})
+	if err != nil || !strings.Contains(command, "'gcc-c++'") || !strings.Contains(command, "microdnf") {
+		t.Fatalf("valid installation: %q %v", command, err)
+	}
+
+	for _, packages := range [][]any{
+		nil,
+		{
+			"--installroot=/",
+		},
+		{
+			"x; touch /tmp/host",
+		},
+		{
+			"https://example.test/root.rpm",
+		},
+		{
+			"local.rpm",
+		},
+		{
+			"$(id)",
+		},
+		{
+			42,
+		},
+	} {
+		if _, err := fedoraInstallCommand(map[string]any{"packages": packages}); err == nil {
+			t.Fatalf("accepted invalid packages: %#v", packages)
+		}
+	}
+}
+
+func TestPackageInstallStagesOnlyInManagedMicroVM(t *testing.T) {
+	for _, managed := range []bool{true, false} {
+		name := "managed"
+		if !managed {
+			name = "host-only"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			command, err := fedoraInstallCommand(map[string]any{"packages": []any{"python3"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var staged atomic.Int32
+			engine, record, project := vmExecutionTestEngine(t, nil, func(shell string, input io.Reader, stdout, stderr io.Writer) int {
+				// These fixed control-plane probes do not execute the package command.
+				switch {
+				case strings.Contains(shell, "for required in mkdir chmod python3"):
+					return 0
+				case managed && strings.Contains(shell, "test -c /dev/kvm"):
+					fmt.Fprintln(stdout, "microvm")
+					return 0
+				}
+
+				if !managed || !strings.Contains(strings.ReplaceAll(shell, `'"'"'`, `'`), " 'stage'") {
+					t.Errorf("package preparation attempted non-stage SSH execution: %.260s", shell)
+					return 1
+				}
+
+				var payload struct {
+					Execution struct {
+						Command        string
+						GuestRoot      bool
+						Network        bool
+						TaskWorktreeID string
+					}
+				}
+				if err := json.NewDecoder(input).Decode(&payload); err != nil {
+					t.Errorf("decode stage request: %v", err)
+					return 1
+				}
+				if !payload.Execution.GuestRoot || !payload.Execution.Network || payload.Execution.Command != command || payload.Execution.TaskWorktreeID != "" {
+					t.Errorf("unexpected package stage: %+v", payload.Execution)
+				}
+
+				staged.Add(1)
+				fmt.Fprintln(stdout, "/var/tmp/test/requests/0123456789abcdef0123456789abcdef")
+				return 0
+			})
+
+			if !managed {
+				machine, err := engine.Remote.Connector.Machine(project.MachineIDs[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				machine.Sandbox = remote.SandboxDisabled
+				if err := engine.Store.Save("machine", machine.ID, "", machine); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			record.TaskWorktreeID = "task"
+			prepared, err := engine.prepareJobExecution(context.Background(), record, &executionRequest{
+				Command: command, GuestRoot: true, Network: true,
+			})
+			if prepared != nil {
+				defer prepared.release()
+				defer prepared.connection.Close()
+			}
+			if !managed {
+				if err == nil || !strings.Contains(err.Error(), "requires the managed Fedora MicroVM runner") {
+					t.Fatalf("host-only installation was not rejected: %v", err)
+				}
+				return
+			}
+			if err != nil || prepared.sandbox != remote.SandboxMicroVM || staged.Load() != 1 {
+				t.Fatalf("package installation not staged in the managed guest: %v (staged %d)", err, staged.Load())
+			}
+		})
+	}
+}
+
 func TestAutomaticVMStopPreservesScopeAndDisk(t *testing.T) {
 	var calls atomic.Int32
 	engine, record, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
@@ -185,7 +306,7 @@ func TestAutomaticVMStopPreservesScopeAndDisk(t *testing.T) {
 	}
 }
 
-func TestMicroVMInspectionRequiresApproval(t *testing.T) {
+func TestMicroVMActionsRequireApprovalAndPackagesRequireNetwork(t *testing.T) {
 	var remoteCalls, approvals atomic.Int32
 	engine, record, _ := vmExecutionTestEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		approvals.Add(1)
@@ -198,20 +319,35 @@ func TestMicroVMInspectionRequiresApproval(t *testing.T) {
 		return 0
 	})
 
-	call := providers.Call{
-		Name: "harness",
-		Arguments: map[string]any{
-			"action":        "microvm_info",
-			"arguments":     `{}`,
-			"justification": "test VM inspection",
-		},
+	call := func(action string, network bool) providers.Call {
+		return providers.Call{
+			Name: "harness",
+			Arguments: map[string]any{
+				"action":        action,
+				"arguments":     `{"packages":["python3"],"timeout_ms":120000}`,
+				"network":       network,
+				"justification": "test guest administration",
+			},
+		}
 	}
-	if _, err := engine.dispatch(context.Background(), record, call); err == nil ||
-		!strings.Contains(err.Error(), "test denial") {
-		t.Fatalf("VM inspection bypassed approval: %v", err)
+	if _, err := engine.dispatch(context.Background(), record, call("packages_install", false)); err == nil ||
+		!strings.Contains(err.Error(), "network=true") {
+		t.Fatalf("installation without network grant: %v", err)
 	}
-	if approvals.Load() != 1 || remoteCalls.Load() != 0 {
-		t.Fatalf("denied inspection reached the SSH host: approvals=%d remote=%d", approvals.Load(), remoteCalls.Load())
+
+	if approvals.Load() != 0 || remoteCalls.Load() != 0 {
+		t.Fatal("missing network grant reached approval or remote execution")
+	}
+
+	for _, action := range []string{"packages_install", "microvm_info"} {
+		if _, err := engine.dispatch(context.Background(), record, call(action, true)); err == nil ||
+			!strings.Contains(err.Error(), "test denial") {
+			t.Fatalf("%s bypassed approval: %v", action, err)
+		}
+	}
+
+	if approvals.Load() != 2 || remoteCalls.Load() != 0 {
+		t.Fatalf("denied actions reached the SSH host: approvals=%d remote=%d", approvals.Load(), remoteCalls.Load())
 	}
 }
 

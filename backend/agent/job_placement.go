@@ -47,6 +47,9 @@ func (engine *Engine) prepareJobExecution(
 				return "", "", err
 			}
 			prepareInStage := remote.BuiltInMicroVMTarget(machine)
+			if request.GuestRoot && !prepareInStage {
+				return "", "", errors.New("guestRoot requires the managed Fedora MicroVM runner")
+			}
 			if !prepareInStage {
 				if err := prepareRemoteWorkspace(ctx, connection, project.Directory, temporary); err != nil {
 					return "", "", err
@@ -59,17 +62,26 @@ func (engine *Engine) prepareJobExecution(
 				}
 			}
 
+			command := request.Command
+			taskWorktreeID := record.TaskWorktreeID
+			if request.GuestRoot {
+				// Package installation is VM-wide and must not run worktree setup as root.
+				taskWorktreeID = ""
+			} else {
+				command = remote.WithCommitIdentity(commandInProjectDirectory(command, request.Workdir), identity)
+			}
+
 			return engine.sandbox(ctx, connection, machine, remote.Execution{
 				AgentID:            record.ID,
 				ProjectID:          project.ID,
 				GuestRoot:          request.GuestRoot,
 				Workspace:          project.Directory,
-				TaskWorktreeID:     record.TaskWorktreeID,
+				TaskWorktreeID:     taskWorktreeID,
 				TaskCheckoutPath:   taskCheckoutPath(project),
 				TemporaryDirectory: temporary,
 				PrepareWorkspace:   prepareInStage,
 
-				Command:    remote.WithCommitIdentity(commandInProjectDirectory(request.Command, request.Workdir), identity),
+				Command:    command,
 				Network:    request.Network,
 				ProtocolIO: request.Interactive,
 				TTY:        request.TTY,

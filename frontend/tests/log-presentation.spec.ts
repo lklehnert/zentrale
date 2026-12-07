@@ -12,7 +12,7 @@ import {
 import { setLogDiagnostics } from "./fixtures/context-actions";
 
 for (const english of [false, true]) {
-  test(`focused write and command logs, highlighting and optional diagnostics: ${english ? "mobile-en-dark" : "desktop-de-light"}`, async ({
+  test(`focused write/package logs, highlighting and optional diagnostics: ${english ? "mobile-en-dark" : "desktop-de-light"}`, async ({
     page,
     context,
   }) => {
@@ -46,7 +46,7 @@ for (const english of [false, true]) {
       createdAt: new Date(timestamp++).toISOString(),
       ...extra,
     });
-    const call = (id: string, action: string, args: unknown) =>
+    const call = (id: string, action: string, args: unknown, network = false) =>
       message(id, "assistant", "", {
         wire: JSON.stringify([
           {
@@ -56,6 +56,7 @@ for (const english of [false, true]) {
             arguments: JSON.stringify({
               action,
               arguments: JSON.stringify(args),
+              network,
             }),
           },
         ]),
@@ -98,21 +99,14 @@ for (const english of [false, true]) {
           },
         },
       ),
-      message("download", "assistant", "", {
-        wire: JSON.stringify([
-          {
-            type: "function_call",
-            call_id: "download",
-            name: "exec_command",
-            arguments: JSON.stringify({
-              cmd: "curl https://example.com/reference",
-              network: true,
-            }),
-          },
-        ]),
-      }),
+      call(
+        "package",
+        "packages_install",
+        { packages: ["gcc-gfortran"], timeout_ms: 120000 },
+        true,
+      ),
       message(
-        "downloaded",
+        "installed",
         "tool",
         JSON.stringify({
           result: {
@@ -121,12 +115,12 @@ for (const english of [false, true]) {
               id: "JOB_DIAGNOSTIC_ONLY",
               machineId: "MACHINE_DIAGNOSTIC_ONLY",
               startedAt: "2026-11-06T11:00:00Z",
-              output: "Reference downloaded",
+              output: "Installed",
               exitCode: 0,
             },
           },
         }),
-        { callId: "download", toolName: "exec_command" },
+        { callId: "package", toolName: "harness" },
       ),
       message("answer", "assistant", "Done.", {
         wire: JSON.stringify({ content: "Done." }),
@@ -197,15 +191,15 @@ for (const english of [false, true]) {
       code,
     );
 
-    const download = output.getByRole("button", {
-      name: new RegExp(label("Befehl ausführen", "Run command") + ".*curl"),
+    const packages = output.getByRole("button", {
+      name: new RegExp(
+        label("Pakete installieren", "Install packages") + ".*gcc-gfortran",
+      ),
     });
-    await download.click();
+    await packages.click();
 
     await expect(
-      output
-        .getByText("curl https://example.com/reference", { exact: true })
-        .last(),
+      output.getByText("gcc-gfortran", { exact: true }).last(),
     ).toBeVisible();
     await expect(
       output.getByText(label("Netzwerkzugriff", "Network access"), {
@@ -217,6 +211,7 @@ for (const english of [false, true]) {
       "MACHINE_DIAGNOSTIC_ONLY",
       "JOB_DIAGNOSTIC_ONLY",
       label("Datei gespeichert.", "File saved."),
+      label("Installiert", "Installed"),
     ])
       await expect(output.getByText(text, { exact: true })).toHaveCount(0);
 

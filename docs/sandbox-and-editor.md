@@ -101,13 +101,13 @@ queues cleanup of its VMs on their recorded hosts.
 
 Environmental actions receive independent model review. Technical isolation
 still depends on the selected sandbox. Network permission is per action;
-network-free guest jobs get their own namespace with loopback only.
+network-free guest jobs get their own namespace with loopback only, including
+guest-root jobs.
 
 Agent tools have no host-exec option. In VM mode, commands run in the guest;
 if the VM cannot start, commands do not fall back to the host. Arbitrary
-direct root execution and agent-triggered VM reset are unavailable. Prefer
-project-local dependencies; install system packages with Fedora’s package
-manager via `sudo` in the authenticated user’s VM terminal.
+`guestRoot` execution and agent-triggered VM reset are unavailable. The reviewed
+`packages_install` helper installs guest RPMs with network permission.
 `microvm_info` reports VM state, boot identity and detected GPUs.
 
 Only the authenticated user's VM terminal enables passwordless `sudo` inside

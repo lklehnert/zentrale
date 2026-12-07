@@ -39,7 +39,7 @@ func TestBothExecutionToolFormsRequireTimeoutBeforeReview(t *testing.T) {
 }
 
 func TestAllCommandProducingToolsChooseAndPropagateFiniteLifetime(t *testing.T) {
-	for _, action := range []string{"exec", "venv_create", "container", "source_git", "clone_source"} {
+	for _, action := range []string{"exec", "venv_create", "container", "packages_install", "source_git", "clone_source"} {
 		t.Run(action, func(t *testing.T) {
 			call := providers.Call{Name: "harness", Arguments: map[string]any{"action": action, "arguments": `{}`}}
 			if _, err := decodeInteraction(call); err == nil {

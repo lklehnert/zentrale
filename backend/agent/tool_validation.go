@@ -18,6 +18,14 @@ func validateToolArguments(request interaction) error {
 	case "exec":
 		_, err := projectRelativeDirectory(request.Arguments, "workdir")
 		return err
+	case "packages_install":
+		for key := range request.Arguments {
+			if key != "packages" && key != "timeout_ms" {
+				return errors.New("packages_install accepts only packages and timeout_ms")
+			}
+		}
+		_, err := fedoraInstallCommand(request.Arguments)
+		return err
 	case "usage_summary":
 		if len(request.Arguments) != 0 || request.Network {
 			return errors.New("usage_summary takes no arguments and does not use the network")

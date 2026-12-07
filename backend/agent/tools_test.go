@@ -16,7 +16,7 @@ func TestToolPolicyPreservesReviewAndDiscoveryBoundaries(t *testing.T) {
 	// catalog: changing authorization or the JavaScript surface is not a refactor.
 	groups := map[toolReview]string{
 		reviewRequired: `apply_patch exec
-			venv_create microvm_info container websearch
+			venv_create packages_install microvm_info container websearch
 			webfetch github clone_source source_git machine_list machine_properties
 			machine_select resource_list storage_list storage_quota spawn_agent close_agent resume_agent steer_agent
 			inspect_agent question_answer huggingface_files huggingface_download`,
@@ -27,8 +27,8 @@ func TestToolPolicyPreservesReviewAndDiscoveryBoundaries(t *testing.T) {
 			tool_output thread_history usage_summary teamwork note_save note_list note_read note_delete question_ask question_list
 			question_withdraw job_poll job_stop venv_cleanup huggingface_status list_agents wait_agent report_to_parent`,
 	}
-	network := strings.Fields("websearch webfetch github clone_source huggingface_files huggingface_download")
-	lifetime := strings.Fields("exec venv_create container source_git clone_source huggingface_download")
+	network := strings.Fields("packages_install websearch webfetch github clone_source huggingface_files huggingface_download")
+	lifetime := strings.Fields("exec venv_create packages_install container source_git clone_source huggingface_download")
 	hidden := strings.Fields("view_image code_mode tool_search approval_clarify context_compact humanize_text")
 	wantNames := []string{"exec_command"}
 	count := 0

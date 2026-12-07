@@ -35,6 +35,7 @@ var toolPolicies = map[string]toolPolicy{
 	"view_image":           {Review: reviewInHandler, HideInCodeMode: true},
 	"exec":                 {CommandLifetime: true},
 	"venv_create":          {CommandLifetime: true},
+	"packages_install":     {RequiresNetwork: true, CommandLifetime: true},
 	"microvm_info":         {},
 	"container":            {CommandLifetime: true},
 	"websearch":            {RequiresNetwork: true},
@@ -112,7 +113,7 @@ func (engine *Engine) dispatch(ctx context.Context, agentRecord domain.Agent, ca
 		return nil, errors.New("outsideSandbox is unavailable to agents; run commands in the configured sandbox")
 	}
 	if boolArg(request.Arguments, "guestRoot") {
-		return nil, errors.New("guestRoot is unavailable to agents")
+		return nil, errors.New("arbitrary guest administration is unavailable to agents; use packages_install for packages")
 	}
 
 	policy, exists := toolPolicies[request.Action]
@@ -394,6 +395,8 @@ func (engine *Engine) runTool(ctx context.Context, agentRecord domain.Agent, req
 			TTY:         boolArg(arguments, "tty"),
 			OutputBytes: outputLimit,
 		})
+	case "packages_install":
+		return engine.installPackages(ctx, agentRecord, arguments)
 	case "microvm_info":
 		return engine.microVMTool(ctx, agentRecord, request.Action)
 	case "venv_create":

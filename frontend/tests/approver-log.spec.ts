@@ -79,8 +79,8 @@ for (const english of [false, true]) {
         "request3",
         "event",
         {
-          action: "exec",
-          arguments: { command: "curl https://example.com/reference" },
+          action: "packages_install",
+          arguments: { packages: ["gcc-gfortran"] },
           network: true,
         },
         4,
@@ -198,10 +198,8 @@ for (const english of [false, true]) {
 
     approvals.push({
       id: "three",
-      tool: "exec",
-      arguments: JSON.stringify({
-        command: "curl https://example.com/reference",
-      }),
+      tool: "packages_install",
+      arguments: JSON.stringify({ packages: ["gcc-gfortran"] }),
       allowed: true,
       reason: "",
       blanket: false,
@@ -220,10 +218,7 @@ for (const english of [false, true]) {
       .click();
 
     await expect(
-      rows
-        .nth(2)
-        .getByText("curl https://example.com/reference", { exact: true })
-        .last(),
+      rows.nth(2).getByText("gcc-gfortran", { exact: true }).last(),
     ).toBeVisible();
     await expect(
       rows
