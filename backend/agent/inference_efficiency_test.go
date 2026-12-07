@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,36 +10,6 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
-
-func TestProjectPromptReusesPreparedPrefixAcrossSeparateTurns(t *testing.T) {
-	engine, record := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		if strings.Contains(request.System, "goal_completion_review") {
-			return providers.Result{Text: `{"status":"complete","reason":"Verified","evidence":"Fixture"}`}, nil
-		}
-		return providers.Result{Text: "The task is answered."}, nil
-	}))
-	for index := range 20 {
-		if err := engine.appendMessage(record.ID, "assistant", fmt.Sprintf("Historical result %d", index), "", "", ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, id := range []string{"first-task", "second-task"} {
-		if _, err := engine.SubmitInput(record.ID, id, "Answer "+id, "steer"); err != nil {
-			t.Fatal(err)
-		}
-		if done := waitForAgent(t, engine, record.ID); done.Status != "idle" {
-			t.Fatal("task did not finish", done.Status, done.Error)
-		}
-	}
-	traces, err := engine.Store.RecentInferenceTraces(record.ID, 10, 0)
-	if err != nil || len(traces) != 2 || traces[0]["prefixChange"] != "append_only" ||
-		traces[0]["sharedMessages"] != traces[1]["messageCount"] {
-		t.Fatal("the second turn did not reuse the prepared message prefix", traces, err)
-	}
-	if prompt := engine.newProjectPrompt(record.ID, domain.ModelChoice{ProviderID: "another-model"}); prompt.start != -1 {
-		t.Fatal("a different model inherited the window cursor")
-	}
-}
 
 func TestInferenceTracesSeparatePurposesAndExplainPreparedPrefixChanges(t *testing.T) {
 	fail := false

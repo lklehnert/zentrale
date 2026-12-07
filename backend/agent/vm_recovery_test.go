@@ -144,10 +144,7 @@ func TestVMPreflightRecoversAutomaticallyAndAccountsForSharedJobs(t *testing.T) 
 		}
 		return shell(command, input, stdout, stderr)
 	})
-	child, err := engine.Create(project.ID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	var cancelled atomic.Bool
 	affected := &runningJob{sandbox: remote.SandboxMicroVM, job: domain.Job{AgentID: child.ID, MachineID: project.MachineIDs[0]}, cancel: func() { cancelled.Store(true) }}
 	unrelated := &runningJob{sandbox: remote.SandboxMicroVM, job: domain.Job{AgentID: child.ID, MachineID: "other-host"}, cancel: func() { t.Error("another host's job was cancelled") }}

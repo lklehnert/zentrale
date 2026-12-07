@@ -1,4 +1,5 @@
 import { Button, Dropdown, Label } from "@heroui/react";
+import type { Ref } from "react";
 
 import { Icon } from "./icons";
 
@@ -14,14 +15,17 @@ export function ActionsMenu({
   label,
   actions,
   isDisabled = false,
+  triggerRef,
 }: {
   label: string;
   actions: MenuAction[];
   isDisabled?: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <Dropdown>
       <Button
+        ref={triggerRef}
         isIconOnly
         size="sm"
         variant="ghost"

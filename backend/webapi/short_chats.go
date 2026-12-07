@@ -54,7 +54,9 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 				return nil, errProjectUnavailable
 			}
 
-			return mapOf(chat), nil
+			row := mapOf(chat)
+			server.applyLiveAgentStatus(row)
+			return row, nil
 		}),
 	}
 	queries["shortChats"] = &graphql.Field{

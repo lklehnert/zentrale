@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
@@ -276,53 +274,6 @@ func TestProjectContextStartsAtNewestCompleteToolBatch(t *testing.T) {
 	}
 }
 
-func TestProjectSteeringAppendsToExistingModelPrefix(t *testing.T) {
-	entered, resume := make(chan struct{}), make(chan struct{}, 1)
-	defer close(resume)
-	const steering = "Use the latest build output."
-	var before []domain.Message
-	var completed atomic.Bool
-	engine, record := testEngine(t, providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
-		if before == nil {
-			before = request.Messages
-			close(entered)
-			// A user instruction can interrupt inference. Return no
-			// executable calls from the superseded request.
-			select {
-			case <-resume:
-			case <-ctx.Done():
-			}
-			return providers.Result{Text: "Checking the build."}, nil
-		}
-		if len(request.Messages) <= len(before) || !reflect.DeepEqual(request.Messages[:len(before)], before) ||
-			!strings.Contains(JSON(request.Messages[len(before):]), steering) {
-			t.Error("steering did not append to the current provider prefix")
-		}
-		completed.Store(true)
-		return providers.Result{Text: "Verified the latest build."}, nil
-	}))
-	for index := range 20 {
-		if err := engine.appendMessage(record.ID, "assistant", fmt.Sprintf("Prior round %d", index), "", "", ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := engine.Prompt(record.ID, "Verify the build."); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("initial provider call did not start")
-	}
-	if _, err := engine.SubmitInput(record.ID, "prompt-cache-steering", steering, "steer"); err != nil {
-		t.Fatal(err)
-	}
-	resume <- struct{}{}
-	if finished := waitForAgent(t, engine, record.ID); finished.Error != "" || !completed.Load() {
-		t.Fatalf("steered inference failed: %s", finished.Error)
-	}
-}
-
 func TestProjectContextKeepsParentAssignmentOutsideTheRecentWindow(t *testing.T) {
 	worker := domain.Agent{ID: "worker", Role: "subagent"}
 	assignment := domain.Message{ID: "assignment", AgentID: worker.ID, Role: "event", Content: JSON(map[string]any{
@@ -335,43 +286,6 @@ func TestProjectContextKeepsParentAssignmentOutsideTheRecentWindow(t *testing.T)
 	messages, err := recentProjectContext(worker, history, 0, nil, "", 16_000, 1_000, 0, nil)
 	if err != nil || len(messages) != recentProjectMessageLimit+1 || !reflect.DeepEqual(messages[0], assignment) {
 		t.Fatal("window lost the parent task or changed its role", err)
-	}
-}
-
-func TestProjectInferenceRetriesContextLimitWithSmallerLocalHistory(t *testing.T) {
-	for _, rejectAgain := range []bool{false, true} {
-		t.Run(fmt.Sprint(rejectAgain), func(t *testing.T) {
-			const request = "Continue the same project task."
-			const diagnosis = "context_length_exceeded"
-			var attempts atomic.Int32
-			firstCost := 0
-			engine, agent := testEngine(t, providerFunction(func(_ context.Context, input providers.Request) (providers.Result, error) {
-				cost := estimatedMessageTokens(input.Messages)
-				if attempts.Add(1) == 1 {
-					firstCost = cost
-					return providers.Result{}, &providers.HTTPError{Status: 400, Code: diagnosis}
-				}
-				if cost > firstCost*2/3 || !strings.Contains(JSON(input.Messages), request) {
-					t.Fatalf("retry lost the task or did not reduce the conversation: %d → %d", firstCost, cost)
-				}
-				if rejectAgain {
-					return providers.Result{}, &providers.HTTPError{Status: 400, Code: diagnosis}
-				}
-				return providers.Result{Text: "The task continued."}, nil
-			}))
-			for range 16 {
-				if err := engine.appendMessage(agent.ID, "assistant", strings.Repeat("Older observation. ", 240), "", "", ""); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := engine.Prompt(agent.ID, request); err != nil {
-				t.Fatal(err)
-			}
-			finished := waitForAgent(t, engine, agent.ID)
-			if attempts.Load() != 2 || (finished.Error != "") != rejectAgain {
-				t.Fatalf("expected one recovery attempt, got %d. Agent error: %q", attempts.Load(), finished.Error)
-			}
-		})
 	}
 }
 

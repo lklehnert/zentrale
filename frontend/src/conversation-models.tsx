@@ -1,4 +1,5 @@
 import { Button, Link } from "@heroui/react";
+import { useState } from "react";
 import { useAPI, useQuery } from "./api";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
 import type { ModelChoice, ModelProvider } from "./generated";
@@ -41,6 +42,7 @@ export function ConversationModelDialog({
   const { t } = useI18n();
   const api = useAPI();
   const action = useAction();
+  const [reviewerOpen, setReviewerOpen] = useState(false);
   const { data, error, loading } = useQuery<{
     conversationModels: { main: ModelChoice; approver?: ModelChoice };
     conversationModelPresets?: ModelChoice[] | null;
@@ -150,24 +152,29 @@ export function ConversationModelDialog({
           </p>
         ))}
       {!shortChat && reviewerProviders.length > 0 && (
-        <details className="space-y-3">
+        <details
+          className="space-y-3"
+          onToggle={(event) => setReviewerOpen(event.currentTarget.open)}
+        >
           <summary className="cursor-pointer text-sm">
             {t("Codex-Prüfmodell")} · {reviewer.modelId || t("Codex-Standard")}
           </summary>
           <p className="text-sm text-muted">
             {t("Das Prüfmodell verwendet dieselbe Provider-Verbindung.")}
           </p>
-          <ModelChoiceForm
-            key={reviewerProviders[0].id}
-            providers={reviewerProviders}
-            role="approver"
-            showReasoning={false}
-            value={reviewer}
-            projectId={projectId}
-            onApply={async (choice) => {
-              await setReviewer(choice);
-            }}
-          />
+          {reviewerOpen && (
+            <ModelChoiceForm
+              key={reviewerProviders[0].id}
+              providers={reviewerProviders}
+              role="approver"
+              showReasoning={false}
+              value={reviewer}
+              projectId={projectId}
+              onApply={async (choice) => {
+                await setReviewer(choice);
+              }}
+            />
+          )}
           {reviewer.modelId && (
             <Button
               variant="ghost"

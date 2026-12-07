@@ -12,8 +12,19 @@ import (
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
+
+func useCodexTestProvider(t *testing.T, engine *Engine, provider providers.Client) {
+	t.Helper()
+	base := codextest.Responses(t, provider)
+	if err := engine.Store.Patch("provider", "main-provider", map[string]any{
+		"baseUrl": base, "credential": "fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCodexContinuesExistingShortChat(t *testing.T) {
 	if os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {

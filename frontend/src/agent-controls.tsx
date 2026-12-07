@@ -1,5 +1,5 @@
 import { Link } from "@heroui/react";
-import { useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { useAPI } from "./api";
@@ -48,6 +48,7 @@ export function AgentControls({
 }) {
   const { t } = useI18n();
   const api = useAPI();
+  const projectActions = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<"workspace" | "models" | "git" | null>(
     null,
   );
@@ -135,6 +136,7 @@ export function AgentControls({
       >
         {reviewShortcut}
         <ActionsMenu
+          triggerRef={projectActions}
           label={t("Projektaktionen")}
           actions={menu}
           isDisabled={action.busy}
@@ -171,7 +173,10 @@ export function AgentControls({
           projectName={project.name}
           agentId={workspaceAgentId}
           hasRepository={hasRepository}
-          onClose={() => onOpenTerminal(false)}
+          onClose={() => {
+            onOpenTerminal(false);
+            requestAnimationFrame(() => projectActions.current?.focus());
+          }}
         />
       )}
       {dialog === "models" && current && (

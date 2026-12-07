@@ -251,9 +251,8 @@ test("the project menu offers Stop, removal and VM reset while the agent works",
     );
   }
 
-  await menu
-    .getByRole("menuitem", { name: "Agent stoppen", exact: true })
-    .click();
+  await page.keyboard.press("Escape");
+  await header.getByRole("button", { name: "Stoppen", exact: true }).click();
   await expect.poll(() => actions).toEqual(["stop"]);
 });
 
@@ -271,12 +270,7 @@ test("project VM reset requires explicit user confirmation and supports cancella
       .getByRole("menuitem", { name: "Projekt-VM zurücksetzen", exact: true })
       .click();
   }
-  await header
-    .getByRole("button", { name: "Projektaktionen", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "Agent stoppen", exact: true })
-    .click();
+  await header.getByRole("button", { name: "Stoppen", exact: true }).click();
   await expect.poll(() => actions).toEqual(["stop"]);
   await openReset();
   const dialog = page.getByRole("dialog", { name: "Aktion bestätigen" });

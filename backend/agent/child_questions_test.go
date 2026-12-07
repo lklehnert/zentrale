@@ -9,10 +9,7 @@ import (
 
 func TestMainAnswersChildQuestionsDurablyWithoutOverridingUserPause(t *testing.T) {
 	engine, parent := testEngine(t, nil)
-	child, err := engine.Create(parent.ProjectID, "Child", parent.ProviderID, "approver-provider", parent.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, parent, "Child")
 	for _, id := range []string{parent.ID, child.ID} {
 		if err := engine.Stop(id); err != nil {
 			t.Fatal(err)

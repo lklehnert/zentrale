@@ -33,7 +33,8 @@ func TestAttachedSideThreadResumesPrivateHistoryAcrossEngineRestart(t *testing.T
 			return providers.Result{}, errors.New("unexpected repeated sampling")
 		}
 	})
-	engine, record := testEngine(t, provider)
+	engine, record := testEngine(t, nil)
+	useCodexTestProvider(t, engine, provider)
 	var project domain.Project
 	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
 		t.Fatal(err)

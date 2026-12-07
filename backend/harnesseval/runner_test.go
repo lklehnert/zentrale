@@ -2,7 +2,6 @@ package harnesseval
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -337,63 +336,7 @@ func (models *scriptedModels) Complete(_ context.Context, request providers.Requ
 	return result, nil
 }
 
-func TestEvaluationUsesAllProviderKindsAndIndependentVerifiers(t *testing.T) {
-	store := evaluationStore(t)
-	plan := Plan{
-		MachineID: "eval-machine",
-		Approver: domain.ModelChoice{
-			ProviderID: "approver",
-			ModelID:    "fixture",
-		},
-		RunTimeoutSeconds: 20,
-	}
-
-	for _, kind := range []string{
-		"openai",
-		"anthropic",
-		"gemini",
-		"mistral",
-		"openrouter",
-		"litellm",
-		"opencode",
-	} {
-		plan.Models = append(plan.Models, domain.ModelChoice{ProviderID: kind, ModelID: "fixture"})
-	}
-
-	report, err := Run(context.Background(), store, &scriptedModels{turns: map[string]int{}}, plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if len(report.Runs) != 28 {
-		t.Fatal(len(report.Runs))
-	}
-
-	for _, result := range report.Runs {
-		if !result.Passed ||
-			result.CleanupError != "" ||
-			result.ModelRequests == 0 ||
-			!result.TokensReported ||
-			result.TotalUsage.RequestCount != result.ModelRequests ||
-			result.TotalUsage.CacheReadTokens != result.ModelRequests*5 ||
-			result.DurationMillis == 0 {
-			t.Errorf("%+v", result)
-		}
-		if result.Case == "delegated-workdir" && (result.SubagentUsage.RequestCount != 2 || result.Purposes["goal_review"] != 1) {
-			t.Errorf("delegation incurred an extra model or audit round: %+v", result)
-		}
-		t.Logf("%s / %s: %d model requests, purposes %v, %d estimated prompt tokens",
-			result.ProviderKind, result.Case, result.ModelRequests, result.Purposes, result.EstimatedInputTokens)
-		for _, resource := range []struct{ kind, id string }{{"project", result.ProjectID}, {"agent", result.AgentID}} {
-			var value map[string]any
-			if err := store.Load(resource.kind, resource.id, &value); !errors.Is(err, sql.ErrNoRows) {
-				t.Errorf("evaluation retained %s %s: %v", resource.kind, resource.id, err)
-			}
-		}
-	}
-}
-
-func TestEvaluationRejectsUnverifiedModelClaimsAndHonorsCaseSelection(t *testing.T) {
+func TestEvaluationReportsUnavailableMicroVMAndHonorsCaseSelection(t *testing.T) {
 	store := evaluationStore(t)
 	plan := Plan{
 		MachineID: "eval-machine",
@@ -420,7 +363,7 @@ func TestEvaluationRejectsUnverifiedModelClaimsAndHonorsCaseSelection(t *testing
 	if err != nil ||
 		len(report.Runs) != 1 ||
 		report.Runs[0].Passed ||
-		!strings.Contains(report.Runs[0].Error, "verification failed") {
+		!strings.Contains(report.Runs[0].Error, "requires the built-in project MicroVM") {
 		t.Fatal(report, err)
 	}
 

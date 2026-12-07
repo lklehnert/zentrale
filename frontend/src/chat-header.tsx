@@ -26,6 +26,8 @@ export function ChatHeader({
   return (
     <header
       ref={headerRef}
+      role="group"
+      aria-label={t("Agentensteuerung")}
       className="sticky top-0 z-10 flex min-h-14 min-w-0 items-center gap-1 border-b border-border bg-surface sm:gap-2"
     >
       <SidebarToggle iconOnly />

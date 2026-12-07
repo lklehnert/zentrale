@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -71,7 +72,7 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
 
-	fixture.engine.Provider = gatedStreamingProvider{release: release}
+	base := codextest.Responses(t, gatedStreamingProvider{release: release})
 	requireData(
 		t,
 		fixture.query(
@@ -81,38 +82,12 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 		),
 	)
 	store := fixture.engine.Store
-	key, err := store.GenerateSSHKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	machine := domain.Machine{
-		ID:      "stream-worker",
-		Name:    "Worker",
-		Host:    fixture.ssh.Host,
-		Port:    fixture.ssh.Port,
-		User:    "developer",
-		KeyID:   key.ID,
-		Sandbox: "none",
-	}
-
-	project := domain.Project{
-		ID:        "stream-project",
-		Name:      "Project",
-		Directory: "/srv/project",
-		MachineIDs: []string{
-			machine.ID,
-		},
-	}
-
 	model := domain.LanguageModel{ID: "test", ProviderID: "stream-provider", ContextWindow: 128000}
 
 	for _, record := range []struct {
 		kind, id, parent string
 		value            any
 	}{
-		{"machine", machine.ID, "", machine},
-		{"project", project.ID, "", project},
 		{
 			"provider",
 			"stream-provider",
@@ -122,6 +97,7 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 				Kind:     "openai",
 				Name:     "Provider",
 				AuthMode: "api",
+				BaseURL:  base,
 			},
 		},
 		{"model", "stream-provider:test", "stream-provider", model},
@@ -133,13 +109,12 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 
 	choice := domain.ModelChoice{ProviderID: "stream-provider", ModelID: "test"}
 	if err := fixture.engine.SaveModelDefaults(domain.ModelDefaults{
-		Main:     choice,
-		Approver: choice,
+		Main: choice,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	agent, err := fixture.engine.Create(project.ID, "Streaming", "stream-provider", "stream-provider", "")
+	agent, err := fixture.engine.CreateShortChatWithModel(domain.InitialUserID, "Streaming", choice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,33 +171,37 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 	}
 
 	resume()
-	completed := readLiveEvent(t, connection)
-	if completed.Status == "running" && completed.Delta == "and final text." {
-		completed = readLiveEvent(t, connection)
-	}
-	if completed.Status != "completed" || completed.Text != "First fragment and final text." {
-		t.Fatal(completed)
-	}
-
-	for {
+	var completed domain.LiveResponse
+	var message domain.Message
+	_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for completed.Status == "" || message.ID == "" {
 		var event domain.Event
 		if err := connection.ReadJSON(&event); err != nil {
 			t.Fatal(err)
 		}
-
-		if event.Type != "message" {
-			continue
-		}
-
-		var message domain.Message
-		_ = json.Unmarshal([]byte(event.Data), &message)
-
-		if message.Role == "assistant" {
-			if message.ID != start.ID || message.Content != completed.Text || event.ID <= cursor {
-				t.Fatal("draft did not become the same durable message", message, event)
+		switch event.Type {
+		case "response":
+			var response domain.LiveResponse
+			if err := json.Unmarshal([]byte(event.Data), &response); err != nil {
+				t.Fatal(err)
 			}
-
-			break
+			if response.Status == "completed" {
+				completed = response
+			}
+		case "message":
+			var record domain.Message
+			if err := json.Unmarshal([]byte(event.Data), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record.Role == "assistant" {
+				if event.ID <= cursor {
+					t.Fatal("durable message did not advance the cursor")
+				}
+				message = record
+			}
 		}
+	}
+	if completed.Text != "First fragment and final text." || message.ID != start.ID || message.Content != completed.Text {
+		t.Fatal("draft did not become the same durable message", completed, message)
 	}
 }

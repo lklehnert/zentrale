@@ -13,7 +13,7 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 	const additional = "Prefer product terminology."
 	const reference = "The ventilation setting is called Air Exchange."
 	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		if !strings.HasPrefix(request.System, shortChatPrompt) || !strings.HasSuffix(request.System, additional) {
+		if !strings.Contains(request.System, "private Zentrale chat") || !strings.Contains(request.System, additional) {
 			t.Error("inference did not receive both built-in and additional instructions")
 		}
 		var search, read bool
@@ -25,7 +25,7 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 			t.Error("reference tools missing from configured short chat")
 		}
 		for _, message := range request.Messages {
-			if message.Role == "tool" && message.ToolName == "knowledge_search" {
+			if message.Role == "tool" && message.CallID == "reference" {
 				if !strings.Contains(message.Content, reference) {
 					t.Errorf("missing passage in search result: %s", message.Content)
 				}
@@ -40,7 +40,8 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 			UsageKnown: true,
 		}, nil
 	})
-	engine, _ := testEngine(t, provider)
+	engine, _ := testEngine(t, nil)
+	useCodexTestProvider(t, engine, provider)
 	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "reference-reader"))
 	if err := engine.SaveShortChatSystemPrompt(additional); err != nil {
 		t.Fatal(err)

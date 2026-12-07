@@ -1,21 +1,12 @@
 package agent
 
 import (
-	"context"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
-
-	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providers"
-	"github.com/lklehnert/zentrale/remote"
 )
 
 func TestWorkspaceInstructionsResolveOverridesWithoutFollowingSymlinks(t *testing.T) {
@@ -90,65 +81,5 @@ func TestWorkspaceInstructionsResolveOverridesWithoutFollowingSymlinks(t *testin
 		!strings.Contains(result, "Verify the report.") || strings.Contains(result, "FULL_RECIPE_BODY") ||
 		strings.Contains(result, "inaccessible") {
 		t.Fatal("skill discovery omitted metadata, exposed the recipe or followed a symlink", result)
-	}
-}
-
-func TestWorkspaceInstructionsAreLoadedOnceAtTheProjectPromptBoundary(t *testing.T) {
-	const guidance = "Run the smallest matching test before broader verification."
-	var reads, turns atomic.Int32
-	var first domain.Message
-	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		switch turns.Add(1) {
-		case 1:
-			first = request.Messages[0]
-			if first.Role != "context" || !strings.Contains(first.Content, guidance) ||
-				strings.Contains(request.System, guidance) || !strings.Contains(first.Content, ".agents/skills/smoke/SKILL.md") ||
-				strings.Contains(first.Content, "EXTRA_YAML") {
-				t.Error("repository guidance is missing or treated as system instructions")
-			}
-			return responseCalls(providers.Call{ID: "state", Name: "get_goal"}), nil
-		case 2:
-			if !reflect.DeepEqual(request.Messages[0], first) {
-				t.Error("unchanged workspace instructions changed the provider prefix")
-			}
-			return providers.Result{Text: "Checked the task."}, nil
-		default:
-			t.Error("unexpected inference")
-			return providers.Result{Text: "Done."}, nil
-		}
-	})
-	shell := shellPeerHandler("/bin/sh", os.Environ())
-	engine, record, project := executionTestEngine(t, provider, func(command string, input io.Reader, stdout, stderr io.Writer) int {
-		if strings.Contains(command, "systemd-run --user --scope") && strings.Contains(command, "clear-project-git") {
-			// This fixture has no Git source and no systemd user bus.
-			return 0
-		}
-		if strings.Contains(command, "systemd-run --user --scope") &&
-			strings.Contains(command, "Read only local instructions on the path from the workspace") {
-			reads.Add(1)
-			if strings.Contains(command, "--share-net") {
-				t.Error("reading repository instructions requested network access")
-			}
-			fmt.Fprintln(stdout, JSON(map[string]any{
-				"documents": []map[string]any{{"path": "AGENTS.md", "text": guidance}}, "complete": true,
-				"skills": []map[string]string{{"path": ".agents/skills/smoke/SKILL.md", "frontMatter": "name: smoke\ndescription: >\n  Smoke-test the report.\nextra: EXTRA_YAML"}},
-			}))
-			return 0
-		}
-		return shell(command, input, stdout, stderr)
-	})
-	machine, err := engine.Remote.Connector.Machine(project.MachineIDs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	machine.Sandbox = remote.SandboxBubblewrap
-	if err := engine.Store.Save("machine", machine.ID, "", machine); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.Prompt(record.ID, "Check the task."); err != nil {
-		t.Fatal(err)
-	}
-	if final := waitForAgent(t, engine, record.ID); final.Status != "idle" || reads.Load() != 1 || turns.Load() != 2 {
-		t.Fatal("workspace guidance did not persist across tool rounds", final, reads.Load(), turns.Load())
 	}
 }

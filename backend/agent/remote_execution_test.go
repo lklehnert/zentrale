@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -294,122 +293,6 @@ func TestMissingRemotePythonBlocksInferenceAndKeepsInstructionUnconsumed(t *test
 			messages,
 			historyError,
 		)
-	}
-}
-
-func TestAgentCreatesAndTestsPythonProjectOverSSH(t *testing.T) {
-	shells := []string{"/bin/sh"}
-
-	if fish, err := exec.LookPath("fish"); err == nil {
-		shells = append(shells, fish)
-	}
-
-	for _, shell := range shells {
-		t.Run(filepath.Base(shell), func(t *testing.T) {
-			mainTurns := 0
-			provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-				if request.Config.ID == "approver-provider" {
-					return providers.Result{
-						Text:       `{"allowed":true,"reason":"","blanket":false}`,
-						UsageKnown: true,
-					}, nil
-				}
-
-				mainTurns++
-
-				if mainTurns == 1 {
-					actions := []struct {
-						action    string
-						arguments map[string]any
-					}{
-						{"inspect_workspace", map[string]any{"items": []map[string]any{{"action": "files", "path": "."}}}},
-						{"apply_patch", map[string]any{"input": "*** Begin Patch\n" +
-							addFilePatch("quicksort.py", quicksortExample) + addFilePatch("test_quicksort.py", quicksortTests) +
-							addFilePatch("README.md", "# Quicksort demo\n\nRun python3 quicksort.py and python3 -m unittest -v.\n") + "*** End Patch"}},
-						{"exec", map[string]any{"command": "python3 -m unittest -v && python3 quicksort.py", "timeout_ms": float64(30000)}},
-					}
-
-					calls := make([]providers.Call, 0, len(actions))
-
-					for index, action := range actions {
-						calls = append(
-							calls,
-							providers.Call{
-								ID:   fmt.Sprint(index),
-								Name: "harness",
-								Arguments: map[string]any{
-									"action":    action.action,
-									"arguments": JSON(action.arguments),
-								},
-							},
-						)
-					}
-
-					return providers.Result{Calls: calls, UsageKnown: true}, nil
-				}
-
-				for _, message := range request.Messages {
-					if strings.Contains(message.Content, "_change") ||
-						strings.Contains(message.Content, "--- /dev/null") {
-						return providers.Result{}, errors.New("UI-only file diff leaked into inference")
-					}
-
-					if message.Role == "tool" {
-						var response struct {
-							Error string `json:"error"`
-						}
-						if err := json.Unmarshal([]byte(message.Content), &response); err != nil {
-							return providers.Result{}, err
-						}
-
-						if response.Error != "" {
-							return providers.Result{}, fmt.Errorf("remote tool failed: %s", response.Error)
-						}
-					}
-				}
-
-				return providers.Result{Text: "Project created and tested.", UsageKnown: true}, nil
-			})
-
-			engine, record, project := executionTestEngine(t, provider, shellPeerHandler(shell, os.Environ()))
-			if err := engine.Prompt(record.ID, "Create a dummy Python project with a quicksort example"); err != nil {
-				t.Fatal(err)
-			}
-
-			if final := waitForAgent(t, engine, record.ID); final.Status != "idle" {
-				t.Fatal(final.Error)
-			}
-
-			for _, name := range []string{"quicksort.py", "test_quicksort.py", "README.md"} {
-				if _, err := os.Stat(filepath.Join(project.Directory, name)); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			changes, err := engine.listAll("file_change", &record.ID)
-			if err != nil || len(changes) != 3 {
-				t.Fatalf("expected three actual file changes: %v %v", changes, err)
-			}
-
-			for _, change := range changes {
-				var message domain.Message
-				if err := engine.Store.Load("message", stringArg(change, "messageId"), &message); err != nil ||
-					message.Role != "tool" ||
-					strings.Contains(message.Content, "patch") ||
-					!strings.Contains(stringArg(change, "patch"), "+++ b/") {
-					t.Fatalf("diff is not separate from its linked tool result: %v %v", change, err)
-				}
-			}
-
-			jobs, err := engine.listAll("job", &record.ID)
-			if err != nil ||
-				len(jobs) != 1 ||
-				jobs[0]["status"] != "completed" ||
-				!strings.Contains(stringArg(jobs[0], "output"), "OK") ||
-				!strings.Contains(stringArg(jobs[0], "output"), "[0, 1, 2, 3, 3, 7, 8, 10]") {
-				t.Fatalf("quicksort execution: %+v %v", jobs, err)
-			}
-		})
 	}
 }
 

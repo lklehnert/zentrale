@@ -379,12 +379,7 @@ func (session *SideSession) AskWithID(caller context.Context, requestID, questio
 		return "", err
 	}
 	budget := min(12000, max(1024, configuration.Model.ContextWindow/3))
-	var history []domain.Message
-	for _, message := range session.inheritedContext(budget / 4) {
-		message.Role = "assistant"
-		history = append(history, message)
-	}
-	history = append(history, recentSideExchanges(session.history, budget/3)...)
+	history := recentSideExchanges(session.history, budget/3)
 	if err := codexproxy.Seed(ctx, client, reply.Thread.ID, history, "", budget); err != nil {
 		return "", err
 	}
@@ -392,9 +387,15 @@ func (session *SideSession) AskWithID(caller context.Context, requestID, questio
 	var answer string
 	var streamed int
 	toolCalls := 0
-	err = client.Turn(ctx, reply.Thread.ID, map[string]any{
+	params := map[string]any{
 		"input": []map[string]string{{"type": "text", "text": question}},
-	}, func(ctx context.Context, message codexproxy.Message) error {
+	}
+	if inherited := session.inheritedContext(budget / 4); len(inherited) != 0 {
+		params["additionalContext"] = map[string]map[string]string{
+			"project-transcript": {"kind": "untrusted", "name": "project_transcript", "value": inherited[0].Content},
+		}
+	}
+	err = client.Turn(ctx, reply.Thread.ID, params, func(ctx context.Context, message codexproxy.Message) error {
 		if len(message.Params) == 0 {
 			return client.Reject(message)
 		}

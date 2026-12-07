@@ -27,12 +27,7 @@ func TestShortChatVMLazyAndOwnerScoped(t *testing.T) {
 	var staged []map[string]any
 	guestCommand := "# " + strings.Repeat("x", 140<<10) + "\nprintf 'from guest'"
 
-	var plainTurns atomic.Int32
-	plainProvider := providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
-		plainTurns.Add(1)
-		return providers.Result{Text: "A plain answer", UsageKnown: true}, nil
-	})
-	engine, projectChat, project := vmExecutionTestEngine(t, plainProvider, func(command string, input io.Reader, stdout, stderr io.Writer) int {
+	engine, projectChat, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
 		calls.Add(1)
 		command = strings.ReplaceAll(command, `'"'"'`, `'`)
 		if strings.Contains(command, guestCommand) {
@@ -73,15 +68,11 @@ func TestShortChatVMLazyAndOwnerScoped(t *testing.T) {
 	machineID := project.MachineIDs[0]
 	ctx := context.Background()
 
-	if err := engine.Prompt(first.ID, "Answer without tools"); err != nil {
-		t.Fatal(err)
+	cwd, relay, cleanup, err := engine.codexWorkspace(ctx, first)
+	if err != nil || cwd != "" || relay != "" || calls.Load() != 0 {
+		t.Fatalf("plain short chat prepared a VM: %q %q %d %v", cwd, relay, calls.Load(), err)
 	}
-	if record := waitForAgent(t, engine, first.ID); record.Status == "error" || plainTurns.Load() == 0 {
-		t.Fatalf("plain chat did not reach inference: status=%q turns=%d", record.Status, plainTurns.Load())
-	}
-	if goal, err := engine.CurrentGoal(first.ID); err != nil || goal != nil || plainTurns.Load() != 1 {
-		t.Fatalf("plain chat must finish after one inference and without a goal: goal=%+v turns=%d error=%v", goal, plainTurns.Load(), err)
-	}
+	cleanup()
 
 	checkShortChatShareWithoutVM(t, engine, first)
 	forged := first
@@ -194,6 +185,7 @@ func TestShortChatVenvReviewsDownloadsAndReportsProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "python-chat"))
+	chat = seedLegacyReviewer(t, engine, chat, domain.ModelChoice{})
 	call := providers.Call{Name: "venv_create", Arguments: map[string]any{"packages": []any{"https://example.invalid/package.whl"}}}
 	if _, err := engine.shortChatTool(t.Context(), chat, call); err == nil || reviews.Load() != 0 || installs.Load() != 0 {
 		t.Fatal("invalid package reached the reviewer or VM", err)
@@ -308,6 +300,7 @@ func TestShortChatCodeStagesShareOriginalsOnlyWithAccessAndApproval(t *testing.T
 
 	owner := addTestChatUser(t, engine, "template-owner")
 	chat := createTestShortChat(t, engine, owner)
+	chat = seedLegacyReviewer(t, engine, chat, domain.ModelChoice{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		root := "/template-owner"
 		directory := r.URL.Path == root+"/" || r.URL.Path == root+"/Templates/"

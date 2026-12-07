@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -23,15 +24,15 @@ func (provider sideProvider) Complete(ctx context.Context, request providers.Req
 
 func sideFixture(t *testing.T, provider providers.Client) (*apiFixture, http.Header) {
 	t.Helper()
+	base := codextest.Responses(t, provider)
 	fixture := newAPIFixture(t)
-	fixture.engine.Provider = provider
 	requireData(t, fixture.query(t, `mutation{setup(password:"correct test password",commitIdentity:{name:"Test",email:"test@example.org"})}`, nil))
 
 	resources := []struct {
 		kind, id, parent string
 		value            any
 	}{
-		{"provider", "side-provider", "", domain.Provider{ID: "side-provider", Kind: "openai"}},
+		{"provider", "side-provider", "", domain.Provider{ID: "side-provider", Kind: "openai", BaseURL: base}},
 		{"model", "side-provider:model", "side-provider", domain.LanguageModel{ID: "model", ProviderID: "side-provider", ContextWindow: 128000}},
 		{"project", "side-project", "", domain.Project{ID: "side-project"}},
 		{"agent", "side-main", "side-project", domain.Agent{ID: "side-main", ProjectID: "side-project", Role: "main", ProviderID: "side-provider", ModelID: "model"}},

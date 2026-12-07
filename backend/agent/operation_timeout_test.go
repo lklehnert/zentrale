@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -72,76 +71,6 @@ func TestApprovalDeadlineReleasesGateAndRejectsLateDecision(t *testing.T) {
 	rows, err = engine.Store.List("approval", &record.ID, 100, 0)
 	if err != nil || len(rows) != 1 || rows[0]["allowed"] != true {
 		t.Fatalf("subsequent review did not recover: %v, %v", rows, err)
-	}
-}
-
-func TestApprovalModelSwitchReviewsCurrentActionWithoutSummarizingHistory(t *testing.T) {
-	calls := 0
-	engine, record := testEngine(t, providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
-		calls++
-		if request.System != approverInstructions || request.Model.ID != "new-reviewer" {
-			t.Fatalf("expected the new model to review the action directly, model: %s", request.Model.ID)
-		}
-		if _, ok := ctx.Deadline(); !ok {
-			t.Fatal("switched reviewer received no review deadline")
-		}
-		view := JSON(request.Messages)
-		if strings.Contains(view, "oldest review group") || strings.Contains(view, "previous-provider-review") ||
-			!strings.Contains(view, "Do not modify the checkpoint.") || !strings.Contains(view, "requested-file.txt") {
-			t.Fatal("changed reviewer lost current instructions or received incompatible history")
-		}
-		if calls == 1 {
-			return responseCalls(providers.Call{ID: "inspect-notes", Name: "inspect", Arguments: map[string]any{"action": "note_list", "arguments": `{}`}}), nil
-		}
-		if !strings.Contains(view, `"callId":"inspect-notes"`) {
-			t.Fatal("the changed reviewer's inspection result was not replayed with its native call")
-		}
-		return providers.Result{Text: `{"allowed":true}`, UsageKnown: true}, nil
-	}))
-	ctx := t.Context()
-	approver, err := engine.familyApprover(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	instruction := domain.Message{ID: "restriction", AgentID: record.ID, Role: "user", Content: "Do not modify the checkpoint."}
-	if err := engine.Store.Save("instruction", instruction.ID, record.ProjectID, instructionRecord(record, instruction)); err != nil {
-		t.Fatal(err)
-	}
-	previous, err := engine.inferenceConfiguration(ctx, approver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := engine.prepareContext(ctx, approver, previous, false); err != nil {
-		t.Fatal(err)
-	}
-	const earlierReviews = 18
-	for index := range earlierReviews {
-		action := "prior review"
-		if index == 0 {
-			action = "oldest review group"
-		}
-		event := JSON(map[string]any{"mainAgentId": record.ID, "action": action})
-		if err := engine.appendMessage(approver.ID, "event", event, "", "", ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := engine.appendMessage(approver.ID, "assistant", `{"allowed":true}`, `{"reasoning_content":"previous-provider-review"}`, "", ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	model := domain.LanguageModel{ID: "new-reviewer", ProviderID: approver.ProviderID, ContextWindow: 128000}
-	if err := engine.Store.Save("model", modelResourceID(model.ProviderID, model.ID), model.ProviderID, model); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.SetConversationModel(record.ID, "approver", domain.ModelChoice{ProviderID: model.ProviderID, ModelID: model.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engine.approve(ctx, record, interaction{Action: "read_file", Arguments: map[string]any{"path": "requested-file.txt"}}); err != nil || calls != 2 {
-		t.Fatalf("expected a fresh decision after the requested inspection, got %d calls: %v", calls, err)
-	}
-	var scope domain.InferenceScope
-	if err := engine.Store.Load("inference_scope", approver.ID, &scope); err != nil || scope.WireStart != 2*earlierReviews+1 {
-		t.Fatalf("review cut did not use absolute transcript positions: %+v, %v", scope, err)
 	}
 }
 

@@ -26,67 +26,6 @@ func testCatalogProvider(t *testing.T, engine *Engine, providerID string) domain
 	return domain.ModelChoice{ProviderID: providerID, ModelID: model.ID}
 }
 
-func TestPolicyHandoverUsesConfiguredGlobalModel(t *testing.T) {
-	provider := &policyTestProvider{rejectFirst: true}
-	engine, record := restartTestEngine(t, provider)
-
-	// The configured model is released for the installation but not for this
-	// project's conversations, so the handover must not be limited by presets.
-	configured := testCatalogProvider(t, engine, "handover-provider")
-	var main, approver domain.Agent
-	if err := engine.Store.Load("agent", record.ID, &main); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.Store.Load("agent", main.ApproverID, &approver); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.SaveModelPresetPolicy(ProjectModels, ModelPresetPolicy{
-		Presets: []domain.ModelChoice{agentModelChoice(main), agentModelChoice(approver)},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.SavePolicyHandover(domain.PolicyHandoverSettings{Model: configured}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := engine.Prompt(record.ID, "Review the V8 patch and run the focused test"); err != nil {
-		t.Fatal(err)
-	}
-	if final := waitForRestartAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatalf("recovery with the configured model did not continue: %+v %+v", final, engine.RunState(record.ID))
-	}
-
-	_, handovers := provider.recorded()
-	if len(handovers) != 1 || handovers[0].Config.ID != configured.ProviderID {
-		t.Fatalf("handover requests = %+v, want one on %q", handovers, configured.ProviderID)
-	}
-}
-
-func TestPolicyHandoverFallsBackWhenConfiguredModelIsGone(t *testing.T) {
-	provider := &policyTestProvider{rejectFirst: true}
-	engine, record := restartTestEngine(t, provider)
-
-	configured := testCatalogProvider(t, engine, "handover-provider")
-	if err := engine.SavePolicyHandover(domain.PolicyHandoverSettings{Model: configured}); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.Store.Remove("provider", configured.ProviderID); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := engine.Prompt(record.ID, "Review the V8 patch"); err != nil {
-		t.Fatal(err)
-	}
-	if final := waitForRestartAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatalf("recovery did not fall back to the reviewer model: %+v %+v", final, engine.RunState(record.ID))
-	}
-
-	_, handovers := provider.recorded()
-	if len(handovers) != 1 || handovers[0].Config.ID != "approver-provider" {
-		t.Fatalf("handover requests = %+v, want the conversation's reviewer model", handovers)
-	}
-}
-
 func TestSavePolicyHandoverValidatesTheGlobalChoice(t *testing.T) {
 	engine, _ := restartTestEngine(t, &policyTestProvider{})
 

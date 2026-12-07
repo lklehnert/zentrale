@@ -19,14 +19,6 @@ func (transport turnTestTransport) RoundTrip(request *http.Request) (*http.Respo
 	return transport(request)
 }
 
-func TestWorkerRoutingContinuesWithinATurnAndResetsForNewHumanInput(t *testing.T) {
-	for _, steerDuringRequest := range []bool{false, true} {
-		t.Run(fmt.Sprint("steering-", steerDuringRequest), func(t *testing.T) {
-			testWorkerRouting(t, steerDuringRequest)
-		})
-	}
-}
-
 func testWorkerRouting(t *testing.T, steerDuringRequest bool) {
 	t.Helper()
 	client := providers.New()

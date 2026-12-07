@@ -59,10 +59,10 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, er
 	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
 		return revision, errOpaqueUsage
 	}
-	return revision, engine.runCodexTurn(ctx, record, configuration, inputs)
+	return revision, engine.runCodexTurn(ctx, record, configuration, inputs, revision)
 }
 
-func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput) (failure error) {
+func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
 	engine.setRunState(record.ID, "preparing_environment", nil)
 	cwd, relay, closeWorkspace, err := engine.codexWorkspace(ctx, record)
 	if err != nil {
@@ -95,10 +95,6 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	}
 	settings["environments"] = environments
 	tools := engine.codexTools(record)
-	var specs []map[string]any
-	for _, tool := range tools {
-		specs = append(specs, codexToolSpec(tool))
-	}
 	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
 	if record.ChatOwnerID != "" {
 		additional, err := engine.ShortChatSystemPrompt()
@@ -107,11 +103,22 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		}
 		instructions = "You are a helpful assistant in a private Zentrale chat. Use the connected share tools to find organization-specific reference files."
 		instructions += "\n" + additional
+		ctx = context.WithValue(ctx, shortChatMemoryKey{}, &shortChatMemoryTurn{chatID: record.ID, inputRevision: inputRevision})
+		recall, writable, err := engine.shortChatRecall(ctx, record, config.Model.ContextWindow)
+		if err != nil {
+			return err
+		}
+		instructions += recall
+		if writable {
+			tools = append(tools, shortChatMemoryTool())
+		}
 	}
 	settings["developerInstructions"] = instructions
-	if len(specs) != 0 {
-		settings["dynamicTools"] = specs
+	specs := make([]map[string]any, 0, len(tools))
+	for _, tool := range tools {
+		specs = append(specs, codexToolSpec(tool))
 	}
+	settings["dynamicTools"] = specs
 	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
 		Record: record, ProviderID: config.Provider.ID, FirstInputID: inputs[0].ID,
 		HistoryBytes: max(1024, config.Model.ContextWindow/3),
@@ -153,6 +160,14 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	}()
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
 		return err
+	}
+	if projection.final != "" {
+		if err := engine.persistMessage(domain.Message{
+			ID: projection.writer.state.ID, AgentID: record.ID, Role: "assistant",
+			Content: projection.final, CreatedAt: time.Now().UTC(),
+		}, nil, nil); err != nil {
+			return err
+		}
 	}
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
@@ -225,7 +240,10 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		if event.Item.Type != "agentMessage" || event.Item.Text == "" {
 			return nil
 		}
-		turn.final = event.Item.Text
+		if event.Item.Phase != "commentary" {
+			turn.final = event.Item.Text
+			return nil
+		}
 		return turn.engine.persistMessage(domain.Message{
 			ID:      "codex:" + turn.threadID + ":" + event.Item.ID,
 			AgentID: turn.record.ID, Role: "assistant", Content: event.Item.Text, CreatedAt: time.Now().UTC(),

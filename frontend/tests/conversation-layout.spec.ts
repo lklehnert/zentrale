@@ -101,13 +101,12 @@ for (const childView of [false, true]) {
       });
       await expect(composer).toBeVisible();
       const projectInput = (await composer.boundingBox())!;
-      const controls = page.getByRole("group", { name: "Agentensteuerung" });
-      await expect(
-        controls.getByRole("region", { name: "Zielstatus" }),
-      ).toHaveCSS("padding", "4px");
-      await expect(
-        controls.getByRole("button", { name: /Arbeitsziel/ }),
-      ).toContainText(goal.objective);
+      await page.getByRole("button", { name: "Projektaktionen" }).click();
+      await page.getByRole("menuitem", { name: "Aktueller Stand" }).click();
+      const controls = page.getByRole("region", { name: "Zielstatus" });
+      await expect(controls).toBeVisible();
+      await expect(controls).toContainText(goal.objective);
+      await page.keyboard.press("Escape");
       await expect(
         page
           .locator("[data-transcript-item]")

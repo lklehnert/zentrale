@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/internal/testssh"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
@@ -237,8 +239,7 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	}
 
 	if err := fixture.engine.SaveModelDefaults(domain.ModelDefaults{
-		Main:     choice,
-		Approver: choice,
+		Main: choice,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -248,6 +249,17 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		"name":      "Main",
 	}))["createAgent"].(map[string]any)
 
+	if created["approverId"] != "" {
+		t.Fatal("creating a project conversation started a separate reviewer", created)
+	}
+	started, continueTurn := make(chan struct{}), make(chan struct{})
+	resumeTurn := sync.OnceFunc(func() { close(continueTurn) })
+	defer resumeTurn()
+	base := codextest.Responses(t, gatedEchoProvider{started: started, continueTurn: continueTurn})
+	if err := fixture.engine.Store.Patch("provider", choice.ProviderID, map[string]any{"baseUrl": base}); err != nil {
+		t.Fatal(err)
+	}
+	chat := requireData(t, fixture.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
 	headers := http.Header{}
 	parsedURL, _ := http.NewRequest("GET", fixture.server.URL, nil)
 
@@ -262,10 +274,8 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	defer connection.Close()
 
 	submit := `mutation($agentId:String!,$id:String!,$text:String!,$mode:String!){submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode){id status}}`
-	started, continueTurn := make(chan struct{}), make(chan struct{})
-	fixture.engine.Provider = gatedEchoProvider{started: started, continueTurn: continueTurn}
 	variables := map[string]any{
-		"agentId": created["id"],
+		"agentId": chat["id"],
 		"id":      "http-receipt",
 		"text":    "Hello",
 		"mode":    "steer",
@@ -280,28 +290,22 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
-		t.Fatal("worker did not start")
+		t.Fatal("worker did not start", fixture.engine.RunState(chat["id"].(string)))
 	}
 	// A retiring older binary can still write this marker without an owner check.
-	if err := fixture.engine.Store.Patch("agent", created["id"].(string), map[string]any{"status": "interrupted", "error": "service shut down"}); err != nil {
+	if err := fixture.engine.Store.Patch("agent", chat["id"].(string), map[string]any{"status": "interrupted", "error": "service shut down"}); err != nil {
 		t.Fatal(err)
 	}
 	working := requireData(t, fixture.query(t,
-		`query($id:String!,$project:String!){agent(id:$id){status error} agents(projectId:$project){status} conversationBootstrap(projectId:$project,agentId:$id){agent{status error}}}`,
-		map[string]any{"id": created["id"], "project": project["id"]},
+		`query($id:String!){agent(id:$id){status error} shortChat(id:$id){status}}`,
+		map[string]any{"id": chat["id"]},
 	))
-	for _, record := range []map[string]any{
-		working["agent"].(map[string]any),
-		working["conversationBootstrap"].(map[string]any)["agent"].(map[string]any),
-	} {
-		if record["status"] != "running" || record["error"] != "" {
-			t.Fatal("active worker appeared interrupted", record)
-		}
+	record := working["agent"].(map[string]any)
+	if record["status"] != "running" || record["error"] != "" ||
+		working["shortChat"].(map[string]any)["status"] != "running" {
+		t.Fatal("active worker appeared interrupted", working)
 	}
-	if !strings.Contains(agent.JSON(working["agents"]), `"status":"running"`) {
-		t.Fatal("agent list omitted the live worker", working["agents"])
-	}
-	close(continueTurn)
+	resumeTurn()
 
 	_ = connection.SetReadDeadline(time.Now().Add(5 * time.Second))
 	completed := false
@@ -315,16 +319,16 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		completed = event.Type == "goal_review" && strings.Contains(event.Data, `"status":"complete"`)
+		completed = event.Type == "agent_run" && strings.Contains(event.Data, `"phase":"idle"`)
 	}
 
 	data := requireData(
 		t,
 		fixture.query(
 			t,
-			`query($id:String!){messages(agentId:$id){role content} usage(agentId:$id){inputTokens outputTokens} agentInputs(agentId:$id){id status} agentRunState(agentId:$id){phase hostKey{publicKey}} goal(agentId:$id){id objective origin status} goalReviews(agentId:$id){id status evidence}}`,
+			`query($id:String!){messages(agentId:$id){role content} usage(agentId:$id){inputTokens outputTokens} agentInputs(agentId:$id){id status} agentRunState(agentId:$id){phase hostKey{publicKey}}}`,
 			map[string]any{
-				"id": created["id"],
+				"id": chat["id"],
 			},
 		),
 	)
@@ -336,8 +340,12 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		t.Fatal("completed HTTP receipt remained pending", data)
 	}
 
-	if data["goal"].(map[string]any)["status"] != "complete" || len(data["goalReviews"].([]any)) != 1 {
-		t.Fatal("completion was not independently verified", data)
+	goals := `query($id:String!){goal(agentId:$id){id objective origin status} goalReviews(agentId:$id){id status evidence}}`
+	if data := requireData(t, fixture.query(t, goals, map[string]any{"id": created["id"]})); data["goal"] != nil || len(data["goalReviews"].([]any)) != 0 {
+		t.Fatal("new project conversation already has a goal review", data)
+	}
+	if fixture.query(t, goals, map[string]any{"id": chat["id"]})["errors"] == nil {
+		t.Fatal("project goal queries accepted a short chat")
 	}
 
 	requireData(t, fixture.query(t, `mutation{logout}`, nil))
@@ -605,13 +613,12 @@ func TestProviderDiscoveryDefaultsMetadataAndAgentModelSnapshots(t *testing.T) {
 		t.Fatal(created)
 	}
 
-	var approver domain.Agent
-	if err := fixture.engine.Store.Load("agent", created["approverId"].(string), &approver); err != nil {
-		t.Fatal(err)
+	if created["approverId"] != "" {
+		t.Fatal("the reviewer should be managed by Codex")
 	}
-
-	if approver.ModelID != "approver-model" {
-		t.Fatal("global approver default ignored")
+	reviewer, err := fixture.engine.ConversationModels(created["id"].(string))
+	if err != nil || reviewer.Approver.ModelID != "approver-model" {
+		t.Fatal("the reviewer model default was lost", reviewer, err)
 	}
 
 	requireData(

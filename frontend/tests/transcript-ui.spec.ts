@@ -1,3 +1,4 @@
+import { openVMTerminal } from "./fixtures/chat-actions";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { installPushFixture } from "./fixtures/push-fixture";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
@@ -148,8 +149,9 @@ test("missing terminal and highlighter chunks leave the conversation usable", as
   await expect(page.locator("pre").getByText("print(42)")).toBeVisible();
   await expect(page.locator(".syntax-highlight")).toHaveCount(0);
   await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
+    .getByRole("button", { name: "Benachrichtigung schließen", exact: true })
     .click();
+  await openVMTerminal(page);
   const unavailable = page.getByRole("alert").filter({
     hasText: "Terminal konnte nicht geladen werden.",
   });

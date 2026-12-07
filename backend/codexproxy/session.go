@@ -144,6 +144,7 @@ exclude = ["ZENTRALE_CODEX_PROVIDER_KEY"]
 [features]
 apps = false
 code_mode = false
+shell_tool = %t
 default_mode_request_user_input = true
 [analytics]
 enabled = false
@@ -153,7 +154,7 @@ enabled = false
 exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
-`, catalog, quote(session.Model.ID), quote(endpoint.String()), auth, headers)
+`, catalog, quote(session.Model.ID), quote(endpoint.String()), auth, headers, session.Relay != "")
 	if session.Relay == "" {
 		env = append(env, "CODEX_EXEC_SERVER_URL=none")
 	}

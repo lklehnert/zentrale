@@ -67,7 +67,8 @@ func TestShortChatLearnsAcrossConversationsWithOwnerConsent(t *testing.T) {
 		}
 		return providers.Result{Text: "Done"}, nil
 	})
-	engine, _ := testEngine(t, provider)
+	engine, _ := testEngine(t, nil)
+	useCodexTestProvider(t, engine, provider)
 	owner := addTestChatUser(t, engine, "memory-owner")
 	other := addTestChatUser(t, engine, "memory-other")
 	ctx := t.Context()

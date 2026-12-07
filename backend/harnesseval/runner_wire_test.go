@@ -7,10 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"testing"
 
 	"github.com/lklehnert/zentrale/agent"
-	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -109,27 +107,4 @@ func (fixture wireFixture) response(endpoint string, body map[string]any) (map[s
 		return nil, fmt.Errorf("%s did not serialize its tools or continuation at %s", fixture.request.Config.Kind, endpoint)
 	}
 	return response, nil
-}
-
-func TestDelegationThroughProviderAdaptersKeepsNativeToolContinuations(t *testing.T) {
-	store := evaluationStore(t)
-	plan := Plan{MachineID: "eval-machine", Cases: []string{"delegated-workdir"}, RunTimeoutSeconds: 30,
-		Approver: domain.ModelChoice{ProviderID: "approver", ModelID: "fixture"}}
-	for _, kind := range []string{"openai", "anthropic", "gemini", "mistral", "openrouter", "litellm", "opencode"} {
-		plan.Models = append(plan.Models, domain.ModelChoice{ProviderID: kind, ModelID: "fixture"})
-	}
-	client := providers.New()
-	client.HTTP.Transport = wireFixtureTransport{}
-	models := scriptedWireClient{models: &scriptedModels{turns: map[string]int{}}, client: client}
-	report, err := Run(t.Context(), store, models, plan)
-	if err != nil || len(report.Runs) != len(plan.Models) {
-		t.Fatal(report, err)
-	}
-	for _, run := range report.Runs {
-		if !run.Passed || run.CleanupError != "" || run.Purposes["goal_review"] != 1 ||
-			run.SubagentUsage.RequestCount != 2 || run.Purposes["main"] != 7 ||
-			run.TotalUsage.CacheReadTokens != run.ModelRequests*5 {
-			t.Errorf("%s native continuation failed: %+v", run.ProviderKind, run)
-		}
-	}
 }

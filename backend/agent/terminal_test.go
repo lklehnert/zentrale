@@ -21,10 +21,7 @@ func TestTerminalPreparationSharesOwnerAndHoldsBusyUntilDisconnect(t *testing.T)
 		}
 		return shell(command, input, stdout, stderr)
 	})
-	child, err := engine.Create(project.ID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	entered := make(chan struct{})
