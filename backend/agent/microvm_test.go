@@ -131,42 +131,6 @@ func TestFullMicroVMHostFallsBackBeforeStartingWork(t *testing.T) {
 	}
 }
 
-func TestFedoraInstallAcceptsNamesButRejectsOptionsAndShellInput(t *testing.T) {
-	command, err := fedoraInstallCommand(map[string]any{
-		"packages": []any{
-			"python3",
-			"gcc-c++",
-			"libstdc++-devel.x86_64",
-		},
-	})
-	if err != nil || !strings.Contains(command, "'gcc-c++'") || !strings.Contains(command, "microdnf") {
-		t.Fatalf("valid installation: %q %v", command, err)
-	}
-
-	for _, packages := range [][]any{
-		nil,
-		{
-			"--installroot=/",
-		},
-		{
-			"x; touch /tmp/host",
-		},
-		{
-			"https://example.test/root.rpm",
-		},
-		{
-			"$(id)",
-		},
-		{
-			42,
-		},
-	} {
-		if _, err := fedoraInstallCommand(map[string]any{"packages": packages}); err == nil {
-			t.Fatalf("accepted invalid packages: %#v", packages)
-		}
-	}
-}
-
 func TestAutomaticVMStopPreservesScopeAndDisk(t *testing.T) {
 	var calls atomic.Int32
 	engine, record, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
@@ -221,7 +185,7 @@ func TestAutomaticVMStopPreservesScopeAndDisk(t *testing.T) {
 	}
 }
 
-func TestMicroVMActionsRequireApprovalAndPackagesRequireNetwork(t *testing.T) {
+func TestMicroVMInspectionRequiresApproval(t *testing.T) {
 	var remoteCalls, approvals atomic.Int32
 	engine, record, _ := vmExecutionTestEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		approvals.Add(1)
@@ -234,35 +198,20 @@ func TestMicroVMActionsRequireApprovalAndPackagesRequireNetwork(t *testing.T) {
 		return 0
 	})
 
-	call := func(action string, network bool) providers.Call {
-		return providers.Call{
-			Name: "harness",
-			Arguments: map[string]any{
-				"action":        action,
-				"arguments":     `{"packages":["python3"],"timeout_ms":120000}`,
-				"network":       network,
-				"justification": "test guest administration",
-			},
-		}
+	call := providers.Call{
+		Name: "harness",
+		Arguments: map[string]any{
+			"action":        "microvm_info",
+			"arguments":     `{}`,
+			"justification": "test VM inspection",
+		},
 	}
-	if _, err := engine.dispatch(context.Background(), record, call("packages_install", false)); err == nil ||
-		!strings.Contains(err.Error(), "network=true") {
-		t.Fatalf("installation without network grant: %v", err)
+	if _, err := engine.dispatch(context.Background(), record, call); err == nil ||
+		!strings.Contains(err.Error(), "test denial") {
+		t.Fatalf("VM inspection bypassed approval: %v", err)
 	}
-
-	if approvals.Load() != 0 || remoteCalls.Load() != 0 {
-		t.Fatal("missing network grant reached approval or remote execution")
-	}
-
-	for _, action := range []string{"packages_install", "microvm_info"} {
-		if _, err := engine.dispatch(context.Background(), record, call(action, true)); err == nil ||
-			!strings.Contains(err.Error(), "test denial") {
-			t.Fatalf("%s bypassed approval: %v", action, err)
-		}
-	}
-
-	if approvals.Load() != 2 || remoteCalls.Load() != 0 {
-		t.Fatalf("denied actions reached the SSH host: approvals=%d remote=%d", approvals.Load(), remoteCalls.Load())
+	if approvals.Load() != 1 || remoteCalls.Load() != 0 {
+		t.Fatalf("denied inspection reached the SSH host: approvals=%d remote=%d", approvals.Load(), remoteCalls.Load())
 	}
 }
 

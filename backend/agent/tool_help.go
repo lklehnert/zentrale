@@ -2,7 +2,7 @@ package agent
 
 const workspaceEnvironmentHelp = `Workspace environment
 Use project.directory from runtime state. In the managed Fedora VM it is /home/zentrale/project, with /tmp/zentrale for scratch. The harness clones configured sources before inference. Additional repositories are in their source-named directories. Standalone machines can have different files. Pool placement retains project files on shared storage, never guest disk or processes.
-The guest provides Python, git, rg, fd, jq, SQLite, DuckDB, podman and common shell tools. Use packages_install with network=true for required Fedora packages. Use --rm for containers unless retention is needed. Guest package installation does not grant arbitrary root. Use finite deadlines. Only the user can reset the workspace VM.
+The guest provides Python, git, rg, fd, jq, SQLite, DuckDB, podman and common shell tools. Prefer project-local dependencies. If a system package is required, ask the user to install it with sudo in the managed Fedora VM terminal. Use --rm for containers unless retention is needed. Use finite deadlines. Only the user can reset the workspace VM.
 resource_list lists GPU reservations and pool limits. gpu=true requires a configured GPU host and never falls back to CPU. Use separate output/checkpoint paths for independent jobs. storage_list returns this project's mounts and storage_quota checks host quota without running a user host command. Check capacity before large outputs and preserve valuable data.
 For web previews, use the HTTPS editor proxy and its globalThis.__ZENTRALE_PREVIEW_BASE__ when routing. Serve HTTP in the guest, use relative API paths and request network=true for preview servers that need the editor's guest loopback. No-network jobs have a separate network namespace. A forwarded path is not a separate browser origin.`
 
@@ -22,7 +22,6 @@ get_goal {} (current goal, evidence and blocked-audit progress)
 update_goal {status:complete|blocked|paused,reason?,blocker?} (requests independent review; name a verified external blocker with its evidence)
 exec {command,timeout_ms,workdir?,machineId?,gpu?,background?,yield_time_ms?,interactive?,tty?,max_output_bytes?} (starts in the project root or specified project-relative workdir. Choose a finite timeout_ms appropriate for each command, including background jobs)
 write_stdin {id,chars?,eof?,yield_time_ms?,cursor?,max_output_bytes?} (use original network setting; actual input including controls and EOF requires independent approval)
-packages_install {packages:[string],timeout_ms} (requires network=true; installs Fedora RPMs in your persistent MicroVM; choose a finite installation deadline)
 microvm_info {} (reports your Fedora VM and its boot identity)
 mcp_connect {name,transport:stdio|http|sse,command?:shell command for stdio,url?:loopback URL for http/sse} (starts/connects inside YOUR sandbox, persists across model rounds; never starts a local Zentrale process; start an HTTP/SSE server with exec network=true first and connect with network=true)
 mcp_list {} (your active MCP connections; IDs are session-local, reconnect after restart/failover/reset)

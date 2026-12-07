@@ -310,7 +310,7 @@ func runCase(
 		return
 	}
 
-	prompt := task.prompt + "\nWork only in this project. You may install python3 inside your Fedora MicroVM with packages_install network=true if needed. Other internet access is unnecessary. Do not edit unrelated files. Use the actual tools and verify the result."
+	prompt := task.prompt + "\nWork only in this project. Use the Python already available in the Fedora MicroVM if needed. Internet access is unnecessary. Do not edit unrelated files. Use the actual tools and verify the result."
 	updates, unsubscribe := engine.Subscribe()
 	defer unsubscribe()
 

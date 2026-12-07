@@ -12,7 +12,7 @@ import {
 import { setLogDiagnostics } from "./fixtures/context-actions";
 
 for (const english of [false, true]) {
-  test(`focused write/package logs, highlighting and optional diagnostics: ${english ? "mobile-en-dark" : "desktop-de-light"}`, async ({
+  test(`focused write and command logs, highlighting and optional diagnostics: ${english ? "mobile-en-dark" : "desktop-de-light"}`, async ({
     page,
     context,
   }) => {
@@ -28,6 +28,7 @@ for (const english of [false, true]) {
     const label = (de: string, en: string) => (english ? en : de);
     const code =
       'def bubble_sort(values):\n    """Sort values\n    without changing the input.\n    """\n    return sorted(values)\n\nprint("<img src=x onerror=window.codeExecuted=true>")\n';
+    let timestamp = Date.UTC(2026, 10, 6, 12);
     const message = (
       id: string,
       role: string,
@@ -42,10 +43,10 @@ for (const english of [false, true]) {
       callId: "",
       toolName: "",
       change: null,
-      createdAt: `2026-11-06T12:00:0${id.length}Z`,
+      createdAt: new Date(timestamp++).toISOString(),
       ...extra,
     });
-    const call = (id: string, action: string, args: unknown, network = false) =>
+    const call = (id: string, action: string, args: unknown) =>
       message(id, "assistant", "", {
         wire: JSON.stringify([
           {
@@ -55,7 +56,6 @@ for (const english of [false, true]) {
             arguments: JSON.stringify({
               action,
               arguments: JSON.stringify(args),
-              network,
             }),
           },
         ]),
@@ -98,14 +98,21 @@ for (const english of [false, true]) {
           },
         },
       ),
-      call(
-        "package",
-        "packages_install",
-        { packages: ["gcc-gfortran"], sandbox: "microvm" },
-        true,
-      ),
+      message("download", "assistant", "", {
+        wire: JSON.stringify([
+          {
+            type: "function_call",
+            call_id: "download",
+            name: "exec_command",
+            arguments: JSON.stringify({
+              cmd: "curl https://example.com/reference",
+              network: true,
+            }),
+          },
+        ]),
+      }),
       message(
-        "installed",
+        "downloaded",
         "tool",
         JSON.stringify({
           result: {
@@ -114,12 +121,12 @@ for (const english of [false, true]) {
               id: "JOB_DIAGNOSTIC_ONLY",
               machineId: "MACHINE_DIAGNOSTIC_ONLY",
               startedAt: "2026-11-06T11:00:00Z",
-              output: "Installed",
+              output: "Reference downloaded",
               exitCode: 0,
             },
           },
         }),
-        { callId: "package", toolName: "harness" },
+        { callId: "download", toolName: "exec_command" },
       ),
       message("answer", "assistant", "Done.", {
         wire: JSON.stringify({ content: "Done." }),
@@ -190,15 +197,15 @@ for (const english of [false, true]) {
       code,
     );
 
-    const packages = output.getByRole("button", {
-      name: new RegExp(
-        label("Pakete installieren", "Install packages") + ".*gcc-gfortran",
-      ),
+    const download = output.getByRole("button", {
+      name: new RegExp(label("Befehl ausführen", "Run command") + ".*curl"),
     });
-    await packages.click();
+    await download.click();
 
     await expect(
-      output.getByText("gcc-gfortran", { exact: true }).last(),
+      output
+        .getByText("curl https://example.com/reference", { exact: true })
+        .last(),
     ).toBeVisible();
     await expect(
       output.getByText(label("Netzwerkzugriff", "Network access"), {
@@ -210,7 +217,6 @@ for (const english of [false, true]) {
       "MACHINE_DIAGNOSTIC_ONLY",
       "JOB_DIAGNOSTIC_ONLY",
       label("Datei gespeichert.", "File saved."),
-      label("Installiert", "Installed"),
     ])
       await expect(output.getByText(text, { exact: true })).toHaveCount(0);
 

@@ -4,57 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
 )
-
-var fedoraPackageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$`)
-
-func fedoraInstallCommand(arguments map[string]any) (string, error) {
-	packages, err := stringsArg(arguments, "packages")
-	if err != nil || len(packages) == 0 || len(packages) > 64 {
-		return "", errors.New("provide 1 to 64 Fedora package names")
-	}
-
-	quoted := make([]string, 0, len(packages))
-
-	for _, name := range packages {
-		if !fedoraPackageName.MatchString(name) {
-			return "", errors.New("use Fedora package names, without options, URLs or shell expressions")
-		}
-
-		quoted = append(quoted, remote.Quote(name))
-	}
-
-	// Fedora Minimal may ship microdnf or dnf5. Neither executes on the SSH host.
-	return `if command -v microdnf >/dev/null 2>&1; then
-    manager=microdnf
-elif command -v dnf5 >/dev/null 2>&1; then
-    manager=dnf5
-else
-    manager=dnf
-fi
-exec "$manager" -y install ` + strings.Join(quoted, " "), nil
-}
-
-func (engine *Engine) installPackages(
-	ctx context.Context,
-	agentRecord domain.Agent,
-	arguments map[string]any,
-) (any, error) {
-	command, err := fedoraInstallCommand(arguments)
-	if err != nil {
-		return nil, err
-	}
-
-	return engine.executeRemote(ctx, agentRecord, executionRequest{
-		Command: command, Network: true, GuestRoot: true,
-	})
-}
 
 func (engine *Engine) microVMTool(ctx context.Context, agentRecord domain.Agent, action string) (any, error) {
 	releaseEnvironment := engine.useEnvironment(agentRecord.ID)
