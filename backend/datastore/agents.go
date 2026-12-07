@@ -130,7 +130,14 @@ func (instance *Instance) RemoveAgents(ids []string) error {
 	if err := removeAgents(transaction, ids); err != nil {
 		return err
 	}
-	return transaction.Commit()
+	if err := transaction.Commit(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Startup prunes any directory left after a committed deletion.
+		_ = instance.removeCodexState(id)
+	}
+	return nil
 }
 
 func removeAgents(transaction *sql.Tx, ids []string) error {

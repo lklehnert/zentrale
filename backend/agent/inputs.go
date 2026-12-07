@@ -73,8 +73,8 @@ func (engine *Engine) submitInput(agentID, id, text, mode string, attachmentIDs 
 		return previous, err
 	}
 
-	if record.Role == "approver" {
-		return previous, errors.New("send instructions to the main agent")
+	if record.Role != "main" || record.ParentID != "" {
+		return previous, errors.New("this agent is retained as chat history")
 	}
 	if parentID != "" {
 		if record.Role != "subagent" || record.ParentID != parentID {
@@ -640,28 +640,10 @@ func (engine *Engine) recoverInputs() error {
 			return err
 		}
 
-		started := false
-		terminalSources := map[string]bool{}
-		if goal != nil && (goal.Status == "complete" || goal.Status == "cancelled") {
-			for _, sourceID := range goal.SourceInputIDs {
-				terminalSources[sourceID] = true
-			}
-		}
-
-		for index, input := range inputs {
-			// Goal completion may precede the final input-state write. Never
-			// reopen that delivered task, but allow fresh queued/pending work.
-			if input.Status == "active" && terminalSources[input.ID] {
-				input.Status = "completed"
-				if err := engine.Store.Save("agent_input", input.ID, id, input); err != nil {
-					return err
-				}
-				inputs[index] = input
-			}
-		}
-
 		for _, input := range inputs {
-			if input.Status != "pending" && input.Status != "queued" && input.Status != "active" {
+			// A persisted active input may already have caused a side effect.
+			// Only start requests that have not been delivered.
+			if input.Status != "pending" && input.Status != "queued" {
 				continue
 			}
 
@@ -678,24 +660,7 @@ func (engine *Engine) recoverInputs() error {
 				return err
 			}
 
-			started = true
 			break
-		}
-
-		// Restart the model loop, not stored tool calls. Its conversation
-		// projection marks missing tool results interrupted/unknown and tells
-		// the model to inspect current state before retrying side effects.
-		interrupted := stringArg(value, "status") == "interrupted" &&
-			(goal == nil || goal.Status == "active")
-		if !started && (interrupted || goal != nil && goal.Status == "active" && stringArg(value, "status") != "error") {
-			var record domain.Agent
-			if err := engine.Store.Load("agent", id, &record); err != nil {
-				return err
-			}
-
-			if err := engine.startOrWakeAgent(record); err != nil {
-				return err
-			}
 		}
 	}
 

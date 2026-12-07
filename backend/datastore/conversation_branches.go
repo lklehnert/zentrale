@@ -109,6 +109,9 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 	branch.BranchMessageLineageID = point.Lineage()
 
 	for _, record := range []domain.Agent{branch, approver} {
+		if record.ID == "" {
+			continue
+		}
 		if err := insertBranchResource(tx, "agent", record.ID, record.ProjectID, resourceCreatedAt(), record); err != nil {
 			return domain.Agent{}, err
 		}

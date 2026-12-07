@@ -357,23 +357,59 @@ machines, repeats, limits, and verification commands. These runs use real accoun
 and remote resources and may incur costs. Repeated comparable tasks are needed;
 a single fixture run does not establish quality or cache improvements.
 
-Run the headless Codex pilot with `python3 backend/remote/codex_pilot.py` and the
-pinned Codex release listed in the script. It uses a loopback Responses fixture
-and verifies the file read, native patch, Git check, and thread resumption after
-an App Server restart.
+### Codex App Server
 
-The pilot uses Codex's `on-request` approval policy and `auto_review` reviewer.
-In the proxy integration, Codex owns approval decisions and subagent
-coordination. Zentrale forwards user-facing `item/tool/requestUserInput` RPCs
-and routes the human's answer back to the original request in the same thread.
+Zentrale starts the Codex App Server on its own host. It passes the selected
+provider credential in that process's environment. For project chats, Zentrale
+starts `codex exec-server --listen stdio` inside the managed MicroVM and connects
+the two processes over a private Unix socket and the VM's existing protocol
+stream. The relay's provider-key variable is empty, the guest receives only
+executor protocol traffic, and Codex's local environment is disabled. The
+project executor uses an offline VM invocation. Codex handles tool rounds,
+reviews via `auto_review`, and subagent coordination.
 
-To run the same check in a managed VM, use `--workspace /home/zentrale/project
--- <executor launcher and arguments>`. The trusted launcher must connect stdin
-and stdout to `codex exec-server --listen stdio` inside a disposable, offline
-project VM. The managed runner uses `ProtocolIO: true` and `Network: false`
-for that invocation. Seed the Git checkout with `value.txt` containing
-`before` and a newline, and add the file to the Git index. The driver disables
-Codex's local executor, analytics, feedback, and OTEL exports. To opt in to
-real model calls, pass `--openrouter-model <model slug>` and supply a test
-`OPENROUTER_API_KEY` to the driver. Use a model with a native patch tool in the
-Codex model catalog.
+The project chat's Codex reviewer model can use a separate model ID on the
+same provider connection. Zentrale writes `auto_review_model_override` in the
+selected model's catalog entry and Codex performs the assessment. This override
+uses the pinned Codex catalog's model metadata. Old reviewer selections on a
+different connection use Codex's default reviewer selection.
+
+The image packages the App Server and guest binary from
+[`backend/codexproxy/version`](../backend/codexproxy/version). When upgrading,
+change that pin and run the integration checks below. The image installs the
+guest binary from its bundled archive on first use. A manual installation can
+set `ZENTRALE_CODEX_BINARY` and point `ZENTRALE_CODEX_GUEST_ASSET` to the
+gzip-compressed executable for the guest architecture. Analytics, feedback
+and OTEL exports are disabled in both processes.
+
+The existing database retains chat IDs, transcripts, attachment bytes and
+access rules. On the first new turn, Zentrale seeds a Codex thread with a
+bounded window of the chat and stores the thread ID after a successful import.
+Back up the `.codex` directory alongside the SQLite file to retain native
+thread state. Drain active turns and jobs before rolling out the switch.
+Interrupted turn receipts are closed so an unacknowledged side effect cannot
+be replayed automatically.
+
+The Go relay and bundled binary installation have been checked in a disposable
+managed VM. The production cutover still requires testing the full project chat
+entry point on a disposable deployment and updating the former engine's
+regression fixtures. The initial path uses
+Responses-compatible providers. MOAT needs a compatible endpoint. Project
+execution runs offline, and short chats expose read-only file shares, uploaded
+files and curated references. Short-chat shell execution and per-account
+inference limit enforcement need support in the new path before enabling
+those workflows.
+
+With the pinned Codex binary on `PATH`, run:
+
+```sh
+cd backend
+ZENTRALE_CODEX_INTEGRATION=1 go test ./codexproxy ./agent -run '^TestCodex'
+```
+
+The tests use a loopback Responses fixture and a synthetic provider key. They
+exercise history import, restart, the human question round trip, the
+separate executor transport and Codex's native reviewer model selection.
+The disposable managed-VM smoke driver
+[`backend/remote/codex_pilot.py`](../backend/remote/codex_pilot.py) can check
+the same upstream App Server and executor binaries against a real VM.

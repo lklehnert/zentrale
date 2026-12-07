@@ -114,6 +114,13 @@ func (engine *Engine) withHumanizerTool(tools []providers.Tool) []providers.Tool
 }
 
 func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request interaction) (any, error) {
+	return engine.humanizeWithReview(ctx, record, request, func(ctx context.Context, record domain.Agent, request interaction) error {
+		_, err := engine.approve(ctx, record, request)
+		return err
+	})
+}
+
+func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agent, request interaction, review func(context.Context, domain.Agent, interaction) error) (any, error) {
 	if record.Role == "approver" {
 		return nil, errors.New("only working agents can use the Humanizer")
 	}
@@ -170,7 +177,7 @@ func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request
 			request.Arguments["maxRequests"] = 1
 		}
 	}
-	if _, err := engine.approve(ctx, record, request); err != nil {
+	if err := review(ctx, record, request); err != nil {
 		return nil, err
 	}
 	current, err := engine.HumanizerSettings()

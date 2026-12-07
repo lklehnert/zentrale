@@ -17,6 +17,7 @@ import (
 // write transactions and concurrent readers without application-wide DB locks.
 type Instance struct {
 	path                      string
+	codexStateDirectory       string
 	db                        *sql.DB
 	temporary                 string
 	readQueries               atomic.Uint64
@@ -117,7 +118,7 @@ func Open(path string) (*Instance, error) {
 	if temporary == "" {
 		requested = abs
 	}
-	return &Instance{path: requested, db: db, temporary: temporary}, nil
+	return &Instance{path: requested, codexStateDirectory: abs + ".codex", db: db, temporary: temporary}, nil
 }
 
 func (i *Instance) Close() error {
@@ -133,8 +134,11 @@ func (i *Instance) Close() error {
 			for _, suffix := range []string{"", "-wal", "-shm"} {
 				_ = os.Remove(i.temporary + suffix)
 			}
+			_ = os.RemoveAll(i.CodexStateDirectory())
 		}
 	})
 	return i.closeErr
 }
 func (i *Instance) Closed() bool { return i == nil || i.closed.Load() || i.db == nil }
+
+func (i *Instance) CodexStateDirectory() string { return i.codexStateDirectory }

@@ -1,0 +1,252 @@
+package codexproxy
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+//go:embed version
+var version string
+
+func Version() string { return strings.TrimSpace(version) }
+
+type Message struct {
+	ID     json.RawMessage `json:"id,omitempty"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *RPCError       `json:"error,omitempty"`
+}
+
+type RPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (failure *RPCError) Error() string {
+	return fmt.Sprintf("Codex RPC %d: %s", failure.Code, failure.Message)
+}
+
+type readResult struct {
+	message Message
+	err     error
+}
+
+// Client is owned by one chat worker. That worker can answer server requests
+// from its event handler while waiting for an RPC reply or turn to complete.
+type Client struct {
+	command *exec.Cmd
+	cancel  context.CancelFunc
+	stdin   io.WriteCloser
+	input   *json.Encoder
+	receive chan readResult
+	nextID  uint64
+	Handle  func(context.Context, Message) error
+}
+
+func Start(ctx context.Context, binary, workdir string, environment []string, experimental bool) (*Client, error) {
+	lifetime, cancel := context.WithCancel(ctx)
+	command := exec.CommandContext(lifetime, binary, "app-server")
+	command.Dir = workdir
+	command.Env = environment
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		cancel()
+		stdin.Close()
+		return nil, err
+	}
+	if err := command.Start(); err != nil {
+		cancel()
+		stdin.Close()
+		stdout.Close()
+		return nil, fmt.Errorf("start Codex App Server: %w", err)
+	}
+	client := &Client{
+		command: command, cancel: cancel, stdin: stdin, input: json.NewEncoder(stdin),
+		receive: make(chan readResult),
+	}
+	go client.read(lifetime, stdout)
+	initialize := map[string]any{
+		"clientInfo":   map[string]string{"name": "zentrale", "version": "1"},
+		"capabilities": map[string]bool{"experimentalApi": experimental},
+	}
+	if err := client.Call(ctx, "initialize", initialize, nil); err != nil {
+		client.Close()
+		return nil, err
+	}
+	if err := client.input.Encode(Message{Method: "initialized"}); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return client, nil
+}
+
+func (client *Client) Close() {
+	_ = client.stdin.Close()
+	stop := time.AfterFunc(5*time.Second, client.cancel)
+	_ = client.command.Wait()
+	stop.Stop()
+	client.cancel()
+}
+
+func (client *Client) read(ctx context.Context, stdout io.Reader) {
+	defer close(client.receive)
+	reader := bufio.NewScanner(stdout)
+	reader.Buffer(make([]byte, 64*1024), 32*1024*1024)
+	deliver := func(result readResult) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case client.receive <- result:
+			return true
+		}
+	}
+	for reader.Scan() {
+		var event Message
+		err := json.Unmarshal(reader.Bytes(), &event)
+		if !deliver(readResult{message: event, err: err}) || err != nil {
+			return
+		}
+	}
+	if err := reader.Err(); err != nil {
+		deliver(readResult{err: err})
+	}
+}
+
+func (client *Client) Next(ctx context.Context) (Message, error) {
+	select {
+	case <-ctx.Done():
+		return Message{}, ctx.Err()
+	case result, ok := <-client.receive:
+		if !ok {
+			return Message{}, io.ErrUnexpectedEOF
+		}
+		return result.message, result.err
+	}
+}
+
+func (client *Client) Call(ctx context.Context, method string, params, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	client.nextID++
+	id := client.nextID
+	if err := client.input.Encode(struct {
+		ID     uint64 `json:"id"`
+		Method string `json:"method"`
+		Params any    `json:"params,omitempty"`
+	}{ID: id, Method: method, Params: params}); err != nil {
+		return err
+	}
+
+	for {
+		message, err := client.Next(ctx)
+		if err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		if message.Method != "" {
+			if err := client.Dispatch(ctx, message); err != nil {
+				return err
+			}
+			continue
+		}
+		var replyID uint64
+		if json.Unmarshal(message.ID, &replyID) != nil || replyID != id {
+			return errors.New("Codex returned an unexpected response ID")
+		}
+		if message.Error != nil {
+			return fmt.Errorf("%s: %w", method, message.Error)
+		}
+		if result == nil {
+			return nil
+		}
+		return json.Unmarshal(message.Result, result)
+	}
+}
+
+func (client *Client) Dispatch(ctx context.Context, message Message) error {
+	if client.Handle != nil {
+		return client.Handle(ctx, message)
+	}
+	return client.Reject(message)
+}
+
+func (client *Client) Reject(message Message) error {
+	if len(message.ID) == 0 {
+		return nil
+	}
+	return client.reply(message.ID, nil, &RPCError{Code: -32601, Message: "Unsupported server request"})
+}
+
+// Turn waits for the App Server's terminal notification. Codex owns the
+// model and tool rounds in between. The handler projects events into the UI.
+func (client *Client) Turn(ctx context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) error {
+	var status, failure string
+	client.Handle = func(ctx context.Context, message Message) error {
+		if message.Method == "turn/completed" {
+			var event struct {
+				ThreadID string
+				Turn     struct {
+					Status string
+					Error  *struct{ Message string }
+				}
+			}
+			if err := json.Unmarshal(message.Params, &event); err != nil {
+				return err
+			}
+			if event.ThreadID == threadID {
+				status = event.Turn.Status
+				if event.Turn.Error != nil {
+					failure = event.Turn.Error.Message
+				}
+			}
+		}
+		return handle(ctx, message)
+	}
+	defer func() { client.Handle = nil }()
+	params["threadId"] = threadID
+	if err := client.Call(ctx, "turn/start", params, nil); err != nil {
+		return err
+	}
+	for status == "" {
+		message, err := client.Next(ctx)
+		if err != nil {
+			return err
+		}
+		if err := client.Dispatch(ctx, message); err != nil {
+			return err
+		}
+	}
+	if status == "completed" {
+		return nil
+	}
+	if failure == "" {
+		failure = status
+	}
+	return fmt.Errorf("Codex turn ended: %s", failure)
+}
+
+func (client *Client) Reply(id json.RawMessage, result any) error {
+	return client.reply(id, result, nil)
+}
+
+func (client *Client) reply(id json.RawMessage, result any, failure *RPCError) error {
+	return client.input.Encode(struct {
+		ID     json.RawMessage `json:"id"`
+		Result any             `json:"result,omitempty"`
+		Error  *RPCError       `json:"error,omitempty"`
+	}{ID: id, Result: result, Error: failure})
+}

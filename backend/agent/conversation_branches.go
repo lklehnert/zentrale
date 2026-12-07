@@ -90,23 +90,11 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 		ID: NewID(), ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID,
 		Name: source.Name, ChatNamed: source.ChatNamed, Role: "main", Status: "idle",
 		ProviderID: source.ProviderID, ModelID: source.ModelID, ReasoningLevel: source.ReasoningLevel,
-		ApproverID: NewID(), BranchParentID: source.ID, BranchRootID: source.BranchRootID,
+		BranchParentID: source.ID, BranchRootID: source.BranchRootID,
 		BranchMessageID: messageID, TaskWorktreeID: source.TaskWorktreeID,
 	}
 	if branch.BranchRootID == "" {
 		branch.BranchRootID = source.ID
-	}
-
-	previousApprover, err := engine.familyApprover(source)
-	if err != nil {
-		return domain.Agent{}, err
-	}
-	approver := domain.Agent{
-		ID: branch.ApproverID, ProjectID: branch.ProjectID, ChatOwnerID: branch.ChatOwnerID,
-		ParentID: branch.ID, Role: "approver", Name: "Auto-Approver", Status: "idle",
-		TaskWorktreeID: branch.TaskWorktreeID,
-		ProviderID:     previousApprover.ProviderID, ModelID: previousApprover.ModelID,
-		ReasoningLevel: previousApprover.ReasoningLevel,
 	}
 
 	var edit *domain.AgentInput
@@ -120,7 +108,7 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 		}
 	}
 
-	branch, err = engine.Store.CreateConversationBranch(ctx, source, branch, approver, edit)
+	branch, err = engine.Store.CreateConversationBranch(ctx, source, branch, domain.Agent{}, edit)
 	if err != nil {
 		return domain.Agent{}, err
 	}

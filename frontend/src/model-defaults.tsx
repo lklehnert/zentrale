@@ -18,7 +18,7 @@ export function GlobalModelDefaults() {
   const api = useAPI();
   const { data, loading, error } = useQuery<Config>(CONFIG);
   const [draft, setDraft] = useState<ModelDefaults>();
-  const [choosing, setChoosing] = useState<"main" | "approver">();
+  const [choosing, setChoosing] = useState(false);
   const action = useAction();
   const defaults = draft ?? data?.modelDefaults;
   const providers =
@@ -46,69 +46,42 @@ export function GlobalModelDefaults() {
         <h2 id="global-models-title" className="text-base font-medium">
           {t("Standardmodelle")}
         </h2>
-        <p className="text-sm leading-6 text-muted">
-          {t(
-            "Neue Agenten verwenden das Hauptmodell für Aufgaben und den Auto-Approver für Freigaben. Bestehende Agenten bleiben unverändert.",
-          )}
-        </p>
       </div>
       <Failure message={error || action.error} onRetry={() => api.refresh()} />
       {defaults && (
         <Card variant="secondary">
           <Card.Content className="divide-y divide-separator">
-            {(["main", "approver"] as const).map((role) => (
-              <div
-                key={role}
-                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 py-4 sm:grid-cols-[10rem_minmax(0,1fr)_auto]"
-                role="group"
-                aria-label={t(
-                  role === "main" ? "Hauptmodell" : "Auto-Approver",
-                )}
-              >
-                <div className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
-                  <h3 className="text-sm font-medium">
-                    {t(role === "main" ? "Hauptmodell" : "Auto-Approver")}
-                  </h3>
-                  <p className="text-xs text-muted">
-                    {t(
-                      role === "main"
-                        ? "Bearbeitet die Aufgabe"
-                        : "Prüft Aktionen und Zugriffe",
-                    )}
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 py-4">
+              <div className="min-w-0">
+                {defaults.main.modelId ? (
+                  <SelectedModel
+                    role="main"
+                    choice={defaults.main}
+                    onChange={(choice) =>
+                      setDraft({ ...defaults, main: choice })
+                    }
+                    providerName={
+                      data?.providers.find(
+                        (provider) => provider.id === defaults.main.providerId,
+                      )?.name ?? ""
+                    }
+                  />
+                ) : (
+                  <p className="text-sm text-muted">
+                    {t("Noch nicht ausgewählt")}
                   </p>
-                </div>
-                <div className="min-w-0">
-                  {defaults[role].modelId ? (
-                    <SelectedModel
-                      role={role}
-                      choice={defaults[role]}
-                      onChange={(choice) =>
-                        setDraft({ ...defaults, [role]: choice })
-                      }
-                      providerName={
-                        data?.providers.find(
-                          (provider) =>
-                            provider.id === defaults[role].providerId,
-                        )?.name ?? ""
-                      }
-                    />
-                  ) : (
-                    <p className="text-sm text-muted">
-                      {t("Noch nicht ausgewählt")}
-                    </p>
-                  )}
-                </div>
-                <Button
-                  className="min-h-11 shrink-0"
-                  size="sm"
-                  variant="secondary"
-                  isDisabled={!providers.length || action.busy}
-                  onPress={() => setChoosing(role)}
-                >
-                  {t(defaults[role].modelId ? "Ändern" : "Auswählen")}
-                </Button>
+                )}
               </div>
-            ))}
+              <Button
+                className="min-h-11 shrink-0"
+                size="sm"
+                variant="secondary"
+                isDisabled={!providers.length || action.busy}
+                onPress={() => setChoosing(true)}
+              >
+                {t(defaults.main.modelId ? "Ändern" : "Auswählen")}
+              </Button>
+            </div>
           </Card.Content>
         </Card>
       )}
@@ -139,7 +112,7 @@ export function GlobalModelDefaults() {
           <Button
             className="min-h-11"
             isPending={action.busy}
-            isDisabled={!draft.main.modelId || !draft.approver.modelId}
+            isDisabled={!draft.main.modelId}
             onPress={() =>
               action.run(async () => {
                 await api.mutate(
@@ -155,16 +128,12 @@ export function GlobalModelDefaults() {
       )}
       {choosing && defaults && (
         <ModelChooser
-          title={t(
-            choosing === "main"
-              ? "Hauptmodell auswählen"
-              : "Auto-Approver auswählen",
-          )}
+          title={t("Hauptmodell auswählen")}
           providers={providers}
-          value={defaults[choosing]}
-          role={choosing}
-          onClose={() => setChoosing(undefined)}
-          onChange={(choice) => setDraft({ ...defaults, [choosing]: choice })}
+          value={defaults.main}
+          role="main"
+          onClose={() => setChoosing(false)}
+          onChange={(choice) => setDraft({ ...defaults, main: choice })}
         />
       )}
     </section>

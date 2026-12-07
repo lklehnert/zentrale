@@ -222,3 +222,32 @@ func searchToolCatalogFor(query string, available func(string) bool, additionalE
 	result = append(exact, result...)
 	return result[:min(8, len(result))]
 }
+
+func extractFileChanges(result any) ([]domain.FileChange, error) {
+	values, ok := result.(map[string]any)
+	if !ok {
+		return nil, nil
+	}
+
+	changes := []domain.FileChange{}
+
+	if values["_change"] != nil {
+		var change domain.FileChange
+		if err := decode(JSON(values["_change"]), &change); err != nil {
+			return nil, err
+		}
+
+		delete(values, "_change")
+		changes = append(changes, change)
+	}
+
+	if values["_changes"] != nil {
+		if err := decode(JSON(values["_changes"]), &changes); err != nil {
+			return nil, err
+		}
+
+		delete(values, "_changes")
+	}
+
+	return changes, nil
+}

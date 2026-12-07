@@ -38,13 +38,13 @@ func (engine *Engine) CreateWithModelsFor(
 // retry receipt in the same transaction that publishes the child.
 func (engine *Engine) createWithModels(
 	userID, projectID, name string,
-	mainChoice, approverChoice domain.ModelChoice,
+	mainChoice, _ domain.ModelChoice,
 	parentID string,
-	task *subagentSpawn,
+	_ *subagentSpawn,
 	options ...ProjectTaskOptions,
 ) (domain.Agent, error) {
-	if engine.agentRemoving(parentID) {
-		return domain.Agent{}, errAgentRemoving
+	if parentID != "" {
+		return domain.Agent{}, errors.New("Codex manages the project's subagents")
 	}
 	if err := engine.projectEnvironmentAvailable(projectID); err != nil {
 		return domain.Agent{}, err
@@ -57,21 +57,16 @@ func (engine *Engine) createWithModels(
 	if err := engine.Store.Load("project", projectID, &project); err != nil {
 		return domain.Agent{}, err
 	}
-	allowPrivateDefault := (userID == "" || userID == project.Owner()) && parentID == ""
-	if !allowPrivateDefault {
-		for _, choice := range []domain.ModelChoice{mainChoice, approverChoice} {
-			if choice.ProviderID == "" {
-				continue
-			}
-			owner, err := engine.providerOwner(choice.ProviderID)
-			if err != nil {
-				return domain.Agent{}, err
-			}
-			if owner != "" {
-				found, err := engine.Store.ProjectHasModel(projectID, choice.ProviderID, choice.ModelID)
-				if err != nil || !found {
-					return domain.Agent{}, errors.New("private model is not configured in this project")
-				}
+	allowPrivateDefault := userID == "" || userID == project.Owner()
+	if !allowPrivateDefault && mainChoice.ProviderID != "" {
+		owner, err := engine.providerOwner(mainChoice.ProviderID)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		if owner != "" {
+			found, err := engine.Store.ProjectHasModel(projectID, mainChoice.ProviderID, mainChoice.ModelID)
+			if err != nil || !found {
+				return domain.Agent{}, errors.New("private model is not configured in this project")
 			}
 		}
 	}
@@ -80,107 +75,23 @@ func (engine *Engine) createWithModels(
 	if err != nil {
 		return domain.Agent{}, err
 	}
-
-	role, err := engine.childRole(parentID, projectID)
-	if err != nil {
-		return domain.Agent{}, err
-	}
-	if role == "main" {
-		approverChoice, err = engine.resolveScopedChoiceWithDefaults(ProjectModels, project.Owner(), approverChoice, "approver", allowPrivateDefault)
-		if err != nil {
-			return domain.Agent{}, err
-		}
-	}
-
-	mainAgent := domain.Agent{
-		ID:        NewID(),
-		ProjectID: projectID,
-		ParentID:  parentID,
-		Name:      name,
-		Role:      role,
-
+	record := domain.Agent{
+		ID:             NewID(),
+		ProjectID:      projectID,
+		Name:           name,
+		Role:           "main",
+		Status:         "idle",
 		ProviderID:     mainChoice.ProviderID,
 		ModelID:        mainChoice.ModelID,
 		ReasoningLevel: mainChoice.ReasoningLevel,
-
-		ApproverID: NewID(),
-		Status:     "idle",
 	}
-
 	if len(options) > 0 {
-		mainAgent.TaskSources = options[0].TaskSources
+		record.TaskSources = options[0].TaskSources
 		if options[0].SeparateWorktree {
-			mainAgent.TaskWorktreeID = mainAgent.ID
+			record.TaskWorktreeID = record.ID
 		}
 	}
-
-	if role == "subagent" {
-		var parent domain.Agent
-		if err := engine.Store.Load("agent", parentID, &parent); err != nil {
-			return domain.Agent{}, err
-		}
-		shared, err := engine.familyApprover(parent)
-		if err != nil {
-			return domain.Agent{}, err
-		}
-		if (approverChoice.ProviderID != "" && approverChoice.ProviderID != shared.ProviderID) ||
-			(approverChoice.ModelID != "" && approverChoice.ModelID != shared.ModelID) ||
-			(approverChoice.ReasoningLevel != "" && approverChoice.ReasoningLevel != shared.ReasoningLevel) {
-			return domain.Agent{}, errors.New("subagents must use their main agent's shared auto-approver")
-		}
-		mainAgent.ApproverID = shared.ID
-		mainAgent.TaskWorktreeID = parent.TaskWorktreeID
-		if task != nil {
-			mainAgent.AgentType = task.agentType
-			return mainAgent, engine.saveSubagentTask(mainAgent, *task)
-		}
-		if err := engine.saveAgent(mainAgent); err != nil {
-			return domain.Agent{}, err
-		}
-		return mainAgent, nil
-	}
-
-	approver := domain.Agent{
-		ID:             mainAgent.ApproverID,
-		ProjectID:      projectID,
-		ParentID:       mainAgent.ID,
-		TaskWorktreeID: mainAgent.TaskWorktreeID,
-
-		Name:       "Auto-Approver",
-		Role:       "approver",
-		ProviderID: approverChoice.ProviderID,
-
-		ModelID:        approverChoice.ModelID,
-		ReasoningLevel: approverChoice.ReasoningLevel,
-		Status:         "idle",
-	}
-	if err := engine.saveAgent(approver); err != nil {
-		return domain.Agent{}, err
-	}
-
-	if err := engine.saveAgent(mainAgent); err != nil {
-		_ = engine.Store.Remove("agent", approver.ID)
-		return domain.Agent{}, err
-	}
-
-	return mainAgent, nil
-}
-
-func (engine *Engine) childRole(parentID, projectID string) (string, error) {
-	if parentID == "" {
-		return "main", nil
-	}
-
-	var parent domain.Agent
-	if err := engine.Store.Load("agent", parentID, &parent); err != nil {
-		return "", err
-	}
-
-	if parent.Role != "main" || parent.ProjectID != projectID {
-		return "", errors.New("only main agents may create subagents in their own project")
-	}
-
-	return "subagent", nil
+	return record, engine.saveAgent(record)
 }
 
 // Prompt accepts input durably before any network or sandbox preparation.
@@ -248,6 +159,9 @@ func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
 }
 
 func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error {
+	if agentRecord.Role != "main" || agentRecord.ParentID != "" {
+		return errors.New("this agent is retained as chat history")
+	}
 	agentID := agentRecord.ID
 	if engine.agentRemoving(agentID) {
 		return errAgentRemoving
@@ -338,15 +252,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 	defer cancel()
 
 	for {
-		processedRevision, runError := engine.loop(ctx, agentID)
-		if providers.IsCyberPolicyError(runError) {
-			resumed, handoverError := engine.recoverPolicyRejection(ctx, agentID, runError)
-			if handoverError != nil {
-				runError = handoverError
-			} else if resumed {
-				continue
-			}
-		}
+		processedRevision, runError := engine.codexLoop(ctx, agentID)
 
 		engine.configMu.Lock()
 

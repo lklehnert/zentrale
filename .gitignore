@@ -10,6 +10,7 @@ backend/zentrale
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.sqlite.codex/
 *.credentials.key
 coverage.out
 .DS_Store

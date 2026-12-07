@@ -15,6 +15,28 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
 RUN npm run build
 
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS codex
+ARG TARGETARCH
+WORKDIR /codex
+COPY backend/codexproxy/version .
+RUN --mount=type=cache,target=/root/.npm \
+    set -eu; \
+    version=$(cat version); \
+    case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac; \
+    package=$(npm pack --silent "@openai/codex@${version}-linux-x64"); \
+    guest=package/vendor/x86_64-unknown-linux-musl/bin/codex; \
+    tar -xzf "$package" "$guest"; \
+    mkdir /out; \
+    gzip -1c "$guest" > /out/codex-guest.gz; \
+    if [ "$arch" = x64 ]; then \
+        install -m 0755 "$guest" /out/codex; \
+    else \
+        package=$(npm pack --silent "@openai/codex@${version}-linux-arm64"); \
+        native=package/vendor/aarch64-unknown-linux-musl/bin/codex; \
+        tar -xzf "$package" "$native"; \
+        install -m 0755 "$native" /out/codex; \
+    fi
+
 FROM golang:1.27.3-bookworm AS backend
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
@@ -48,12 +70,15 @@ RUN python3 -m venv /opt/zentrale-search \
 COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentrale-modal-app/
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb /usr/local/bin/import-duckdb
+COPY --from=codex /out/codex /usr/local/bin/codex
+COPY --from=codex /out/codex-guest.gz /opt/zentrale/codex-guest.gz
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=office-assets /out/office/ ./frontend/office/
 ENV ZENTRALE_VSCODE_CACHE=/data/cache/vscode
 ENV ZENTRALE_MODAL_PYTHON=/opt/zentrale-modal/bin/python ZENTRALE_MODAL_ASSETS=/opt/zentrale-modal-app
 ENV ZENTRALE_DDGS_PYTHON=/opt/zentrale-search/bin/python
 ENV ZENTRALE_SHORT_CHAT_VM_DIR=/data/short-chat-vms
+ENV ZENTRALE_CODEX_GUEST_ASSET=/opt/zentrale/codex-guest.gz
 USER 10001:10001
 VOLUME ["/data"]
 EXPOSE 8080

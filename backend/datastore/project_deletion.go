@@ -161,6 +161,9 @@ func (i *Instance) purgeDeletedProjectAgent(ctx context.Context, projectID, agen
 	if err := i.purgeProjectRows(ctx, "resources", "resource_agent", "json_extract(data,'$.agentId')=?", "length(CAST(data AS BLOB))", agentID, false); err != nil {
 		return err
 	}
+	if err := i.removeCodexState(agentID); err != nil {
+		return err
+	}
 	_, err := i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='project_deletion_agent' AND id=? AND parent_id=?", agentID, projectID)
 	return err
 }

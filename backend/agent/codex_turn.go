@@ -1,0 +1,247 @@
+package agent
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lklehnert/zentrale/codexproxy"
+	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
+)
+
+func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, error) {
+	engine.configMu.Lock()
+	_, err := engine.deliverInputs(agentID, true)
+	engine.mu.Lock()
+	revision := engine.inputRevisions[agentID]
+	engine.mu.Unlock()
+	engine.configMu.Unlock()
+	if err != nil {
+		return revision, err
+	}
+
+	var record domain.Agent
+	if err := engine.Store.Load("agent", agentID, &record); err != nil {
+		return revision, err
+	}
+	if record.Role != "main" || record.ParentID != "" {
+		return revision, errors.New("this agent is retained as chat history")
+	}
+	inputs, err := engine.Store.AgentInputs(agentID)
+	if err != nil {
+		return revision, err
+	}
+	inputs = slices.DeleteFunc(inputs, func(input domain.AgentInput) bool { return input.Status != "active" })
+	if len(inputs) == 0 {
+		return revision, nil
+	}
+	slices.SortStableFunc(inputs, func(a, b domain.AgentInput) int {
+		if order := a.DeliveredAt.Compare(b.DeliveredAt); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	configuration, err := engine.inferenceConfiguration(ctx, record)
+	if err != nil {
+		return revision, err
+	}
+	account, err := engine.usageAccount(record)
+	if err != nil {
+		return revision, err
+	}
+	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
+		return revision, errOpaqueUsage
+	}
+	return revision, engine.runCodexTurn(ctx, record, configuration, inputs)
+}
+
+func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput) (failure error) {
+	engine.setRunState(record.ID, "preparing_environment", nil)
+	cwd, relay, closeWorkspace, err := engine.codexWorkspace(ctx, record)
+	if err != nil {
+		return err
+	}
+	defer closeWorkspace()
+	input, err := engine.codexInput(ctx, record, inputs)
+	if err != nil {
+		return err
+	}
+	directory := engine.Store.CodexChatDirectory(record.ID)
+	reviewer, err := engine.codexReviewer(record, config.Provider.ID)
+	if err != nil {
+		return err
+	}
+	client, err := codexproxy.StartSession(ctx, codexproxy.Session{
+		Directory: directory, Provider: config.Provider, Model: config.Model,
+		ReviewerModelID: reviewer.ModelID, Relay: relay, CacheKey: filepath.Base(directory),
+	})
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	settings := map[string]any{"model": config.Model.ID}
+	environments := []map[string]string{}
+	if cwd != "" {
+		settings["cwd"] = cwd
+		environments = append(environments, map[string]string{"environmentId": "vm", "cwd": cwd})
+	}
+	settings["environments"] = environments
+	tools := engine.codexTools(record)
+	var specs []map[string]any
+	for _, tool := range tools {
+		specs = append(specs, codexToolSpec(tool))
+	}
+	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
+	if record.ChatOwnerID != "" {
+		additional, err := engine.ShortChatSystemPrompt()
+		if err != nil {
+			return err
+		}
+		instructions = "You are a helpful assistant in a private Zentrale chat. Use the connected share tools to find organization-specific reference files."
+		instructions += "\n" + additional
+	}
+	settings["developerInstructions"] = instructions
+	if len(specs) != 0 {
+		settings["dynamicTools"] = specs
+	}
+	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
+		Record: record, ProviderID: config.Provider.ID, FirstInputID: inputs[0].ID,
+		HistoryBytes: max(1024, config.Model.ContextWindow/3),
+	}, settings, settings)
+	if err != nil {
+		return err
+	}
+
+	projection := &codexTurnProjection{
+		engine: engine, client: client, record: record, threadID: thread.ThreadID,
+		tools: tools, writer: engine.beginResponse(record.ID), configuration: config,
+	}
+	defer func() {
+		status := "completed"
+		if failure != nil {
+			status = "interrupted"
+		}
+		projection.writer.finish(status, projection.final)
+	}()
+	engine.setRunState(record.ID, "model", nil)
+	params := map[string]any{
+		"threadId": thread.ThreadID, "input": input, "clientUserMessageId": inputs[0].ID,
+	}
+	if cwd != "" {
+		params["sandboxPolicy"] = map[string]any{"type": "externalSandbox", "networkAccess": "restricted"}
+	} else {
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
+	}
+	switch config.ReasoningLevel {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		params["effort"] = config.ReasoningLevel
+	}
+	defer func() {
+		if failure != nil {
+			// A lost completion receipt does not establish that the turn never
+			// ran. Retain the actual input in the transcript for the next turn.
+			failure = errors.Join(failure, engine.setInputStatus(record.ID, "active", "cancelled"))
+		}
+	}()
+	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
+		return err
+	}
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	return engine.setInputStatus(record.ID, "active", "completed")
+}
+
+func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, inputs []domain.AgentInput) ([]map[string]any, error) {
+	var content []map[string]any
+	for _, input := range inputs {
+		text := input.Text
+		for _, attachment := range input.Attachments {
+			staged, bytes, err := engine.restoreMessageAttachment(ctx, record, attachment)
+			if err != nil {
+				return nil, fmt.Errorf("restore attachment %q: %w", attachment.Name, err)
+			}
+			if mime := rasterMIME(bytes); mime != "" && mime == attachment.MimeType {
+				data := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(bytes)
+				content = append(content, map[string]any{"type": "image", "url": data})
+			}
+			if record.ChatOwnerID != "" {
+				text += fmt.Sprintf("\n[Attachment %q, ID %q]", staged.Name, staged.ID)
+			} else {
+				text += fmt.Sprintf("\n[Attachment %q at %q]", staged.Name, staged.Path)
+			}
+		}
+		if text != "" {
+			content = append(content, map[string]any{"type": "text", "text": text})
+		}
+	}
+	return content, nil
+}
+
+type codexTurnProjection struct {
+	engine        *Engine
+	client        *codexproxy.Client
+	record        domain.Agent
+	configuration inferenceConfig
+	threadID      string
+	tools         []providers.Tool
+	writer        *responseWriter
+	final         string
+}
+
+func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.Message) error {
+	if len(message.Params) == 0 {
+		return turn.client.Reject(message)
+	}
+	var event struct {
+		ThreadID string `json:"threadId"`
+		Delta    string `json:"delta"`
+		Item     struct {
+			ID, Type, Text, Phase string
+		}
+		TokenUsage struct {
+			Last struct {
+				InputTokens, OutputTokens, CachedInputTokens int
+			}
+		}
+	}
+	if err := json.Unmarshal(message.Params, &event); err != nil {
+		return err
+	}
+	if event.ThreadID != turn.threadID {
+		return turn.client.Reject(message)
+	}
+	switch message.Method {
+	case "item/agentMessage/delta":
+		turn.writer.append(event.Delta)
+	case "item/completed":
+		if event.Item.Type != "agentMessage" || event.Item.Text == "" {
+			return nil
+		}
+		turn.final = event.Item.Text
+		return turn.engine.persistMessage(domain.Message{
+			ID:      "codex:" + turn.threadID + ":" + event.Item.ID,
+			AgentID: turn.record.ID, Role: "assistant", Content: event.Item.Text, CreatedAt: time.Now().UTC(),
+		}, nil, nil)
+	case "thread/tokenUsage/updated":
+		usage := event.TokenUsage.Last
+		return turn.engine.recordAuxiliaryUsage(turn.record, turn.configuration, providers.Result{
+			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedInputTokens,
+			UsageKnown: true, CacheReadKnown: true,
+		}, nil)
+	case "item/tool/requestUserInput":
+		return turn.ask(ctx, message)
+	case "item/tool/call":
+		return turn.callTool(ctx, message)
+	default:
+		return turn.client.Reject(message)
+	}
+	return nil
+}

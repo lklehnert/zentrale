@@ -195,11 +195,19 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 		if record.Role != "main" || record.ParentID != "" {
 			return errors.New("human answers must target a main agent")
 		}
-		return engine.recordQuestionAnswer(record, q, "")
+		if !strings.HasPrefix(q.ID, codexQuestionPrefix) {
+			return engine.recordQuestionAnswer(record, q, "")
+		}
 	}
 
 	if err := engine.Store.Save("question", q.ID, q.AgentID, q); err != nil {
 		return err
+	}
+	if wake, ok := engine.codexQuestionWake.Load(q.AgentID); ok {
+		select {
+		case wake.(chan struct{}) <- struct{}{}:
+		default:
+		}
 	}
 
 	engine.Emit("question", q.AgentID, q)

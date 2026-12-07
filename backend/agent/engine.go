@@ -130,6 +130,7 @@ type Engine struct {
 	attachmentGate      chan struct{}
 	sideSlots           chan struct{}
 	openSideThreads     sync.Map // Side thread ID -> locally open session.
+	codexQuestionWake   sync.Map // Chat ID -> wakeup for its pending Codex request.
 	questionMu          sync.Mutex
 	teamworkMu          sync.Mutex // Short atomic board transitions, never inference or remote work.
 	reviewGates         sync.Map   // Shared approver ID -> cancellable review semaphore.
@@ -201,8 +202,9 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		name string
 		run  func() error
 	}{
-		{"shared_approvers", engine.migrateSharedApprovers},
 		{"interrupted_work", engine.recoverInterruptedWork},
+		{"interrupted_chat_turns", store.CloseInterruptedCodexWork},
+		{"deleted_codex_state", store.PruneCodexState},
 		{"editors", engine.Editors.Restore},
 		{"daemon_jobs", engine.recoverDaemonJobs},
 		{"logins", engine.recoverLoginProtocols},
