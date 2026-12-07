@@ -356,3 +356,24 @@ models through the same harness. Its
 machines, repeats, limits, and verification commands. These runs use real accounts
 and remote resources and may incur costs. Repeated comparable tasks are needed;
 a single fixture run does not establish quality or cache improvements.
+
+Run the headless Codex pilot with `python3 backend/remote/codex_pilot.py` and the
+pinned Codex release listed in the script. It uses a loopback Responses fixture
+and verifies the file read, native patch, Git check, and thread resumption after
+an App Server restart.
+
+The pilot uses Codex's `on-request` approval policy and `auto_review` reviewer.
+In the proxy integration, Codex owns approval decisions and subagent
+coordination. Zentrale forwards user-facing `item/tool/requestUserInput` RPCs
+and routes the human's answer back to the original request in the same thread.
+
+To run the same check in a managed VM, use `--workspace /home/zentrale/project
+-- <executor launcher and arguments>`. The trusted launcher must connect stdin
+and stdout to `codex exec-server --listen stdio` inside a disposable, offline
+project VM. The managed runner uses `ProtocolIO: true` and `Network: false`
+for that invocation. Seed the Git checkout with `value.txt` containing
+`before` and a newline, and add the file to the Git index. The driver disables
+Codex's local executor, analytics, feedback, and OTEL exports. To opt in to
+real model calls, pass `--openrouter-model <model slug>` and supply a test
+`OPENROUTER_API_KEY` to the driver. Use a model with a native patch tool in the
+Codex model catalog.
