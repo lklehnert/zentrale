@@ -26,6 +26,7 @@ export type Agent = {
   status: string;
   summary: string;
   taskSources: Array<TaskSource>;
+  taskWorktreeId: string;
 };
 export type AgentInput = {
   agentId: string;
