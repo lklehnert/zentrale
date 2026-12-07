@@ -1,11 +1,11 @@
 import {
-  Alert,
   Button,
+  Input,
   Label,
   Link,
   ListBox,
   Select,
-  Spinner,
+  TextField,
 } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -40,7 +40,8 @@ export function NewConversation({
     approver?: ModelSelection;
   }>();
   const [picking, setPicking] = useState<"main" | "approver">();
-  const started = useRef(false);
+  const [githubUrl, setGitHubUrl] = useState("");
+  const [separateWorktree, setSeparateWorktree] = useState(false);
   const active = useRef(true);
   const action = useAction();
   const projects = (data?.projects ?? []).filter(
@@ -83,12 +84,14 @@ export function NewConversation({
   );
   const create = async (id: string, choices?: typeof selection) => {
     const result = await api.mutate<{ createAgent: Agent }>(
-      "mutation($projectId:String!,$name:String!,$main:ModelChoiceInput,$approver:ModelChoiceInput){createAgent(projectId:$projectId,name:$name,main:$main,approver:$approver){id}}",
+      "mutation($projectId:String!,$name:String!,$main:ModelChoiceInput,$approver:ModelChoiceInput,$githubUrl:String,$separateWorktree:Boolean){createAgent(projectId:$projectId,name:$name,main:$main,approver:$approver,githubUrl:$githubUrl,separateWorktree:$separateWorktree){id}}",
       {
         projectId: id,
         name: t("Neue Unterhaltung"),
         main: choices?.main,
         approver: choices?.approver,
+        githubUrl: githubUrl.trim() || undefined,
+        separateWorktree,
       },
     );
     if (!active.current) {
@@ -98,59 +101,6 @@ export function NewConversation({
     location.hash = conversationHref(id, result.createAgent.id) + "&compose=1";
     onClose();
   };
-
-  useEffect(() => {
-    if (
-      !data ||
-      !ready ||
-      catalog.loading ||
-      catalog.error ||
-      privateProviders.length ||
-      started.current
-    ) {
-      return;
-    }
-
-    if (!permittedID || (!projectId && projects.length !== 1)) {
-      return;
-    }
-
-    started.current = true;
-    setSelected(permittedID);
-    void action.run(() => create(permittedID));
-  }, [
-    data,
-    ready,
-    projectId,
-    permittedID,
-    projects.length,
-    catalog.loading,
-    catalog.error,
-    privateProviders.length,
-  ]);
-
-  // A selected project can open directly. Reserve the dialog for choices and
-  // recovery so creating a conversation does not steal focus from its composer.
-  const automatic =
-    ready &&
-    !catalog.error &&
-    !privateProviders.length &&
-    Boolean(permittedID && (projectId || projects.length === 1));
-  if (!error && !action.error && (loading || automatic)) {
-    return (
-      <Alert
-        role="status"
-        className="fixed right-4 top-4 z-40 w-auto max-w-[calc(100vw-2rem)]"
-      >
-        <Alert.Indicator>
-          <Spinner size="sm" aria-hidden="true" />
-        </Alert.Indicator>
-        <Alert.Content>
-          <Alert.Title>{t("Unterhaltung wird erstellt …")}</Alert.Title>
-        </Alert.Content>
-      </Alert>
-    );
-  }
 
   return (
     <Inspect
@@ -233,6 +183,35 @@ export function NewConversation({
                 </ListBox>
               </Select.Popover>
             </Select>
+            <TextField value={githubUrl} onChange={setGitHubUrl} type="url">
+              <Label>{t("GitHub-Link (optional)")}</Label>
+              <Input
+                placeholder="https://github.com/owner/repo/issues/123"
+                maxLength={512}
+                autoComplete="off"
+              />
+              <p className="text-sm text-muted">
+                {t(
+                  "Öffentliches Issue oder Pull Request als Kontext, nicht als Freigabe.",
+                )}
+              </p>
+            </TextField>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={separateWorktree}
+                onChange={(event) => setSeparateWorktree(event.target.checked)}
+              />
+              <span>
+                {t("Separater Branch für diese Aufgabe")}
+                <small className="block text-muted">
+                  {t(
+                    "Benötigt ein Git-Repository in der Projekt-VM. Trennt Arbeitsstände, nicht Berechtigungen.",
+                  )}
+                </small>
+              </span>
+            </label>
             {privateProviders.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {(["main", "approver"] as const).map((role) => (

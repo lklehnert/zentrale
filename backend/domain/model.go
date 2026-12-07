@@ -287,6 +287,9 @@ type Agent struct {
 	ChatNamed      bool   `json:"chatNamed,omitempty"` // A standalone chat was explicitly named.
 	ChatUnpinnedAt string `json:"chatUnpinnedAt,omitempty"`
 
+	TaskSources    []TaskSource `json:"taskSources,omitempty"`
+	TaskWorktreeID string       `json:"taskWorktreeId,omitempty"` // Shared by the agents and branches of one task.
+
 	// Conversation lineage is independent of ParentID (agent delegation).
 	BranchRootID           string `json:"branchRootId,omitempty"`
 	BranchParentID         string `json:"branchParentId,omitempty"`

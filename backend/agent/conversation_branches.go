@@ -91,7 +91,7 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 		Name: source.Name, ChatNamed: source.ChatNamed, Role: "main", Status: "idle",
 		ProviderID: source.ProviderID, ModelID: source.ModelID, ReasoningLevel: source.ReasoningLevel,
 		ApproverID: NewID(), BranchParentID: source.ID, BranchRootID: source.BranchRootID,
-		BranchMessageID: messageID,
+		BranchMessageID: messageID, TaskWorktreeID: source.TaskWorktreeID,
 	}
 	if branch.BranchRootID == "" {
 		branch.BranchRootID = source.ID
@@ -104,7 +104,8 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 	approver := domain.Agent{
 		ID: branch.ApproverID, ProjectID: branch.ProjectID, ChatOwnerID: branch.ChatOwnerID,
 		ParentID: branch.ID, Role: "approver", Name: "Auto-Approver", Status: "idle",
-		ProviderID: previousApprover.ProviderID, ModelID: previousApprover.ModelID,
+		TaskWorktreeID: branch.TaskWorktreeID,
+		ProviderID:     previousApprover.ProviderID, ModelID: previousApprover.ModelID,
 		ReasoningLevel: previousApprover.ReasoningLevel,
 	}
 

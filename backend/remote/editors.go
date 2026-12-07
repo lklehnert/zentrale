@@ -251,6 +251,9 @@ func (editors *Editors) run(ctx context.Context, session *editorSession) {
 
 	session.info.Sandbox = session.runtime.sandbox
 	paths := PathsForExecution(machine, session.runtime.sandbox, session.project.Directory, "")
+	if session.target.TaskWorktreeID != "" && session.runtime.sandbox == SandboxMicroVM {
+		paths.Workspace += "/" + TaskWorktreePath(session.target.TaskWorktreeID)
+	}
 	session.info.Directory = paths.Workspace
 	if session.runtime.sandbox == SandboxMicroVM {
 		session.info.URL = prefix + "/?folder=" + url.QueryEscape(paths.Workspace)

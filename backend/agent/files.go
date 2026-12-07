@@ -164,9 +164,18 @@ func (engine *Engine) fileOperation(
 	if err != nil {
 		return nil, err
 	}
+	workspace := project.Directory
+	if agentRecord.TaskWorktreeID != "" {
+		worktree := remote.TaskWorktreePath(agentRecord.TaskWorktreeID)
+		workspace = path.Join(workspace, worktree)
+		filename, err = taskFilePath(filename, worktree)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var command, vmCommand, imagePath, guestImagePath string
 	if image == nil {
-		filenameArgument, err := filePathArgument(project.Directory, temporaryDirectory, filename)
+		filenameArgument, err := filePathArgument(workspace, temporaryDirectory, filename)
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +189,7 @@ func (engine *Engine) fileOperation(
 		}
 	} else {
 		guestImagePath = filename
-		if relative, err := remote.WorkspaceRelative(project.Directory, filename); err == nil && relative != "." {
+		if relative, err := remote.WorkspaceRelative(workspace, filename); err == nil && relative != "." {
 			imagePath = relative
 			command = workspaceFileCommand(".", imagePath, maxProjectImageBytes)
 			if suffix, guestAlias := strings.CutPrefix(filename, remote.ManagedGuestWorkspace+"/"); guestAlias {
@@ -191,6 +200,12 @@ func (engine *Engine) fileOperation(
 			}
 		}
 		vmCommand = workspaceFileCommand("", guestImagePath, maxProjectImageBytes)
+		if agentRecord.TaskWorktreeID != "" {
+			if imagePath == "" {
+				return nil, errors.New("image path must be inside the task worktree")
+			}
+			vmCommand = command
+		}
 	}
 
 	phase = "workspace preparation"
@@ -207,7 +222,9 @@ func (engine *Engine) fileOperation(
 		ProjectID: project.ID,
 		Tooling:   image == nil && action != workspaceInspectionAction && action != workspaceInstructionsAction,
 
-		Workspace: project.Directory,
+		Workspace:        project.Directory,
+		TaskWorktreeID:   agentRecord.TaskWorktreeID,
+		TaskCheckoutPath: taskCheckoutPath(project),
 
 		TemporaryDirectory: temporaryDirectory,
 		PrepareWorkspace:   prepareInStage,
@@ -448,6 +465,24 @@ func (engine *Engine) reviewAndApplyPatch(ctx context.Context, agent domain.Agen
 
 func noSecrets(s string) bool {
 	return !strings.ContainsRune(s, '\x00')
+}
+
+// Absolute guest paths must name the task's actual checkout; the managed guest
+// project alias would otherwise resolve them relative to the worktree twice.
+func taskFilePath(filename, worktree string) (string, error) {
+	if filename != remote.ManagedGuestWorkspace && !strings.HasPrefix(filename, remote.ManagedGuestWorkspace+"/") {
+		return filename, nil
+	}
+
+	guestWorktree := path.Join(remote.ManagedGuestWorkspace, worktree)
+	cleaned := path.Clean(filename)
+	if cleaned == guestWorktree {
+		return ".", nil
+	}
+	if suffix, ok := strings.CutPrefix(cleaned, guestWorktree+"/"); ok {
+		return "./" + suffix, nil
+	}
+	return "", errors.New("path leaves the task worktree")
 }
 
 // Normalize only structured file arguments, never arbitrary command strings.

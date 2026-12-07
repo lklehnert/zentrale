@@ -8,7 +8,7 @@ import { useI18n } from "./preferences";
 import { useProjectPath } from "./project-path";
 import { DiffSyntax, SyntaxTokens, type SyntaxToken } from "./syntax";
 
-type DiffLine = {
+export type DiffLine = {
   kind: "context" | "added" | "removed" | "hunk" | "note";
   text: string;
   oldLine?: number;
@@ -76,7 +76,13 @@ const kinds: Record<string, string> = {
   unchanged: "Unverändert",
 };
 
-export function FileDiff({ change }: { change: FileChange }) {
+export function FileDiff({
+  change,
+  onLine,
+}: {
+  change: FileChange;
+  onLine?: (line: DiffLine) => void;
+}) {
   const { t } = useI18n();
   const projectPath = useProjectPath();
   const [visibleLines, setVisibleLines] = useState(80);
@@ -85,10 +91,34 @@ export function FileDiff({ change }: { change: FileChange }) {
     lines.slice(0, visibleLines).map((line, index) => (
       <tr key={index} className={diffTone[line.kind]}>
         <td className="w-10 min-w-10 select-none px-2 text-right">
-          {line.oldLine}
+          {onLine &&
+          line.oldLine !== undefined &&
+          line.newLine === undefined ? (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => onLine(line)}
+              aria-label={t("Alte Zeile") + " " + line.oldLine}
+            >
+              {line.oldLine}
+            </button>
+          ) : (
+            line.oldLine
+          )}
         </td>
         <td className="w-10 min-w-10 select-none px-2 text-right">
-          {line.newLine}
+          {onLine && line.newLine !== undefined ? (
+            <button
+              type="button"
+              className="underline"
+              onClick={() => onLine(line)}
+              aria-label={t("Neue Zeile") + " " + line.newLine}
+            >
+              {line.newLine}
+            </button>
+          ) : (
+            line.newLine
+          )}
         </td>
         <td className="w-5 min-w-5 select-none text-center">
           {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : ""}

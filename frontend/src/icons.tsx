@@ -27,6 +27,7 @@ import {
   File,
   ArrowUp,
   Pin,
+  Search,
   type LucideProps,
 } from "lucide-react";
 
@@ -59,6 +60,7 @@ const icons = {
   file: File,
   send: ArrowUp,
   pin: Pin,
+  search: Search,
 };
 
 export function Icon({

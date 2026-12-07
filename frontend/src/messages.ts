@@ -906,6 +906,16 @@ Object.assign(english, {
 });
 
 export const germanErrors: Record<string, string> = {
+  "Enter an HTTPS URL for a GitHub issue or pull request":
+    "Eine HTTPS-URL zu einem GitHub-Issue oder Pull Request eingeben.",
+  "Could not reach GitHub to load the task source":
+    "GitHub war nicht erreichbar. Erneut versuchen oder den Link entfernen.",
+  "GitHub issue or pull request not found; only public sources are supported":
+    "GitHub-Issue oder Pull Request nicht gefunden. Nur öffentliche Quellen werden unterstützt.",
+  "GitHub could not load the task source; try again or remove the link":
+    "GitHub konnte die Quelle nicht laden. Erneut versuchen oder den Link entfernen.",
+  "Could not read the GitHub task source":
+    "Die GitHub-Quelle konnte nicht gelesen werden.",
   "close project editors and terminals before starting this operation":
     "Schließe die Editoren und Terminals des Projekts, bevor du den Vorgang startest.",
   "a project operation is in progress":
@@ -1547,6 +1557,11 @@ Object.assign(english, {
   "Seitenleiste öffnen": "Open sidebar",
   "Seitenleiste schließen": "Close sidebar",
   "Unterhaltung starten": "Start conversation",
+  "GitHub-Link (optional)": "GitHub link (optional)",
+  "Öffentliches Issue oder Pull Request als Kontext, nicht als Freigabe.":
+    "Public issue or pull request for context, not approval.",
+  "GitHub-Quelle": "GitHub source",
+  "Externer Kontext · keine Freigabe": "External context · not approval",
   "In welchem Projekt möchtest du arbeiten?":
     "Which project would you like to work in?",
   "Lege zuerst ein Projekt mit einer Arbeitsmaschine an.":

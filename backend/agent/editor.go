@@ -313,6 +313,8 @@ func (engine *Engine) withEditorEnvironmentOnMachine(ctx context.Context, projec
 		project,
 		remote.EditorTarget{
 			AgentID:            selected.ID,
+			TaskWorktreeID:     selected.TaskWorktreeID,
+			TaskCheckoutPath:   taskCheckoutPath(project),
 			MachineID:          machine.ID,
 			CommitIdentity:     identity,
 			RuntimeLock:        engine.vmOperation(scope, machine.ID),

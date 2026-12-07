@@ -64,6 +64,8 @@ func (engine *Engine) prepareJobExecution(
 				ProjectID:          project.ID,
 				GuestRoot:          request.GuestRoot,
 				Workspace:          project.Directory,
+				TaskWorktreeID:     record.TaskWorktreeID,
+				TaskCheckoutPath:   taskCheckoutPath(project),
 				TemporaryDirectory: temporary,
 				PrepareWorkspace:   prepareInStage,
 

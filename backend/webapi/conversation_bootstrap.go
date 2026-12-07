@@ -111,7 +111,7 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 			var machine map[string]any
 			if id != "" {
 				var agent domain.Agent
-				if err := server.Store.LoadFields("agent", id, &agent, append(agentFields, "contextTokens", "reasoningLevel")); err != nil {
+				if err := server.Store.LoadFields("agent", id, &agent, append(agentFields, "contextTokens", "reasoningLevel", "taskSources")); err != nil {
 					return nil, err
 				}
 				if agent.ProjectID != projectID {

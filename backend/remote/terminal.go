@@ -37,6 +37,7 @@ func StartTerminal(ctx context.Context, connection *Connection, machine domain.M
 	execution := Execution{
 		AgentID: EditorScopeID(project.ID, target.AgentID), ProjectID: project.ID,
 		Workspace: project.Directory, TemporaryDirectory: target.TemporaryDirectory,
+		TaskWorktreeID: target.TaskWorktreeID, TaskCheckoutPath: target.TaskCheckoutPath,
 		Network: true, ProtocolIO: true, TTY: true, TerminalProtocol: true,
 		Command: WithCommitIdentity(`exec "${SHELL:-/bin/sh}" -i`, target.CommitIdentity),
 	}
@@ -47,7 +48,7 @@ func StartTerminal(ctx context.Context, connection *Connection, machine domain.M
 	var err error
 	if reattaching {
 		command = ""
-	} else if target.PreparedSandbox == SandboxMicroVM && machine.MicroVMCommand == "" {
+	} else if target.TaskWorktreeID == "" && target.PreparedSandbox == SandboxMicroVM && machine.MicroVMCommand == "" {
 		// Auto machines may already have a harness-validated native selection.
 		// Preserve Sandbox's workspace/config validation, then avoid repeating
 		// auto detection only. Stage still performs every native prerequisite,

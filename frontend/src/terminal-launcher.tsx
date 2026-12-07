@@ -46,6 +46,7 @@ export function TerminalLauncher({
     <>
       <Button
         ref={trigger}
+        data-task-terminal
         isIconOnly
         variant="ghost"
         className="min-h-11 min-w-11"

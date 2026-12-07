@@ -25,6 +25,7 @@ export type Agent = {
   role: string;
   status: string;
   summary: string;
+  taskSources: Array<TaskSource>;
 };
 export type AgentInput = {
   agentId: string;
@@ -878,6 +879,11 @@ export type StorageVolumeInput = {
   id?: string | null;
   path?: string | null;
   shared?: boolean | null;
+};
+export type TaskSource = {
+  description: string;
+  title: string;
+  url: string;
 };
 export type TeamTask = {
   acceptance: string;

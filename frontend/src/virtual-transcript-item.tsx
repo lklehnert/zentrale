@@ -15,9 +15,11 @@ import {
 export function VirtualTranscriptItem({
   children,
   estimate = 140,
+  anchor,
 }: {
   children: () => ReactNode;
   estimate?: number;
+  anchor?: string;
 }) {
   const root = useRef<HTMLLIElement>(null);
   const height = useRef(estimate);
@@ -28,7 +30,8 @@ export function VirtualTranscriptItem({
   useEffect(() => {
     if (!root.current) return;
     return observeTranscriptVisibility(root.current, (entry) => {
-      if (root.current?.contains(document.activeElement)) return;
+      if (visibleRef.current && root.current?.contains(document.activeElement))
+        return;
       if (!entry.isIntersecting && visibleRef.current)
         height.current = entry.boundingClientRect.height;
       setVisible(entry.isIntersecting || pinned.current);
@@ -43,6 +46,8 @@ export function VirtualTranscriptItem({
   return (
     <li
       ref={root}
+      id={anchor}
+      tabIndex={anchor ? -1 : undefined}
       data-transcript-item
       data-rendered={visible}
       style={visible ? undefined : { height: height.current }}

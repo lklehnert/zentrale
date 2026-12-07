@@ -18,6 +18,9 @@ type Execution struct {
 	Workspace          string
 	TemporaryDirectory string
 
+	TaskWorktreeID   string
+	TaskCheckoutPath string
+
 	Command          string
 	VMCommand        string // Optional guest command. With no Command, execution requires a VM.
 	Network          bool
@@ -68,6 +71,13 @@ func Sandbox(
 			execution.Command = execution.VMCommand
 		} else if execution.Command == "" {
 			return "", "", errors.New("this path requires a VM")
+		}
+	}
+	if execution.TaskWorktreeID != "" {
+		var err error
+		execution.Command, err = taskWorktreeCommand(execution, level, BuiltInMicroVMTarget(machine))
+		if err != nil {
+			return "", "", err
 		}
 	}
 	if level == SandboxMicroVM && connection != nil && execution.ProjectID != "" {

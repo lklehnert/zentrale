@@ -94,7 +94,7 @@ func recentProjectContext(
 ) ([]domain.Message, error) {
 	prompt.retainRecentWire(history, nativeWire)
 	snapshots = projectRuntimeForModel(snapshots, window)
-	var checkpoint []domain.Message
+	checkpoint := taskSourceContext(agent.TaskSources)
 	if prompt != nil && prompt.workspaceInstructions != "" {
 		checkpoint = append(checkpoint, domain.Message{Role: "context", Content: prompt.workspaceInstructions})
 	}

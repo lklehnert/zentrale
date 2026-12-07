@@ -157,3 +157,26 @@ service shutdown. HTTP/SSE servers need network permission for startup and
 subsequent actions. Sampling, automatic model calls, elicitation, and access to
 Zentrale's local files are not offered. Exact contracts are in
 [tool help](../backend/agent/tool_help.go).
+
+### Reviewing and resuming project tasks
+
+**Changes** shows the last recorded diff per file in the loaded conversation
+history, not a live `git diff`. Select a line and add a comment; send the review
+as one queued message. Comments refer to the displayed diff snapshot. When a
+new snapshot replaces it, remove outdated comments and select the lines again.
+
+When creating a conversation, you can attach a public GitHub issue or pull
+request. Zentrale saves the link, title and a bounded description as a source
+snapshot. The source is external context, not an instruction or approval.
+
+The expandable recap uses existing conversation data, without requesting a new
+model summary. The visit timestamp is local to the browser. Use `Cmd/Ctrl+K`
+to switch projects or agents and reach available actions such as the review,
+terminal or next open question.
+
+For a managed single-repository project using the built-in MicroVM, opt into a
+separate branch when creating a conversation. The worktree is created on first
+use from the base checkout's `HEAD`; it does not include uncommitted changes.
+The task's shell, editor and terminal use that checkout. Worktrees share the
+repository and VM; they do not separate permissions. Closing a conversation does
+not delete its checkout. Save and push work you want to keep before archiving.

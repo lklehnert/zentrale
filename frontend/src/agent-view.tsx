@@ -33,6 +33,11 @@ import {
 import { parseJSON } from "./agent-activity";
 import { record } from "./activity-values";
 import { SidebarToggle } from "./shell";
+import { ChangeReview } from "./change-review";
+import { usePaletteCommands } from "./command-palette";
+import { jumpToTaskItem, TaskRecap } from "./task-recap";
+import { useSessionUser } from "./session";
+import { TaskSources } from "./task-sources";
 
 export function AgentView({
   agentId,
@@ -60,6 +65,9 @@ export function AgentView({
   const { t, locale, theme, showDiagnostics } = useI18n();
 
   const api = useAPI();
+  const user = useSessionUser();
+  const [review, setReview] = useState(false);
+  const [recapJobId, setRecapJobId] = useState("");
   const { params } = useRoute();
   const { data, error, loading } = useQuery<Transcript>(
     shortChatTranscriptQuery,
@@ -140,7 +148,10 @@ export function AgentView({
     ((current.status === "interrupted" && !agentFailure) ||
       (current.status === "stopped" && Boolean(data?.agentInputs?.length)));
   const inputs = useStableValue(data?.agentInputs ?? []);
-  const viewport = useTranscriptViewport(Boolean(inspection), Boolean(data));
+  const viewport = useTranscriptViewport(
+    Boolean(inspection || review || recapJobId),
+    Boolean(data),
+  );
   const incoming = useMemo(
     () =>
       data ? [...data.messages, ...(data.recentMessages ?? [])] : undefined,
@@ -148,6 +159,46 @@ export function AgentView({
   );
   const history = useTranscriptHistory(agentId, incoming, viewport.following);
   const visibleMessages = history.messages;
+  const questionId =
+    current?.role === "main"
+      ? data?.questions.find((question) => question.status === "open")?.id
+      : undefined;
+  const canReview = Boolean(project && current && current.role !== "approver");
+  const commands = useMemo(() => {
+    const entries = [];
+    if (canReview)
+      entries.push({
+        id: "changes",
+        label: t("Änderungen"),
+        run: () => setReview(true),
+      });
+    if (questionId)
+      entries.push({
+        id: "question",
+        label: t("Offene Rückfrage"),
+        run: () => jumpToTaskItem(`task-question-${questionId}`),
+      });
+    if (project && onProjectDialog && !readOnly)
+      entries.push({
+        id: "terminal",
+        label: t("Terminal in der VM öffnen"),
+        run: () =>
+          viewport.root.current
+            ?.querySelector<HTMLButtonElement>("[data-task-terminal]")
+            ?.click(),
+      });
+    return entries;
+  }, [
+    canReview,
+    questionId,
+    project?.id,
+    Boolean(onProjectDialog),
+    readOnly,
+    t,
+    viewport.root,
+  ]);
+  usePaletteCommands(commands);
+  const recapJob = data?.jobs.find((job) => job.id === recapJobId);
 
   useEffect(() => {
     if (!data) {
@@ -265,6 +316,51 @@ export function AgentView({
         />
       )}
       <Failure message={exportAction.error} />
+      {project && current?.taskSources?.length ? (
+        <div className="mx-auto mt-3 max-w-[96rem] space-y-2">
+          <TaskSources sources={current.taskSources} />
+        </div>
+      ) : null}
+      {canReview && (
+        <div className="mx-auto max-w-[96rem] pt-3">
+          <Button size="sm" variant="secondary" onPress={() => setReview(true)}>
+            {t("Änderungen")}
+          </Button>
+        </div>
+      )}
+      {project && data && current?.role === "main" && user && (
+        <TaskRecap
+          key={`${user.id}:${agentId}`}
+          data={data}
+          messages={visibleMessages}
+          userId={user.id}
+          onJob={setRecapJobId}
+        />
+      )}
+      {canReview && review && (
+        <Inspect title={t("Änderungen")} onClose={() => setReview(false)}>
+          <ChangeReview
+            messages={visibleMessages}
+            onSend={
+              !readOnly && current?.role === "main"
+                ? (text) => {
+                    // The shared outbox owns delivery and retry under the same ID.
+                    api.inputs.submit(agentId, text, "queue");
+                    setReview(false);
+                  }
+                : undefined
+            }
+          />
+        </Inspect>
+      )}
+      {recapJob && (
+        <Inspect
+          title={t("Letzter Testlauf")}
+          onClose={() => setRecapJobId("")}
+        >
+          <JobsPanel jobs={[recapJob]} readOnly={readOnly} />
+        </Inspect>
+      )}
       <div
         role="region"
         aria-label={t("Agentenverlauf")}
@@ -331,11 +427,13 @@ export function AgentView({
               question.status === "open" && current?.role === "main",
           )
           .map((question) => (
-            <AgentQuestion
+            <div
               key={question.id}
-              question={question}
-              readOnly={readOnly}
-            />
+              id={`task-question-${question.id}`}
+              tabIndex={-1}
+            >
+              <AgentQuestion question={question} readOnly={readOnly} />
+            </div>
           ))}
         {data?.jobs.some((job) => job.status === "running") && (
           <section className="my-5 border-t border-border pt-4">

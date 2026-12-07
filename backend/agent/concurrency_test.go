@@ -115,6 +115,11 @@ func TestConfirmedAgentRemovalWaitsForAgentAndChildJob(t *testing.T) {
 	if err := engine.Store.Save("job", job.ID, child.ID, job); err != nil {
 		t.Fatal(err)
 	}
+	// Model a job admitted by the daemon. Without a receipt the stop
+	// supervisor can correctly clear the pending stop without reaching it.
+	if err := engine.Store.SetCredential(daemonReceiptName(job.ID), []byte(`{"generation":"test-generation"}`)); err != nil {
+		t.Fatal(err)
+	}
 	agentContext, stopAgent := context.WithCancel(context.Background())
 	defer stopAgent()
 	jobContext, stopJob := context.WithCancel(context.Background())

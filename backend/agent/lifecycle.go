@@ -41,6 +41,7 @@ func (engine *Engine) createWithModels(
 	mainChoice, approverChoice domain.ModelChoice,
 	parentID string,
 	task *subagentSpawn,
+	options ...ProjectTaskOptions,
 ) (domain.Agent, error) {
 	if engine.agentRemoving(parentID) {
 		return domain.Agent{}, errAgentRemoving
@@ -106,6 +107,13 @@ func (engine *Engine) createWithModels(
 		Status:     "idle",
 	}
 
+	if len(options) > 0 {
+		mainAgent.TaskSources = options[0].TaskSources
+		if options[0].SeparateWorktree {
+			mainAgent.TaskWorktreeID = mainAgent.ID
+		}
+	}
+
 	if role == "subagent" {
 		var parent domain.Agent
 		if err := engine.Store.Load("agent", parentID, &parent); err != nil {
@@ -121,6 +129,7 @@ func (engine *Engine) createWithModels(
 			return domain.Agent{}, errors.New("subagents must use their main agent's shared auto-approver")
 		}
 		mainAgent.ApproverID = shared.ID
+		mainAgent.TaskWorktreeID = parent.TaskWorktreeID
 		if task != nil {
 			mainAgent.AgentType = task.agentType
 			return mainAgent, engine.saveSubagentTask(mainAgent, *task)
@@ -132,9 +141,10 @@ func (engine *Engine) createWithModels(
 	}
 
 	approver := domain.Agent{
-		ID:        mainAgent.ApproverID,
-		ProjectID: projectID,
-		ParentID:  mainAgent.ID,
+		ID:             mainAgent.ApproverID,
+		ProjectID:      projectID,
+		ParentID:       mainAgent.ID,
+		TaskWorktreeID: mainAgent.TaskWorktreeID,
 
 		Name:       "Auto-Approver",
 		Role:       "approver",

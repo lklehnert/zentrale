@@ -15,7 +15,7 @@ export const conversationBootstrapQuery = `query($projectId:String!, $agentId:St
   conversationBootstrap(projectId:$projectId, agentId:$agentId) {
     project { id name emoji archived archivePending ownerId readOnlyMemberIds directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName repositorySshUrl repositorySshKeyId repositoryCheckoutPaths ${projectOperationFields} }
     agents { ${compactAgentFields} }
-    agent { ${compactAgentFields} reasoningLevel contextWindow contextTokens }
+    agent { ${compactAgentFields} reasoningLevel contextWindow contextTokens taskSources { url title description } }
     messages { ${messageFields} }
     goal { id agentId objective origin status requestedStatus requestReason sourceInputIds revision continuations blockedAttempts blocker reason evidence createdAt updatedAt }
     agentInputs { id agentId projectId text mode status createdAt deliveredAt attachments { id name mimeType size path machineId } }

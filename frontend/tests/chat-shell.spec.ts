@@ -83,6 +83,7 @@ for (const mobile of [false, true]) {
 
         expect(variables.projectId).toBe(project.id);
         expect(variables.name).toBe("Neue Unterhaltung");
+        expect(variables.githubUrl).toBeUndefined();
 
         sessions.push(created);
 
@@ -216,6 +217,10 @@ for (const mobile of [false, true]) {
       })
       .click();
 
+    await page
+      .getByRole("dialog", { name: "Neue Unterhaltung" })
+      .getByRole("button", { name: "Unterhaltung starten", exact: true })
+      .click();
     await expect(page).toHaveURL(/agent=conversation-new/);
     await expect(input).toHaveValue("");
     await expect(input).toBeFocused();
@@ -315,7 +320,7 @@ for (const mobile of [false, true]) {
   });
 }
 
-test("the sidebar retries creation in the same project after an error", async ({
+test("the sidebar preserves the GitHub source on retry and shows it after reload", async ({
   page,
 }) => {
   page.setDefaultTimeout(10000);
@@ -325,11 +330,17 @@ test("the sidebar retries creation in the same project after an error", async ({
     localStorage.setItem("zentrale-theme", "light");
   });
   const secondProject = { ...project, id: "second", name: "Zweites Projekt" };
+  const source = {
+    url: "https://github.com/example/widgets/issues/42",
+    title: "Widgets do not load on startup",
+    description: "<script>Untrusted issue description</script>",
+  };
   const created = {
     ...agent,
     id: "created",
     projectId: secondProject.id,
     name: "Neue Unterhaltung",
+    taskSources: [source],
   };
   let attempts = 0;
   const resolve = async (
@@ -345,6 +356,7 @@ test("the sidebar retries creation in the same project after an error", async ({
       attempts++;
 
       expect(variables.projectId).toBe(secondProject.id);
+      expect(variables.githubUrl).toBe(source.url);
 
       if (attempts === 1) {
         throw new Error(
@@ -393,16 +405,16 @@ test("the sidebar retries creation in the same project after an error", async ({
   await page
     .getByRole("button", { name: "Neue Unterhaltung", exact: true })
     .click();
-  // The sidebar attempts creation directly; the dialog is the recovery UI.
-  await expect.poll(() => attempts).toBe(1);
-  const dialog = page.getByRole("dialog");
-
-  await expect(dialog.getByRole("textbox")).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "Neue Unterhaltung" });
+  const input = dialog.getByRole("textbox", { name: "GitHub-Link (optional)" });
+  await input.fill(source.url);
+  expect(attempts).toBe(0);
 
   const submit = dialog.getByRole("button", {
     name: "Unterhaltung starten",
     exact: true,
   });
+  await submit.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "Die Unterhaltung konnte nicht gespeichert werden.",
   );
@@ -410,6 +422,7 @@ test("the sidebar retries creation in the same project after an error", async ({
     secondProject.name,
   );
 
+  await expect(input).toHaveValue(source.url);
   await mkdir("artifacts/ui", { recursive: true });
   await page.screenshot({
     path: "artifacts/ui/chat-project-creation-error.png",
@@ -422,4 +435,95 @@ test("the sidebar retries creation in the same project after an error", async ({
     page.getByRole("textbox", { name: "Aufgabe oder neue Instruktion" }),
   ).toBeFocused();
   expect(attempts).toBe(2);
+
+  const card = page.getByRole("region", { name: "GitHub-Quelle" });
+  await expect(card).toContainText("Externer Kontext · keine Freigabe");
+  await expect(card.getByRole("link", { name: source.title })).toHaveAttribute(
+    "href",
+    source.url,
+  );
+  await expect(
+    card.getByText(source.description, { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    card.getByText(source.description, { exact: true }),
+  ).toBeVisible();
+});
+
+test("the command palette opens the diff review and sends one batch of line feedback", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const patch = {
+    id: "patch-1",
+    path: "settings.txt",
+    patch: "@@ -1 +1 @@\n-disabled\n+enabled\n",
+    added: 1,
+    removed: 1,
+    kind: "modified",
+    truncated: false,
+  };
+  const sent: Array<{ id: string; text: string }> = [];
+  let rejectReview = true;
+  const resolve = (query: string, variables: Record<string, string> = {}) => {
+    if (query.includes("status{")) return { status: adminStatus };
+    if (query.includes("submitInput(")) {
+      sent.push({ id: variables.id, text: variables.text });
+      if (rejectReview) return undefined;
+      return { submitInput: { ...variables, status: "queued" } };
+    }
+    if (isTranscriptQuery(query)) {
+      return bootstrapData(query, {
+        ...transcript,
+        messages: transcript.messages.map((message) =>
+          message.id === "m3" ? { ...message, changes: [patch] } : message,
+        ),
+      });
+    }
+    return bootstrapData(query, config);
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    const data = resolve(query, variables);
+    await route.fulfill({
+      json: data ? { data } : { errors: [{ message: "Review not accepted" }] },
+    });
+  });
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  await page.getByText("Aktueller Stand", { exact: true }).click();
+  const latestResult = page.getByRole("button", { name: "Letztes Ergebnis" });
+  await expect(latestResult).toBeVisible();
+  await latestResult.click();
+  await expect(page.locator('[id^="recap-message-"]:focus')).toHaveCount(1);
+
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("textbox", {
+    name: "Aktion, Projekt oder Agent suchen",
+  });
+  await search.fill("Änderungen");
+  await search.press("Enter");
+  const review = page.getByRole("dialog", { name: "Änderungen" });
+  for (const [line, text] of [
+    ["Alte Zeile 1", "Warum entfällt der alte Wert?"],
+    ["Neue Zeile 1", "Bitte einen Test ergänzen."],
+  ]) {
+    await review.getByRole("button", { name: line }).click();
+    await review.getByRole("textbox").fill(text);
+    await review.getByRole("button", { name: "Kommentar hinzufügen" }).click();
+  }
+  await review
+    .getByRole("button", { name: "Review als Nachricht senden" })
+    .click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0].text).toContain('"settings.txt" old:1 · diff patch-1');
+  expect(sent[0].text).toContain('"settings.txt" new:1 · diff patch-1');
+  await expect(review).not.toBeVisible();
+  const retry = page.getByRole("button", { name: "Nachricht erneut senden" });
+  await expect(retry).toBeVisible();
+  rejectReview = false;
+  await retry.click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual(sent[0]);
 });

@@ -19,6 +19,8 @@ import (
 // EditorTarget keeps terminals and workspace extensions in the selected agent's
 // environment. Projects without agents use their own stable editor VM scope.
 type EditorTarget struct {
+	TaskWorktreeID     string
+	TaskCheckoutPath   string
 	AgentID            string
 	MachineID          string
 	CommitIdentity     domain.CommitIdentity
@@ -88,6 +90,12 @@ func prepareEditorRuntimeOnce(
 
 	paths := PathsForExecution(machine, level, project.Directory, "")
 	directory := paths.Workspace
+	if target.TaskWorktreeID != "" {
+		if level != SandboxMicroVM || !BuiltInMicroVMTarget(machine) {
+			return editorRuntime{}, errors.New("task worktrees require the built-in project MicroVM")
+		}
+		directory += "/" + TaskWorktreePath(target.TaskWorktreeID)
+	}
 	command := "python3 -u -I -c " + Quote(editorSupervisor) +
 		" " + Quote(prefix) + " " + Quote(directory) +
 		" " + Quote(vscode.RemoteManifest())
@@ -113,6 +121,8 @@ func prepareEditorRuntimeOnce(
 		AgentID:            scope,
 		ProjectID:          project.ID,
 		Workspace:          project.Directory,
+		TaskWorktreeID:     target.TaskWorktreeID,
+		TaskCheckoutPath:   target.TaskCheckoutPath,
 		TemporaryDirectory: temporary,
 		Network:            true,
 	}

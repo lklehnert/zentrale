@@ -500,6 +500,9 @@ export const AgentConversation = memo(function AgentConversation({
           {timeline.map((entry) => (
             <VirtualTranscriptItem
               key={entry.id}
+              anchor={
+                entry.message ? `recap-message-${entry.message.id}` : undefined
+              }
               estimate={entry.message?.role === "tool" ? 36 : 140}
             >
               {() => {

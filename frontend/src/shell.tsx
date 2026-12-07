@@ -7,9 +7,21 @@ import {
   buttonVariants,
 } from "@heroui/react";
 import type { CSSProperties, ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 
+import {
+  CommandPalette,
+  PaletteContext,
+  type PaletteCommand,
+} from "./command-palette";
 import { useAPI } from "./api";
 import { useRoute } from "./navigation";
 import {
@@ -103,6 +115,7 @@ function Navigation({
     : undefined;
   const canComposeInProject =
     project && canWriteSidebarProject(project, user?.id ?? "");
+  const palette = useContext(PaletteContext);
   const collapsed = sidebar.collapsed && !sidebar.compact;
 
   useEffect(() => {
@@ -143,6 +156,16 @@ function Navigation({
               <Icon name="sidebar" className="size-5" />
             </Button>
           )}
+          <Button
+            isIconOnly
+            variant="ghost"
+            className="size-11"
+            aria-label={t("Befehlspalette")}
+            aria-keyshortcuts="Control+k Meta+k"
+            onPress={palette?.open}
+          >
+            <Icon name="search" className="size-5" />
+          </Button>
           {composeInProject ? (
             <Button
               isIconOnly
@@ -370,6 +393,35 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
   const [focusDraft, setFocusDraft] = useState(false);
   const [creatingIn, setCreatingIn] = useState<string>();
   const [appearance, setAppearance] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const activeCommands = useRef<PaletteCommand[]>([]);
+  const palette = useMemo(
+    () => ({
+      open: () => setPaletteOpen(true),
+      register: (commands: PaletteCommand[]) => {
+        activeCommands.current = commands;
+        return () => {
+          if (activeCommands.current === commands) activeCommands.current = [];
+        };
+      },
+    }),
+    [],
+  );
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        if (!event.repeat) setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   const { page, projectId, params } = useRoute();
   const isConversation =
     page === "chats" || (page === "projects" && Boolean(projectId));
@@ -426,90 +478,98 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <SidebarContext.Provider
-      value={{
-        compact,
-        collapsed,
-        menuOpen,
-        toggle,
-        expand: () => {
-          if (collapsed && !compact) setPanelCollapsed(false);
-        },
-        newConversation: setCreatingIn,
-        preferences: () => setAppearance(true),
-      }}
-    >
-      <div
-        className="min-h-dvh bg-surface"
-        style={
-          {
-            "--sidebar-width": collapsed ? "3.25rem" : "20rem",
-          } as CSSProperties
-        }
+    <PaletteContext.Provider value={palette}>
+      <SidebarContext.Provider
+        value={{
+          compact,
+          collapsed,
+          menuOpen,
+          toggle,
+          expand: () => {
+            if (collapsed && !compact) setPanelCollapsed(false);
+          },
+          newConversation: setCreatingIn,
+          preferences: () => setAppearance(true),
+        }}
       >
-        <a
-          href="#main-content"
-          onClick={(event) => {
-            event.preventDefault();
-            document.getElementById("main-content")?.focus();
-          }}
-          className="sr-only z-50 rounded-lg bg-accent px-4 py-3 text-accent-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-2"
+        <div
+          className="min-h-dvh bg-surface"
+          style={
+            {
+              "--sidebar-width": collapsed ? "3.25rem" : "20rem",
+            } as CSSProperties
+          }
         >
-          {t("Zum Inhalt springen")}
-        </a>
-        {compact ? (
-          <Drawer.Backdrop isOpen={menuOpen} onOpenChange={setMenuOpen}>
-            <Drawer.Content
-              placement="left"
-              className="w-80 max-w-[calc(100vw-1.5rem)]"
-            >
-              <Drawer.Dialog
-                id="primary-navigation"
-                aria-label={t("Hauptnavigation")}
-                className="border-r border-separator bg-background p-0"
+          <a
+            href="#main-content"
+            onClick={(event) => {
+              event.preventDefault();
+              document.getElementById("main-content")?.focus();
+            }}
+            className="sr-only z-50 rounded-lg bg-accent px-4 py-3 text-accent-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-2"
+          >
+            {t("Zum Inhalt springen")}
+          </a>
+          {compact ? (
+            <Drawer.Backdrop isOpen={menuOpen} onOpenChange={setMenuOpen}>
+              <Drawer.Content
+                placement="left"
+                className="w-80 max-w-[calc(100vw-1.5rem)]"
               >
-                <Drawer.Body className="min-h-0 flex-1 overflow-hidden p-0">
-                  <Navigation
-                    onNavigate={() => setMenuOpen(false)}
-                    onCompose={() => setFocusDraft(true)}
-                  />
-                </Drawer.Body>
-                {appearanceDialog}
-              </Drawer.Dialog>
-            </Drawer.Content>
-          </Drawer.Backdrop>
-        ) : (
-          <aside
-            id="primary-navigation"
-            aria-label={t("Hauptnavigation")}
-            className="fixed inset-y-0 left-0 hidden w-[var(--sidebar-width)] border-r border-separator bg-background lg:block"
-          >
-            <Navigation onCompose={() => setFocusDraft(true)} />
-          </aside>
-        )}
-        <div className="lg:pl-[var(--sidebar-width)]">
-          <main
-            id="main-content"
-            tabIndex={-1}
-            className={`mx-auto min-w-0 px-4 outline-none sm:px-6 ${isConversation ? "pt-0 lg:px-8" : "max-w-6xl pb-12 pt-5 lg:px-10 lg:pt-10"}`}
-          >
-            {!isConversation && (
-              <div className="mb-3">
-                <SidebarToggle iconOnly />
-              </div>
-            )}
-            {children}
-          </main>
+                <Drawer.Dialog
+                  id="primary-navigation"
+                  aria-label={t("Hauptnavigation")}
+                  className="border-r border-separator bg-background p-0"
+                >
+                  <Drawer.Body className="min-h-0 flex-1 overflow-hidden p-0">
+                    <Navigation
+                      onNavigate={() => setMenuOpen(false)}
+                      onCompose={() => setFocusDraft(true)}
+                    />
+                  </Drawer.Body>
+                  {appearanceDialog}
+                </Drawer.Dialog>
+              </Drawer.Content>
+            </Drawer.Backdrop>
+          ) : (
+            <aside
+              id="primary-navigation"
+              aria-label={t("Hauptnavigation")}
+              className="fixed inset-y-0 left-0 hidden w-[var(--sidebar-width)] border-r border-separator bg-background lg:block"
+            >
+              <Navigation onCompose={() => setFocusDraft(true)} />
+            </aside>
+          )}
+          <div className="lg:pl-[var(--sidebar-width)]">
+            <main
+              id="main-content"
+              tabIndex={-1}
+              className={`mx-auto min-w-0 px-4 outline-none sm:px-6 ${isConversation ? "pt-0 lg:px-8" : "max-w-6xl pb-12 pt-5 lg:px-10 lg:pt-10"}`}
+            >
+              {!isConversation && (
+                <div className="mb-3">
+                  <SidebarToggle iconOnly />
+                </div>
+              )}
+              {children}
+            </main>
+          </div>
         </div>
-      </div>
-      {creatingIn !== undefined && (
-        <NewConversation
-          key={creatingIn}
-          projectId={creatingIn}
-          onClose={() => setCreatingIn(undefined)}
+        {creatingIn !== undefined && (
+          <NewConversation
+            key={creatingIn}
+            projectId={creatingIn}
+            onClose={() => setCreatingIn(undefined)}
+          />
+        )}
+        {!(compact && menuOpen) && appearanceDialog}
+      </SidebarContext.Provider>
+      {paletteOpen && (
+        <CommandPalette
+          commands={activeCommands.current}
+          onClose={() => setPaletteOpen(false)}
         />
       )}
-      {!(compact && menuOpen) && appearanceDialog}
-    </SidebarContext.Provider>
+    </PaletteContext.Provider>
   );
 }

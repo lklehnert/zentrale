@@ -446,6 +446,10 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
     .getByRole("navigation", { name: "Hauptnavigation", exact: true })
     .getByRole("button", { name: "Neue Unterhaltung", exact: true })
     .click();
+  await page
+    .getByRole("dialog", { name: "Neue Unterhaltung" })
+    .getByRole("button", { name: "Unterhaltung starten", exact: true })
+    .click();
 
   await expect(page.getByLabel("Aufgabe oder neue Instruktion")).toBeVisible();
 
@@ -455,7 +459,9 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
   await page.getByLabel("Aufgabe oder neue Instruktion").press("Enter");
 
   await expect(
-    page.getByText("Die Aufgabe ist abgeschlossen.", { exact: true }),
+    page
+      .getByRole("list", { name: /Nachrichten und/ })
+      .getByText("Die Aufgabe ist abgeschlossen.", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText(/^Nicht durch den Auftrag gedeckt \(approvalId:/),
