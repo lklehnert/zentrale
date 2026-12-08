@@ -3,6 +3,7 @@ package agent
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -133,7 +134,7 @@ func (engine *Engine) wakeAcceptedInput(record domain.Agent, input domain.AgentI
 		return
 	}
 	if !active {
-		if err := engine.resumeBlockedInputs(agentID); err != nil {
+		if err := engine.resumeBlockedInputs(record, false); err != nil {
 			engine.setRunState(agentID, "error", err)
 			return
 		}
@@ -200,6 +201,7 @@ func (engine *Engine) deliverInputs(agentID string, allowQueued bool) (bool, err
 	messages := []domain.Message{}
 	for _, input := range selected {
 		input.Status, input.DeliveredAt = "active", time.Now().UTC()
+		input.AwaitingCodex = true
 		message := domain.Message{
 			ID:          input.ID,
 			AgentID:     agentID,
@@ -373,8 +375,8 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	if engine.agentRemoving(agentID) {
 		return errAgentRemoving
 	}
-	if record.Role == "approver" {
-		return errors.New("send instructions to the main agent")
+	if record.Role != "main" || record.ParentID != "" {
+		return errors.New("this agent is retained as chat history")
 	}
 	if engine.awaitsPolicyClarification(record.ID, record.Status) {
 		return errors.New("send a new message clarifying the goal and authorized scope before resuming")
@@ -383,7 +385,7 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
 		return err
 	}
-	if err := engine.resumeBlockedInputs(agentID); err != nil {
+	if err := engine.resumeBlockedInputs(record, true); err != nil {
 		return err
 	}
 
@@ -394,7 +396,8 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	return engine.startOrWakeAgent(record)
 }
 
-func (engine *Engine) resumeBlockedInputs(agentID string) error {
+func (engine *Engine) resumeBlockedInputs(record domain.Agent, continueGoal bool) error {
+	agentID := record.ID
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {
 		return err
@@ -411,12 +414,29 @@ func (engine *Engine) resumeBlockedInputs(agentID string) error {
 		},
 	}
 
-	goalUpdates, err := engine.resumeGoalWrites(agentID)
+	goal, err := engine.CurrentGoal(agentID)
 	if err != nil {
 		return err
 	}
-
-	writes = append(writes, goalUpdates...)
+	goalChanged := goal != nil && (goal.Status == "paused" || goal.Status == "blocked")
+	if goalChanged {
+		goal.Status = "active"
+		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
+		goal.Blocker, goal.BlockedAttempts = "", 0
+		goal.Revision++
+		goal.UpdatedAt = time.Now().UTC()
+		writes = append(writes, goalWrites(*goal)...)
+	}
+	if continueGoal && goal != nil && goal.Status == "active" && len(inputs) == 0 && !engine.AgentWorkerActive(agentID) {
+		// The user resumed a saved goal without an open message. Start a fresh
+		// Codex turn from the current state using the usual durable input queue.
+		input := domain.AgentInput{
+			ID: NewID(), AgentID: agentID, ProjectID: record.ProjectID, Mode: "steer", Status: "pending",
+			Text:      fmt.Sprintf("Continue the saved project goal within the existing instructions and authorization. Check the current workspace and previous progress before repeating any action.\n\nThe saved objective is %q.", goal.Objective),
+			CreatedAt: time.Now().UTC(),
+		}
+		writes = append(writes, datastore.ResourceWrite{Kind: "agent_input", ID: input.ID, Parent: agentID, Value: input})
+	}
 
 	for _, input := range inputs {
 		if input.Status != "blocked" && input.Status != "paused" {
@@ -441,7 +461,7 @@ func (engine *Engine) resumeBlockedInputs(agentID string) error {
 		return err
 	}
 
-	if len(goalUpdates) > 0 {
+	if goalChanged {
 		engine.Emit("goal", agentID, nil)
 	}
 
@@ -566,9 +586,8 @@ func (engine *Engine) recoverInputs() error {
 		}
 
 		for _, input := range inputs {
-			// A persisted active input may already have caused a side effect.
-			// Only start requests that have not been delivered.
-			if input.Status != "pending" && input.Status != "queued" {
+			// An active receipt is safe to resume only if it never reached Codex.
+			if input.Status != "pending" && input.Status != "queued" && !(input.Status == "active" && input.AwaitingCodex) {
 				continue
 			}
 

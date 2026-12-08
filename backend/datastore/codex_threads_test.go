@@ -18,6 +18,7 @@ func TestCodexCutoverKeepsHistoryAndClosesDeliveredLegacyWork(t *testing.T) {
 		{ID: "already-started", AgentID: root.ID, Status: "active", Text: "Prior user input"},
 		{ID: "still-pending", AgentID: root.ID, Status: "pending", Text: "Next user input"},
 		{ID: "child-queued", AgentID: child.ID, Status: "queued", Text: "Old coordination"},
+		{ID: "dispatching", AgentID: root.ID, Status: "active", AwaitingCodex: true},
 	}
 	message := domain.Message{
 		ID: inputs[0].ID, AgentID: root.ID, Role: "user", Content: inputs[0].Text,
@@ -33,11 +34,19 @@ func TestCodexCutoverKeepsHistoryAndClosesDeliveredLegacyWork(t *testing.T) {
 	if err := store.SaveResources(writes); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.MarkCodexTurnStarting(t.Context(), root.ID); err != nil {
+		t.Fatal(err)
+	}
+	preparing := domain.AgentInput{ID: "preparing-workspace", AgentID: root.ID, Status: "active", AwaitingCodex: true}
+	if err := store.Save("agent_input", preparing.ID, root.ID, preparing); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.CloseInterruptedCodexWork(); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := store.AgentInputs(root.ID)
-	if err != nil || len(pending) != 1 || pending[0].ID != inputs[1].ID || pending[0].Status != "pending" {
+	pending, err := store.RecoverableAgentInputs(root.ID)
+	if err != nil || len(pending) != 2 || pending[0].ID != inputs[1].ID || pending[0].Status != "pending" ||
+		pending[1].ID != preparing.ID || pending[1].Status != "active" || !pending[1].AwaitingCodex {
 		t.Fatalf("unexpected root inputs after cutover: %v %v", pending, err)
 	}
 	left, err := store.AgentInputs(child.ID)

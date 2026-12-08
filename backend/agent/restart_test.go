@@ -75,6 +75,32 @@ func TestRestartHonorsStopCommittedBeforeWorkerExit(t *testing.T) {
 	}
 }
 
+func TestResumeSavedGoalWithoutOpenInput(t *testing.T) {
+	engine, record := restartTestEngine(t, nil)
+	goal := domain.Goal{
+		ID: NewID(), AgentID: record.ID, Status: "active", Objective: "Finish the project documentation",
+	}
+	if err := engine.Store.SaveResources(goalWrites(goal)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := engine.ResumeInputs(record.ID); err != nil {
+			t.Fatal(err)
+		}
+		if final := waitForAgent(t, engine, record.ID); !strings.Contains(final.Error, "requires the built-in project MicroVM") {
+			t.Fatalf("resuming the goal did not reach Codex workspace preparation: %v", final)
+		}
+		inputs, err := engine.Store.AgentInputs(record.ID)
+		if err != nil || len(inputs) != 1 || inputs[0].Status != "blocked" || !inputs[0].AwaitingCodex {
+			t.Fatalf("expected one outstanding goal continuation: %v %v", inputs, err)
+		}
+		history, err := engine.Store.MessageHistory(t.Context(), record.ID)
+		if err != nil || len(history) != 1 || !strings.Contains(history[0].Content, goal.Objective) {
+			t.Fatalf("expected one continuation of the saved goal: %v %v", history, err)
+		}
+	}
+}
+
 func TestConnectionFromInterruptedSnapshotKeepsResumedAgentRunning(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

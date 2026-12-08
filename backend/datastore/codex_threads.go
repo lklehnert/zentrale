@@ -57,8 +57,9 @@ func (i *Instance) PruneCodexState() error {
 	return nil
 }
 
-// Neither engine can know whether an unfinished model turn already caused a
-// side effect before shutdown. Keep its transcript and close its live receipt.
+// Once a turn may have reached Codex, it may already have caused a side effect.
+// Keep its transcript and close its live receipt, including older receipts
+// without a marker showing that workspace preparation was still underway.
 func (i *Instance) CloseInterruptedCodexWork() error {
 	tx, err := i.db.Begin()
 	if err != nil {
@@ -67,7 +68,8 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE resources INDEXED BY resource_recovery
 		SET data=json_set(data,'$.status','cancelled')
-		WHERE ` + recoveryResources + ` AND kind='agent_input' AND data->>'status'='active'`); err != nil {
+		WHERE ` + recoveryResources + ` AND kind='agent_input' AND data->>'status'='active'
+		AND coalesce(data->>'awaitingCodex',0)=0`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE resources INDEXED BY resource_recovery
@@ -82,6 +84,12 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (i *Instance) MarkCodexTurnStarting(ctx context.Context, agentID string) error {
+	_, err := i.db.ExecContext(ctx, `UPDATE resources SET data=json_remove(data,'$.awaitingCodex')
+		WHERE kind='agent_input' AND parent_id=? AND data->>'status'='active' AND data->>'awaitingCodex'=1`, agentID)
+	return err
 }
 
 type CodexThread struct {

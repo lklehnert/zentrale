@@ -151,6 +151,9 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		params["effort"] = config.ReasoningLevel
 	}
+	if err := engine.Store.MarkCodexTurnStarting(ctx, record.ID); err != nil {
+		return err
+	}
 	defer func() {
 		if failure != nil {
 			// A lost completion receipt does not establish that the turn never

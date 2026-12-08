@@ -55,21 +55,6 @@ func (engine *Engine) goalInputWrites(agentID string, inputIDs []string) ([]data
 	return goalWrites(*goal), nil
 }
 
-func (engine *Engine) resumeGoalWrites(agentID string) ([]datastore.ResourceWrite, error) {
-	goal, err := engine.CurrentGoal(agentID)
-	if err != nil || goal == nil || goal.Status != "paused" && goal.Status != "blocked" {
-		return nil, err
-	}
-
-	goal.Status = "active"
-	goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
-	goal.Blocker, goal.BlockedAttempts = "", 0
-	goal.Revision++
-	goal.UpdatedAt = time.Now().UTC()
-
-	return goalWrites(*goal), nil
-}
-
 // User-only cancellation preserves the goal and all evidence for inspection.
 func (engine *Engine) CancelGoal(agentID, goalID string) error {
 	engine.configMu.Lock()

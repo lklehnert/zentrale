@@ -304,7 +304,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		if finished && restart && clarified {
 			var record domain.Agent
 			if engine.Store.Load("agent", agentID, &record) == nil {
-				_ = engine.resumeBlockedInputs(agentID)
+				_ = engine.resumeBlockedInputs(record, false)
 				_ = engine.startOrWakeAgent(record)
 			}
 		}
