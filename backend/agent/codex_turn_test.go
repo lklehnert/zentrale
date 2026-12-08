@@ -36,6 +36,7 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		newPrompt = "Continue the earlier chat marker 7d31."
 		question  = "Which fixture should we use?"
 		answer    = "Alpha"
+		modelID   = "~deepseek/deepseek-flash-latest"
 	)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,11 +46,15 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		}
 		var request struct {
 			Input json.RawMessage
+			Model string
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
 			http.Error(w, "bad fixture request", http.StatusBadRequest)
 			return
+		}
+		if request.Model != modelID {
+			t.Errorf("unexpected chat model %q", request.Model)
 		}
 		step := requests.Add(1)
 		input := string(request.Input)
@@ -100,7 +105,18 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 	owner := addTestChatUser(t, engine, "codex-migration")
 	chat := createTestShortChat(t, engine, owner)
 	if err := engine.Store.Patch("provider", "main-provider", map[string]any{
-		"baseUrl": server.URL + "/v1", "credential": "fixture",
+		"kind": "openrouter", "baseUrl": server.URL + "/v1", "credential": "fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model := domain.LanguageModel{ID: modelID, ProviderID: "main-provider", Name: "DeepSeek Flash", ContextWindow: 128000, PricesKnown: true}
+	if err := engine.Store.Save("model", modelResourceID(model.ProviderID, model.ID), model.ProviderID, model); err != nil {
+		t.Fatal(err)
+	}
+	main := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: model.ID}
+	reviewer := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: "test"}
+	if err := engine.SaveModelPresetPolicy(ChatModels, ModelPresetPolicy{
+		Presets: []domain.ModelChoice{main, reviewer}, Defaults: domain.ModelDefaults{Main: main, Approver: reviewer},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +128,6 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := engine.appendMessage(chat.ID, "tool", "stale tool data", "", "old-call", "exec"); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.SetConversationModel(chat.ID, "main", domain.ModelChoice{ProviderID: "main-provider", ModelID: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := engine.SubmitInput(chat.ID, "new-codex-input", newPrompt, "steer"); err != nil {

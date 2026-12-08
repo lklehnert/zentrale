@@ -16,12 +16,15 @@ func (engine *Engine) conversationModelTarget(agentID string) (domain.Agent, err
 }
 
 func (engine *Engine) codexReviewer(record domain.Agent, providerID string) (domain.ModelChoice, error) {
+	if record.ChatOwnerID != "" {
+		return domain.ModelChoice{}, nil
+	}
 	var choice domain.ModelChoice
 	err := engine.Store.Load("codex_reviewer", record.ID, &choice)
 	if errors.Is(err, sql.ErrNoRows) {
 		if reviewer, err := engine.familyApprover(record); record.ApproverID != "" && err == nil {
 			choice = agentModelChoice(reviewer)
-		} else if policy, err := engine.ModelPresetPolicy(modelScope(record)); err == nil {
+		} else if policy, err := engine.ModelPresetPolicy(ProjectModels); err == nil {
 			choice = policy.Defaults.Approver
 		}
 	}
