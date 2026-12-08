@@ -57,7 +57,11 @@ Use the pencil at the top of the sidebar to start a chat. The **Conversations** 
 
 Codex manages the context window. The transcript and uploaded attachments remain available in Zentrale.
 
-Web search starts with Yahoo via the container's DDGS runtime. It does not use Bing RSS or DDGS auto mode. For a second, independent source, set `ZENTRALE_BRAVE_SEARCH_API_KEY` in the server environment. Zentrale uses the official Brave Search API only when Yahoo fails or has no relevant results, so a Yahoo hit does not consume API quota. Outside the container, set `ZENTRALE_DDGS_PYTHON` to the absolute Python executable in a virtual environment with `ddgs` installed. A configured Brave API also works on its own when no DDGS runtime is configured.
+Project chats and short chats prefer web tools offered by the configured provider endpoint. ChatGPT Codex uses `web.run`. The official OpenAI API uses Codex's native search and page opening. On the official OpenRouter endpoint, OpenRouter runs both `openrouter:web_search` and `openrouter:web_fetch` in the model request.
+
+OpenCode, LiteLLM and other custom Responses endpoints use Zentrale's public web tools by default. LiteLLM support depends on its proxy and upstream configuration. Command Code's own web tools belong to its client, and the current Codex integration requires a Responses-compatible model endpoint.
+
+Zentrale's fallback searches Yahoo through the container's DDGS runtime and reads public HTTP(S) pages from the Zentrale server. Set `ZENTRALE_BRAVE_SEARCH_API_KEY` to query Brave when Yahoo fails or returns no relevant results. Outside the container, set `ZENTRALE_DDGS_PYTHON` to the absolute Python executable in a virtual environment with `ddgs` installed. Brave also works on its own.
 
 Start with unquoted keywords, including names. To distinguish namesakes, add a known detail or a domain such as `site:example.org`. The tools send keywords without quotes by default and list results with the preferred phrase first when available. Use `exact: true` and enclose the requested wording in double quotes to require the phrase in the result title or snippet.
 

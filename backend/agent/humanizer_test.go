@@ -92,7 +92,7 @@ func TestHumanizerRequiresFreshApprovalAndSendsOnlyReviewedText(t *testing.T) {
 		})
 	}
 	advertised := func() bool {
-		return slices.ContainsFunc(engine.codexTools(record), func(tool providers.Tool) bool { return tool.Name == humanizerAction })
+		return slices.ContainsFunc(engine.codexTools(record, false, false), func(tool providers.Tool) bool { return tool.Name == humanizerAction })
 	}
 	if _, err := invoke(); err == nil || advertised() || len(phases) != 0 {
 		t.Fatalf("disabled Humanizer: phases %v, error %v", phases, err)

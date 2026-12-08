@@ -86,15 +86,6 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 		Description: "Read a UTF-8 text attachment from this chat by ID (up to 64 KiB).",
 		Schema:      objectSchema(map[string]any{"id": textProperty("Attachment ID from message metadata")}, "id"),
 	}}
-	tools = append(tools,
-		providers.Tool{Name: "web_search", Description: "Search the public web for current information without starting the code environment.",
-			Schema: objectSchema(map[string]any{
-				"query": textProperty(publicSearchQueryHelp),
-				"exact": map[string]any{"type": "boolean", "description": publicSearchExactHelp},
-			}, "query")},
-		providers.Tool{Name: "web_read", Description: "Read text and links from a public web page without starting the code environment.",
-			Schema: objectSchema(map[string]any{"url": textProperty("Public HTTP(S) URL")}, "url")},
-	)
 	if engine.Store.HasShortChatDocuments(context.Background()) {
 		tools = append(tools, providers.Tool{
 			Name: "knowledge_search", Description: "Search the administrator-curated manuals and references shared with short chats. Returns relevant excerpts, document IDs, section numbers and PDF pages. Use focused keywords.",
@@ -189,12 +180,6 @@ func (engine *Engine) shortChatTool(ctx context.Context, chat domain.Agent, call
 			return nil, errors.New("select a valid reference section")
 		}
 		return engine.Store.ShortChatPassage(ctx, stringArg(call.Arguments, "documentId"), int(section))
-	case "web_search":
-		reportPhase("web_search")
-		return searchPublicWeb(ctx, chatWebClient, stringArg(call.Arguments, "query"), boolArg(call.Arguments, "exact"))
-	case "web_read":
-		reportPhase("web_read")
-		return fetchChatWeb(ctx, stringArg(call.Arguments, "url"))
 	case "share_list":
 		reportPhase("reading_shares")
 		return engine.chatFileShares(chat.ID)

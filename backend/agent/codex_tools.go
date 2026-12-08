@@ -20,14 +20,28 @@ func codexToolSpec(tool providers.Tool) map[string]any {
 	return map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.Schema}
 }
 
-func (engine *Engine) codexTools(record domain.Agent) []providers.Tool {
+func (engine *Engine) codexTools(record domain.Agent, providerSearch, providerFetch bool) []providers.Tool {
+	var tools []providers.Tool
 	if record.ChatOwnerID == "" {
-		return engine.withHumanizerTool([]providers.Tool{{
+		tools = engine.withHumanizerTool([]providers.Tool{{
 			Name: "attachment_restore", Description: "Make a historical Zentrale attachment from this conversation readable in the project MicroVM. Returns its current VM path.",
 			Schema: objectSchema(map[string]any{"id": textProperty("Historical attachment ID from the conversation")}, "id"),
 		}})
+	} else {
+		tools = engine.shortChatTools(record.ID)
 	}
-	return engine.shortChatTools(record.ID)
+	if !providerSearch {
+		tools = append(tools, providers.Tool{Name: "web_search", Description: "Search the public web for current information.",
+			Schema: objectSchema(map[string]any{
+				"query": textProperty(publicSearchQueryHelp),
+				"exact": map[string]any{"type": "boolean", "description": publicSearchExactHelp},
+			}, "query")})
+	}
+	if !providerFetch {
+		tools = append(tools, providers.Tool{Name: "web_read", Description: "Read text and links from a public web page.",
+			Schema: objectSchema(map[string]any{"url": textProperty("Public HTTP(S) URL")}, "url")})
+	}
+	return tools
 }
 
 func (turn *codexTurnProjection) callTool(ctx context.Context, message codexproxy.Message) error {
@@ -53,6 +67,12 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	var failure error
 	if !available {
 		failure = errors.New("that tool is unavailable in this chat")
+	} else if request.Tool == "web_search" {
+		turn.engine.setRunState(turn.record.ID, "web_search", nil)
+		result, failure = searchPublicWeb(ctx, chatWebClient, stringArg(request.Arguments, "query"), boolArg(request.Arguments, "exact"))
+	} else if request.Tool == "web_read" {
+		turn.engine.setRunState(turn.record.ID, "web_read", nil)
+		result, failure = fetchChatWeb(ctx, stringArg(request.Arguments, "url"))
 	} else if request.Tool == humanizerAction {
 		result, failure = turn.engine.humanizeWithReview(ctx, turn.record, request.Arguments, turn.confirmHumanizer)
 	} else if request.Tool == "attachment_restore" {

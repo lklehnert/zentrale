@@ -78,10 +78,12 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	if err != nil {
 		return err
 	}
-	client, err := codexproxy.StartSession(ctx, codexproxy.Session{
+	session := codexproxy.Session{
 		Directory: directory, Provider: config.Provider, Model: config.Model,
 		ReviewerModelID: reviewer.ModelID, Relay: relay, CacheKey: filepath.Base(directory),
-	})
+		EnableWeb: true,
+	}
+	client, err := codexproxy.StartSession(ctx, session)
 	if err != nil {
 		return err
 	}
@@ -94,7 +96,8 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		environments = append(environments, map[string]string{"environmentId": "vm", "cwd": cwd})
 	}
 	settings["environments"] = environments
-	tools := engine.codexTools(record)
+	providerSearch, providerFetch := session.ProviderWebTools()
+	tools := engine.codexTools(record, providerSearch, providerFetch)
 	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
 	if record.ChatOwnerID != "" {
 		additional, err := engine.ShortChatSystemPrompt()
@@ -113,6 +116,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 			tools = append(tools, shortChatMemoryTool())
 		}
 	}
+	instructions += "\nFor public web research, use public search terms and include clickable Markdown links to the sources you used."
 	settings["developerInstructions"] = instructions
 	specs := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {

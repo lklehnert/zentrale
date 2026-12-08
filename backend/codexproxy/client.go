@@ -43,13 +43,14 @@ type readResult struct {
 // Client is owned by one chat worker. That worker can answer server requests
 // from its event handler while waiting for an RPC reply or turn to complete.
 type Client struct {
-	command *exec.Cmd
-	cancel  context.CancelFunc
-	stdin   io.WriteCloser
-	input   *json.Encoder
-	receive chan readResult
-	nextID  uint64
-	Handle  func(context.Context, Message) error
+	command       *exec.Cmd
+	cancel        context.CancelFunc
+	closeEndpoint func()
+	stdin         io.WriteCloser
+	input         *json.Encoder
+	receive       chan readResult
+	nextID        uint64
+	Handle        func(context.Context, Message) error
 }
 
 func Start(ctx context.Context, binary, workdir string, environment []string, experimental bool) (*Client, error) {
@@ -95,6 +96,9 @@ func Start(ctx context.Context, binary, workdir string, environment []string, ex
 }
 
 func (client *Client) Close() {
+	if client.closeEndpoint != nil {
+		defer client.closeEndpoint()
+	}
 	_ = client.stdin.Close()
 	stop := time.AfterFunc(5*time.Second, client.cancel)
 	_ = client.command.Wait()

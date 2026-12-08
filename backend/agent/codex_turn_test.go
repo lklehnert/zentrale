@@ -47,6 +47,7 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		var request struct {
 			Input json.RawMessage
 			Model string
+			Tools json.RawMessage
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Error(err)
@@ -55,6 +56,9 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		}
 		if request.Model != modelID {
 			t.Errorf("unexpected chat model %q", request.Model)
+		}
+		if !strings.Contains(string(request.Tools), `"web_search"`) || !strings.Contains(string(request.Tools), `"web_read"`) {
+			t.Error("the custom endpoint did not receive the fallback web tools")
 		}
 		step := requests.Add(1)
 		input := string(request.Input)

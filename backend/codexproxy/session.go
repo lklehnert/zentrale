@@ -23,6 +23,7 @@ type Session struct {
 	ReviewerModelID string
 	Relay           string
 	CacheKey        string
+	EnableWeb       bool
 }
 
 func StartSession(ctx context.Context, session Session) (*Client, error) {
@@ -36,7 +37,21 @@ func StartSession(ctx context.Context, session Session) (*Client, error) {
 	if err := os.MkdirAll(session.Directory, 0700); err != nil {
 		return nil, err
 	}
-	env, config, err := session.configuration(ctx, binary)
+	var endpoint string
+	var closeEndpoint func()
+	if session.webProvider() == webOpenRouter {
+		var err error
+		endpoint, closeEndpoint, err = startOpenRouterWebEndpoint(session.Provider.Credential)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if closeEndpoint != nil {
+				closeEndpoint()
+			}
+		}()
+	}
+	env, config, err := session.configuration(ctx, binary, endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +79,12 @@ ZENTRALE_CODEX_PROVIDER_KEY = ""
 	if err := os.WriteFile(filepath.Join(session.Directory, "environments.toml"), []byte(executor), 0600); err != nil {
 		return nil, err
 	}
-	return Start(ctx, binary, session.Directory, env, true)
+	client, err := Start(ctx, binary, session.Directory, env, true)
+	if err != nil {
+		return nil, err
+	}
+	client.closeEndpoint, closeEndpoint = closeEndpoint, nil
+	return client, nil
 }
 
 var checkedBinaries sync.Map
@@ -87,7 +107,7 @@ func checkVersion(ctx context.Context, binary string) error {
 	return nil
 }
 
-func (session Session) configuration(ctx context.Context, binary string) ([]string, string, error) {
+func (session Session) configuration(ctx context.Context, binary, endpointOverride string) ([]string, string, error) {
 	provider := session.Provider
 	if err := providers.Validate(&provider); err != nil {
 		return nil, "", err
@@ -126,17 +146,28 @@ func (session Session) configuration(ctx context.Context, binary string) ([]stri
 	if key != "" {
 		auth = "env_key = \"ZENTRALE_CODEX_PROVIDER_KEY\""
 	}
+	webMode := "disabled"
+	web := session.webProvider()
+	standaloneSupported := web == webOpenAIResponses || web == webCodexSearch
+	if standaloneSupported {
+		webMode = "live"
+	}
+	baseURL := endpoint.String()
+	if endpointOverride != "" {
+		baseURL = endpointOverride
+	}
 	config := fmt.Sprintf(`%smodel = %s
 model_provider = "zentrale"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"
 check_for_update_on_startup = false
-web_search = "disabled"
+web_search = %s
 [model_providers.zentrale]
 name = "Zentrale"
 wire_api = "responses"
 base_url = %s
 supports_websockets = false
+supports_standalone_web_search = %t
 %s
 %s
 [shell_environment_policy]
@@ -145,6 +176,7 @@ exclude = ["ZENTRALE_CODEX_PROVIDER_KEY"]
 apps = false
 code_mode = false
 shell_tool = %t
+standalone_web_search = %t
 default_mode_request_user_input = true
 [analytics]
 enabled = false
@@ -154,7 +186,7 @@ enabled = false
 exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
-`, catalog, quote(session.Model.ID), quote(endpoint.String()), auth, headers, session.Relay != "")
+`, catalog, quote(session.Model.ID), quote(webMode), quote(baseURL), standaloneSupported, auth, headers, session.Relay != "", web == webCodexSearch)
 	if session.Relay == "" {
 		env = append(env, "CODEX_EXEC_SERVER_URL=none")
 	}
