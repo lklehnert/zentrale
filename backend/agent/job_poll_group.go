@@ -110,7 +110,6 @@ func (engine *Engine) pollJobGroup(ctx context.Context, record domain.Agent, arg
 		if wait > 0 {
 			select {
 			case <-steering:
-				interruptToolBatchAtWait(ctx)
 				return map[string]any{"jobs": statuses, "interrupted": true}, nil
 			default:
 			}
@@ -124,7 +123,6 @@ func (engine *Engine) pollJobGroup(ctx context.Context, record domain.Agent, arg
 		case 0:
 			return nil, ctx.Err()
 		case 1:
-			interruptToolBatchAtWait(ctx)
 			return map[string]any{"jobs": statuses, "interrupted": true}, nil
 		case 2:
 			timedOut = true

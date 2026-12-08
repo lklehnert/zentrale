@@ -480,8 +480,7 @@ func (engine *Engine) cutOverProjectMove(move *projectMoveRecord) error {
 	engine.publishProjectMoveOperation(updated)
 	for _, row := range agents {
 		id := stringArg(row, "id")
-		engine.invalidate(id)
-		engine.closeMCPServers(id)
+
 		engine.releaseConnection(id)
 	}
 	engine.Emit("resources", "", nil)

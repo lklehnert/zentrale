@@ -253,13 +253,6 @@ type HostedHumanizer struct {
 	Target     string `json:"target"`
 }
 
-// PolicyHandoverSettings selects the installation-wide model that condenses a
-// conversation after a provider declined it under its cyber policy. An empty
-// choice keeps the shared reviewer model of the affected conversation.
-type PolicyHandoverSettings struct {
-	Model ModelChoice `json:"model"`
-}
-
 type ProviderLogin struct {
 	ID         string `json:"id"`
 	ProviderID string `json:"providerId"`

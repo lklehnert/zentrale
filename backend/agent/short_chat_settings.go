@@ -129,8 +129,5 @@ func (engine *Engine) SaveShortChatSettings(settings ShortChatSettings) (ShortCh
 	if err := engine.Store.SetSetting("short_chat_execution", JSON(settings)); err != nil {
 		return settings, err
 	}
-	if settings.Local {
-		engine.workers.Go(engine.prewarmLocalShortChatBase)
-	}
 	return settings, nil
 }

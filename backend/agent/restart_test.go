@@ -30,57 +30,6 @@ func restartTestEngine(t *testing.T, provider providers.Client) (*Engine, domain
 	return engine, record
 }
 
-func waitForRestartProvider(t *testing.T, engine *Engine, agentID string, started <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-started:
-	case <-time.After(restartTestTimeout(t)):
-		var record domain.Agent
-		_ = engine.Store.Load("agent", agentID, &record)
-		t.Fatalf("provider never started: %+v", record)
-	}
-}
-
-func restartTestTimeout(t *testing.T) time.Duration {
-	t.Helper()
-	// CPU emulation is needed on hosts lacking DuckDB's required instructions.
-	// Opt in to a larger integration budget there; ordinary runs stay bounded
-	// to thirty seconds and all completion/replay assertions remain identical.
-	if value := os.Getenv("ZENTRALE_RESTART_TEST_TIMEOUT"); value != "" {
-		duration, err := time.ParseDuration(value)
-		if err != nil || duration <= 0 {
-			t.Fatalf("invalid ZENTRALE_RESTART_TEST_TIMEOUT %q", value)
-		}
-		return duration
-	}
-	return 30 * time.Second
-}
-
-// Real SSH preparation and CPU-emulated DuckDB can exceed the legacy fixture's
-// five-second deadline. Keep a bounded integration deadline without changing
-// any completion, replay, input-count or goal-intent assertions.
-func waitForRestartAgent(t *testing.T, engine *Engine, agentID string) domain.Agent {
-	t.Helper()
-	timeout := time.NewTimer(restartTestTimeout(t))
-	defer timeout.Stop()
-	updates, unsubscribe := engine.Subscribe()
-	defer unsubscribe()
-	for {
-		var record domain.Agent
-		if err := engine.Store.Load("agent", agentID, &record); err != nil {
-			t.Fatal(err)
-		}
-		if record.Status != "running" {
-			return record
-		}
-		select {
-		case <-updates:
-		case <-timeout.C:
-			t.Fatalf("agent did not finish: %+v", record)
-		}
-	}
-}
-
 func TestShutdownCannotRegisterAnotherAgentWorker(t *testing.T) {
 	engine, record := restartTestEngine(t, nil)
 	engine.Close()

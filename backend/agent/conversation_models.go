@@ -1,28 +1,11 @@
 package agent
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 
 	"github.com/lklehnert/zentrale/domain"
 )
-
-var errConversationModelChanged = errors.New("conversation model changed during request preparation")
-
-type conversationModelSnapshotKey struct{}
-
-type conversationModelSnapshot struct {
-	agentID string
-	choice  domain.ModelChoice
-}
-
-func withConversationModelSnapshot(ctx context.Context, record domain.Agent) context.Context {
-	return context.WithValue(ctx, conversationModelSnapshotKey{}, conversationModelSnapshot{
-		agentID: record.ID,
-		choice:  agentModelChoice(record),
-	})
-}
 
 func (engine *Engine) conversationModelTarget(agentID string) (domain.Agent, error) {
 	var record domain.Agent

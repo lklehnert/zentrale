@@ -77,12 +77,6 @@ func TestShortChatRejectsGoalsAndSubagents(t *testing.T) {
 		}
 	}
 
-	if _, err := engine.goalTool(chat, "create_goal", map[string]any{"objective": "Keep working"}); err == nil || !strings.Contains(err.Error(), "only available in projects") {
-		t.Fatalf("goal creation did not reject a short chat: %v", err)
-	}
-	if _, err := engine.spawn(chat, map[string]any{"name": "Worker"}); err == nil || !strings.Contains(err.Error(), "only available in projects") {
-		t.Fatalf("subagent creation did not reject a short chat: %v", err)
-	}
 }
 
 func TestShortChatRejectsSideConversation(t *testing.T) {

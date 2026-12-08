@@ -8,14 +8,10 @@ import (
 const tokensPerMillion = 1_000_000
 
 func estimatedMessageTokens(messages []domain.Message) int {
-	return estimateMessageTokens(messages, nil)
-}
-
-func estimateMessageTokens(messages []domain.Message, prompt *projectPrompt) int {
 	count := 0
 	for _, message := range messages {
 		if message.Wire != "" {
-			count += prompt.wireTokens(message)
+			count += estimateWireTokens(message.Wire)
 			continue
 		}
 		size := len(message.Content)

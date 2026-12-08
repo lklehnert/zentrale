@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,7 +67,7 @@ func TestFailedSSHPreparationKeepsAcceptedPromptForRetry(t *testing.T) {
 		t.Fatal("a failed preflight reached the model")
 	}
 
-	messages, err := engine.loadHistory(record.ID)
+	messages, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(messages) != 1 || messages[0].Role != "user" {
 		t.Fatalf("failed start lost the accepted prompt: %v %v", messages, err)
 	}
@@ -83,7 +82,7 @@ func TestFailedSSHPreparationKeepsAcceptedPromptForRetry(t *testing.T) {
 		t.Fatal(final.Error)
 	}
 
-	messages, err = engine.loadHistory(record.ID)
+	messages, err = engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(messages) != 1 || calls.Load() != 0 {
 		t.Fatalf("retry duplicated the prompt or reached the model without isolation: %v %v, requests=%d", messages, err, calls.Load())
 	}
@@ -91,33 +90,6 @@ func TestFailedSSHPreparationKeepsAcceptedPromptForRetry(t *testing.T) {
 
 func (complete providerFunction) Complete(ctx context.Context, request providers.Request) (providers.Result, error) {
 	return complete(ctx, request)
-}
-
-// Legacy fixtures exercise task/approval behavior; their default completion
-// auditor accepts the scripted outcome. Goal tests install their own real
-// reviewer behavior explicitly and never use this shortcut.
-func withTestGoalReviewer(provider providers.Client) providers.Client {
-	wrapped := providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
-		if request.System == goalReviewInstructions {
-			return providers.Result{
-				Text:       `{"status":"complete","reason":"Fixture task finished","evidence":"Scripted fixture result"}`,
-				UsageKnown: true,
-			}, nil
-		}
-
-		return provider.Complete(ctx, request)
-	})
-
-	if native, ok := provider.(providers.NativeCompactor); ok {
-		return testGoalCompactor{Client: wrapped, NativeCompactor: native}
-	}
-
-	return wrapped
-}
-
-type testGoalCompactor struct {
-	providers.Client
-	providers.NativeCompactor
 }
 
 func newTestEngine(store *datastore.Instance, provider providers.Client) (*Engine, error) {
@@ -214,7 +186,7 @@ func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent)
 		t.Fatal(err)
 	}
 
-	engine, err := newTestEngine(store, withTestGoalReviewer(provider))
+	engine, err := newTestEngine(store, provider)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,86 +262,6 @@ func waitForAgent(t *testing.T, engine *Engine, agentID string) domain.Agent {
 	}
 }
 
-func TestNotesSurviveContextChangesAndLimitsUseCharacters(t *testing.T) {
-	engine, mainAgent := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		return providers.Result{Text: "Summary", UsageKnown: true}, nil
-	}))
-
-	for index := range 10 {
-		_, err := engine.note(
-			mainAgent,
-			"note_save",
-			map[string]any{
-				"title":   fmt.Sprintf("Notiz %d", index),
-				"content": strings.Repeat("ä", 350),
-			},
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if _, err := engine.note(mainAgent, "note_save", map[string]any{
-		"title":   "Eleven",
-		"content": "text",
-	}); err == nil {
-		t.Fatal("eleventh note accepted")
-	}
-
-	if err := engine.appendMessage(mainAgent.ID, "user", "Remember the task", "", "", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := engine.requestContextCompaction(context.Background(), mainAgent); err != nil {
-		t.Fatal(err)
-	}
-	notes, err := engine.note(mainAgent, "note_list", nil)
-	if err != nil || len(notes.([]map[string]any)) != 10 {
-		t.Fatalf("notes lost after compaction: %v", err)
-	}
-}
-
-func TestSubagentsCannotSpawnAndQuestionsHaveOwnership(t *testing.T) {
-	engine, mainAgent := testEngine(t, nil)
-	child := seedLegacyChild(t, engine, mainAgent, "Child")
-
-	if child.ApproverID != mainAgent.ApproverID {
-		t.Fatal("subagent did not reuse its family's independent approver")
-	}
-
-	if _, err := engine.Create(mainAgent.ProjectID, "Grandchild", mainAgent.ProviderID, "approver-provider", child.ID); err == nil {
-		t.Fatal("subagent created another subagent")
-	}
-
-	result, err := engine.question(
-		mainAgent,
-		"question_ask",
-		map[string]any{
-			"title": "Which target?",
-			"options": []any{
-				"One",
-				"Two",
-			},
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	question := result.(domain.Question)
-	if err := engine.AnswerQuestion(question.ID, "", "withdrawn", child.ID); err == nil {
-		t.Fatal("another agent withdrew the question")
-	}
-
-	if err := engine.AnswerQuestion(question.ID, "", "withdrawn", mainAgent.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := engine.AnswerQuestion(question.ID, "", "withdrawn", mainAgent.ID); err == nil {
-		t.Fatal("closed question reopened")
-	}
-}
-
 func TestJobWaitIsInterruptedByUserInput(t *testing.T) {
 	engine, mainAgent := testEngine(t, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -403,37 +295,6 @@ func TestJobWaitIsInterruptedByUserInput(t *testing.T) {
 	}
 }
 
-func TestInvalidApprovalResponseFailsClosed(t *testing.T) {
-	engine, mainAgent := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		return providers.Result{Text: "looks fine", UsageKnown: true}, nil
-	}))
-	if _, err := engine.approve(
-		context.Background(),
-		mainAgent,
-		interaction{
-			Action: "exec",
-			Arguments: map[string]any{
-				"command": "true",
-			},
-		},
-	); err == nil {
-		t.Fatal("invalid approval silently allowed an action")
-	}
-
-	if _, err := engine.Inspect(context.Background(), mainAgent, "exec", map[string]any{
-		"command": "true",
-	}); err == nil {
-		t.Fatal("approver gained command execution")
-	}
-}
-
-func TestPartialMalformedApprovalCannotAuthorizeAnAction(t *testing.T) {
-	decision := parseApprovalDecision(`{"allowed":true,"reason":42}`)
-	if decision.Allowed || decision.Reason == "" {
-		t.Fatalf("partial JSON result authorized an action: %+v", decision)
-	}
-}
-
 func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {
 	engine, mainAgent := testEngine(t, nil)
 	child := seedLegacyChild(t, engine, mainAgent, "Child")
@@ -456,73 +317,9 @@ func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {
 			t.Fatal("orphaned agent", id)
 		}
 
-		history, err := engine.loadHistory(id)
+		history, err := engine.Store.MessageHistory(t.Context(), id)
 		if err != nil || len(history) != 0 {
 			t.Fatal("orphaned history", id, err)
 		}
-	}
-}
-
-func TestCompactionSplitsOversizedToolResultsWithoutLosingHistory(t *testing.T) {
-	requests := 0
-	engine, mainAgent := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		requests++
-
-		if estimatedPromptTokens(request.System, request.Tools)+estimatedMessageTokens(request.Messages) > request.Model.ContextWindow {
-			t.Error("compaction exceeded the model's input window")
-		}
-
-		return providers.Result{Text: "Resume training from checkpoint 42.", UsageKnown: true}, nil
-	}))
-
-	model := domain.LanguageModel{
-		ID:            mainAgent.ModelID,
-		ProviderID:    mainAgent.ProviderID,
-		ContextWindow: 4096,
-	}
-	if err := engine.Store.Save("model", modelResourceID(model.ProviderID, model.ID), model.ProviderID, model); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := engine.appendMessage(mainAgent.ID, "tool", strings.Repeat("ä checkpoint 42; ", 2000), "", "call", "harness"); err != nil {
-		t.Fatal(err)
-	}
-
-	configuration, err := engine.inferenceConfiguration(context.Background(), mainAgent)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	prepared, messages, err := engine.prepareContext(context.Background(), mainAgent, configuration, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if requests != 0 ||
-		prepared.ContextStart != 0 ||
-		len(messages) != 2 ||
-		len(messages[1].Content) > configuration.Model.ContextWindow {
-		t.Fatal("a large recoverable tool output triggered unnecessary compaction")
-	}
-
-	history, err := engine.loadHistory(mainAgent.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// The cumulative summarizer also accepts a full transcript independently of
-	// the bounded inference projection.
-	compacted, err := engine.compactContext(context.Background(), mainAgent, configuration, history, len(history))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if requests < 2 || !strings.Contains(compacted.Summary, "checkpoint 42") {
-		t.Fatalf("incremental compaction: %+v, requests=%d", compacted, requests)
-	}
-
-	history, err = engine.loadHistory(mainAgent.ID)
-	if err != nil || len(history) != 1 || !strings.Contains(history[0].Content, "ä checkpoint") {
-		t.Fatal("original history lost", err)
 	}
 }

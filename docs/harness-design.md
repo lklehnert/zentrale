@@ -1,4 +1,8 @@
-# Efficient agent workflows
+# Historical design of the former Zentrale agent loop
+
+The notes below record the design and measurements before the Codex App Server
+cutover. The [current integration](development.md#codex-app-server) uses Codex
+for inference, tool rounds, approvals, and subagent coordination.
 
 ## FreeHand: the project harness
 

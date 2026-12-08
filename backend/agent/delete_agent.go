@@ -129,15 +129,11 @@ func (engine *Engine) removeAgentRecords(agentID string, selected map[string]boo
 	engine.mu.Lock()
 	for id := range selected {
 		delete(engine.stopRequested, id)
-		delete(engine.delegationRevisions, id)
 	}
 	engine.mu.Unlock()
 	engine.scheduleRemovalCleanup(selected, "")
 
 	engine.Emit("resources", "", map[string]string{"removedAgent": agentID})
-	for _, id := range ids {
-		engine.signalSubagentStatus(id)
-	}
 	return nil
 }
 
@@ -166,8 +162,7 @@ func (engine *Engine) scheduleRemovalCleanup(selected map[string]bool, projectID
 			if wait := previous[id]; wait != nil {
 				<-wait
 			}
-			engine.closeMCPServers(id)
-			engine.invalidate(id)
+
 			engine.releaseConnection(id)
 			engine.mu.Lock()
 			delete(engine.connections, id)

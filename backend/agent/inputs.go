@@ -32,10 +32,6 @@ func (engine *Engine) SubmitInput(agentID, id, text, mode string) (domain.AgentI
 }
 
 func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string, attachmentIDs []string) (domain.AgentInput, error) {
-	return engine.submitInput(agentID, id, text, mode, attachmentIDs, "")
-}
-
-func (engine *Engine) submitInput(agentID, id, text, mode string, attachmentIDs []string, parentID string) (domain.AgentInput, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if engine.agentRemoving(agentID) {
@@ -75,19 +71,6 @@ func (engine *Engine) submitInput(agentID, id, text, mode string, attachmentIDs 
 
 	if record.Role != "main" || record.ParentID != "" {
 		return previous, errors.New("this agent is retained as chat history")
-	}
-	if parentID != "" {
-		if record.Role != "subagent" || record.ParentID != parentID {
-			return previous, errors.New("only the main agent can steer this subagent")
-		}
-		if _, err := engine.subagentStopForParent(record.ID); err != nil {
-			return previous, err
-		}
-	}
-	if record.Role == "subagent" && record.Status != "running" {
-		if err := engine.admitSubagent(record.ParentID, record.ProjectID); err != nil {
-			return previous, err
-		}
 	}
 	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
 		return previous, err
@@ -156,7 +139,7 @@ func (engine *Engine) wakeAcceptedInput(record domain.Agent, input domain.AgentI
 		}
 	}
 
-	if err := engine.startAgent(record, input.Mode == "steer"); err != nil {
+	if err := engine.startOrWakeAgent(record); err != nil {
 		engine.setRunState(agentID, "error", err)
 	}
 }
@@ -273,7 +256,6 @@ func (engine *Engine) deliverInputs(agentID string, allowQueued bool) (bool, err
 		return false, err
 	}
 
-	engine.invalidateInputGrants(record)
 	engine.Emit("agent", agentID, record)
 
 	for _, message := range messages {
@@ -319,63 +301,6 @@ func (engine *Engine) setInputStatus(agentID, from, to string) error {
 	}
 
 	engine.Emit("input", agentID, nil)
-
-	return nil
-}
-
-// The final answer and completion receipts share a commit. Recovery must not
-// repeat a completed turn if the service stops immediately after its response.
-func (engine *Engine) persistFinalResponse(record domain.Agent, message domain.Message) error {
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-	if err := engine.questionGate(message.AgentID); err != nil {
-		return err
-	}
-
-	inputs, err := engine.Store.AgentInputs(message.AgentID)
-	if err != nil {
-		return err
-	}
-
-	writes := []datastore.ResourceWrite{
-		{
-			Kind:   "message",
-			ID:     message.ID,
-			Parent: message.AgentID,
-			Value:  message,
-		},
-	}
-	report, err := engine.subagentResult(record, message)
-	if err != nil {
-		return err
-	}
-	if report.ID != "" {
-		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: report.ID, Parent: report.AgentID, Value: report})
-	}
-
-	for _, input := range inputs {
-		if input.Status != "active" {
-			continue
-		}
-
-		input.Status = "completed"
-		writes = append(writes, datastore.ResourceWrite{
-			Kind:   "agent_input",
-			ID:     input.ID,
-			Parent: input.AgentID,
-			Value:  input,
-		})
-	}
-
-	if err := engine.Store.SaveResources(writes); err != nil {
-		return err
-	}
-
-	engine.Emit("message", message.AgentID, message)
-	engine.Emit("input", message.AgentID, nil)
-	if report.ID != "" {
-		engine.Emit("message", report.AgentID, report)
-	}
 
 	return nil
 }

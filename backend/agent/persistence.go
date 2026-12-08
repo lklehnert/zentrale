@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -25,9 +24,6 @@ func (engine *Engine) listAll(kind string, parent *string, fields ...string) ([]
 }
 
 func (engine *Engine) Emit(kind, agentID string, value any) {
-	if kind == "agent" {
-		engine.signalSubagentStatus(agentID)
-	}
 	event, err := engine.Store.AppendEvent(kind, agentID, JSON(value))
 	if err != nil {
 		return
@@ -91,12 +87,6 @@ func (engine *Engine) patchAgent(agentID string, fields map[string]any) error {
 	return nil
 }
 
-func (engine *Engine) saveAgentContext(record domain.Agent) error {
-	return engine.patchAgent(record.ID, map[string]any{
-		"contextStart": record.ContextStart, "contextTokens": record.ContextTokens, "summary": record.Summary,
-	})
-}
-
 func (engine *Engine) appendMessage(agentID, role, content, wire, callID, toolName string, changes ...domain.FileChange) error {
 	message := domain.Message{
 		ID:        NewID(),
@@ -149,8 +139,4 @@ func (engine *Engine) persistMessage(
 	engine.Emit("message", agentID, message)
 
 	return nil
-}
-
-func (engine *Engine) loadHistory(agentID string) ([]domain.Message, error) {
-	return engine.Store.MessageHistory(context.Background(), agentID)
 }

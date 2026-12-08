@@ -568,15 +568,6 @@ func TestProviderDiscoveryDefaultsMetadataAndAgentModelSnapshots(t *testing.T) {
 		}
 	}
 
-	requireData(t, fixture.query(t,
-		`mutation{setPolicyHandover(input:{model:{providerId:"account",modelId:"main-model"}})}`, nil))
-	handover := requireData(t,
-		fixture.query(t, `query{policyHandoverSettings{model{providerId modelId reasoningLevel}}}`, nil),
-	)["policyHandoverSettings"].(map[string]any)["model"].(map[string]any)
-	if handover["providerId"] != "account" || handover["modelId"] != "main-model" || handover["reasoningLevel"] != "" {
-		t.Fatalf("policy handover settings = %+v", handover)
-	}
-
 	if fixture.query(t, `query{providers{oauth}}`, nil)["errors"] == nil {
 		t.Fatal("OAuth token schema exposed")
 	}

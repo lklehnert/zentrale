@@ -112,16 +112,17 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		t.Fatalf("oversized file was not rejected: %v", err)
 	}
 
-	if err := engine.executeCalls(ctx, chat, []providers.Call{{
-		ID: "delivery-call", Name: domain.DeliverFileTool, Arguments: map[string]any{"path": "./files/" + filename},
-	}}); err != nil {
+	result, err := engine.shortChatTool(ctx, chat, providers.Call{
+		Name: domain.DeliverFileTool, Arguments: map[string]any{"path": "./files/" + filename},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	messages := readBranchMessages(t, engine, chat.ID)
-	if len(messages) != 1 || len(messages[0].Attachments) != 1 || messages[0].ToolName != domain.DeliverFileTool {
-		t.Fatalf("stable attachment metadata missing from stored tool result: %+v", messages)
-	}
-	assertDeliveredFile(t, engine, chat.ID, filename, content, messages[0])
+	file := result.(domain.FileDelivery)
+	seedBranchMessages(t, engine, chat, []domain.Message{{
+		ID: "delivery", Role: "tool", ToolName: domain.DeliverFileTool,
+		Content: JSON(map[string]any{"result": file}), Attachments: []domain.Attachment{file.Attachment},
+	}})
 	if stored, ok, err := engine.loadShortChatPlacement(owner, settings.MachineID, ""); err != nil || !ok || stored != placement {
 		t.Fatalf("delivery changed VM placement or stopped state: %+v, %t, %v", stored, ok, err)
 	}

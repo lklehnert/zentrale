@@ -9,8 +9,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/lklehnert/zentrale/providers"
 )
 
 func TestDecodeFileResultOnlyHandlesPrivateErrorProtocol(t *testing.T) {
@@ -27,62 +25,6 @@ func TestDecodeFileResultOnlyHandlesPrivateErrorProtocol(t *testing.T) {
 	result, err := decodeFileResult(`{"content":"Traceback: this is file content","written":true}`)
 	if err != nil || result["content"] != "Traceback: this is file content" {
 		t.Fatal("ordinary contents were filtered", result, err)
-	}
-}
-
-func TestPatchReviewUsesPreviewAndRejectsChangedOriginal(t *testing.T) {
-	const patch = "*** Begin Patch\n*** Update File: file.txt\n@@\n-old\n+new\n*** End Patch"
-	reviews := 0
-	changeDuringReview := false
-	var filename string
-	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		reviews++
-		prompt := JSON(request.Messages)
-		if !strings.Contains(prompt, "patchPreview") || !strings.Contains(prompt, "neighbor line") {
-			t.Error("reviewer did not receive the matched hunk's nearby context")
-		}
-		if changeDuringReview {
-			if err := os.WriteFile(filename, []byte("neighbor line changed\nold\n"), 0600); err != nil {
-				t.Error(err)
-			}
-		}
-		return providers.Result{Text: `{"allowed":true,"reason":"","blanket":false}`}, nil
-	})
-	engine, record, project := executionTestEngine(t, provider, shellPeerHandler("/bin/sh", os.Environ()))
-	filename = filepath.Join(project.Directory, "file.txt")
-	if err := os.MkdirAll(project.Directory, 0700); err != nil {
-		t.Fatal(err)
-	}
-	reset := func() {
-		t.Helper()
-		if err := os.WriteFile(filename, []byte("neighbor line\nold\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	execute := func(input string) error {
-		_, err := engine.dispatch(context.Background(), record, providers.Call{
-			Name: "apply_patch", Arguments: map[string]any{"input": input},
-		})
-		return err
-	}
-
-	reset()
-	if err := execute(strings.Replace(patch, "-old", "-missing", 1)); err == nil || reviews != 0 {
-		t.Fatal("invalid patch spent a review", err, reviews)
-	}
-	if err := execute(patch); err != nil || reviews != 1 {
-		t.Fatal("valid patch did not use a single approval", err, reviews)
-	}
-	if content, err := os.ReadFile(filename); err != nil || string(content) != "neighbor line\nnew\n" {
-		t.Fatal("approved patch did not apply", string(content), err)
-	}
-	reset()
-	changeDuringReview = true
-	if err := execute(patch); err == nil || !strings.Contains(err.Error(), "changed during review") || reviews != 2 {
-		t.Fatal("patch applied to a different snapshot", err, reviews)
-	}
-	if content, err := os.ReadFile(filename); err != nil || string(content) != "neighbor line changed\nold\n" {
-		t.Fatal("changed original was overwritten", string(content), err)
 	}
 }
 

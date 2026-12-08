@@ -97,11 +97,3 @@ func instructionRecord(record domain.Agent, message domain.Message) map[string]a
 	}
 	return row
 }
-
-func isAgentCoordination(message domain.Message) bool {
-	if message.Role != "event" {
-		return false
-	}
-	var envelope map[string]any
-	return decode(message.Content, &envelope) == nil && stringArg(envelope, "kind") == "agent_coordination" && stringArg(envelope, "origin") == "parent_agent" && stringArg(envelope, "recipientAgentId") == message.AgentID
-}

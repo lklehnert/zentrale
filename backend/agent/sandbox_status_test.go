@@ -215,7 +215,7 @@ func TestFailedMicroVMBootOnCachedSSHBlocksProviderAndPreservesPrompt(t *testing
 		t.Fatal("provider was called before its VM runtime was ready")
 	}
 
-	history, err := engine.loadHistory(record.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(history) != 1 {
 		t.Fatalf("failed VM setup consumed the prompt: %v %v", history, err)
 	}

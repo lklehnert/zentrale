@@ -161,13 +161,6 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 			return mapOf(settings), err
 		}),
 	}
-	queries["policyHandoverSettings"] = &graphql.Field{
-		Type: builder.output(reflect.TypeFor[domain.PolicyHandoverSettings]()),
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			settings, err := server.Engine.PolicyHandoverSettings()
-			return mapOf(settings), err
-		}),
-	}
 	queries["conversationModels"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[domain.ModelDefaults]()),
 		Args: gitStringArgs("agentId"),
@@ -388,21 +381,6 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 			return err == nil, err
 		}),
 	}
-	mutations["setPolicyHandover"] = &graphql.Field{
-		Type: graphql.Boolean,
-		Args: graphql.FieldConfigArgument{
-			"input": {Type: graphql.NewNonNull(builder.input(reflect.TypeFor[domain.PolicyHandoverSettings]()))},
-		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			settings, err := convert[domain.PolicyHandoverSettings](params.Args["input"])
-			if err != nil {
-				return false, err
-			}
-			err = server.Engine.SavePolicyHandover(settings)
-			return err == nil, err
-		}),
-	}
-
 	mutations["refreshModels"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: requiredString("providerId"),

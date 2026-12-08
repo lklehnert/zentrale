@@ -116,10 +116,6 @@ func readJobWindow(
 	return text.String(), offset, omitted
 }
 
-func (engine *Engine) readJobOutput(job domain.Job, arguments map[string]any) (jobOutputResult, error) {
-	return engine.jobOutputPage(job, arguments, true)
-}
-
 // Read-only observers use explicit cursors, independent of the job owner's
 // default read position.
 func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, advanceCursor bool) (jobOutputResult, error) {

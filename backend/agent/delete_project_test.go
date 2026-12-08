@@ -43,7 +43,7 @@ func TestProjectDeletionIncludesAllAgentFamiliesAndSources(t *testing.T) {
 	}
 	waitForProjectPurge(t, engine, main.ProjectID)
 	for _, id := range []string{main.ID, main.ApproverID, child.ID, second.ID} {
-		history, err := engine.loadHistory(id)
+		history, err := engine.Store.MessageHistory(t.Context(), id)
 		if err != nil || len(history) != 0 {
 			t.Fatal("orphaned history", id, err)
 		}
@@ -117,7 +117,7 @@ func TestProjectDeletionAllowsOtherProjectsToWriteDuringPurge(t *testing.T) {
 		t.Fatal("unrelated write did not finish during the purge", pending, err)
 	}
 	waitForProjectPurge(t, engine, main.ProjectID)
-	history, err := engine.loadHistory(other.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), other.ID)
 	if err != nil || len(history) != 1 || history[0].Content != "new message" {
 		t.Fatal("unrelated message was lost", history, err)
 	}

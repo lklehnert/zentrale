@@ -155,10 +155,6 @@ func (engine *Engine) wakeNotPaused(agentRecord domain.Agent) error {
 }
 
 func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
-	return engine.startAgent(agentRecord, false)
-}
-
-func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error {
 	if agentRecord.Role != "main" || agentRecord.ParentID != "" {
 		return errors.New("this agent is retained as chat history")
 	}
@@ -181,10 +177,6 @@ func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error 
 		return errors.New("this project is moving; wait for the move to finish")
 	}
 	engine.inputRevisions[agentID]++
-	if sampling := engine.activeSampling[agentID]; steering && sampling != nil && sampling.interruptible {
-		sampling.cancel(errSamplingSteered)
-	}
-
 	if wakeChannel := engine.wake[agentID]; wakeChannel != nil {
 		select {
 		case wakeChannel <- struct{}{}:
@@ -244,7 +236,6 @@ func (engine *Engine) removeWorker(agentID string) {
 
 	delete(engine.running, agentID)
 	delete(engine.wake, agentID)
-	delete(engine.pendingChildReports, agentID)
 }
 
 func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel context.CancelFunc) {
@@ -286,16 +277,10 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 			}
 		}
 
-		var waiting *questionWaitingError
-		if runError != nil && engine.ctx.Err() == nil && !errors.As(runError, &waiting) {
+		if runError != nil && engine.ctx.Err() == nil {
 			status := "blocked"
 
 			if errors.Is(runError, context.Canceled) {
-				status = "paused"
-			}
-
-			var stopped *goalStoppedError
-			if errors.As(runError, &stopped) && stopped.Status == "paused" {
 				status = "paused"
 			}
 
@@ -303,7 +288,6 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 			_ = engine.setInputStatus(agentID, "pending", status)
 		}
 
-		engine.invalidate(agentID)
 		// Keep the running pin while remote teardown runs, but let unrelated
 		// configuration and lifecycle requests continue in the meantime.
 		engine.configMu.Unlock()
@@ -341,18 +325,6 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 			status, failure = "stopped", ""
 		}
 
-		var stopped *goalStoppedError
-		if errors.As(runError, &stopped) {
-			status = "blocked"
-
-			if stopped.Status == "paused" {
-				status, failure = "stopped", ""
-			}
-		}
-		var waiting *questionWaitingError
-		if errors.As(runError, &waiting) {
-			status, failure = "waiting", ""
-		}
 	}
 
 	// Process cancellation is not a user stop. Retain a restart marker even
@@ -360,19 +332,13 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 	engine.mu.Lock()
 	explicitStop := engine.stopRequested[agentID]
 	engine.mu.Unlock()
-	var goalStop *goalStoppedError
-	if engine.ctx.Err() != nil && runError != nil && !explicitStop && !errors.As(runError, &goalStop) &&
+	if engine.ctx.Err() != nil && runError != nil && !explicitStop &&
 		!providers.IsCyberPolicyError(runError) {
 		status, failure = "interrupted", ""
 		runError = nil
 	}
 
-	phase := status
-	var waiting *questionWaitingError
-	if errors.As(runError, &waiting) && phase == "waiting" {
-		phase = "waiting_question"
-	}
-	applied, err := engine.writeAgentRun(status, failure, agentRunState(agentID, phase, runError), false)
+	applied, err := engine.writeAgentRun(status, failure, agentRunState(agentID, status, runError), false)
 	if err != nil {
 		slog.Error("persist agent completion", "agent", agentID, "error", err)
 	}
@@ -484,7 +450,6 @@ func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 
 	engine.configMu.Unlock()
 	engine.Emit("goal", agentID, goal)
-	engine.closeMCPServers(agentID)
 
 	return nil
 }

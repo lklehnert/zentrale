@@ -44,7 +44,7 @@ func (engine *Engine) Inspect(
 
 		return engine.messageHistoryPage(target, args)
 	case "grants":
-		return engine.activeGrants(ctx, agentRecord)
+		return []any{}, nil
 	case "job_poll":
 		// Approvers and goal reviews only take snapshots. They must not block
 		// waiting for a job while a decision is pending.

@@ -62,7 +62,7 @@ func TestSideConversationReadsWorkersWithoutPersistingConversationState(t *testi
 	if err != nil || len(after) != len(before) {
 		t.Fatal("side persisted an agent", err)
 	}
-	mainMessages, err := engine.loadHistory(root.ID)
+	mainMessages, err := engine.Store.MessageHistory(t.Context(), root.ID)
 	if err != nil || len(mainMessages) != 0 {
 		t.Fatal("side wrote to main transcript", mainMessages, err)
 	}

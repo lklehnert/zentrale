@@ -37,21 +37,6 @@ type responsesSocket struct {
 	responseID string
 }
 
-func (socket *responsesSocket) parkReviewConnection(slot *responsesReviewSocket) {
-	socket.mutex.Lock()
-	defer socket.mutex.Unlock()
-
-	// The idle timer is installed only after a complete provider response.
-	if socket.idle != nil && socket.connection != nil {
-		socket.idle.Stop()
-		slot.park(socket.client, socket.owner, socket.connection)
-		socket.connection = nil
-	} else if socket.connection != nil {
-		_ = socket.connection.Close()
-		socket.connection = nil
-	}
-}
-
 func (socket *responsesSocket) close() {
 	socket.mutex.Lock()
 	defer socket.mutex.Unlock()
@@ -110,19 +95,6 @@ func (client *HTTPClient) responsesWebSocket(ctx context.Context, request Reques
 		socket.client, socket.owner = client, owner
 		socket.prefix, socket.responseID = nil, ""
 	}
-	borrowed := false
-	if turn.reviewParent != nil && request.CacheKey != "" {
-		socket.mutex.Lock()
-		if socket.connection == nil {
-			socket.connection = turn.reviewParent.take(client, owner)
-			borrowed = socket.connection != nil
-		}
-		socket.mutex.Unlock()
-	}
-	if borrowed {
-		socket.prefix, socket.responseID = nil, ""
-	}
-
 	// Match request options and the entire old input+output prefix, not merely
 	// message counts. Compaction, steering, changed tools or settings start fresh.
 	options := map[string]any{}
@@ -185,7 +157,6 @@ func (client *HTTPClient) responsesWebSocket(ctx context.Context, request Reques
 		var responseError *ResponseError
 		// These errors require a new socket with the full prepared input.
 		reconnect := errors.As(failure, &responseError) && responsesSocketNeedsReconnect(responseError, canContinue)
-		reconnect = reconnect || borrowed && attempt == 0 && !published && errors.Is(failure, errStreamInterrupted)
 		canContinue = false
 		if errors.Is(failure, errSocketUnsupported) || ctx.Err() != nil {
 			return nil, failure

@@ -15,10 +15,6 @@ import (
 )
 
 const humanizerAction = "humanize_text"
-const humanizerToolHelp = humanizerAction + " {text?,texts?:[string],network:true,justification?} " +
-	"(Humanizer for natural rewrites requested by the user. Use either text or one ordered texts batch. " +
-	"Up to 12,000 UTF-8 bytes per text, 24 texts and 64,000 bytes per batch. " +
-	"Sends text to the configured external service after Auto-Approver review; may consume credits.)"
 const maxHumanizerInput = 12000
 const maxHumanizerBatchItems = 24
 const maxHumanizerBatchBytes = 64000
@@ -113,21 +109,14 @@ func (engine *Engine) withHumanizerTool(tools []providers.Tool) []providers.Tool
 	return tools
 }
 
-func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request interaction) (any, error) {
-	return engine.humanizeWithReview(ctx, record, request, func(ctx context.Context, record domain.Agent, request interaction) error {
-		_, err := engine.approve(ctx, record, request)
-		return err
-	})
-}
-
-func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agent, request interaction, review func(context.Context, domain.Agent, interaction) error) (any, error) {
+func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agent, arguments map[string]any, review func(context.Context, map[string]any) error) (any, error) {
 	if record.Role == "approver" {
 		return nil, errors.New("only working agents can use the Humanizer")
 	}
-	if !request.Network {
+	if !boolArg(arguments, "network") {
 		return nil, errors.New("request network=true for this individual interaction")
 	}
-	texts, batch, err := humanizerTexts(request.Arguments)
+	texts, batch, err := humanizerTexts(arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -144,15 +133,15 @@ func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agen
 	}
 	// Review the actual text and the server-selected destination. Discard any
 	// model, account, or routing fields supplied by the calling agent.
-	request.Arguments = map[string]any{
+	disclosure := map[string]any{
 		"provider": configuration.Provider.Name,
 		"model":    configuration.Model.ID, "destination": configuration.Provider.BaseURL,
 		"billingMode": configuration.Provider.BillingMode,
 	}
 	if batch {
-		request.Arguments["texts"] = texts
+		disclosure["texts"] = texts
 	} else {
-		request.Arguments["text"] = texts[0]
+		disclosure["text"] = texts[0]
 	}
 	maxOutput := maxHumanizerOutputTokens
 	if configuration.Provider.Kind == "openai" && configuration.Provider.AuthMode == "device" {
@@ -161,23 +150,23 @@ func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agen
 	}
 	switch {
 	case settings.Hosted.ProviderID != "":
-		request.Arguments["target"] = settings.Hosted.Target
-		request.Arguments["timeoutSeconds"] = humanizerHostedTimeout(configuration.Provider.Kind).Seconds()
-		request.Arguments["maxRequests"] = 1
+		disclosure["target"] = settings.Hosted.Target
+		disclosure["timeoutSeconds"] = humanizerHostedTimeout(configuration.Provider.Kind).Seconds()
+		disclosure["maxRequests"] = 1
 	case settings.SpaceURL == "":
 		if maxOutput > 0 {
-			request.Arguments["maxOutputTokensPerText"] = maxOutput
+			disclosure["maxOutputTokensPerText"] = maxOutput
 		}
-		request.Arguments["maxRequests"] = len(texts)
+		disclosure["maxRequests"] = len(texts)
 	default:
-		request.Arguments["endpoint"] = settings.SpaceEndpoint
-		request.Arguments["huggingFaceAccount"] = account
-		request.Arguments["maxRequests"] = len(texts)
+		disclosure["endpoint"] = settings.SpaceEndpoint
+		disclosure["huggingFaceAccount"] = account
+		disclosure["maxRequests"] = len(texts)
 		if settings.SpaceBatch {
-			request.Arguments["maxRequests"] = 1
+			disclosure["maxRequests"] = 1
 		}
 	}
-	if err := review(ctx, record, request); err != nil {
+	if err := review(ctx, disclosure); err != nil {
 		return nil, err
 	}
 	current, err := engine.HumanizerSettings()

@@ -25,21 +25,21 @@ types rather than generated files.
 
 ## Find your way around
 
-| Directory           | Responsibility                                          |
-| ------------------- | ------------------------------------------------------- |
-| `backend/agent`     | Conversations, goals, review, context, tools, and jobs  |
-| `backend/remote`    | SSH, workspaces, pools, storage, and VMs                |
-| `backend/providers` | Provider protocols, streaming, native replay, and usage |
-| `backend/datastore` | SQLite resources, key ownership, and current schema     |
-| `backend/gitforge`  | Git accounts and repository bindings                    |
-| `backend/webapi`    | Authenticated API, events, and editor routes            |
-| `backend/vscode`    | Pinned browser workbench distribution                   |
-| `frontend/src`      | React interface and generated API types                 |
-| `frontend/tests`    | Browser workflows and isolated UI fixtures              |
+| Directory            | Responsibility                                            |
+| -------------------- | --------------------------------------------------------- |
+| `backend/agent`      | Conversations, application tools, and workspace lifecycle |
+| `backend/codexproxy` | Codex App Server protocol, provider setup, and VM relay   |
+| `backend/remote`     | SSH, workspaces, pools, storage, and VMs                  |
+| `backend/providers`  | Provider protocols, streaming, native replay, and usage   |
+| `backend/datastore`  | SQLite resources, key ownership, and current schema       |
+| `backend/gitforge`   | Git accounts and repository bindings                      |
+| `backend/webapi`     | Authenticated API, events, and editor routes              |
+| `backend/vscode`     | Pinned browser workbench distribution                     |
+| `frontend/src`       | React interface and generated API types                   |
+| `frontend/tests`     | Browser workflows and isolated UI fixtures                |
 
-Configuration and agent state live in SQLite; project files and commands belong
-to SSH execution environments. The tool JavaScript runtime cannot start local
-Zentrale processes or access its filesystem.
+Configuration and agent state live in SQLite. Codex stores native thread state
+beside the database. Project files and commands belong to the managed VM.
 
 The unreleased application uses one transactional
 [current schema](../backend/datastore/schema.go). Compatible databases reopen;
@@ -139,18 +139,9 @@ that the command never ran. Only trusted preparation consumes it for retry;
 user commands, mutations and terminal input are never automatically replayed.
 Recovery retains the VM disk and invalidates stale connection/readiness receipts.
 
-New `question_ask` requests default to `mode: advisory`: the question stays open
-while independent, already authorized work continues. Use `mode: blocking` only
-when a required answer or authorization is missing and no safe independent work
-remains. Legacy questions without a mode remain blocking. Only an agent's own
-blocking questions gate its worker; a main agent can still answer a child's
-question or do independent work. Required child answers also prevent premature
-goal completion. Neither asking nor silence grants permission.
-
-Answers atomically persist the question, conversation message and durable input
-receipt before waking a worker. Retried answers do not duplicate context; an
-explicit user stop or paused/blocked goal is not overridden. The HTTP answer path
-does not wait for an SSH connection or VM boot.
+Codex asks the user through the conversation UI. The App Server receives the
+answer after Zentrale saves it. Legacy question answers retain their durable
+receipt and respect an explicit stop or paused goal.
 
 ## Resource references
 
@@ -161,104 +152,17 @@ Saved IDs are never rewritten or truncated: older long IDs remain valid. These
 references are not credentials; session tokens, editor secrets, CSP nonces and
 integrity/ownership fingerprints retain their separate generators and lengths.
 
-Approval denials contain the concrete reason and `approvalId`, without repeating
-tool-use warnings in every error. The separate clarification tool and independent
-approval checks keep their existing behavior.
-
 ## Context and usage
 
-Project model requests include the latest runtime snapshot with all saved notes,
-retained user instructions, and a recent conversation window. The window starts
-with at most 24 stored messages and is reduced to fit the model budget. Look up
-older observations with `thread_history` and exact tool output with
-`tool_output`. Runtime snapshots and complete messages remain in the audit
-history. Replay preserves native messages, reasoning, signatures, and phases.
-Interrupted tool batches get explicit missing-result messages before steering.
+Codex owns the context window, compaction, provider routing and cache behavior
+for project chats, short chats and side chats. Zentrale imports a bounded window
+of older conversation history when it opens a legacy chat for its first Codex
+turn. Earlier audit records remain in SQLite.
 
-Context budgets include instructions and tool definitions. Long tool results
-have bounded model previews, with exact data recoverable through `tool_output`.
-Project agents can still request explicit compaction. The compaction path uses
-native `/responses/compact` where supported or produces a semantic summary.
-Opaque checkpoints stay tied to their model and account. A summary is context
-for the task and cannot grant permission.
-Responses estimates count content and use Codex's coarse heuristics for
-encrypted reasoning and checkpoints. The request budget leaves room for
-generation and provider token accounting.
-When a review or compaction uses historical runtime state, it sends a full
-baseline followed by field or item updates. Item updates carry changed records
-and the complete current ID order. Stored snapshots stay intact.
-
-The approver gets one complete current context snapshot before its history.
-Events reference their snapshot instead of rewriting previously sent messages.
-Budgeting happens after projection, with current instructions and inspections
-mandatory. Optional older review groups are capped at 8,192 estimated tokens,
-even on large-context models. Completed reviews fill fixed bounded sections,
-preserving earlier prefixes between section rollovers instead of shifting a
-sliding history tail on each new review. Stored audit records remain complete.
-Reviewer history inspection uses the shared bounded message pages/exact slices,
-after its own project access check. It does not return opaque provider replay.
-Structural patch errors and invalid file-read bounds fail before model review;
-the remote helper still owns filesystem and complete patch validation.
-
-ChatGPT account Responses reuse the server's first routing token only within the
-current turn. Human input revisions, independent action/goal reviews and summary
-tasks establish separate routing lifetimes. Account, endpoint, model and thread
-changes invalidate state; it is neither persisted nor shared with other protocols.
-Thread/session headers identify Zentrale's own agent, keeping its client identity.
-
-Code Mode allows two minutes of JavaScript execution, excluding host-tool waits,
-and ten minutes for the complete batch. Parent cancellation and the batch deadline
-propagate to inner tool calls. Individual approval/file/command deadlines still
-apply; cancellation never replays actions already performed.
-Failed batches return small per-call receipts, including known job IDs and
-confirmed change counts. Zero tool calls are reported explicitly. A successful
-tool return does not mean a background job has finished; failed or interrupted
-calls may already have effects. Successful batches keep their selected output.
-Batch results identify their persisted message; failure receipts also identify
-the corresponding inner activity. `tool_output {messageId,activity,offset?,limit?}`
-reads that existing activity without another model review or remote execution.
-Both message and activity must belong to the caller. Output remains bounded;
-`recordingTruncated` identifies a saved preview, not a recoverable full original.
-
-Usage distinguishes reported counts from estimates and records cache reads and
-writes. Cache writes are part of total input tokens; pricing accounts for reported
-OpenAI write lifetimes. Unknown provider write costs remain marked incomplete.
-The [token/cache audit](token-cache-audit.md) documents the measured baseline,
-Codex comparison, and remaining gaps.
-The [November 16 follow-up](codex-efficiency.md#nachprüfung-vom-16-november-2026)
-records a real agent's consumption, bounded review history, runtime updates,
-checkpoint sizing and Code Mode deadline corrections. `xhigh` remains the
-main-agent default.
-
-Inference diagnostics persist one `inference_trace` per logical model round,
-including failed rounds, with separate purposes for work, approval, goal review,
-summaries, native compaction, side questions and connection tests. Attempts record
-HTTP/WebSocket status, duration, bytes and available reported usage; missing counts
-remain unknown. Prepared-prefix comparisons store hashes in bounded memory, never
-prompts, credentials or reasoning. `inferenceTraces(agentId,limit,offset)` returns
-up to 100 recent records; the usage details load the latest 30 on demand.
-
-OpenAI providers expose `responsesTransport` (`auto`, `http`, `websocket`) and
-`promptCacheMode` (`auto`, `off`, `explicit`). Automatic WebSockets target official
-OpenAI addresses; unsupported handshakes fall back to HTTP. Turn-local sockets
-chain only when options and the entire prior input/output prefix match. Account,
-token, model and thread changes reconnect. Expired sockets and missing continuation
-state trigger an immediate retry on a new socket with the full prepared input.
-Native states and `store:false` are preserved. Optional features
-rejected by a route are remembered for 15 minutes per account/token/model.
-
-Automatic additional cache boundaries apply to known modern public API models.
-ChatGPT account routes can opt in explicitly. At most the first two eligible
-user/developer messages are marked; markers stay fixed when messages are appended,
-and implicit caching remains enabled for the tail. Only rejected cache parameters
-fall back to the unmarked request, before any visible output was published.
-
-Approvers can request `inspect batch` with 1–8 independent read-only actions and
-two concurrent readers. Private context mutations and recursive batches are
-excluded. Identical successful tool outputs may reference an earlier same-owner,
-same-tool result inside the current window; errors and explicit recovery reads
-stay visible. Local repeated argument/syntax failures get concrete repair advice
-without weakening approval, replaying actions or changing reasoning defaults.
+Zentrale saves usage reported by Codex. Provider calls made directly by Zentrale,
+such as Humanizer calls and credential checks, retain local inference tracing
+and usage accounting. The [token/cache audit](token-cache-audit.md) and its
+[follow-up](codex-efficiency.md) describe the former engine's measurements.
 
 ## Checks
 
@@ -391,9 +295,8 @@ Interrupted turn receipts are closed so an unacknowledged side effect cannot
 be replayed automatically.
 
 The Go relay and bundled binary installation have been checked in a disposable
-managed VM. The production cutover still requires testing the full project chat
-entry point on a disposable deployment and updating the former engine's
-regression fixtures. The initial path uses
+managed VM. CI runs the pinned App Server with synthetic Responses providers and exercises
+chat continuation, questions, and side conversations. The runtime uses
 Responses-compatible providers. MOAT needs a compatible endpoint. Project
 execution runs offline, and short chats expose read-only file shares, uploaded
 files and curated references. Short-chat shell execution and per-account

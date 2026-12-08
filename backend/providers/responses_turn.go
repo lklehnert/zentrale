@@ -20,9 +20,6 @@ type responsesTurn struct {
 	socket  *responsesSocket
 	closed  bool
 
-	reviewSocket responsesReviewSocket
-	reviewParent *responsesReviewSocket
-
 	mutex sync.Mutex
 	owner [32]byte
 	state string
@@ -42,19 +39,7 @@ func WithResponsesTurn(ctx context.Context) context.Context {
 	return context.WithValue(ctx, responsesTurnKey{}, &responsesTurn{wsGate: make(chan struct{}, 1)})
 }
 
-// WithReviewResponsesTurn gives an independent approval its own routing and
-// continuation state, with a connection lease scoped to its worker turn.
-func WithReviewResponsesTurn(ctx context.Context) context.Context {
-	parent, _ := ctx.Value(responsesTurnKey{}).(*responsesTurn)
-	turn := &responsesTurn{wsGate: make(chan struct{}, 1)}
-	if parent != nil {
-		turn.reviewParent = &parent.reviewSocket
-	}
-	return context.WithValue(ctx, responsesTurnKey{}, turn)
-}
-
-// Call at a turn/review boundary. A completed review can return its connection
-// to the worker turn. Every new review starts with full prepared context.
+// CloseResponsesTurn releases the transport at the end of a request sequence.
 func CloseResponsesTurn(ctx context.Context) {
 	if ctx == nil {
 		return
@@ -66,21 +51,9 @@ func CloseResponsesTurn(ctx context.Context) {
 	turn.wsMutex.Lock()
 	defer turn.wsMutex.Unlock()
 	turn.closed = true
-	turn.reviewSocket.close()
-	if turn.socket == nil {
-		return
+	if turn.socket != nil {
+		turn.socket.close()
 	}
-	if turn.reviewParent != nil && ctx.Err() == nil {
-		select {
-		case turn.wsGate <- struct{}{}:
-			turn.socket.parkReviewConnection(turn.reviewParent)
-			<-turn.wsGate
-			return
-		default:
-			// A caller closing an active turn must interrupt the request.
-		}
-	}
-	turn.socket.close()
 }
 
 func bindResponsesRoute(request *http.Request, configuration domain.Provider, body map[string]any) *http.Request {

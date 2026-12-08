@@ -79,29 +79,3 @@ func TestInputReceiptPrecedesPreparationAndSurvivesRequestCancellation(t *testin
 		t.Fatalf("the later instruction was lost: %+v %v", queued, err)
 	}
 }
-
-func TestSteeringLetsQuotaBoundSamplingSettle(t *testing.T) {
-	engine, record := testEngine(t, nil)
-	engine.mu.Lock()
-	engine.running[record.ID] = func() {}
-	engine.mu.Unlock()
-	defer engine.removeWorker(record.ID)
-
-	sampling, finish, ok := engine.beginSampling(t.Context(), record.ID, 0)
-	if !ok {
-		t.Fatal("model request was not admitted")
-	}
-	defer finish()
-	if err := engine.admitSamplingRequest(sampling, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engine.SubmitInput(record.ID, "quota-steering", "Refine the question.", "steer"); err != nil {
-		t.Fatal(err)
-	}
-	if sampling.Err() != nil {
-		t.Fatal("steering canceled a request that needs to settle its usage", sampling.Err())
-	}
-	if len(engine.activeSampling) != 1 {
-		t.Fatal("steering discarded settlement tracking")
-	}
-}

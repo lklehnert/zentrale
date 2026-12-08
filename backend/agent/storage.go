@@ -55,18 +55,3 @@ func (engine *Engine) storageQuota(
 
 	return remote.ReadStorageQuota(ctx, connection, machine)
 }
-
-func (engine *Engine) storageList(ctx context.Context, record domain.Agent) (any, error) {
-	connection, machine, _, err := engine.connect(ctx, record)
-	if err != nil {
-		return nil, err
-	}
-	defer connection.Close()
-
-	return map[string]any{
-		"machineId":      machine.ID,
-		"volumes":        machine.StorageMounts,
-		"quotaAvailable": len(machine.QuotaCommand) > 0,
-		"scope":          "only this project's managed directories are exposed; quota covers the whole user account",
-	}, nil
-}

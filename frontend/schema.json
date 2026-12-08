@@ -5117,14 +5117,6 @@
             }
           },
           {
-            "name": "setPolicyHandover",
-            "type": {
-              "kind": "SCALAR",
-              "name": "Boolean",
-              "ofType": null
-            }
-          },
-          {
             "name": "setProjectMember",
             "type": {
               "kind": "SCALAR",
@@ -5311,40 +5303,6 @@
         "inputFields": null,
         "kind": "OBJECT",
         "name": "Note"
-      },
-      {
-        "fields": [
-          {
-            "name": "model",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "OBJECT",
-                "name": "ModelChoice",
-                "ofType": null
-              }
-            }
-          }
-        ],
-        "inputFields": null,
-        "kind": "OBJECT",
-        "name": "PolicyHandoverSettings"
-      },
-      {
-        "fields": null,
-        "inputFields": [
-          {
-            "name": "model",
-            "type": {
-              "kind": "INPUT_OBJECT",
-              "name": "ModelChoiceInput",
-              "ofType": null
-            }
-          }
-        ],
-        "kind": "INPUT_OBJECT",
-        "name": "PolicyHandoverSettingsInput"
       },
       {
         "fields": [
@@ -7256,14 +7214,6 @@
             "type": {
               "kind": "OBJECT",
               "name": "ModelDefaults",
-              "ofType": null
-            }
-          },
-          {
-            "name": "policyHandoverSettings",
-            "type": {
-              "kind": "OBJECT",
-              "name": "PolicyHandoverSettings",
               "ofType": null
             }
           },

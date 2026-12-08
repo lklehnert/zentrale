@@ -11,24 +11,8 @@ import (
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
 )
-
-func TestSubagentCannotResetSharedEnvironmentOrReachApproval(t *testing.T) {
-	var approvals atomic.Int32
-	engine, main := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		approvals.Add(1)
-		return providers.Result{}, nil
-	}))
-	child := seedLegacyChild(t, engine, main, "Worker")
-	_, err := engine.dispatch(context.Background(), child, providers.Call{Name: "harness", Arguments: map[string]any{
-		"action": "microvm_reset", "arguments": "{}", "justification": "recover",
-	}})
-	if err == nil || !strings.Contains(err.Error(), "VM reset is a user action") || approvals.Load() != 0 {
-		t.Fatalf("subagent reset: %v approvals=%d", err, approvals.Load())
-	}
-}
 
 func TestResetPreservesActiveSubagentsAndPreparingCommands(t *testing.T) {
 	engine, main := testEngine(t, nil)

@@ -98,7 +98,7 @@ func TestAttachedSideThreadResumesPrivateHistoryAcrossEngineRestart(t *testing.T
 	if err != nil || len(exchanges) != 1 || exchanges[0].ID != "follow-up" {
 		t.Fatal("side exchange pagination", exchanges, err)
 	}
-	main, err := restarted.loadHistory(record.ID)
+	main, err := restarted.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(main) != 2 || restarted.AgentWorkerActive(record.ID) {
 		t.Fatal("attached side conversation mutated main history or scheduling", main, err)
 	}

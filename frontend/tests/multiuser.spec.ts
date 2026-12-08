@@ -194,7 +194,9 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
     ).toBeVisible();
   }
 
-  await dialog.getByRole("button", { name: "Codeausführung" }).click();
+  await dialog
+    .getByRole("button", { name: "Ziel für vorhandene VM-Arbeitsdateien" })
+    .click();
   await expect(
     page.getByRole("option", { name: "Zentrale (lokal)" }),
   ).toHaveCount(shortChatLocalIssue === null ? 1 : 0);

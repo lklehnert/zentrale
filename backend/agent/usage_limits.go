@@ -79,17 +79,6 @@ func hasRelevantUsageLimit(account domain.User, provider domain.Provider) bool {
 	return account.MonthlyTokenLimit > 0 || (account.MonthlyCostLimit > 0 && usesRealInferenceCost(provider))
 }
 
-func (engine *Engine) guardOpaqueUsage(record domain.Agent, provider domain.Provider) error {
-	account, err := engine.usageAccount(record)
-	if err != nil {
-		return err
-	}
-	if hasRelevantUsageLimit(account, provider) {
-		return errOpaqueUsage
-	}
-	return nil
-}
-
 func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.Agent, purpose string, request *providers.Request, boundsOutput bool) (func(bool), error) {
 	account, err := engine.usageAccount(record)
 	if err != nil {

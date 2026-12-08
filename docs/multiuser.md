@@ -12,9 +12,7 @@ configuration, and separate released model presets for conversations and
 projects. Each preset pairs a provider model with a fixed thinking level. Admins
 set the two sets of defaults and may override them for themselves in personal
 settings. Everyone can switch a conversation to a released preset for its own
-scope. The short-chat code reviewer uses the configured reviewer default rather
-than the conversation's model selector. The provider-level model restriction also
-applies. Revoking a preset prevents further use, even if a conversation still
+scope. The provider-level model restriction also applies. Revoking a preset prevents further use, even if a conversation still
 displays that selection. Until an admin first saves a scope's presets, legacy
 defaults remain available to ordinary users and existing selections still work.
 
@@ -22,8 +20,7 @@ Machines and pools are global. Admins can grant them individually under **Admin
 settings → Users → Machine access**. A regular user needs both project creation
 permission and a target grant to create a project. The same grant is needed when
 moving to a new target; existing assignments and project membership are not
-affected by grant changes. Short chats use the separately configured shared
-runtime, not these grants.
+affected by grant changes.
 
 Make a backup of the database and its credential key before upgrading an existing installation. Existing projects, Git connections, and commit identity remain with the initial administrator. Existing single-user passwords still work; sign in again as `admin`. Old session cookies are not reused.
 
@@ -58,7 +55,7 @@ In **Admin settings → Short chats**, administrators can add system instruction
 
 Use the pencil at the top of the sidebar to start a chat. The **Conversations** icon opens private chat history and pins; the **Projects** icon opens the project list, with conversations nested under each expandable project. Personal and admin settings remain in their own pop-up menus at the bottom. The first message supplies the chat title. Short chats use the same provider caching integration as projects, with a separate cache key for each conversation and a smaller system prompt. Cache hits still depend on the provider, the model, and how much context is reused.
 
-The ring next to the composer shows approximate context use. Open it to see used and available tokens and the selected model's limit. This is the current window, not total token consumption. Both short chats and project conversations compact context automatically. Project agents with a vision-capable model can use `view_image` to inspect readable PNG or JPEG files (up to 8 MiB and 20 megapixels per image). In a project VM, this includes files anywhere in the guest, such as the temporary directory. In other execution modes, image paths are restricted to the project workspace. Each model request can receive up to eight viewed images totaling 16 MiB. The agent can open more images in the next tool batch. The transcript stores only image metadata.
+Codex manages the context window. The transcript and uploaded attachments remain available in Zentrale.
 
 Web search starts with Yahoo via the container's DDGS runtime. It does not use Bing RSS or DDGS auto mode. For a second, independent source, set `ZENTRALE_BRAVE_SEARCH_API_KEY` in the server environment. Zentrale uses the official Brave Search API only when Yahoo fails or has no relevant results, so a Yahoo hit does not consume API quota. Outside the container, set `ZENTRALE_DDGS_PYTHON` to the absolute Python executable in a virtual environment with `ddgs` installed. A configured Brave API also works on its own when no DDGS runtime is configured.
 
@@ -66,17 +63,12 @@ Start with unquoted keywords, including names. To distinguish namesakes, add a k
 
 Without a Brave key, a keyword search with one `site:` restriction can also surface relevant links from the site's public homepage. For an explicitly exact query, Yahoo can retry once with relaxed provider terms and filter the candidates against the requested phrase. A search uses at most one fallback and keeps its site restrictions. An empty result from a provider leaves the question open. Reading a result is a separate request.
 
-Under **Admin settings → Short chats**, choose where code runs and how long chats and VMs are kept. Unpinned chats are deleted after **45 days** by default, counting from creation or the most recent user message. A new user message restarts the full period. Pins prevent automatic deletion. When a pin is removed, the chat keeps whichever expires later: its existing deadline or half the configured period from unpinning. Deleting a chat removes its transcript, attachments, and temporary working files. Detached usage statistics are retained.
+Under **Admin settings → Short chats**, choose how long chats and existing VM workspaces are kept. Unpinned chats are deleted after **45 days** by default, counting from creation or the most recent user message. A new user message restarts the full period. Pins prevent automatic deletion. When a pin is removed, the chat keeps whichever expires later: its existing deadline or half the configured period from unpinning. Deleting a chat removes its transcript, attachments, and temporary working files. Detached usage statistics are retained.
 
-Code execution can be disabled, run on one managed MicroVM machine or pool, or run on **Zentrale (local)**. Each user gets one VM only when code execution is needed; chats have separate working directories and commands have no network inside the sandbox. Only explicitly selected attachments are staged for a command. The guest stops after inactivity but retains its disk until its configured lifetime expires (**7 days** from first allocation by default). At expiry, Zentrale removes that VM and its working files without deleting attachments already stored in a chat. The next code command creates a fresh VM. Changing the target does not migrate existing VMs; they must expire and be cleaned up on their old host before new ones can be created on the new target.
-
-The working directory and `/tmp` are private to the chat and persist across code calls. `/tmp/attachments` is recreated for each call. Save files intended for delivery in the working directory.
-
-The Fedora guest includes `uv`. Use `venv_create` to create a chat-local Python environment and install named PyPI wheel packages in one reviewed operation. It returns a Python path for subsequent `run_code` calls. The package installer has its own network-enabled sandbox with an empty workspace. Scripts run offline in the chat workspace.
-
-On Linux x86-64, the container includes the managed QEMU runner. To enable the local option, start the container with `--init --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)"` in addition to its usual arguments. The container's unprivileged process must be able to open the device; a privileged container is not required. In Compose, use `init: true`, `devices: ["/dev/kvm:/dev/kvm"]` and add the host KVM device's group ID under `group_add`. Zentrale offers the option only when its KVM/runner check passes. When local execution is enabled, Zentrale prepares a shared Fedora image with the standard tools in the background. The build needs access to the managed runner's artifact mirrors. A code call can still prepare its own guest if the shared image is pending. Local guests start at 4 GiB. QEMU with VirtIO-Mem can grow the guest on demand. Local workspaces and guest disks default to `/data/short-chat-vms` in the container (`ZENTRALE_SHORT_CHAT_VM_DIR` overrides this). Give that directory persistent space and keep it private to Zentrale.
-
-If **Code execution** reports `Permission denied` even though the container can list `/dev/kvm`, check that `id` inside the container includes the numeric group shown by `stat -c %g /dev/kvm`. After correcting `group_add`, recreate the service container (a restart alone does not apply new group settings). Keep the existing data volume.
+Short chats use Codex without a shell. Existing short-chat workspaces can still
+supply files through `deliver_file` until their configured VM lifetime expires.
+The original target is needed to read the workspace. Files already attached to
+a chat remain available until the chat is deleted.
 
 ## File shares
 

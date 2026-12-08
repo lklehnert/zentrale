@@ -22,7 +22,6 @@ import { AccountSettings } from "./account-settings";
 import { FileShareSettings } from "./file-share-settings";
 import { ShortChatSettings } from "./short-chat-settings";
 import { ShortChatMemorySettings } from "./short-chat-memory";
-import { PolicyHandoverSettings } from "./policy-handover-settings";
 
 type SettingsSection = { id: string; label: string; content: ReactNode };
 
@@ -157,12 +156,7 @@ export function AdminSettings({
     {
       id: "sharing",
       label: "Freigaben und Richtlinien",
-      content: (
-        <>
-          <FileShareSettings />
-          <PolicyHandoverSettings />
-        </>
-      ),
+      content: <FileShareSettings />,
     },
   ];
   if (initialAccount)

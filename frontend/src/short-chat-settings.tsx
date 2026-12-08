@@ -43,7 +43,7 @@ export function ShortChatSettings() {
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
       <p className="text-sm text-muted">
         {t(
-          "Lege fest, wie lange Kurzchats bleiben und wo sie bei Bedarf Code ausführen. Für Antworten und Dateifreigaben wird keine VM gestartet.",
+          "Lege fest, wie lange Kurzchats und vorhandene VM-Arbeitsdateien aufbewahrt werden.",
         )}
       </p>
       <Failure message={error} />
@@ -103,7 +103,7 @@ export function ShortChatSettings() {
           fields={[
             {
               key: "target",
-              label: t("Codeausführung"),
+              label: t("Ziel für vorhandene VM-Arbeitsdateien"),
               type: "select",
               description: localIssue
                 ? t("Zentrale (lokal) ist nicht verfügbar: {reason}", {
@@ -145,7 +145,7 @@ export function ShortChatSettings() {
               type: "number",
               required: true,
               description: t(
-                "Pro Benutzer wird erst bei Bedarf eine VM erstellt. Nach Ablauf werden VM und Arbeitsdateien entfernt; Chat-Anhänge bleiben im Chat.",
+                "Nach Ablauf werden vorhandene VMs und Arbeitsdateien entfernt. Chat-Anhänge bleiben erhalten.",
               ),
             },
           ]}

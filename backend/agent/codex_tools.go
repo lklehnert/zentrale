@@ -27,17 +27,7 @@ func (engine *Engine) codexTools(record domain.Agent) []providers.Tool {
 			Schema: objectSchema(map[string]any{"id": textProperty("Historical attachment ID from the conversation")}, "id"),
 		}})
 	}
-	var tools []providers.Tool
-	for _, tool := range engine.shortChatTools(record.ID) {
-		switch tool.Name {
-		case "run_code", "venv_create":
-			continue
-		case "share_read":
-			tool.Description = "Read a UTF-8 excerpt from a file in a connected share. Continue using nextOffset."
-		}
-		tools = append(tools, tool)
-	}
-	return tools
+	return engine.shortChatTools(record.ID)
 }
 
 func (turn *codexTurnProjection) callTool(ctx context.Context, message codexproxy.Message) error {
@@ -64,11 +54,7 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	if !available {
 		failure = errors.New("that tool is unavailable in this chat")
 	} else if request.Tool == humanizerAction {
-		var action interaction
-		action, failure = decodeNativeInteraction(providers.Call{Name: request.Tool, Arguments: request.Arguments})
-		if failure == nil {
-			result, failure = turn.engine.humanizeWithReview(ctx, turn.record, action, turn.confirmHumanizer)
-		}
+		result, failure = turn.engine.humanizeWithReview(ctx, turn.record, request.Arguments, turn.confirmHumanizer)
 	} else if request.Tool == "attachment_restore" {
 		attachment, _, err := turn.engine.Store.Attachment(turn.record.ID, stringArg(request.Arguments, "id"))
 		if err != nil {
@@ -97,8 +83,8 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	})
 }
 
-func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, _ domain.Agent, action interaction) error {
-	text, err := json.MarshalIndent(action.Arguments, "", "  ")
+func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, disclosure map[string]any) error {
+	text, err := json.MarshalIndent(disclosure, "", "  ")
 	if err != nil {
 		return err
 	}

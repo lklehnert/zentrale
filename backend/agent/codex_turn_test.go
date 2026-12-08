@@ -122,15 +122,15 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 	}
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		questions, err := engine.openQuestions(chat)
+		questions, err := engine.listAll("question", &chat.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(questions) == 1 {
-			if questions[0].Title != question {
+			if questions[0]["title"] != question || questions[0]["status"] != "open" {
 				t.Fatalf("unexpected question: %+v", questions[0])
 			}
-			if err := engine.AnswerQuestion(questions[0].ID, answer, "answered", ""); err != nil {
+			if err := engine.AnswerQuestion(questions[0]["id"].(string), answer, "answered", ""); err != nil {
 				t.Fatal(err)
 			}
 			break

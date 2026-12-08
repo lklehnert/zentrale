@@ -440,10 +440,10 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	engine.Provider = withTestGoalReviewer(providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
+	engine.Provider = providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
 		calls.Add(1)
 		return providers.Result{Text: "Repository inspected.", UsageKnown: true}, nil
-	}))
+	})
 	updates, unsubscribe := engine.Subscribe()
 	defer unsubscribe()
 	if err := engine.Prompt(record.ID, "Explain this repository"); err != nil {
@@ -466,7 +466,7 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 	if challenge.RepositorySourceID != fixture.source.ID || challenge.Fingerprint != remote.KeyFingerprint(public) {
 		t.Fatal("wrong repository challenge", challenge)
 	}
-	history, err := engine.loadHistory(record.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(history) != 1 || history[0].Content != "Explain this repository" || calls.Load() != 0 {
 		t.Fatal("failed checkout consumed the task or reached inference", history, err, calls.Load())
 	}
@@ -479,7 +479,7 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 	if final := waitForAgent(t, engine, record.ID); !strings.Contains(final.Error, "requires the built-in project MicroVM") {
 		t.Fatal("checkout did not reach isolated execution setup", final.Error)
 	}
-	history, err = engine.loadHistory(record.ID)
+	history, err = engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(history) != 1 || calls.Load() != 0 || fixture.clones.Load() != 1 {
 		t.Fatal("retry duplicated or lost work", history, err, calls.Load(), fixture.clones.Load())
 	}
