@@ -75,6 +75,21 @@ func TestCodexRoutesFileReadsAndCommandsToCredentialFreeExecutor(t *testing.T) {
 	if os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {
 		t.Skip("requires the pinned Codex binary and loopback HTTP")
 	}
+	for _, tc := range []struct {
+		model    string
+		codeMode bool
+	}{
+		{"gpt-5.5", false},
+		{"gpt-5.6-sol", true},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			testCodexRelay(t, tc.model, tc.codeMode)
+		})
+	}
+}
+
+func testCodexRelay(t *testing.T, model string, codeMode bool) {
+	t.Helper()
 	binary, err := exec.LookPath("codex")
 	if err != nil {
 		t.Fatal(err)
@@ -115,9 +130,13 @@ func TestCodexRoutesFileReadsAndCommandsToCredentialFreeExecutor(t *testing.T) {
 			})
 			item = map[string]any{"type": "function_call", "name": "exec_command",
 				"call_id": "relay-read", "arguments": string(arguments)}
+			if codeMode {
+				item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "relay-read",
+					"input": "text(await tools.exec_command(" + string(arguments) + "));"}
+			}
 		} else {
 			if !strings.Contains(string(request.Input), marker) {
-				t.Error("Codex did not read the file from the executor's workspace")
+				t.Errorf("Codex did not read the fixture file (missing host: %t)", strings.Contains(string(request.Input), "codex-code-mode-host"))
 			}
 			item = map[string]any{
 				"type": "message", "id": "relay-result", "role": "assistant",
@@ -145,7 +164,7 @@ func TestCodexRoutesFileReadsAndCommandsToCredentialFreeExecutor(t *testing.T) {
 		Provider: domain.Provider{
 			Kind: "openai", BaseURL: server.URL + "/v1", Credential: key,
 		},
-		Model: domain.LanguageModel{ID: "gpt-5.5"}, Relay: address, CacheKey: "test",
+		Model: domain.LanguageModel{ID: model}, Relay: address, CacheKey: "test",
 	})
 	if err != nil {
 		t.Fatal(err)

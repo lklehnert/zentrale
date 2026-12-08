@@ -278,13 +278,14 @@ selected model's catalog entry and Codex performs the assessment. This override
 uses the pinned Codex catalog's model metadata. Old reviewer selections on a
 different connection use Codex's default reviewer selection.
 
-The image packages the App Server and guest binary from
-[`backend/codexproxy/version`](../backend/codexproxy/version). When upgrading,
-change that pin and run the integration checks below. The image installs the
-guest binary from its bundled archive on first use. A manual installation can
-set `ZENTRALE_CODEX_BINARY` and point `ZENTRALE_CODEX_GUEST_ASSET` to the
-gzip-compressed executable for the guest architecture. Analytics, feedback
-and OTEL exports are disabled in both processes.
+The image packages the App Server, its sibling `codex-code-mode-host`, and the
+guest executor from [`backend/codexproxy/version`](../backend/codexproxy/version).
+When upgrading, change that pin and run the integration checks below. The image
+installs the guest binary from its bundled archive on first use. A manual
+installation can set `ZENTRALE_CODEX_BINARY` to the Codex executable with its
+matching sibling and point `ZENTRALE_CODEX_GUEST_ASSET` to the gzip-compressed
+executable for the guest architecture. Analytics, feedback and OTEL exports are
+disabled in both processes.
 
 The existing database retains chat IDs, transcripts, attachment bytes and
 access rules. On the first new turn, Zentrale seeds a Codex thread with a

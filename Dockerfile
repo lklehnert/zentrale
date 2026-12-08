@@ -22,20 +22,24 @@ COPY backend/codexproxy/version .
 RUN --mount=type=cache,target=/root/.npm \
     set -eu; \
     version=$(cat version); \
-    case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac; \
-    package=$(npm pack --silent "@openai/codex@${version}-linux-x64"); \
-    guest=package/vendor/x86_64-unknown-linux-musl/bin/codex; \
-    tar -xzf "$package" "$guest"; \
+    case "$TARGETARCH" in \
+        amd64) arch=x64; target=x86_64 ;; \
+        arm64) arch=arm64; target=aarch64 ;; \
+        *) exit 1 ;; \
+    esac; \
     mkdir /out; \
-    gzip -1c "$guest" > /out/codex-guest.gz; \
-    if [ "$arch" = x64 ]; then \
-        install -m 0755 "$guest" /out/codex; \
-    else \
-        package=$(npm pack --silent "@openai/codex@${version}-linux-arm64"); \
-        native=package/vendor/aarch64-unknown-linux-musl/bin/codex; \
-        tar -xzf "$package" "$native"; \
-        install -m 0755 "$native" /out/codex; \
-    fi
+    package=$(npm pack --silent "@openai/codex@${version}-linux-$arch"); \
+    native=package/vendor/$target-unknown-linux-musl/bin; \
+    tar -xzf "$package" -C /out --strip-components=4 "$native/codex" "$native/codex-code-mode-host"; \
+    test -x /out/codex; \
+    test -x /out/codex-code-mode-host; \
+    guest=/out/codex; \
+    if [ "$arch" != x64 ]; then \
+        package=$(npm pack --silent "@openai/codex@${version}-linux-x64"); \
+        guest=package/vendor/x86_64-unknown-linux-musl/bin/codex; \
+        tar -xzf "$package" "$guest"; \
+    fi; \
+    gzip -1c "$guest" > /out/codex-guest.gz
 
 FROM golang:1.27.3-bookworm AS backend
 RUN apt-get update \
@@ -71,6 +75,7 @@ COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentra
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb /usr/local/bin/import-duckdb
 COPY --from=codex /out/codex /usr/local/bin/codex
+COPY --from=codex /out/codex-code-mode-host /usr/local/bin/codex-code-mode-host
 COPY --from=codex /out/codex-guest.gz /opt/zentrale/codex-guest.gz
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=office-assets /out/office/ ./frontend/office/
