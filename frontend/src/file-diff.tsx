@@ -64,6 +64,7 @@ function patchLines(patch: string): DiffLine[] {
 const notices: Record<string, string> = {
   binary: "Für Binärdateien ist kein Text-Diff verfügbar.",
   too_large: "Die Datei ist für einen Text-Diff zu groß.",
+  preview_truncated: "Der Diff zeigt nur den Anfang der Änderung.",
   unavailable: "Der vorherige Dateiinhalt konnte nicht gelesen werden.",
   directory:
     "Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar.",

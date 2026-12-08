@@ -142,7 +142,7 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 			})
 		}
 	}
-	if settings, err := engine.ShortChatSettings(); err == nil && settings.enabled() {
+	if settings, err := engine.shortChatExecutionSettings(); err == nil && settings.enabled() {
 		tools = append(tools, providers.Tool{
 			Name:        domain.DeliverFileTool,
 			Description: "Retrieve a requested existing file from the former short-chat workspace and attach it to the conversation. Accepts one regular file up to 25 MiB.",

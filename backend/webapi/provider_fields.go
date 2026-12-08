@@ -476,7 +476,7 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 
 			created, err := server.Engine.CreateProjectTaskFor(
 				state(params.Context).user.ID, params.Args["projectId"].(string),
-				params.Args["name"].(string), mainChoice, approverChoice, options,
+				params.Args["name"].(string), mainChoice, options,
 			)
 
 			return mapOf(created), err

@@ -16,7 +16,7 @@ import (
 func TestProjectDeletionIncludesAllAgentFamiliesAndSources(t *testing.T) {
 	engine, main := testEngine(t, nil)
 	child := seedLegacyChild(t, engine, main, "Child")
-	second, err := engine.Create(main.ProjectID, "Another conversation", main.ProviderID, "approver-provider", "")
+	second, err := createTestAgent(engine, main.ProjectID, "Another conversation", main.ProviderID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestProjectDeletionAllowsOtherProjectsToWriteDuringPurge(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	other, err := engine.Create("unrelated", "Unrelated conversation", main.ProviderID, "approver-provider", "")
+	other, err := createTestAgent(engine, "unrelated", "Unrelated conversation", main.ProviderID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestProjectDeletionRejectsBusyWorkBeforeDeletingAnyFamily(t *testing.T) {
 	for _, busy := range []string{"worker", "job", "preparation", "editor"} {
 		t.Run(busy, func(t *testing.T) {
 			engine, main := testEngine(t, nil)
-			other, err := engine.Create(main.ProjectID, "Idle", main.ProviderID, "approver-provider", "")
+			other, err := createTestAgent(engine, main.ProjectID, "Idle", main.ProviderID)
 			if err != nil {
 				t.Fatal(err)
 			}

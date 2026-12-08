@@ -149,13 +149,13 @@ func (engine *Engine) loadShortChatPlacement(ownerID, machineID, poolID string) 
 	var placement shortChatVMPlacement
 	err := engine.Store.Load(shortChatVMKind, ownerID, &placement)
 	if errors.Is(err, sql.ErrNoRows) {
-		return shortChatVMPlacement{TargetMachineID: machineID, TargetPoolID: poolID}, false, nil
+		return placement, false, nil
 	}
 	if err != nil {
 		return placement, false, errors.New("could not load short-chat VM placement")
 	}
 	if placement.MemberID == "" || placement.TargetMachineID != machineID || placement.TargetPoolID != poolID {
-		// Never silently create a second VM or abandon the existing disk.
+		// Only the configured legacy target may supply files.
 		return placement, false, errors.New("short-chat VM is pinned to a different target; explicit migration is required")
 	}
 	return placement, true, nil

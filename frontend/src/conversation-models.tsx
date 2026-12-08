@@ -10,17 +10,11 @@ import { ModelChoiceForm } from "./models";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 
-const projectModelQuery = `query($agentId:String!,$projectId:String!) {
+const modelQuery = `query($agentId:String!,$projectId:String!,$project:Boolean!) {
   conversationModels(agentId:$agentId) {
-    main { providerId modelId reasoningLevel }
-    approver { providerId modelId reasoningLevel }
+    main { ${chatModelFields} }
+    approver @include(if:$project) { providerId modelId reasoningLevel }
   }
-  conversationModelPresets(agentId:$agentId) { providerId modelId reasoningLevel }
-  modelProviders(projectId:$projectId,includePersonal:true) { id name personal }
-}`;
-
-const chatModelQuery = `query($agentId:String!,$projectId:String!) {
-  conversationModels(agentId:$agentId) { main { ${chatModelFields} } }
   conversationModelPresets(agentId:$agentId) { ${chatModelFields} }
   modelProviders(projectId:$projectId,includePersonal:true) { id name personal }
 }`;
@@ -47,7 +41,7 @@ export function ConversationModelDialog({
     conversationModels: { main: ModelChoice; approver?: ModelChoice };
     conversationModelPresets?: ModelChoice[] | null;
     modelProviders: ModelProvider[];
-  }>(shortChat ? chatModelQuery : projectModelQuery, { agentId, projectId });
+  }>(modelQuery, { agentId, projectId, project: !shortChat });
   const providers = data?.modelProviders ?? [];
   const privateProviders = providers.filter((provider) => provider.personal);
   const reviewerProviders = providers.filter(

@@ -7398,22 +7398,6 @@
             }
           },
           {
-            "name": "shortChatLocalAvailable",
-            "type": {
-              "kind": "SCALAR",
-              "name": "Boolean",
-              "ofType": null
-            }
-          },
-          {
-            "name": "shortChatLocalIssue",
-            "type": {
-              "kind": "SCALAR",
-              "name": "String",
-              "ofType": null
-            }
-          },
-          {
             "name": "shortChatMemory",
             "type": {
               "kind": "OBJECT",
@@ -8110,42 +8094,6 @@
       {
         "fields": [
           {
-            "name": "local",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "Boolean",
-                "ofType": null
-              }
-            }
-          },
-          {
-            "name": "machineId",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "String",
-                "ofType": null
-              }
-            }
-          },
-          {
-            "name": "poolId",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "String",
-                "ofType": null
-              }
-            }
-          },
-          {
             "name": "retentionDays",
             "type": {
               "kind": "NON_NULL",
@@ -8177,30 +8125,6 @@
       {
         "fields": null,
         "inputFields": [
-          {
-            "name": "local",
-            "type": {
-              "kind": "SCALAR",
-              "name": "Boolean",
-              "ofType": null
-            }
-          },
-          {
-            "name": "machineId",
-            "type": {
-              "kind": "SCALAR",
-              "name": "String",
-              "ofType": null
-            }
-          },
-          {
-            "name": "poolId",
-            "type": {
-              "kind": "SCALAR",
-              "name": "String",
-              "ofType": null
-            }
-          },
           {
             "name": "retentionDays",
             "type": {

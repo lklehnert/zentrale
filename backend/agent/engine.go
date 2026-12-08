@@ -39,7 +39,6 @@ func JSON(value any) string {
 
 type runningJob struct {
 	cancel context.CancelFunc
-	done   chan struct{}
 
 	mu                sync.Mutex
 	job               domain.Job
@@ -85,7 +84,6 @@ type Engine struct {
 
 	mu             sync.Mutex
 	running        map[string]context.CancelFunc
-	wake           map[string]chan struct{}
 	inputRevisions map[string]uint64
 
 	stopRequested map[string]bool
@@ -154,7 +152,6 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		sideSlots:           make(chan struct{}, 8),
 		cancel:              cancel,
 		running:             make(map[string]context.CancelFunc),
-		wake:                make(map[string]chan struct{}),
 		inputRevisions:      make(map[string]uint64),
 
 		stopRequested: make(map[string]bool),

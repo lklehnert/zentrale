@@ -64,7 +64,7 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 		return delivery, err
 	}
 
-	settings, err := engine.ShortChatSettings()
+	settings, err := engine.shortChatExecutionSettings()
 	if err != nil || !settings.enabled() {
 		return delivery, errors.New("short-chat execution is disabled")
 	}

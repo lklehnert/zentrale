@@ -9,16 +9,39 @@ import {
   TextField,
   buttonVariants,
 } from "@heroui/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAPI } from "./api";
-import { browserLoginRedirectURI } from "./browser-login";
+import {
+  browserLoginRedirectURI,
+  type LoginProtocol,
+  useBrowserLogin,
+} from "./browser-login";
 import type { Provider, ProviderLogin } from "./generated";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 
 const loginFields =
   "id providerId method status verificationUrl userCode interval expiresAt error";
+
+const loginProtocol: LoginProtocol<ProviderLogin> = {
+  begin: (api, providerId) =>
+    api
+      .query<{ beginProviderLogin: ProviderLogin }>(
+        `mutation($providerId:String!,$redirectUri:String){beginProviderLogin(providerId:$providerId,redirectUri:$redirectUri){${loginFields}}}`,
+        { providerId, redirectUri: browserLoginRedirectURI() },
+      )
+      .then((result) => result.beginProviderLogin),
+  cancel: (api, _providerId, id) =>
+    api.query("mutation($id:String!){cancelProviderLogin(id:$id)}", { id }),
+  watch: (api, _providerId, id, onLogin, onError) =>
+    api.watch<{ providerLogin: ProviderLogin | null }>(
+      `query($id:String!){providerLogin(id:$id){${loginFields}}}`,
+      { id },
+      (result) => onLogin(result.providerLogin),
+      onError,
+    ),
+};
 
 export function ProviderSignIn({
   provider,
@@ -31,79 +54,15 @@ export function ProviderSignIn({
 }) {
   const api = useAPI();
   const { t, numberLocale } = useI18n();
-  const [login, setLogin] = useState<ProviderLogin>();
+  const { login, setLogin, error, restart } = useBrowserLogin(
+    provider.id,
+    loginProtocol,
+  );
   const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
   const codeInput = useRef<HTMLInputElement>(null);
   const finishButton = useRef<HTMLButtonElement>(null);
   const action = useAction();
-  const request = useRef<
-    | {
-        attempt: number;
-        providerId: string;
-        promise: Promise<{ beginProviderLogin: ProviderLogin }>;
-      }
-    | undefined
-  >(undefined);
-  const lifecycle = useRef(0);
-  const cancel = useCallback(
-    (id: string) =>
-      api
-        .query("mutation($id:String!){cancelProviderLogin(id:$id)}", { id })
-        .catch(() => {}),
-    [api],
-  );
-
-  useEffect(() => {
-    let active = true;
-    const generation = ++lifecycle.current;
-    setLogin(undefined);
-    setError("");
-    setCode("");
-    setCopied(false);
-    if (
-      request.current?.attempt !== attempt ||
-      request.current.providerId !== provider.id
-    ) {
-      request.current = {
-        attempt,
-        providerId: provider.id,
-        promise: api.query<{ beginProviderLogin: ProviderLogin }>(
-          `mutation($providerId:String!,$redirectUri:String){beginProviderLogin(providerId:$providerId,redirectUri:$redirectUri){${loginFields}}}`,
-          { providerId: provider.id, redirectUri: browserLoginRedirectURI() },
-        ),
-      };
-    }
-
-    const promise = request.current.promise;
-    promise
-      .then((result) => {
-        if (active) setLogin(result.beginProviderLogin);
-      })
-      .catch((error: Error) => {
-        if (active) setError(error.message);
-      });
-
-    return () => {
-      active = false;
-      queueMicrotask(() => {
-        if (
-          lifecycle.current !== generation &&
-          request.current?.promise === promise
-        ) {
-          return;
-        }
-
-        void promise
-          .then((result) => cancel(result.beginProviderLogin.id))
-          .catch(() => {});
-      });
-    };
-  }, [api, provider.id, attempt, cancel]);
-
-  const loginId = login?.id;
   useEffect(() => {
     // Completion removes the code/copy controls. Keep focus inside the modal
     // so Escape and keyboard navigation still work after a server-pushed login.
@@ -111,26 +70,9 @@ export function ProviderSignIn({
       finishButton.current?.focus({ preventScroll: true });
   }, [login?.status]);
   useEffect(() => {
-    if (!loginId) return;
-    // Device OAuth polling belongs to the server. One read-only subscription
-    // also receives manual/browser flow completion and expiry; no UI timers.
-    return api.watch<{ providerLogin: ProviderLogin | null }>(
-      `query($id:String!){providerLogin(id:$id){${loginFields}}}`,
-      { id: loginId },
-      (value) => {
-        if (value.providerLogin) {
-          setLogin(value.providerLogin);
-          setError("");
-        } else {
-          setLogin((previous) =>
-            previous ? { ...previous, status: "cancelled" } : previous,
-          );
-          setError("This login is no longer current; start again.");
-        }
-      },
-      (failure) => setError(failure.message),
-    );
-  }, [api, loginId]);
+    setCode("");
+    setCopied(false);
+  }, [provider.id, login?.id]);
 
   const failed = Boolean(
     error ||
@@ -272,10 +214,7 @@ export function ProviderSignIn({
       )}
       <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
         {failed && (
-          <Button
-            className="min-h-11"
-            onPress={() => setAttempt((value) => value + 1)}
-          >
+          <Button className="min-h-11" onPress={restart}>
             {t("Anmeldung erneut starten")}
           </Button>
         )}

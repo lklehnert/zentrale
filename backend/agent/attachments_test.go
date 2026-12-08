@@ -47,7 +47,7 @@ func TestAttachmentQueueReceiptsAndHistoryMetadata(t *testing.T) {
 		t.Fatal("queued input leaked into history", history, err)
 	}
 	engine.configMu.Lock()
-	delivered, err := engine.deliverInputs(record.ID, true)
+	delivered, err := engine.deliverInputs(record.ID)
 	engine.configMu.Unlock()
 	if err != nil || !delivered {
 		t.Fatal(delivered, err)

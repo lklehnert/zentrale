@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -13,39 +12,14 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func (engine *Engine) Create(projectID, name, providerID, approverProviderID, parentID string) (domain.Agent, error) {
-	return engine.CreateWithModels(projectID, name,
-		domain.ModelChoice{ProviderID: providerID},
-		domain.ModelChoice{ProviderID: approverProviderID}, parentID)
-}
-
-func (engine *Engine) CreateWithModels(projectID, name string, mainChoice, approverChoice domain.ModelChoice, parentID string) (domain.Agent, error) {
-	return engine.CreateWithModelsFor("", projectID, name, mainChoice, approverChoice, parentID)
-}
-
-func (engine *Engine) CreateWithModelsFor(
+func (engine *Engine) CreateProjectTaskFor(
 	userID, projectID, name string,
-	mainChoice, approverChoice domain.ModelChoice,
-	parentID string,
+	mainChoice domain.ModelChoice,
+	options ProjectTaskOptions,
 ) (domain.Agent, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
-	return engine.createWithModels(userID, projectID, name, mainChoice, approverChoice, parentID, nil)
-}
-
-// Caller holds configMu. A delegated task can commit its initial input and
-// retry receipt in the same transaction that publishes the child.
-func (engine *Engine) createWithModels(
-	userID, projectID, name string,
-	mainChoice, _ domain.ModelChoice,
-	parentID string,
-	_ *subagentSpawn,
-	options ...ProjectTaskOptions,
-) (domain.Agent, error) {
-	if parentID != "" {
-		return domain.Agent{}, errors.New("Codex manages the project's subagents")
-	}
 	if err := engine.projectEnvironmentAvailable(projectID); err != nil {
 		return domain.Agent{}, err
 	}
@@ -85,11 +59,9 @@ func (engine *Engine) createWithModels(
 		ModelID:        mainChoice.ModelID,
 		ReasoningLevel: mainChoice.ReasoningLevel,
 	}
-	if len(options) > 0 {
-		record.TaskSources = options[0].TaskSources
-		if options[0].SeparateWorktree {
-			record.TaskWorktreeID = record.ID
-		}
+	record.TaskSources = options.TaskSources
+	if options.SeparateWorktree {
+		record.TaskWorktreeID = record.ID
 	}
 	return record, engine.saveAgent(record)
 }
@@ -179,13 +151,6 @@ func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
 		return errors.New("this project is moving; wait for the move to finish")
 	}
 	engine.inputRevisions[agentID]++
-	if wakeChannel := engine.wake[agentID]; wakeChannel != nil {
-		select {
-		case wakeChannel <- struct{}{}:
-		default:
-		}
-	}
-
 	if engine.running[agentID] != nil {
 		engine.mu.Unlock()
 		return nil
@@ -193,7 +158,6 @@ func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
 
 	workerContext, cancel := context.WithCancel(engine.ctx)
 	engine.running[agentID] = cancel
-	engine.wake[agentID] = make(chan struct{}, 1)
 	engine.workers.Add(1)
 	engine.mu.Unlock()
 	if err := engine.beginAgentRun(agentID); err != nil {
@@ -237,7 +201,6 @@ func (engine *Engine) removeWorker(agentID string) {
 	defer engine.mu.Unlock()
 
 	delete(engine.running, agentID)
-	delete(engine.wake, agentID)
 }
 
 func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel context.CancelFunc) {
@@ -269,9 +232,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		clarified := !providers.IsCyberPolicyError(runError) || engine.deliverableInput(agentID)
 
 		if runError == nil && ctx.Err() == nil {
-			if err := engine.setInputStatus(agentID, "active", "completed"); err != nil {
-				runError = err
-			} else if next, err := engine.deliverInputs(agentID, true); err != nil {
+			if next, err := engine.deliverInputs(agentID); err != nil {
 				runError = err
 			} else if next {
 				engine.configMu.Unlock()
@@ -286,8 +247,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 				status = "paused"
 			}
 
-			_ = engine.setInputStatus(agentID, "active", status)
-			_ = engine.setInputStatus(agentID, "pending", status)
+			_ = engine.setInputStatus(agentID, status, "active", "pending")
 		}
 
 		// Keep the running pin while remote teardown runs, but let unrelated
@@ -330,7 +290,7 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 	}
 
 	// Process cancellation is not a user stop. Retain a restart marker even
-	// for notification-driven turns that have no active input or goal.
+	// for a run that has already consumed its input.
 	engine.mu.Lock()
 	explicitStop := engine.stopRequested[agentID]
 	engine.mu.Unlock()
@@ -348,38 +308,9 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 }
 
 func (engine *Engine) Stop(agentID string) error {
-	return engine.stopAgent(agentID, "Paused by the user", false)
-}
-
-func (engine *Engine) agentStop(agentID string) (agentStopRecord, error) {
-	var stop agentStopRecord
-	err := engine.Store.Load("agent_stop", agentID, &stop)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return stop, err
-}
-
-func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 	engine.configMu.Lock()
-	if byParent {
-		stop, err := engine.agentStop(agentID)
-		if err != nil || (stop.Requested && !stop.ByParent) {
-			engine.configMu.Unlock()
-			return err // Preserve a stronger user stop across a repeated stop request.
-		}
-	}
 	writes := []datastore.ResourceWrite{
-		{
-			Kind:   "agent_stop",
-			ID:     agentID,
-			Parent: agentID,
-			Value: agentStopRecord{
-				AgentID:   agentID,
-				Requested: true,
-				ByParent:  byParent,
-			},
-		},
+		agentStopWrite(agentID, true),
 	}
 
 	goal, err := engine.CurrentGoal(agentID)
@@ -389,7 +320,7 @@ func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 	}
 
 	if goal != nil && goal.Status == "active" {
-		goal.Status, goal.Reason = "paused", reason
+		goal.Status, goal.Reason = "paused", "Paused by the user"
 		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
 		goal.Revision++
 		goal.UpdatedAt = time.Now().UTC()

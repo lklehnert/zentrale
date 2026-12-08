@@ -76,11 +76,12 @@ test("a member can create a private short chat, not a project", async ({
     await page.goto("/#/projects");
     const denied = await page.request.post("/graphql", {
       data: {
-        query:
-          "{shortChatSettings{retentionDays} shortChatLocalAvailable shortChatLocalIssue}",
+        query: "{shortChatSettings{retentionDays}}",
       },
     });
-    expect((await denied.json()).errors).toHaveLength(3);
+    expect((await denied.json()).errors).toEqual([
+      expect.objectContaining({ path: ["shortChatSettings"] }),
+    ]);
     await page
       .getByRole("link", { name: "Neue Unterhaltung", exact: true })
       .click();
@@ -170,9 +171,6 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
       : 'mutation{login(password:"browser test password")}',
   );
 
-  const { shortChatLocalIssue } = await graphql<{
-    shortChatLocalIssue: string | null;
-  }>(page.request, "{shortChatLocalIssue}");
   await page.goto("/#/admin-settings/chat");
   const configure = page.getByRole("button", {
     name: "Kurzchats konfigurieren",
@@ -183,24 +181,6 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
   const lifetime = dialog.getByLabel("VM-Lebensdauer (Tage)");
   await expect(retention).toHaveValue("45");
   await expect(lifetime).toHaveValue("7");
-  if (shortChatLocalIssue !== null) {
-    await expect(
-      dialog.getByText(
-        `Zentrale (lokal) ist nicht verfügbar: ${shortChatLocalIssue}`,
-        {
-          exact: true,
-        },
-      ),
-    ).toBeVisible();
-  }
-
-  await dialog
-    .getByRole("button", { name: "Ziel für vorhandene VM-Arbeitsdateien" })
-    .click();
-  await expect(
-    page.getByRole("option", { name: "Zentrale (lokal)" }),
-  ).toHaveCount(shortChatLocalIssue === null ? 1 : 0);
-  await page.getByRole("option", { name: "Deaktiviert" }).click();
   await retention.fill("60");
   await lifetime.fill("14");
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();

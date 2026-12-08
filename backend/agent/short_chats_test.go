@@ -54,6 +54,12 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 	if record := waitForAgent(t, engine, chat.ID); record.Status != "idle" {
 		t.Fatalf("short chat did not finish: %+v", record)
 	}
+	messages := readBranchMessages(t, engine, chat.ID)
+	if len(messages) != 3 || messages[1].Role != "tool" || messages[1].ToolName != "knowledge_search" ||
+		!strings.Contains(messages[1].Wire, "ventilation") || !strings.Contains(messages[1].Content, reference) ||
+		messages[2].Role != "assistant" {
+		t.Fatalf("expected a tool step between the short-chat messages, got %+v", messages)
+	}
 }
 
 func TestShortChatRejectsGoalsAndSubagents(t *testing.T) {

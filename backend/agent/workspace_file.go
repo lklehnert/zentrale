@@ -41,15 +41,7 @@ func (engine *Engine) ReadWorkspaceFile(ctx context.Context, projectID, agentID,
 	if err := engine.projectEnvironmentAvailable(projectID); err != nil {
 		return err
 	}
-	machineID := record.MachineID
-	if machineID == "" && len(project.MachineIDs) == 1 {
-		machineID = project.MachineIDs[0]
-	}
-	pool, _, pooled := strings.Cut(machineID, "/")
-	if !slices.Contains(project.MachineIDs, machineID) && !(pooled && slices.Contains(project.PoolIDs, pool)) {
-		return ErrWorkspaceFileNotFound
-	}
-	directory, err := engine.Remote.KnownProjectDirectory(project, machineID)
+	machineID, directory, err := engine.workspaceLocation(record, project)
 	if err != nil {
 		return err
 	}
@@ -70,6 +62,19 @@ func (engine *Engine) ReadWorkspaceFile(ctx context.Context, projectID, agentID,
 	return streamWorkspaceFile(ctx, connection, command, limit, func(size int64, stream io.Reader) error {
 		return send(path.Base(relative), size, stream)
 	})
+}
+
+func (engine *Engine) workspaceLocation(record domain.Agent, project domain.Project) (string, string, error) {
+	machineID := record.MachineID
+	if machineID == "" && len(project.MachineIDs) == 1 {
+		machineID = project.MachineIDs[0]
+	}
+	pool, _, pooled := strings.Cut(machineID, "/")
+	if !slices.Contains(project.MachineIDs, machineID) && !(pooled && slices.Contains(project.PoolIDs, pool)) {
+		return "", "", ErrWorkspaceFileNotFound
+	}
+	directory, err := engine.Remote.KnownProjectDirectory(project, machineID)
+	return machineID, directory, err
 }
 
 // An empty root selects the guest filesystem and must be used only in VMCommand.

@@ -44,7 +44,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if _, err := engine.deliverShortChatFile(ctx, chat, "files/result.txt"); err == nil {
 		t.Fatal("delivery was allowed while short-chat execution was disabled")
 	}
-	settings := ShortChatSettings{MachineID: project.MachineIDs[0]}
+	settings := shortChatExecutionSettings{MachineID: project.MachineIDs[0]}
 	if err := engine.Store.SetSetting("short_chat_execution", JSON(settings)); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,9 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		t.Fatalf("new chat did not fail without remote work: reads=%d err=%v", reads.Load(), err)
 	}
 
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{RetentionDays: 60, VMLifetimeDays: 14}); err != nil {
+		t.Fatal(err)
+	}
 	placement := shortChatVMPlacement{TargetMachineID: settings.MachineID, MemberID: settings.MachineID, Stopped: true}
 	if err := engine.Store.Save(shortChatVMKind, owner, "", placement); err != nil {
 		t.Fatal(err)

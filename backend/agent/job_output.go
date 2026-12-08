@@ -13,9 +13,8 @@ import (
 )
 
 type jobCursor struct {
-	ID      string `json:"id"`
-	AgentID string `json:"agentId,omitempty"`
-	Offset  uint64 `json:"offset"`
+	ID     string `json:"id"`
+	Offset uint64 `json:"offset"`
 }
 
 type jobOutputCheckpoint struct {
@@ -116,19 +115,13 @@ func readJobWindow(
 	return text.String(), offset, omitted
 }
 
-// Read-only observers use explicit cursors, independent of the job owner's
-// default read position.
-func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, advanceCursor bool) (jobOutputResult, error) {
+func (engine *Engine) jobOutputPage(job domain.Job, running *runningJob, arguments map[string]any) (jobOutputResult, error) {
 	limit, err := outputInteger(arguments, "max_output_bytes", 8000, 256, 64000)
 	if err != nil {
 		return jobOutputResult{}, err
 	}
 
 	var checkpoint jobOutputCheckpoint
-	engine.mu.Lock()
-	running := engine.jobs[job.ID]
-	engine.mu.Unlock()
-
 	if running != nil {
 		running.mu.Lock()
 		job = running.job
@@ -139,12 +132,6 @@ func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, ad
 
 		running.mu.Unlock()
 	} else {
-		// The process may have finished while an input review or wait was in
-		// progress. Read its final status together with the persisted output.
-		if err := engine.Store.Load("job", job.ID, &job); err != nil {
-			return jobOutputResult{}, err
-		}
-
 		_ = engine.Store.Load("job_output", job.ID, &checkpoint)
 	}
 
@@ -155,18 +142,11 @@ func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, ad
 	}
 
 	cursor := jobCursor{ID: job.ID}
-	saved := jobCursor{ID: job.ID, AgentID: job.AgentID}
-	if advanceCursor {
-		_ = engine.Store.Load("job_cursor", job.ID, &saved)
-	}
-
 	if encoded := stringArg(arguments, "cursor"); encoded != "" {
 		cursor.Offset, err = decodeJobCursor(job.ID, encoded)
 		if err != nil {
 			return jobOutputResult{}, err
 		}
-	} else {
-		cursor.Offset = min(saved.Offset, checkpoint.Window.Total)
 	}
 
 	if cursor.Offset > checkpoint.Window.Total {
@@ -185,13 +165,6 @@ func (engine *Engine) jobOutputPage(job domain.Job, arguments map[string]any, ad
 
 	var omitted uint64
 	job.Output, cursor.Offset, omitted = readJobWindow(checkpoint.Window, cursor.Offset, limit, job.Status != "running")
-	if advanceCursor {
-		saved.Offset = max(saved.Offset, cursor.Offset)
-		if err := engine.Store.Save("job_cursor", job.ID, job.AgentID, saved); err != nil {
-			return jobOutputResult{}, err
-		}
-	}
-
 	result := jobOutputResult{
 		Job:          job,
 		NextCursor:   encodeJobCursor(job.ID, cursor.Offset),

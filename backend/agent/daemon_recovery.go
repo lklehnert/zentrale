@@ -82,7 +82,7 @@ func (engine *Engine) recoverDaemonJobs() error {
 		}
 		deadline := job.StartedAt.Add(time.Duration(job.TimeoutMS) * time.Millisecond)
 		ctx, cancel := context.WithDeadline(engine.ctx, deadline)
-		running := &runningJob{job: job, cancel: cancel, done: make(chan struct{}), output: &remote.OutputBuffer{}, sandbox: receipt.Sandbox}
+		running := &runningJob{job: job, cancel: cancel, output: &remote.OutputBuffer{}, sandbox: receipt.Sandbox}
 		engine.mu.Lock()
 		engine.jobs[job.ID] = running
 		engine.mu.Unlock()
@@ -105,7 +105,6 @@ func (engine *Engine) recoverDaemonJobs() error {
 				final := running.job
 				running.mu.Unlock()
 				_ = engine.Store.Save("job", job.ID, job.AgentID, final)
-				close(running.done)
 				engine.mu.Lock()
 				delete(engine.jobs, job.ID)
 				engine.mu.Unlock()

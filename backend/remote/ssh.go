@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -437,10 +436,6 @@ func PublicKey(raw []byte) (string, error) {
 	}
 
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), nil
-}
-
-func Encode(data string) string {
-	return base64.StdEncoding.EncodeToString([]byte(data))
 }
 
 // VerifyTrust applies later trust revocations to a reused SSH connection too.

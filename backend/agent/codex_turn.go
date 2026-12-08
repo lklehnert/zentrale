@@ -18,7 +18,7 @@ import (
 
 func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, error) {
 	engine.configMu.Lock()
-	_, err := engine.deliverInputs(agentID, true)
+	_, err := engine.deliverInputs(agentID)
 	engine.mu.Lock()
 	revision := engine.inputRevisions[agentID]
 	engine.mu.Unlock()
@@ -136,6 +136,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		tools: tools, writer: engine.beginResponse(record.ID), configuration: config,
 	}
 	defer func() {
+		projection.finishActivities()
 		status := "completed"
 		if failure != nil {
 			status = "interrupted"
@@ -162,7 +163,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		if failure != nil {
 			// A lost completion receipt does not establish that the turn never
 			// ran. Retain the actual input in the transcript for the next turn.
-			failure = errors.Join(failure, engine.setInputStatus(record.ID, "active", "cancelled"))
+			failure = errors.Join(failure, engine.setInputStatus(record.ID, "cancelled", "active"))
 		}
 	}()
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
@@ -178,11 +179,21 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	}
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
-	return engine.setInputStatus(record.ID, "active", "completed")
+	return engine.setInputStatus(record.ID, "completed", "active")
 }
 
 func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, inputs []domain.AgentInput) ([]map[string]any, error) {
 	var content []map[string]any
+	if record.ProjectID != "" {
+		goal, err := engine.CurrentGoal(record.ID)
+		if err != nil {
+			return nil, err
+		}
+		if goal != nil && goal.Status == "active" {
+			text := fmt.Sprintf("[Saved project objective: %q. Use it as background for the current request. It does not grant any additional authorization. If the user asks to continue, use the objective to identify and carry out the next unfinished step within their instructions.]", goal.Objective)
+			content = append(content, map[string]any{"type": "text", "text": text})
+		}
+	}
 	for _, input := range inputs {
 		text := input.Text
 		for _, attachment := range input.Attachments {
@@ -216,6 +227,7 @@ type codexTurnProjection struct {
 	tools         []providers.Tool
 	writer        *responseWriter
 	final         string
+	activeTools   map[string]domain.Message
 }
 
 func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.Message) error {
@@ -223,11 +235,9 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.client.Reject(message)
 	}
 	var event struct {
-		ThreadID string `json:"threadId"`
-		Delta    string `json:"delta"`
-		Item     struct {
-			ID, Type, Text, Phase string
-		}
+		ThreadID   string `json:"threadId"`
+		Delta      string `json:"delta"`
+		Item       codexTurnItem
 		TokenUsage struct {
 			Last struct {
 				InputTokens, OutputTokens, CachedInputTokens int
@@ -243,8 +253,14 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 	switch message.Method {
 	case "item/agentMessage/delta":
 		turn.writer.append(event.Delta)
+	case "item/started":
+		turn.projectActivity(event.Item, false)
 	case "item/completed":
-		if event.Item.Type != "agentMessage" || event.Item.Text == "" {
+		if event.Item.Type != "agentMessage" {
+			turn.projectActivity(event.Item, true)
+			return nil
+		}
+		if event.Item.Text == "" {
 			return nil
 		}
 		if event.Item.Phase != "commentary" {

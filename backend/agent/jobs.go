@@ -137,7 +137,6 @@ func (engine *Engine) runJob(
 	})
 
 	engine.Emit("job", final.AgentID, final)
-	close(running.done)
 	engine.mu.Lock()
 	delete(engine.jobs, final.ID)
 	engine.mu.Unlock()
@@ -218,37 +217,16 @@ func (engine *Engine) ownedJob(agentID, jobID string) (domain.Job, error) {
 	return job, nil
 }
 
-func (engine *Engine) stopOwnedJob(agentID, jobID string) (bool, error) {
-	job, err := engine.ownedJob(agentID, jobID)
-	if err != nil {
-		return false, err
-	}
-
-	engine.mu.Lock()
-	running := engine.jobs[jobID]
-	engine.mu.Unlock()
-
-	if job.Status == "running" {
-		if err := engine.Store.SaveResources([]datastore.ResourceWrite{jobStopWrite(job)}); err != nil {
-			return false, err
-		}
-	}
-	if running != nil {
-		running.cancel()
-	}
-	return true, nil
-}
-
-func (engine *Engine) pollJob(ctx context.Context, agentRecord domain.Agent, args map[string]any, snapshot bool) (any, error) {
-	if _, waits := args["wait_time_ms"]; snapshot && waits {
+func (engine *Engine) inspectJob(ctx context.Context, agentID string, args map[string]any) (any, error) {
+	if _, waits := args["wait_time_ms"]; waits {
 		return nil, errors.New("inspection job_poll does not accept wait_time_ms")
 	}
 	if _, grouped := args["ids"]; grouped {
-		return engine.pollJobGroup(ctx, agentRecord, args)
+		return engine.inspectJobGroup(ctx, agentID, args)
 	}
 	for key := range args {
 		switch key {
-		case "id", "wait_time_ms", "output", "cursor", "tail", "max_output_bytes":
+		case "id", "output", "cursor", "tail", "max_output_bytes":
 		default:
 			return nil, fmt.Errorf("unknown job_poll option %q", key)
 		}
@@ -256,10 +234,6 @@ func (engine *Engine) pollJob(ctx context.Context, agentRecord domain.Agent, arg
 	id := stringArg(args, "id")
 	if id == "" {
 		return nil, errors.New("job_poll requires id or ids")
-	}
-	wait, err := outputInteger(args, "wait_time_ms", 0, 0, 30000)
-	if err != nil {
-		return nil, err
 	}
 	output, _ := args["output"].(bool)
 	if value, provided := args["output"]; provided {
@@ -275,44 +249,37 @@ func (engine *Engine) pollJob(ctx context.Context, agentRecord domain.Agent, arg
 		}
 	}
 
-	job, err := engine.ownedJob(agentRecord.ID, id)
+	job, running, err := engine.jobSnapshot(agentID, id)
 	if err != nil {
 		return nil, err
 	}
-	engine.mu.Lock()
-	running := engine.jobs[id]
-	steering := engine.wake[agentRecord.ID]
-	engine.mu.Unlock()
-
-	if running != nil {
-		if wait > 0 {
-			timer := time.NewTimer(time.Duration(wait) * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-running.done:
-			case <-timer.C:
-			case <-steering:
-				return map[string]string{"status": "interrupted", "reason": "new conversation input"}, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		}
-		running.mu.Lock()
-		job = running.job
-		running.mu.Unlock()
-	} else if job.Status == "running" {
-		// The worker may finish between the database read and the local snapshot.
-		job, err = engine.ownedJob(agentRecord.ID, id)
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	if output {
-		return engine.jobOutputPage(job, args, !snapshot)
+		return engine.jobOutputPage(job, running, args)
 	}
 	job.Output = ""
 	return job, nil
+}
+
+func (engine *Engine) jobSnapshot(agentID, id string) (domain.Job, *runningJob, error) {
+	job, err := engine.ownedJob(agentID, id)
+	if err != nil {
+		return job, nil, err
+	}
+	engine.mu.Lock()
+	running := engine.jobs[id]
+	engine.mu.Unlock()
+	if running != nil {
+		running.mu.Lock()
+		job = running.job
+		running.mu.Unlock()
+		if job.AgentID != agentID {
+			return domain.Job{}, nil, errors.New("job belongs to another agent")
+		}
+	} else if job.Status == "running" {
+		// The worker may finish between the database read and the local snapshot.
+		job, err = engine.ownedJob(agentID, id)
+	}
+	return job, running, err
 }
 
 func (engine *Engine) cleanupVenvsIfIdle(agentID string) {
@@ -332,15 +299,21 @@ func (engine *Engine) cleanupVenvsIfIdle(agentID string) {
 	}
 }
 
-// StopJob is the single-user application's explicit user control. Agent tool
-// calls to stopOwnedJob use the requesting agent as the owner.
 func (engine *Engine) StopJob(jobID string) error {
 	var job domain.Job
 	if err := engine.Store.Load("job", jobID, &job); err != nil {
 		return err
 	}
-
-	_, err := engine.stopOwnedJob(job.AgentID, jobID)
-
-	return err
+	engine.mu.Lock()
+	running := engine.jobs[jobID]
+	engine.mu.Unlock()
+	if job.Status == "running" {
+		if err := engine.Store.SaveResources([]datastore.ResourceWrite{jobStopWrite(job)}); err != nil {
+			return err
+		}
+	}
+	if running != nil {
+		running.cancel()
+	}
+	return nil
 }

@@ -743,8 +743,6 @@ export type Query = {
   sandboxStatuses: Array<SandboxStatus | null> | null;
   shortChat: Agent | null;
   shortChatDocuments: Array<ShortChatDocument | null> | null;
-  shortChatLocalAvailable: boolean | null;
-  shortChatLocalIssue: string | null;
   shortChatMemory: ShortChatMemory | null;
   shortChatModelOptions: ModelPresetPolicy | null;
   shortChats: Array<Agent | null> | null;
@@ -794,16 +792,10 @@ export type ShortChatMemoryEntry = {
   updatedAt: string;
 };
 export type ShortChatSettings = {
-  local: boolean;
-  machineId: string;
-  poolId: string;
   retentionDays: number;
   vmLifetimeDays: number;
 };
 export type ShortChatSettingsInput = {
-  local?: boolean | null;
-  machineId?: string | null;
-  poolId?: string | null;
   retentionDays?: number | null;
   vmLifetimeDays?: number | null;
 };

@@ -14,30 +14,15 @@ export function ShortChatSettings() {
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const { data, error } = useQuery<{
     shortChatSettings: {
-      local: boolean;
-      machineId: string;
-      poolId: string;
       retentionDays: number;
       vmLifetimeDays: number;
     };
-    shortChatLocalIssue: string | null;
     shortChatSystemPrompt: string;
-    projectTargets: { id: string; name: string; kind: string }[];
   }>(
-    "query{shortChatSettings{local machineId poolId retentionDays vmLifetimeDays} shortChatLocalIssue shortChatSystemPrompt projectTargets{id name kind}}",
+    "query{shortChatSettings{retentionDays vmLifetimeDays} shortChatSystemPrompt}",
   );
 
   const settings = data?.shortChatSettings;
-  const localIssue = data?.shortChatLocalIssue;
-  const localAvailable = localIssue === null;
-  const active = settings?.local
-    ? "local"
-    : settings?.machineId
-      ? `machine:${settings.machineId}`
-      : settings?.poolId
-        ? `pool:${settings.poolId}`
-        : "off";
-
   return (
     <section className="space-y-3">
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
@@ -96,40 +81,10 @@ export function ShortChatSettings() {
         <Editor
           title={t("Kurzchats konfigurieren")}
           initial={{
-            target: active,
             retentionDays: settings.retentionDays,
             vmLifetimeDays: settings.vmLifetimeDays,
           }}
           fields={[
-            {
-              key: "target",
-              label: t("Ziel für vorhandene VM-Arbeitsdateien"),
-              type: "select",
-              description: localIssue
-                ? t("Zentrale (lokal) ist nicht verfügbar: {reason}", {
-                    reason: localIssue,
-                  })
-                : undefined,
-              options: [
-                { key: "off", label: t("Deaktiviert") },
-                ...(localAvailable || settings.local
-                  ? [
-                      {
-                        key: "local",
-                        label: t(
-                          localAvailable
-                            ? "Zentrale (lokal)"
-                            : "Zentrale (KVM nicht verfügbar)",
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(data?.projectTargets ?? []).map(({ id, name, kind }) => ({
-                  key: `${kind}:${id}`,
-                  label: `${t(kind === "pool" ? "Pool" : "Fernmaschine")}: ${name}`,
-                })),
-              ],
-            },
             {
               key: "retentionDays",
               label: t("Chat-Aufbewahrung (Tage)"),
@@ -150,8 +105,7 @@ export function ShortChatSettings() {
             },
           ]}
           onClose={() => setOpen(false)}
-          onSave={async ({ target, retentionDays, vmLifetimeDays }) => {
-            const selection = String(target ?? "off");
+          onSave={async ({ retentionDays, vmLifetimeDays }) => {
             const keepChats = Number(retentionDays);
             const keepVMs = Number(vmLifetimeDays);
             if (
@@ -162,18 +116,11 @@ export function ShortChatSettings() {
               throw new Error(t("Gib ganze Tage zwischen 1 und 3650 ein."));
             }
             return api.mutate(
-              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){local machineId poolId retentionDays vmLifetimeDays}}",
+              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){retentionDays vmLifetimeDays}}",
               {
                 input: {
-                  local: selection === "local",
                   retentionDays: keepChats,
                   vmLifetimeDays: keepVMs,
-                  machineId: selection.startsWith("machine:")
-                    ? selection.slice(8)
-                    : "",
-                  poolId: selection.startsWith("pool:")
-                    ? selection.slice(5)
-                    : "",
                 },
               },
             );

@@ -8,27 +8,11 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/remote"
 )
 
 func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields) {
 	server := builder.server
 	chatType := builder.output(reflect.TypeFor[domain.Agent]())
-	queries["shortChatLocalAvailable"] = &graphql.Field{
-		Type: graphql.Boolean,
-		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			return remote.CheckLocalShortChat(params.Context) == nil, nil
-		}),
-	}
-	queries["shortChatLocalIssue"] = &graphql.Field{
-		Type: graphql.String,
-		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			if err := remote.CheckLocalShortChat(params.Context); err != nil {
-				return err.Error(), nil
-			}
-			return nil, nil
-		}),
-	}
 	queries["shortChatSettings"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[agent.ShortChatSettings]()),
 		Resolve: adminOnly(func(_ graphql.ResolveParams) (any, error) {

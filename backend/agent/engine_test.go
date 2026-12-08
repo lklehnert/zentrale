@@ -192,7 +192,7 @@ func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent)
 	}
 
 	t.Cleanup(engine.Close)
-	mainAgent, err := engine.Create("project", "Main", "main-provider", "approver-provider", "")
+	mainAgent, err := createTestAgent(engine, "project", "Main", "main-provider")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,36 +262,37 @@ func waitForAgent(t *testing.T, engine *Engine, agentID string) domain.Agent {
 	}
 }
 
-func TestJobWaitIsInterruptedByUserInput(t *testing.T) {
-	engine, mainAgent := testEngine(t, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+func createTestAgent(engine *Engine, projectID, name, providerID string) (domain.Agent, error) {
+	return engine.CreateProjectTaskFor("", projectID, name, domain.ModelChoice{ProviderID: providerID}, ProjectTaskOptions{})
+}
 
-	running := &runningJob{
-		cancel: cancel,
-		done:   make(chan struct{}),
-		job:    domain.Job{ID: "job", AgentID: mainAgent.ID, Status: "running"},
-	}
-	if err := engine.Store.Save("job", "job", mainAgent.ID, running.job); err != nil {
+func TestInspectJobGroup(t *testing.T) {
+	engine, mainAgent := testEngine(t, nil)
+	job := domain.Job{ID: "job", AgentID: mainAgent.ID, Status: "running"}
+	if err := engine.Store.Save("job", job.ID, mainAgent.ID, job); err != nil {
 		t.Fatal(err)
 	}
-
 	engine.mu.Lock()
-	engine.jobs["job"] = running
-	engine.wake[mainAgent.ID] = make(chan struct{}, 1)
-	engine.wake[mainAgent.ID] <- struct{}{}
+	engine.jobs[job.ID] = &runningJob{job: job, cancel: func() {}}
 	engine.mu.Unlock()
-	result, err := engine.pollJob(ctx, mainAgent, map[string]any{"id": "job", "wait_time_ms": 30000, "output": true}, false)
+
+	args := map[string]any{"ids": []any{job.ID}}
+	result, err := engine.Inspect(context.Background(), mainAgent, "job_poll", args)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if result.(map[string]string)["status"] != "interrupted" {
-		t.Fatal("new instruction did not interrupt wait")
+	snapshot := result.(map[string]any)
+	statuses := snapshot["jobs"].([]jobSnapshotStatus)
+	if len(statuses) != 1 || statuses[0].ID != job.ID || statuses[0].Status != "running" ||
+		!statuses[0].Tracked || snapshot["timedOut"] != false {
+		t.Fatalf("unexpected snapshot: %#v", snapshot)
 	}
-
-	if _, err := engine.stopOwnedJob("other-agent", "job"); err == nil {
-		t.Fatal("another agent stopped the job")
+	if _, err := engine.Inspect(context.Background(), domain.Agent{ID: "other"}, "job_poll", args); err == nil {
+		t.Fatal("another agent could inspect the job")
+	}
+	args["wait_time_ms"] = 0
+	if _, err := engine.Inspect(context.Background(), mainAgent, "job_poll", args); err == nil {
+		t.Fatal("inspection accepted wait_time_ms")
 	}
 }
 

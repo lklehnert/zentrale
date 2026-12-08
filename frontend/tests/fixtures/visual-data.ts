@@ -82,7 +82,7 @@ export const config = {
   gitConnections,
   users: [],
   fileShares: [],
-  shortChatSettings: { machineId: "", poolId: "" },
+  shortChatSettings: { retentionDays: 45, vmLifetimeDays: 7 },
   commitIdentity: { name: "Entwicklungsteam", email: "dev@example.org" },
   sandboxStatuses: [
     {

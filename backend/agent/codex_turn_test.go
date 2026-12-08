@@ -11,10 +11,69 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
+
+func TestCodexProjectsNativeToolSteps(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{
+		engine: engine, record: record, threadID: "test-thread",
+		writer: engine.beginResponse(record.ID),
+	}
+	send := func(method, item string) {
+		t.Helper()
+		if err := turn.handle(t.Context(), codexproxy.Message{
+			Method: method, Params: json.RawMessage(`{"threadId":"test-thread","item":` + item + `}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("item/started", `{"type":"webSearch","id":"search","query":""}`)
+	started := readBranchMessages(t, engine, record.ID)
+	if len(started) != 1 || started[0].Content != `{"status":"running"}` {
+		t.Fatalf("missing live search step: %+v", started)
+	}
+	send("item/completed", `{"type":"webSearch","id":"search","query":"Fixture query","results":[{"title":"Fixture result"}]}`)
+	send("item/completed", `{"type":"webSearch","id":"fetch","action":{"type":"openPage","url":"https://example.test/"}}`)
+	send("item/completed", `{"type":"commandExecution","id":"command","command":"git status","status":"completed","exitCode":0,"aggregatedOutput":"clean working tree"}`)
+	send("item/started", `{"type":"imageView","id":"image","path":"preview.png"}`)
+	turn.finishActivities()
+
+	messages := readBranchMessages(t, engine, record.ID)
+	if len(messages) != 4 || messages[0].ID != started[0].ID || !messages[0].CreatedAt.Equal(started[0].CreatedAt) ||
+		messages[0].ToolName != "web_search" || !strings.Contains(messages[0].Wire, "Fixture query") ||
+		!strings.Contains(messages[0].Content, "Fixture result") ||
+		messages[1].ToolName != "web_read" || !strings.Contains(messages[1].Wire, "https://example.test/") ||
+		messages[2].ToolName != "exec" || !strings.Contains(messages[2].Content, "clean working tree") ||
+		messages[3].Content != `{"status":"interrupted"}` {
+		t.Fatalf("unexpected native tool timeline: %+v", messages)
+	}
+}
+
+func TestCodexReceivesActiveProjectGoalAsContext(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	goal := domain.Goal{
+		ID: NewID(), AgentID: record.ID, Status: "active", Objective: "Correct the remaining folds",
+	}
+	input := []domain.AgentInput{{Text: "Keep going"}}
+	for _, status := range []string{"active", "paused"} {
+		goal.Status = status
+		if err := engine.Store.SaveResources(goalWrites(goal)); err != nil {
+			t.Fatal(err)
+		}
+		content, err := engine.codexInput(t.Context(), record, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(JSON(content), goal.Objective) != (status == "active") ||
+			content[len(content)-1]["text"] != input[0].Text {
+			t.Fatalf("unexpected input with %s goal: %v", status, content)
+		}
+	}
+}
 
 func useCodexTestProvider(t *testing.T, engine *Engine, provider providers.Client) {
 	t.Helper()

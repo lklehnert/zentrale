@@ -98,15 +98,7 @@ func (engine *Engine) CancelGoal(agentID, goalID string) error {
 	record.Status, record.Error = "stopped", ""
 	writes = append(writes,
 		datastore.ResourceWrite{Kind: "agent", ID: agentID, Parent: record.ProjectID, Value: record},
-		datastore.ResourceWrite{
-			Kind:   "agent_stop",
-			ID:     agentID,
-			Parent: agentID,
-			Value: agentStopRecord{
-				AgentID:   agentID,
-				Requested: true,
-			},
-		},
+		agentStopWrite(agentID, true),
 	)
 
 	inputs, err := engine.Store.AgentInputs(agentID)
@@ -117,12 +109,7 @@ func (engine *Engine) CancelGoal(agentID, goalID string) error {
 	for _, input := range inputs {
 		if input.Status == "active" || input.Status == "blocked" || input.Status == "paused" {
 			input.Status = "cancelled"
-			writes = append(writes, datastore.ResourceWrite{
-				Kind:   "agent_input",
-				ID:     input.ID,
-				Parent: agentID,
-				Value:  input,
-			})
+			writes = append(writes, agentInputWrite(agentID, input))
 		}
 	}
 

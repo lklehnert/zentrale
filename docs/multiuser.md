@@ -71,7 +71,7 @@ Under **Admin settings → Short chats**, choose how long chats and existing VM 
 
 Short chats use Codex without a shell. Existing short-chat workspaces can still
 supply files through `deliver_file` until their configured VM lifetime expires.
-The original target is needed to read the workspace. Files already attached to
+Zentrale reads these files from the previously configured target. Files already attached to
 a chat remain available until the chat is deleted.
 
 ## File shares

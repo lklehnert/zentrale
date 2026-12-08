@@ -30,7 +30,7 @@ func TestModelReasoningPersistsAndPropagates(t *testing.T) {
 	if stored.Main.ReasoningLevel != "xhigh" {
 		t.Fatalf("defaults: %#v", stored)
 	}
-	record, err := engine.CreateWithModels(existing.ProjectID, "Reasoning agent", domain.ModelChoice{}, domain.ModelChoice{}, "")
+	record, err := engine.CreateProjectTaskFor("", existing.ProjectID, "Reasoning agent", domain.ModelChoice{}, ProjectTaskOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestExplicitReasoningForUnknownModelPersistsAndReachesInference(t *testing.
 	if err != nil || stored != defaults {
 		t.Fatalf("reasoning overrides lost on reload: %#v, %v", stored, err)
 	}
-	record, err := engine.CreateWithModels(existing.ProjectID, "Custom reasoning agent", domain.ModelChoice{}, domain.ModelChoice{}, "")
+	record, err := engine.CreateProjectTaskFor("", existing.ProjectID, "Custom reasoning agent", domain.ModelChoice{}, ProjectTaskOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

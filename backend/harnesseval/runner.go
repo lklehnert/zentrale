@@ -297,7 +297,7 @@ func runCase(
 		return
 	}
 
-	record, err = engine.CreateWithModels(project.ID, "Evaluation "+task.id, model, plan.Approver, "")
+	record, err = engine.CreateProjectTaskFor("", project.ID, "Evaluation "+task.id, model, agent.ProjectTaskOptions{})
 	if err != nil {
 		result.Error = err.Error()
 		return

@@ -886,7 +886,6 @@ Object.assign(english, {
   Hauptagent: "Main agent",
   "Modelle ändern": "Change models",
   "Modelle der Unterhaltung": "Conversation models",
-  "Modell-Defaults speichern": "Save model defaults",
   "Ein Sprachmodell auswählen.": "Select a language model.",
   "Provider verbinden, verfügbare Modelle laden und anschließend die globalen Modell-Defaults festlegen.":
     "Connect providers, load available models, then choose the global model defaults.",
@@ -1073,16 +1072,10 @@ Object.assign(english, {
   "Kurzchats konfigurieren": "Configure short chats",
   "Lege fest, wie lange Kurzchats und vorhandene VM-Arbeitsdateien aufbewahrt werden.":
     "Choose how long to keep short chats and existing VM workspace files.",
-  "Zentrale (lokal)": "Zentrale (local)",
-  "Zentrale (KVM nicht verfügbar)": "Zentrale (KVM unavailable)",
-  "Zentrale (lokal) ist nicht verfügbar: {reason}":
-    "Zentrale (local) is unavailable: {reason}",
   "Chat-Aufbewahrung (Tage)": "Chat retention (days)",
   "Gepinnte Chats bleiben erhalten. Eine neue Nachricht startet die volle Frist neu. Nach dem Entpinnen bleibt mindestens die halbe Frist.":
     "Pinned chats are kept. A new message restarts the full period. Unpinning leaves at least half the period.",
   "VM-Lebensdauer (Tage)": "VM lifetime (days)",
-  "Ziel für vorhandene VM-Arbeitsdateien":
-    "Location of existing VM workspace files",
   "Nach Ablauf werden vorhandene VMs und Arbeitsdateien entfernt. Chat-Anhänge bleiben erhalten.":
     "Existing VMs and workspace files are removed when they expire. Chat attachments are kept.",
   "Gib ganze Tage zwischen 1 und 3650 ein.":
@@ -1430,11 +1423,9 @@ Object.assign(english, {
     "New agents use the main model for tasks and the auto-approver for permissions. Existing agents keep their models.",
   "Bearbeitet die Aufgabe": "Works on the task",
   "Prüft Aktionen und Zugriffe": "Reviews actions and access",
-  "Noch nicht ausgewählt": "Not selected yet",
   Ändern: "Change",
   Verwerfen: "Discard",
   "Nicht gespeicherte Änderungen": "Unsaved changes",
-  "Hauptmodell auswählen": "Choose main model",
   "Auto-Approver auswählen": "Choose auto-approver",
   "Verbinde einen Zugang, entdecke seine Modelle und wähle die Modelle für deine Agenten.":
     "Connect an account, explore its models and choose models for your agents.",
@@ -1481,6 +1472,16 @@ Object.assign(english, {
   "USD / 1 Mio.": "USD / 1M",
   Preise: "Pricing",
   Aktualisieren: "Refresh",
+  "Arbeitsbaum anzeigen": "Show working tree",
+  "Aufgezeichnete Diffs": "Recorded diffs",
+  "Keine Änderungen im Arbeitsbaum.": "No changes in the working tree.",
+  "Die Änderungsliste wurde gekürzt.": "The change list was truncated.",
+  "Für diese Datei ist kein aktueller Diff verfügbar.":
+    "No current diff is available for this file.",
+  "Der Diff zeigt nur den Anfang der Änderung.":
+    "The diff shows only the beginning of the change.",
+  "Der Arbeitsbaum konnte nicht gelesen werden.":
+    "The working tree could not be read.",
 });
 
 Object.assign(english, {

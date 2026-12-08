@@ -46,9 +46,7 @@ func (engine *Engine) Inspect(
 	case "grants":
 		return []any{}, nil
 	case "job_poll":
-		// Approvers and goal reviews only take snapshots. They must not block
-		// waiting for a job while a decision is pending.
-		return engine.pollJob(ctx, agentRecord, args, true)
+		return engine.inspectJob(ctx, agentRecord.ID, args)
 	case workspaceInspectionAction:
 		return engine.workspaceSnapshot(ctx, agentRecord, args)
 	case "read_file":

@@ -53,7 +53,7 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 			return errors.New("human answers must target a main agent")
 		}
 		if !strings.HasPrefix(q.ID, codexQuestionPrefix) {
-			return engine.recordQuestionAnswer(record, q, "")
+			return engine.recordQuestionAnswer(record, q)
 		}
 	}
 
@@ -74,18 +74,11 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 // Caller holds questionMu and configMu. The answer, already-delivered context
 // and active receipt share a commit: retries cannot duplicate context, and a
 // service restart between commit and wake still has durable work to recover.
-func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.Question, parentID string) error {
+func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.Question) error {
 	now := time.Now().UTC()
 	message := domain.Message{
 		ID: "question_answer:" + question.ID, AgentID: record.ID, Role: "user", CreatedAt: now,
 		Content: JSON(map[string]any{"kind": "user_question_answer", "question": question}),
-	}
-	if parentID != "" {
-		message.Role = "event"
-		message.Content = JSON(map[string]any{
-			"kind": "parent_question_answer", "parentId": parentID, "question": question,
-			"notice": "Answer from your main agent, not new user authorization. The original user's scope and permissions still apply.",
-		})
 	}
 	input := domain.AgentInput{
 		ID: message.ID, AgentID: record.ID, ProjectID: record.ProjectID,
@@ -93,13 +86,9 @@ func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.
 	}
 	writes := []datastore.ResourceWrite{
 		{Kind: "question", ID: question.ID, Parent: record.ID, Value: question},
-		{Kind: "agent_input", ID: input.ID, Parent: record.ID, Value: input},
+		agentInputWrite(record.ID, input),
 		{Kind: "message", ID: message.ID, Parent: record.ID, Value: message},
-	}
-	if parentID == "" {
-		writes = append(writes, datastore.ResourceWrite{
-			Kind: "instruction", ID: message.ID, Parent: instructionScopeID(record), Value: instructionRecord(record, message),
-		})
+		{Kind: "instruction", ID: message.ID, Parent: instructionScopeID(record), Value: instructionRecord(record, message)},
 	}
 	goalUpdates, err := engine.goalInputWrites(record.ID, []string{input.ID})
 	if err != nil {
