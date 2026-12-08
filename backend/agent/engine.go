@@ -95,15 +95,16 @@ type Engine struct {
 	subscribers   map[chan domain.Event]bool
 	liveResponses map[string]domain.LiveResponse
 
-	configMu            sync.Mutex
-	projectGates        keylock.Group
-	projectOperations   map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
-	projectDeletionWake chan struct{}
-	attachmentGate      chan struct{}
-	sideSlots           chan struct{}
-	openSideThreads     sync.Map // Side thread ID -> locally open session.
-	codexQuestionWake   sync.Map // Chat ID -> wakeup for its pending Codex request.
-	questionMu          sync.Mutex
+	configMu             sync.Mutex
+	projectGates         keylock.Group
+	projectOperations    map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
+	projectDeletionWake  chan struct{}
+	attachmentGate       chan struct{}
+	sideSlots            chan struct{}
+	openSideThreads      sync.Map // Side thread ID -> locally open session.
+	codexQuestionWake    sync.Map // Chat ID -> wakeup for its pending Codex request.
+	codexActivityImports keylock.Group
+	questionMu           sync.Mutex
 
 	usageReservations usageReservations
 

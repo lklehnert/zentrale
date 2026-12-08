@@ -1472,16 +1472,6 @@ Object.assign(english, {
   "USD / 1 Mio.": "USD / 1M",
   Preise: "Pricing",
   Aktualisieren: "Refresh",
-  "Arbeitsbaum anzeigen": "Show working tree",
-  "Aufgezeichnete Diffs": "Recorded diffs",
-  "Keine Änderungen im Arbeitsbaum.": "No changes in the working tree.",
-  "Die Änderungsliste wurde gekürzt.": "The change list was truncated.",
-  "Für diese Datei ist kein aktueller Diff verfügbar.":
-    "No current diff is available for this file.",
-  "Der Diff zeigt nur den Anfang der Änderung.":
-    "The diff shows only the beginning of the change.",
-  "Der Arbeitsbaum konnte nicht gelesen werden.":
-    "The working tree could not be read.",
 });
 
 Object.assign(english, {

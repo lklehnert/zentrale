@@ -26,29 +26,33 @@ func TestCodexProjectsNativeToolSteps(t *testing.T) {
 	send := func(method, item string) {
 		t.Helper()
 		if err := turn.handle(t.Context(), codexproxy.Message{
-			Method: method, Params: json.RawMessage(`{"threadId":"test-thread","item":` + item + `}`),
+			Method: method, Params: json.RawMessage(`{"threadId":"test-thread","turnId":"test-turn","item":` + item + `}`),
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	send("item/started", `{"type":"webSearch","id":"search","query":""}`)
 	started := readBranchMessages(t, engine, record.ID)
-	if len(started) != 1 || started[0].Content != `{"status":"running"}` {
+	if len(started) != 1 || started[0].Content != `{"status":"running"}` || started[0].ID != "codex-item:test-turn:search" {
 		t.Fatalf("missing live search step: %+v", started)
 	}
 	send("item/completed", `{"type":"webSearch","id":"search","query":"Fixture query","results":[{"title":"Fixture result"}]}`)
 	send("item/completed", `{"type":"webSearch","id":"fetch","action":{"type":"openPage","url":"https://example.test/"}}`)
 	send("item/completed", `{"type":"commandExecution","id":"command","command":"git status","status":"completed","exitCode":0,"aggregatedOutput":"clean working tree"}`)
 	send("item/started", `{"type":"imageView","id":"image","path":"preview.png"}`)
+	send("item/completed", `{"type":"fileChange","id":"patch","changes":[{"path":"notes.txt","diff":"@@ -1 +1 @@\n-old\n+new"}],"status":"completed"}`)
+	send("item/completed", `{"type":"plan","id":"plan","text":"Check the edited file."}`)
 	turn.finishActivities()
 
 	messages := readBranchMessages(t, engine, record.ID)
-	if len(messages) != 4 || messages[0].ID != started[0].ID || !messages[0].CreatedAt.Equal(started[0].CreatedAt) ||
+	if len(messages) != 6 || messages[0].ID != started[0].ID || !messages[0].CreatedAt.Equal(started[0].CreatedAt) ||
 		messages[0].ToolName != "web_search" || !strings.Contains(messages[0].Wire, "Fixture query") ||
 		!strings.Contains(messages[0].Content, "Fixture result") ||
 		messages[1].ToolName != "web_read" || !strings.Contains(messages[1].Wire, "https://example.test/") ||
 		messages[2].ToolName != "exec" || !strings.Contains(messages[2].Content, "clean working tree") ||
-		messages[3].Content != `{"status":"interrupted"}` {
+		messages[3].Content != `{"status":"interrupted"}` ||
+		messages[4].ToolName != "apply_patch" || !strings.Contains(messages[4].Wire, "notes.txt") ||
+		messages[5].ToolName != "update_plan" || !strings.Contains(messages[5].Content, "Check the edited file.") {
 		t.Fatalf("unexpected native tool timeline: %+v", messages)
 	}
 }

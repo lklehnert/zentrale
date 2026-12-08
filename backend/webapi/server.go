@@ -209,7 +209,6 @@ func (server *Server) Handler() (*echo.Echo, error) {
 	e.GET("/short-chat-knowledge/:id", server.downloadShortChatDocument)
 	e.GET("/transcript-export/:agent", server.transcriptExport)
 	e.GET("/workspace-file/:project", server.workspaceFile, server.projectURL("project", false, true))
-	e.GET("/workspace-changes/:agent", server.workspaceChanges, server.projectURL("agent", true, true))
 	e.GET("/office/*", server.officeAsset)
 	e.GET("/terminal/:project", server.terminal)
 	e.GET("/side/:agent", server.side)

@@ -26,11 +26,16 @@ type Session struct {
 	EnableWeb       bool
 }
 
-func StartSession(ctx context.Context, session Session) (*Client, error) {
+func codexBinary() string {
 	binary := os.Getenv("ZENTRALE_CODEX_BINARY")
 	if binary == "" {
-		binary = "codex"
+		return "codex"
 	}
+	return binary
+}
+
+func StartSession(ctx context.Context, session Session) (*Client, error) {
+	binary := codexBinary()
 	if err := checkVersion(ctx, binary); err != nil {
 		return nil, err
 	}
@@ -85,6 +90,19 @@ ZENTRALE_CODEX_PROVIDER_KEY = ""
 	}
 	client.closeEndpoint, closeEndpoint = closeEndpoint, nil
 	return client, nil
+}
+
+// StartHistory starts a client for reading a saved thread without a provider
+// credential or a local executor. Its caller never resumes the thread.
+func StartHistory(ctx context.Context, directory string) (*Client, error) {
+	binary := codexBinary()
+	if err := checkVersion(ctx, binary); err != nil {
+		return nil, err
+	}
+	return Start(ctx, binary, directory, []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + directory, "CODEX_HOME=" + directory,
+		"LANG=C.UTF-8", "CODEX_EXEC_SERVER_URL=none",
+	}, true)
 }
 
 var checkedBinaries sync.Map

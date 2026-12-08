@@ -60,6 +60,43 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 		messages[2].Role != "assistant" {
 		t.Fatalf("expected a tool step between the short-chat messages, got %+v", messages)
 	}
+	if err := engine.Store.Remove("message", messages[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := messages[1]
+	parts := strings.SplitN(legacy.ID, ":", 3)
+	if len(parts) != 3 || parts[0] != "codex-item" {
+		t.Fatalf("expected live and historical rows to share a native item ID, got %q", legacy.ID)
+	}
+	legacy.ID = "codex-tool:previous-response:" + parts[2]
+	if err := engine.Store.Save("message", legacy.ID, chat.ID, legacy); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		t.Helper()
+		if err := engine.Store.Patch("codex_thread", chat.ID, map[string]any{"activityImported": false}); err != nil {
+			t.Fatal(err)
+		}
+		engine.RestoreCodexActivities(t.Context(), chat.ID)
+		thread, err := engine.Store.CodexThread(chat.ID)
+		if err != nil || !thread.ActivityImported {
+			t.Fatalf("expected the Codex transcript to be restored, got %+v, %v", thread, err)
+		}
+	}
+	restore()
+	if rows := readBranchMessages(t, engine, chat.ID); len(rows) != 3 {
+		t.Fatalf("restoring an older tool step added a duplicate: %+v", rows)
+	}
+	if err := engine.Store.Remove("message", legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+	rows, err := engine.Store.TranscriptBefore(chat.ID, 10, messages[2].ID)
+	if err != nil || len(rows) != 2 || rows[0]["id"] != messages[1].ID ||
+		rows[0]["toolName"] != "knowledge_search" || !strings.Contains(rows[0]["wire"].(string), "ventilation") ||
+		!strings.Contains(rows[0]["content"].(string), reference) {
+		t.Fatalf("expected Codex's saved tool step before the reply, got %+v, %v", rows, err)
+	}
 }
 
 func TestShortChatRejectsGoalsAndSubagents(t *testing.T) {

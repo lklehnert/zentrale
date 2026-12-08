@@ -56,16 +56,3 @@ func (server *Server) workspaceFile(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadGateway, "workspace file unavailable")
 	}
 }
-
-func (server *Server) workspaceChanges(c echo.Context) error {
-	r := c.Request()
-	c.Response().Header().Set("Cache-Control", "private, no-store")
-	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.ErrForbidden
-	}
-	changes, err := server.Engine.WorkspaceChanges(r.Context(), c.Param("agent"), c.QueryParam("path"))
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
-	}
-	return c.JSON(http.StatusOK, changes)
-}

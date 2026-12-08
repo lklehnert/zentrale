@@ -13,10 +13,12 @@ import (
 
 var ErrClosed = errClosed
 
+const resourceTimeLayout = "2006-01-02 15:04:05.000000000+00:00"
+
 // SQLite's built-in clock has millisecond precision; retain insertion ordering
 // for fast consecutive history writes and cursor pagination.
 func resourceCreatedAt() string {
-	return time.Now().UTC().Format("2006-01-02 15:04:05.000000000+00:00")
+	return time.Now().UTC().Format(resourceTimeLayout)
 }
 
 // Resource queries select only the requested collection, are bounded, and never

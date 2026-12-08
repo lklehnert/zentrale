@@ -236,6 +236,7 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 	}
 	var event struct {
 		ThreadID   string `json:"threadId"`
+		TurnID     string `json:"turnId"`
 		Delta      string `json:"delta"`
 		Item       codexTurnItem
 		TokenUsage struct {
@@ -254,10 +255,10 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 	case "item/agentMessage/delta":
 		turn.writer.append(event.Delta)
 	case "item/started":
-		turn.projectActivity(event.Item, false)
+		turn.projectActivity(event.TurnID, event.Item, false)
 	case "item/completed":
 		if event.Item.Type != "agentMessage" {
-			turn.projectActivity(event.Item, true)
+			turn.projectActivity(event.TurnID, event.Item, true)
 			return nil
 		}
 		if event.Item.Text == "" {

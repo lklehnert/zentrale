@@ -3,33 +3,62 @@ package agent
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
 )
 
 type codexTurnItem struct {
-	ID, Type, Text, Phase string
-	Tool, Status, Query   string
-	Command, Cwd, Path    string
-	AggregatedOutput      string
-	ExitCode              *int
-	Namespace             *string
-	Success               *bool
-	Arguments, Results    json.RawMessage
-	ContentItems          []struct{ Type, Text string }
-	Action                struct {
+	ID, Type, Text, Phase      string
+	Tool, Status, Query        string
+	Name                       string
+	Command, Cwd, Path         string
+	AggregatedOutput           string
+	ExitCode                   *int
+	Namespace                  *string
+	Success                    *bool
+	Arguments, Results, Output json.RawMessage
+	ContentItems               []codexTextItem
+	Changes                    []struct{ Path, Diff string }
+	Error                      *struct{ Message string }
+	Result                     *struct {
+		Content           []codexTextItem
+		StructuredContent json.RawMessage
+	}
+	Action struct {
 		Type, Query, URL, Pattern string
 		Queries                   []string
 	}
 }
 
-func (turn *codexTurnProjection) projectActivity(item codexTurnItem, completed bool) {
-	if item.ID == "" {
-		return
+type codexTextItem struct{ Type, Text string }
+
+type codexActivity struct {
+	name              string
+	arguments, result any
+	failure           string
+}
+
+func codexToolOutput(content []codexTextItem) string {
+	var output []string
+	size := 0
+	for _, block := range content {
+		if block.Type == "inputText" || block.Type == "text" {
+			output = append(output, block.Text)
+			size += len(block.Text)
+			if size >= 8192 {
+				break
+			}
+		}
 	}
+	return strings.Join(output, "\n")
+}
+
+func (item codexTurnItem) activity() codexActivity {
 	var name string
 	var arguments, result any
 	var failure string
@@ -37,7 +66,7 @@ func (turn *codexTurnProjection) projectActivity(item codexTurnItem, completed b
 	case "commandExecution":
 		name = "exec"
 		arguments = map[string]string{"command": item.Command, "workdir": item.Cwd}
-		if completed {
+		if item.Status != "inProgress" {
 			output, _ := outputPreview(item.AggregatedOutput, 4096)
 			result = map[string]any{"output": output, "status": item.Status, "exitCode": item.ExitCode}
 			if item.Status == "declined" {
@@ -47,6 +76,54 @@ func (turn *codexTurnProjection) projectActivity(item codexTurnItem, completed b
 	case "imageView":
 		name = "view_image"
 		arguments = map[string]string{"path": item.Path}
+	case "fileChange":
+		name = "apply_patch"
+		var paths, patches []string
+		size := 0
+		for _, change := range item.Changes {
+			paths = append(paths, change.Path)
+			if size < 3072 && change.Diff != "" {
+				prefix, _ := outputPreview(change.Diff, 3072-size)
+				patches = append(patches, change.Path+"\n"+prefix)
+				size += len(prefix) + len(change.Path) + 1
+			}
+		}
+		arguments = map[string]string{"path": strings.Join(paths, ", "), "input": strings.Join(patches, "\n")}
+	case "plan":
+		name = "update_plan"
+		result = item.Text
+	case "contextCompaction":
+		name = "context_compact"
+	case "collabAgentToolCall":
+		switch item.Tool {
+		case "spawnAgent":
+			name = "spawn_agent"
+		case "wait":
+			name = "wait_agent"
+		case "sendInput", "sendMessage", "followupTask":
+			name = "steer_agent"
+		default:
+			name = "coordinate_agents"
+		}
+	case "mcpToolCall":
+		name = item.Tool
+		arguments = item.Arguments
+		if item.Error != nil {
+			failure, _ = outputPreview(item.Error.Message, 1024)
+		}
+		if item.Result != nil {
+			result = item.Result.StructuredContent
+			if len(item.Result.StructuredContent) == 0 || string(item.Result.StructuredContent) == "null" {
+				result = codexToolOutput(item.Result.Content)
+			}
+		}
+	case "functionCallOutput":
+		switch item.Name {
+		case "tool_search", "get_goal", "create_goal", "update_goal":
+			name, result = item.Name, item.Output
+		case "thread_history":
+			name = "history"
+		}
 	case "webSearch":
 		name = "web_search"
 		switch item.Action.Type {
@@ -68,46 +145,30 @@ func (turn *codexTurnProjection) projectActivity(item codexTurnItem, completed b
 		}
 	case "dynamicToolCall":
 		if item.Namespace != nil && *item.Namespace != "" {
-			return
+			break
 		}
-		for _, tool := range turn.tools {
-			if tool.Name == item.Tool {
-				name = tool.Name
-				break
-			}
-		}
-		if name == "" {
-			return
-		}
-		arguments = item.Arguments
-		var output strings.Builder
-		for _, content := range item.ContentItems {
-			if content.Type == "inputText" {
-				if output.Len() > 0 {
-					output.WriteByte('\n')
-				}
-				output.WriteString(content.Text)
-			}
-			if output.Len() >= 8192 {
-				break
-			}
-		}
+		name, arguments = item.Tool, item.Arguments
+		output := codexToolOutput(item.ContentItems)
 		if item.Status == "failed" || item.Success != nil && !*item.Success {
-			failure, _ = outputPreview(output.String(), 1024)
+			failure, _ = outputPreview(output, 1024)
 			if failure == "" {
 				failure = "failed"
 			}
-		} else if output.Len() != 0 {
-			if json.Valid([]byte(output.String())) && output.Len() <= 8192 {
-				result = json.RawMessage(output.String())
+		} else if output != "" {
+			if len(output) <= 8192 && json.Valid([]byte(output)) {
+				result = json.RawMessage(output)
 			} else {
-				result = activityPreview(output.String(), 8192)
+				result, _ = outputPreview(output, 8192)
 			}
 		}
-	default:
-		return
 	}
-	turn.saveActivity(item.ID, name, arguments, result, failure, completed)
+	if failure == "" && item.Status == "declined" {
+		failure = "auto-approval denied: Codex declined this action"
+	}
+	if failure == "" && item.Status == "failed" && item.Type != "commandExecution" {
+		failure = "failed"
+	}
+	return codexActivity{name, arguments, result, failure}
 }
 
 func activityPreview(value any, limit int) any {
@@ -125,36 +186,63 @@ func activityPreview(value any, limit int) any {
 	return encoded[:end] + "…"
 }
 
-func (turn *codexTurnProjection) saveActivity(id, name string, arguments, result any, failure string, completed bool) {
-	message, started := turn.activeTools[id]
-	if !started {
-		messageID := "codex-tool:" + turn.writer.state.ID + ":" + id
-		message = domain.Message{
-			ID: messageID, CallID: messageID, AgentID: turn.record.ID, Role: "tool",
-			CreatedAt: time.Now().UTC(),
-		}
+func (activity codexActivity) message(agentID, id string, createdAt time.Time, completed bool) domain.Message {
+	message := domain.Message{
+		ID: id, CallID: id, AgentID: agentID, Role: "tool",
+		CreatedAt: createdAt, ToolName: activity.name,
+		Wire: JSON(map[string]any{"name": activity.name, "id": id, "arguments": activityPreview(activity.arguments, 4096)}),
 	}
-	message.ToolName = name
-	message.Wire = JSON(map[string]any{"name": name, "id": message.CallID, "arguments": activityPreview(arguments, 4096)})
 	if completed {
-		delete(turn.activeTools, id)
-		message.Content = JSON(map[string]any{"result": activityPreview(result, 8192), "error": failure})
-		if name == domain.DeliverFileTool && failure == "" {
+		message.Content = JSON(map[string]any{"result": activityPreview(activity.result, 8192), "error": activity.failure})
+		if activity.name == domain.DeliverFileTool && activity.failure == "" {
 			var delivery domain.FileDelivery
-			if raw, ok := result.(json.RawMessage); ok && json.Unmarshal(raw, &delivery) == nil &&
-				delivery.Attachment.AgentID == turn.record.ID && strings.HasPrefix(delivery.Attachment.ID, domain.DeliveredAttachmentPrefix) {
+			if raw, ok := activity.result.(json.RawMessage); ok && json.Unmarshal(raw, &delivery) == nil &&
+				delivery.Attachment.AgentID == agentID && strings.HasPrefix(delivery.Attachment.ID, domain.DeliveredAttachmentPrefix) {
 				message.Attachments = []domain.Attachment{delivery.Attachment}
 			}
 		}
 	} else {
-		if started {
-			return
-		}
+		message.Content = `{"status":"running"}`
+	}
+	return message
+}
+
+func codexActivityID(turnID, itemID string) string {
+	return "codex-item:" + turnID + ":" + itemID
+}
+
+func (turn *codexTurnProjection) projectActivity(turnID string, item codexTurnItem, completed bool) {
+	if item.ID == "" || item.Type == "dynamicToolCall" &&
+		!slices.ContainsFunc(turn.tools, func(tool providers.Tool) bool { return tool.Name == item.Tool }) {
+		return
+	}
+	activity := item.activity()
+	if activity.name == "" {
+		return
+	}
+	pending, started := turn.activeTools[item.ID]
+	if started && !completed {
+		return
+	}
+	at := time.Now().UTC()
+	if started {
+		at = pending.CreatedAt
+	}
+	id := "codex-tool:" + turn.writer.state.ID + ":" + item.ID
+	if turnID != "" {
+		id = codexActivityID(turnID, item.ID)
+	}
+	if started {
+		id = pending.ID
+	}
+	message := activity.message(turn.record.ID, id, at, completed)
+	if completed {
+		delete(turn.activeTools, item.ID)
+	} else {
 		if turn.activeTools == nil {
 			turn.activeTools = make(map[string]domain.Message)
 		}
-		message.Content = `{"status":"running"}`
-		turn.activeTools[id] = message
+		turn.activeTools[item.ID] = message
 	}
 	turn.persistActivity(message)
 }

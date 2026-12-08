@@ -205,14 +205,6 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("read-only user could open a side session: %d", response.StatusCode)
 	}
-	response, err = bob.client.Get(bob.server.URL + "/workspace-changes/readonly-agent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusNotFound {
-		t.Fatalf("read-only user could start a remote worktree inspection: %d", response.StatusCode)
-	}
 	requireData(t, admin.query(t, membership, map[string]any{"readOnly": false}))
 	requireData(t, bob.query(t, `mutation{renameAgent(agentId:"readonly-agent",name:"Now writable")}`, nil))
 }

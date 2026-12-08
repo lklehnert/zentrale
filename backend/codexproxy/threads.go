@@ -53,7 +53,7 @@ func OpenChat(ctx context.Context, store *datastore.Instance, rpc RPC, chat Chat
 	if id == "" {
 		return bound, errors.New("Codex did not return a thread ID")
 	}
-	thread := datastore.CodexThread{ThreadID: id, ProviderID: chat.ProviderID}
+	thread := datastore.CodexThread{ThreadID: id, ProviderID: chat.ProviderID, ActivityImported: true}
 	keep := false
 	defer func() {
 		if !keep && ctx.Err() == nil {

@@ -101,7 +101,11 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			agentID := params.Args["agentId"].(string)
-			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, params.Args["beforeId"].(string), requestedResourceFields(params.Info, false))
+			beforeID := params.Args["beforeId"].(string)
+			if beforeID == "" {
+				server.Engine.RestoreCodexActivities(params.Context, agentID)
+			}
+			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, beforeID, requestedResourceFields(params.Info, false))
 			if err == nil {
 				err = server.attachFileChanges(agentID, rows, params.Info)
 			}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -93,14 +94,61 @@ func (i *Instance) MarkCodexTurnStarting(ctx context.Context, agentID string) er
 }
 
 type CodexThread struct {
-	ThreadID   string `json:"threadId"`
-	ProviderID string `json:"providerId"`
+	ThreadID         string `json:"threadId"`
+	ProviderID       string `json:"providerId"`
+	ActivityImported bool   `json:"activityImported,omitempty"`
 }
 
 func (i *Instance) CodexThread(agentID string) (CodexThread, error) {
 	var thread CodexThread
 	err := i.Load(codexThreadKind, agentID, &thread)
 	return thread, err
+}
+
+// ImportCodexActivities saves the thread's older tool steps at their original
+// transcript positions. Keep live rows, including those from older versions.
+func (i *Instance) ImportCodexActivities(ctx context.Context, agentID, threadID string, messages []domain.Message) error {
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var current string
+	if err := tx.QueryRowContext(ctx, `SELECT data->>'threadId' FROM resources
+		WHERE kind=? AND id=?`, codexThreadKind, agentID).Scan(&current); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if current != threadID {
+		return nil
+	}
+
+	for _, message := range messages {
+		data, err := json.Marshal(message)
+		if err != nil {
+			return err
+		}
+		_, suffix, _ := strings.Cut(message.ID, ":")
+		_, itemID, _ := strings.Cut(suffix, ":")
+		// Old live IDs used "codex-tool:<response id>:<item id>".
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resources(kind,id,parent_id,data,created_at)
+			SELECT 'message',:id,:agent,:data,:at
+			WHERE NOT EXISTS (SELECT 1 FROM resources WHERE kind='message' AND parent_id=:agent
+				AND id GLOB 'codex-tool:*' AND substr(id,12+instr(substr(id,12),':'))=:item)
+			ON CONFLICT(kind,id) DO NOTHING`, sql.Named("id", message.ID), sql.Named("agent", agentID),
+			sql.Named("data", string(data)), sql.Named("at", message.CreatedAt.UTC().Format(resourceTimeLayout)),
+			sql.Named("item", itemID)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE resources SET data=json_set(data,'$.activityImported',json('true'))
+		WHERE kind=? AND id=?`, codexThreadKind, agentID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // BindCodexThread publishes a fully prepared thread. If another worker bound

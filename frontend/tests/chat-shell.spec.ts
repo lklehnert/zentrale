@@ -456,7 +456,7 @@ test("the command palette opens the diff review and sends one batch of line feed
 }) => {
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
   const patch = {
-    id: "worktree-1",
+    id: "patch-1",
     path: "settings.txt",
     patch: "@@ -1 +1 @@\n-disabled\n+enabled\n",
     added: 1,
@@ -484,20 +484,6 @@ test("the command palette opens the diff review and sends one batch of line feed
     return bootstrapData(query, config);
   };
   await installPushFixture(page, resolve);
-  await page.route("**/workspace-changes/**", async (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path");
-    await route.fulfill({
-      json: path
-        ? { diff: patch }
-        : {
-            files: [
-              { path: "settings.txt", status: "MM" },
-              { path: "notes.txt", status: "??" },
-            ],
-            truncated: false,
-          },
-    });
-  });
   await page.route("**/graphql", async (route) => {
     const { query, variables } = route.request().postDataJSON();
     const data = resolve(query, variables);
@@ -506,9 +492,6 @@ test("the command palette opens the diff review and sends one batch of line feed
     });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await expect(
-    page.getByRole("button", { name: "Änderungen", exact: true }),
-  ).toBeVisible();
   await page
     .getByRole("button", { name: "Projektaktionen", exact: true })
     .click();
@@ -527,10 +510,6 @@ test("the command palette opens the diff review and sends one batch of line feed
   await search.fill("Änderungen");
   await search.press("Enter");
   const review = page.getByRole("dialog", { name: "Änderungen" });
-  await expect(
-    review.getByRole("button", { name: /Neu.*notes.txt/ }),
-  ).toBeVisible();
-  await review.getByRole("button", { name: /Geändert.*settings.txt/ }).click();
   for (const [line, text] of [
     ["Alte Zeile 1", "Warum entfällt der alte Wert?"],
     ["Neue Zeile 1", "Bitte einen Test ergänzen."],
@@ -543,8 +522,8 @@ test("the command palette opens the diff review and sends one batch of line feed
     .getByRole("button", { name: "Review als Nachricht senden" })
     .click();
   await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0].text).toContain('"settings.txt" old:1 · diff worktree-1');
-  expect(sent[0].text).toContain('"settings.txt" new:1 · diff worktree-1');
+  expect(sent[0].text).toContain('"settings.txt" old:1 · diff patch-1');
+  expect(sent[0].text).toContain('"settings.txt" new:1 · diff patch-1');
   await expect(review).not.toBeVisible();
   const retry = page.getByRole("button", { name: "Nachricht erneut senden" });
   await expect(retry).toBeVisible();

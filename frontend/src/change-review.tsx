@@ -1,38 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Button } from "@heroui/react";
-import { type API, useAPI } from "./api";
 import { FileDiff, type DiffLine } from "./file-diff";
 import type { FileChange, Message } from "./generated";
 import { useI18n } from "./preferences";
-import { Failure, Loading } from "./ui";
 
 type Comment = { change: FileChange; line: DiffLine; text: string };
-type WorkspaceChanges = {
-  files: { path: string; status: string }[];
-  truncated: boolean;
-  diff: FileChange | null;
-};
 
-async function loadChanges(
-  api: API,
-  agentId: string,
-  signal: AbortSignal,
-  path = "",
-): Promise<WorkspaceChanges> {
-  const response = await api.fetch(
-    `/workspace-changes/${encodeURIComponent(agentId)}?${new URLSearchParams({ path })}`,
-    { signal },
-  );
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined);
-    throw new Error(
-      body?.message || "Der Arbeitsbaum konnte nicht gelesen werden.",
-    );
-  }
-  return response.json();
-}
-
-function reviewFiles(messages: Message[]) {
+export function reviewFiles(messages: Message[]) {
   const files = new Map<string, FileChange>();
   for (const message of messages) {
     for (const change of message.changes?.length
@@ -58,80 +32,19 @@ function location(line: DiffLine) {
 
 export function ChangeReview({
   messages,
-  workspaceAgentId,
   onSend,
 }: {
   messages: Message[];
-  workspaceAgentId?: string;
   onSend?: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const api = useAPI();
-  const [history, setHistory] = useState(!workspaceAgentId);
-  const [revision, setRevision] = useState(0);
-  const [workspace, setWorkspace] = useState<WorkspaceChanges>();
-  const [workspaceError, setWorkspaceError] = useState("");
-  const [diffs, setDiffs] = useState(new Map<string, FileChange>());
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffError, setDiffError] = useState("");
-  const historical = useMemo(() => reviewFiles(messages), [messages]);
+  const files = reviewFiles(messages);
   const [path, setPath] = useState("");
   const [draft, setDraft] = useState<Comment>();
   const [comments, setComments] = useState<Comment[]>([]);
-  const selected = history
-    ? (historical.get(path) ?? historical.values().next().value)
-    : diffs.get(path);
+  const selected = files.get(path) ?? files.values().next().value;
   const stale = (comment: Comment) =>
-    !sameRevision(
-      comment.change,
-      (comment.change.id.startsWith("worktree-") ? diffs : historical).get(
-        comment.change.path,
-      ),
-    );
-
-  useEffect(() => {
-    if (!workspaceAgentId || history) return;
-    const request = new AbortController();
-    setWorkspace(undefined);
-    setWorkspaceError("");
-    void loadChanges(api, workspaceAgentId, request.signal)
-      .then((changes) => {
-        if (!request.signal.aborted) setWorkspace(changes);
-      })
-      .catch((error: Error) => {
-        if (!request.signal.aborted) setWorkspaceError(error.message);
-      });
-    return () => request.abort();
-  }, [api, history, revision, workspaceAgentId]);
-
-  useEffect(() => {
-    if (!workspaceAgentId || history || !path) return;
-    const request = new AbortController();
-    setDiffLoading(true);
-    setDiffError("");
-    void loadChanges(api, workspaceAgentId, request.signal, path)
-      .then(({ diff }) => {
-        if (request.signal.aborted) return;
-        setDiffs((previous) => {
-          const next = new Map(previous);
-          if (diff) next.set(path, diff);
-          else next.delete(path);
-          return next;
-        });
-      })
-      .catch((error: Error) => {
-        if (!request.signal.aborted) setDiffError(error.message);
-      })
-      .finally(() => {
-        if (!request.signal.aborted) setDiffLoading(false);
-      });
-    return () => request.abort();
-  }, [api, history, path, revision, workspaceAgentId]);
-
-  const refresh = () => {
-    setDiffs(new Map());
-    setRevision((value) => value + 1);
-  };
+    !sameRevision(comment.change, files.get(comment.change.path));
 
   const send = () => {
     if (!onSend || !comments.length || comments.some(stale) || draft) return;
@@ -143,26 +56,13 @@ export function ChangeReview({
 
   return (
     <section className="space-y-3" aria-label={t("Änderungen")}>
-      {workspaceAgentId && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            onPress={() => {
-              setPath("");
-              setHistory(!history);
-            }}
-          >
-            {t(history ? "Arbeitsbaum anzeigen" : "Aufgezeichnete Diffs")}
-          </Button>
-          {!history && (
-            <Button variant="ghost" onPress={refresh}>
-              {t("Aktualisieren")}
-            </Button>
-          )}
-        </div>
-      )}
-      {history ? (
-        selected ? (
+      <p className="text-sm text-muted">
+        {t("Letzte aufgezeichnete Änderung pro Datei im geladenen Verlauf.")}
+      </p>
+      {!selected ? (
+        <p>{t("Keine aufgezeichneten Dateiänderungen.")}</p>
+      ) : (
+        <>
           <label className="block text-sm">
             {t("Datei")}
             <select
@@ -170,71 +70,21 @@ export function ChangeReview({
               value={selected.path}
               onChange={(event) => setPath(event.target.value)}
             >
-              {[...historical.keys()].sort().map((file) => (
+              {[...files.keys()].sort().map((file) => (
                 <option key={file}>{file}</option>
               ))}
             </select>
           </label>
-        ) : (
-          <p>{t("Keine aufgezeichneten Dateiänderungen.")}</p>
-        )
-      ) : (
-        <>
-          <Failure message={workspaceError} onRetry={refresh} />
-          {!workspace && !workspaceError && <Loading />}
-          {workspace && (
-            <>
-              {workspace.files.length ? (
-                <ul className="max-h-56 space-y-0.5 overflow-auto">
-                  {workspace.files.map(({ path: file, status }) => (
-                    <li key={file}>
-                      <button
-                        type="button"
-                        aria-pressed={file === path}
-                        className="flex min-h-11 w-full items-center gap-3 rounded px-2 text-left text-sm hover:bg-surface-secondary aria-pressed:bg-surface-secondary"
-                        onClick={() => setPath(file)}
-                      >
-                        <span className="shrink-0 text-muted">
-                          {t(
-                            status === "??" || status.includes("A")
-                              ? "Neu"
-                              : status.includes("D")
-                                ? "Gelöscht"
-                                : "Geändert",
-                          )}
-                        </span>
-                        <span className="min-w-0 break-all font-mono">
-                          {file}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>{t("Keine Änderungen im Arbeitsbaum.")}</p>
-              )}
-              {workspace.truncated && (
-                <p role="status">{t("Die Änderungsliste wurde gekürzt.")}</p>
-              )}
-            </>
-          )}
-          {path && diffLoading && <Loading />}
-          {path && <Failure message={diffError} onRetry={refresh} />}
-          {path && workspace && !selected && !diffError && !diffLoading && (
-            <p>{t("Für diese Datei ist kein aktueller Diff verfügbar.")}</p>
-          )}
+          <FileDiff
+            key={selected.path + selected.id}
+            change={selected}
+            onLine={
+              onSend
+                ? (line) => setDraft({ change: selected, line, text: "" })
+                : undefined
+            }
+          />
         </>
-      )}
-      {selected && (history || (!diffLoading && !diffError)) && (
-        <FileDiff
-          key={selected.path + selected.id}
-          change={selected}
-          onLine={
-            onSend
-              ? (line) => setDraft({ change: selected, line, text: "" })
-              : undefined
-          }
-        />
       )}
       {draft && onSend && (
         <form
