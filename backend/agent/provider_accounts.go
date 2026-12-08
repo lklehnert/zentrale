@@ -419,10 +419,6 @@ func (engine *Engine) TestProvider(ctx context.Context, providerID, modelID stri
 		return false, err
 	}
 
-	if err := engine.recordUsage(domain.Agent{}, configuration, result, nil); err != nil {
-		return false, err
-	}
-
 	return result.Text != "", nil
 }
 

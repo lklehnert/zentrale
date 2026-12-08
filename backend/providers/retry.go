@@ -17,127 +17,86 @@ import (
 const providerAttempts = 4
 const maximumRetryWait = 30 * time.Second
 
-type Retry struct {
-	Attempt     int
-	MaxAttempts int
-	Delay       time.Duration
+type attemptResult struct {
+	data          map[string]any
+	status, bytes int
+	retryAfter    string
+	err           error
 }
 
-// Only inference is repeated. Partial responses are display-only and tools are
-// dispatched after Complete returns a completed response. A retry can still be
-// billable at the provider; incomplete attempts never enter conversation replay.
 func (client *HTTPClient) postWithRetry(httpClient *http.Client, original *http.Request, stream streamRequest) (map[string]any, error) {
-	var totalWait time.Duration
-	attempts := providerAttempts
 	if stream.singleAttempt {
-		attempts = 1
 		direct := *httpClient
 		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		httpClient = &direct
 	}
-
-	for attempt := 0; ; attempt++ {
-		if err := original.Context().Err(); err != nil {
-			return nil, err
-		}
-
-		body, err := original.GetBody()
-		if err != nil {
-			return nil, err
-		}
-
-		ctx, activity := watchProviderActivity(original.Context(), client.idleTimeout)
-		started := time.Now()
+	return client.sendWithRetry(original.Context(), "http", stream, func(ctx context.Context, activity *providerActivity) attemptResult {
 		request := original.Clone(ctx)
-		request.Body = body
-		applyResponsesRoute(request)
-		response, err := httpClient.Do(request)
-		received := time.Now()
-		published := false
-		attemptStream := stream
-		if stream.onText != nil {
-			attemptStream.onText = func(text string) {
-				if text != "" {
-					published = true
-				}
-				stream.onText(text)
-			}
-		}
-		var result map[string]any
-		var failure error
+		var err error
+		request.Body, err = original.GetBody()
 		if err != nil {
-			failure = fmt.Errorf("provider request failed: %w", err)
-		} else {
-			captureResponsesRoute(request, response)
-			activity.touch()
-			response.Body = &activeProviderBody{ReadCloser: response.Body, activity: activity}
-			result, failure = decodeProviderResponse(response, attemptStream)
+			return attemptResult{err: err}
+		}
+		response, err := httpClient.Do(request)
+		attempt := attemptResult{bytes: int(original.ContentLength)}
+		if err != nil {
+			attempt.err = fmt.Errorf("provider request failed: %w", err)
+			return attempt
+		}
+		defer response.Body.Close()
+		attempt.status = response.StatusCode
+		attempt.retryAfter = response.Header.Get("Retry-After")
+		activity.touch()
+		response.Body = &activeProviderBody{ReadCloser: response.Body, activity: activity}
+		attempt.data, attempt.err = decodeProviderResponse(response, stream)
+		return attempt
+	})
+}
 
-			if failure == nil && (result["error"] != nil || result["status"] == "failed" || result["status"] == "incomplete") {
-				failure = responseFailure(result)
-			}
-		}
-
-		if response != nil && response.Body != nil {
-			_ = response.Body.Close()
-		}
-		cause := context.Cause(ctx)
-		activity.close()
-		status := 0
-		if response != nil {
-			status = response.StatusCode
-		}
-		idle := errors.Is(cause, errProviderIdle) && !IsCyberPolicyError(failure)
-		observedFailure := failure
-		if original.Context().Err() != nil {
-			observedFailure = original.Context().Err()
-		} else if idle {
-			observedFailure = errProviderIdle
-		}
-		observeAttempt(original.Context(), "http", stream.protocol, started, int(original.ContentLength), status, result, observedFailure)
-
-		if err := original.Context().Err(); err != nil {
+func (client *HTTPClient) sendWithRetry(ctx context.Context, transport string, stream streamRequest, send func(context.Context, *providerActivity) attemptResult) (map[string]any, error) {
+	attempts := providerAttempts
+	if stream.singleAttempt {
+		attempts = 1
+	}
+	var totalWait time.Duration
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-
-		if idle && (response == nil || response.StatusCode >= 200 && response.StatusCode < 300) {
+		started := time.Now()
+		attemptContext, activity := watchProviderActivity(ctx, client.idleTimeout)
+		result := send(attemptContext, activity)
+		cause := context.Cause(attemptContext)
+		activity.close()
+		failure := result.err
+		if failure == nil && (result.data["error"] != nil || result.data["status"] == "failed" || result.data["status"] == "incomplete") {
+			failure = responseFailure(result.data)
+		}
+		if ctx.Err() != nil {
+			failure = ctx.Err()
+		} else if errors.Is(cause, errProviderIdle) && result.status < 300 && !IsCyberPolicyError(failure) {
 			failure = errProviderIdle
 		}
-
+		observeAttempt(ctx, transport, stream.protocol, started, result.bytes, result.status, result.data, failure)
 		if failure == nil {
-			return result, nil
+			return result.data, nil
 		}
-
-		if attempt+1 == attempts || !temporaryProviderFailure(failure) || (published && stream.onRetry == nil) {
+		if attempt+1 == attempts || !temporaryProviderFailure(failure) || ctx.Err() != nil {
 			return nil, failure
 		}
-
 		delay := time.Duration(float64(time.Second*(1<<attempt)) * (0.9 + rand.Float64()*0.2))
-
-		if response != nil {
-			if advice, valid := providerRetryAfter(response.Header.Get("Retry-After"), received); valid {
-				delay = max(0, advice-time.Since(received))
-			}
+		if advice, valid := providerRetryAfter(result.retryAfter, time.Now()); valid {
+			delay = advice
 		}
-
-		// Do not shorten a long Retry-After and hit the server before its deadline.
-		// Generation time is not backoff time. Otherwise a single slow attempt
-		// would consume this budget before its first retry can even begin.
 		if totalWait+delay > maximumRetryWait {
 			return nil, failure
 		}
-
 		totalWait += delay
-		if stream.onRetry != nil {
-			stream.onRetry(Retry{Attempt: attempt + 2, MaxAttempts: providerAttempts, Delay: delay})
-		}
-
 		wait := client.waitRetry
 		if wait == nil {
 			wait = waitForProviderRetry
 		}
-
-		if err := wait(original.Context(), delay); err != nil {
+		if err := wait(ctx, delay); err != nil {
 			return nil, err
 		}
 	}

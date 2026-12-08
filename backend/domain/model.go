@@ -313,11 +313,10 @@ type Message struct {
 	Content   string    `json:"content"`
 	CreatedAt time.Time `json:"createdAt"`
 
-	Wire        string            `json:"wire,omitempty"`
-	CallID      string            `json:"callId,omitempty"`
-	ToolName    string            `json:"toolName,omitempty"`
-	Attachments []Attachment      `json:"attachments"`
-	Images      []AttachmentImage `json:"-"`
+	Wire        string       `json:"wire,omitempty"`
+	CallID      string       `json:"callId,omitempty"`
+	ToolName    string       `json:"toolName,omitempty"`
+	Attachments []Attachment `json:"attachments"`
 }
 
 func (message Message) Lineage() string {

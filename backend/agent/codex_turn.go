@@ -165,7 +165,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		if err := engine.persistMessage(domain.Message{
 			ID: projection.writer.state.ID, AgentID: record.ID, Role: "assistant",
 			Content: projection.final, CreatedAt: time.Now().UTC(),
-		}, nil, nil); err != nil {
+		}); err != nil {
 			return err
 		}
 	}
@@ -247,13 +247,13 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.engine.persistMessage(domain.Message{
 			ID:      "codex:" + turn.threadID + ":" + event.Item.ID,
 			AgentID: turn.record.ID, Role: "assistant", Content: event.Item.Text, CreatedAt: time.Now().UTC(),
-		}, nil, nil)
+		})
 	case "thread/tokenUsage/updated":
 		usage := event.TokenUsage.Last
-		return turn.engine.recordAuxiliaryUsage(turn.record, turn.configuration, providers.Result{
+		return turn.engine.recordCodexUsage(turn.record, turn.configuration, providers.Result{
 			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedInputTokens,
 			UsageKnown: true, CacheReadKnown: true,
-		}, nil)
+		})
 	case "item/tool/requestUserInput":
 		return turn.ask(ctx, message)
 	case "item/tool/call":

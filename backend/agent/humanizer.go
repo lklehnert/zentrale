@@ -283,16 +283,13 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 	if err != nil {
 		return "", err
 	}
-	if err := engine.recordAuxiliaryUsage(record, configuration, result, messages, estimatedPromptTokens(inference.System, nil)); err != nil {
-		return "", err
-	}
 	if result.Truncated {
 		return "", errors.New("the Humanizer reached its output limit; split the text into shorter passages")
 	}
 	if result.Refused {
 		return "", errors.New("the Humanizer declined to rewrite this text")
 	}
-	if len(result.Calls) != 0 || strings.TrimSpace(result.Text) == "" {
+	if result.UnexpectedToolCall || len(result.Calls) != 0 || strings.TrimSpace(result.Text) == "" {
 		return "", errors.New("the Humanizer returned no rewritten text")
 	}
 	return result.Text, nil
@@ -301,7 +298,7 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 func (engine *Engine) rewriteNativeBatch(ctx context.Context, record domain.Agent, settings domain.HumanizerSettings, configuration inferenceConfig, account string, texts []string) ([]string, error) {
 	messages := []domain.Message{{Role: "user", Content: JSON(texts)}}
 	var outputs []string
-	result, err := engine.traceInference(ctx, record.ID, "humanizer", providers.Request{
+	_, err := engine.traceInference(ctx, record.ID, "humanizer", providers.Request{
 		Config: configuration.Provider, Model: configuration.Model, Messages: messages,
 	}, func(ctx context.Context, _ providers.Request) (providers.Result, error) {
 		var failure error
@@ -327,9 +324,6 @@ func (engine *Engine) rewriteNativeBatch(ctx context.Context, record domain.Agen
 		return providers.Result{Text: JSON(outputs)}, failure
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err := engine.recordAuxiliaryUsage(record, configuration, result, messages); err != nil {
 		return nil, err
 	}
 	if len(outputs) != len(texts) {

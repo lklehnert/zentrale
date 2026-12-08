@@ -20,17 +20,9 @@ func (client *HTTPClient) postWithCacheHints(ctx context.Context, request Reques
 	}
 
 	stream := request.stream(protocol)
-	published := false
-	if len(hints) > 0 && stream.onText != nil {
-		stream.onText = func(text string) {
-			published = true
-			request.OnText(text)
-		}
-	}
-
 	for {
 		data, err := client.post(ctx, request.Config, endpoint, body, stream)
-		if err == nil || published || len(hints) == 0 {
+		if err == nil || len(hints) == 0 {
 			return data, err
 		}
 		field := rejectedRequestParameter(err)

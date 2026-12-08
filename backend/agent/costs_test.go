@@ -39,7 +39,7 @@ func TestUsageKeepsTokenProvenanceAndPricesCacheWritesOnce(t *testing.T) {
 		CacheWriteLongTokens: 4000,
 		CacheWriteKnown:      true,
 	}
-	if err := engine.recordUsage(record, configuration, result, nil); err != nil {
+	if err := engine.recordCodexUsage(record, configuration, result); err != nil {
 		t.Fatal(err)
 	}
 
@@ -66,29 +66,20 @@ func TestUsageKeepsTokenProvenanceAndPricesCacheWritesOnce(t *testing.T) {
 
 	configuration.Provider.AuthMode = "device"
 
-	if err := engine.recordUsage(record, configuration, result, nil); err != nil {
+	if err := engine.recordCodexUsage(record, configuration, result); err != nil {
 		t.Fatal(err)
 	}
 
 	// Counts without provider usage remain estimates even if an explicit cost is known.
 	configuration.Provider.AuthMode = "api"
 	cost := 0.03
-	if err := engine.recordUsage(
-		record,
-		configuration,
-		providers.Result{
-			Text:             "done",
-			Cost:             &cost,
-			CachedTokens:     9999,
-			CacheWriteTokens: 9999,
-		},
-		[]domain.Message{
-			{
-				Content: "task",
-			},
-		},
-		10,
-	); err != nil {
+	estimate := inferenceUsage(record, configuration, providers.Result{
+		Text:             "done",
+		Cost:             &cost,
+		CachedTokens:     9999,
+		CacheWriteTokens: 9999,
+	}, []domain.Message{{Content: "task"}}, 10)
+	if err := engine.persistInferenceUsage(record, estimate); err != nil {
 		t.Fatal(err)
 	}
 

@@ -10,17 +10,14 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-	"time"
 )
 
 const maximumJSONResponseBytes = 16 * 1024 * 1024
 
 type HTTPError struct {
-	Status     int
-	Code       string
-	Param      string
-	RetryAfter string
-	ReceivedAt time.Time
+	Status int
+	Code   string
+	Param  string
 
 	contextLimit bool
 }

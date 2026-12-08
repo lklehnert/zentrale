@@ -160,8 +160,8 @@ of older conversation history when it opens a legacy chat for its first Codex
 turn. Earlier audit records remain in SQLite.
 
 Zentrale saves usage reported by Codex. Provider calls made directly by Zentrale,
-such as Humanizer calls and credential checks, retain local inference tracing
-and usage accounting. The [token/cache audit](token-cache-audit.md) and its
+such as Humanizer calls and credential checks, consume one completed text
+response and retain local inference tracing and usage accounting. The [token/cache audit](token-cache-audit.md) and its
 [follow-up](codex-efficiency.md) describe the former engine's measurements.
 
 ## Checks

@@ -44,21 +44,8 @@ type runningJob struct {
 	mu                sync.Mutex
 	job               domain.Job
 	terminationReason string
-	input             *jobInput
 	output            *remote.OutputBuffer
-	changed           chan struct{}
-
-	execution       executionRequest
-	sandbox         string
-	yielded         bool
-	connection      *remote.Connection
-	launchDirectory string
-	daemonReceipt   *daemonJobReceipt
-	daemonInput     func(context.Context, []byte, bool) error
-	inputReady      chan struct{}
-
-	inputHistory        []string
-	inputHistoryOmitted bool
+	sandbox           string
 }
 
 // Engine owns application-wide work. configMu serializes configuration and
@@ -120,8 +107,6 @@ type Engine struct {
 	codexQuestionWake   sync.Map // Chat ID -> wakeup for its pending Codex request.
 	questionMu          sync.Mutex
 
-	inferenceMu       sync.Mutex
-	inferencePrefixes map[string]inferencePrefix
 	usageReservations usageReservations
 
 	sandboxMu sync.Mutex

@@ -10,42 +10,33 @@ import (
 
 type streamRequest struct {
 	protocol      inferenceProtocol
-	onText        func(string)
-	onRetry       func(Retry)
 	singleAttempt bool
 }
 
 func (request Request) stream(protocol inferenceProtocol) streamRequest {
-	return streamRequest{protocol: protocol, onText: request.OnText, onRetry: request.OnRetry, singleAttempt: request.SingleAttempt}
+	return streamRequest{protocol: protocol, singleAttempt: request.SingleAttempt}
 }
 
 var errStreamInterrupted = errors.New("provider stream ended before completion")
-
-func (request streamRequest) text(value string) {
-	if request.onText != nil && value != "" {
-		request.onText(value)
-	}
-}
 
 type streamAccumulator interface {
 	consume(map[string]any) (bool, error)
 	result() (map[string]any, error)
 }
 
-// SSE framing is shared; each protocol assembles its original final envelope.
-// Tool replay, signatures and usage accounting use the completed envelope.
+// Each protocol collects completed text and reported usage from SSE.
 func readProviderStream(body io.Reader, request streamRequest) (map[string]any, error) {
 	var accumulator streamAccumulator
 
 	switch request.protocol {
 	case protocolResponses:
-		accumulator = &responsesStream{request: request}
+		accumulator = &responsesStream{}
 	case protocolMessages:
-		accumulator = newAnthropicStream(request)
+		accumulator = &anthropicStream{open: map[int]bool{}}
 	case protocolGenerateContent:
-		accumulator = &geminiStream{request: request}
+		accumulator = &geminiStream{}
 	default:
-		accumulator = newChatStream(request)
+		accumulator = &chatStream{}
 	}
 
 	scanner := bufio.NewScanner(io.LimitReader(body, 32*1024*1024+1))
@@ -120,17 +111,11 @@ func readProviderStream(body io.Reader, request streamRequest) (map[string]any, 
 }
 
 type responsesStream struct {
-	request   streamRequest
 	completed map[string]any
 }
 
 func (stream *responsesStream) consume(event map[string]any) (bool, error) {
 	switch asString(event["type"]) {
-	case "response.output_text.delta":
-		stream.request.text(asString(event["delta"]))
-	case "response.refusal.delta":
-		stream.request.text(asString(event["delta"]))
-
 	case "response.completed":
 		completed, valid := event["response"].(map[string]any)
 		if !valid {
@@ -154,4 +139,12 @@ func (stream *responsesStream) result() (map[string]any, error) {
 	}
 
 	return stream.completed, nil
+}
+
+func streamFailure(reason string, data map[string]any, protocol inferenceProtocol) error {
+	failure := &ResponseError{Reason: reason}
+	if IsOutputLimitError(failure) {
+		readUsage(&failure.usage, data, protocol)
+	}
+	return failure
 }

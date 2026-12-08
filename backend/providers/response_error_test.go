@@ -97,10 +97,10 @@ func TestStreamedOutputLimitsPreserveUsageForAdaptiveRetry(t *testing.T) {
 			ctx := WithAttemptObserver(t.Context(), func(attempt domain.InferenceAttempt) { attempts = append(attempts, attempt) })
 			result, err := client.Complete(ctx, Request{
 				Config: domain.Provider{Kind: test.kind, BaseURL: "https://provider.example"},
-				Model:  domain.LanguageModel{ID: "test"}, OnText: func(string) {},
+				Model:  domain.LanguageModel{ID: "test"},
 			})
 			if !IsOutputLimitError(err) || !result.UsageKnown || result.InputTokens != 31 || result.OutputTokens != 73 ||
-				result.Text != "" || result.Wire != "" || len(result.Calls) != 0 || calls != 1 {
+				result.Text != "" || len(result.Calls) != 0 || calls != 1 {
 				t.Fatalf("unexpected limit handling: %+v, %v, %d calls", result, err, calls)
 			}
 			if len(attempts) != 1 || attempts[0].Outcome != "output_limit" || attempts[0].OutputTokens != 73 {

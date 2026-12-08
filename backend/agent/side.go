@@ -437,10 +437,10 @@ func (session *SideSession) AskWithID(caller context.Context, requestID, questio
 			})
 		case "thread/tokenUsage/updated":
 			usage := event.TokenUsage.Last
-			return session.engine.recordAuxiliaryUsage(root, configuration, providers.Result{
+			return session.engine.recordCodexUsage(root, configuration, providers.Result{
 				InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedInputTokens,
 				UsageKnown: true, CacheReadKnown: true,
-			}, nil)
+			})
 		default:
 			return client.Reject(message)
 		}

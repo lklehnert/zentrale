@@ -7,15 +7,15 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-func (engine *Engine) connectForJob(
+func (engine *Engine) connectForInspection(
 	ctx context.Context,
 	record domain.Agent,
-	request *executionRequest,
+	machineID string,
 ) (*remote.Connection, domain.Machine, domain.Project, func(), error) {
 	noop := func() {}
 
-	if request.MachineID == "" && !request.GPU {
-		connection, machine, project, err := engine.connectWithReadinessCandidate(ctx, record, false, request.excludedMachines)
+	if machineID == "" {
+		connection, machine, project, err := engine.connectWithReadinessCandidate(ctx, record, false, nil)
 		return connection, machine, project, noop, err
 	}
 
@@ -26,7 +26,7 @@ func (engine *Engine) connectForJob(
 
 	owner := "exec:" + NewID()
 	release := func() { engine.Remote.Release(owner) }
-	connection, machine, err := engine.Remote.ConnectForJob(ctx, project, owner, request.MachineID, request.GPU, request.excludedMachines)
+	connection, machine, err := engine.Remote.ConnectForJob(ctx, project, owner, machineID, false, nil)
 	if err != nil {
 		release()
 		return nil, machine, project, noop, err
@@ -46,8 +46,6 @@ func (engine *Engine) connectForJob(
 
 		return nil, machine, project, noop, err
 	}
-
-	request.leaseOwner = owner
 
 	return connection, machine, project, release, nil
 }

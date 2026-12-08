@@ -33,7 +33,6 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 			}
 		}
 		return providers.Result{
-			Wire: `{"type":"function_call","call_id":"reference","name":"knowledge_search","arguments":"{\"query\":\"ventilation\"}"}`,
 			Calls: []providers.Call{{
 				ID: "reference", Name: "knowledge_search", Arguments: map[string]any{"query": "ventilation"},
 			}},

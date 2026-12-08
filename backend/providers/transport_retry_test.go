@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,22 +40,12 @@ func TestProviderRecoversFromTruncatedStreamsAcrossProtocols(t *testing.T) {
 			defer server.Close()
 			client := New()
 			client.waitRetry = func(context.Context, time.Duration) error { return nil }
-			var visible strings.Builder
-			retries := 0
 			result, err := client.Complete(context.Background(), Request{
 				Config: domain.Provider{Kind: fixture.kind, BaseURL: server.URL},
 				Model:  domain.LanguageModel{ID: "test"}, CacheKey: "stable-cache-key",
-				OnText: func(text string) { visible.WriteString(text) },
-				OnRetry: func(retry Retry) {
-					retries++
-					if retry.Attempt != 2 || retry.MaxAttempts != providerAttempts {
-						t.Error(retry)
-					}
-					visible.Reset()
-				},
 			})
-			if err != nil || result.Text != "Hello" || visible.String() != "Hello" || len(result.Calls) != 1 || retries != 1 || attempts.Load() != 2 {
-				t.Fatal(result, visible.String(), err, retries, attempts.Load())
+			if err != nil || result.Text != "Hello" || !result.UnexpectedToolCall || attempts.Load() != 2 {
+				t.Fatal(result, err, attempts.Load())
 			}
 		})
 	}
@@ -117,7 +106,7 @@ func TestHealthyStreamCanOutliveTheIdleBudget(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := client.Complete(ctx, Request{Config: domain.Provider{Kind: "openai", BaseURL: server.URL}, Model: domain.LanguageModel{ID: "test"}, OnText: func(string) {}})
+	_, err := client.Complete(ctx, Request{Config: domain.Provider{Kind: "openai", BaseURL: server.URL}, Model: domain.LanguageModel{ID: "test"}})
 	if err != nil || attempts.Load() != 1 {
 		t.Fatal(err, attempts.Load())
 	}
@@ -214,7 +203,7 @@ func TestProviderRetriesOnlyRecoverableResponseFailures(t *testing.T) {
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			client, attempts, retries := New(), 0, 0
-			client.waitRetry = func(context.Context, time.Duration) error { return nil }
+			client.waitRetry = func(context.Context, time.Duration) error { retries++; return nil }
 			client.HTTP.Transport = fixtureTransport(func(request *http.Request) (*http.Response, error) {
 				attempts++
 				request.Body.Close()
@@ -223,7 +212,7 @@ func TestProviderRetriesOnlyRecoverableResponseFailures(t *testing.T) {
 				}
 				return fixtureResponse(200, `{"ok":true}`), nil
 			})
-			result, err := client.post(context.Background(), domain.Provider{BaseURL: "https://provider.example"}, "/inference", map[string]any{}, streamRequest{protocol: fixture.protocol, onRetry: func(Retry) { retries++ }})
+			result, err := client.post(context.Background(), domain.Provider{BaseURL: "https://provider.example"}, "/inference", map[string]any{}, streamRequest{protocol: fixture.protocol})
 			if fixture.retry {
 				if err != nil || result["ok"] != true || attempts != 2 || retries != 1 {
 					t.Fatal(result, err, attempts, retries)
@@ -232,5 +221,74 @@ func TestProviderRetriesOnlyRecoverableResponseFailures(t *testing.T) {
 				t.Fatal("permanent error was retried or exposed an unfinished response", result, err, attempts, retries)
 			}
 		})
+	}
+}
+
+type streamingFixture struct {
+	kind, path, prefix, suffix string
+}
+
+func streamingFixtures() []streamingFixture {
+	return []streamingFixture{
+		{
+			"mistral",
+			"/chat/completions",
+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"private \"}]}]}}]}\n\n" +
+				"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"continuation\"}]},{\"type\":\"text\",\"text\":\"Hel\"}]}}]}\n\n",
+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\",\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"harness\",\"arguments\":\"{\\\"action\\\":\\\"note_list\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\n\ndata: [DONE]\n\n",
+		},
+		{
+			"openai",
+			"/responses",
+
+			"data: {\"type\":\"response.reasoning_text.delta\",\"delta\":\"private\"}\n\n" +
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hel\"}\n\n",
+
+			"data: {\"type\":\"response.output_text.delta\",\"delta\":\"lo\"}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"encrypted_content\":\"signature\"},{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello\"}]},{\"type\":\"function_call\",\"call_id\":\"call\",\"name\":\"harness\",\"arguments\":\"{\\\"action\\\":\\\"note_list\\\"}\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"input_tokens_details\":{\"cached_tokens\":60}}}}\n\n",
+		},
+		{
+			"openrouter",
+			"/chat/completions",
+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"private\",\"reasoning_details\":[{\"index\":0,\"type\":\"reasoning.text\",\"text\":\"private\"}],\"content\":\"Hel\"}}]}\n\n",
+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\",\"reasoning_details\":[{\"index\":0,\"signature\":\"signature\"}],\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"harness\",\"arguments\":\"{\\\"action\\\":\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"note_list\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\n\ndata: [DONE]\n\n",
+		},
+		{
+			"anthropic",
+			"/messages",
+
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":30,\"cache_read_input_tokens\":60,\"cache_creation_input_tokens\":10}}}\n\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"signature\"}}\n\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n",
+
+			"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":1}\n\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call\",\"name\":\"harness\",\"input\":{}}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"action\\\":\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"note_list\\\"}\"}}\n\n" +
+				"data: {\"type\":\"content_block_stop\",\"index\":2}\n\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":20}}\n\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+		},
+		{
+			"gemini",
+			"/models/test:streamGenerateContent",
+
+			"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"private\",\"thought\":true,\"thoughtSignature\":\"signature\"}]}}]}\n\n" +
+				"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hel\"}]}}]}\n\n",
+
+			"data: {\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"lo\"}]}}]}\n\n" +
+				"data: {\"candidates\":[{\"index\":0,\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"harness\",\"args\":{\"action\":\"note_list\"}},\"thoughtSignature\":\"signature\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":20,\"cachedContentTokenCount\":60}}\n\n",
+		},
 	}
 }

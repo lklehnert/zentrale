@@ -18,7 +18,7 @@ func TestFileOperationDeadlineCancelsConnectionWait(t *testing.T) {
 	entry := engine.connectionEntry(record.ID)
 	entry.mutex.Lock()
 	defer entry.mutex.Unlock()
-	for _, action := range []string{"read_file", "apply_patch"} {
+	for _, action := range []string{"read_file", workspaceInspectionAction} {
 		t.Run(action, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 			defer cancel()

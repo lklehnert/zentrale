@@ -60,9 +60,6 @@ func TestPromptCacheHintsAndReportedUsage(t *testing.T) {
 				Model:  domain.LanguageModel{ID: test.model, InferenceEndpoint: test.endpoint},
 				System: "stable", Messages: []domain.Message{{Role: "user", Content: "continue"}}, CacheKey: "thread",
 			}
-			if test.endpoint == "/messages" {
-				request.OnText = func(string) {}
-			}
 			for _, mode := range []string{"auto", "off"} {
 				request.Config.PromptCacheMode = mode
 				result, err := client.Complete(t.Context(), request)

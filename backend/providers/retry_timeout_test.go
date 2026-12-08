@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -68,50 +67,5 @@ func TestProviderRetriesAttemptTimeoutsButNotCallerCancellation(t *testing.T) {
 	_, err := client.post(ctx, domain.Provider{BaseURL: "https://provider.example"}, "/inference", map[string]any{}, streamRequest{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
-	}
-}
-
-func TestProviderDoesNotDuplicatePublishedTextOnReadTimeout(t *testing.T) {
-	client, attempts := New(), 0
-	client.waitRetry = func(context.Context, time.Duration) error { t.Fatal("published text replayed"); return nil }
-	client.HTTP.Transport = fixtureTransport(func(request *http.Request) (*http.Response, error) {
-		attempts++
-		_ = request.Body.Close()
-		response := fixtureResponse(200, "")
-		response.Header.Set("Content-Type", "text/event-stream")
-		response.Body = &timeoutBody{prefix: strings.NewReader("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n")}
-		return response, nil
-	})
-	var text string
-	_, err := client.post(context.Background(), domain.Provider{Kind: "openai", BaseURL: "https://provider.example"}, "/inference", map[string]any{}, streamRequest{onText: func(value string) { text += value }})
-	if err == nil || attempts != 1 || text != "hello" {
-		t.Fatal(err, attempts, text)
-	}
-}
-
-func TestProviderReadTimeoutCanResetTransientDraftBeforeRetry(t *testing.T) {
-	client, attempts, resets := New(), 0, 0
-	var text string
-	client.waitRetry = func(context.Context, time.Duration) error { return nil }
-	client.HTTP.Transport = fixtureTransport(func(request *http.Request) (*http.Response, error) {
-		attempts++
-		_ = request.Body.Close()
-		if attempts == 2 {
-			if text != "" || resets != 1 {
-				t.Fatal("draft not reset", text, resets)
-			}
-			return fixtureResponse(200, `{"ok":true}`), nil
-		}
-		response := fixtureResponse(200, "")
-		response.Header.Set("Content-Type", "text/event-stream")
-		response.Body = &timeoutBody{prefix: strings.NewReader("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"discard me\"}\n\n")}
-		return response, nil
-	})
-	result, err := client.post(context.Background(), domain.Provider{Kind: "openai", BaseURL: "https://provider.example"}, "/inference", map[string]any{}, streamRequest{
-		onText:  func(value string) { text += value },
-		onRetry: func(Retry) { text = ""; resets++ },
-	})
-	if err != nil || result["ok"] != true || attempts != 2 || resets != 1 || text != "" {
-		t.Fatal(result, err, attempts, resets, text)
 	}
 }

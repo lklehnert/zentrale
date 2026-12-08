@@ -59,16 +59,6 @@ func (meter *requestMeter) Complete(ctx context.Context, request providers.Reque
 	return meter.measure(ctx, request, meter.client.Complete)
 }
 
-// Preserve the production client's optional native compaction behavior.
-func (meter *requestMeter) Compact(ctx context.Context, request providers.Request) (providers.Result, error) {
-	compactor, ok := meter.client.(providers.NativeCompactor)
-	if !ok {
-		return providers.Result{}, providers.ErrCompactionUnsupported
-	}
-
-	return meter.measure(ctx, request, compactor.Compact)
-}
-
 func (meter *requestMeter) collectActivities(rows []map[string]any) {
 	for _, row := range rows {
 		var record struct {
@@ -90,5 +80,3 @@ func newMeter(client providers.Client, limit int) *requestMeter {
 }
 
 var _ providers.Client = (*requestMeter)(nil)
-
-var _ providers.NativeCompactor = (*requestMeter)(nil)

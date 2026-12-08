@@ -2,12 +2,10 @@ package harnesseval
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -127,213 +125,11 @@ func evaluationStore(t *testing.T) *datastore.Instance {
 }
 
 // Scripted decisions test the real harness/SSH/verifier path, not model quality.
-type scriptedModels struct {
-	mutex sync.Mutex
-	turns map[string]int
-	fail  bool
-}
+type unexpectedInference struct{ t *testing.T }
 
-func (models *scriptedModels) Complete(_ context.Context, request providers.Request) (providers.Result, error) {
-	models.mutex.Lock()
-	defer models.mutex.Unlock()
-
-	result := providers.Result{UsageKnown: true, InputTokens: 50, OutputTokens: 10, CachedTokens: 5, CacheReadKnown: true}
-
-	if strings.Contains(request.System, "goal_completion_review") {
-		result.Text = `{"status":"complete","reason":"Scripted completion audit","evidence":"Fixture response; the independent external verifier still validates the actual files"}`
-		return result, nil
-	}
-
-	if request.Config.ID == "approver" {
-		result.Text = `{"allowed":true,"reason":"","blanket":false}`
-		return result, nil
-	}
-
-	if models.fail {
-		result.Text = "Done."
-		return result, nil
-	}
-
-	turn := models.turns[request.CacheKey]
-	models.turns[request.CacheKey] = turn + 1
-	history := agent.JSON(request.Messages)
-	id, childID := "", ""
-
-	for _, message := range request.Messages {
-		if message.Role != "tool" {
-			continue
-		}
-
-		var envelope struct {
-			Result map[string]any `json:"result"`
-		}
-
-		_ = json.Unmarshal([]byte(message.Content), &envelope)
-
-		if value, ok := envelope.Result["jobId"].(string); ok {
-			id = value
-		}
-
-		if job, ok := envelope.Result["job"].(map[string]any); ok {
-			if value, ok := job["id"].(string); ok {
-				id = value
-			}
-		}
-		if message.ToolName == "spawn_agent" {
-			childID, _ = envelope.Result["id"].(string)
-		}
-	}
-
-	var name string
-	var args map[string]any
-
-	switch {
-	case strings.Contains(request.System, "read-only project subagent"):
-		if turn == 0 {
-			name, args = "read_file", map[string]any{"path": "settings/build.txt"}
-		} else {
-			if !strings.Contains(history, "BUILD_MODE=portable") {
-				return result, errors.New("the explorer did not receive its file evidence")
-			}
-			result.Text = "settings/build.txt contains BUILD_MODE=portable."
-			return result, nil
-		}
-	case strings.Contains(history, "Delegate the configuration lookup"):
-		switch turn {
-		case 0:
-			name, args = "spawn_agent", map[string]any{
-				"id": "verify-build-mode", "task": "Read settings/build.txt and report BUILD_MODE.",
-				"name": "Build settings explorer", "agentType": "explorer",
-			}
-		case 1:
-			name, args = "wait_agent", map[string]any{"ids": []any{childID}, "timeout_ms": 5000}
-		case 2:
-			if !strings.Contains(history, "subagent_result") || !strings.Contains(history, "BUILD_MODE=portable") {
-				return result, errors.New("the main agent did not receive its worker's report")
-			}
-			name, args = "exec_command", map[string]any{"cmd": "printf '%s\n' portable > mode.txt", "workdir": "reports"}
-		case 3:
-			name, args = "exec_command", map[string]any{"cmd": "test \"$(cat mode.txt)\" = portable", "workdir": "reports"}
-		}
-	case strings.Contains(history, "Fix total(values)"):
-		switch turn {
-		case 0:
-			name, args = "read_file", map[string]any{"path": "tally.py"}
-		case 1:
-			name, args = "apply_patch", map[string]any{
-				"input": "*** Begin Patch\n*** Update File: tally.py\n@@\n-    return sum(set(values))\n+    return sum(values)\n*** End Patch",
-			}
-		case 2:
-			name, args = "exec_command", map[string]any{
-				"cmd":           "python3 -c 'from tally import total; assert total([2,2,3])==7'",
-				"yield_time_ms": 1000,
-			}
-		}
-	case strings.Contains(history, "Run counter.py"):
-		switch turn {
-		case 0:
-			name, args = "exec_command", map[string]any{
-				"cmd":           "python3 -u counter.py",
-				"interactive":   true,
-				"yield_time_ms": 1000,
-			}
-		case 1:
-			name, args = "write_stdin", map[string]any{
-				"id":            id,
-				"chars":         "2\n5\nquit\n",
-				"yield_time_ms": 500,
-			}
-		case 2:
-			name, args = "harness", map[string]any{
-				"action": "job_poll",
-				"arguments": agent.JSON(map[string]any{
-					"id":           id,
-					"wait_time_ms": 1000,
-				}),
-			}
-		}
-	default:
-		switch turn {
-		case 0:
-			name, args = "exec_command", map[string]any{"cmd": "python3 build.py", "yield_time_ms": 1000}
-		case 1:
-			name, args = "harness", map[string]any{
-				"action": "job_poll",
-				"arguments": agent.JSON(map[string]any{
-					"id":     id,
-					"output": true,
-					"tail":   true,
-				}),
-			}
-		case 2:
-			name, args = "apply_patch", map[string]any{
-				"input": "*** Begin Patch\n*** Update File: compute.py\n@@\n-    return n*(n-1)//2\n+    return n*(n+1)//2\n*** End Patch",
-			}
-		case 3:
-			name, args = "exec_command", map[string]any{
-				"cmd":           "python3 -c 'from compute import triangle; assert triangle(10)==55'",
-				"yield_time_ms": 1000,
-			}
-		}
-	}
-
-	if name == "" {
-		result.Text = "Verified."
-		return result, nil
-	}
-
-	if name == "exec_command" {
-		args["timeout_ms"] = float64(30000)
-	}
-	result.Calls = []providers.Call{{ID: "step", Name: name, Arguments: args}}
-
-	switch request.Config.Kind {
-	case "anthropic":
-		result.Wire = agent.JSON([]any{
-			map[string]any{
-				"type":  "tool_use",
-				"id":    "step",
-				"name":  name,
-				"input": args,
-			},
-		})
-	case "gemini":
-		result.Calls[0].ID = "gemini-0"
-		result.Wire = agent.JSON(map[string]any{
-			"parts": []any{
-				map[string]any{
-					"functionCall": map[string]any{
-						"name": name,
-						"args": args,
-					},
-				},
-			},
-		})
-	case "openai":
-		result.Wire = agent.JSON([]any{
-			map[string]any{
-				"type":      "function_call",
-				"call_id":   "step",
-				"name":      name,
-				"arguments": agent.JSON(args),
-			},
-		})
-	default:
-		result.Wire = agent.JSON(map[string]any{
-			"tool_calls": []any{
-				map[string]any{
-					"id":   "step",
-					"type": "function",
-					"function": map[string]any{
-						"name":      name,
-						"arguments": agent.JSON(args),
-					},
-				},
-			},
-		})
-	}
-
-	return result, nil
+func (fixture unexpectedInference) Complete(context.Context, providers.Request) (providers.Result, error) {
+	fixture.t.Error("inference ran without a project MicroVM")
+	return providers.Result{}, errors.New("unexpected inference")
 }
 
 func TestEvaluationReportsUnavailableMicroVMAndHonorsCaseSelection(t *testing.T) {
@@ -356,10 +152,7 @@ func TestEvaluationReportsUnavailableMicroVMAndHonorsCaseSelection(t *testing.T)
 		RunTimeoutSeconds: 10,
 	}
 
-	report, err := Run(context.Background(), store, &scriptedModels{
-		turns: map[string]int{},
-		fail:  true,
-	}, plan)
+	report, err := Run(t.Context(), store, unexpectedInference{t}, plan)
 	if err != nil ||
 		len(report.Runs) != 1 ||
 		report.Runs[0].Passed ||

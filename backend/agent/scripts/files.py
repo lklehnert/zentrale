@@ -1,19 +1,11 @@
 """Fixed remote file operations; never interpret caller input as Python code."""
 
-import difflib
 import errno
 import hashlib
 import json
 import os
 import stat
 import sys
-import tempfile
-
-MAX_DIFF_INPUT = 256 * 1024
-MAX_DIFF_LINES = 5000
-MAX_PATCH_BYTES = 128 * 1024
-MAX_PATCH_LINES = 800
-
 
 class ToolInputError(ValueError):
     """An explicitly validated, expected tool-input failure, not a Python bug."""
@@ -53,27 +45,10 @@ def run_cli(operation):
             message += ": " + json.dumps(os.fsdecode(failure.filename))
         if failure.filename2:
             message += " -> " + json.dumps(os.fsdecode(failure.filename2))
-        if failure.strerror and "original files were restored" in failure.strerror:
-            message += "; original files were restored"
     message = message.replace("\r", "\\r").replace("\n", "\\n")
     if len(message) > 800:
         message = message[:797] + "..."
     print(json.dumps({"_toolError": {"code": code, "message": message}}))
-
-
-def text_snapshot(content, exists=True):
-    if len(content) > MAX_DIFF_INPUT:
-        return {"exists": exists, "text": None, "notice": "too_large"}
-
-    try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError:
-        return {"exists": exists, "text": None, "notice": "binary"}
-    if "\x00" in text:
-        return {"exists": exists, "text": None, "notice": "binary"}
-    if len(text.splitlines()) > MAX_DIFF_LINES:
-        return {"exists": exists, "text": None, "notice": "too_large"}
-    return {"exists": exists, "text": text, "notice": ""}
 
 
 def open_regular_file(filename):
@@ -91,51 +66,6 @@ def open_regular_file(filename):
         os.close(descriptor)
         raise
     return source
-
-
-def file_change(filename, before, after, workspace):
-    kind = "modified" if before["exists"] else "created"
-    if not after["exists"]:
-        kind = "deleted"
-    change = {
-        "path": filename,
-        "kind": kind,
-        "patch": "",
-        "added": 0,
-        "removed": 0,
-        "truncated": False,
-        "notice": before["notice"] or after["notice"],
-    }
-    if change["notice"]:
-        return change
-    if before["exists"] and after["exists"] and before["text"] == after["text"]:
-        change["kind"] = "unchanged"
-        return change
-
-    relative = os.path.relpath(filename, workspace)
-    old_name = "a/" + relative if before["exists"] else "/dev/null"
-    new_name = "b/" + relative if after["exists"] else "/dev/null"
-    patch, size, in_hunk = [], 0, False
-    for line in difflib.unified_diff(
-        before["text"].splitlines(keepends=True),
-        after["text"].splitlines(keepends=True),
-        fromfile=old_name,
-        tofile=new_name,
-    ):
-        if line.startswith("@@ "):
-            in_hunk = True
-        if in_hunk:
-            change["added"] += int(line.startswith("+"))
-            change["removed"] += int(line.startswith("-"))
-        if not line.endswith("\n"):
-            line += "\n\\ No newline at end of file\n"
-        size += len(line.encode("utf-8"))
-        if size <= MAX_PATCH_BYTES and len(patch) < MAX_PATCH_LINES:
-            patch.append(line)
-        else:
-            change["truncated"] = True
-    change["patch"] = "".join(patch)
-    return change
 
 
 def within(directory, filename):
@@ -170,22 +100,6 @@ def read_file(filename, options=None):
             hasMore=offset - 1 + limit < len(lines),
         )
     return result
-
-
-def stage_file(filename, content, mode=None):
-    """Prepare a same-filesystem replacement without changing the destination."""
-    os.makedirs(os.path.dirname(filename), exist_ok=True)
-    descriptor, temporary_file = tempfile.mkstemp(dir=os.path.dirname(filename))
-    try:
-        with os.fdopen(descriptor, "wb") as target:
-            target.write(content)
-        if mode is not None:
-            os.chmod(temporary_file, mode)
-        return temporary_file
-    except BaseException:
-        if os.path.exists(temporary_file):
-            os.unlink(temporary_file)
-        raise
 
 
 def main():

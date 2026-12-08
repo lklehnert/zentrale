@@ -2,55 +2,18 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 )
 
 func (client *HTTPClient) gemini(ctx context.Context, request Request) (Result, error) {
-	contents := []any{}
+	contents := make([]any, 0, len(request.Messages))
 	for _, message := range request.Messages {
-		switch {
-		case message.Role == "tool":
-			contents = append(contents, map[string]any{
-				"role": "user",
-				"parts": []any{
-					map[string]any{
-						"functionResponse": map[string]any{
-							"name": message.ToolName,
-							"response": map[string]any{
-								"result": message.Content,
-							},
-						},
-					},
-				},
-			})
-		case message.Wire != "":
-			var item any
-			if json.Unmarshal([]byte(message.Wire), &item) == nil {
-				contents = append(contents, item)
-			}
-		default:
-			role := conversationRole(message.Role)
-			if role == "assistant" {
-				role = "model"
-			}
-
-			contents = append(contents, map[string]any{
-				"role":  role,
-				"parts": imageContent(message, "gemini"),
-			})
+		role := conversationRole(message.Role)
+		if role == "assistant" {
+			role = "model"
 		}
-	}
-
-	tools := []any{}
-	for _, tool := range request.Tools {
-		tools = append(tools, map[string]any{
-			"name":        tool.Name,
-			"description": tool.Description,
-			"parameters":  tool.Schema,
-		})
+		contents = append(contents, map[string]any{"role": role, "parts": []any{map[string]any{"text": message.Content}}})
 	}
 
 	body := map[string]any{
@@ -58,15 +21,7 @@ func (client *HTTPClient) gemini(ctx context.Context, request Request) (Result, 
 		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": request.System}}},
 	}
 
-	if len(tools) > 0 {
-		body["tools"] = []any{map[string]any{"functionDeclarations": tools}}
-	}
-
 	endpoint := "/models/" + url.PathEscape(request.Model.ID) + ":generateContent"
-
-	if request.OnText != nil {
-		endpoint = "/models/" + url.PathEscape(request.Model.ID) + ":streamGenerateContent?alt=sse"
-	}
 
 	applyReasoning(body, request, protocolGenerateContent)
 	if request.MaxOutputTokens > 0 {
@@ -86,21 +41,16 @@ func (client *HTTPClient) gemini(ctx context.Context, request Request) (Result, 
 
 	candidate := asObject(candidates[0])
 	content := asObject(candidate["content"])
-	result := Result{Wire: encodeWire(content), Truncated: candidate["finishReason"] == "MAX_TOKENS"}
+	result := Result{Truncated: candidate["finishReason"] == "MAX_TOKENS"}
 
-	for index, part := range asArray(content["parts"]) {
+	for _, part := range asArray(content["parts"]) {
 		part := asObject(part)
 		if part["thought"] != true {
 			result.Text += asString(part["text"])
 		}
 
 		if part["functionCall"] != nil {
-			f := asObject(part["functionCall"])
-			result.Calls = append(result.Calls, Call{
-				fmt.Sprintf("gemini-%d", index),
-				asString(f["name"]),
-				asObject(f["args"]),
-			})
+			result.UnexpectedToolCall = true
 		}
 	}
 

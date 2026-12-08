@@ -1,14 +1,10 @@
 """Read only local instructions on the path from the workspace to a directory."""
 
 import errno
-import json
 import os
-import re
 import stat
-import sys
-from itertools import islice
 
-from zentrale_files import ToolInputError, run_cli
+from zentrale_files import ToolInputError
 
 DIRECTORY = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
 INSTRUCTION_NAMES = ("AGENTS.override.md", "AGENTS.md")
@@ -43,59 +39,6 @@ def directory_instructions(directory, relative, budget):
             path = relative + "/" + name if relative else name
             return {"path": path, "text": text, "truncated": truncated}, len(data[:budget])
     return None, 0
-
-
-def project_skill_metadata(root):
-    """Return bounded front matter only. Never follow links or read skill scripts."""
-    descriptor = os.open(root, DIRECTORY)
-    missing = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)
-    try:
-        for component in (".agents", "skills"):
-            try:
-                child = os.open(component, DIRECTORY, dir_fd=descriptor)
-            except OSError as failure:
-                if failure.errno not in missing:
-                    raise
-                return [], False
-            os.close(descriptor)
-            descriptor = child
-
-        with os.scandir("/proc/self/fd/" + str(descriptor)) as entries:
-            candidates = list(islice(entries, 129))
-        names = sorted(entry.name for entry in candidates[:128]
-                       if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", entry.name)
-                       and entry.is_dir(follow_symlinks=False))
-        result, unscanned = [], len(candidates) > 128
-        remaining = 16000
-        for name in names:
-            try:
-                child = os.open(name, DIRECTORY, dir_fd=descriptor)
-            except OSError as failure:
-                if failure.errno not in missing:
-                    raise
-                continue
-            try:
-                data = file_prefix(child, "SKILL.md", 4096)
-            finally:
-                os.close(child)
-            if not data:
-                continue
-            lines = data.splitlines()
-            if lines[0].strip() != b"---":
-                continue
-            for index in range(1, len(lines)):
-                if lines[index] not in (b"---", b"..."):
-                    continue
-                raw = b"\n".join(lines[1:index])
-                front_matter = raw.decode("utf-8", "ignore")
-                if len(result) == 16 or len(raw) > remaining:
-                    return result, True
-                result.append({"path": ".agents/skills/" + name + "/SKILL.md", "frontMatter": front_matter})
-                remaining -= len(raw)
-                break
-        return result, unscanned
-    finally:
-        os.close(descriptor)
 
 
 def workspace_instructions(root, relative, budget):
@@ -133,18 +76,3 @@ def workspace_instructions(root, relative, budget):
         return {"documents": documents, "complete": True}
     finally:
         os.close(descriptor)
-
-
-def main():
-    request = sys.stdin.buffer.read(2049)
-    if len(request) > 2048:
-        raise ToolInputError("project instructions request is too large")
-    options = json.loads(request)
-    result = workspace_instructions(sys.argv[1], sys.argv[3], options["maxBytes"])
-    if options.get("includeSkills") is True and sys.argv[3] == ".":
-        result["skills"], result["skillsTruncated"] = project_skill_metadata(sys.argv[1])
-    print(json.dumps(result, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    run_cli(main)

@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-const workspaceInstructionsAction = "workspace_instructions"
-
 func projectRelativeDirectory(args map[string]any, field string) (string, error) {
 	directory, present := args[field]
 	if !present {

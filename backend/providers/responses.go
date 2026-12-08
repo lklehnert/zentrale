@@ -2,88 +2,32 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
-
-	"github.com/lklehnert/zentrale/domain"
 )
 
-func responsesInput(messages []domain.Message) []any {
-	input := []any{}
-	for _, message := range messages {
-		if message.Role == "tool" {
-			input = append(
-				input,
-				map[string]any{
-					"type":    "function_call_output",
-					"call_id": message.CallID,
-					"output":  message.Content,
-				},
-			)
-		} else if message.Wire != "" {
-			var items []any
-			if json.Unmarshal([]byte(message.Wire), &items) == nil {
-				input = append(input, items...)
-			}
-		} else {
-			input = append(input, map[string]any{
-				"role":    conversationRole(message.Role),
-				"content": imageContent(message, "responses"),
-			})
-		}
-	}
-
-	return input
-}
-
 func (client *HTTPClient) responses(ctx context.Context, request Request) (Result, error) {
-	published := false
-	if onText := request.OnText; onText != nil {
-		request.OnText = func(text string) { published = published || text != ""; onText(text) }
-	}
-	if onRetry := request.OnRetry; onRetry != nil {
-		request.OnRetry = func(retry Retry) { published = false; onRetry(retry) }
-	}
-	input := responsesInput(request.Messages)
-	tools := []any{}
-	for _, tool := range request.Tools {
-		tools = append(tools, map[string]any{
-			"type":        "function",
-			"name":        tool.Name,
-			"description": tool.Description,
-			"parameters":  tool.Schema,
-			"strict":      false,
-		})
-	}
-
 	body := map[string]any{
 		"model":            request.Model.ID,
 		"instructions":     request.System,
-		"input":            input,
-		"tools":            tools,
+		"input":            textMessages(request.Messages),
+		"tools":            []any{},
 		"prompt_cache_key": request.CacheKey,
 		"store":            false,
-		"include":          []string{"reasoning.encrypted_content"},
 	}
 	if request.MaxOutputTokens > 0 {
 		body["max_output_tokens"] = request.MaxOutputTokens
 	}
 
-	if request.Config.AuthMode == "device" || request.OnText != nil {
+	if request.Config.AuthMode == "device" {
 		body["stream"] = true
 	}
 
 	applyReasoning(body, request, protocolResponses)
-	if request.OutputSchema != nil {
-		body["text"] = map[string]any{"format": map[string]any{
-			"type": "json_schema", "name": "zentrale_approval", "strict": true, "schema": request.OutputSchema,
-		}}
-	}
 	unmarked := body
 	if !request.SingleAttempt && client.useResponsesBreakpoints(request) {
 		body = withResponsesBreakpoints(body)
 	}
 	data, err := client.responsesTransport(ctx, request, body)
-	if err != nil && !published && body["prompt_cache_options"] != nil && rejectedCacheOption(err) {
+	if err != nil && body["prompt_cache_options"] != nil && rejectedCacheOption(err) {
 		client.disableFeature(request, "cache")
 		data, err = client.responsesTransport(ctx, request, unmarked)
 	}
@@ -99,17 +43,13 @@ func (client *HTTPClient) responses(ctx context.Context, request Request) (Resul
 		return Result{}, responseFailure(data)
 	}
 
-	result := Result{Wire: encodeWire(data["output"])}
+	var result Result
 
 	for _, item := range asArray(data["output"]) {
 		item := asObject(item)
 
 		switch asString(item["type"]) {
 		case "message":
-			// Preserve phase in both the raw replay and turn control. A standalone
-			// commentary message is progress, not a completed user task.
-			result.Phase = asString(item["phase"])
-
 			for _, part := range asArray(item["content"]) {
 				part := asObject(part)
 				if asString(part["type"]) == "output_text" {
@@ -119,15 +59,8 @@ func (client *HTTPClient) responses(ctx context.Context, request Request) (Resul
 					result.Text += asString(part["refusal"])
 				}
 			}
-		case "function_call":
-			result.Calls = append(
-				result.Calls,
-				Call{
-					asString(item["call_id"]),
-					asString(item["name"]),
-					parseToolArguments(item["arguments"]),
-				},
-			)
+		case "function_call", "custom_tool_call":
+			result.UnexpectedToolCall = true
 		}
 	}
 

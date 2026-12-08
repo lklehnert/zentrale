@@ -93,13 +93,18 @@ func TestShortChatLearnsAcrossConversationsWithOwnerConsent(t *testing.T) {
 	message(owner, "Memory enabled by default")
 	message(owner, preference)
 	memory, err := engine.Store.ShortChatMemory(ctx, owner)
-	if err != nil || len(memory.Entries) != 2 || memory.Entries[0].Text != preference || memory.Entries[0].Pending ||
-		memory.Entries[1].Text != lesson || !memory.Entries[1].Pending {
+	preferenceIndex := slices.IndexFunc(memory.Entries, func(entry domain.ShortChatMemoryEntry) bool {
+		return entry.Text == preference && !entry.Pending
+	})
+	lessonIndex := slices.IndexFunc(memory.Entries, func(entry domain.ShortChatMemoryEntry) bool {
+		return entry.Text == lesson && entry.Pending
+	})
+	if err != nil || len(memory.Entries) != 2 || preferenceIndex < 0 || lessonIndex < 0 {
 		t.Fatalf("unexpected memory: %+v, %v", memory, err)
 	}
 	message(owner, "Recall my preference")
 	message(other, "An unrelated account")
-	memory = update(owner, ShortChatMemoryEdit{Action: "save", Revision: memory.Revision, ID: memory.Entries[1].ID, Text: lesson})
+	memory = update(owner, ShortChatMemoryEdit{Action: "save", Revision: memory.Revision, ID: memory.Entries[lessonIndex].ID, Text: lesson})
 	message(owner, "Recall the accepted lesson")
 	update(owner, ShortChatMemoryEdit{Action: "disable", Revision: memory.Revision})
 	message(owner, "Memory disabled")

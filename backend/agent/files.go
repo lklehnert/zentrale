@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"path"
 	"strings"
 	"time"
@@ -18,9 +17,6 @@ import (
 //go:embed scripts/files.py
 var fileScript string
 
-//go:embed scripts/patch.py
-var patchScript string
-
 //go:embed scripts/workspace_inspection.py
 var workspaceInspectionScript string
 
@@ -28,36 +24,20 @@ var workspaceInspectionScript string
 var workspaceInstructionsScript string
 
 // Include connection, VM preparation and helper I/O, not only the final read.
-// A stalled filesystem must not pin the agent (or its reviewer) indefinitely.
+// Bound connection, workspace preparation and the remote read together.
 const fileOperationTimeout = 60 * time.Second
 
-const patchPreviewAction = "preview_patch"
-
-type reviewedPatchKey struct{}
-
 func fileOperationScript(action string) string {
-	var operation string
-	switch action {
-	case "apply_patch", patchPreviewAction:
-		operation = patchScript
-	case workspaceInspectionAction:
-		operation = workspaceInspectionScript
-	case workspaceInstructionsAction:
-		operation = workspaceInstructionsScript
-	default:
+	if action == "read_file" {
 		return fileScript
 	}
-	// Keep helper libraries' CLIs inactive while loading the operation.
-	libraries := "import sys, types\n" +
+	return "import sys, types\n" +
 		"file_helpers = types.ModuleType('zentrale_files')\n" +
 		"exec(" + JSON(fileScript) + ", file_helpers.__dict__)\n" +
-		"sys.modules['zentrale_files'] = file_helpers\n"
-	if action == workspaceInspectionAction {
-		libraries += "instruction_helpers = types.ModuleType('zentrale_workspace_instructions')\n" +
-			"exec(" + JSON(workspaceInstructionsScript) + ", instruction_helpers.__dict__)\n" +
-			"sys.modules['zentrale_workspace_instructions'] = instruction_helpers\n"
-	}
-	return libraries + operation
+		"sys.modules['zentrale_files'] = file_helpers\n" +
+		"instruction_helpers = types.ModuleType('zentrale_workspace_instructions')\n" +
+		"exec(" + JSON(workspaceInstructionsScript) + ", instruction_helpers.__dict__)\n" +
+		"sys.modules['zentrale_workspace_instructions'] = instruction_helpers\n" + workspaceInspectionScript
 }
 
 func fileReadOptions(arguments map[string]any) (map[string]int, error) {
@@ -94,29 +74,16 @@ func (engine *Engine) file(
 	agentRecord domain.Agent,
 	action string,
 	args map[string]any,
-) (map[string]any, error) {
-	return engine.fileOperation(ctx, agentRecord, action, args, nil)
-}
-
-// A visual snapshot has a separate output so bytes cannot enter tool results.
-func (engine *Engine) fileOperation(
-	ctx context.Context,
-	agentRecord domain.Agent,
-	action string,
-	args map[string]any,
-	image *domain.AttachmentImage,
 ) (result map[string]any, err error) {
+	if action != "read_file" && action != workspaceInspectionAction {
+		return nil, errors.New("unknown read-only file operation")
+	}
 	ctx, cancel := context.WithTimeout(ctx, fileOperationTimeout)
 	defer cancel()
 	phase := "environment connection"
 	defer func() {
 		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			warning := ""
-			if phase == "remote helper" && action != "read_file" && action != "view_image" &&
-				action != workspaceInspectionAction && action != workspaceInstructionsAction && action != patchPreviewAction {
-				warning = "; changes may already have been applied: read affected files before retrying"
-			}
-			err = fmt.Errorf("%s timed out during %s%s: %w", action, phase, warning, ctx.Err())
+			err = fmt.Errorf("%s timed out during %s: %w", action, phase, ctx.Err())
 		}
 	}()
 	releaseEnvironment := engine.useEnvironment(agentRecord.ID)
@@ -126,28 +93,12 @@ func (engine *Engine) fileOperation(
 		return nil, err
 	}
 
-	script := fileOperationScript(action)
 	payload := ""
-
-	if action == "apply_patch" || action == patchPreviewAction {
-		payload = stringArg(args, "input")
-		if len(payload) > 1024*1024 || !noSecrets(payload) {
-			return nil, errors.New("patch exceeds 1 MiB or contains invalid characters")
-		}
-	} else if action == workspaceInspectionAction {
+	if action == workspaceInspectionAction {
 		payload = JSON(args["items"])
-	} else if action == workspaceInstructionsAction {
-		payload = JSON(map[string]any{"maxBytes": args["maxBytes"], "includeSkills": args["includeSkills"]})
 	}
-
 	target := stringArg(args, "machineId")
-	if target != "" && action != "read_file" && action != workspaceInspectionAction {
-		return nil, errors.New("machineId is available for read-only file inspection; use targeted exec for mutations")
-	}
-
-	connection, machine, project, release, err := engine.connectForJob(ctx, agentRecord, &executionRequest{
-		MachineID: target,
-	})
+	connection, machine, project, release, err := engine.connectForInspection(ctx, agentRecord, target)
 	if err != nil {
 		return nil, err
 	}
@@ -172,40 +123,13 @@ func (engine *Engine) fileOperation(
 			return nil, err
 		}
 	}
-	var command, vmCommand, imagePath, guestImagePath string
-	if image == nil {
-		filenameArgument, err := filePathArgument(workspace, temporaryDirectory, filename)
-		if err != nil {
-			return nil, err
-		}
-
-		// File contents travel over stdin, outside both host and guest argv limits.
-		command = "python3 -I -c " + remote.Quote(script) +
-			" '.' \"$TMPDIR\" " + filenameArgument +
-			" " + remote.Quote(action) + " '-' " + remote.Quote(JSON(options))
-		if fingerprint, ok := ctx.Value(reviewedPatchKey{}).(string); action == "apply_patch" && ok {
-			command += " " + remote.Quote(fingerprint)
-		}
-	} else {
-		guestImagePath = filename
-		if relative, err := remote.WorkspaceRelative(workspace, filename); err == nil && relative != "." {
-			imagePath = relative
-			command = workspaceFileCommand(".", imagePath, maxProjectImageBytes)
-			if suffix, guestAlias := strings.CutPrefix(filename, remote.ManagedGuestWorkspace+"/"); guestAlias {
-				guestImagePath = suffix
-			} else if path.IsAbs(filename) {
-				// Host workspace paths are also valid aliases for the project mount.
-				guestImagePath = relative
-			}
-		}
-		vmCommand = workspaceFileCommand("", guestImagePath, maxProjectImageBytes)
-		if agentRecord.TaskWorktreeID != "" {
-			if imagePath == "" {
-				return nil, errors.New("image path must be inside the task worktree")
-			}
-			vmCommand = command
-		}
+	filenameArgument, err := filePathArgument(workspace, temporaryDirectory, filename)
+	if err != nil {
+		return nil, err
 	}
+	command := "python3 -I -c " + remote.Quote(fileOperationScript(action)) +
+		" '.' \"$TMPDIR\" " + filenameArgument +
+		" " + remote.Quote(action) + " '-' " + remote.Quote(JSON(options))
 
 	phase = "workspace preparation"
 	prepareInStage := remote.BuiltInMicroVMTarget(machine)
@@ -219,7 +143,7 @@ func (engine *Engine) fileOperation(
 	command, level, err := engine.sandboxWithRecovery(ctx, connection, machine, remote.Execution{
 		AgentID:   agentRecord.ID,
 		ProjectID: project.ID,
-		Tooling:   image == nil && action != workspaceInspectionAction && action != workspaceInstructionsAction,
+		Tooling:   action == "read_file",
 
 		Workspace:        project.Directory,
 		TaskWorktreeID:   agentRecord.TaskWorktreeID,
@@ -228,17 +152,13 @@ func (engine *Engine) fileOperation(
 		TemporaryDirectory: temporaryDirectory,
 		PrepareWorkspace:   prepareInStage,
 
-		Command:   command,
-		VMCommand: vmCommand,
-	}, action != workspaceInstructionsAction)
+		Command: command,
+	}, true)
 	if err != nil {
 		return nil, err
 	}
 	if action == workspaceInspectionAction && level != remote.SandboxMicroVM && level != remote.SandboxBubblewrap {
 		return nil, errors.New("inspect_workspace requires a configured sandbox; use individually reviewed reads on this machine")
-	}
-	if action == workspaceInstructionsAction && level != remote.SandboxMicroVM && level != remote.SandboxBubblewrap {
-		return nil, errors.New("workspace_instructions requires a configured sandbox; use individually reviewed reads on this machine")
 	}
 
 	if err := engine.rememberExecutionSandbox(machine, level); err != nil {
@@ -250,27 +170,11 @@ func (engine *Engine) fileOperation(
 	}
 
 	phase = "remote helper"
-	if image != nil {
-		if level == remote.SandboxMicroVM {
-			imagePath = guestImagePath
-		}
-		err = streamWorkspaceFile(ctx, connection, command, maxProjectImageBytes, func(size int64, stream io.Reader) error {
-			var readErr error
-			*image, readErr = readProjectImage(size, stream)
-			return readErr
-		})
-		if level == remote.SandboxMicroVM && errors.Is(err, ErrWorkspaceFileNotFound) {
-			return nil, errors.New("image file not found or unreadable in the VM")
-		}
-		result = map[string]any{"path": imagePath}
-	} else {
-		out, runErr := remote.RunPipe(ctx, connection, command, strings.NewReader(payload))
-		if runErr != nil {
-			return nil, fmt.Errorf("remote file operation: %w", runErr)
-		}
-
-		result, err = decodeFileResult(out)
+	out, err := remote.RunPipe(ctx, connection, command, strings.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("remote file operation: %w", err)
 	}
+	result, err = decodeFileResult(out)
 	if err != nil {
 		return nil, err
 	}

@@ -36,7 +36,7 @@ func (provider gatedStreamingProvider) Complete(ctx context.Context, request pro
 
 	request.OnText("and final text.")
 
-	return providers.Result{Text: "First fragment and final text.", Wire: "[]", UsageKnown: true}, nil
+	return providers.Result{Text: "First fragment and final text.", UsageKnown: true}, nil
 }
 
 func readLiveEvent(t *testing.T, connection *websocket.Conn) domain.LiveResponse {

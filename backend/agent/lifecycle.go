@@ -123,7 +123,9 @@ func (engine *Engine) NotifyAgent(agentID, text string) error {
 		return errors.New("send instructions to the main agent")
 	}
 
-	if err := engine.appendMessage(agentID, "event", text, "", "", ""); err != nil {
+	if err := engine.persistMessage(domain.Message{
+		ID: NewID(), AgentID: agentID, Role: "event", Content: text, CreatedAt: time.Now().UTC(),
+	}); err != nil {
 		return err
 	}
 

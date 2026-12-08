@@ -82,9 +82,7 @@ func TestReadOnlyInspectionCanFollowAJobWithoutSwitchingTheDefaultMachine(t *tes
 	if err := os.WriteFile(filepath.Join(first.Directory, "script.py"), []byte("default-machine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	connection, _, second, release, err := engine.connectForJob(ctx, record, &executionRequest{
-		MachineID: other.ID,
-	})
+	connection, _, second, release, err := engine.connectForInspection(ctx, record, other.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

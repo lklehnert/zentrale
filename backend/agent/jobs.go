@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
@@ -12,37 +11,11 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-type executionRequest struct {
-	MachineID        string
-	GPU              bool
-	Background       bool
-	leaseOwner       string
-	excludedMachines map[string]bool
-
-	Command        string
-	DisplayCommand string
-	Workdir        string                                       // Relative to the selected workspace.
-	Input          io.Reader                                    `json:"-"`
-	OpenInput      func(context.Context) (io.ReadCloser, error) `json:"-"`
-
-	Network           bool
-	RequireContainers bool
-	GuestRoot         bool
-
-	YieldTime   time.Duration
-	Timeout     time.Duration
-	Interactive bool
-	TTY         bool
-	OutputBytes int
-}
-
 func (engine *Engine) runJob(
 	ctx context.Context,
 	running *runningJob,
 	machine domain.Machine,
 	connection *remote.Connection,
-	command string,
-	input io.Reader,
 ) {
 	defer engine.workers.Done()
 	defer running.cancel()
@@ -56,46 +29,39 @@ func (engine *Engine) runJob(
 		engine.monitorOccupancy(monitorContext, running, machine, connection)
 	}(ctx)
 	lastPublished := time.Time{}
-	if connection.DaemonEnabled() {
-		ctx = engine.daemonJobContext(ctx, running)
-	}
-	output, runError := runWithJobInput(ctx, input, running.execution.OpenInput, func(input io.Reader) (string, error) {
-		return remote.RunStreamingInput(ctx, connection, command, input, running.input != nil, func(output string) {
-			running.mu.Lock()
-			running.job.Output = output
-			publish := time.Since(lastPublished) >= 500*time.Millisecond
-			snapshot := running.job
-			var window remote.OutputWindow
+	output, runError := remote.RunStreamingInput(ctx, connection, "", nil, false, func(output string) {
+		running.mu.Lock()
+		running.job.Output = output
+		publish := time.Since(lastPublished) >= 500*time.Millisecond
+		snapshot := running.job
+		var window remote.OutputWindow
 
-			if publish {
-				lastPublished = time.Now()
-				window = running.output.Window()
-			}
+		if publish {
+			lastPublished = time.Now()
+			window = running.output.Window()
+		}
 
-			running.mu.Unlock()
+		running.mu.Unlock()
 
-			if publish {
-				_ = engine.Store.Save("job", snapshot.ID, snapshot.AgentID, snapshot)
-				_ = engine.Store.Save(
-					"job_output",
-					snapshot.ID,
-					snapshot.AgentID,
-					jobOutputCheckpoint{
-						ID:      snapshot.ID,
-						AgentID: snapshot.AgentID,
-						Window:  window,
-					},
-				)
+		if publish {
+			_ = engine.Store.Save("job", snapshot.ID, snapshot.AgentID, snapshot)
+			_ = engine.Store.Save(
+				"job_output",
+				snapshot.ID,
+				snapshot.AgentID,
+				jobOutputCheckpoint{
+					ID:      snapshot.ID,
+					AgentID: snapshot.AgentID,
+					Window:  window,
+				},
+			)
 
-				engine.Emit("job", snapshot.AgentID, snapshot)
-			}
-		}, func(chunk []byte) {
-			running.mu.Lock()
-			_, _ = running.output.Write(chunk)
-			close(running.changed)
-			running.changed = make(chan struct{})
-			running.mu.Unlock()
-		})
+			engine.Emit("job", snapshot.AgentID, snapshot)
+		}
+	}, func(chunk []byte) {
+		running.mu.Lock()
+		_, _ = running.output.Write(chunk)
+		running.mu.Unlock()
 	})
 
 	commandCancelled := ctx.Err() != nil
@@ -105,11 +71,11 @@ func (engine *Engine) runJob(
 	stopJob := running.job
 	running.mu.Unlock()
 	stopRequested := engine.jobStopRequested(stopJob)
-	if engine.ctx.Err() != nil && connection.DaemonEnabled() && !stopRequested {
+	if engine.ctx.Err() != nil && !stopRequested {
 		return
 	}
 	var stopError error
-	if stopRequested && connection.DaemonEnabled() {
+	if stopRequested {
 		stopContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		stopError = engine.confirmDaemonStop(stopContext, running.job.ID, running.job.MachineID, connection)
 		cancel()
@@ -122,17 +88,15 @@ func (engine *Engine) runJob(
 		running.job.Status = "failed"
 		running.job.Error = runError.Error()
 		var exitStatus interface{ ExitStatus() int }
-		var inputFailure *jobInputError
 		connectionLost := !commandCancelled &&
-			!errors.As(runError, &exitStatus) &&
-			!errors.As(runError, &inputFailure)
+			!errors.As(runError, &exitStatus)
 		if connectionLost && running.terminationReason == "" {
 			running.terminationReason = "remote command connection was lost"
 		}
 
 		if errors.Is(runError, context.DeadlineExceeded) {
 			running.job.Status = "timed_out"
-			running.job.Error = fmt.Sprintf("command timed out after %s: %v", running.execution.Timeout, runError)
+			running.job.Error = fmt.Sprintf("command timed out after %s: %v", time.Duration(running.job.TimeoutMS)*time.Millisecond, runError)
 		} else if running.terminationReason != "" {
 			running.job.Status = "interrupted"
 			running.job.Error = running.terminationReason
@@ -147,7 +111,6 @@ func (engine *Engine) runJob(
 	}
 	final := running.job
 	window := running.output.Window()
-	yielded := running.yielded
 	running.mu.Unlock()
 	_ = engine.Store.Save(
 		"job_output",
@@ -167,16 +130,11 @@ func (engine *Engine) runJob(
 		_ = engine.Store.Remove("job_stop", final.ID)
 	}
 
-	if yielded {
-		completionError, _ := outputPreview(final.Error, 500)
-		_ = engine.Store.Save("job_completion", final.ID, final.AgentID, map[string]any{
-			"id":         final.ID,
-			"agentId":    final.AgentID,
-			"status":     final.Status,
-			"error":      completionError,
-			"finishedAt": time.Now().UTC(),
-		})
-	}
+	completionError, _ := outputPreview(final.Error, 500)
+	_ = engine.Store.Save("job_completion", final.ID, final.AgentID, map[string]any{
+		"id": final.ID, "agentId": final.AgentID, "status": final.Status,
+		"error": completionError, "finishedAt": time.Now().UTC(),
+	})
 
 	engine.Emit("job", final.AgentID, final)
 	close(running.done)

@@ -1,4 +1,4 @@
-"""Verify actual file snapshots, bounded patches and path confinement."""
+"""Verify bounded remote reads and path confinement."""
 
 import os
 import sys
@@ -10,56 +10,12 @@ from unittest.mock import patch
 import files
 
 
-class FileChangeTests(unittest.TestCase):
+class FileReadTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = self.directory.name
         self.filename = os.path.join(self.root, "example.py")
-
-    def change(self, before=None, after=None):
-        def snapshot(data):
-            return files.text_snapshot(data or b"", exists=data is not None)
-
-        return files.file_change(self.filename, snapshot(before), snapshot(after), self.root)
-
-    def test_create_modify_unchanged_and_delete(self):
-        before = b"before\ncontext\n"
-        after = b"after\ncontext\n"
-        created = self.change(after=before)
-        self.assertEqual((created["kind"], created["added"], created["removed"]), ("created", 2, 0))
-        self.assertIn("--- /dev/null\n+++ b/example.py\n", created["patch"])
-
-        modified = self.change(before, after)
-        self.assertIn("-before\n+after\n context\n", modified["patch"])
-        self.assertEqual((modified["kind"], modified["added"], modified["removed"]), ("modified", 1, 1))
-        self.assertEqual(self.change(after, after)["kind"], "unchanged")
-
-        deleted = self.change(before=after)
-        self.assertEqual((deleted["kind"], deleted["added"], deleted["removed"]), ("deleted", 0, 2))
-        self.assertIn("+++ /dev/null", deleted["patch"])
-
-    def test_no_final_newline_and_header_like_content(self):
-        changed = self.change(b"old", b"++new")
-        self.assertEqual((changed["added"], changed["removed"]), (1, 1))
-        self.assertEqual(changed["patch"].count("\\ No newline at end of file"), 2)
-
-    def test_binary_and_large_snapshots_report_why_no_diff_is_available(self):
-        for data, notice in [
-            (b"\x00binary", "binary"),
-            (b"\xff", "binary"),
-            (b"x" * (files.MAX_DIFF_INPUT + 1), "too_large"),
-        ]:
-            with self.subTest(notice=notice):
-                change = self.change(after=data)
-                self.assertEqual(change["notice"], notice)
-                self.assertEqual(change["patch"], "")
-
-    def test_patch_limit_keeps_counts_for_the_whole_change(self):
-        change = self.change(after=b"line\n" * 1200)
-        self.assertTrue(change["truncated"])
-        self.assertEqual(change["added"], 1200)
-        self.assertLessEqual(len(change["patch"].splitlines()), files.MAX_PATCH_LINES)
 
     def test_read_rejects_symlink_outside_workspace(self):
         with tempfile.TemporaryDirectory() as outside:

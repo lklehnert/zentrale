@@ -323,3 +323,11 @@ func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {
 		}
 	}
 }
+
+// Older rows can contain provider wire data and tool identities.
+func (engine *Engine) appendMessage(agentID, role, content, wire, callID, toolName string) error {
+	return engine.persistMessage(domain.Message{
+		ID: NewID(), AgentID: agentID, Role: role, Content: content,
+		Wire: wire, CallID: callID, ToolName: toolName, CreatedAt: time.Now().UTC(),
+	})
+}

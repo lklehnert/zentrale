@@ -10,10 +10,6 @@ const tokensPerMillion = 1_000_000
 func estimatedMessageTokens(messages []domain.Message) int {
 	count := 0
 	for _, message := range messages {
-		if message.Wire != "" {
-			count += estimateWireTokens(message.Wire)
-			continue
-		}
 		size := len(message.Content)
 		if len(message.Attachments) != 0 {
 			size += len(JSON(message.Attachments))
@@ -23,62 +19,8 @@ func estimatedMessageTokens(messages []domain.Message) int {
 	return count
 }
 
-func estimateWireTokens(wire string) int {
-	if tokens, ok := providers.EstimatedResponsesTokens(wire); ok {
-		return tokens
-	}
-	return (len(wire) + 3) / 4
-}
-
-func estimatedPromptTokens(system string, tools []providers.Tool) int {
-	return (len(system) + len(JSON(tools)) + 3) / 4
-}
-
-func (engine *Engine) recordUsage(
-	agentRecord domain.Agent,
-	configuration inferenceConfig,
-	result providers.Result,
-	messages []domain.Message,
-	promptTokens ...int,
-) error {
-	return engine.recordInferenceUsage(agentRecord, configuration, result, messages, true, promptTokens...)
-}
-
-// Internal summaries are billable, but their input/output is not the active
-// conversation window. A failed summary must not replace its token estimate.
-func (engine *Engine) recordAuxiliaryUsage(
-	agentRecord domain.Agent,
-	configuration inferenceConfig,
-	result providers.Result,
-	messages []domain.Message,
-	promptTokens ...int,
-) error {
-	return engine.recordInferenceUsage(agentRecord, configuration, result, messages, false, promptTokens...)
-}
-
-func (engine *Engine) recordInferenceUsage(
-	agentRecord domain.Agent,
-	configuration inferenceConfig,
-	result providers.Result,
-	messages []domain.Message,
-	updateContext bool,
-	promptTokens ...int,
-) error {
-	// Traced inference is settled before its reservation is released. The
-	// active conversation caller still updates the context estimate here.
-	if result.TraceID != "" && !updateContext {
-		return nil
-	}
-	usage := inferenceUsage(agentRecord, configuration, result, messages, promptTokens...)
-	if result.TraceID == "" {
-		if err := engine.persistInferenceUsage(agentRecord, usage); err != nil {
-			return err
-		}
-	}
-	if updateContext && agentRecord.ID != "" {
-		return engine.Store.Patch("agent", agentRecord.ID, map[string]any{"contextTokens": usage.InputTokens + usage.OutputTokens})
-	}
-	return nil
+func (engine *Engine) recordCodexUsage(record domain.Agent, configuration inferenceConfig, result providers.Result) error {
+	return engine.persistInferenceUsage(record, inferenceUsage(record, configuration, result, nil))
 }
 
 func inferenceUsage(agentRecord domain.Agent, configuration inferenceConfig, result providers.Result, messages []domain.Message, promptTokens ...int) domain.Usage {
@@ -91,7 +33,7 @@ func inferenceUsage(agentRecord domain.Agent, configuration inferenceConfig, res
 			inputTokens += promptTokens[0]
 		}
 
-		outputTokens = estimatedMessageTokens([]domain.Message{{Content: result.Text, Wire: result.Wire}})
+		outputTokens = estimatedMessageTokens([]domain.Message{{Content: result.Text}})
 	}
 
 	inputTokens, outputTokens = max(inputTokens, 0), max(outputTokens, 0)

@@ -32,14 +32,13 @@ type Call struct {
 }
 
 type Result struct {
-	TraceID   string
-	Purpose   string
-	Text      string
-	Wire      string
-	Phase     string
-	Calls     []Call
-	Truncated bool
-	Refused   bool
+	TraceID            string
+	Purpose            string
+	Text               string
+	Calls              []Call // Scripted Codex fixtures can return tool calls.
+	UnexpectedToolCall bool
+	Truncated          bool
+	Refused            bool
 
 	InputTokens          int
 	OutputTokens         int
@@ -63,18 +62,10 @@ type Request struct {
 
 	System   string
 	Messages []domain.Message
-	Tools    []Tool
+	Tools    []Tool // Populated by scripted Codex fixtures.
 	CacheKey string
-	// OutputSchema optionally guides the final answer on Responses backends.
-	// It never grants execution authority or changes the caller's decision parser.
-	OutputSchema map[string]any
-
-	// OnText publishes visible assistant text in provider order.
-	// Reasoning and partial tool arguments stay within the provider adapter.
+	// OnText is used by scripted Codex fixtures. Auxiliary requests consume completed answers.
 	OnText func(string)
-	// OnRetry discards the previous attempt's display-only text and reports the
-	// upcoming attempt. No tools or conversation messages have committed yet.
-	OnRetry func(Retry)
 }
 
 type Client interface {
@@ -269,7 +260,7 @@ func (client *HTTPClient) post(
 		} else {
 			req.Header.Set("x-goog-api-key", credential)
 		}
-	} else if credential != "" {
+	} else if configuration.Kind != "openai" && credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
 	if stream.protocol == protocolMessages {
@@ -281,20 +272,33 @@ func (client *HTTPClient) post(
 		req.Header.Set("X-Title", "Zentrale")
 	}
 
-	if configuration.Kind == "openai" && configuration.OAuth != nil {
-		req.Header.Set("originator", "zentrale")
-
-		if configuration.OAuth.AccountID != "" {
-			req.Header.Set("ChatGPT-Account-Id", configuration.OAuth.AccountID)
-		}
+	if configuration.Kind == "openai" {
+		setOpenAIHeaders(req.Header, configuration, asString(object["prompt_cache_key"]))
 	}
 
-	req = bindResponsesRoute(req, configuration, object)
 	defer req.Body.Close()
 
 	result, failure := client.postWithRetry(client.httpForProvider(configuration), req, stream)
 
 	return result, sanitizeResponseFailure(failure, configuration)
+}
+
+func setOpenAIHeaders(header http.Header, configuration domain.Provider, key string) {
+	credential := configuration.Credential
+	if configuration.OAuth != nil {
+		credential = configuration.OAuth.AccessToken
+		header.Set("originator", "zentrale")
+		if configuration.OAuth.AccountID != "" {
+			header.Set("ChatGPT-Account-Id", configuration.OAuth.AccountID)
+		}
+		if configuration.AuthMode == "device" && key != "" && len(key) <= 256 && strings.IndexFunc(key, func(c rune) bool { return c < 32 || c > 126 }) == -1 {
+			header.Set("session-id", key)
+			header.Set("thread-id", key)
+		}
+	}
+	if credential != "" {
+		header.Set("Authorization", "Bearer "+credential)
+	}
 }
 
 func sanitizeResponseFailure(failure error, configuration domain.Provider) error {
@@ -400,23 +404,12 @@ func asInt(item any) int {
 	return int(f)
 }
 
-func encodeWire(item any) string {
-	b, _ := json.Marshal(item)
-
-	return string(b)
-}
-
-func parseToolArguments(item any) map[string]any {
-	if s, ok := item.(string); ok {
-		var message map[string]any
-		if json.Unmarshal([]byte(s), &message) == nil {
-			return message
-		}
-
-		return map[string]any{"_invalid": s}
+func textMessages(messages []domain.Message) []any {
+	result := make([]any, 0, len(messages))
+	for _, message := range messages {
+		result = append(result, map[string]any{"role": conversationRole(message.Role), "content": message.Content})
 	}
-
-	return asObject(item)
+	return result
 }
 
 // Harness events are explicitly identified as system-generated content, while

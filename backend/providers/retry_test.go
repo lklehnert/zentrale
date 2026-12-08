@@ -255,3 +255,21 @@ func TestSlowGenerationDoesNotConsumeTheRetryBackoffBudget(t *testing.T) {
 		}
 	})
 }
+
+type fixtureTransport func(*http.Request) (*http.Response, error)
+
+func (transport fixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func fixtureResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header: http.Header{
+			"Content-Type": []string{
+				"application/json",
+			},
+		},
+		Body: io.NopCloser(strings.NewReader(body)),
+	}
+}
