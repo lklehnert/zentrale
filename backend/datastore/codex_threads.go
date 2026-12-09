@@ -205,3 +205,13 @@ func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID strin
 			ORDER BY created_at DESC,id DESC LIMIT :limit
 		) ORDER BY created_at,id`, sql.Named("agent", agentID), sql.Named("before", beforeID), sql.Named("limit", max(0, limit)))
 }
+
+func (i *Instance) LatestCodexUserMessage(ctx context.Context, agentID string) (domain.Message, error) {
+	messages, err := queryHistoryRows[domain.Message](ctx, i, `SELECT data FROM resources
+		WHERE kind='message' AND parent_id=? AND data->>'role'='user'
+		ORDER BY created_at DESC,id DESC LIMIT 1`, agentID)
+	if err != nil || len(messages) == 0 {
+		return domain.Message{}, err
+	}
+	return messages[0], nil
+}

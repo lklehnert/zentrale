@@ -129,8 +129,15 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 		specs = append(specs, codexToolSpec(tool))
 	}
 	settings["dynamicTools"] = specs
+	var firstUserInput string
+	for _, input := range inputs {
+		if !input.Continuation {
+			firstUserInput = input.ID
+			break
+		}
+	}
 	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
-		Record: record, ProviderID: config.Provider.ID, FirstInputID: inputs[0].ID,
+		Record: record, ProviderID: config.Provider.ID, FirstInputID: firstUserInput,
 		HistoryBytes: max(1024, config.Model.ContextWindow/3),
 	}, settings, settings)
 	if err != nil {
@@ -210,8 +217,25 @@ func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, input
 			content = append(content, map[string]any{"type": "text", "text": text})
 		}
 	}
+	hasUserInput := slices.ContainsFunc(inputs, func(input domain.AgentInput) bool { return !input.Continuation })
 	for _, input := range inputs {
 		text := input.Text
+		if input.Continuation {
+			text = "[Zentrale continuation] Resume the unfinished work in this conversation within the existing instructions and authorization. Inspect saved progress and the workspace before repeating actions. Verify the effects of any interrupted command before deciding whether to rerun it. Ask again if you still need an answer or approval."
+		}
+		if input.Continuation && !hasUserInput {
+			last, err := engine.Store.LatestCodexUserMessage(ctx, record.ID)
+			if err != nil {
+				return nil, err
+			}
+			// The previous process may have recorded the prompt just before
+			// Codex received it. Include that context even if the native turn is empty.
+			if last.Content != "" {
+				previous, _ := outputPreview(last.Content, 8192)
+				text += fmt.Sprintf("\n\nLast recorded user message for reference: %q", previous)
+			}
+			input.Attachments = last.Attachments
+		}
 		for _, attachment := range input.Attachments {
 			staged, bytes, err := engine.restoreMessageAttachment(ctx, record, attachment)
 			if err != nil {

@@ -90,6 +90,7 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			inputs, err := server.Store.AgentInputs(params.Args["agentId"].(string))
+			inputs = slices.DeleteFunc(inputs, func(input domain.AgentInput) bool { return input.Continuation })
 			return mapList(inputs), err
 		}),
 	}

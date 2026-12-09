@@ -15,6 +15,7 @@ type AgentInput struct {
 	Mode          string       `json:"mode"`
 	Status        string       `json:"status"`
 	AwaitingCodex bool         `json:"awaitingCodex,omitempty" graphql:"-"`
+	Continuation  bool         `json:"continuation,omitempty" graphql:"-"`
 	AttachmentIDs []string     `json:"attachmentIds"`
 	Attachments   []Attachment `json:"attachments"`
 

@@ -3,7 +3,6 @@ package agent
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -199,8 +198,13 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 		return false, errors.New("Codex manages the project's subagents")
 	}
 
-	if err := engine.nameFirstConversation(&record, selected[0].Text); err != nil {
-		return false, err
+	for _, input := range selected {
+		if !input.Continuation {
+			if err := engine.nameFirstConversation(&record, input.Text); err != nil {
+				return false, err
+			}
+			break
+		}
 	}
 
 	writes := []datastore.ResourceWrite{
@@ -213,9 +217,14 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 	}
 
 	messages := []domain.Message{}
+	ids := make([]string, 0, len(selected))
 	for _, input := range selected {
 		input.Status, input.DeliveredAt = "active", time.Now().UTC()
 		input.AwaitingCodex = true
+		writes = append(writes, agentInputWrite(agentID, input))
+		if input.Continuation {
+			continue
+		}
 		message := domain.Message{
 			ID:          input.ID,
 			AgentID:     agentID,
@@ -226,21 +235,16 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 			CreatedAt:   input.DeliveredAt,
 		}
 		messages = append(messages, message)
-		writes = append(writes,
-			agentInputWrite(agentID, input),
-			datastore.ResourceWrite{Kind: "message", ID: input.ID, Parent: agentID, Value: message},
-		)
-	}
-
-	ids := make([]string, 0, len(selected))
-
-	for _, input := range selected {
 		ids = append(ids, input.ID)
+		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: input.ID, Parent: agentID, Value: message})
 	}
 
-	goalUpdates, err := engine.goalInputWrites(agentID, ids)
-	if err != nil {
-		return false, err
+	var goalUpdates []datastore.ResourceWrite
+	if len(ids) != 0 {
+		goalUpdates, err = engine.goalInputWrites(agentID, ids)
+		if err != nil {
+			return false, err
+		}
 	}
 
 	writes = append(writes, goalUpdates...)
@@ -250,8 +254,10 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 
 	// A delivered instruction starts a new scope, so automatic policy recovery
 	// may try again even if an earlier task spent its handovers.
-	if err := engine.clearPolicyHandovers(agentID); err != nil {
-		return false, err
+	if len(ids) != 0 {
+		if err := engine.clearPolicyHandovers(agentID); err != nil {
+			return false, err
+		}
 	}
 
 	engine.Emit("agent", agentID, record)
@@ -387,7 +393,7 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	return engine.startOrWakeAgent(record)
 }
 
-func (engine *Engine) resumeBlockedInputs(record domain.Agent, continueGoal bool) error {
+func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool) error {
 	agentID := record.ID
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {
@@ -411,15 +417,9 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, continueGoal bool
 		goal.UpdatedAt = time.Now().UTC()
 		writes = append(writes, goalWrites(*goal)...)
 	}
-	if continueGoal && goal != nil && goal.Status == "active" && len(inputs) == 0 && !engine.AgentWorkerActive(agentID) {
-		// The user resumed a saved goal without an open message. Start a fresh
-		// Codex turn from the current state using the usual durable input queue.
-		input := domain.AgentInput{
-			ID: NewID(), AgentID: agentID, ProjectID: record.ProjectID, Mode: "steer", Status: "pending",
-			Text:      fmt.Sprintf("Continue the saved project goal within the existing instructions and authorization. Check the current workspace and previous progress before repeating any action.\n\nThe saved objective is %q.", goal.Objective),
-			CreatedAt: time.Now().UTC(),
-		}
-		writes = append(writes, agentInputWrite(agentID, input))
+	if manualResume && len(inputs) == 0 && !engine.AgentWorkerActive(agentID) &&
+		(record.Status == "interrupted" || goal != nil && goal.Status == "active") {
+		writes = append(writes, continuationInputWrite(record))
 	}
 
 	for _, input := range inputs {
@@ -445,6 +445,13 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, continueGoal bool
 	}
 
 	return nil
+}
+
+func continuationInputWrite(record domain.Agent) datastore.ResourceWrite {
+	return agentInputWrite(record.ID, domain.AgentInput{
+		ID: NewID(), AgentID: record.ID, ProjectID: record.ProjectID, Mode: "steer", Status: "pending",
+		Continuation: true, CreatedAt: time.Now().UTC(),
+	})
 }
 
 func (engine *Engine) RunState(agentID string) domain.AgentRunState {
@@ -564,26 +571,26 @@ func (engine *Engine) recoverInputs() error {
 			return err
 		}
 
-		for _, input := range inputs {
-			// An active receipt is safe to resume only if it never reached Codex.
-			if input.Status != "pending" && input.Status != "queued" && !(input.Status == "active" && input.AwaitingCodex) {
-				continue
-			}
+		status := stringArg(value, "status")
+		ready := slices.ContainsFunc(inputs, func(input domain.AgentInput) bool {
+			return input.Status == "pending" || input.Status == "active" && input.AwaitingCodex
+		})
+		continuation := status == "interrupted" && !ready
+		if !ready && !continuation && (status == "stopped" || len(inputs) == 0) {
+			continue
+		}
 
-			if input.Status == "queued" && stringArg(value, "status") == "stopped" {
-				continue
-			}
-
-			var record domain.Agent
-			if err := engine.Store.Load("agent", id, &record); err != nil {
+		var record domain.Agent
+		if err := engine.Store.Load("agent", id, &record); err != nil {
+			return err
+		}
+		if continuation {
+			if err := engine.Store.SaveResources([]datastore.ResourceWrite{continuationInputWrite(record)}); err != nil {
 				return err
 			}
-
-			if err := engine.startOrWakeAgent(record); err != nil {
-				return err
-			}
-
-			break
+		}
+		if err := engine.startOrWakeAgent(record); err != nil {
+			return err
 		}
 	}
 

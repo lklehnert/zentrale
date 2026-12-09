@@ -289,9 +289,11 @@ The existing database retains chat IDs, transcripts, attachment bytes and
 access rules. On the first new turn, Zentrale seeds a Codex thread with a
 bounded window of the chat and stores the thread ID after a successful import.
 Back up the `.codex` directory alongside the SQLite file to retain native
-thread state. Drain active turns and jobs before rolling out the switch.
-Interrupted turn receipts are closed so an unacknowledged side effect cannot
-be replayed automatically.
+thread state. During startup Zentrale reattaches recoverable daemon jobs and
+resumes interrupted chats in their saved Codex threads. A private continuation
+receipt starts a new turn when there is no undelivered user message. Codex
+checks existing progress before continuing, and the transcript shows only
+the original conversation. Explicitly paused or stopped work stays paused.
 
 The Go relay and bundled binary installation have been checked in a disposable
 managed VM. CI runs the pinned App Server with synthetic Responses providers and exercises
