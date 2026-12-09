@@ -21,6 +21,7 @@ func TestAgentDeletionResumesCleanupAfterReopen(t *testing.T) {
 	}{
 		{"agent", "child", "project", map[string]any{"role": "subagent", "projectId": "project"}},
 		{"job", "job", "child", map[string]any{"agentId": "child", "machineId": "original", "status": "running"}},
+		{"job", "historical", "child", map[string]any{"agentId": "child", "machineId": "original", "status": "running"}},
 		{"message", "message", "child", map[string]any{"agentId": "child"}},
 	} {
 		if err := store.Save(row.kind, row.id, row.parent, row.data); err != nil {
@@ -31,7 +32,17 @@ func TestAgentDeletionResumesCleanupAfterReopen(t *testing.T) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.BeginAgentDeletion([]string{"child"}); err != nil {
+	if err := store.BeginAgentDeletion([]string{"child"}, []ResourceWrite{
+		{Kind: "job_stop", ID: "job", Value: make(chan int)},
+	}); err == nil {
+		t.Fatal("an invalid stop receipt committed the deletion")
+	}
+	if err := store.Load("agent", "child", &map[string]any{}); err != nil {
+		t.Fatalf("the agent was removed without a durable stop receipt: %v", err)
+	}
+	if err := store.BeginAgentDeletion([]string{"child"}, []ResourceWrite{
+		{Kind: "job_stop", ID: "job", Value: map[string]string{"id": "job", "machineId": "original", "targetAgentId": "child"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -49,8 +60,12 @@ func TestAgentDeletionResumesCleanupAfterReopen(t *testing.T) {
 	if err != nil || len(ids) != 1 || ids[0] != "child" {
 		t.Fatalf("the deletion was not retained: %v, %v", ids, err)
 	}
-	if err := store.Load("job_stop", "job", &data); err != nil || data["machineId"] != "original" {
-		t.Fatalf("the job stop was not durable: %v, %v", data, err)
+	if err := store.Load("job_stop", "job", &data); err != nil ||
+		data["machineId"] != "original" || data["targetAgentId"] != "child" {
+		t.Fatalf("the live job stop was not durable: %v, %v", data, err)
+	}
+	if err := store.Load("job_stop", "historical", &data); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the historical job acquired an unintended stop receipt: %v", err)
 	}
 	if err := store.PurgeDeletedAgent(t.Context(), ids[0]); err != nil {
 		t.Fatal(err)

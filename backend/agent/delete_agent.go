@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -60,7 +62,21 @@ func (engine *Engine) deleteAgent(agentID string, stopRunning bool) error {
 	for id := range selected {
 		ids = append(ids, id)
 	}
-	if err := engine.Store.BeginAgentDeletion(ids); err != nil {
+	// Recovery registers daemon jobs before serving mutations, so the live
+	// registry supplies stop intent without touching any historical job rows.
+	var stops []datastore.ResourceWrite
+	var cancelJobs []context.CancelFunc
+	engine.mu.Lock()
+	for _, job := range engine.jobs {
+		job.mu.Lock()
+		if selected[job.job.AgentID] {
+			stops = append(stops, jobStopWrite(job.job))
+			cancelJobs = append(cancelJobs, job.cancel)
+		}
+		job.mu.Unlock()
+	}
+	engine.mu.Unlock()
+	if err := engine.Store.BeginAgentDeletion(ids, stops); err != nil {
 		return err
 	}
 	engine.mu.Lock()
@@ -70,15 +86,10 @@ func (engine *Engine) deleteAgent(agentID string, stopRunning bool) error {
 			cancel()
 		}
 	}
-	for _, job := range engine.jobs {
-		job.mu.Lock()
-		owned := selected[job.job.AgentID]
-		job.mu.Unlock()
-		if owned {
-			job.cancel()
-		}
-	}
 	engine.mu.Unlock()
+	for _, cancel := range cancelJobs {
+		cancel()
+	}
 	engine.Emit("resources", "", map[string]string{"removedAgent": agentID})
 	engine.wakeDeletionCleanup()
 	return nil

@@ -11,23 +11,25 @@ import (
 
 // BeginAgentDeletion hides the family and records stop requests in the same
 // transaction. Recovery must never reattach a job belonging to a deleted agent.
-func (i *Instance) BeginAgentDeletion(ids []string) error {
+func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	targets, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
 	tx, err := i.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, id := range ids {
-		if _, err := tx.Exec("UPDATE resources SET kind='agent_deletion' WHERE kind='agent' AND id=?", id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO resources(kind,id,data)
-			SELECT 'job_stop',id,json_object('id',id,'machineId',data->>'machineId','targetAgentId',?)
-			FROM resources WHERE kind='job' AND (parent_id=? OR json_extract(data,'$.agentId')=?)
-			AND data->>'status'='running'
-			ON CONFLICT(kind,id) DO NOTHING`, id, id, id); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(`UPDATE resources SET kind='agent_deletion'
+		WHERE kind='agent' AND id IN (SELECT value FROM json_each(?))`, string(targets)); err != nil {
+		return err
+	}
+	if err := writeResources(tx, jobStops); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
