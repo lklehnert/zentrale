@@ -7,7 +7,7 @@ import {
   gitConnections,
 } from "./fixtures/visual-data";
 
-test("OpenAI transport and cache choices are saved without replacing credentials", async ({
+test("OpenAI transport is saved without replacing credentials", async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
@@ -21,7 +21,6 @@ test("OpenAI transport and cache choices are saved without replacing credentials
       providers: config.providers.map((provider) => ({
         ...provider,
         responsesTransport: "",
-        promptCacheMode: "",
       })),
     };
   };
@@ -56,10 +55,7 @@ test("OpenAI transport and cache choices are saved without replacing credentials
   ).toContainText("Automatisch");
   await dialog.getByLabel("Antwortübertragung", { exact: true }).click();
   await page.getByRole("option", { name: "WebSocket", exact: true }).click();
-  await dialog.getByLabel("Zusätzliche Cache-Grenzen", { exact: true }).click();
-  await page.getByRole("option", { name: "Aktivieren", exact: true }).click();
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect.poll(() => saved?.responsesTransport).toBe("websocket");
-  expect(saved?.promptCacheMode).toBe("explicit");
   expect(saved?.credential).toBe("");
 });
