@@ -39,7 +39,13 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	pdf := []byte("%PDF-1.7\n\x00\xff test bytes")
-	for name, data := range map[string][]byte{"workspace/Exposé #1.pdf": pdf, "secret": []byte("private"), "workspace/large.txt": make([]byte, (2<<20)+1)} {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"/>`)
+	for name, data := range map[string][]byte{
+		"workspace/Exposé #1.pdf": pdf,
+		"workspace/diagram.svg":   svg,
+		"workspace/large.txt":     make([]byte, (2<<20)+1),
+		"secret":                  []byte("private"),
+	} {
 		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -112,6 +118,12 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 	get(project.ID, "../secret", "", http.StatusNotFound)
 	get(project.ID, "outside/secret", "", http.StatusNotFound)
 	get(project.ID, "large.txt", "text", http.StatusRequestEntityTooLarge)
+	imageHeaders, image := get(project.ID, "diagram.svg", "image", http.StatusOK)
+	if !bytes.Equal(image, svg) || imageHeaders.Get("Content-Type") != "image/svg+xml" ||
+		!strings.HasPrefix(imageHeaders.Get("Content-Disposition"), "attachment;") ||
+		imageHeaders.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+		t.Fatalf("image response: %v %q", imageHeaders, image)
+	}
 	scratchLink := remote.ManagedGuestTemporaryDirectory + "/"
 	headers, data := get(project.ID, scratchLink+"report.md", "text", http.StatusOK)
 	if string(data) != "# Scratch report" || !strings.Contains(headers.Get("Content-Disposition"), "report.md") {

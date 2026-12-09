@@ -121,9 +121,17 @@ function WorkspaceFileDialog({
     error?: string;
   }>({});
   const activeDownload = useRef<AbortController | null>(null);
+  const content = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   useEffect(() => () => activeDownload.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (line !== undefined) {
+      content.current?.querySelector("[data-line]")?.scrollIntoView({
+        block: "center",
+      });
+    }
+  }, [line, preview.text]);
 
   const download = async () => {
     if (activeDownload.current) return;
@@ -214,7 +222,7 @@ function WorkspaceFileDialog({
           {t(downloadError)}
         </p>
       )}
-      <div className="relative min-h-0 flex-1 overflow-auto">
+      <div ref={content} className="relative min-h-0 flex-1 overflow-auto">
         {format === "pdf" ? (
           <PDFViewer name={name} url={url} onClose={onClose} />
         ) : !format ? (
@@ -229,8 +237,12 @@ function WorkspaceFileDialog({
           <ImagePreviewContent name={name} src={preview.image} />
         ) : preview.text !== undefined ? (
           <div className="mx-auto max-w-5xl p-4 sm:p-8">
-            {format === "markdown" && line === undefined ? (
-              <MessageMarkdown content={preview.text} documentPath={path} />
+            {format === "markdown" ? (
+              <MessageMarkdown
+                content={preview.text}
+                documentPath={path}
+                line={line}
+              />
             ) : (
               <WorkspaceTextPreview text={preview.text} line={line} />
             )}
@@ -244,11 +256,6 @@ function WorkspaceFileDialog({
 }
 
 function WorkspaceTextPreview({ text, line }: { text: string; line?: number }) {
-  const target = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    target.current?.scrollIntoView({ block: "center" });
-  }, [text, line]);
-
   const lines = line === undefined ? undefined : text.split(/\r\n|\n|\r/);
   return (
     <pre className="whitespace-pre-wrap break-words font-mono text-sm">
@@ -256,8 +263,7 @@ function WorkspaceTextPreview({ text, line }: { text: string; line?: number }) {
         <>
           {line > 1 && `${lines.slice(0, line - 1).join("\n")}\n`}
           <mark
-            ref={target}
-            className="rounded bg-accent-soft text-foreground empty:inline-block empty:w-2"
+            className="rounded bg-accent-soft text-foreground empty:inline-block empty:h-[1em] empty:w-2"
             data-line={line}
           >
             {lines[line - 1]}

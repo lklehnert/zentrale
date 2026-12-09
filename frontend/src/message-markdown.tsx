@@ -1,4 +1,5 @@
 import { Link } from "@heroui/react";
+import type { Root } from "hast";
 import {
   isValidElement,
   memo,
@@ -101,12 +102,32 @@ const components: Components = {
   ),
 };
 
+function markSourceLine(line: number) {
+  return (tree: Root) => {
+    if (line > (tree.position?.end.line ?? 0)) return;
+    const index = tree.children.findIndex(
+      (node) =>
+        node.type === "element" && (node.position?.end.line ?? 0) >= line,
+    );
+    const block = tree.children[index];
+    if (block?.type !== "element") return;
+    tree.children[index] = {
+      type: "element",
+      tagName: "div",
+      properties: { dataLine: line, className: ["rounded", "bg-accent-soft"] },
+      children: [block],
+    };
+  };
+}
+
 export const MessageMarkdown = memo(function MessageMarkdown({
   content,
   documentPath,
+  line,
 }: {
   content: string;
   documentPath?: string;
+  line?: number;
 }) {
   const files = useContext(WorkspaceFileContext);
   const renderers = useMemo<Components>(() => {
@@ -145,6 +166,24 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       a: anchor,
       img: function ImageLink({ alt, src }) {
         const { t } = useI18n();
+        const location =
+          documentPath && workspaceLink(src, files, documentPath);
+        if (location) {
+          const url = workspaceFileURL(
+            files.projectId,
+            files.agentId,
+            location.path,
+          );
+          return (
+            <img
+              src={`${url}&preview=image`}
+              alt={alt ?? ""}
+              loading="lazy"
+              decoding="async"
+              className="h-auto max-w-full"
+            />
+          );
+        }
         return anchor({ href: src, children: alt || t("Bild öffnen") });
       },
     };
@@ -153,6 +192,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
       <Markdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={line ? [[markSourceLine, line]] : undefined}
         components={renderers}
         urlTransform={(href) =>
           defaultUrlTransform(href) ||

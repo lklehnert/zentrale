@@ -12,7 +12,7 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
-test("workspace file references scroll to and highlight the requested source line", async ({
+test("workspace line references keep Markdown images and scroll to the requested line", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 600 });
@@ -46,6 +46,10 @@ test("workspace file references scroll to and highlight the requested source lin
     "",
     "# Ziel in Zeile 11",
     "",
+    "![Bauteil](/home/zentrale/project/images/teil.svg)",
+    "",
+    "![Relatives Bauteil](images/teil.svg)",
+    "",
     "[Notizen](/home/zentrale/project/docs/notes.txt#L45)",
   ].join("\r\n");
   const notes = Array.from(
@@ -53,9 +57,21 @@ test("workspace file references scroll to and highlight the requested source lin
     (_, index) => `Notiz ${index + 1}`,
   ).join("\n");
   await page.route("**/workspace-file/**", (route) => {
-    const path = new URL(route.request().url()).searchParams.get("path");
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get("path");
     if (path === "README.md") return route.fulfill({ body: readme });
     if (path === "docs/notes.txt") return route.fulfill({ body: notes });
+    if (path === "images/teil.svg") {
+      expect(query.get("preview")).toBe("image");
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        headers: {
+          "Content-Disposition": 'attachment; filename="teil.svg"',
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+        },
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="blue"/></svg>',
+      });
+    }
     return route.fulfill({ status: 404 });
   });
 
@@ -67,9 +83,15 @@ test("workspace file references scroll to and highlight the requested source lin
   );
   await link.click();
   const guide = page.getByRole("dialog", { name: "README.md" });
-  const line = guide.locator('mark[data-line="11"]');
-  await expect(line).toHaveText("# Ziel in Zeile 11");
+  const line = guide.locator('[data-line="11"]');
+  await expect(
+    line.getByRole("heading", { name: "Ziel in Zeile 11" }),
+  ).toBeVisible();
   await expect(line).toBeInViewport();
+  for (const name of ["Bauteil", "Relatives Bauteil"]) {
+    const image = guide.locator(`img[alt="${name}"]`);
+    await expect(image).toHaveJSProperty("naturalWidth", 80);
+  }
   await page.keyboard.press("Escape");
 
   await page.getByRole("link", { name: "README", exact: true }).click();
