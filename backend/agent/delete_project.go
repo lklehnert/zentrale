@@ -47,17 +47,22 @@ func (engine *Engine) deleteProject(id, operationID string) error {
 	engine.mu.Unlock()
 	engine.scheduleRemovalCleanup(selected, id)
 	engine.Emit("resources", "", map[string]string{"removedProject": id})
-	select {
-	case engine.projectDeletionWake <- struct{}{}:
-	default:
-	}
+	engine.wakeDeletionCleanup()
 	return nil
 }
 
-func (engine *Engine) purgeDeletedProjects() {
+func (engine *Engine) wakeDeletionCleanup() {
+	select {
+	case engine.pendingDeletionWake <- struct{}{}:
+	default:
+	}
+}
+
+func (engine *Engine) purgeDeletedResources() {
 	retry := time.NewTicker(5 * time.Second)
 	defer retry.Stop()
 	for {
+		engine.purgeDeletedAgents()
 		ids, err := engine.Store.PendingProjectDeletions(engine.ctx)
 		if err != nil && engine.ctx.Err() == nil {
 			slog.Warn("list pending project deletions", "error", err)
@@ -77,7 +82,7 @@ func (engine *Engine) purgeDeletedProjects() {
 		select {
 		case <-engine.ctx.Done():
 			return
-		case <-engine.projectDeletionWake:
+		case <-engine.pendingDeletionWake:
 		case <-retry.C:
 		}
 	}

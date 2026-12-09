@@ -115,7 +115,7 @@ func TestConversationForkAttachmentsSurviveSourceDeletion(t *testing.T) {
 	if err != nil || nested.BranchParentID != branch.ID || nested.BranchRootID != chat.ID || nested.BranchMessageLineageID != "target" {
 		t.Fatalf("nested fork did not retain lineage: %+v, %v", nested, err)
 	}
-	if err := engine.StopAndDeleteAgent(t.Context(), chat.ID); err != nil {
+	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
 	}
 	changes, err := engine.Store.MessageFileChanges(branch.ID, []string{history[1].ID}, nil)

@@ -201,6 +201,9 @@ func (engine *Engine) removeWorker(agentID string) {
 	defer engine.mu.Unlock()
 
 	delete(engine.running, agentID)
+	if engine.agentRemoving(agentID) {
+		engine.wakeDeletionCleanup()
+	}
 }
 
 func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel context.CancelFunc) {

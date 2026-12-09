@@ -97,7 +97,7 @@ type Engine struct {
 	configMu             sync.Mutex
 	projectGates         keylock.Group
 	projectOperations    map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
-	projectDeletionWake  chan struct{}
+	pendingDeletionWake  chan struct{}
 	attachmentGate       chan struct{}
 	sideSlots            chan struct{}
 	questionGates        keylock.Group
@@ -135,7 +135,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		connections:         make(map[string]*agentConnection),
 		preparing:           make(map[string]int),
 		editorPreparing:     make(map[string]int),
-		projectDeletionWake: make(chan struct{}, 1),
+		pendingDeletionWake: make(chan struct{}, 1),
 		catalogRevisions:    make(map[string]uint64),
 		Provider:            providerClient,
 		Catalog:             modelcatalog.New(),
@@ -192,7 +192,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	slog.Info("Zentrale recovery complete", "phases_ms", timings)
 	engine.workers.Go(engine.superviseVMs)
 	engine.workers.Go(engine.cleanupDeletedVMs)
-	engine.workers.Go(engine.purgeDeletedProjects)
+	engine.workers.Go(engine.purgeDeletedResources)
 	engine.workers.Go(engine.superviseDaemonStops)
 	engine.workers.Go(func() { hostedClient.RecoverPredictions(ctx) })
 

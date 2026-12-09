@@ -35,7 +35,8 @@ func (i *Instance) PruneCodexState() error {
 	if err != nil {
 		return err
 	}
-	agents, err := queryProjectIDs(i.readDB().Query("SELECT id FROM resources WHERE kind='agent'"))
+	agents, err := queryProjectIDs(i.readDB().Query(`SELECT id FROM resources
+		WHERE kind IN ('agent','agent_deletion','project_deletion_agent')`))
 	if err != nil {
 		return err
 	}

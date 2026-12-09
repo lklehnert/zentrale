@@ -35,7 +35,7 @@ func (engine *Engine) Delete(kind, id string) error {
 	}
 
 	if kind == "agent" {
-		return engine.deleteAgent(id)
+		return engine.deleteAgent(id, false)
 	}
 	if kind == "project" {
 		return engine.deleteProject(id, "")

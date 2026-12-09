@@ -74,7 +74,7 @@ const attributionSelect = `SELECT usage.id, usage.created_at, usage.data,
 		ELSE coalesce(project.id, '')
 	END AS project_id`
 
-const attributionJoins = ` LEFT JOIN resources AS agent ON agent.kind IN ('agent','project_deletion_agent') AND agent.id=usage.parent_id
+const attributionJoins = ` LEFT JOIN resources AS agent ON agent.kind IN ('agent','agent_deletion','project_deletion_agent') AND agent.id=usage.parent_id
 		AND json_type(usage.data, '$.attribution') IS NULL
 	LEFT JOIN resources AS project ON project.kind IN ('project','project_deletion') AND project.id=(agent.data->>'projectId')
 		AND project.data IS NOT 'null'`

@@ -135,7 +135,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.StopAndDeleteAgent(ctx, chat.ID); err != nil {
+	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertDeliveredFile(t, engine, branch.ID, filename, content, readBranchMessages(t, engine, branch.ID)[0])

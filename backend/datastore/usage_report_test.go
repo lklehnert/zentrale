@@ -187,7 +187,10 @@ func TestUsageReportSurvivesProjectAndChatDeletion(t *testing.T) {
 	if err := store.RemoveProject(project.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RemoveAgents([]string{chat.ID}); err != nil {
+	if err := store.BeginAgentDeletion([]string{chat.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PurgeDeletedAgent(t.Context(), chat.ID); err != nil {
 		t.Fatal(err)
 	}
 

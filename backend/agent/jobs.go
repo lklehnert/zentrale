@@ -105,6 +105,9 @@ func (engine *Engine) runJob(
 	engine.mu.Lock()
 	delete(engine.jobs, final.ID)
 	engine.mu.Unlock()
+	if engine.agentRemoving(final.AgentID) {
+		engine.wakeDeletionCleanup()
+	}
 	engine.Remote.Release("job:" + final.ID)
 	engine.scheduleVMIdleCheck(final.AgentID)
 

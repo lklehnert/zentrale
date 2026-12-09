@@ -161,7 +161,7 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 			return err == nil, err
 		}
 		if kind == "agent" && params.Args["stopRunning"] == true {
-			err := server.Engine.StopAndDeleteAgent(params.Context, id)
+			err := server.Engine.StopAndDeleteAgent(id)
 			return err == nil, err
 		}
 		err := server.Engine.Delete(kind, id)

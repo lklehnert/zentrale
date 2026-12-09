@@ -99,13 +99,14 @@ func TestDeletionCommitsWithoutWaitingForRemoteTeardown(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("read-only query blocked behind deletion")
 	}
-	tasks, err := engine.listAll("vm_cleanup", nil)
-	if err != nil || len(tasks) != 1 || tasks[0]["ownerId"] != main.ID {
-		t.Fatal("cleanup not durable", tasks, err)
+	waitForAgentPurge(t, engine, main.ID)
+	var task map[string]any
+	if err := engine.Store.Load("vm_cleanup", main.ID+":missing", &task); err != nil || task["ownerId"] != main.ID {
+		t.Fatal("cleanup not durable", task, err)
 	}
 }
 
-func TestConfirmedAgentRemovalWaitsForAgentAndChildJob(t *testing.T) {
+func TestConfirmedAgentRemovalReturnsWhileAgentAndChildJobStop(t *testing.T) {
 	engine, main := testEngine(t, nil)
 	child := domain.Agent{ID: "child", ParentID: main.ID, ProjectID: main.ProjectID, Role: "subagent"}
 	if err := engine.Store.Save("agent", child.ID, child.ProjectID, child); err != nil {
@@ -139,7 +140,7 @@ func TestConfirmedAgentRemovalWaitsForAgentAndChildJob(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	deleted := make(chan error, 1)
-	go func() { deleted <- engine.StopAndDeleteAgent(ctx, main.ID) }()
+	go func() { deleted <- engine.StopAndDeleteAgent(main.ID) }()
 	for _, stopped := range []context.Context{agentContext, jobContext} {
 		select {
 		case <-stopped.Done():
@@ -149,8 +150,23 @@ func TestConfirmedAgentRemovalWaitsForAgentAndChildJob(t *testing.T) {
 	}
 	select {
 	case err := <-deleted:
-		t.Fatalf("deletion returned before the workers finished: %v", err)
-	default:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("deletion waited for the workers to finish stopping")
+	}
+	for _, id := range []string{main.ID, child.ID} {
+		if err := engine.Store.Load("agent", id, &domain.Agent{}); err != sql.ErrNoRows {
+			t.Fatal("agent remained visible after deletion", id, err)
+		}
+		if err := engine.Store.Load("agent_deletion", id, &domain.Agent{}); err != nil {
+			t.Fatal("deletion receipt disappeared while work was pinned", id, err)
+		}
+	}
+	var stop map[string]any
+	if err := engine.Store.Load("job_stop", job.ID, &stop); err != nil || stop["targetAgentId"] != child.ID {
+		t.Fatal("pending remote stop did not survive deletion", stop, err)
 	}
 	resume := make(chan error, 1)
 	go func() { resume <- engine.ResumeInputs(main.ID) }()
@@ -168,17 +184,30 @@ func TestConfirmedAgentRemovalWaitsForAgentAndChildJob(t *testing.T) {
 	delete(engine.jobs, job.ID)
 	engine.mu.Unlock()
 	engine.configMu.Unlock()
-	if err := <-deleted; err != nil {
-		t.Fatal(err)
-	}
+	engine.wakeDeletionCleanup()
 	for _, id := range []string{main.ID, child.ID} {
-		if err := engine.Store.Load("agent", id, &domain.Agent{}); err != sql.ErrNoRows {
-			t.Fatal("agent remained after deletion", id, err)
-		}
+		waitForAgentPurge(t, engine, id)
 	}
-	var stop map[string]any
-	if err := engine.Store.Load("job_stop", job.ID, &stop); err != nil || stop["targetAgentId"] != child.ID {
-		t.Fatal("pending remote stop did not survive deletion", stop, err)
+	if err := engine.Store.Load("job", job.ID, &domain.Job{}); err != sql.ErrNoRows {
+		t.Fatal("job history remained after deletion", err)
+	}
+	if err := engine.Store.Load("job_stop", job.ID, &stop); err != nil {
+		t.Fatal("pending remote stop did not survive the purge", err)
+	}
+}
+
+func waitForAgentPurge(t *testing.T, engine *Engine, id string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := engine.Store.Load("agent_deletion", id, &domain.Agent{})
+		if err == sql.ErrNoRows {
+			return
+		}
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("deletion cleanup did not finish for %s: %v", id, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

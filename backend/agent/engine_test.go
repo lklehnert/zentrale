@@ -288,6 +288,7 @@ func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {
 			t.Fatal("orphaned agent", id)
 		}
 
+		waitForAgentPurge(t, engine, id)
 		history, err := engine.Store.MessageHistory(t.Context(), id)
 		if err != nil || len(history) != 0 {
 			t.Fatal("orphaned history", id, err)

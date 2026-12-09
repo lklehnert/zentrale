@@ -1,9 +1,67 @@
 package datastore
 
 import (
+	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestAgentDeletionResumesCleanupAfterReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent-deletion.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { store.Close() }()
+	for _, row := range []struct {
+		kind, id, parent string
+		data             map[string]any
+	}{
+		{"agent", "child", "project", map[string]any{"role": "subagent", "projectId": "project"}},
+		{"job", "job", "child", map[string]any{"agentId": "child", "machineId": "original", "status": "running"}},
+		{"message", "message", "child", map[string]any{"agentId": "child"}},
+	} {
+		if err := store.Save(row.kind, row.id, row.parent, row.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	directory := store.CodexChatDirectory("child")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BeginAgentDeletion([]string{"child"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := store.Load("agent", "child", &data); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the deleted agent was visible after restart: %v", err)
+	}
+	ids, err := store.PendingAgentDeletions(t.Context())
+	if err != nil || len(ids) != 1 || ids[0] != "child" {
+		t.Fatalf("the deletion was not retained: %v, %v", ids, err)
+	}
+	if err := store.Load("job_stop", "job", &data); err != nil || data["machineId"] != "original" {
+		t.Fatalf("the job stop was not durable: %v, %v", data, err)
+	}
+	if err := store.PurgeDeletedAgent(t.Context(), ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Load("message", "message", &data); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("the transcript was not purged: %v", err)
+	}
+	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the Codex directory was not removed: %v", err)
+	}
+}
 
 func TestDeletionOutboxIsAtomicAndSurvivesDatabaseReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "outbox.sqlite")
