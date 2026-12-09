@@ -20,6 +20,7 @@ import { useSidebar } from "./shell";
 import { Failure, Inspect, Title, useAction } from "./ui";
 import { AccountSettings } from "./account-settings";
 import { FileShareSettings } from "./file-share-settings";
+import { ShortChatEmailSettings } from "./short-chat-email-settings";
 import { ShortChatSettings } from "./short-chat-settings";
 import { ShortChatMemorySettings } from "./short-chat-memory";
 import { PolicyHandoverSettings } from "./policy-handover-settings";
@@ -150,6 +151,7 @@ export function AdminSettings({
       content: (
         <>
           <ShortChatSettings />
+          <ShortChatEmailSettings />
           <HumanizerSettings />
         </>
       ),

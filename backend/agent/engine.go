@@ -126,6 +126,7 @@ type Engine struct {
 	configMu            sync.Mutex
 	projectGates        keylock.Group
 	projectOperations   map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
+	shortChatEmailWake  chan struct{}
 	projectDeletionWake chan struct{}
 	attachmentGate      chan struct{}
 	sideSlots           chan struct{}
@@ -149,7 +150,11 @@ type Engine struct {
 }
 
 func New(store *datastore.Instance, providerClient providers.Client) (*Engine, error) {
-	return newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+	if err == nil {
+		engine.workers.Go(engine.superviseShortChatEmail)
+	}
+	return engine, err
 }
 
 func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager) (*Engine, error) {
@@ -166,6 +171,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		preparing:            make(map[string]int),
 		editorPreparing:      make(map[string]int),
 		projectDeletionWake:  make(chan struct{}, 1),
+		shortChatEmailWake:   make(chan struct{}, 1),
 		catalogRevisions:     make(map[string]uint64),
 		Provider:             providerClient,
 		Catalog:              modelcatalog.New(),

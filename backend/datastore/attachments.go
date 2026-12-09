@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"database/sql"
 	"encoding/json"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -20,10 +21,16 @@ func (instance *Instance) Attachment(agentID, id string) (domain.Attachment, []b
 }
 
 func (instance *Instance) SaveAttachment(attachment domain.Attachment, data []byte) error {
+	return insertAttachment(instance.db, attachment, data)
+}
+
+func insertAttachment(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, attachment domain.Attachment, data []byte) error {
 	metadata, err := json.Marshal(attachment)
 	if err != nil {
 		return err
 	}
-	_, err = instance.db.Exec(`INSERT INTO attachment_blobs(agent_id,project_id,id,metadata,bytes) VALUES(?,?,?,?,?)`, attachment.AgentID, attachment.ProjectID, attachment.ID, string(metadata), data)
+	_, err = db.Exec(`INSERT INTO attachment_blobs(agent_id,project_id,id,metadata,bytes) VALUES(?,?,?,?,?)`, attachment.AgentID, attachment.ProjectID, attachment.ID, string(metadata), data)
 	return err
 }

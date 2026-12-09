@@ -508,6 +508,7 @@ export type Mutation = {
   savePool: Pool | null;
   saveProject: Project | null;
   saveProvider: Provider | null;
+  saveShortChatEmailSettings: ShortChatEmailSettings | null;
   saveShortChatSettings: ShortChatSettings | null;
   saveShortChatSystemPrompt: boolean | null;
   saveSource: Source | null;
@@ -751,6 +752,7 @@ export type Query = {
   sandboxStatuses: Array<SandboxStatus | null> | null;
   shortChat: Agent | null;
   shortChatDocuments: Array<ShortChatDocument | null> | null;
+  shortChatEmailSettings: ShortChatEmailSettings | null;
   shortChatLocalAvailable: boolean | null;
   shortChatLocalIssue: string | null;
   shortChatMemory: ShortChatMemory | null;
@@ -789,6 +791,46 @@ export type ShortChatDocument = {
   id: string;
   name: string;
   size: number;
+};
+export type ShortChatEmailAlias = {
+  address: string;
+  username: string;
+};
+export type ShortChatEmailAliasInput = {
+  address?: string | null;
+  username?: string | null;
+};
+export type ShortChatEmailSettings = {
+  aliases: Array<ShortChatEmailAlias>;
+  aliasesOnly: boolean;
+  allowedDomains: Array<string>;
+  authService: string;
+  enabled: boolean;
+  endpoint: string;
+  folder: string;
+  from: string;
+  passwordSet: boolean;
+  protocol: string;
+  smtp: string;
+  smtpPasswordSet: boolean;
+  smtpSecurity: string;
+  smtpUsername: string;
+  username: string;
+};
+export type ShortChatEmailSettingsInput = {
+  aliases?: Array<ShortChatEmailAliasInput> | null;
+  aliasesOnly?: boolean | null;
+  allowedDomains?: Array<string> | null;
+  authService?: string | null;
+  enabled?: boolean | null;
+  endpoint?: string | null;
+  folder?: string | null;
+  from?: string | null;
+  protocol?: string | null;
+  smtp?: string | null;
+  smtpSecurity?: string | null;
+  smtpUsername?: string | null;
+  username?: string | null;
 };
 export type ShortChatMemory = {
   enabled: boolean;

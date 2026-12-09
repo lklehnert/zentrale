@@ -63,12 +63,7 @@ func (engine *Engine) CreateShortChatWithModel(ownerID, name string, choice doma
 		}
 	}
 
-	chat := domain.Agent{
-		ID: NewID(), ChatOwnerID: owner.ID, Name: name, ChatNamed: explicitName,
-		Role: "main", Status: "idle", ApproverID: NewID(),
-		ModelID: choice.ModelID, ProviderID: choice.ProviderID, ReasoningLevel: choice.ReasoningLevel,
-	}
-	approver := domain.Agent{ID: chat.ApproverID, ParentID: chat.ID, ChatOwnerID: owner.ID, Name: "Auto-Approver", Role: "approver", Status: "idle"}
+	chat, approver := newShortChat(owner.ID, name, explicitName, choice)
 	if err := engine.saveAgent(approver); err != nil {
 		return domain.Agent{}, err
 	}
@@ -77,6 +72,16 @@ func (engine *Engine) CreateShortChatWithModel(ownerID, name string, choice doma
 		return domain.Agent{}, err
 	}
 	return chat, nil
+}
+
+func newShortChat(ownerID, name string, explicitName bool, choice domain.ModelChoice) (domain.Agent, domain.Agent) {
+	chat := domain.Agent{
+		ID: NewID(), ChatOwnerID: ownerID, Name: name, ChatNamed: explicitName,
+		Role: "main", Status: "idle", ApproverID: NewID(),
+		ModelID: choice.ModelID, ProviderID: choice.ProviderID, ReasoningLevel: choice.ReasoningLevel,
+	}
+	approver := domain.Agent{ID: chat.ApproverID, ParentID: chat.ID, ChatOwnerID: ownerID, Name: "Auto-Approver", Role: "approver", Status: "idle"}
+	return chat, approver
 }
 
 // SetShortChatPinned only mutates the standalone chat belonging to this user.

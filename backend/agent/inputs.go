@@ -64,6 +64,10 @@ func (engine *Engine) submitInput(agentID, id, text, mode string, attachmentIDs 
 		return previous, err
 	}
 
+	if strings.HasPrefix(id, shortChatEmailInputPrefix) {
+		return previous, errors.New("invalid receipt ID")
+	}
+
 	if err := engine.ctx.Err(); err != nil {
 		return previous, err
 	}
@@ -328,6 +332,10 @@ func (engine *Engine) setInputStatus(agentID, from, to string) error {
 func (engine *Engine) persistFinalResponse(record domain.Agent, message domain.Message) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
+	return engine.persistFinalResponseLocked(record, message)
+}
+
+func (engine *Engine) persistFinalResponseLocked(record domain.Agent, message domain.Message) error {
 	if err := engine.questionGate(message.AgentID); err != nil {
 		return err
 	}
@@ -365,6 +373,16 @@ func (engine *Engine) persistFinalResponse(record domain.Agent, message domain.M
 			Parent: input.AgentID,
 			Value:  input,
 		})
+	}
+
+	if record.ChatOwnerID != "" {
+		write, err := engine.shortChatEmailAnswer(inputs, message)
+		if err != nil {
+			return err
+		}
+		if write != nil {
+			writes = append(writes, *write)
+		}
 	}
 
 	if err := engine.Store.SaveResources(writes); err != nil {

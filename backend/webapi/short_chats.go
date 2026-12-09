@@ -44,6 +44,7 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 	mutations["saveShortChatSettings"] = saveSettings
 	builder.shortChatKnowledgeFields(queries, mutations)
 	builder.shortChatMemoryFields(queries, mutations)
+	builder.shortChatEmailFields(queries, mutations)
 	queries["shortChat"] = &graphql.Field{
 		Type: chatType,
 		Args: gitStringArgs("id"),

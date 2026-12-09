@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -110,8 +111,20 @@ func (engine *Engine) loop(ctx context.Context, agentID string) (uint64, error) 
 		engine.setRunState(agentID, "model", nil)
 		var system string
 		var tools []providers.Tool
+		var mailTurn bool
 		if shortChat {
 			system, tools = shortChatPrompt, engine.shortChatTools(agentID)
+			inputs, err := engine.Store.AgentInputs(agentID)
+			if err != nil {
+				return processedRevision, err
+			}
+			for _, input := range inputs {
+				if input.Status == "active" && strings.HasPrefix(input.ID, shortChatEmailInputPrefix) {
+					mailTurn = true
+					system += "\nKeep the final answer concise and use the user's language."
+					break
+				}
+			}
 			recall, writable, err := engine.shortChatRecall(roundContext, agentRecord, configuration.Model.ContextWindow)
 			if err != nil {
 				return processedRevision, err
@@ -199,7 +212,11 @@ func (engine *Engine) loop(ctx context.Context, agentID string) (uint64, error) 
 			engine.configMu.Unlock()
 			continue
 		}
-		err = engine.persistMessage(assistant, nil, nil)
+		if mailTurn && len(result.Calls) == 0 && (result.Phase != "commentary" || consecutiveCommentary >= 2) {
+			err = engine.persistFinalResponseLocked(agentRecord, assistant)
+		} else {
+			err = engine.persistMessage(assistant, nil, nil)
+		}
 		engine.configMu.Unlock()
 		if err != nil {
 			return processedRevision, err

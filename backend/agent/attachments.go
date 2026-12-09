@@ -164,9 +164,14 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 		return result, err
 	}
 
-	result = domain.Attachment{
+	result = storedAttachment(record, id, name, data)
+	return result, engine.Store.SaveAttachment(result, data)
+}
+
+func storedAttachment(record domain.Agent, id, name string, data []byte) domain.Attachment {
+	result := domain.Attachment{
 		ID:        id,
-		AgentID:   agentID,
+		AgentID:   record.ID,
 		ProjectID: record.ProjectID,
 		Name:      name,
 		MimeType:  http.DetectContentType(data),
@@ -176,7 +181,7 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 		result.MimeType = "application/octet-stream"
 	}
 
-	return result, engine.Store.SaveAttachment(result, data)
+	return result
 }
 
 func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, attachment domain.Attachment, filename string, data []byte) (domain.Attachment, error) {

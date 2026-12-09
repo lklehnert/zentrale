@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"database/sql"
 	"encoding/json"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -34,6 +35,24 @@ func (instance *Instance) ChangeResources(writes []ResourceWrite, removals []Res
 	}
 	defer tx.Rollback()
 
+	if err := writeResources(tx, writes); err != nil {
+		return err
+	}
+
+	for _, removal := range removals {
+		if removal.Kind == "microvm" {
+			if err := queueVMRemovals(tx, "id=?", removal.ID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", removal.Kind, removal.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 	for _, write := range writes {
 		data, err := json.Marshal(write.Value)
 		if err != nil {
@@ -52,17 +71,7 @@ func (instance *Instance) ChangeResources(writes []ResourceWrite, removals []Res
 		}
 	}
 
-	for _, removal := range removals {
-		if removal.Kind == "microvm" {
-			if err := queueVMRemovals(tx, "id=?", removal.ID); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", removal.Kind, removal.ID); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (instance *Instance) AgentInputs(agentID string) ([]domain.AgentInput, error) {

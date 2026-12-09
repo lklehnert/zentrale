@@ -1,6 +1,44 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
+  "Kurzchats per E-Mail": "Short chats by email",
+  Deaktiviert: "Disabled",
+  "E-Mails von zugelassenen Absendern starten einen privaten Kurzchat. Die Antwort und bereitgestellte Dateien gehen an die Absenderadresse.":
+    "Email from allowed senders starts a private short chat. The reply and delivered files go to the sender's address.",
+  "Mailbox konfigurieren": "Configure mailbox",
+  "E-Mail-Kurzchats aktivieren": "Enable short chats by email",
+  Abrufprotokoll: "Incoming mail protocol",
+  "JMAP-Sitzungs-URL": "JMAP session URL",
+  Posteingangsserver: "Incoming mail server",
+  "Mailbox-Benutzername": "Mailbox username",
+  "Für ein JMAP-Bearer-Token leer lassen.":
+    "Leave blank to use a JMAP bearer token.",
+  "Mailbox-Passwort oder Token": "Mailbox password or token",
+  "Mailbox-Passwort": "Mailbox password",
+  "Leer lassen, um den gespeicherten Wert zu behalten.":
+    "Leave blank to keep the saved value.",
+  "Mailbox-Ordner": "Mailbox folder",
+  "Leer lassen, um den Posteingang zu verwenden.":
+    "Leave blank to use the inbox.",
+  "Vertrauenswürdige Authentifizierungsdienst-ID":
+    "Trusted authentication service ID",
+  "Der Eingangsserver muss SPF und DKIM prüfen, von außen eingeschleuste Prüfergebnisse mit seiner ID entfernen und eigene Authentication-Results setzen.":
+    "The incoming server must verify SPF and DKIM, remove externally supplied results bearing its ID and add its own Authentication-Results.",
+  "Erlaubte Absenderdomänen": "Allowed sender domains",
+  "Eine exakte Domäne pro Zeile. Der Mailanbieter muss absichern, wer die einzelnen Absenderadressen verwenden darf.":
+    "Enter one exact domain per line. The mail provider must enforce which users can send from each address.",
+  "Nur ausdrücklich zugeordnete Adressen zulassen":
+    "Only allow explicitly mapped addresses",
+  "Standardmäßig entspricht der Teil vor dem @ dem Zentrale-Benutzernamen.":
+    "By default, the part before @ is used as the Zentrale username.",
+  "Absenderadressen zuordnen": "Map sender addresses",
+  "Eine Zuordnung pro Zeile im Format Adresse = Benutzername.":
+    "Enter one mapping per line as address = username.",
+  "SMTP-Server für Antworten": "SMTP server for replies",
+  "SMTP-Verschlüsselung": "SMTP encryption",
+  "SMTP-Benutzername": "SMTP username",
+  "SMTP-Passwort": "SMTP password",
+  "Adresse für den Antwortversand": "Reply sender address",
   "Erinnerungen für Kurzchats": "Short chat memories",
   "Kurzchats können sich dauerhaft gemeinte Präferenzen merken und Lernvorschläge machen. Gespeicherte Erinnerungen werden bei aktiver Funktion an das gewählte Chatmodell gesendet.":
     "Short chats can remember lasting preferences and suggest lessons. When enabled, saved memories are sent to the model you choose for the chat.",
