@@ -211,9 +211,15 @@ func codexActivityID(turnID, itemID string) string {
 	return "codex-item:" + turnID + ":" + itemID
 }
 
+func (turn *codexTurnProjection) hasCodexTool(name string) bool {
+	// Older threads can still have the original dynamic delivery tool.
+	return turn.record.ChatOwnerID != "" && name == domain.DeliverFileTool ||
+		slices.ContainsFunc(turn.tools, func(tool providers.Tool) bool { return tool.Name == name })
+}
+
 func (turn *codexTurnProjection) projectActivity(turnID string, item codexTurnItem, completed bool) {
 	if item.ID == "" || item.Type == "dynamicToolCall" &&
-		!slices.ContainsFunc(turn.tools, func(tool providers.Tool) bool { return tool.Name == item.Tool }) {
+		!turn.hasCodexTool(item.Tool) {
 		return
 	}
 	activity := item.activity()

@@ -76,19 +76,22 @@ func TestCodexRoutesFileReadsAndCommandsToCredentialFreeExecutor(t *testing.T) {
 		t.Skip("requires the pinned Codex binary and loopback HTTP")
 	}
 	for _, tc := range []struct {
+		name     string
 		model    string
 		codeMode bool
+		side     bool
 	}{
-		{"gpt-5.5", false},
-		{"gpt-5.6-sol", true},
+		{name: "shell", model: "gpt-5.5"},
+		{name: "code_mode", model: "gpt-5.6-sol", codeMode: true},
+		{name: "side_fork", model: "gpt-5.5", side: true},
 	} {
-		t.Run(tc.model, func(t *testing.T) {
-			testCodexRelay(t, tc.model, tc.codeMode)
+		t.Run(tc.name, func(t *testing.T) {
+			testCodexRelay(t, tc.model, tc.codeMode, tc.side)
 		})
 	}
 }
 
-func testCodexRelay(t *testing.T, model string, codeMode bool) {
+func testCodexRelay(t *testing.T, model string, codeMode, side bool) {
 	t.Helper()
 	binary, err := exec.LookPath("codex")
 	if err != nil {
@@ -123,7 +126,17 @@ func testCodexRelay(t *testing.T, model string, codeMode bool) {
 		}
 		call := modelCalls.Add(1)
 		var item map[string]any
-		if call == 1 {
+		switch {
+		case side && call == 1:
+			item = map[string]any{
+				"type": "message", "role": "assistant",
+				"content": []map[string]string{{"type": "output_text", "text": "Parent history marker."}},
+			}
+		case call == 1 || side && call == 2:
+			if side && (!strings.Contains(string(request.Input), "Parent history marker.") ||
+				!strings.Contains(string(request.Input), "Side conversation boundary.")) {
+				t.Error("the side fork lost its history or side boundary")
+			}
 			arguments, _ := json.Marshal(map[string]any{
 				"cmd":   `test -z "$ZENTRALE_CODEX_PROVIDER_KEY" && cat value.txt`,
 				"login": false,
@@ -134,7 +147,7 @@ func testCodexRelay(t *testing.T, model string, codeMode bool) {
 				item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "relay-read",
 					"input": "text(await tools.exec_command(" + string(arguments) + "));"}
 			}
-		} else {
+		default:
 			if !strings.Contains(string(request.Input), marker) {
 				t.Errorf("Codex did not read the fixture file (missing host: %t)", strings.Contains(string(request.Input), "codex-code-mode-host"))
 			}
@@ -159,32 +172,59 @@ func testCodexRelay(t *testing.T, model string, codeMode bool) {
 	}))
 	defer server.Close()
 
-	client, err := StartSession(ctx, Session{
-		Directory: t.TempDir(),
-		Provider: domain.Provider{
-			Kind: "openai", BaseURL: server.URL + "/v1", Credential: key,
-		},
-		Model: domain.LanguageModel{ID: model}, Relay: address, CacheKey: "test",
-	})
+	config := Session{
+		Directory: t.TempDir(), CacheKey: "test", Model: domain.LanguageModel{ID: model},
+		Provider: domain.Provider{Kind: "openai", BaseURL: server.URL + "/v1", Credential: key},
+	}
+	var parentID string
+	if side {
+		parent, err := StartSession(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer parent.Close()
+		var thread struct{ Thread struct{ ID string } }
+		if err := parent.Call(ctx, "thread/start", map[string]any{"environments": []string{}}, &thread); err != nil {
+			t.Fatal(err)
+		}
+		parentID = thread.Thread.ID
+		if err := parent.Turn(ctx, parentID, map[string]any{
+			"input": []map[string]string{{"type": "text", "text": "Record the parent history."}},
+		}, func(_ context.Context, message Message) error { return parent.Reject(message) }); err != nil {
+			t.Fatal(err)
+		}
+		config.HistoryDirectory, config.Directory = config.Directory, t.TempDir()
+	}
+	config.Relay, config.Side = address, side
+	client, err := StartSession(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
 	var thread struct{ Thread struct{ ID string } }
-	if err := client.Call(ctx, "thread/start", map[string]any{
-		"cwd": guest, "environments": []map[string]string{{"environmentId": "vm", "cwd": guest}},
-	}, &thread); err != nil {
+	if side {
+		thread.Thread.ID, err = OpenSide(ctx, client, parentID, guest, nil, 1024)
+	} else {
+		err = client.Call(ctx, "thread/start", map[string]any{"cwd": guest, "environments": VMEnvironments(guest)}, &thread)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := client.Turn(ctx, thread.Thread.ID, map[string]any{
 		"input":         []map[string]string{{"type": "text", "text": "Read the fixture file."}},
+		"cwd":           guest,
+		"environments":  VMEnvironments(guest),
 		"sandboxPolicy": map[string]string{"type": "externalSandbox", "networkAccess": "restricted"},
 	}, func(_ context.Context, message Message) error {
 		return client.Reject(message)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if modelCalls.Load() != 2 {
-		t.Fatalf("want two model calls, got %d", modelCalls.Load())
+	wantCalls := int32(2)
+	if side {
+		wantCalls++
+	}
+	if modelCalls.Load() != wantCalls {
+		t.Fatalf("want %d model calls, got %d", wantCalls, modelCalls.Load())
 	}
 }

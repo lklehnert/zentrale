@@ -3,6 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +15,47 @@ import (
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/providers"
+	"github.com/lklehnert/zentrale/remote"
 )
+
+func TestSideExecutorMountsProjectReadOnly(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {
+		t.Skip("requires Linux with unprivileged user namespaces and Bubblewrap")
+	}
+	bwrap, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Skip("Bubblewrap is unavailable")
+	}
+	project, scratch, storage := t.TempDir(), t.TempDir(), t.TempDir()
+	file := filepath.Join(project, "value.txt")
+	if err := os.WriteFile(file, []byte("project contents\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/tmp/zentrale", filepath.Join(project, "scratch-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "artifact.txt"), []byte("current artifact\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := sideExecutorCommand(remote.ManagedGuestWorkspace, "/bin/sh -eu -c "+remote.Quote(`
+test "$(pwd)" = /home/zentrale/project
+test "$(cat value.txt)" = 'project contents'
+test "$(cat scratch-link/artifact.txt)" = 'current artifact'
+for path in value.txt scratch-link/artifact.txt /mnt/zentrale-storage/forbidden; do
+    if (printf modified > "$path") 2>/dev/null; then exit 1; fi
+done
+printf private > /tmp/side-local-file
+`))
+	script = strings.NewReplacer(
+		"/usr/bin/bwrap", remote.Quote(bwrap),
+		"--ro-bind /home/zentrale/project ", "--ro-bind "+remote.Quote(project)+" ",
+		"--ro-bind /tmp/zentrale ", "--ro-bind "+remote.Quote(scratch)+" ",
+		"--ro-bind-try /mnt/zentrale-storage ", "--ro-bind "+remote.Quote(storage)+" ",
+	).Replace(script)
+	if output, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("read-only side executor failed: %v\n%s", err, output)
+	}
+}
 
 func TestSideForksNativeCodexHistoryWithoutChangingParent(t *testing.T) {
 	for _, mode := range []string{"legacy", "paginated"} {

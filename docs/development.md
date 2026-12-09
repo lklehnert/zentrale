@@ -158,7 +158,10 @@ turn. Earlier audit records remain in SQLite. The project `/side` drawer
 forks the saved Codex thread into one ephemeral child per open drawer and
 injects the same history boundary as the pinned Codex TUI. Legacy chats
 without a Codex thread seed the temporary child from the visible dialogue.
-Side threads run without an executor.
+When a project workspace is available, the side thread opens a separate Codex
+executor in the same project VM. It mounts the current checkout, project
+scratch space and configured project storage read-only. The main thread can
+continue working while the drawer inspects those files.
 
 Zentrale saves usage reported by Codex. Codex also owns Responses WebSocket
 selection and prompt caching for conversations. Direct credential checks and
@@ -295,9 +298,9 @@ managed VM. CI runs the pinned App Server with synthetic Responses providers and
 chat continuation, questions, and side conversations. The runtime uses
 Responses-compatible providers. MOAT needs a compatible endpoint. Project
 execution runs offline, and short chats expose read-only file shares, uploaded
-files and curated references. Short-chat shell execution and per-account
-inference limit enforcement need support in the new path before enabling
-those workflows.
+files and curated references. Short chats run shell commands in an isolated
+MicroVM through the workspace MCP tool. Per-account inference limit enforcement
+still needs support in the Codex path.
 
 With the pinned Codex binary on `PATH`, run:
 

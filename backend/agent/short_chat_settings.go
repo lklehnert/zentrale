@@ -3,16 +3,19 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
+	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
 )
 
 type ShortChatSettings struct {
-	RetentionDays  int `json:"retentionDays"`
-	VMLifetimeDays int `json:"vmLifetimeDays"`
+	RetentionDays  int    `json:"retentionDays"`
+	VMLifetimeDays int    `json:"vmLifetimeDays"`
+	VMTarget       string `json:"vmTarget,omitempty"`
 }
 
-// Keep the saved target for access to workspaces provisioned before Codex.
+// Persist the target in its existing format so previously selected workspaces remain reachable.
 type shortChatExecutionSettings struct {
 	ShortChatSettings
 	MachineID string `json:"machineId"`
@@ -49,7 +52,7 @@ func (settings shortChatExecutionSettings) executionTarget() (machineID, poolID 
 
 func (engine *Engine) ShortChatSettings() (ShortChatSettings, error) {
 	settings, err := engine.shortChatExecutionSettings()
-	return settings.ShortChatSettings, err
+	return settings.displaySettings(), err
 }
 
 func (engine *Engine) shortChatExecutionSettings() (shortChatExecutionSettings, error) {
@@ -92,6 +95,69 @@ func (engine *Engine) SaveShortChatSettings(settings ShortChatSettings) (ShortCh
 	if err != nil {
 		return settings, err
 	}
+	if settings.VMTarget != "" && settings.VMTarget != saved.displaySettings().VMTarget {
+		if err := engine.setShortChatVMTarget(&saved, settings.VMTarget); err != nil {
+			return settings, err
+		}
+	}
+	settings.VMTarget = ""
 	saved.ShortChatSettings = settings
-	return settings, engine.Store.SetSetting("short_chat_execution", JSON(saved))
+	return saved.displaySettings(), engine.Store.SetSetting("short_chat_execution", JSON(saved))
+}
+
+func (settings shortChatExecutionSettings) displaySettings() ShortChatSettings {
+	result := settings.ShortChatSettings
+	switch {
+	case settings.Local:
+		result.VMTarget = "local"
+	case settings.MachineID != "":
+		result.VMTarget = "machine:" + settings.MachineID
+	case settings.PoolID != "":
+		result.VMTarget = "pool:" + settings.PoolID
+	default:
+		result.VMTarget = "disabled"
+	}
+	return result
+}
+
+func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings, target string) error {
+	settings.Local, settings.MachineID, settings.PoolID = false, "", ""
+	kind, id, _ := strings.Cut(target, ":")
+	switch {
+	case target == "disabled":
+		return nil
+	case target == "local":
+		settings.Local = true
+		return nil
+	case kind == "machine" && id != "" && !strings.Contains(id, "/"):
+		if err := engine.Remote.Connector.RequireWorkTarget(id); err != nil {
+			return err
+		}
+		machine, err := engine.Remote.Connector.Machine(id)
+		if err != nil {
+			return err
+		}
+		if _, err := remote.ShortChatMachine(machine); err != nil {
+			return err
+		}
+		settings.MachineID = id
+		return nil
+	case kind == "pool" && id != "":
+		var pool domain.Pool
+		if err := engine.Store.Load("pool", id, &pool); err != nil {
+			return err
+		}
+		if pool.OwnerID != "" {
+			return errors.New("shared short chats require a global pool")
+		}
+		for _, eligible := range remote.ShortChatPoolMembers(pool) {
+			if eligible {
+				settings.PoolID = id
+				return nil
+			}
+		}
+		return errors.New("the pool has no short-chat MicroVM target")
+	default:
+		return errors.New("select a valid short-chat VM target")
+	}
 }

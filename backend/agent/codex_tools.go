@@ -56,16 +56,10 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	if request.Namespace != nil && *request.Namespace != "" {
 		return turn.client.Reject(message)
 	}
-	available := false
-	for _, tool := range turn.tools {
-		if tool.Name == request.Tool {
-			available = true
-			break
-		}
-	}
+
 	var result any
 	var failure error
-	if !available {
+	if !turn.hasCodexTool(request.Tool) {
 		failure = errors.New("that tool is unavailable in this chat")
 	} else if request.Tool == "web_search" {
 		turn.engine.setRunState(turn.record.ID, "web_search", nil)

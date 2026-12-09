@@ -26,6 +26,8 @@ type SideSession struct {
 	once     sync.Once
 	mu       sync.Mutex
 	client   *codexproxy.Client
+	closeVM  func()
+	cwd      string
 	dir      string
 	threadID string
 	config   inferenceConfig
@@ -89,13 +91,17 @@ func (session *SideSession) closeClient() {
 		session.client.Close()
 		session.client = nil
 	}
+	if session.closeVM != nil {
+		session.closeVM()
+		session.closeVM = nil
+	}
 	if session.dir != "" {
 		_ = os.RemoveAll(session.dir)
 		session.dir = ""
 	}
 }
 
-func (session *SideSession) start(ctx context.Context) error {
+func (session *SideSession) start(ctx context.Context, focus domain.Agent) error {
 	engine := session.engine
 	config, err := engine.inferenceConfiguration(ctx, session.root)
 	if err != nil {
@@ -120,9 +126,15 @@ func (session *SideSession) start(ctx context.Context) error {
 		return err
 	}
 	session.dir = directory
+	cwd, relay, closeVM, err := engine.sideWorkspace(ctx, session.ctx, focus)
+	if err != nil {
+		session.closeClient()
+		return err
+	}
+	session.cwd, session.closeVM = cwd, closeVM
 	client, err := codexproxy.StartSession(session.ctx, codexproxy.Session{
 		Directory: directory, HistoryDirectory: historyDirectory, Provider: config.Provider, Model: config.Model,
-		CacheKey: "side:" + session.focusID, Side: true,
+		CacheKey: "side:" + session.focusID, Side: true, Relay: relay,
 	})
 	if err != nil {
 		session.closeClient()
@@ -130,7 +142,7 @@ func (session *SideSession) start(ctx context.Context) error {
 	}
 	session.client = client
 	session.config = config
-	session.threadID, err = codexproxy.OpenSide(ctx, client, thread.ThreadID, history, max(1024, config.Model.ContextWindow/3))
+	session.threadID, err = codexproxy.OpenSide(ctx, client, thread.ThreadID, cwd, history, max(1024, config.Model.ContextWindow/3))
 	if err != nil {
 		session.closeClient()
 	}
@@ -159,7 +171,8 @@ func (session *SideSession) AskContext(caller context.Context, question string, 
 	if err := caller.Err(); err != nil {
 		return "", err
 	}
-	if _, err := session.engine.threadMember(session.root, session.focusID); err != nil {
+	focus, err := session.engine.threadMember(session.root, session.focusID)
+	if err != nil {
 		return "", err
 	}
 	account, err := session.engine.usageAccount(session.root)
@@ -170,7 +183,7 @@ func (session *SideSession) AskContext(caller context.Context, question string, 
 		return "", errOpaqueUsage
 	}
 	if session.client == nil {
-		if err := session.start(ctx); err != nil {
+		if err := session.start(ctx, focus); err != nil {
 			return "", err
 		}
 	}
@@ -179,6 +192,12 @@ func (session *SideSession) AskContext(caller context.Context, question string, 
 	var streamed int
 	client := session.client
 	params := map[string]any{"input": []map[string]string{{"type": "text", "text": question}}}
+	if session.cwd != "" {
+		params["cwd"] = session.cwd
+		params["environments"] = codexproxy.VMEnvironments(session.cwd)
+		// The guest executor has already applied read-only mounts and a private network namespace.
+		params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "restricted"}
+	}
 	reusable, err := client.InterruptibleTurn(ctx, session.ctx, session.threadID, params, func(ctx context.Context, message codexproxy.Message) error {
 		if len(message.Params) == 0 {
 			return client.Reject(message)

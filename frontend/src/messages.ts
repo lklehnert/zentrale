@@ -228,6 +228,13 @@ export const english: Record<string, string> = {
   "Dataset-Uploads erlauben": "Allow dataset uploads",
   "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.":
     "For uploads, enable write-repos and contribute-repos in the Hugging Face app and sign in again.",
+  "Zentrale (lokal)": "Zentrale (local)",
+  "Pool: {name}": "Pool: {name}",
+  "VM-Ziel für Kurzchats": "Short chat VM target",
+  "Die MicroVM startet erst beim ersten Befehl.":
+    "The MicroVM starts with the first command.",
+  "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.":
+    "Choose where short chats run commands when needed and how long their data is kept.",
   "Datei bereitstellen": "Deliver file",
   "Die Office-Vorschau konnte nicht geöffnet werden. Du kannst die Datei herunterladen.":
     "The Office preview couldn't open. You can download the file instead.",

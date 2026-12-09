@@ -101,19 +101,19 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 	shares, _ := engine.chatFileShares(chatID)
 	if len(shares) > 0 {
 		tools = append(tools, providers.Tool{
-			Name: "share_list", Description: "Discover this chat owner's private file shares when looking for existing internal documents, templates or source data, even if the user did not name a share. Returns names, protocols and IDs for the other share tools.",
+			Name: "share_list", Description: "Find the name, protocol and ID of a private share when the current request calls for a file on that share and its ID is unknown.",
 			Schema: objectSchema(map[string]any{}),
 		})
 		tools = append(tools, providers.Tool{
 			Name:        "share_directory",
-			Description: "List files and folders with directly usable share-relative paths. Use an empty path for the share root.",
+			Description: "Browse a specific directory on a relevant private file share. Use an empty path if the share root is needed.",
 			Schema: objectSchema(map[string]any{
 				"shareId": textProperty("File share ID from share_list"),
 				"path":    textProperty("Path relative to the share root"),
 			}, "shareId", "path"),
 		}, providers.Tool{
 			Name:        "share_read",
-			Description: "Read a UTF-8 excerpt from a plain text file or an indexed textPath. Default: first 4096 bytes. Continue using nextOffset.",
+			Description: "Read a needed text excerpt from a share file or an indexed textPath. Default: first 4096 bytes. Continue with nextOffset if more text is needed.",
 			Schema: objectSchema(map[string]any{
 				"shareId": textProperty("File share ID from share_list"),
 				"path":    textProperty("Share-relative path, or the textPath from a DomainShare search result"),
@@ -133,7 +133,7 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 				shareIDHelp = "Use " + indexed[0] + " for the available indexed share"
 			}
 			tools = append(tools, providers.Tool{
-				Name: "share_search", Description: "Search private DomainShare documents by filename and content. Returns paths to originals and textPath when the format supports indexed text.",
+				Name: "share_search", Description: "Search DomainShare by filename and content for a specific internal source needed for the request. Returns original paths and textPath for indexed formats.",
 				Schema: objectSchema(map[string]any{
 					"shareId": textProperty(shareIDHelp),
 					"query":   textProperty("Search terms"),
@@ -141,13 +141,6 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 				}, "shareId", "query"),
 			})
 		}
-	}
-	if settings, err := engine.shortChatExecutionSettings(); err == nil && settings.enabled() {
-		tools = append(tools, providers.Tool{
-			Name:        domain.DeliverFileTool,
-			Description: "Retrieve a requested existing file from the former short-chat workspace and attach it to the conversation. Accepts one regular file up to 25 MiB.",
-			Schema:      objectSchema(map[string]any{"path": textProperty("File path relative to this chat's code workspace")}, "path"),
-		})
 	}
 	return engine.withHumanizerTool(tools)
 }

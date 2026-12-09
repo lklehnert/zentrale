@@ -94,12 +94,13 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		t.Skip("requires the pinned Codex binary and loopback HTTP")
 	}
 	const (
-		oldPrompt = "Earlier user instruction marker 83f2."
-		oldReply  = "Earlier assistant reply marker dc52."
-		newPrompt = "Continue the earlier chat marker 7d31."
-		question  = "Which fixture should we use?"
-		answer    = "Alpha"
-		modelID   = "~deepseek/deepseek-flash-latest"
+		oldPrompt           = "Earlier user instruction marker 83f2."
+		oldReply            = "Earlier assistant reply marker dc52."
+		newPrompt           = "Continue the earlier chat marker 7d31."
+		question            = "Which fixture should we use?"
+		answer              = "Alpha"
+		modelID             = "~deepseek/deepseek-flash-latest"
+		updatedInstructions = "New custom instructions for the resumed short chat."
 	)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +126,12 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		}
 		step := requests.Add(1)
 		input := string(request.Input)
+		if !strings.Contains(input, "Use private file shares and curated references only when the user asks you to use them or the task clearly depends") {
+			t.Errorf("short chat missed the file-share policy at step %d", step)
+		}
+		if step == 3 && !strings.Contains(input, updatedInstructions) {
+			t.Error("resuming the short chat did not apply the current instructions")
+		}
 		oldUserIndex := strings.Index(input, oldPrompt)
 		oldAssistantIndex := strings.Index(input, oldReply)
 		newUserIndex := strings.Index(input, newPrompt)
@@ -229,6 +236,9 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 	}
 	first, err := engine.Store.CodexThread(chat.ID)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SaveShortChatSystemPrompt(updatedInstructions); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.Prompt(chat.ID, "Continue after the App Server restart."); err != nil {

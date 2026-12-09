@@ -83,11 +83,11 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ReviewerModelID: reviewer.ModelID, Relay: relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true,
 	}
-	stopDatasets, err := engine.codexDatasetMCP(ctx, record, &session)
+	stopTools, err := engine.codexMCP(ctx, record, &session)
 	if err != nil {
 		return err
 	}
-	defer stopDatasets()
+	defer stopTools()
 	client, err := codexproxy.StartSession(ctx, session)
 	if err != nil {
 		return err
@@ -95,11 +95,10 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	defer client.Close()
 
 	settings := map[string]any{"model": config.Model.ID}
-	environments := []map[string]string{}
 	if cwd != "" {
 		settings["cwd"] = cwd
-		environments = append(environments, map[string]string{"environmentId": "vm", "cwd": cwd})
 	}
+	environments := codexproxy.VMEnvironments(cwd)
 	settings["environments"] = environments
 	providerSearch, providerFetch := session.ProviderWebTools()
 	tools := engine.codexTools(record, providerSearch, providerFetch)
@@ -109,8 +108,10 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		if err != nil {
 			return err
 		}
-		instructions = "You are a helpful assistant in a private Zentrale chat. Use the connected share tools to find organization-specific reference files."
-		instructions += "\n" + additional
+		instructions = "You are a helpful assistant in a private Zentrale chat.\n" + additional
+		instructions += "\n" + `Answer the current request directly when the conversation and supplied files provide enough information.
+Use private file shares and curated references only when the user asks you to use them or the task clearly depends on specific internal material likely to be there.
+When a lookup is needed, use known paths or focused search terms and stop once you have enough information to answer.`
 		ctx = context.WithValue(ctx, shortChatMemoryKey{}, &shortChatMemoryTurn{chatID: record.ID, inputRevision: inputRevision})
 		recall, writable, err := engine.shortChatRecall(ctx, record, config.Model.ContextWindow)
 		if err != nil {
@@ -160,6 +161,16 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	switch config.ReasoningLevel {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		params["effort"] = config.ReasoningLevel
+	}
+	if record.ChatOwnerID != "" {
+		// Codex can restore the previous developer context on thread/resume.
+		// Set the current short-chat instructions on the turn itself.
+		params["collaborationMode"] = map[string]any{
+			"mode": "default",
+			"settings": map[string]any{
+				"model": config.Model.ID, "reasoning_effort": params["effort"], "developer_instructions": instructions,
+			},
+		}
 	}
 	if err := engine.Store.MarkCodexTurnStarting(ctx, record.ID); err != nil {
 		return err

@@ -1,0 +1,128 @@
+package remote
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/lklehnert/zentrale/domain"
+)
+
+const shortChatExitMarker = "\nZENTRALE_SHORT_CHAT_EXIT "
+
+type ShortChatShellResult struct {
+	Output   string `json:"output"`
+	ExitCode int    `json:"exitCode"`
+}
+
+// RunShortChatShell stages one offline command inside the user's MicroVM.
+// The inner sandbox sees only this chat's workspace and its selected inputs.
+func RunShortChatShell(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, script string, attachments io.Reader) (ShortChatShellResult, error) {
+	var result ShortChatShellResult
+	workspace, err := ShortChatWorkspacePath(connection, scope)
+	if err != nil || !shortChatDirectoryPattern.MatchString(chat) {
+		return result, errors.New("invalid short-chat VM scope")
+	}
+	machine, err = ShortChatMachine(machine)
+	if err != nil {
+		return result, err
+	}
+	ctx = WithInvocation(ctx, Invocation{})
+	temporary := connection.ProjectTemporaryDirectory(scope)
+	ReportStartupPhase(ctx, "preparing_environment")
+	if err := prepareShortChatWorkspace(ctx, connection, workspace, temporary); err != nil {
+		return result, err
+	}
+	execution := Execution{
+		ProjectID: scope, Workspace: workspace, TemporaryDirectory: temporary,
+		Command: shortChatShellCommand(chat, attachments != nil), shortChatScript: script,
+		// Selected chat attachments can exceed the normal stdin mailbox.
+		ProtocolIO: attachments != nil,
+	}
+	ReportStartupPhase(ctx, "sandbox")
+	invocation, err := stageMicroVM(ctx, connection, machine, execution)
+	if err != nil {
+		return result, err
+	}
+	ReportStartupPhase(ctx, "running_code")
+
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var output string
+	if connection.localShortChatRoot != "" {
+		output, err = runLocalMicroVM(ctx, connection, machine, "run", attachments, invocation)
+	} else {
+		command := "exec " + microVMCommand("run", machine) + " " + Quote(invocation)
+		output, err = RunPipe(ctx, connection, command, attachments)
+	}
+	if err != nil {
+		return result, err
+	}
+	return readShortChatShellResult(output)
+}
+
+func readShortChatShellResult(output string) (ShortChatShellResult, error) {
+	index := strings.LastIndex(output, shortChatExitMarker)
+	if index < 0 {
+		return ShortChatShellResult{}, errors.New("the short-chat VM did not return a shell exit status")
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(output[index+len(shortChatExitMarker):]))
+	if err != nil || code < 0 || code > 255 {
+		return ShortChatShellResult{}, errors.New("the short-chat VM returned an invalid shell exit status")
+	}
+	return ShortChatShellResult{Output: output[:index], ExitCode: code}, nil
+}
+
+func prepareShortChatWorkspace(ctx context.Context, connection *Connection, workspace, temporary string) error {
+	const createPrivateWorkspace = `import os, stat, sys
+path = sys.argv[1]
+try:
+    os.mkdir(path, 0o700)
+except FileExistsError:
+    pass
+info = os.lstat(path)
+if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+    raise SystemExit("short-chat workspace is not a private directory")`
+	if connection.localShortChatRoot != "" {
+		if err := os.MkdirAll(filepath.Dir(workspace), 0700); err != nil {
+			return err
+		}
+		script := createPrivateWorkspace + "\n" + projectScratchScript + "\nprepare_project_scratch(Path(sys.argv[2]))"
+		command := exec.CommandContext(ctx, "python3", "-I", "-c", script, workspace, temporary)
+		command.Env = localVMEnvironment(connection)
+		return command.Run()
+	}
+	prepare := "python3 -I -c " + Quote(createPrivateWorkspace) + " " + Quote(workspace) +
+		" && " + PrepareProjectScratchCommand(temporary)
+	_, err := Run(ctx, connection, prepare)
+	return err
+}
+
+func shortChatShellCommand(chat string, attachments bool) string {
+	directory := Quote(ManagedGuestWorkspace + "/" + chat)
+	body := ""
+	if attachments {
+		body = "umask 077; tar -xf - -C /tmp/attachments --no-same-owner --no-same-permissions || exit 78\n"
+	}
+	body += "/bin/sh /run/zentrale-command 2>&1\nprintf '" + shortChatExitMarker + "%s\\n' \"$?\"\n"
+	return "umask 077\n" +
+		"if [ -L " + directory + " ]; then exit 78; fi\n" +
+		"mkdir -p -- " + directory + " && cd -- " + directory + " || exit 78\n" +
+		"[ \"$(pwd -P)\" = " + directory + " ] || exit 78\n" +
+		"[ ! -L .zentrale-tmp ] && mkdir -p -- .zentrale-tmp || exit 78\n" +
+		"[ ! -L .zentrale-tmp/attachments ] || exit 78\n" +
+		"exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv " +
+		"--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt/zentrale /opt/zentrale " +
+		"--symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 " +
+		"--dev /dev --proc /proc " +
+		"--setenv HOME /home/zentrale/project --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv TMPDIR /tmp " +
+		"--bind . /home/zentrale/project --bind .zentrale-tmp /tmp --tmpfs /tmp/attachments " +
+		"--tmpfs /home/zentrale/project/.zentrale-tmp --chdir /home/zentrale/project " +
+		"--ro-bind-data \"$ZENTRALE_SHORT_CHAT_SCRIPT_FD\" /run/zentrale-command -- /bin/sh -c " + Quote(body)
+}

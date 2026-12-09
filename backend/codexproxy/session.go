@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,8 +21,9 @@ type Session struct {
 	Directory        string
 	HistoryDirectory string
 	Side             bool
-	DatasetURL       string
-	DatasetKey       string
+	MCPURL           string
+	MCPKey           string
+	MCPServers       []string
 	Provider         domain.Provider
 	Model            domain.LanguageModel
 	ReviewerModelID  string
@@ -46,7 +48,7 @@ func StartSession(ctx context.Context, session Session) (*Client, error) {
 	if err := os.MkdirAll(session.Directory, 0700); err != nil {
 		return nil, err
 	}
-	// A temporary side thread has its own config and no executor. Codex
+	// A temporary side thread has its own config. Codex
 	// reads the original chat's native history using its normal thread store.
 	if session.HistoryDirectory != "" {
 		for _, name := range []string{"sessions", "archived_sessions"} {
@@ -98,7 +100,7 @@ cwd = %s
 initialize_timeout_sec = 150
 [environments.env]
 ZENTRALE_CODEX_PROVIDER_KEY = ""
-ZENTRALE_CODEX_DATASET_KEY = ""
+ZENTRALE_CODEX_MCP_KEY = ""
 `, quote(program), quote(session.Relay), quote(session.Directory))
 	}
 	if err := os.WriteFile(filepath.Join(session.Directory, "environments.toml"), []byte(executor), 0600); err != nil {
@@ -202,7 +204,7 @@ func (session Session) configuration(ctx context.Context, binary, endpointOverri
 			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
 	sideFeatures := ""
 	if session.Side {
-		sideFeatures = "goals = false\nmulti_agent_v2 = false\nview_image = false\n[agents]\nenabled = false\n"
+		sideFeatures = fmt.Sprintf("goals = false\nmulti_agent_v2 = false\nview_image = %t\n[agents]\nenabled = false\n", session.Relay != "")
 	}
 	config := fmt.Sprintf(`%smodel = %s
 model_provider = "zentrale"
@@ -219,7 +221,7 @@ supports_standalone_web_search = %t
 %s
 %s
 [shell_environment_policy]
-exclude = ["ZENTRALE_CODEX_PROVIDER_KEY", "ZENTRALE_CODEX_DATASET_KEY"]
+exclude = ["ZENTRALE_CODEX_PROVIDER_KEY", "ZENTRALE_CODEX_MCP_KEY"]
 [features]
 apps = false
 code_mode = false
@@ -238,14 +240,23 @@ metrics_exporter = "none"
 	if session.Relay == "" {
 		env = append(env, "CODEX_EXEC_SERVER_URL=none")
 	}
-	if session.DatasetURL != "" {
-		config += fmt.Sprintf(`[mcp_servers.huggingface]
+	if session.MCPURL != "" {
+		env = append(env, "ZENTRALE_CODEX_MCP_KEY="+session.MCPKey)
+	}
+	for _, name := range []string{"huggingface", "workspace"} {
+		if !slices.Contains(session.MCPServers, name) {
+			continue
+		}
+		approval := "auto"
+		if name == "huggingface" {
+			approval = "approve" // Each Hub operation waits for its account owner's confirmation.
+		}
+		config += fmt.Sprintf(`[mcp_servers.%s]
 url = %s
-bearer_token_env_var = "ZENTRALE_CODEX_DATASET_KEY"
+bearer_token_env_var = "ZENTRALE_CODEX_MCP_KEY"
 tool_timeout_sec = 1800
-default_tools_approval_mode = "approve"
-`, quote(session.DatasetURL))
-		env = append(env, "ZENTRALE_CODEX_DATASET_KEY="+session.DatasetKey)
+default_tools_approval_mode = %s
+`, name, quote(session.MCPURL+"/"+name), quote(approval))
 	}
 	return env, config, nil
 }

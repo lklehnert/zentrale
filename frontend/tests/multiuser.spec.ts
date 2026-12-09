@@ -159,7 +159,7 @@ test("a member can create a private short chat, not a project", async ({
   }
 });
 
-test("an admin can configure short-chat and VM retention", async ({ page }) => {
+test("an admin can configure the short-chat VM target and retention", async ({ page }) => {
   const { status } = await graphql<{ status: { needsSetup: boolean } }>(
     page.request,
     "{status{needsSetup}}",
@@ -179,10 +179,13 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Kurzchats konfigurieren" });
   const retention = dialog.getByLabel("Chat-Aufbewahrung (Tage)");
   const lifetime = dialog.getByLabel("VM-Lebensdauer (Tage)");
+  const target = dialog.getByLabel("VM-Ziel für Kurzchats");
   await expect(retention).toHaveValue("45");
   await expect(lifetime).toHaveValue("7");
   await retention.fill("60");
   await lifetime.fill("14");
+  await target.click();
+  await page.getByRole("option", { name: "Zentrale (lokal)" }).click();
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect(dialog).not.toBeVisible();
 
@@ -190,9 +193,10 @@ test("an admin can configure short-chat and VM retention", async ({ page }) => {
   await configure.click();
   await expect(retention).toHaveValue("60");
   await expect(lifetime).toHaveValue("14");
+  await expect(target).toContainText("Zentrale (lokal)");
   await graphql(
     page.request,
-    "mutation{saveShortChatSettings(input:{retentionDays:45,vmLifetimeDays:7}){retentionDays vmLifetimeDays}}",
+    'mutation{saveShortChatSettings(input:{retentionDays:45,vmLifetimeDays:7,vmTarget:"disabled"}){retentionDays vmLifetimeDays vmTarget}}',
   );
 });
 

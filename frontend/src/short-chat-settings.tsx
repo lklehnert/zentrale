@@ -2,7 +2,10 @@ import { Button } from "@heroui/react";
 import { useRef, useState } from "react";
 
 import { useAPI, useQuery } from "./api";
-import type { ShortChatDocument } from "./generated";
+import type {
+  ShortChatDocument,
+  ShortChatSettings as ChatSettingsData,
+} from "./generated";
 import { useI18n } from "./preferences";
 import { Editor, Failure, Inspect, Loading, useAction } from "./ui";
 
@@ -13,13 +16,12 @@ export function ShortChatSettings() {
   const [promptOpen, setPromptOpen] = useState(false);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const { data, error } = useQuery<{
-    shortChatSettings: {
-      retentionDays: number;
-      vmLifetimeDays: number;
-    };
+    shortChatSettings: ChatSettingsData;
     shortChatSystemPrompt: string;
+    machines?: { id: string; name: string; jumpHostOnly: boolean }[];
+    pools?: { id: string; name: string }[];
   }>(
-    "query{shortChatSettings{retentionDays vmLifetimeDays} shortChatSystemPrompt}",
+    "query{shortChatSettings{retentionDays vmLifetimeDays vmTarget} shortChatSystemPrompt machines{id name jumpHostOnly} pools{id name}}",
   );
 
   const settings = data?.shortChatSettings;
@@ -28,7 +30,7 @@ export function ShortChatSettings() {
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
       <p className="text-sm text-muted">
         {t(
-          "Lege fest, wie lange Kurzchats und vorhandene VM-Arbeitsdateien aufbewahrt werden.",
+          "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.",
         )}
       </p>
       <Failure message={error} />
@@ -83,8 +85,30 @@ export function ShortChatSettings() {
           initial={{
             retentionDays: settings.retentionDays,
             vmLifetimeDays: settings.vmLifetimeDays,
+            vmTarget: settings.vmTarget ?? "disabled",
           }}
           fields={[
+            {
+              key: "vmTarget",
+              label: t("VM-Ziel für Kurzchats"),
+              type: "select",
+              required: true,
+              options: [
+                { key: "disabled", label: t("Deaktiviert") },
+                { key: "local", label: t("Zentrale (lokal)") },
+                ...(data?.machines ?? [])
+                  .filter((machine) => !machine.jumpHostOnly)
+                  .map((machine) => ({
+                    key: `machine:${machine.id}`,
+                    label: machine.name || machine.id,
+                  })),
+                ...(data?.pools ?? []).map((pool) => ({
+                  key: `pool:${pool.id}`,
+                  label: t("Pool: {name}", { name: pool.name || pool.id }),
+                })),
+              ],
+              description: t("Die MicroVM startet erst beim ersten Befehl."),
+            },
             {
               key: "retentionDays",
               label: t("Chat-Aufbewahrung (Tage)"),
@@ -105,7 +129,7 @@ export function ShortChatSettings() {
             },
           ]}
           onClose={() => setOpen(false)}
-          onSave={async ({ retentionDays, vmLifetimeDays }) => {
+          onSave={async ({ retentionDays, vmLifetimeDays, vmTarget }) => {
             const keepChats = Number(retentionDays);
             const keepVMs = Number(vmLifetimeDays);
             if (
@@ -116,11 +140,12 @@ export function ShortChatSettings() {
               throw new Error(t("Gib ganze Tage zwischen 1 und 3650 ein."));
             }
             return api.mutate(
-              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){retentionDays vmLifetimeDays}}",
+              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){retentionDays vmLifetimeDays vmTarget}}",
               {
                 input: {
                   retentionDays: keepChats,
                   vmLifetimeDays: keepVMs,
+                  vmTarget: String(vmTarget ?? "disabled"),
                 },
               },
             );

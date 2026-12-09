@@ -793,10 +793,12 @@ export type ShortChatMemoryEntry = {
 export type ShortChatSettings = {
   retentionDays: number;
   vmLifetimeDays: number;
+  vmTarget: string;
 };
 export type ShortChatSettingsInput = {
   retentionDays?: number | null;
   vmLifetimeDays?: number | null;
+  vmTarget?: string | null;
 };
 export type Source = {
   bindingId: string;

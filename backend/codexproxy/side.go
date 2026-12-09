@@ -45,19 +45,23 @@ Do not modify files, source, git state, permissions, configuration, or workspace
 
 // OpenSide performs the same fork and boundary injection as the Codex TUI.
 // Pre-Codex chats have no native parent, so initialize their history once.
-func OpenSide(ctx context.Context, rpc RPC, parent string, legacy []domain.Message, budget int) (string, error) {
+func OpenSide(ctx context.Context, rpc RPC, parent, cwd string, legacy []domain.Message, budget int) (string, error) {
 	var reply struct{ Thread struct{ ID string } }
+	policy := sidePolicy + "\n\nProject workspaces in Zentrale side conversations are mounted read-only. Direct requests to change project files to the main conversation."
 	params := map[string]any{
 		"ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only",
-		"developerInstructions": sidePolicy,
+		"developerInstructions": policy,
 	}
 	method := "thread/fork"
 	if parent == "" {
 		method = "thread/start"
-		params["environments"] = []string{}
+		params["environments"] = VMEnvironments(cwd)
 	} else {
 		params["threadId"] = parent
 		params["excludeTurns"] = true
+	}
+	if cwd != "" {
+		params["cwd"] = cwd
 	}
 	if err := rpc.Call(ctx, method, params, &reply); err != nil {
 		return "", err
@@ -71,8 +75,15 @@ func OpenSide(ctx context.Context, rpc RPC, parent string, legacy []domain.Messa
 	}
 	err := rpc.Call(ctx, "thread/inject_items", map[string]any{
 		"threadId": id, "items": []historyItem{
-			historyMessage("developer", "<side_conversation>\n"+sidePolicy+"\n</side_conversation>"), historyMessage("user", sideBoundary),
+			historyMessage("developer", "<side_conversation>\n"+policy+"\n</side_conversation>"), historyMessage("user", sideBoundary),
 		},
 	}, nil)
 	return id, err
+}
+
+func VMEnvironments(cwd string) []map[string]string {
+	if cwd == "" {
+		return []map[string]string{}
+	}
+	return []map[string]string{{"environmentId": "vm", "cwd": cwd}}
 }

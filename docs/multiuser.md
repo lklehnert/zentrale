@@ -69,10 +69,13 @@ Without a Brave key, a keyword search with one `site:` restriction can also surf
 
 Under **Admin settings → Short chats**, choose how long chats and existing VM workspaces are kept. Unpinned chats are deleted after **45 days** by default, counting from creation or the most recent user message. A new user message restarts the full period. Pins prevent automatic deletion. When a pin is removed, the chat keeps whichever expires later: its existing deadline or half the configured period from unpinning. Deleting a chat removes its transcript, attachments, and temporary working files. Detached usage statistics are retained.
 
-Short chats use Codex without a shell. Existing short-chat workspaces can still
-supply files through `deliver_file` until their configured VM lifetime expires.
-Zentrale reads these files from the previously configured target. Files already attached to
-a chat remain available until the chat is deleted.
+Choose a local or global MicroVM target under **Admin settings → Short chats**.
+Codex starts the MicroVM when it first calls `run_code`. Text replies, web
+lookup and file-share tools run on Zentrale. Commands run offline in an isolated
+workspace for the chat. The working directory persists across calls, and
+`deliver_file` turns generated files into chat attachments. Existing workspaces
+stay pinned to their configured target until their VM lifetime expires.
+Files already attached to a chat remain available until the chat is deleted.
 
 ## File shares
 
@@ -84,7 +87,7 @@ Use `users/{username}` as the root to give each user their own view. The placeho
 
 For [DomainShare](https://github.com/stuck-lehnert/domainshare/blob/master/docs/agent-api.md), choose **DomainShare** in the same settings, enter the instance's HTTPS address and an agent token issued for the intended AD accounts. The Zentrale account name must be the corresponding AD `sAMAccountName`; use this connector only when administrators or your identity provider control and verify that mapping. Leave root and service username unset. Zentrale sends the chat owner's account name on each request and DomainShare enforces the current AD permissions. Directory browsing, UTF-8 file reads, and DomainShare's filename/full-text search with indexed text reads all run without a VM. The token is encrypted at rest, not returned to the UI or agent, and must be re-entered when changing the endpoint.
 
-Ask in a short chat, for example: “Search the Team Documents share for the travel policy and summarize it.” The model can discover the shares available to the chat owner by name. Zentrale checks access on each new list, search, or read. For DomainShare, both the Zentrale grant and the DomainShare token/AD permissions must allow access. Removing a grant does not remove content already included in chat history.
+Short chats use file shares when the current request calls for a particular internal source or the user requests share access. For example, ask: “Search the Team Documents share for the travel policy and summarize it.” The model can discover the shares available to the chat owner by name. Zentrale checks access on each new list, search, or read. For DomainShare, both the Zentrale grant and the DomainShare token/AD permissions must allow access. Removing a grant does not remove content already included in chat history.
 
 ## Projects and archives
 

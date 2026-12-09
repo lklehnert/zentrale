@@ -18,6 +18,7 @@ import { GitHubResult } from "./github-activity";
 
 const toolLabels: Record<string, string> = {
   exec: "Befehl ausführen",
+  run_code: "Befehl ausführen",
   approval_clarify: "Freigabemissverständnis klären",
   write_stdin: "Prozess fortsetzen",
   python: "Python ausführen",

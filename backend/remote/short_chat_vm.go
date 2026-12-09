@@ -31,6 +31,18 @@ func ShortChatMachine(machine domain.Machine) (domain.Machine, error) {
 	return machine, nil
 }
 
+// ShortChatPoolMembers applies the same inherited settings as Connector.Machine.
+func ShortChatPoolMembers(pool domain.Pool) map[string]bool {
+	members := make(map[string]bool, len(pool.Machines))
+	for _, candidate := range pool.Machines {
+		id := pool.ID + "/" + candidate.ID
+		machine := poolMachine(pool, id, candidate)
+		_, err := ShortChatMachine(machine)
+		members[id] = err == nil && !machine.JumpHostOnly
+	}
+	return members
+}
+
 func StopShortChatVM(ctx context.Context, connection *Connection, machine domain.Machine, scope string) error {
 	return shortChatVMLifecycle(ctx, connection, machine, scope, "stop")
 }
