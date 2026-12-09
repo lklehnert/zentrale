@@ -265,7 +265,9 @@ function ChatHistoryGroup({
     chats.size > 0 ||
     renaming) && (
     <div>
-      <h3 className="px-2 py-2 text-xs font-medium text-muted">{label}</h3>
+      {pinned && (
+        <h3 className="px-2 py-2 text-xs font-medium text-muted">{label}</h3>
+      )}
       <Failure
         message={error || action.error}
         onRetry={error ? () => api.refresh() : undefined}

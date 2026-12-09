@@ -33,6 +33,9 @@ test("short chat history stays open and appends older chats when scrolled", asyn
   const history = page.getByRole("list", { name: "Unterhaltungsverlauf" });
   const panel = page.getByRole("tabpanel", { name: "Unterhaltungen" });
   await expect(history.getByRole("link")).toHaveCount(20);
+  await expect(
+    panel.getByRole("heading", { name: "Unterhaltungsverlauf" }),
+  ).toHaveCount(0);
   await expect(panel.locator("summary")).toHaveCount(0);
   await expect(
     panel.getByRole("button", { name: "Weiter", exact: true }),
