@@ -303,7 +303,7 @@ export function AgentView({
   return (
     <section
       ref={viewport.root}
-      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-[var(--chat-header-space,6rem)]"
+      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-17"
       aria-label={current?.name || t("Agent")}
     >
       {project &&
@@ -314,7 +314,6 @@ export function AgentView({
         <AgentControls
           project={project}
           onProjectDialog={onProjectDialog}
-          headerRef={viewport.header}
           focusAgentSwitcher={Boolean(focusAgentSwitcher)}
           onAgentSwitcherFocus={onAgentSwitcherFocus}
           actions={conversationActions}
@@ -330,7 +329,6 @@ export function AgentView({
         />
       ) : (
         <ChatHeader
-          headerRef={viewport.header}
           status={current?.status}
           onStop={stop}
           busy={action.busy}

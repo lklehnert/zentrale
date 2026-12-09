@@ -12,6 +12,78 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
+test("workspace file references scroll to and highlight the requested source line", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  const resolve = (query: string) => {
+    if (query.includes("status{"))
+      return { status: { authenticated: true, needsSetup: false } };
+    if (isTranscriptQuery(query))
+      return bootstrapData(query, {
+        ...transcript,
+        messages: [
+          {
+            ...transcript.messages[0],
+            id: "line-links",
+            role: "assistant",
+            content: "[README.md:11](README.md:11) · [README](README.md)",
+            wire: "",
+          },
+        ],
+      });
+    if (query.includes("agents(projectId:")) return { project, agents };
+    return config;
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", async (route) => {
+    await route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    });
+  });
+  const readme = [
+    ...Array(9).fill("Ein längerer Satz im README. ".repeat(9)),
+    "",
+    "# Ziel in Zeile 11",
+    "",
+    "[Notizen](/home/zentrale/project/docs/notes.txt#L45)",
+  ].join("\r\n");
+  const notes = Array.from(
+    { length: 60 },
+    (_, index) => `Notiz ${index + 1}`,
+  ).join("\n");
+  await page.route("**/workspace-file/**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "README.md") return route.fulfill({ body: readme });
+    if (path === "docs/notes.txt") return route.fulfill({ body: notes });
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  const link = page.getByRole("link", { name: "README.md:11", exact: true });
+  await expect(link).toHaveAttribute(
+    "href",
+    `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
+  );
+  await link.click();
+  const guide = page.getByRole("dialog", { name: "README.md" });
+  const line = guide.locator('mark[data-line="11"]');
+  await expect(line).toHaveText("# Ziel in Zeile 11");
+  await expect(line).toBeInViewport();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("link", { name: "README", exact: true }).click();
+  await expect(
+    guide.getByRole("heading", { name: "Ziel in Zeile 11" }),
+  ).toBeVisible();
+  await guide.getByRole("link", { name: "Notizen" }).click();
+  const notesLine = page
+    .getByRole("dialog", { name: "notes.txt" })
+    .locator('mark[data-line="45"]');
+  await expect(notesLine).toHaveText("Notiz 45");
+  await expect(notesLine).toBeInViewport();
+});
+
 test("absolute guest scratch Markdown and its relative links open in the preview", async ({
   page,
 }) => {
@@ -214,6 +286,10 @@ test("workspace documents open in a stack and use the conversation's file route"
   });
   const payload = Buffer.from([0, 255, 1, 2]);
   const pdf = twoPagePDF();
+  let releasePDF!: () => void;
+  const pendingPDF = new Promise<void>((resolve) => {
+    releasePDF = resolve;
+  });
   const requests: string[] = [];
   await page.route("**/workspace-file/**", async (route) => {
     const url = new URL(route.request().url());
@@ -229,6 +305,7 @@ test("workspace documents open in a stack and use the conversation's file route"
       "data.zip": payload,
     };
     if (!(path in files)) return route.fulfill({ status: 404 });
+    if (path === "paper/main.pdf") await pendingPDF;
     await route.fulfill({
       body: files[path],
       contentType: "application/octet-stream",
@@ -265,6 +342,12 @@ test("workspace documents open in a stack and use the conversation's file route"
   await guide.getByRole("link", { name: "Paper" }).click();
   const paper = page.getByRole("dialog", { name: "main.pdf" });
   const viewer = paper.frameLocator("iframe");
+  try {
+    await expect(paper.getByRole("status")).toHaveText("Datei wird geladen …");
+    await expect(paper.getByRole("button", { name: "Zurück" })).toHaveText("");
+  } finally {
+    releasePDF();
+  }
   const expectPaintedPage = async (number: number) => {
     const canvas = viewer
       .locator(`.page[data-page-number="${number}"] canvas`)
@@ -285,6 +368,7 @@ test("workspace documents open in a stack and use the conversation's file route"
       .toBe(true);
   };
   await expectPaintedPage(1);
+  await expect(paper.getByRole("status")).toHaveCount(0);
   await expect(viewer.locator("#zoomInButton")).toBeVisible();
   await expect(viewer.locator("#downloadButton")).toBeVisible();
   await viewer.locator("#next").click();

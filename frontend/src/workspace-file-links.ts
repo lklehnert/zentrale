@@ -1,11 +1,13 @@
 import { createContext } from "react";
 import { relativeProjectPath } from "./project-path";
 
+export type WorkspaceFileLocation = { path: string; line?: number };
+
 export type WorkspaceFileLinks = {
   projectId: string;
   agentId: string;
   directory: string;
-  open: (path: string) => void;
+  open: (location: WorkspaceFileLocation) => void;
   warm?: (path: string) => void;
 };
 
@@ -14,16 +16,29 @@ export const WorkspaceFileContext = createContext<WorkspaceFileLinks | null>(
 );
 
 const guestScratch = "/tmp/zentrale/";
+const scheme = /^[a-z][a-z\d+.-]*:/i;
 
 export function workspaceLink(
   href: string | undefined,
   links: WorkspaceFileLinks,
   documentPath?: string,
-) {
-  if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/|#|\?)/i.test(href)) return;
+): WorkspaceFileLocation | undefined {
+  if (!href || /^(?:\/\/|#|\?)/.test(href)) return;
+  const [encodedPath] = href.split(/[?#]/, 1);
+  const suffix = /:(\d+)$/.exec(encodedPath);
+  const file = suffix ? encodedPath.slice(0, suffix.index) : encodedPath;
+  if (scheme.test(file)) return;
+  // A relative file such as README.md:11 resembles a URL scheme at the root.
+  if (
+    scheme.test(href) &&
+    !/^(?:[\w.-]+\.[\w-]+|readme|license|makefile|dockerfile)$/i.test(file)
+  )
+    return;
+  const fragment = /#L(\d+)$/i.exec(href);
+  const line = Number(suffix?.[1] ?? fragment?.[1]);
   let pathname: string;
   try {
-    pathname = decodeURIComponent(href.split(/[?#]/, 1)[0]);
+    pathname = decodeURIComponent(file);
   } catch {
     return;
   }
@@ -51,7 +66,10 @@ export function workspaceLink(
     }
   }
   return parts.length
-    ? (scratch ? guestScratch : "") + parts.join("/")
+    ? {
+        path: (scratch ? guestScratch : "") + parts.join("/"),
+        line: Number.isSafeInteger(line) && line > 0 ? line : undefined,
+      }
     : undefined;
 }
 

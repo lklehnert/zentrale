@@ -91,6 +91,13 @@ def install(output, cache):
         shutil.copyfile(HERE / "office-frame.js", root / "preview-frame.js")
         shutil.copyfile(HERE / "office-worker.js", root / "x2t/preview-worker.js")
         shutil.copyfile(HERE / "office-notices.txt", root / "NOTICE.txt")
+        fonts = root / "sdkjs/common/libfont/engine/fonts.js"
+        source = fonts.read_text()
+        source, count = re.subn(r"\bfetch\(binaryFile,", "window.zentraleOfficeFetchFonts(binaryFile,", source)
+        if count != 2:
+            raise ValueError("unexpected Office font WASM loader")
+        fonts.write_text(source)
+        compress_asset(fonts.with_suffix(".wasm"))
         compress_asset(root / "x2t/x2t.js")
         compress_asset(root / "x2t/x2t.wasm")
 

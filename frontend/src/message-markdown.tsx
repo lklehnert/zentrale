@@ -6,7 +6,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useI18n } from "./preferences";
@@ -112,22 +112,26 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   const renderers = useMemo<Components>(() => {
     if (!files) return components;
     const anchor: Components["a"] = ({ href, children }) => {
-      const path = workspaceLink(href, files, documentPath);
+      const location = workspaceLink(href, files, documentPath);
       return (
         <Link
           href={
-            path ? workspaceFileURL(files.projectId, files.agentId, path) : href
+            location
+              ? workspaceFileURL(files.projectId, files.agentId, location.path)
+              : href
           }
-          target={path ? undefined : "_blank"}
-          rel={path ? undefined : "noopener noreferrer"}
+          target={location ? undefined : "_blank"}
+          rel={location ? undefined : "noopener noreferrer"}
           className="inline break-all text-sm underline underline-offset-4"
-          onFocus={path ? () => files.warm?.(path) : undefined}
-          onPointerEnter={path ? () => files.warm?.(path) : undefined}
+          onFocus={location ? () => files.warm?.(location.path) : undefined}
+          onPointerEnter={
+            location ? () => files.warm?.(location.path) : undefined
+          }
           onClick={
-            path
+            location
               ? (event) => {
                   event.preventDefault();
-                  files.open(path);
+                  files.open(location);
                 }
               : undefined
           }
@@ -147,7 +151,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   }, [files, documentPath]);
   return (
     <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
-      <Markdown remarkPlugins={[remarkGfm]} components={renderers}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={renderers}
+        urlTransform={(href) =>
+          defaultUrlTransform(href) ||
+          (files && workspaceLink(href, files, documentPath) ? `./${href}` : "")
+        }
+      >
         {content}
       </Markdown>
     </div>

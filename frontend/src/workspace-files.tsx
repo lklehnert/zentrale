@@ -1,18 +1,30 @@
-import { Button, Modal } from "@heroui/react";
 import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 
+import {
+  FullscreenDialog,
+  FullscreenDialogAction,
+  FullscreenDialogHeader,
+  FullscreenLoading,
+} from "./fullscreen-dialog";
+import { ImagePreviewContent } from "./image-preview";
 import { MessageMarkdown } from "./message-markdown";
 import { isOfficeFile, OpenOfficePreview } from "./office-preview";
 import { useI18n } from "./preferences";
-import { WorkspaceFileContext, workspaceFileURL } from "./workspace-file-links";
+import {
+  WorkspaceFileContext,
+  workspaceFileURL,
+  type WorkspaceFileLocation,
+} from "./workspace-file-links";
 
 export function WorkspaceFiles({
   projectId,
@@ -25,13 +37,15 @@ export function WorkspaceFiles({
   directory: string;
   children: ReactNode;
 }) {
-  const [stack, setStack] = useState<{ id: number; path: string }[]>([]);
+  const [stack, setStack] = useState<
+    (WorkspaceFileLocation & { id: number })[]
+  >([]);
   const next = useRef(0);
   const office = useContext(OpenOfficePreview);
   const openOffice = office?.open;
   const warm = office?.warm;
   const open = useCallback(
-    (path: string) => {
+    ({ path, line }: WorkspaceFileLocation) => {
       if (openOffice && isOfficeFile(path)) {
         const url = workspaceFileURL(projectId, agentId, path);
         openOffice({
@@ -42,7 +56,7 @@ export function WorkspaceFiles({
         return;
       }
       const id = next.current++;
-      setStack((files) => [...files, { id, path }]);
+      setStack((files) => [...files, { id, path, line }]);
     },
     [agentId, openOffice, projectId, stack.length],
   );
@@ -55,10 +69,11 @@ export function WorkspaceFiles({
   return (
     <WorkspaceFileContext.Provider value={links}>
       {children}
-      {stack.map(({ id, path }, index) => (
+      {stack.map(({ id, path, line }, index) => (
         <WorkspaceFileDialog
           key={id}
           path={path}
+          line={line}
           url={workspaceFileURL(projectId, agentId, path)}
           nested={index > 0}
           onClose={() => close(id)}
@@ -86,11 +101,13 @@ function previewType(path: string): Preview | undefined {
 
 function WorkspaceFileDialog({
   path,
+  line,
   url,
   nested,
   onClose,
 }: {
   path: string;
+  line?: number;
   url: string;
   nested: boolean;
   onClose: () => void;
@@ -174,94 +191,95 @@ function WorkspaceFileDialog({
     };
   }, [format, url]);
 
-  const loading = (
-    <p role="status" className="p-4 text-sm text-muted">
-      {t("Datei wird geladen …")}
-    </p>
-  );
   return (
-    <Modal
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <Modal.Backdrop isDismissable={false}>
-        <Modal.Container size="full" scroll="inside">
-          <Modal.Dialog className="flex h-dvh max-h-dvh flex-col overflow-hidden p-0">
-            <Modal.Header className="flex shrink-0 flex-row flex-wrap items-center gap-3 border-b border-border p-3">
-              <div className="min-w-0 flex-1">
-                <Modal.Heading className="truncate" title={path}>
-                  {name}
-                </Modal.Heading>
-                {path !== name && (
-                  <p className="truncate text-xs text-muted">{path}</p>
-                )}
-              </div>
-              {format !== "pdf" && (
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  isPending={downloading}
-                  onPress={download}
-                >
-                  {t("Herunterladen")}
-                </Button>
-              )}
-              <Button variant="ghost" className="min-h-11" onPress={onClose}>
-                {t(nested ? "Zurück" : "Schließen")}
-              </Button>
-            </Modal.Header>
-            {downloadError && (
-              <p
-                role="alert"
-                className="shrink-0 px-4 py-2 text-sm text-danger"
-              >
-                {t(downloadError)}
-              </p>
+    <FullscreenDialog onClose={onClose}>
+      <FullscreenDialogHeader
+        title={name}
+        subtitle={line ? `${path}:${line}` : path !== name ? path : undefined}
+        nested={nested}
+        onClose={onClose}
+        actions={
+          format !== "pdf" && (
+            <FullscreenDialogAction
+              icon="download"
+              label={t("Herunterladen")}
+              isPending={downloading}
+              onPress={download}
+            />
+          )
+        }
+      />
+      {downloadError && (
+        <p role="alert" className="shrink-0 px-4 py-2 text-sm text-danger">
+          {t(downloadError)}
+        </p>
+      )}
+      <div className="relative min-h-0 flex-1 overflow-auto">
+        {format === "pdf" ? (
+          <PDFViewer name={name} url={url} onClose={onClose} />
+        ) : !format ? (
+          <p className="p-4 text-sm text-muted">
+            {t("Für diesen Dateityp gibt es keine Vorschau.")}
+          </p>
+        ) : preview.error ? (
+          <p role="alert" className="p-4 text-sm text-danger">
+            {t(preview.error)}
+          </p>
+        ) : preview.image ? (
+          <ImagePreviewContent name={name} src={preview.image} />
+        ) : preview.text !== undefined ? (
+          <div className="mx-auto max-w-5xl p-4 sm:p-8">
+            {format === "markdown" && line === undefined ? (
+              <MessageMarkdown content={preview.text} documentPath={path} />
+            ) : (
+              <WorkspaceTextPreview text={preview.text} line={line} />
             )}
-            <div className="min-h-0 flex-1 overflow-auto">
-              {format === "pdf" ? (
-                <PDFViewer name={name} url={url} onClose={onClose} />
-              ) : !format ? (
-                <p className="p-4 text-sm text-muted">
-                  {t("Für diesen Dateityp gibt es keine Vorschau.")}
-                </p>
-              ) : preview.error ? (
-                <p role="alert" className="p-4 text-sm text-danger">
-                  {t(preview.error)}
-                </p>
-              ) : preview.image ? (
-                <div className="flex h-full items-center justify-center p-4">
-                  <img
-                    src={preview.image}
-                    alt={name}
-                    className="max-h-full max-w-full object-contain"
-                  />
-                </div>
-              ) : preview.text !== undefined ? (
-                <div className="mx-auto max-w-5xl p-4 sm:p-8">
-                  {format === "markdown" ? (
-                    <MessageMarkdown
-                      content={preview.text}
-                      documentPath={path}
-                    />
-                  ) : (
-                    <pre className="whitespace-pre-wrap break-words font-mono text-sm">
-                      {preview.text}
-                    </pre>
-                  )}
-                </div>
-              ) : (
-                loading
-              )}
-            </div>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </Modal>
+          </div>
+        ) : (
+          <FullscreenLoading label={t("Datei wird geladen …")} />
+        )}
+      </div>
+    </FullscreenDialog>
   );
 }
+
+function WorkspaceTextPreview({ text, line }: { text: string; line?: number }) {
+  const target = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    target.current?.scrollIntoView({ block: "center" });
+  }, [text, line]);
+
+  const lines = line === undefined ? undefined : text.split(/\r\n|\n|\r/);
+  return (
+    <pre className="whitespace-pre-wrap break-words font-mono text-sm">
+      {lines && line !== undefined && line <= lines.length ? (
+        <>
+          {line > 1 && `${lines.slice(0, line - 1).join("\n")}\n`}
+          <mark
+            ref={target}
+            className="rounded bg-accent-soft text-foreground empty:inline-block empty:w-2"
+            data-line={line}
+          >
+            {lines[line - 1]}
+          </mark>
+          {line < lines.length && `\n${lines.slice(line).join("\n")}`}
+        </>
+      ) : (
+        text
+      )}
+    </pre>
+  );
+}
+
+type PDFViewerWindow = Window & {
+  PDFViewerApplication?: {
+    initializedPromise: Promise<void>;
+    eventBus: {
+      on: (event: string, handler: () => void) => void;
+      off: (event: string, handler: () => void) => void;
+    };
+  };
+};
 
 function PDFViewer({
   name,
@@ -272,42 +290,91 @@ function PDFViewer({
   url: string;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const frame = useRef<HTMLIFrameElement>(null);
-  useEffect(() => {
+  const [loading, setLoading] = useState(true);
+  const dismiss = useEffectEvent(onClose);
+  useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
-    let current: Document | null = null;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const finish = () => setLoading(false);
     const keydown = (event: KeyboardEvent) => {
       // Let PDF.js handle Escape in its own dialogs and toolbars first.
       if (
         event.key === "Escape" &&
         !event.repeat &&
-        !current?.querySelector("dialog[open]")
+        !element.contentDocument?.querySelector("dialog[open]")
       ) {
         setTimeout(() => {
-          if (!event.defaultPrevented) onClose();
+          if (!signal.aborted && !event.defaultPrevented) dismiss();
         }, 0);
       }
     };
     const listen = () => {
-      current?.defaultView?.removeEventListener("keydown", keydown, true);
-      current = element.contentDocument;
-      current?.defaultView?.addEventListener("keydown", keydown, true);
+      element.contentWindow?.addEventListener("keydown", keydown, {
+        capture: true,
+        signal,
+      });
     };
-    listen();
-    element.addEventListener("load", listen);
-    return () => {
-      element.removeEventListener("load", listen);
-      current?.defaultView?.removeEventListener("keydown", keydown, true);
-    };
-  }, [onClose]);
+    document.addEventListener(
+      "webviewerloaded",
+      async (event) => {
+        const view = (event as CustomEvent<{ source: PDFViewerWindow }>).detail
+          .source;
+        if (view !== element.contentWindow) return;
+        listen();
+        const app = view.PDFViewerApplication;
+        if (!app) return;
+        // A password prompt also needs to be visible before the first page.
+        view.document.getElementById("passwordDialog")?.addEventListener(
+          "toggle",
+          () => {
+            if (view.document.querySelector("#passwordDialog[open]")) finish();
+          },
+          { signal },
+        );
+        await app.initializedPromise;
+        if (signal.aborted) return;
+        app.eventBus.on("pagerendered", finish);
+        app.eventBus.on("documenterror", finish);
+        signal.addEventListener(
+          "abort",
+          () => {
+            app.eventBus.off("pagerendered", finish);
+            app.eventBus.off("documenterror", finish);
+          },
+          { once: true },
+        );
+      },
+      { signal },
+    );
+    element.addEventListener(
+      "load",
+      () => {
+        listen();
+        if (
+          !(element.contentWindow as PDFViewerWindow | null)
+            ?.PDFViewerApplication
+        )
+          finish();
+      },
+      { signal },
+    );
+    return () => listeners.abort();
+  }, []);
   return (
-    <iframe
-      ref={frame}
-      title={name}
-      src={`/pdfjs/web/viewer.html?${new URLSearchParams({ file: url })}`}
-      className="block h-full w-full border-0"
-    />
+    <>
+      <iframe
+        ref={frame}
+        title={name}
+        src={`/pdfjs/web/viewer.html?${new URLSearchParams({ file: url })}`}
+        className="block h-full w-full border-0"
+        inert={loading}
+      />
+      {loading && <FullscreenLoading label={t("Datei wird geladen …")} />}
+    </>
   );
 }
 

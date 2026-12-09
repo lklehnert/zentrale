@@ -1,5 +1,5 @@
 import { Link, buttonVariants } from "@heroui/react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { AgentControls } from "./agent-controls";
 import { AgentView } from "./agent-view";
@@ -36,7 +36,6 @@ export function Workspace({
   const { t } = useI18n();
 
   const admin = useSessionUser()?.role === "admin";
-  const header = useRef<HTMLDivElement>(null);
   const action = useAction();
   const [terminalOpen, setTerminalOpen] = useState(false);
   const { params } = useRoute();
@@ -103,7 +102,6 @@ export function Workspace({
             agents={agents}
             onSelect={setSelected}
             action={action}
-            headerRef={header}
             actions={[]}
             terminalOpen={terminalOpen}
             onOpenTerminal={setTerminalOpen}

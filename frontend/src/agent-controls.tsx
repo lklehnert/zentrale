@@ -1,5 +1,5 @@
 import { Link } from "@heroui/react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { useAPI } from "./api";
@@ -20,7 +20,6 @@ export function AgentControls({
   agents,
   onSelect,
   action,
-  headerRef,
   focusAgentSwitcher,
   onAgentSwitcherFocus,
   actions,
@@ -36,7 +35,6 @@ export function AgentControls({
   agents: Agent[];
   onSelect: (id: string) => void;
   action: ReturnType<typeof useAction>;
-  headerRef: RefObject<HTMLElement | null>;
   focusAgentSwitcher: boolean;
   onAgentSwitcherFocus: () => void;
   actions: MenuAction[];
@@ -116,7 +114,6 @@ export function AgentControls({
   return (
     <>
       <ChatHeader
-        headerRef={headerRef}
         status={current?.status}
         onStop={onStop}
         busy={action.busy}

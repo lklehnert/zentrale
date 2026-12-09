@@ -544,7 +544,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
             <main
               id="main-content"
               tabIndex={-1}
-              className={`mx-auto min-w-0 px-4 outline-none sm:px-6 ${isConversation ? "pt-0 lg:px-8" : "max-w-6xl pb-12 pt-5 lg:px-10 lg:pt-10"}`}
+              className={`mx-auto min-w-0 px-4 outline-none sm:px-6 ${isConversation ? "lg:px-8 has-[[data-chat-header]]:pt-14" : "max-w-6xl pb-12 pt-5 lg:px-10 lg:pt-10"}`}
             >
               {!isConversation && (
                 <div className="mb-3">

@@ -28,7 +28,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
   const root = useRef<HTMLElement>(null);
   const composer = useRef<HTMLFormElement>(null);
   const readonlyBar = useRef<HTMLElement>(null);
-  const header = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const direction = useRef(0);
   const pointerDown = useRef(false);
@@ -169,7 +168,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
 
     let frame = 0;
     let composerHeight: number | undefined;
-    let headerHeight: number | undefined;
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const height =
@@ -180,7 +178,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
           entry.target === readonlyBar.current
         )
           composerHeight = height;
-        if (entry.target === header.current) headerHeight = height;
       }
       if (frame) return;
       // Coalesce streaming, row measurements and composer resize into one frame.
@@ -208,13 +205,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
             root.current.style.setProperty("--composer-space", space);
           }
         }
-        if (root.current && headerHeight !== undefined) {
-          const space = `${headerHeight + 12}px`;
-          if (
-            root.current.style.getPropertyValue("--chat-header-space") !== space
-          )
-            root.current.style.setProperty("--chat-header-space", space);
-        }
         if (
           followingRef.current &&
           !suspended &&
@@ -231,8 +221,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
     if (composer.current) observer.observe(composer.current);
     if (readonlyBar.current) observer.observe(readonlyBar.current);
 
-    if (header.current) observer.observe(header.current);
-
     if (root.current) observer.observe(root.current);
 
     return () => {
@@ -241,5 +229,5 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
     };
   }, [suspended, ready]);
 
-  return { root, composer, readonlyBar, header, following, latest };
+  return { root, composer, readonlyBar, following, latest };
 }
