@@ -61,11 +61,20 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
       providerId: "pr2",
       modelId: "m2",
       uncachedTokens: 30,
-      realCost: 0.5,
+      realCost: 0.000094,
+    },
+    {
+      day: "2024-03-01",
+      userId: "u1",
+      projectId: "p1",
+      providerId: "pr1",
+      modelId: "m1",
+      uncachedTokens: 195,
+      realCost: 4,
     },
   ].map((row) => ({
-    ...row,
     day: "2024-02-29",
+    ...row,
     purpose: "main",
     cachedTokens: 2,
     outputTokens: 3,
@@ -97,13 +106,12 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
 
   await page.goto("/#/usage");
   const chart = page.getByRole("region", { name: "Verbrauch pro Tag" });
-  const bars = chart.getByRole("group");
+  const bars = chart.locator("[data-usage-day]");
   await expect(bars).toHaveCount(30);
   await expect(bars.first()).toHaveAccessibleName("2024-02-05: 0");
   await expect(bars.last()).toHaveAccessibleName("2024-03-05: 0");
 
-  const activeDay = bars.filter({ has: page.locator("[data-usage-segment]") });
-  await expect(activeDay).toHaveCount(1);
+  const activeDay = chart.locator('[data-usage-day="2024-02-29"]');
   const group = chart.getByRole("combobox", { name: "Aufschlüsselung" });
   const legend = chart.getByRole("list", { name: "Legende" });
 
@@ -121,28 +129,42 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
     );
   }
 
-  const alpha = activeDay.getByRole("button", { name: "Alpha: 15" });
-  const beta = activeDay.getByRole("button", { name: "Beta: 35" });
   const tooltip = page.getByRole("tooltip");
-  await alpha.hover();
-  await expect(tooltip).toContainText("2024-02-29");
-  await expect(tooltip).toContainText("Alpha: 15");
-  await beta.hover();
-  await expect(tooltip).toContainText("Beta: 35");
-  await expect(tooltip).not.toContainText("50");
+  // This point is above the stack, which is only a quarter of the plot height.
+  const aboveStack = { position: { x: 2, y: 4 } };
+  await activeDay.hover(aboveStack);
+  await expect(tooltip).toContainText("29. Februar 2024");
+  await expect(tooltip.locator("dt")).toHaveText(["Alpha", "Beta"]);
+  await expect(tooltip.locator("dd")).toHaveText(["15", "35"]);
+  await expect(tooltip).toContainText(/Summe\s*50/);
+  await chart.locator('[data-usage-day="2024-03-01"]').hover();
+  await expect(tooltip).toContainText("1. März 2024");
+  await expect(tooltip.locator("dt")).toHaveText(["Alpha"]);
 
-  await chart.getByRole("button", { name: "Kosten", exact: true }).click();
+  const cost = chart.getByRole("button", { name: "Kosten", exact: true });
+  await cost.click();
   await expect(activeDay).toHaveAccessibleName(
-    /2024-02-29: 0,75.*Alpha: 0,25.*Beta: 0,50/,
+    /2024-02-29: 0,250094.*Alpha: 0,25.*Beta: 0,000094/,
   );
-  await activeDay.getByRole("button", { name: /Alpha: 0,25/ }).hover();
-  await expect(tooltip).toContainText(/Alpha: 0,25\s*\$/);
-  await chart.getByRole("button", { name: "Kosten", exact: true }).hover();
+  await activeDay.hover(aboveStack);
+  await expect(tooltip.locator("dd")).toHaveText([
+    /0,25\s*\$/,
+    /0,000094\s*\$/,
+  ]);
+  await expect(tooltip).toContainText(/Summe\s*0,250094\s*\$/);
+  await cost.hover();
   await expect(tooltip).toHaveCount(0);
+
+  await chart.locator('[data-usage-day="2024-03-01"]').focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(activeDay).toBeFocused();
+  await expect(tooltip).toContainText(/Summe\s*0,250094\s*\$/);
   await page.screenshot({
     path: testInfo.outputPath("usage-stacked.png"),
     animations: "disabled",
   });
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toHaveCount(0);
 
   await page.getByLabel("Bis (exklusiv)").fill("2024-02-08");
   await expect(bars).toHaveCount(3);

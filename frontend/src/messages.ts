@@ -1520,6 +1520,7 @@ Object.assign(english, {
   "Unterhaltungen in {name}": "Conversations in {name}",
   "Noch keine Unterhaltungen": "No conversations yet",
   Aufschlüsselung: "Breakdown",
+  Summe: "Total",
   Legende: "Legend",
   "Projekte filtern": "Filter projects",
   "Projekt zum Umsortieren ziehen": "Drag to reorder project",
