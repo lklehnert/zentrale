@@ -35,10 +35,11 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 			return nil, err
 		}
 		if settings.enabled() {
+			workspace := &shortChatShellTurn{}
 			servers["workspace"] = codexMCPServer(turn, "workspace", shortChatShellTools(),
 				func(ctx context.Context, name string, args map[string]any) (any, error) {
 					if name == shortChatShellTool {
-						return engine.runShortChatShell(ctx, record, args)
+						return engine.runShortChatShell(ctx, record, workspace, args)
 					}
 					return engine.shortChatTool(ctx, record, providers.Call{Name: name, Arguments: args})
 				})
@@ -88,8 +89,10 @@ func codexMCPServer(turn *codexTurnProjection, name string, specs []providers.To
 			if err := json.Unmarshal(request.Params.Arguments, &args); err != nil {
 				return nil, err
 			}
-			turn.engine.setRunState(turn.record.ID, spec.Name, nil)
-			defer turn.engine.setRunState(turn.record.ID, "model", nil)
+			if err := turn.engine.setToolRunPhase(ctx, turn.record.ID, spec.Name); err != nil {
+				return nil, err
+			}
+			defer turn.engine.setToolRunPhase(ctx, turn.record.ID, "model")
 
 			result, err := run(ctx, spec.Name, args)
 			if err != nil {
@@ -108,4 +111,16 @@ func codexMCPServer(turn *codexTurnProjection, name string, specs []providers.To
 		})
 	}
 	return server
+}
+
+func (engine *Engine) setToolRunPhase(ctx context.Context, agentID, phase string) error {
+	// Serialize with Stop and worker completion, including callbacks that
+	// return after Codex has already abandoned their MCP requests.
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	engine.setRunState(agentID, phase, nil)
+	return nil
 }

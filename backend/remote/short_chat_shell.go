@@ -16,6 +16,8 @@ import (
 
 const shortChatExitMarker = "\nZENTRALE_SHORT_CHAT_EXIT "
 
+var ErrShortChatShellTimeout = errors.New("the script exceeded the 90-second limit; inspect any partial results before running more commands")
+
 type ShortChatShellResult struct {
 	Output   string `json:"output"`
 	ExitCode int    `json:"exitCode"`
@@ -52,16 +54,19 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 	}
 	ReportStartupPhase(ctx, "running_code")
 
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	commandCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	var output string
 	if connection.localShortChatRoot != "" {
-		output, err = runLocalMicroVM(ctx, connection, machine, "run", attachments, invocation)
+		output, err = runLocalMicroVM(commandCtx, connection, machine, "run", attachments, invocation)
 	} else {
 		command := "exec " + microVMCommand("run", machine) + " " + Quote(invocation)
-		output, err = RunPipe(ctx, connection, command, attachments)
+		output, err = RunPipe(commandCtx, connection, command, attachments)
 	}
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+			return result, ErrShortChatShellTimeout
+		}
 		return result, err
 	}
 	return readShortChatShellResult(output)

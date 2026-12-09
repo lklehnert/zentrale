@@ -130,3 +130,74 @@ func TestCodexStartsShortChatVMOnlyForAnActualCommand(t *testing.T) {
 		t.Fatalf("shell did not save its VM placement: %+v, %v", placement, err)
 	}
 }
+
+func TestShortChatVMRecoversBeforeRunningAndStopsRetryingAfterAnInfrastructureFailure(t *testing.T) {
+	var stages, stops, runs atomic.Int32
+	engine, _, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
+		command = strings.ReplaceAll(command, `'"'"'`, `'`)
+		switch {
+		case strings.Contains(command, "short-chat workspace is not a private directory"):
+		case strings.Contains(command, " 'stage'"):
+			switch stages.Add(1) {
+			case 1:
+				fmt.Fprintln(stdout, `ZENTRALE_VM_RECOVERY_REQUIRED {"reason":"unresponsive"}`)
+				return 75
+			case 3:
+				fmt.Fprintln(stdout, `ZENTRALE_VM_RECOVERY_REQUIRED {"reason":"guest_busy"}`)
+				return 75
+			default:
+				fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")
+			}
+		case strings.Contains(command, " 'stop'"):
+			stops.Add(1)
+			fmt.Fprintln(stdout, `{"action":"stop","projectFilesPreserved":true}`)
+		case strings.Contains(command, " 'run'"):
+			runs.Add(1)
+			fmt.Fprintln(stdout, "fixture-complete\nZENTRALE_SHORT_CHAT_EXIT 0")
+		default:
+			t.Error("unexpected remote operation during short chat")
+			return 1
+		}
+		return 0
+	})
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "shell-recovery-owner"))
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{VMTarget: "machine:" + project.MachineIDs[0]}); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"command": "printf fixture-complete"}
+	turn := &shortChatShellTurn{}
+	result, err := engine.runShortChatShell(t.Context(), chat, turn, args)
+	if err != nil || result.Output != "fixture-complete" || stages.Load() != 2 || stops.Load() != 1 || runs.Load() != 1 {
+		t.Fatalf("stage was not recovered before the only invocation: %+v, %v, stages=%d stops=%d runs=%d", result, err, stages.Load(), stops.Load(), runs.Load())
+	}
+	for range 2 {
+		if _, err := engine.runShortChatShell(t.Context(), chat, turn, args); !errors.Is(err, errShortChatVMUnavailable) {
+			t.Fatalf("expected an unavailable VM for the rest of the turn, got %v", err)
+		}
+	}
+	if stages.Load() != 3 || stops.Load() != 1 || runs.Load() != 1 {
+		t.Fatalf("a busy guest was stopped or accessed again: stages=%d stops=%d runs=%d", stages.Load(), stops.Load(), runs.Load())
+	}
+	if _, err := engine.runShortChatShell(t.Context(), chat, &shortChatShellTurn{}, args); err != nil || runs.Load() != 2 {
+		t.Fatalf("a new turn could not use the workspace: %v", err)
+	}
+}
+
+func TestCancelledToolCannotPublishAnActivePhase(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := engine.setToolRunPhase(ctx, record.ID, shortChatShellTool); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := engine.Stop(record.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.setToolRunPhase(ctx, record.ID, "model"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unexpected result from late tool callback: %v", err)
+	}
+	if phase := engine.RunState(record.ID).Phase; phase != "stopped" {
+		t.Fatalf("tool completion overwrote the stopped phase: %s", phase)
+	}
+}

@@ -3,6 +3,7 @@ package remote
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,25 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestLocalShortChatStageReturnsRecoverableVMError(t *testing.T) {
+	directory := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' 'ZENTRALE_VM_RECOVERY_REQUIRED {\"reason\":\"unresponsive\"}'\nexit 75\n"
+	if err := os.WriteFile(filepath.Join(directory, "python3"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ZENTRALE_SHORT_CHAT_VM_DIR", directory)
+	connection, machine, err := LocalShortChatConnection(strings.Repeat("a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = stageMicroVM(t.Context(), connection, machine, Execution{ProjectID: "shortchat-fixture"})
+	var recovery *VMRecoveryRequired
+	if !errors.As(err, &recovery) || recovery.Reason != "unresponsive" {
+		t.Fatalf("local runner lost its recovery status: %v", err)
+	}
+}
 
 func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 	if runtime.GOOS != "linux" || os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {
