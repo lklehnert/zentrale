@@ -104,20 +104,28 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 }
 
 func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, disclosure map[string]any) error {
+	return turn.confirmExternal(ctx, "Send the following text to the configured external Humanizer?", disclosure, "")
+}
+
+func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title string, disclosure map[string]any, owner string) error {
 	text, err := json.MarshalIndent(disclosure, "", "  ")
 	if err != nil {
 		return err
 	}
+	approve := "Approve"
+	if owner == "" {
+		approve = "Send"
+	}
 	question := domain.Question{
-		Title:   "Send the following text to the configured external Humanizer?\n\n" + string(text),
-		Options: []string{"Send", "Cancel"},
+		Title: title + "\n\n" + string(text), ApproverUserID: owner,
+		Options: []string{approve, "Cancel"},
 	}
 	answered, err := turn.waitForAnswers(ctx, []domain.Question{question})
 	if err != nil {
 		return err
 	}
-	if answered[0].Status != "answered" || answered[0].Answer != "Send" {
-		return errors.New("the user did not approve sending the text")
+	if answered[0].Status != "answered" || answered[0].Answer != approve {
+		return errors.New("the user did not approve the external action")
 	}
 	return nil
 }
@@ -168,6 +176,11 @@ func (turn *codexTurnProjection) ask(ctx context.Context, message codexproxy.Mes
 
 func (turn *codexTurnProjection) waitForAnswers(ctx context.Context, questions []domain.Question) ([]domain.Question, error) {
 	engine := turn.engine
+	unlock, err := engine.questionGates.LockContext(ctx, turn.record.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	writes := make([]datastore.ResourceWrite, 0, len(questions))
 	for index := range questions {
 		question := &questions[index]

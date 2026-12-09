@@ -266,36 +266,6 @@ func createTestAgent(engine *Engine, projectID, name, providerID string) (domain
 	return engine.CreateProjectTaskFor("", projectID, name, domain.ModelChoice{ProviderID: providerID}, ProjectTaskOptions{})
 }
 
-func TestInspectJobGroup(t *testing.T) {
-	engine, mainAgent := testEngine(t, nil)
-	job := domain.Job{ID: "job", AgentID: mainAgent.ID, Status: "running"}
-	if err := engine.Store.Save("job", job.ID, mainAgent.ID, job); err != nil {
-		t.Fatal(err)
-	}
-	engine.mu.Lock()
-	engine.jobs[job.ID] = &runningJob{job: job, cancel: func() {}}
-	engine.mu.Unlock()
-
-	args := map[string]any{"ids": []any{job.ID}}
-	result, err := engine.Inspect(context.Background(), mainAgent, "job_poll", args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot := result.(map[string]any)
-	statuses := snapshot["jobs"].([]jobSnapshotStatus)
-	if len(statuses) != 1 || statuses[0].ID != job.ID || statuses[0].Status != "running" ||
-		!statuses[0].Tracked || snapshot["timedOut"] != false {
-		t.Fatalf("unexpected snapshot: %#v", snapshot)
-	}
-	if _, err := engine.Inspect(context.Background(), domain.Agent{ID: "other"}, "job_poll", args); err == nil {
-		t.Fatal("another agent could inspect the job")
-	}
-	args["wait_time_ms"] = 0
-	if _, err := engine.Inspect(context.Background(), mainAgent, "job_poll", args); err == nil {
-		t.Fatal("inspection accepted wait_time_ms")
-	}
-}
-
 func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {
 	engine, mainAgent := testEngine(t, nil)
 	child := seedLegacyChild(t, engine, mainAgent, "Child")

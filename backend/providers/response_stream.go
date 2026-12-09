@@ -8,15 +8,6 @@ import (
 	"strings"
 )
 
-type streamRequest struct {
-	protocol      inferenceProtocol
-	singleAttempt bool
-}
-
-func (request Request) stream(protocol inferenceProtocol) streamRequest {
-	return streamRequest{protocol: protocol, singleAttempt: request.SingleAttempt}
-}
-
 var errStreamInterrupted = errors.New("provider stream ended before completion")
 
 type streamAccumulator interface {
@@ -25,10 +16,10 @@ type streamAccumulator interface {
 }
 
 // Each protocol collects completed text and reported usage from SSE.
-func readProviderStream(body io.Reader, request streamRequest) (map[string]any, error) {
+func readProviderStream(body io.Reader, protocol inferenceProtocol) (map[string]any, error) {
 	var accumulator streamAccumulator
 
-	switch request.protocol {
+	switch protocol {
 	case protocolResponses:
 		accumulator = &responsesStream{}
 	case protocolMessages:

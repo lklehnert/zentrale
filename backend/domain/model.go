@@ -161,7 +161,6 @@ type Provider struct {
 	AuthMode           string       `json:"authMode"`
 	BillingMode        string       `json:"billingMode"`
 	ResponsesTransport string       `json:"responsesTransport"`
-	PromptCacheMode    string       `json:"promptCacheMode"`
 	OAuth              *OAuthTokens `json:"oauth,omitempty"`
 
 	OAuthClientID     string `json:"oauthClientId"`
@@ -335,6 +334,8 @@ type Note struct {
 }
 
 type Question struct {
+	ApproverUserID string `json:"approverUserId,omitempty"`
+
 	ID      string `json:"id"`
 	AgentID string `json:"agentId"`
 

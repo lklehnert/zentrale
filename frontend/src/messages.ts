@@ -122,8 +122,6 @@ export const english: Record<string, string> = {
   "Bericht des Subagenten": "Subagent report",
   "Nebenfrage zum aktuellen Verlauf stellen":
     "Ask a side question about this thread",
-  "Teamwork-Board öffnen; mit Aufgabe Teamwork beauftragen":
-    "Open the teamwork board; add a task to request teamwork",
   "An der aktuellen Aufgabe weiterarbeiten":
     "Continue working on the current task",
   "Den aktuellen Agenten stoppen": "Stop the current agent",
@@ -181,14 +179,14 @@ export const english: Record<string, string> = {
   "Token ersetzen": "Replace token",
   "Token bei Hugging Face erstellen oder widerrufen":
     "Create or revoke a token on Hugging Face",
-  "Datensätze für Agenten freigeben. Verwende einen fein eingeschränkten Lese-Token für die benötigten Repositories und gegebenenfalls freigeschaltete Gated-Datensätze.":
-    "Make datasets available to agents. Use a fine-grained read token for the required repositories and, if needed, approved gated datasets.",
+  "Verwende einen fein eingeschränkten Token für die gewünschten Repositories und Funktionen.":
+    "Use a fine-grained token scoped to the repositories and actions you need.",
   "Der Token bleibt bei Zentrale und wird nicht an Agenten oder die VM weitergegeben. Bedingungen und Zugriffsanfragen für Gated-Datensätze erledigst du selbst bei Hugging Face.":
     "The token stays with Zentrale and is not shared with agents or the VM. You accept gated dataset terms and request access yourself on Hugging Face.",
   "Trennen löscht die lokale Verbindung und beendet laufende HF-Übertragungen. Bereits geladene Dateien bleiben erhalten; den Token selbst widerrufst du bei Hugging Face.":
     "Disconnecting removes the local connection and cancels active HF transfers. Downloaded files remain; revoke the token itself on Hugging Face.",
 
-  // Temporary side questions and explicit collaboration.
+  // Temporary side questions.
   "Nebenfrage (/side)": "Side question (/side)",
   Nebenunterhaltung: "Side conversation",
   "Frage zum Hauptthread": "Question about the main thread",
@@ -197,21 +195,14 @@ export const english: Record<string, string> = {
   "Was möchtest du wissen?": "What would you like to know?",
   "Nebenfrage senden": "Send side question",
   "Nebenunterhaltung wird geöffnet …": "Opening side conversation …",
-  "Nebenunterhaltung beendet. Für weitere Fragen das Modal neu öffnen.":
-    "Side conversation ended. Reopen the modal for more questions.",
+  "Nebenunterhaltung beendet. Für weitere Fragen den Drawer neu öffnen.":
+    "Side conversation ended. Reopen the drawer for more questions.",
   "Nur lesender Zugriff · temporär": "Read-only access · temporary",
   "Die Nebenfrage darf höchstens 16000 Bytes lang sein.":
     "The side question must not exceed 16000 bytes.",
   "Ungültige Antwort der Nebenunterhaltung.":
     "Invalid side conversation response.",
   "Nebenfrage fehlgeschlagen.": "Side question failed.",
-  "Teamwork-Board öffnen": "Open teamwork board",
-  "Teamwork-Board": "Teamwork board",
-  "Worker-Limit": "Worker limit",
-  "Noch kein Teamwork-Board. Mit /teamwork <Aufgabe> kannst du gezielte Zusammenarbeit anfordern. Agenten werden nicht automatisch gestartet.":
-    "No teamwork board yet. Use /teamwork <task> to request focused collaboration. Agents are not started automatically.",
-  "Deklarierte Schreibbereiche koordinieren die Arbeit; sie sind keine Dateisperren oder Berechtigungen. Ein Board-Abbruch beendet keine laufenden Agenten oder Jobs.":
-    "Declared write scopes coordinate work; they are not file locks or permissions. Cancelling a board does not stop running agents or jobs.",
   Abgebrochen: "Cancelled",
   Abnahme: "Acceptance criteria",
   Zuständig: "Owner",
@@ -219,8 +210,6 @@ export const english: Record<string, string> = {
   Schreibbereiche: "Write scopes",
   Belege: "Evidence",
   Verifikation: "Verification",
-  "Gesamtprüfung / Abbruchgrund":
-    "Integration verification / cancellation reason",
 
   "Bestehende Umgebung wird geprüft …": "Checking the existing environment …",
   "Vorbereitete Umgebung ist bereit …": "Prepared environment is ready …",
@@ -233,6 +222,12 @@ export const english: Record<string, string> = {
   "Dateien anhängen": "Attach files",
   "Anhang entfernen: {name}": "Remove attachment: {name}",
   "Bild öffnen: {name}": "Open image: {name}",
+  "Hugging-Face-Dataset ansehen": "Browse Hugging Face dataset",
+  "Hugging-Face-Dataset herunterladen": "Download Hugging Face dataset",
+  "Hugging-Face-Dataset veröffentlichen": "Publish Hugging Face dataset",
+  "Dataset-Uploads erlauben": "Allow dataset uploads",
+  "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.":
+    "For uploads, enable write-repos and contribute-repos in the Hugging Face app and sign in again.",
   "Datei bereitstellen": "Deliver file",
   "Die Office-Vorschau konnte nicht geöffnet werden. Du kannst die Datei herunterladen.":
     "The Office preview couldn't open. You can download the file instead.",
@@ -523,7 +518,6 @@ export const english: Record<string, string> = {
   "Konto oder Organisation": "Account or organization",
   "Beschreibung (optional)": "Description (optional)",
   "Privates Repository": "Private repository",
-  "Erweiterter API-Zugang": "Advanced API access",
   "Repository verbinden": "Connect repository",
   "Quelle manuell hinzufügen": "Add source manually",
   "Repo-Zugriff widerrufen und Schlüssel löschen":
@@ -841,7 +835,6 @@ Object.assign(english, {
   "Datensätze für Agenten freigeben.": "Make datasets available to agents.",
   "Mit Token verbinden": "Connect with a token",
   "Noch nicht festgelegt": "Not configured yet",
-  "GitHub-API-Zugang": "GitHub API access",
   "OAuth erlaubt Profil- und Lesezugriff. Für einzelne Repositories ist ein fein eingeschränkter Token genauer.":
     "OAuth grants profile and read access. A fine-grained token is more precise for individual repositories.",
   "Noch keine vertrauenswürdigen Hosts": "No trusted hosts yet",
@@ -1612,9 +1605,7 @@ Object.assign(english, {
     "No valid review decision received.",
 });
 
-Object.assign(english, {
-  "Gespeicherten API-Token entfernen": "Remove saved API token",
-});
+Object.assign(english, {});
 
 Object.assign(germanErrors, {
   "OAuth client ID is required": "Die Client-ID der OAuth-App eingeben.",
@@ -1742,6 +1733,4 @@ Object.assign(english, {
   "Zu viele ausstehende Terminal-Eingaben. Verbindung beendet.":
     "Too much pending terminal input. Connection closed.",
   "Stopp angefordert.": "Stop requested.",
-  "Optionaler Token für GitHub-API-Werkzeuge. Die Repo-Auswahl verwendet die Git-Verbindung.":
-    "Optional token for GitHub API tools. Repository selection uses the Git connection.",
 });

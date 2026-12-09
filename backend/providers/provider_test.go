@@ -20,15 +20,12 @@ func TestPersonalProviderCannotReachLoopback(t *testing.T) {
 	defer server.Close()
 	client := New()
 	client.HTTP = server.Client()
-	for _, transport := range []string{"http", "websocket"} {
-		request := Request{
-			Config:        domain.Provider{OwnerID: "account", Kind: "openai", BaseURL: server.URL, ResponsesTransport: transport},
-			Model:         domain.LanguageModel{ID: "test"},
-			SingleAttempt: transport == "http",
-		}
-		if _, err := client.Complete(t.Context(), request); err == nil || calls.Load() != 0 {
-			t.Fatalf("%s reached loopback: calls=%d error=%v", transport, calls.Load(), err)
-		}
+	request := Request{
+		Config: domain.Provider{OwnerID: "account", Kind: "openai", BaseURL: server.URL},
+		Model:  domain.LanguageModel{ID: "test"},
+	}
+	if _, err := client.Complete(t.Context(), request); err == nil || calls.Load() != 0 {
+		t.Fatalf("personal inference reached loopback: calls=%d error=%v", calls.Load(), err)
 	}
 }
 
@@ -59,7 +56,7 @@ func TestFeatherlessRewriteBoundsOutputAndDoesNotRetry(t *testing.T) {
 		Model:           domain.LanguageModel{ID: "abacusai/Smaug-Humanizer"},
 		Messages:        []domain.Message{{Role: "user", Content: "Revise this sentence."}},
 		StopSequences:   []string{"<end_of_turn>"},
-		MaxOutputTokens: 4096, SingleAttempt: true,
+		MaxOutputTokens: 4096,
 	})
 	if err == nil || calls.Load() != 1 {
 		t.Fatalf("expected one Featherless request, got %d with error %v", calls.Load(), err)
@@ -185,10 +182,6 @@ func TestAuxiliaryProviderProtocolsAndUsage(tool *testing.T) {
 				tool.Fatal("agent cache key missing")
 			}
 
-			if test.kind == "anthropic" && !strings.Contains(encodeWire(requests[0]), "cache_control") {
-				tool.Fatal("Anthropic prompt caching missing")
-			}
-
 		})
 	}
 }
@@ -253,11 +246,11 @@ func TestNativeAccountStreamingInference(t *testing.T) {
 		t.Fatalf("native response: %+v", result)
 	}
 
-	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.failed\"}\n\n"), streamRequest{protocol: protocolResponses}); err == nil {
+	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.failed\"}\n\n"), protocolResponses); err == nil {
 		t.Fatal("failed stream accepted")
 	}
 
-	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.created\"}\n\n"), streamRequest{protocol: protocolResponses}); err == nil {
+	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.created\"}\n\n"), protocolResponses); err == nil {
 		t.Fatal("truncated stream accepted")
 	}
 }

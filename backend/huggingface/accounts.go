@@ -150,7 +150,7 @@ func (service *Service) Connect(ctx context.Context, token string) (domain.Huggi
 	service.mu.Unlock()
 	defer release()
 
-	response, err := service.get(ctx, origin+"/api/whoami-v2", token)
+	response, err := service.getIdentity(ctx, token)
 	if err != nil {
 		return domain.HuggingFaceConnection{}, err
 	}
@@ -247,10 +247,6 @@ func (service *Service) requestContext(parent context.Context) (context.Context,
 	return ctx, release
 }
 
-func (service *Service) beginRequest(ctx context.Context) (context.Context, string, func(), error) {
-	return service.beginRequestFor(ctx, "")
-}
-
 func (service *Service) beginRequestFor(ctx context.Context, username string) (context.Context, string, func(), error) {
 	if err := service.refreshOAuth(ctx); err != nil {
 		return nil, "", nil, err
@@ -291,6 +287,43 @@ func checkRedirect(request *http.Request, previous []*http.Request) error {
 	request.Header.Del("Cookie")
 	request.Header.Del("Proxy-Authorization")
 	return nil
+}
+
+func (service *Service) getIdentity(ctx context.Context, token string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/whoami-v2", nil)
+	if err != nil {
+		return nil, errors.New("invalid Hugging Face request")
+	}
+
+	request.Header.Set("User-Agent", "Zentrale-HuggingFace/1")
+	request.Header.Set("Accept-Encoding", "identity")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	response, err := service.Client.Do(request)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		// URL errors can contain signed CDN queries. Bodies can echo tokens.
+		return nil, errors.New("Hugging Face request failed; check connectivity and retry")
+	}
+
+	if response.StatusCode == http.StatusOK {
+		return response, nil
+	}
+	response.Body.Close()
+
+	switch response.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return nil, fmt.Errorf("Hugging Face access unavailable (HTTP %d): check the account token and its permissions", response.StatusCode)
+	case http.StatusTooManyRequests:
+		return nil, errors.New("Hugging Face rate limit reached; wait before retrying")
+	default:
+		return nil, fmt.Errorf("Hugging Face request failed (HTTP %d)", response.StatusCode)
+	}
 }
 
 func (service *Service) get(ctx context.Context, address, token string) (*http.Response, error) {

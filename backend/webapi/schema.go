@@ -132,7 +132,6 @@ func restrictAdminFields(queries, mutations graphql.Fields) {
 	}
 	for _, name := range []string{
 		"setModelDefaults", "setHumanizer",
-		"setGitHubToken",
 	} {
 		mutations[name].Resolve = adminOnly(mutations[name].Resolve)
 	}

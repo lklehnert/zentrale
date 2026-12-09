@@ -6,13 +6,19 @@ import stat
 import sys
 
 
-def open_workspace_file(root, relative):
+def open_workspace_file(root, relative, scratch):
     components = relative.split("/")
     if any(part in ("", ".", "..") for part in components):
         raise FileNotFoundError(errno.ENOENT, "invalid workspace path")
 
     directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    parent = os.open(root, directory)
+    if scratch:
+        try:
+            parent = open_owned_directory(resolve_project_scratch(Path(root)))
+        except RuntimeError as error:
+            raise FileNotFoundError(errno.ENOENT, "invalid project scratch") from error
+    else:
+        parent = os.open(root, directory)
     try:
         for component in components[:-1]:
             child = os.open(component, directory, dir_fd=parent)
@@ -36,10 +42,10 @@ def open_guest_file(filename):
         os.close(descriptor)
 
 
-def send_file(root, filename, limit):
+def send_file(root, filename, limit, scratch):
     try:
         descriptor = (
-            open_workspace_file(root, filename) if root else open_guest_file(filename)
+            open_workspace_file(root, filename, scratch) if root else open_guest_file(filename)
         )
     except OSError as error:
         if error.errno not in (
@@ -71,4 +77,4 @@ def send_file(root, filename, limit):
         os.close(descriptor)
 
 
-send_file(sys.argv[1], sys.argv[2], int(sys.argv[3]))
+send_file(sys.argv[1], sys.argv[2], int(sys.argv[3]), "scratch" in sys.argv[4:])

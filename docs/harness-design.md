@@ -258,35 +258,8 @@ published commit's CI or a deployed production environment.
   the same model. Goal reviews use bounded evidence previews with exact history
   and job lookups. [Codex request construction and incremental state](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/client.rs)
 
-### Attached side conversations
-
-The ordinary `/side` modal still opens a temporary conversation. Both modes
-start with a frozen excerpt of the selected public transcript and can look up
-new evidence on demand. The API can opt in to an account-owned conversation
-that stores completed questions and answers. [Codex side conversation context](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/context-fragments/src/side_conversation.rs)
-
-| Request | Result |
-| --- | --- |
-| `WS /side/:agent?thread=new` | Starts a new attached conversation. The `ready` frame includes `threadId`. |
-| `WS /side/:agent?thread=<threadId>` | Resumes the conversation for its owner. `ready` includes up to eight recent exchanges. |
-| `GET /side/:agent/threads` | Lists the caller's attached conversations for the selected agent. |
-| `GET /side/:agent/threads/:thread` | Reads the thread's completed exchanges in order. |
-| `DELETE /side/:agent/threads/:thread` | Removes the owner's attached conversation after the socket is closed. |
-
-Both reads accept `limit` and `offset`. Use a stable `id` on each WebSocket
-`question` frame. Retrying an identical completed question returns the stored
-answer. A frame with `type: "cancel"` and the active question's ID cancels that
-answer independently of the socket. Each thread holds up to 64 exchanges.
-Authentication, project access and same-origin checks apply to these endpoints.
-
-### Replaying the evaluation
-
-Run the scripted harness with its local SSH fixture and independent result
-verifiers from `backend`.
-
-```sh
-go test ./harnesseval -run 'Test(EvaluationUsesAllProviderKindsAndIndependentVerifiers|DelegationThroughProviderAdaptersKeepsNativeToolContinuations)$' -count=1 -v
-```
+The former harness had an attached side-chat API and used a separate evaluation runner.
+The current [Codex integration checks](development.md#codex-app-server) exercise the production protocol.
 
 The report includes requests by purpose, prepared input token estimates,
 provider cache usage when reported, prefix changes and total task time. The
@@ -294,12 +267,12 @@ three original tasks ran on seven provider configurations with scripted
 decisions. Both the baseline at `9b0bd90` and this build completed all 21 cases
 with 168 model requests and passing verifiers.
 
-| Task | Baseline estimated input | Updated estimated input |
-| --- | ---: | ---: |
-| Focused edit | 293,987 | 231,890 |
-| Interactive input | 280,692 | 218,338 |
-| Large job output | 485,420 | 394,529 |
-| Total | 1,060,099 | 844,757 |
+| Task              | Baseline estimated input | Updated estimated input |
+| ----------------- | -----------------------: | ----------------------: |
+| Focused edit      |                  293,987 |                 231,890 |
+| Interactive input |                  280,692 |                 218,338 |
+| Large job output  |                  485,420 |                 394,529 |
+| Total             |                1,060,099 |                 844,757 |
 
 The new delegation case exercises native child tools, the shared reviewer and
 a scoped shell working directory. It also runs through the actual provider

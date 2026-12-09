@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -49,7 +48,7 @@ func TestTerminalResponseErrorsRetainOnlyDiagnosticFields(t *testing.T) {
 		},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			result, err := readProviderStream(strings.NewReader("data: "+fixture.event+"\n\n"), streamRequest{protocol: protocolResponses})
+			result, err := readProviderStream(strings.NewReader("data: "+fixture.event+"\n\n"), protocolResponses)
 			var failure *ResponseError
 			if result != nil || !errors.As(err, &failure) {
 				t.Fatal(result, err)
@@ -89,10 +88,6 @@ func TestStreamedOutputLimitsPreserveUsageForAdaptiveRetry(t *testing.T) {
 				_ = request.Body.Close()
 				return fixtureResponse(200, "data: "+test.events+"\n\n"), nil
 			})
-			client.waitRetry = func(context.Context, time.Duration) error {
-				t.Fatal("an output limit must not repeat the same request at the transport layer")
-				return nil
-			}
 			var attempts []domain.InferenceAttempt
 			ctx := WithAttemptObserver(t.Context(), func(attempt domain.InferenceAttempt) { attempts = append(attempts, attempt) })
 			result, err := client.Complete(ctx, Request{

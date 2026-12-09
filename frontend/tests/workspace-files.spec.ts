@@ -12,7 +12,7 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
-test("workspace Markdown wraps prose without losing explicit line breaks", async ({
+test("absolute guest scratch Markdown and its relative links open in the preview", async ({
   page,
 }) => {
   const resolve = (query: string) => {
@@ -26,7 +26,7 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
             ...transcript.messages[0],
             id: "markdown-link",
             role: "assistant",
-            content: "[Markdown preview](docs/wrapping.md)",
+            content: "[Markdown preview](/tmp/zentrale/report/wrapping.md)",
             wire: "",
           },
         ],
@@ -40,13 +40,19 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
       json: { data: resolve(route.request().postDataJSON().query) },
     });
   });
-  await page.route("**/workspace-file/**", (route) =>
-    route.fulfill({
+  await page.route("**/workspace-file/**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "/tmp/zentrale/report/local notes.txt")
+      return route.fulfill({ body: "Same guest scratch directory." });
+    if (path !== "/tmp/zentrale/report/wrapping.md")
+      return route.fulfill({ status: 404 });
+    return route.fulfill({
       body:
         "[FreeHand](https://microsoft.github.io/FreeHand/) gives the model a\nshell and memory.\n\n" +
-        "Two trailing spaces.  \nA backslash.\\\nA third line.",
-    }),
-  );
+        "Two trailing spaces.  \nA backslash.\\\nA third line.\n\n" +
+        "[Notes](local%20notes.txt) · [Readme](/home/zentrale/project/README.md)",
+    });
+  });
 
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
   await page.getByRole("link", { name: "Markdown preview" }).click();
@@ -65,6 +71,14 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
     "innerText",
     "Two trailing spaces.\nA backslash.\nA third line.",
   );
+  await expect(preview.getByRole("link", { name: "Readme" })).toHaveAttribute(
+    "href",
+    `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
+  );
+  await preview.getByRole("link", { name: "Notes" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "local notes.txt" }),
+  ).toContainText("Same guest scratch directory.");
 });
 
 test("workspace Office links reuse a warmed editor and read the current file", async ({

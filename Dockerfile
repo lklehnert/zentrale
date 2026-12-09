@@ -71,6 +71,9 @@ RUN python3 -m venv /opt/zentrale-modal \
 RUN python3 -m venv /opt/zentrale-search \
     && /opt/zentrale-search/bin/pip install --no-cache-dir 'ddgs==9.16.1' 'primp==2.0.1' \
     && /opt/zentrale-search/bin/python -I -c 'from ddgs import DDGS'
+RUN python3 -m venv /opt/zentrale-huggingface \
+    && /opt/zentrale-huggingface/bin/pip install --no-cache-dir 'huggingface_hub==1.27.0' \
+    && /opt/zentrale-huggingface/bin/python -I -c 'from huggingface_hub import HfApi'
 COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentrale-modal-app/
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb /usr/local/bin/import-duckdb
@@ -81,6 +84,7 @@ COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=office-assets /out/office/ ./frontend/office/
 ENV ZENTRALE_VSCODE_CACHE=/data/cache/vscode
 ENV ZENTRALE_MODAL_PYTHON=/opt/zentrale-modal/bin/python ZENTRALE_MODAL_ASSETS=/opt/zentrale-modal-app
+ENV ZENTRALE_HF_PYTHON=/opt/zentrale-huggingface/bin/python
 ENV ZENTRALE_DDGS_PYTHON=/opt/zentrale-search/bin/python
 ENV ZENTRALE_SHORT_CHAT_VM_DIR=/data/short-chat-vms
 ENV ZENTRALE_CODEX_GUEST_ASSET=/opt/zentrale/codex-guest.gz

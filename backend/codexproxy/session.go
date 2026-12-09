@@ -17,13 +17,17 @@ import (
 )
 
 type Session struct {
-	Directory       string
-	Provider        domain.Provider
-	Model           domain.LanguageModel
-	ReviewerModelID string
-	Relay           string
-	CacheKey        string
-	EnableWeb       bool
+	Directory        string
+	HistoryDirectory string
+	Side             bool
+	DatasetURL       string
+	DatasetKey       string
+	Provider         domain.Provider
+	Model            domain.LanguageModel
+	ReviewerModelID  string
+	Relay            string
+	CacheKey         string
+	EnableWeb        bool
 }
 
 func codexBinary() string {
@@ -41,6 +45,21 @@ func StartSession(ctx context.Context, session Session) (*Client, error) {
 	}
 	if err := os.MkdirAll(session.Directory, 0700); err != nil {
 		return nil, err
+	}
+	// A temporary side thread has its own config and no executor. Codex
+	// reads the original chat's native history using its normal thread store.
+	if session.HistoryDirectory != "" {
+		for _, name := range []string{"sessions", "archived_sessions"} {
+			source := filepath.Join(session.HistoryDirectory, name)
+			if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if err := os.Symlink(source, filepath.Join(session.Directory, name)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var endpoint string
 	var closeEndpoint func()
@@ -79,10 +98,14 @@ cwd = %s
 initialize_timeout_sec = 150
 [environments.env]
 ZENTRALE_CODEX_PROVIDER_KEY = ""
+ZENTRALE_CODEX_DATASET_KEY = ""
 `, quote(program), quote(session.Relay), quote(session.Directory))
 	}
 	if err := os.WriteFile(filepath.Join(session.Directory, "environments.toml"), []byte(executor), 0600); err != nil {
 		return nil, err
+	}
+	if session.HistoryDirectory != "" {
+		env = append(env, "CODEX_SQLITE_HOME="+session.HistoryDirectory)
 	}
 	client, err := Start(ctx, binary, session.Directory, env, true)
 	if err != nil {
@@ -174,6 +197,13 @@ func (session Session) configuration(ctx context.Context, binary, endpointOverri
 	if endpointOverride != "" {
 		baseURL = endpointOverride
 	}
+	websocket := provider.Kind == "openai" && (provider.ResponsesTransport == "websocket" ||
+		provider.ResponsesTransport != "http" && endpoint.Scheme == "https" &&
+			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
+	sideFeatures := ""
+	if session.Side {
+		sideFeatures = "goals = false\nmulti_agent_v2 = false\nview_image = false\n[agents]\nenabled = false\n"
+	}
 	config := fmt.Sprintf(`%smodel = %s
 model_provider = "zentrale"
 approval_policy = "on-request"
@@ -184,19 +214,19 @@ web_search = %s
 name = "Zentrale"
 wire_api = "responses"
 base_url = %s
-supports_websockets = false
+supports_websockets = %t
 supports_standalone_web_search = %t
 %s
 %s
 [shell_environment_policy]
-exclude = ["ZENTRALE_CODEX_PROVIDER_KEY"]
+exclude = ["ZENTRALE_CODEX_PROVIDER_KEY", "ZENTRALE_CODEX_DATASET_KEY"]
 [features]
 apps = false
 code_mode = false
 shell_tool = %t
 standalone_web_search = %t
-default_mode_request_user_input = true
-[analytics]
+default_mode_request_user_input = %t
+%s[analytics]
 enabled = false
 [feedback]
 enabled = false
@@ -204,9 +234,18 @@ enabled = false
 exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
-`, catalog, quote(session.Model.ID), quote(webMode), quote(baseURL), standaloneSupported, auth, headers, session.Relay != "", web == webCodexSearch)
+`, catalog, quote(session.Model.ID), quote(webMode), quote(baseURL), websocket, standaloneSupported, auth, headers, session.Relay != "", web == webCodexSearch, !session.Side, sideFeatures)
 	if session.Relay == "" {
 		env = append(env, "CODEX_EXEC_SERVER_URL=none")
+	}
+	if session.DatasetURL != "" {
+		config += fmt.Sprintf(`[mcp_servers.huggingface]
+url = %s
+bearer_token_env_var = "ZENTRALE_CODEX_DATASET_KEY"
+tool_timeout_sec = 1800
+default_tools_approval_mode = "approve"
+`, quote(session.DatasetURL))
+		env = append(env, "ZENTRALE_CODEX_DATASET_KEY="+session.DatasetKey)
 	}
 	return env, config, nil
 }

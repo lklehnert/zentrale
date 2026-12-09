@@ -237,7 +237,6 @@ export class API {
       status: {
         needsSetup: false,
         authenticated: false,
-        githubConnected: false,
         oidc: this.oidc,
       },
     });
@@ -617,7 +616,7 @@ export const CONFIG = `query {
     id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500) {
-    id name kind baseUrl authMode billingMode responsesTransport promptCacheMode oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
+    id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
   }
   sshKeys { id name publicKey fingerprint purpose purposeId canDelete canRevoke usages { kind id name projectId } }
   trustedKeys { publicKey fingerprint }
@@ -636,7 +635,7 @@ export const PERSONAL_RESOURCES = `query {
     id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500,personal:true) {
-    id name kind baseUrl authMode billingMode responsesTransport promptCacheMode oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
+    id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
   }
   sshKeys(personal:true) { id name publicKey fingerprint purpose purposeId canDelete canRevoke usages { kind id name projectId } }
   trustedKeys(personal:true) { publicKey fingerprint }

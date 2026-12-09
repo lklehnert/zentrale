@@ -229,12 +229,6 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 		writes = append(writes,
 			agentInputWrite(agentID, input),
 			datastore.ResourceWrite{Kind: "message", ID: input.ID, Parent: agentID, Value: message},
-			datastore.ResourceWrite{
-				Kind:   "instruction",
-				ID:     input.ID,
-				Parent: instructionScopeID(record),
-				Value:  instructionRecord(record, message),
-			},
 		)
 	}
 

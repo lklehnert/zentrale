@@ -66,7 +66,7 @@ func TestHumanizerRequiresFreshApprovalAndSendsOnlyReviewedText(t *testing.T) {
 	engine, record := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
 		phases = append(phases, "rewrite")
 		if request.Config.ID != "main-provider" || request.Model.ID != "test" ||
-			!request.SingleAttempt || request.MaxOutputTokens != maxHumanizerOutputTokens ||
+			request.MaxOutputTokens != maxHumanizerOutputTokens ||
 			len(request.Tools) != 0 || len(request.Messages) != 1 || request.Messages[0].Content != "original text" {
 			t.Fatalf("unexpected Humanizer request: %+v", request)
 		}

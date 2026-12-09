@@ -66,7 +66,7 @@ func TestUsageLimitsReserveAcrossChatAndProjectBeforeProviderCall(t *testing.T) 
 
 	select {
 	case request := <-started:
-		if !request.SingleAttempt || request.MaxOutputTokens <= 0 || request.MaxOutputTokens >= quota {
+		if request.MaxOutputTokens <= 0 || request.MaxOutputTokens >= quota {
 			t.Fatalf("provider call lacks a one-attempt output bound: %+v", request)
 		}
 	case err := <-done:

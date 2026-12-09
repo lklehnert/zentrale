@@ -76,7 +76,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		t.Fatalf("unpin did not return chat to history: %v", history)
 	}
 
-	for _, field := range []string{"goal", "goalHistory", "goalReviews", "teamwork"} {
+	for _, field := range []string{"goal", "goalHistory", "goalReviews"} {
 		query := `query($id:String!){` + field + `(agentId:$id){__typename}}`
 		requireData(t, admin.query(t, query, map[string]any{"id": "private-agent"}))
 		reject(&bob, query, variables)
@@ -127,6 +127,15 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	const membership = `mutation($member:Boolean!){setProjectMember(projectId:"private-project",username:"bob",add:$member)}`
 	requireData(t, admin.query(t, membership, map[string]any{"member": true}))
 	requireData(t, bob.query(t, `{project(id:"private-project"){id}}`, nil))
+	question := domain.Question{ID: "codex-question-owner-only", AgentID: "private-agent",
+		ApproverUserID: domain.InitialUserID, Title: "Approve a dataset publication?", Status: "open"}
+	if err := admin.engine.Store.Save("question", question.ID, question.AgentID, question); err != nil {
+		t.Fatal(err)
+	}
+	const approveDataset = `mutation($id:String!){answerQuestion(id:$id,answer:"Approve",status:"answered")}`
+	questionID := map[string]any{"id": question.ID}
+	reject(&bob, approveDataset, questionID)
+	requireData(t, admin.query(t, approveDataset, questionID))
 	reject(&bob, `mutation {archiveProject(projectId:"private-project")}`, nil)
 	requireData(t, admin.query(t, membership, map[string]any{"member": false}))
 	reject(&bob, `{agent(id:"private-agent"){id}}`, nil)

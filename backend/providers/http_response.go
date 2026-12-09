@@ -17,7 +17,6 @@ const maximumJSONResponseBytes = 16 * 1024 * 1024
 type HTTPError struct {
 	Status int
 	Code   string
-	Param  string
 
 	contextLimit bool
 }
@@ -45,7 +44,6 @@ func providerHTTPFailure(response *http.Response) *HTTPError {
 		Error struct {
 			Code     json.RawMessage `json:"code"`
 			Type     string          `json:"type"`
-			Param    string          `json:"param"`
 			Message  string          `json:"message"`
 			Metadata struct {
 				ErrorType string `json:"error_type"`
@@ -57,7 +55,6 @@ func providerHTTPFailure(response *http.Response) *HTTPError {
 	// Some gateways use a numeric error code. The HTTP status already carries
 	// that number, so keep the textual type if there is no textual code.
 	_ = json.Unmarshal(envelope.Error.Code, &failure.Code)
-	failure.Param = envelope.Error.Param
 	if failure.Code == "" {
 		failure.Code = envelope.Error.Type
 	}
@@ -78,7 +75,7 @@ func providerHTTPFailure(response *http.Response) *HTTPError {
 	return failure
 }
 
-func decodeProviderResponse(response *http.Response, stream streamRequest) (map[string]any, error) {
+func decodeProviderResponse(response *http.Response, protocol inferenceProtocol) (map[string]any, error) {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, providerHTTPFailure(response)
 	}
@@ -88,7 +85,7 @@ func decodeProviderResponse(response *http.Response, stream streamRequest) (map[
 	// Some account endpoints and gateways return SSE with a missing or incorrect
 	// Content-Type. Recognize the framing before attempting to decode plain JSON.
 	if strings.EqualFold(mediaType, "text/event-stream") || hasEventStreamPrefix(body) {
-		return readProviderStream(body, stream)
+		return readProviderStream(body, protocol)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(body, maximumJSONResponseBytes+1))

@@ -214,7 +214,7 @@ func humanizerTexts(arguments map[string]any) ([]string, bool, error) {
 	}
 	total := 0
 	for _, text := range texts {
-		if strings.TrimSpace(text) == "" || len(text) > maxHumanizerInput || !noSecrets(text) {
+		if strings.TrimSpace(text) == "" || len(text) > maxHumanizerInput || strings.ContainsRune(text, '\x00') {
 			return nil, false, errors.New("provide nonempty Humanizer text of at most 12,000 UTF-8 bytes per item")
 		}
 		total += len(text)
@@ -260,7 +260,7 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 	messages := []domain.Message{{Role: "user", Content: text}}
 	inference := providers.Request{
 		Config: configuration.Provider, Model: configuration.Model,
-		Messages: messages, SingleAttempt: true,
+		Messages: messages,
 	}
 	var result providers.Result
 	var err error

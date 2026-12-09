@@ -58,12 +58,6 @@ func TestEditConversationBranchesThroughNormalInput(t *testing.T) {
 	if receipt, err := engine.Store.AgentInputs(branch.ID); err != nil || len(receipt) != 1 || receipt[0].Text != edit {
 		t.Fatalf("replacement receipt was lost: %v, %v", receipt, err)
 	}
-	approval, err := engine.approvalInstructions(branch)
-	if err != nil || len(approval.UserInstructions) != 2 || approval.UserInstructions[0]["inherited"] != true ||
-		approval.UserInstructions[1]["content"] != edit || approval.UserInstructions[1]["authority"] != "original_user_instruction_at_stated_scope" {
-		t.Fatalf("original and replacement instruction authority was confused: %+v, %v", approval, err)
-	}
-
 }
 
 func TestConversationForkAttachmentsSurviveSourceDeletion(t *testing.T) {

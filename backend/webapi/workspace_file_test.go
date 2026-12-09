@@ -71,6 +71,22 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 	if err := store.Save("agent", record.ID, project.ID, record); err != nil {
 		t.Fatal(err)
 	}
+	connection, err := fixture.engine.Remote.Connector.Dial(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := connection.ProjectTemporaryDirectory(project.ID)
+	connection.Close()
+	if err := os.Mkdir(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(scratch) })
+	if err := os.WriteFile(filepath.Join(scratch, "report.md"), []byte("# Scratch report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "secret"), filepath.Join(scratch, "outside.md")); err != nil {
+		t.Fatal(err)
+	}
 	get := func(projectID, filename, preview string, status int) (http.Header, []byte) {
 		t.Helper()
 		query := url.Values{"agent": {record.ID}, "path": {filename}, "preview": {preview}}
@@ -96,5 +112,15 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 	get(project.ID, "../secret", "", http.StatusNotFound)
 	get(project.ID, "outside/secret", "", http.StatusNotFound)
 	get(project.ID, "large.txt", "text", http.StatusRequestEntityTooLarge)
+	scratchLink := remote.ManagedGuestTemporaryDirectory + "/"
+	headers, data := get(project.ID, scratchLink+"report.md", "text", http.StatusOK)
+	if string(data) != "# Scratch report" || !strings.Contains(headers.Get("Content-Disposition"), "report.md") {
+		t.Fatalf("scratch file response: %v %q", headers, data)
+	}
+	get(project.ID, "report.md", "text", http.StatusNotFound)
+	get(project.ID, scratchLink+"outside.md", "text", http.StatusNotFound)
+	get(project.ID, scratchLink+"../secret", "", http.StatusNotFound)
+	get(project.ID, "/tmp/"+filepath.Base(scratch)+"/report.md", "", http.StatusNotFound)
+	get("other", scratchLink+"report.md", "", http.StatusNotFound)
 	get("other", "Exposé #1.pdf", "", http.StatusNotFound)
 }

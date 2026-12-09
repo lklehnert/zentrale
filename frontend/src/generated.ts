@@ -260,6 +260,7 @@ export type HuggingFaceConnection = {
   oauthClientId: string;
   oauthConfidential: boolean;
   oauthConfigured: boolean;
+  oauthDatasetWrite: boolean;
   userName: string;
 };
 export type HuggingFaceLogin = {
@@ -270,6 +271,7 @@ export type HuggingFaceLogin = {
 export type HuggingFaceOAuthConfigInput = {
   clientId?: string | null;
   clientSecret?: string | null;
+  datasetWrite?: boolean | null;
   publicClient?: boolean | null;
 };
 export type HumanizerSettings = {
@@ -514,7 +516,6 @@ export type Mutation = {
   saveUser: User | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
-  setGitHubToken: boolean | null;
   setHumanizer: boolean | null;
   setModelDefaults: boolean | null;
   setModelPresetPolicy: boolean | null;
@@ -656,7 +657,6 @@ export type Provider = {
   oauthClientId: string;
   oauthProjectId: string;
   ownerId: string;
-  promptCacheMode: string;
   responsesTransport: string;
 };
 export type ProviderInput = {
@@ -671,7 +671,6 @@ export type ProviderInput = {
   oauthClientSecret?: string | null;
   oauthProjectId?: string | null;
   ownerId?: string | null;
-  promptCacheMode?: string | null;
   responsesTransport?: string | null;
 };
 export type ProviderKind = {
@@ -751,7 +750,6 @@ export type Query = {
   sources: Array<Source | null> | null;
   sshKeys: Array<SSHKey | null> | null;
   status: Status | null;
-  teamwork: Teamwork | null;
   trustedKeys: Array<SSHKey | null> | null;
   usage: Array<Usage | null> | null;
   usageReport: Array<UsageReportRow>;
@@ -761,6 +759,7 @@ export type Query = {
 export type Question = {
   agentId: string;
   answer: string;
+  approverUserId: string;
   id: string;
   mode: string;
   options: Array<string>;
@@ -848,7 +847,6 @@ export type SSHKeyUsage = {
 };
 export type Status = {
   authenticated: boolean;
-  githubConnected: boolean;
   needsSetup: boolean;
   oidc: boolean;
   user: User | null;
@@ -869,32 +867,6 @@ export type TaskSource = {
   description: string;
   title: string;
   url: string;
-};
-export type TeamTask = {
-  acceptance: string;
-  dependsOn: Array<string>;
-  evidence: string;
-  id: string;
-  kind: string;
-  objective: string;
-  ownerId: string;
-  result: string;
-  status: string;
-  title: string;
-  writePaths: Array<string>;
-};
-export type Teamwork = {
-  agentId: string;
-  evidence: string;
-  id: string;
-  maxWorkers: number;
-  objective: string;
-  pattern: string;
-  projectId: string;
-  revision: number;
-  status: string;
-  tasks: Array<TeamTask>;
-  updatedAt: string;
 };
 export type ToolActivity = {
   arguments: string;

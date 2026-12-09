@@ -88,7 +88,6 @@ func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.
 		{Kind: "question", ID: question.ID, Parent: record.ID, Value: question},
 		agentInputWrite(record.ID, input),
 		{Kind: "message", ID: message.ID, Parent: record.ID, Value: message},
-		{Kind: "instruction", ID: message.ID, Parent: instructionScopeID(record), Value: instructionRecord(record, message)},
 	}
 	goalUpdates, err := engine.goalInputWrites(record.ID, []string{input.ID})
 	if err != nil {

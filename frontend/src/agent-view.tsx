@@ -602,7 +602,7 @@ export function AgentView({
       {(readOnly || current?.role !== "main") && (
         <footer
           ref={viewport.readonlyBar}
-          className="fixed inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
+          className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
         >
           <p>{t("Dieser Verlauf ist schreibgeschützt.")}</p>
         </footer>

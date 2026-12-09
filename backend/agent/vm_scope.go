@@ -212,3 +212,7 @@ func (engine *Engine) agentFamily(owner domain.Agent) (map[string]bool, error) {
 	}
 	return selected, nil
 }
+
+func agentTemporaryDirectory(agentID string) string {
+	return "/tmp/zentrale-" + agentID
+}

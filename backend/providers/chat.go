@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"errors"
-	"strings"
 )
 
 func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, error) {
@@ -25,19 +24,7 @@ func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, er
 	}
 
 	applyReasoning(body, request, protocolChatCompletions)
-	var hints map[string]any
-	if reusablePrompt(request) {
-		switch request.Config.Kind {
-		case "mistral":
-			hints = map[string]any{"prompt_cache_key": request.CacheKey}
-		case "openrouter":
-			hints = map[string]any{"session_id": request.CacheKey}
-			if strings.HasPrefix(strings.TrimPrefix(request.Model.ID, "~"), "anthropic/") {
-				hints["cache_control"] = ephemeralCache()
-			}
-		}
-	}
-	data, err := client.postWithCacheHints(ctx, request, protocolChatCompletions, "/chat/completions", body, hints)
+	data, err := client.post(ctx, request.Config, "/chat/completions", body, protocolChatCompletions)
 	if err != nil {
 		return Result{}, err
 	}

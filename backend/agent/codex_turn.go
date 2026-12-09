@@ -83,6 +83,11 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ReviewerModelID: reviewer.ModelID, Relay: relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true,
 	}
+	stopDatasets, err := engine.codexDatasetMCP(ctx, record, &session)
+	if err != nil {
+		return err
+	}
+	defer stopDatasets()
 	client, err := codexproxy.StartSession(ctx, session)
 	if err != nil {
 		return err

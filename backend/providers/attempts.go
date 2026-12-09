@@ -14,7 +14,7 @@ func WithAttemptObserver(ctx context.Context, observer func(domain.InferenceAtte
 	return context.WithValue(ctx, attemptObserverKey{}, observer)
 }
 
-func observeAttempt(ctx context.Context, transport string, protocol inferenceProtocol, started time.Time, sent, status int, result map[string]any, failure error) {
+func observeAttempt(ctx context.Context, protocol inferenceProtocol, started time.Time, sent, status int, result map[string]any, failure error) {
 	observer, _ := ctx.Value(attemptObserverKey{}).(func(domain.InferenceAttempt))
 	if observer == nil {
 		return
@@ -25,7 +25,7 @@ func observeAttempt(ctx context.Context, transport string, protocol inferencePro
 		usage = failedResponseUsage(failure)
 	}
 	observer(domain.InferenceAttempt{
-		Transport: transport, DurationMillis: int(time.Since(started).Milliseconds()), SentBytes: sent,
+		Transport: "http", DurationMillis: int(time.Since(started).Milliseconds()), SentBytes: sent,
 		Status: status, Outcome: attemptOutcome(failure), InputTokens: usage.InputTokens,
 		OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedTokens,
 		TokensKnown: usage.UsageKnown, CacheReadKnown: usage.CacheReadKnown,
@@ -35,12 +35,6 @@ func observeAttempt(ctx context.Context, transport string, protocol inferencePro
 // Categories are deliberately fixed strings; server diagnostics can contain
 // secrets and are not copied into persistent traces.
 func attemptOutcome(failure error) string {
-	if errors.Is(failure, errSocketUnsupported) {
-		return "unsupported_transport"
-	}
-	if rejectedCacheOption(failure) {
-		return "unsupported_cache_option"
-	}
 	switch {
 	case failure == nil:
 		return "completed"
@@ -61,9 +55,6 @@ func attemptOutcome(failure error) string {
 	}
 	var responseFailure *ResponseError
 	if errors.As(failure, &responseFailure) {
-		if responseFailure.Code == "previous_response_not_found" {
-			return "server_state_missing"
-		}
 		return "response_error"
 	}
 	return "transport_error"

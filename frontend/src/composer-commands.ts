@@ -1,6 +1,5 @@
 export type ComposerCommandContext = {
   side: (question: string) => void;
-  teamwork: () => void;
   resume: () => Promise<unknown>;
   stop: () => Promise<unknown>;
 };
@@ -22,16 +21,6 @@ export const composerCommands: readonly ComposerCommand[] = [
     description: "Nebenfrage zum aktuellen Verlauf stellen",
     execute: (context, args) => {
       context.side(args);
-      return true;
-    },
-  },
-  {
-    name: "teamwork",
-    description: "Teamwork-Board öffnen; mit Aufgabe Teamwork beauftragen",
-    execute: (context, args) => {
-      if (args) return false;
-
-      context.teamwork();
       return true;
     },
   },

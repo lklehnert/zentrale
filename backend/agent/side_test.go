@@ -2,73 +2,103 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/codexproxy"
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func TestSideConversationReadsWorkersWithoutPersistingConversationState(t *testing.T) {
-	calls := 0
+func TestSideForksNativeCodexHistoryWithoutChangingParent(t *testing.T) {
+	for _, mode := range []string{"legacy", "paginated"} {
+		t.Run(mode, func(t *testing.T) { testNativeSideFork(t, mode) })
+	}
+}
+
+func testNativeSideFork(t *testing.T, mode string) {
+	t.Helper()
 	engine, root := testEngine(t, nil)
 	useCodexTestProvider(t, engine, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		calls++
-		if slices.ContainsFunc(request.Tools, func(tool providers.Tool) bool { return tool.Name == "exec_command" }) || !strings.Contains(request.System, "read-only") {
-			t.Error("side inference advertised a shell tool or missed its read-only instructions")
+		history := JSON(request.Messages)
+		if !strings.Contains(history, "What did") && !strings.Contains(history, "What else") {
+			return providers.Result{Text: "measurement passed in the native thread"}, nil
 		}
-
-		if calls == 1 {
-			return responseCalls(providers.Call{ID: "read", Name: "thread_history", Arguments: map[string]any{"agentId": "worker", "search": "measurement"}}), nil
+		if slices.ContainsFunc(request.Tools, func(tool providers.Tool) bool {
+			return tool.Name == "exec_command" || tool.Name == "multi_agent_v1" || tool.Name == "view_image"
+		}) ||
+			!strings.Contains(history, "Side conversation boundary.") || !strings.Contains(history, "measurement passed in the native thread") {
+			names := []string{}
+			for _, tool := range request.Tools {
+				names = append(names, tool.Name)
+			}
+			t.Errorf("side fork boundary=%t history=%t tools=%v", strings.Contains(history, "Side conversation boundary."), strings.Contains(history, "measurement passed in the native thread"), names)
 		}
-
-		if !strings.Contains(JSON(request.Messages), "measurement passed") {
-			t.Fatal("worker evidence did not reach side context")
+		if strings.Contains(history, "What else") && !strings.Contains(history, "The measurement passed.") {
+			t.Error("the next question lost the child thread's answer")
 		}
-
-		return providers.Result{Text: "The worker's measurement passed.", UsageKnown: true, InputTokens: 100, OutputTokens: 10}, nil
+		return providers.Result{Text: "The measurement passed."}, nil
 	}))
-	worker := domain.Agent{ID: "worker", ParentID: root.ID, ProjectID: root.ProjectID, Role: "subagent"}
-	if err := engine.Store.Save("agent", worker.ID, worker.ProjectID, worker); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.appendMessage(worker.ID, "assistant", "measurement passed", "", "", ""); err != nil {
-		t.Fatal(err)
-	}
-
-	before, err := engine.Store.List("agent", &root.ProjectID, 500, 0)
+	config, err := engine.inferenceConfiguration(t.Context(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	session, err := engine.OpenSide(context.Background(), root.ID)
+	parent, err := codexproxy.StartSession(t.Context(), codexproxy.Session{
+		Directory: engine.Store.CodexChatDirectory(root.ID), Provider: config.Provider, Model: config.Model,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.Close()
-
-	answer, err := session.Ask("What did the worker establish?", nil)
-	if err != nil || !strings.Contains(answer, "passed") || calls != 2 {
-		t.Fatal(answer, calls, err)
+	defer parent.Close()
+	var started struct{ Thread struct{ ID string } }
+	if err := parent.Call(t.Context(), "thread/start", map[string]any{
+		"environments": []string{},
+		"historyMode":  mode,
+		"dynamicTools": []map[string]any{codexToolSpec(providers.Tool{Name: "attachment_restore", Schema: objectSchema(nil)})},
+	}, &started); err != nil {
+		t.Fatal(err)
 	}
-
-	if _, err := session.read(providers.Call{Name: "exec", Arguments: map[string]any{"command": "touch forbidden"}}); err == nil {
-		t.Fatal("side accepted an execution tool")
+	if err := parent.Turn(t.Context(), started.Thread.ID, map[string]any{"input": []map[string]string{
+		{"type": "text", "text": "Record the native measurement."},
+	}}, func(_ context.Context, message codexproxy.Message) error { return parent.Reject(message) }); err != nil {
+		t.Fatal(err)
 	}
-
-	after, err := engine.Store.List("agent", &root.ProjectID, 500, 0)
-	if err != nil || len(after) != len(before) {
-		t.Fatal("side persisted an agent", err)
+	if _, err := engine.Store.BindCodexThread(t.Context(), root.ID, "", datastore.CodexThread{
+		ThreadID: started.Thread.ID, ProviderID: config.Provider.ID,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	mainMessages, err := engine.Store.MessageHistory(t.Context(), root.ID)
-	if err != nil || len(mainMessages) != 0 {
-		t.Fatal("side wrote to main transcript", mainMessages, err)
+	side, err := engine.OpenSide(t.Context(), root.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var current domain.Agent
-	if err := engine.Store.Load("agent", root.ID, &current); err != nil || current.ContextTokens != root.ContextTokens || current.Status != root.Status {
-		t.Fatal("side changed main context or status", current, err)
+	defer side.Close()
+	if answer, err := side.Ask("What did the worker establish?", nil); err != nil || answer != "The measurement passed." {
+		t.Fatal(answer, err)
+	}
+	child := side.threadID
+	if answer, err := side.Ask("What else?", nil); err != nil || answer != "The measurement passed." || side.threadID != child {
+		t.Fatal(answer, err)
+	}
+	params := map[string]any{"threadId": started.Thread.ID}
+	turnCount := 0
+	if mode == "paginated" {
+		var saved struct{ Data []json.RawMessage }
+		err = parent.Call(t.Context(), "thread/turns/list", params, &saved)
+		turnCount = len(saved.Data)
+	} else {
+		var saved struct {
+			Thread struct{ Turns []json.RawMessage }
+		}
+		params["includeTurns"] = true
+		err = parent.Call(t.Context(), "thread/read", params, &saved)
+		turnCount = len(saved.Thread.Turns)
+	}
+	if err != nil || turnCount != 1 {
+		t.Fatal("side wrote to the native parent", turnCount, err)
 	}
 }
 
@@ -105,7 +135,7 @@ func TestSideCloseCancelsInferenceAndReleasesAdmission(t *testing.T) {
 		t.Fatal("side inference survived close")
 	}
 
-	if len(engine.sideSlots) != 0 || len(session.history) != 0 {
+	if len(engine.sideSlots) != 0 || session.client != nil {
 		t.Fatal("closed side retained admission or conversation memory")
 	}
 	if _, err := session.Ask("Still alive?", nil); err == nil {
@@ -113,7 +143,7 @@ func TestSideCloseCancelsInferenceAndReleasesAdmission(t *testing.T) {
 	}
 }
 
-func TestSideInheritsFocusedHistoryWithStablePrefixAndLiveReads(t *testing.T) {
+func TestSideSeedsLegacyFocusedHistoryWithStablePrefix(t *testing.T) {
 	const recent = "The focused worker located the input."
 	const later = "The worker subsequently checked the input."
 	var fork string
@@ -153,15 +183,12 @@ func TestSideInheritsFocusedHistoryWithStablePrefixAndLiveReads(t *testing.T) {
 	if _, err := side.Ask("What was available when we started?", nil); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := side.read(providers.Call{Name: "thread_history", Arguments: map[string]any{"limit": 1}})
-	if err != nil || !strings.Contains(JSON(fresh), later) {
-		t.Fatal("explicit retrieval did not see fresh worker evidence", fresh, err)
-	}
+
 }
 
 func TestSideAdmissionIsBoundedAndPrivateAgentsAreRejected(t *testing.T) {
 	engine, root := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		t.Fatal("opening an empty modal must not call a model")
+		t.Fatal("opening an empty drawer must not call a model")
 		return providers.Result{}, nil
 	}))
 	if _, err := engine.OpenSide(context.Background(), root.ApproverID); err == nil {

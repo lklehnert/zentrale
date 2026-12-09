@@ -22,15 +22,7 @@ func (client *HTTPClient) responses(ctx context.Context, request Request) (Resul
 	}
 
 	applyReasoning(body, request, protocolResponses)
-	unmarked := body
-	if !request.SingleAttempt && client.useResponsesBreakpoints(request) {
-		body = withResponsesBreakpoints(body)
-	}
-	data, err := client.responsesTransport(ctx, request, body)
-	if err != nil && body["prompt_cache_options"] != nil && rejectedCacheOption(err) {
-		client.disableFeature(request, "cache")
-		data, err = client.responsesTransport(ctx, request, unmarked)
-	}
+	data, err := client.post(ctx, request.Config, "/responses", body, protocolResponses)
 	if err != nil {
 		return Result{}, err
 	}

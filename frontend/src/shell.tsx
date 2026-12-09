@@ -540,7 +540,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
               <Navigation onCompose={() => setFocusDraft(true)} />
             </aside>
           )}
-          <div className="lg:pl-[var(--sidebar-width)]">
+          <div className="pr-[var(--side-drawer-width,0px)] lg:pl-[var(--sidebar-width)]">
             <main
               id="main-content"
               tabIndex={-1}

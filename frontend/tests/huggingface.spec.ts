@@ -326,15 +326,20 @@ for (const locale of ["de", "en"]) {
       dialog.getByRole("button", { name: signIn, exact: true }),
     ).toBeDisabled();
     await appID.fill("hf-browser-app");
-    await dialog
-      .getByText(
-        german
-          ? "Öffentliche OAuth-App ohne Client-Secret"
-          : "Public OAuth app without a client secret",
-        { exact: true },
-      )
-      .click();
-    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    const publicClient = german
+      ? "Öffentliche OAuth-App ohne Client-Secret"
+      : "Public OAuth app without a client secret";
+    await dialog.getByText(publicClient, { exact: true }).click();
+    await expect(
+      dialog.getByRole("checkbox", { name: publicClient }),
+    ).not.toBeChecked();
+    const datasetWrite = german
+      ? "Dataset-Uploads erlauben"
+      : "Allow dataset uploads";
+    await expect(
+      dialog.getByRole("checkbox", { name: datasetWrite }),
+    ).not.toBeChecked();
+    await dialog.getByText(datasetWrite, { exact: true }).click();
     const secret = dialog.getByLabel(
       german
         ? "Hugging-Face-OAuth-Client-Secret"
@@ -354,6 +359,7 @@ for (const locale of ["de", "en"]) {
         clientId: "hf-browser-app",
         clientSecret: "private-browser-app-secret",
         publicClient: false,
+        datasetWrite: true,
       },
     ]);
     await expect(

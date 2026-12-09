@@ -254,14 +254,6 @@ func (engine *Engine) ListChatFiles(ctx context.Context, chatID, shareID, path s
 	return share.List(ctx, username, path)
 }
 
-func (engine *Engine) ReadChatFile(ctx context.Context, chatID, shareID, path string, maxBytes int64) ([]byte, error) {
-	share, username, err := engine.chatFileShare(chatID, shareID)
-	if err != nil {
-		return nil, err
-	}
-	return share.Read(ctx, username, path, maxBytes)
-}
-
 func (engine *Engine) SearchChatFiles(ctx context.Context, chatID, shareID, query, cursor string) (fileshare.ShareSearchPage, error) {
 	share, username, err := engine.chatFileShare(chatID, shareID)
 	if err != nil {

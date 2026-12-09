@@ -41,18 +41,6 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 			return mapOf(*move), nil
 		}),
 	}
-	queries["teamwork"] = &graphql.Field{
-		Type: builder.output(reflect.TypeFor[domain.Teamwork]()),
-		Args: graphql.FieldConfigArgument{"agentId": {Type: graphql.NewNonNull(graphql.String)}},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			board, err := server.Engine.CurrentTeamwork(params.Args["agentId"].(string))
-			if board == nil || err != nil {
-				return nil, err
-			}
-
-			return mapOf(*board), nil
-		}),
-	}
 
 	queries["goalHistory"] = &graphql.Field{
 		Type: graphql.NewList(builder.output(reflect.TypeFor[domain.Goal]())),
@@ -170,11 +158,10 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 	statusType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "Status",
 		Fields: graphql.Fields{
-			"needsSetup":      &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean)},
-			"authenticated":   &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean)},
-			"githubConnected": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean)},
-			"oidc":            {Type: graphql.NewNonNull(graphql.Boolean)},
-			"user":            {Type: builder.output(reflect.TypeFor[domain.User]())},
+			"needsSetup":    &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean)},
+			"authenticated": &graphql.Field{Type: graphql.NewNonNull(graphql.Boolean)},
+			"oidc":          {Type: graphql.NewNonNull(graphql.Boolean)},
+			"user":          {Type: builder.output(reflect.TypeFor[domain.User]())},
 		},
 	})
 
@@ -182,31 +169,17 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 		Type: statusType,
 		Resolve: func(params graphql.ResolveParams) (any, error) {
 			need, err := server.Auth.NeedsSetup()
-			connected := false
 			session := state(params.Context)
 			var user any
 			if session.authenticated {
 				user = mapOf(session.user)
 			}
 
-			if session.user.ID == domain.InitialUserID {
-				token, _ := server.Store.Setting("github_token")
-				connected = token != ""
-				connections, _ := server.Engine.GitForge.Connections()
-
-				for _, connection := range connections {
-					if connection.Kind == "github" && connection.Connected {
-						connected = true
-					}
-				}
-			}
-
 			return map[string]any{
-				"needsSetup":      need,
-				"authenticated":   session.authenticated,
-				"githubConnected": connected,
-				"oidc":            server.Auth.OIDCIssuer != "",
-				"user":            user,
+				"needsSetup":    need,
+				"authenticated": session.authenticated,
+				"oidc":          server.Auth.OIDCIssuer != "",
+				"user":          user,
 			}, err
 		},
 	}

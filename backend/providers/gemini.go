@@ -29,7 +29,7 @@ func (client *HTTPClient) gemini(ctx context.Context, request Request) (Result, 
 		generation["maxOutputTokens"] = request.MaxOutputTokens
 		body["generationConfig"] = generation
 	}
-	data, err := client.post(ctx, request.Config, endpoint, body, request.stream(protocolGenerateContent))
+	data, err := client.post(ctx, request.Config, endpoint, body, protocolGenerateContent)
 	if err != nil {
 		return Result{}, err
 	}

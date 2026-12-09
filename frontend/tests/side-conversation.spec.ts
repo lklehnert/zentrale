@@ -83,7 +83,7 @@ async function sideFixture(page: Page, answer = true) {
   return { questions, mainFrames, connections, closed: () => closed };
 }
 
-test("/side answers in an ephemeral modal without steering the main agent", async ({
+test("/side answers in a temporary drawer without steering the main agent", async ({
   page,
 }) => {
   const fixture = await sideFixture(page);
@@ -93,15 +93,35 @@ test("/side answers in an ephemeral modal without steering the main agent", asyn
   await composer.fill("/side Was meldet der Prüfagent?");
   await composer.press("Enter");
 
-  const modal = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
-  await expect(modal).toBeVisible();
+  const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
+  await expect(drawer).toBeVisible();
   await expect
-    .poll(() => modal.boundingBox())
-    .toMatchObject({ x: 0, y: 0, ...page.viewportSize() });
-  const history = modal.getByRole("region", { name: "Nebenunterhaltung" });
+    .poll(async () => {
+      const box = await drawer.boundingBox();
+      const viewport = page.viewportSize();
+      return (
+        !!box &&
+        !!viewport &&
+        box.x > 0 &&
+        box.x + box.width === viewport.width &&
+        box.y === 0 &&
+        box.height === viewport.height
+      );
+    })
+    .toBe(true);
+  await expect(composer).toBeEnabled();
+  const send = page.getByRole("button", { name: "Nachricht senden" });
+  await expect
+    .poll(async () => {
+      const button = await send.boundingBox();
+      const box = await drawer.boundingBox();
+      return !!button && !!box && button.x + button.width <= box.x;
+    })
+    .toBe(true);
+  const history = drawer.getByRole("region", { name: "Nebenunterhaltung" });
   await expect(history.locator("[data-message-id]")).toHaveCount(2);
-  await expect(modal).toContainText("Geprüfte Messung aus dem Unteragenten.");
-  await expect(modal.locator("img")).toHaveCount(0);
+  await expect(drawer).toContainText("Geprüfte Messung aus dem Unteragenten.");
+  await expect(drawer.locator("img")).toHaveCount(0);
   await expect(composer).toHaveValue("");
   expect(fixture.questions.map((question) => question.text)).toEqual([
     "Was meldet der Prüfagent?",
@@ -110,20 +130,20 @@ test("/side answers in an ephemeral modal without steering the main agent", asyn
     "Was meldet der Prüfagent?",
   );
 
-  await modal
+  await drawer
     .getByRole("textbox", { name: "Frage zum Hauptthread" })
     .fill("Und welcher Test?");
-  await modal.getByRole("button", { name: "Nebenfrage senden" }).click();
+  await drawer.getByRole("button", { name: "Nebenfrage senden" }).click();
   await expect.poll(() => fixture.questions.length).toBe(2);
   expect(fixture.connections).toHaveLength(1);
 
-  await modal.getByRole("button", { name: "Schließen", exact: true }).click();
-  await expect(modal).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Schließen", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
   await expect.poll(fixture.closed).toBe(1);
 
   await openComposerCommand(page, "side");
-  await expect(modal).toBeVisible();
-  await expect(modal).not.toContainText("Was meldet der Prüfagent?");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).not.toContainText("Was meldet der Prüfagent?");
   expect(fixture.questions).toHaveLength(2);
 });
 
@@ -135,24 +155,24 @@ test("side conversation controls follow the selected UI language", async ({
   await sideFixture(page);
   await openComposerCommand(page, "side");
 
-  const modal = page.getByRole("dialog", { name: "Side question (/side)" });
-  await expect(modal).toBeVisible();
+  const drawer = page.getByRole("dialog", { name: "Side question (/side)" });
+  await expect(drawer).toBeVisible();
   await expect
-    .poll(() => modal.boundingBox())
+    .poll(() => drawer.boundingBox())
     .toEqual({
       x: 0,
       y: 0,
       width: 390,
       height: 844,
     });
-  await expect(modal).toContainText("Read-only access · temporary");
+  await expect(drawer).toContainText("Read-only access · temporary");
   await expect(
-    modal.getByRole("textbox", {
+    drawer.getByRole("textbox", {
       name: "Question about the main thread",
     }),
   ).toBeVisible();
   await expect(
-    modal.getByRole("button", { name: "Send side question" }),
+    drawer.getByRole("button", { name: "Send side question" }),
   ).toBeVisible();
 });
 
@@ -161,8 +181,8 @@ test("side chat follows new output until the reader scrolls back", async ({
 }) => {
   const fixture = await sideFixture(page, false);
   await openComposerCommand(page, "side");
-  const modal = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
-  const composer = modal.getByRole("textbox", {
+  const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
+  const composer = drawer.getByRole("textbox", {
     name: "Frage zum Hauptthread",
   });
   await composer.fill("Zeig mir die Ergebnisse.");
@@ -170,7 +190,7 @@ test("side chat follows new output until the reader scrolls back", async ({
   await expect.poll(() => fixture.questions.length).toBe(1);
 
   const id = fixture.questions[0].id;
-  const scroll = modal.getByRole("region", { name: "Nebenunterhaltung" });
+  const scroll = drawer.getByRole("region", { name: "Nebenunterhaltung" });
   // Use Markdown hard breaks so the fixture overflows even on wide screens.
   const text = Array.from(
     { length: 90 },
@@ -188,7 +208,7 @@ test("side chat follows new output until the reader scrolls back", async ({
   await scroll.evaluate((container) => {
     container.scrollTop = 0;
   });
-  const jump = modal.getByRole("button", { name: "Zu neuesten Einträgen ↓" });
+  const jump = drawer.getByRole("button", { name: "Zu neuesten Einträgen ↓" });
   await expect(jump).toBeVisible();
   const answer = text + "\nLetztes Ergebnis";
   fixture.connections[0].send(
@@ -206,13 +226,13 @@ test("closing /side cancels its socket even while an answer is running", async (
 }) => {
   const fixture = await sideFixture(page, false);
   await openComposerCommand(page, "side");
-  const modal = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
-  await modal
+  const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
+  await drawer
     .getByRole("textbox", { name: "Frage zum Hauptthread" })
     .fill("Laufende Frage");
-  await modal.getByRole("button", { name: "Nebenfrage senden" }).click();
-  await expect(modal).toContainText("Antwort wird vorbereitet");
-  await modal.getByRole("button", { name: "Schließen", exact: true }).click();
+  await drawer.getByRole("button", { name: "Nebenfrage senden" }).click();
+  await expect(drawer).toContainText("Antwort wird vorbereitet");
+  await drawer.getByRole("button", { name: "Schließen", exact: true }).click();
   await expect.poll(fixture.closed).toBe(1);
   expect(fixture.connections).toHaveLength(1);
 });

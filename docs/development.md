@@ -30,7 +30,7 @@ types rather than generated files.
 | `backend/agent`      | Conversations, application tools, and workspace lifecycle |
 | `backend/codexproxy` | Codex App Server protocol, provider setup, and VM relay   |
 | `backend/remote`     | SSH, workspaces, pools, storage, and VMs                  |
-| `backend/providers`  | Provider protocols, streaming, native replay, and usage   |
+| `backend/providers`  | Direct provider checks, Humanizer inference, and usage    |
 | `backend/datastore`  | SQLite resources, key ownership, and current schema       |
 | `backend/gitforge`   | Git accounts and repository bindings                      |
 | `backend/webapi`     | Authenticated API, events, and editor routes              |
@@ -69,12 +69,9 @@ starting VS Code must not install a separate environment.
 
 ## Shared application flows
 
-- **Tools:** `backend/agent/tools.go` owns the supported-action policy catalog
-  and the decode → authorize → route pipeline. Action-wide network requirements,
-  command lifetimes and code-mode visibility come from that catalog, not parallel lists.
-  New policies require approval by default. File snapshots, interactive input
-  and MCP retain their explicit, context-specific review paths. Implementations
-  stay in their owning domains; native/harness differences stay in wire decoding.
+- **Tools:** Codex owns command and file execution, approvals, and MCP.
+  `backend/agent/codex_tools.go` exposes the application tools that need Zentrale
+  data or configuration.
 - **Resource mutations:** `resourceMutation` in `backend/webapi/schema.go` derives
   input/output types from the saved Go value and shares authentication, decoding,
   request-context propagation and serialization. Engine methods own validation;
@@ -157,12 +154,16 @@ integrity/ownership fingerprints retain their separate generators and lengths.
 Codex owns the context window, compaction, provider routing and cache behavior
 for project chats, short chats and side chats. Zentrale imports a bounded window
 of older conversation history when it opens a legacy chat for its first Codex
-turn. Earlier audit records remain in SQLite.
+turn. Earlier audit records remain in SQLite. The project `/side` drawer
+forks the saved Codex thread into one ephemeral child per open drawer and
+injects the same history boundary as the pinned Codex TUI. Legacy chats
+without a Codex thread seed the temporary child from the visible dialogue.
+Side threads run without an executor.
 
-Zentrale saves usage reported by Codex. Provider calls made directly by Zentrale,
-such as Humanizer calls and credential checks, consume one completed text
-response and retain local inference tracing and usage accounting. The [token/cache audit](token-cache-audit.md) and its
-[follow-up](codex-efficiency.md) describe the former engine's measurements.
+Zentrale saves usage reported by Codex. Codex also owns Responses WebSocket
+selection and prompt caching for conversations. Direct credential checks and
+Humanizer calls send one HTTP request and keep local inference tracing and
+usage accounting.
 
 ## Checks
 
@@ -253,13 +254,6 @@ Alpine APKs resolve through a cached, signature-verified repository index. The
 release file pins the repository and signing key.
 GPU passthrough additionally requires [host preparation](sandbox-and-editor.md#gpu-passthrough);
 CPU VM tests do not demonstrate working physical GPU passthrough.
-
-The [model evaluation runner](../backend/cmd/harness-eval) compares configured
-models through the same harness. Its
-[example plan](../backend/harnesseval/example-plan.json) specifies models,
-machines, repeats, limits, and verification commands. These runs use real accounts
-and remote resources and may incur costs. Repeated comparable tasks are needed;
-a single fixture run does not establish quality or cache improvements.
 
 ### Codex App Server
 

@@ -1,10 +1,6 @@
 package agent
 
-import (
-	"fmt"
-	"math"
-	"unicode/utf8"
-)
+import "unicode/utf8"
 
 func outputPreview(content string, budget int) (string, int) {
 	if len(content) <= budget {
@@ -24,27 +20,4 @@ func outputPreview(content string, budget int) (string, int) {
 	}
 
 	return content[:head] + "\n[... output omitted ...]\n" + content[tail:], head
-}
-
-func outputInteger(arguments map[string]any, name string, fallback, minimum, maximum int) (int, error) {
-	value, exists := arguments[name]
-	if !exists {
-		return fallback, nil
-	}
-
-	if integer, ok := value.(int); ok {
-		value = float64(integer)
-	}
-
-	number, ok := value.(float64)
-	if !ok ||
-		math.IsNaN(number) ||
-		math.IsInf(number, 0) ||
-		number < float64(minimum) ||
-		number > float64(maximum) ||
-		math.Trunc(number) != number {
-		return 0, fmt.Errorf("%s must be an integer between %d and %d", name, minimum, maximum)
-	}
-
-	return int(number), nil
 }

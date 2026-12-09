@@ -60,11 +60,19 @@ func Responses(t *testing.T, model providers.Client) string {
 		}
 		event("response.created", map[string]any{"response": map[string]string{"id": id}})
 		request := providers.Request{System: wire.Instructions, Model: domain.LanguageModel{ID: wire.Model}}
+		namespaced := make(map[string][2]string)
 		addTools := func(tools []tool) {
 			for _, spec := range tools {
 				request.Tools = append(request.Tools, providers.Tool{
 					Name: spec.Name, Description: spec.Description, Schema: spec.Parameters,
 				})
+				for _, member := range spec.Tools {
+					name := spec.Name + "__" + member.Name
+					namespaced[name] = [2]string{spec.Name, member.Name}
+					request.Tools = append(request.Tools, providers.Tool{
+						Name: name, Description: member.Description, Schema: member.Parameters,
+					})
+				}
 			}
 		}
 		addTools(wire.Tools)
@@ -117,9 +125,13 @@ func Responses(t *testing.T, model providers.Client) string {
 		}
 		for _, call := range result.Calls {
 			arguments, _ := json.Marshal(call.Arguments)
-			event("response.output_item.done", map[string]any{"item": map[string]any{
+			item := map[string]any{
 				"type": "function_call", "name": call.Name, "call_id": call.ID, "arguments": string(arguments),
-			}})
+			}
+			if scoped, ok := namespaced[call.Name]; ok {
+				item["namespace"], item["name"] = scoped[0], scoped[1]
+			}
+			event("response.output_item.done", map[string]any{"item": item})
 		}
 		event("response.completed", map[string]any{"response": map[string]any{
 			"id": id, "usage": map[string]any{
@@ -136,4 +148,5 @@ func Responses(t *testing.T, model providers.Client) string {
 type tool struct {
 	Name, Description string
 	Parameters        map[string]any
+	Tools             []tool
 }

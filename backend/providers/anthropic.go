@@ -8,22 +8,14 @@ func (client *HTTPClient) anthropic(ctx context.Context, request Request) (Resul
 	messages := textMessages(request.Messages)
 	body := map[string]any{"model": request.Model.ID, "max_tokens": 8192, "messages": messages}
 	if request.System != "" {
-		system := map[string]any{"type": "text", "text": request.System}
-		if request.Config.PromptCacheMode != "off" {
-			system["cache_control"] = ephemeralCache()
-		}
-		body["system"] = []any{system}
+		body["system"] = request.System
 	}
 	if request.MaxOutputTokens > 0 {
 		body["max_tokens"] = request.MaxOutputTokens
 	}
 
 	applyReasoning(body, request, protocolMessages)
-	var hints map[string]any
-	if reusablePrompt(request) && len(messages) > 0 {
-		hints = map[string]any{"cache_control": ephemeralCache()}
-	}
-	data, err := client.postWithCacheHints(ctx, request, protocolMessages, "/messages", body, hints)
+	data, err := client.post(ctx, request.Config, "/messages", body, protocolMessages)
 	if err != nil {
 		return Result{}, err
 	}

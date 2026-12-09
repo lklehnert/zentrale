@@ -86,7 +86,10 @@ func escapedPath(value string) string {
 	return strings.Join(parts, "/")
 }
 
-func (service *Service) Files(ctx context.Context, input DatasetFilesRequest) (DatasetFilePage, error) {
+func (service *Service) Files(ctx context.Context, input DatasetFilesRequest, username string) (DatasetFilePage, error) {
+	if username == "" {
+		return DatasetFilePage{}, errDatasetAccount
+	}
 	if input.Revision == "" {
 		input.Revision = "main"
 	}
@@ -109,7 +112,7 @@ func (service *Service) Files(ctx context.Context, input DatasetFilesRequest) (D
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	ctx, token, release, err := service.beginRequest(ctx)
+	ctx, token, release, err := service.beginRequestFor(ctx, username)
 	if err != nil {
 		return DatasetFilePage{}, err
 	}

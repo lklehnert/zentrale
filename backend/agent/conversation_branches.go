@@ -108,7 +108,7 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 		}
 	}
 
-	branch, err = engine.Store.CreateConversationBranch(ctx, source, branch, domain.Agent{}, edit)
+	branch, err = engine.Store.CreateConversationBranch(ctx, source, branch, edit)
 	if err != nil {
 		return domain.Agent{}, err
 	}

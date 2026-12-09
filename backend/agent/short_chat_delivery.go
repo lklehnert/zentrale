@@ -121,6 +121,6 @@ func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, scope, 
 	if memberID == remote.LocalShortChatMachineID {
 		return streamLocalChatFile(workspace, relative, send)
 	}
-	command := workspaceFileCommand(workspace, relative, MaxAttachmentBytes)
+	command := remote.WorkspaceFileCommand(workspace, relative, MaxAttachmentBytes)
 	return streamWorkspaceFile(ctx, connection, command, MaxAttachmentBytes, send)
 }

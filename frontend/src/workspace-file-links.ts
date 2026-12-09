@@ -13,6 +13,8 @@ export const WorkspaceFileContext = createContext<WorkspaceFileLinks | null>(
   null,
 );
 
+const guestScratch = "/tmp/zentrale/";
+
 export function workspaceLink(
   href: string | undefined,
   links: WorkspaceFileLinks,
@@ -26,16 +28,19 @@ export function workspaceLink(
     return;
   }
   if (/[\x00-\x1f\x7f\\]/.test(pathname)) return;
-  const relative = relativeProjectPath(
-    pathname,
-    links.directory,
-    links.projectId,
-  );
+  const absoluteScratch = pathname.startsWith(guestScratch);
+  const fromDocument = documentPath && !pathname.startsWith("/");
+  const scratch =
+    absoluteScratch || (fromDocument && documentPath.startsWith(guestScratch));
+  const relative = absoluteScratch
+    ? pathname.slice(guestScratch.length)
+    : relativeProjectPath(pathname, links.directory, links.projectId);
   if (relative.startsWith("/")) return;
-  const parts =
-    documentPath && !pathname.startsWith("/")
-      ? documentPath.split("/").slice(0, -1)
-      : [];
+  const parts = fromDocument
+    ? (scratch ? documentPath.slice(guestScratch.length) : documentPath)
+        .split("/")
+        .slice(0, -1)
+    : [];
   for (const part of relative.split("/")) {
     if (part === "." || !part) continue;
     if (part === "..") {
@@ -45,7 +50,9 @@ export function workspaceLink(
       parts.push(part);
     }
   }
-  return parts.length ? parts.join("/") : undefined;
+  return parts.length
+    ? (scratch ? guestScratch : "") + parts.join("/")
+    : undefined;
 }
 
 export function workspaceFileURL(

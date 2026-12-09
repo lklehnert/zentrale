@@ -29,39 +29,22 @@ func (engine *Engine) runJob(
 		engine.monitorOccupancy(monitorContext, running, machine, connection)
 	}(ctx)
 	lastPublished := time.Time{}
-	output, runError := remote.RunStreamingInput(ctx, connection, "", nil, false, func(output string) {
+	output, runError := remote.RunStreaming(ctx, connection, "", func(output string) {
 		running.mu.Lock()
 		running.job.Output = output
 		publish := time.Since(lastPublished) >= 500*time.Millisecond
 		snapshot := running.job
-		var window remote.OutputWindow
 
 		if publish {
 			lastPublished = time.Now()
-			window = running.output.Window()
 		}
 
 		running.mu.Unlock()
 
 		if publish {
 			_ = engine.Store.Save("job", snapshot.ID, snapshot.AgentID, snapshot)
-			_ = engine.Store.Save(
-				"job_output",
-				snapshot.ID,
-				snapshot.AgentID,
-				jobOutputCheckpoint{
-					ID:      snapshot.ID,
-					AgentID: snapshot.AgentID,
-					Window:  window,
-				},
-			)
-
 			engine.Emit("job", snapshot.AgentID, snapshot)
 		}
-	}, func(chunk []byte) {
-		running.mu.Lock()
-		_, _ = running.output.Write(chunk)
-		running.mu.Unlock()
 	})
 
 	commandCancelled := ctx.Err() != nil
@@ -110,31 +93,13 @@ func (engine *Engine) runJob(
 		running.job.Error = "stop requested; awaiting confirmation from the original remote process"
 	}
 	final := running.job
-	window := running.output.Window()
 	running.mu.Unlock()
-	_ = engine.Store.Save(
-		"job_output",
-		final.ID,
-		final.AgentID,
-		jobOutputCheckpoint{
-			ID:      final.ID,
-			AgentID: final.AgentID,
-			Window:  window,
-		},
-	)
-
 	_ = engine.Store.Save("job", final.ID, final.AgentID, final)
 	if stopError == nil {
 		_ = engine.Store.DeleteCredential(daemonReceiptName(final.ID))
 		_ = engine.Store.DeleteCredential("job-input/" + final.ID)
 		_ = engine.Store.Remove("job_stop", final.ID)
 	}
-
-	completionError, _ := outputPreview(final.Error, 500)
-	_ = engine.Store.Save("job_completion", final.ID, final.AgentID, map[string]any{
-		"id": final.ID, "agentId": final.AgentID, "status": final.Status,
-		"error": completionError, "finishedAt": time.Now().UTC(),
-	})
 
 	engine.Emit("job", final.AgentID, final)
 	engine.mu.Lock()
@@ -204,82 +169,6 @@ func (engine *Engine) monitorOccupancy(
 			return
 		}
 	}
-}
-
-func (engine *Engine) ownedJob(agentID, jobID string) (domain.Job, error) {
-	var job domain.Job
-	if err := engine.Store.Load("job", jobID, &job); err != nil {
-		return domain.Job{}, err
-	}
-	if job.AgentID != agentID {
-		return domain.Job{}, errors.New("job belongs to another agent")
-	}
-	return job, nil
-}
-
-func (engine *Engine) inspectJob(ctx context.Context, agentID string, args map[string]any) (any, error) {
-	if _, waits := args["wait_time_ms"]; waits {
-		return nil, errors.New("inspection job_poll does not accept wait_time_ms")
-	}
-	if _, grouped := args["ids"]; grouped {
-		return engine.inspectJobGroup(ctx, agentID, args)
-	}
-	for key := range args {
-		switch key {
-		case "id", "output", "cursor", "tail", "max_output_bytes":
-		default:
-			return nil, fmt.Errorf("unknown job_poll option %q", key)
-		}
-	}
-	id := stringArg(args, "id")
-	if id == "" {
-		return nil, errors.New("job_poll requires id or ids")
-	}
-	output, _ := args["output"].(bool)
-	if value, provided := args["output"]; provided {
-		if _, ok := value.(bool); !ok {
-			return nil, errors.New("output must be a boolean")
-		}
-	}
-	if !output {
-		for _, key := range []string{"cursor", "tail", "max_output_bytes"} {
-			if _, provided := args[key]; provided {
-				return nil, fmt.Errorf("%s requires output=true", key)
-			}
-		}
-	}
-
-	job, running, err := engine.jobSnapshot(agentID, id)
-	if err != nil {
-		return nil, err
-	}
-	if output {
-		return engine.jobOutputPage(job, running, args)
-	}
-	job.Output = ""
-	return job, nil
-}
-
-func (engine *Engine) jobSnapshot(agentID, id string) (domain.Job, *runningJob, error) {
-	job, err := engine.ownedJob(agentID, id)
-	if err != nil {
-		return job, nil, err
-	}
-	engine.mu.Lock()
-	running := engine.jobs[id]
-	engine.mu.Unlock()
-	if running != nil {
-		running.mu.Lock()
-		job = running.job
-		running.mu.Unlock()
-		if job.AgentID != agentID {
-			return domain.Job{}, nil, errors.New("job belongs to another agent")
-		}
-	} else if job.Status == "running" {
-		// The worker may finish between the database read and the local snapshot.
-		job, err = engine.ownedJob(agentID, id)
-	}
-	return job, running, err
 }
 
 func (engine *Engine) cleanupVenvsIfIdle(agentID string) {

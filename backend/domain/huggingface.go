@@ -2,6 +2,8 @@ package domain
 
 import "time"
 
+const HuggingFaceDownloadTool = "huggingface_dataset_download"
+
 // HuggingFaceConnection contains public connection metadata, never credentials.
 type HuggingFaceConnection struct {
 	Connected bool      `json:"connected"`
@@ -11,6 +13,7 @@ type HuggingFaceConnection struct {
 
 	OAuthClientID     string           `json:"oauthClientId"`
 	OAuthConfigured   bool             `json:"oauthConfigured"`
+	OAuthDatasetWrite bool             `json:"oauthDatasetWrite"`
 	OAuthConfidential bool             `json:"oauthConfidential"`
 	Login             HuggingFaceLogin `json:"login"`
 }
@@ -19,6 +22,7 @@ type HuggingFaceConnection struct {
 type HuggingFaceOAuthConfig struct {
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret"`
+	DatasetWrite bool   `json:"datasetWrite"`
 	PublicClient bool   `json:"publicClient"`
 }
 

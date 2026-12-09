@@ -76,13 +76,13 @@ func (engine *Engine) recoverDaemonJobs() error {
 		var project domain.Project
 		var agent domain.Agent
 		if engine.Store.Load("agent", job.AgentID, &agent) == nil && engine.Store.Load("project", agent.ProjectID, &project) == nil {
-			if err := engine.Remote.RestoreUsage(project, "job:"+job.ID, job.MachineID, receipt.Execution.GPU); err != nil {
+			if err := engine.Remote.RestoreUsage(project, "job:"+job.ID, job.MachineID); err != nil {
 				return err
 			}
 		}
 		deadline := job.StartedAt.Add(time.Duration(job.TimeoutMS) * time.Millisecond)
 		ctx, cancel := context.WithDeadline(engine.ctx, deadline)
-		running := &runningJob{job: job, cancel: cancel, output: &remote.OutputBuffer{}, sandbox: receipt.Sandbox}
+		running := &runningJob{job: job, cancel: cancel, sandbox: receipt.Sandbox}
 		engine.mu.Lock()
 		engine.jobs[job.ID] = running
 		engine.mu.Unlock()

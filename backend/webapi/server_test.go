@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -410,7 +409,7 @@ func TestSetupRequiresCommitIdentityAndProtectsGlobalDefaults(t *testing.T) {
 	}
 }
 
-func TestOriginsContentTypesAndReadOnlyMCP(t *testing.T) {
+func TestGraphQLRequestOriginAndContentType(t *testing.T) {
 	fixture := newAPIFixture(t)
 	body := []byte(`{"query":"mutation{setup(password:\"correct test password\",commitIdentity:{name:\"Test Agent\",email:\"agent@example.test\"})}"}`)
 	request, err := http.NewRequest("POST", fixture.server.URL+"/graphql", bytes.NewReader(body))
@@ -442,29 +441,6 @@ func TestOriginsContentTypesAndReadOnlyMCP(t *testing.T) {
 		t.Fatal("non-JSON request accepted")
 	}
 
-	requireData(
-		t,
-		fixture.query(
-			t,
-			`mutation{setup(password:"correct test password",commitIdentity:{name:"Test Agent",email:"agent@example.test"})}`,
-			nil,
-		),
-	)
-	response, err = fixture.client.Post(
-		fixture.server.URL+"/mcp",
-		"application/json",
-		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	data, err := io.ReadAll(response.Body)
-	_ = response.Body.Close()
-
-	if err != nil || !strings.Contains(string(data), "Read-only") || strings.Contains(string(data), "exec") {
-		t.Fatalf("MCP tool surface: %s %v", data, err)
-	}
 }
 
 func TestDepthChecksIncludeFragmentsAliasesAndCycles(t *testing.T) {

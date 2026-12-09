@@ -43,7 +43,6 @@ type runningJob struct {
 	mu                sync.Mutex
 	job               domain.Job
 	terminationReason string
-	output            *remote.OutputBuffer
 	sandbox           string
 }
 
@@ -101,7 +100,7 @@ type Engine struct {
 	projectDeletionWake  chan struct{}
 	attachmentGate       chan struct{}
 	sideSlots            chan struct{}
-	openSideThreads      sync.Map // Side thread ID -> locally open session.
+	questionGates        keylock.Group
 	codexQuestionWake    sync.Map // Chat ID -> wakeup for its pending Codex request.
 	codexActivityImports keylock.Group
 	questionMu           sync.Mutex

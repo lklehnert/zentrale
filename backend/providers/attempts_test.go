@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -27,10 +28,33 @@ func TestAttemptUsageKeepsProviderTokenSemantics(t *testing.T) {
 			if err := json.Unmarshal([]byte(encodeWire(test.body)), &body); err != nil {
 				t.Fatal(err)
 			}
-			observeAttempt(ctx, "http", test.protocol, time.Now(), 100, 200, body, nil)
+			observeAttempt(ctx, test.protocol, time.Now(), 100, 200, body, nil)
 			if !attempt.TokensKnown || !attempt.CacheReadKnown || attempt.InputTokens != test.input || attempt.OutputTokens != test.output || attempt.CachedTokens != test.cached {
 				t.Fatal(attempt)
 			}
 		})
+	}
+}
+
+func TestAuxiliaryInferenceDoesNotRepeatOrRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTemporaryRedirect} {
+		calls := 0
+		client := New()
+		client.HTTP.Transport = fixtureTransport(func(request *http.Request) (*http.Response, error) {
+			calls++
+			_ = request.Body.Close()
+			response := fixtureResponse(status, "{}")
+			response.Header.Set("Location", "https://provider.example/retry")
+			return response, nil
+		})
+		var attempts []domain.InferenceAttempt
+		ctx := WithAttemptObserver(t.Context(), func(attempt domain.InferenceAttempt) { attempts = append(attempts, attempt) })
+		request := Request{Config: domain.Provider{Kind: "openai", BaseURL: "https://provider.example"}, Model: domain.LanguageModel{ID: "test"}}
+		if _, err := client.Complete(ctx, request); err == nil || calls != 1 {
+			t.Fatalf("HTTP %d: calls=%d, error=%v", status, calls, err)
+		}
+		if len(attempts) != 1 || attempts[0].Status != status || attempts[0].TokensKnown || attempts[0].SentBytes <= 0 {
+			t.Fatal(attempts)
+		}
 	}
 }

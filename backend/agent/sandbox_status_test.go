@@ -54,7 +54,7 @@ func TestSandboxStatusDoesNotWaitForLifecycleLock(t *testing.T) {
 	}
 }
 
-func TestSandboxSelectionTracksPreflightAndExecution(t *testing.T) {
+func TestSandboxSelectionTracksPreflight(t *testing.T) {
 	var selection atomic.Value
 	selection.Store("microvm")
 	var probes atomic.Int32
@@ -68,9 +68,6 @@ func TestSandboxSelectionTracksPreflightAndExecution(t *testing.T) {
 			}
 
 			_, _ = fmt.Fprintln(stdout, level)
-		} else if strings.Contains(command, "read_file") {
-			_, _ = io.Copy(io.Discard, input)
-			_, _ = fmt.Fprintln(stdout, `{"content":"example"}`)
 		}
 
 		_, _ = io.Copy(io.Discard, input)
@@ -117,21 +114,6 @@ func TestSandboxSelectionTracksPreflightAndExecution(t *testing.T) {
 
 	assertSelection("microvm")
 
-	// Execution probes again: a machine's available isolation can change.
-	selection.Store("microvm")
-	result, err := engine.file(
-		context.Background(),
-		record,
-		"read_file",
-		map[string]any{
-			"path": "example.py",
-		},
-	)
-	if err != nil || result["sandbox"] != "microvm" {
-		t.Fatalf("file execution selection: %+v, %v", result, err)
-	}
-
-	assertSelection("microvm")
 	selection.Store("none")
 	checked := engine.CheckMachineConnection(context.Background(), project.MachineIDs[0])
 	if !checked.Connected || checked.Sandbox.Level != "" || !strings.Contains(checked.Sandbox.Error, "unexpected sandbox detection") {
@@ -231,8 +213,8 @@ func TestFailedMicroVMBootOnCachedSSHBlocksProviderAndPreservesPrompt(t *testing
 
 func TestSandboxSelectionFromOlderRunnerMustBeRechecked(t *testing.T) {
 	engine, record := testEngine(t, nil)
-	project, err := engine.project(record)
-	if err != nil {
+	var project domain.Project
+	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
 		t.Fatal(err)
 	}
 

@@ -198,6 +198,17 @@ func (client *Client) Reject(message Message) error {
 // Turn waits for the App Server's terminal notification. Codex owns the
 // model and tool rounds in between. The handler projects events into the UI.
 func (client *Client) Turn(ctx context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) error {
+	_, err := client.turn(ctx, nil, threadID, params, handle)
+	return err
+}
+
+// InterruptibleTurn keeps the child thread alive after cancelling one answer.
+// The caller must close the client if the interrupted turn cannot be drained.
+func (client *Client) InterruptibleTurn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
+	return client.turn(ctx, session, threadID, params, handle)
+}
+
+func (client *Client) turn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
 	var status, failure string
 	client.Handle = func(ctx context.Context, message Message) error {
 		if message.Method == "turn/completed" {
@@ -222,25 +233,51 @@ func (client *Client) Turn(ctx context.Context, threadID string, params map[stri
 	}
 	defer func() { client.Handle = nil }()
 	params["threadId"] = threadID
-	if err := client.Call(ctx, "turn/start", params, nil); err != nil {
-		return err
+	var started struct{ Turn struct{ ID string } }
+	startContext := ctx
+	if session != nil {
+		var cancel context.CancelFunc
+		startContext, cancel = context.WithTimeout(session, 10*time.Second)
+		defer cancel()
 	}
-	for status == "" {
-		message, err := client.Next(ctx)
-		if err != nil {
-			return err
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if err := client.Call(startContext, "turn/start", params, &started); err != nil {
+		return false, err
+	}
+	drain := func(ctx context.Context) error {
+		for status == "" {
+			message, err := client.Next(ctx)
+			if err != nil {
+				return err
+			}
+			if err := client.Dispatch(ctx, message); err != nil {
+				return err
+			}
 		}
-		if err := client.Dispatch(ctx, message); err != nil {
-			return err
+		return nil
+	}
+	if err := drain(ctx); err != nil {
+		if session == nil || ctx.Err() == nil || started.Turn.ID == "" {
+			return false, err
 		}
+		interrupt, cancel := context.WithTimeout(session, 5*time.Second)
+		defer cancel()
+		if err := client.Call(interrupt, "turn/interrupt", map[string]string{
+			"threadId": threadID, "turnId": started.Turn.ID,
+		}, nil); err == nil && status == "" {
+			_ = drain(interrupt)
+		}
+		return status != "", ctx.Err()
 	}
 	if status == "completed" {
-		return nil
+		return true, nil
 	}
 	if failure == "" {
 		failure = status
 	}
-	return fmt.Errorf("Codex turn ended: %s", failure)
+	return true, fmt.Errorf("Codex turn ended: %s", failure)
 }
 
 func (client *Client) Reply(id json.RawMessage, result any) error {

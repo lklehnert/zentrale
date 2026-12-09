@@ -7,10 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -57,7 +57,6 @@ type Request struct {
 	Config          domain.Provider
 	Model           domain.LanguageModel
 	MaxOutputTokens int
-	SingleAttempt   bool // A separately approved, potentially billable request.
 	StopSequences   []string
 
 	System   string
@@ -84,11 +83,8 @@ const (
 )
 
 type HTTPClient struct {
-	HTTP             *http.Client
-	waitRetry        func(context.Context, time.Duration) error
-	idleTimeout      time.Duration
-	featureMu        sync.Mutex
-	disabledFeatures map[[32]byte]map[string]time.Time
+	HTTP        *http.Client
+	idleTimeout time.Duration
 }
 
 func New() *HTTPClient {
@@ -128,9 +124,6 @@ var defaults = map[string]string{
 func Validate(configuration *domain.Provider) error {
 	if configuration.ResponsesTransport != "" && configuration.ResponsesTransport != "auto" && configuration.ResponsesTransport != "http" && configuration.ResponsesTransport != "websocket" {
 		return errors.New("responses transport must be auto, http or websocket")
-	}
-	if configuration.PromptCacheMode != "" && configuration.PromptCacheMode != "auto" && configuration.PromptCacheMode != "off" && configuration.PromptCacheMode != "explicit" {
-		return errors.New("prompt cache mode must be auto, off or explicit")
 	}
 	switch configuration.Kind {
 	case "openai", "anthropic", "openrouter", "commandcode", "opencode", "mistral", "litellm", "gemini", "featherless", "modal", "replicate", "fal":
@@ -221,15 +214,21 @@ func (client *HTTPClient) post(
 	configuration domain.Provider,
 	endpoint string,
 	body any,
-	stream streamRequest,
+	protocol inferenceProtocol,
 ) (map[string]any, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	requestContext, activity := watchProviderActivity(ctx, client.idleTimeout)
+	defer activity.close()
 	req, err := http.NewRequestWithContext(
-		ctx,
+		requestContext,
 		"POST",
 		strings.TrimRight(configuration.BaseURL, "/")+endpoint,
 		bytes.NewReader(encoded),
@@ -263,7 +262,7 @@ func (client *HTTPClient) post(
 	} else if configuration.Kind != "openai" && credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
-	if stream.protocol == protocolMessages {
+	if protocol == protocolMessages {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 
@@ -278,9 +277,36 @@ func (client *HTTPClient) post(
 
 	defer req.Body.Close()
 
-	result, failure := client.postWithRetry(client.httpForProvider(configuration), req, stream)
+	// Each call is either a connectivity check or explicitly authorized
+	// inference. A failed or redirected POST may already have incurred costs.
+	direct := *client.httpForProvider(configuration)
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, failure := direct.Do(req)
+	var result map[string]any
+	var status int
+	if failure == nil {
+		defer response.Body.Close()
+		status = response.StatusCode
+		activity.touch()
+		response.Body = &activeProviderBody{ReadCloser: response.Body, activity: activity}
+		result, failure = decodeProviderResponse(response, protocol)
+		if failure == nil && (result["error"] != nil || result["status"] == "failed" || result["status"] == "incomplete") {
+			failure = responseFailure(result)
+		}
+	} else {
+		failure = fmt.Errorf("provider request failed: %w", failure)
+	}
+	if ctx.Err() != nil {
+		failure = ctx.Err()
+	} else if errors.Is(context.Cause(requestContext), errProviderIdle) && status < 300 && !IsCyberPolicyError(failure) {
+		failure = errProviderIdle
+	}
+	observeAttempt(ctx, protocol, started, int(req.ContentLength), status, result, failure)
+	if failure != nil {
+		return nil, failure
+	}
 
-	return result, sanitizeResponseFailure(failure, configuration)
+	return result, nil
 }
 
 func setOpenAIHeaders(header http.Header, configuration domain.Provider, key string) {

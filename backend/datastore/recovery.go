@@ -50,8 +50,3 @@ const agentsForRecoveryQuery = `SELECT json_object(
 func (i *Instance) AgentsForRecovery() ([]map[string]any, error) {
 	return i.queryResources(agentsForRecoveryQuery)
 }
-
-func (i *Instance) SubagentsForApproverMigration() ([]map[string]any, error) {
-	return i.queryResources(`SELECT data FROM resources
-	    WHERE kind='agent' AND json_extract(data,'$.role')='subagent' ORDER BY created_at,id`)
-}

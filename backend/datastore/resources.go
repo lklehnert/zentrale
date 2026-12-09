@@ -160,52 +160,6 @@ func (i *Instance) SetSetting(name, value string) error {
 	return err
 }
 
-func (i *Instance) InitializePassword(hash string) (bool, error) {
-	return i.initializeSetup(hash, "")
-}
-
-// InitializeSetup commits both onboarding choices together. A second setup
-// attempt cannot overwrite the first user's password or commit identity.
-func (i *Instance) InitializeSetup(hash, commitIdentity string) (bool, error) {
-	return i.initializeSetup(hash, commitIdentity)
-}
-
-func (i *Instance) initializeSetup(hash, commitIdentity string) (bool, error) {
-	if i == nil || i.Closed() {
-		return false, errClosed
-	}
-
-	transaction, err := i.db.Begin()
-	if err != nil {
-		return false, err
-	}
-	defer transaction.Rollback()
-
-	var name string
-	err = transaction.QueryRow(
-		`INSERT INTO settings VALUES ('login_argon2id',?) ON CONFLICT DO NOTHING RETURNING name`,
-		hash,
-	).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-
-	if err != nil {
-		return false, err
-	}
-
-	if commitIdentity != "" {
-		if _, err := transaction.Exec(
-			`INSERT INTO settings VALUES ('commit_identity',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
-			commitIdentity,
-		); err != nil {
-			return false, err
-		}
-	}
-
-	return true, transaction.Commit()
-}
-
 func (i *Instance) CreateSession(hash string, expires time.Time) error {
 	if i == nil || i.Closed() {
 		return errClosed
@@ -229,16 +183,6 @@ func (i *Instance) SessionValid(hash string) (bool, error) {
 	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, hash).Scan(&ok)
 
 	return ok, err
-}
-
-func (i *Instance) DeleteSession(hash string) error {
-	if i == nil || i.Closed() {
-		return errClosed
-	}
-
-	_, err := i.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, hash)
-
-	return err
 }
 
 func (i *Instance) AppendEvent(kind, agentID, data string) (domain.Event, error) {
@@ -437,10 +381,6 @@ func (i *Instance) Patch(kind, id string, fields map[string]any) error {
 	}
 
 	return nil
-}
-
-func (i *Instance) SearchModels(providerID, search string, limit, offset int) ([]map[string]any, error) {
-	return i.SearchProjectModels(providerID, "", search, limit, offset)
 }
 
 // A project collaborator can browse the models already configured in this

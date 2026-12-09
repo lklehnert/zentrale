@@ -118,7 +118,6 @@ func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.A
 	active.pending.cost += next.cost
 	reservations.accounts[account.ID] = active
 	request.MaxOutputTokens = output
-	request.SingleAttempt = true
 
 	return func(settled bool) {
 		reservations.mu.Lock()
