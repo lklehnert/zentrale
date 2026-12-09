@@ -21,7 +21,7 @@ export default function App() {
   const { t } = useI18n();
 
   const api = useAPI();
-  const { data, error, loading } = useQuery<SessionData>(SESSION_QUERY);
+  const { data, error, loading, retry } = useQuery<SessionData>(SESSION_QUERY);
   const { page, projectId, params, home } = useRoute();
   const authenticated = Boolean(data?.status.authenticated);
   const oidc = Boolean(data?.status.oidc);
@@ -46,7 +46,7 @@ export default function App() {
     return (
       <main className="max-w-lg mx-auto p-8">
         <Failure message={error} />
-        <Button className="mt-4 min-h-11" onPress={() => location.reload()}>
+        <Button className="mt-4 min-h-11" onPress={retry}>
           {t("Erneut verbinden")}
         </Button>
       </main>

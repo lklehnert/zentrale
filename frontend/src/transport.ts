@@ -32,6 +32,10 @@ export async function fetchGraphQL<T>(
 
   // A proxy or middleware may return a non-JSON 401 response.
   if (response.status === 401) throw new AuthenticationError();
+  // This is the fixed GraphQL entry point. During a deployment a proxy may
+  // have no route or upstream for it, even though the current page is usable.
+  if ([404, 502, 503, 504].includes(response.status))
+    throw new ConnectionError(`HTTP ${response.status}`);
 
   let data: GraphQLResult<T>;
 

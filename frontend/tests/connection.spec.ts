@@ -15,6 +15,7 @@ import type { AgentInput } from "../src/generated";
 async function connectionFixture(page: Page) {
   const state = {
     offline: false,
+    proxyStatus: 0,
     failures: 0,
     socketFailures: 0,
     mutations: 0,
@@ -101,6 +102,12 @@ async function connectionFixture(page: Page) {
     if (query.includes("submitInput(")) receiptIDs.push(variables.id);
     if (state.offline) {
       state.failures++;
+      if (state.proxyStatus)
+        return route.fulfill({
+          status: state.proxyStatus,
+          contentType: "text/html",
+          body: "<h1>Proxy unavailable</h1>",
+        });
       return route.abort("internetdisconnected");
     }
     try {
@@ -269,6 +276,7 @@ for (const variant of [
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+    const timeOrigin = await page.evaluate(() => performance.timeOrigin);
     const input = page.getByRole("textbox", {
       name: english
         ? "Task or new instruction"
@@ -284,6 +292,7 @@ for (const variant of [
       "Diese noch nicht gesendete Aufgabe muss erhalten bleiben.",
     );
 
+    fixture.state.proxyStatus = english ? 404 : 503;
     fixture.state.offline = true;
     await fixture.refresh();
     const notification = page.locator(
@@ -305,6 +314,7 @@ for (const variant of [
       page.getByText("Failed to fetch", { exact: true }),
     ).toHaveCount(0);
     await expect(message).toBeVisible();
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     await expect(input).toHaveValue(/noch nicht gesendete Aufgabe/);
     await expect(input).toBeFocused();
     await expect(
@@ -378,6 +388,7 @@ for (const variant of [
     expect(fixture.state.preparations).toBe(0);
     expect(fixture.receiptIDs).toHaveLength(fixture.state.mutations);
     expect(new Set(fixture.receiptIDs).size).toBe(1);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     expect(pageErrors).toEqual([]);
 
     await page.screenshot({
@@ -429,6 +440,66 @@ test("initially offline: one notification and a recoverable loading state", asyn
     page.getByRole("heading", { name: "Neue Unterhaltung", exact: true }),
   ).toBeVisible();
   await expect(notification).toContainText("Wieder verbunden");
+});
+
+test("the session retry stays in the current document", async ({ page }) => {
+  await connectionFixture(page);
+  let unavailable = true;
+  await page.route("**/graphql", (route) =>
+    unavailable
+      ? route.fulfill({
+          status: 500,
+          contentType: "text/html",
+          body: "<h1>Session lookup failed</h1>",
+        })
+      : route.fallback(),
+  );
+  await page.goto("/");
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const retry = page.getByRole("button", { name: "Erneut verbinden" });
+  await expect(retry).toBeVisible();
+  unavailable = false;
+  await retry.click();
+  await expect(
+    page.getByRole("heading", { name: "Neue Unterhaltung", exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test("an asset reload does not navigate while the proxy is unavailable", async ({
+  page,
+}) => {
+  const fixture = await connectionFixture(page);
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  const draft = page.getByRole("textbox", {
+    name: "Aufgabe oder neue Instruktion",
+  });
+  await draft.fill("Keep this draft during the deployment.");
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("zentrale:asset-load-error")),
+  );
+  fixture.state.proxyStatus = 503;
+  fixture.state.offline = true;
+  const failed = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/graphql" &&
+      response.status() === 503,
+  );
+  await page.getByRole("button", { name: "Seite neu laden" }).click();
+  await failed;
+  await expect(
+    page.getByText("Verbindung unterbrochen", { exact: true }),
+  ).toBeVisible();
+  await expect(draft).toHaveValue("Keep this draft during the deployment.");
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+
+  fixture.state.offline = false;
+  await expect(page.getByText("Wieder verbunden", { exact: true })).toBeVisible(
+    { timeout: 12000 },
+  );
+  await expect(draft).toHaveValue("Keep this draft during the deployment.");
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 });
 
 test("application errors stay contextual and do not report a network interruption", async ({

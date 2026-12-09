@@ -275,6 +275,22 @@ export class API {
     this.notifyListeners();
   };
 
+  reloadWhenReachable = async () => {
+    try {
+      const session = await fetchGraphQL<SessionData>(
+        SESSION_QUERY,
+        {},
+        AbortSignal.timeout(5000),
+      );
+      if (!session?.status) throw new ConnectionError("Session unavailable");
+    } catch {
+      this.connection.reportFailure();
+      if (this.socket?.readyState === WebSocket.OPEN) this.reconnectNow();
+      return;
+    }
+    location.reload();
+  };
+
   private notifyListeners() {
     this.version++;
     this.listeners.forEach((fn) => fn());
@@ -528,6 +544,7 @@ export function useQuery<T>(
       ? failure.message
       : "";
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -595,7 +612,7 @@ export function useQuery<T>(
       unsubscribe();
       controller.abort();
     };
-  }, [api, query, stableVars, enabled]);
+  }, [api, query, stableVars, enabled, attempt]);
 
   return {
     data,
@@ -604,6 +621,11 @@ export function useQuery<T>(
       enabled &&
       !data &&
       (loading || !error || error === connectionErrorMessage),
+    retry: () => {
+      setLoading(true);
+      setFailure(undefined);
+      setAttempt((current) => current + 1);
+    },
   };
 }
 
