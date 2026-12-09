@@ -278,6 +278,7 @@ type Agent struct {
 	ChatPinned     bool   `json:"chatPinned"`
 	ChatNamed      bool   `json:"chatNamed,omitempty"` // A standalone chat was explicitly named.
 	ChatUnpinnedAt string `json:"chatUnpinnedAt,omitempty"`
+	ChatUpdatedAt  string `json:"chatUpdatedAt,omitempty" graphql:"-"`
 
 	TaskSources    []TaskSource `json:"taskSources,omitempty"`
 	TaskWorktreeID string       `json:"taskWorktreeId,omitempty"` // Shared by the agents and branches of one task.

@@ -77,7 +77,15 @@ func (engine *Engine) SetShortChatPinned(ownerID, id string, pinned bool) error 
 	if !pinned {
 		fields["chatUnpinnedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	return engine.patchAgent(id, fields)
+	return engine.patchShortChat(id, fields)
+}
+
+func (engine *Engine) patchShortChat(id string, fields map[string]any) error {
+	if err := engine.Store.PatchShortChat(id, fields); err != nil {
+		return err
+	}
+	engine.Emit("agent", id, nil)
+	return nil
 }
 
 func (engine *Engine) shortChatTools(chatID string) []providers.Tool {

@@ -98,9 +98,13 @@ func (engine *Engine) SetConversationModel(agentID, role string, choice domain.M
 	if err != nil {
 		return err
 	}
-	return engine.patchAgent(target.ID, map[string]any{
+	fields := map[string]any{
 		"providerId": choice.ProviderID, "modelId": choice.ModelID, "reasoningLevel": choice.ReasoningLevel,
-	})
+	}
+	if target.ChatOwnerID != "" {
+		return engine.patchShortChat(target.ID, fields)
+	}
+	return engine.patchAgent(target.ID, fields)
 }
 
 func (engine *Engine) saveCodexReviewer(agentID string, choice domain.ModelChoice) error {
