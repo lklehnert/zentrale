@@ -159,7 +159,9 @@ test("a member can create a private short chat, not a project", async ({
   }
 });
 
-test("an admin can configure the short-chat VM target and retention", async ({ page }) => {
+test("an admin can configure the short-chat VM target and retention", async ({
+  page,
+}) => {
   const { status } = await graphql<{ status: { needsSetup: boolean } }>(
     page.request,
     "{status{needsSetup}}",
