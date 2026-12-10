@@ -64,11 +64,11 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, er
 
 func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
 	engine.setRunState(record.ID, "preparing_environment", nil)
-	cwd, relay, closeWorkspace, err := engine.codexWorkspace(ctx, record)
+	workspace, err := engine.codexWorkspace(ctx, record)
 	if err != nil {
 		return err
 	}
-	defer closeWorkspace()
+	defer workspace.close()
 	input, err := engine.codexInput(ctx, record, inputs)
 	if err != nil {
 		return err
@@ -80,7 +80,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	}
 	session := codexproxy.Session{
 		Directory: directory, Provider: config.Provider, Model: config.Model,
-		ReviewerModelID: reviewer.ModelID, Relay: relay, CacheKey: filepath.Base(directory),
+		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true,
 	}
 	stopTools, err := engine.codexMCP(ctx, record, &session)
@@ -95,6 +95,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	defer client.Close()
 
 	settings := map[string]any{"model": config.Model.ID}
+	cwd := workspace.cwd
 	if cwd != "" {
 		settings["cwd"] = cwd
 	}
@@ -165,7 +166,11 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 		"threadId": thread.ThreadID, "input": input, "clientUserMessageId": inputs[0].ID,
 	}
 	if cwd != "" {
-		params["sandboxPolicy"] = map[string]any{"type": "externalSandbox", "networkAccess": "restricted"}
+		networkAccess := "restricted"
+		if workspace.network {
+			networkAccess = "enabled"
+		}
+		params["sandboxPolicy"] = map[string]any{"type": "externalSandbox", "networkAccess": networkAccess}
 	} else {
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	}

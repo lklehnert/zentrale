@@ -126,15 +126,16 @@ func (session *SideSession) start(ctx context.Context, focus domain.Agent) error
 		return err
 	}
 	session.dir = directory
-	cwd, relay, closeVM, err := engine.sideWorkspace(ctx, session.ctx, focus)
+	workspace, err := engine.sideWorkspace(ctx, session.ctx, focus)
 	if err != nil {
 		session.closeClient()
 		return err
 	}
-	session.cwd, session.closeVM = cwd, closeVM
+	cwd := workspace.cwd
+	session.cwd, session.closeVM = cwd, workspace.close
 	client, err := codexproxy.StartSession(session.ctx, codexproxy.Session{
 		Directory: directory, HistoryDirectory: historyDirectory, Provider: config.Provider, Model: config.Model,
-		CacheKey: "side:" + session.focusID, Side: true, Relay: relay,
+		CacheKey: "side:" + session.focusID, Side: true, Relay: workspace.relay,
 	})
 	if err != nil {
 		session.closeClient()

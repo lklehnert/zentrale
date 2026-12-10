@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,59 @@ import (
 	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
+
+func TestCodexExecutorNetworkFollowsProjectGitSource(t *testing.T) {
+	t.Setenv("ZENTRALE_CODEX_GUEST_BINARY", "/usr/local/bin/codex-fixture")
+	staged := make(chan bool, 1)
+	shell := shellPeerHandler("/bin/sh", os.Environ())
+	engine, record, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
+		if !strings.Contains(command, "<zentrale-microvm>") {
+			return shell(command, input, stdout, stderr)
+		}
+		command = strings.ReplaceAll(command, `'"'"'`, `'`)
+		switch {
+		case strings.Contains(command, " 'stage'"):
+			var request struct{ Execution struct{ Network bool } }
+			if err := json.NewDecoder(input).Decode(&request); err != nil {
+				t.Error(err)
+				return 1
+			}
+			staged <- request.Execution.Network
+			fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/12345678901234567890123456789012")
+		case strings.Contains(command, " 'ensure'"), strings.Contains(command, " 'select'"):
+			fmt.Fprintln(stdout, "microvm")
+		}
+		return 0
+	})
+	machine, err := engine.Remote.Connector.Machine(project.MachineIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(readOnly, wantNetwork bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		connection, err := engine.Remote.Connector.Dial(ctx, machine.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workspace, err := engine.startCodexExecutor(ctx, ctx, record, connection, machine, project, readOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer workspace.close()
+		if network := <-staged; network != wantNetwork || workspace.network != wantNetwork {
+			t.Fatalf("read-only=%t: staged network=%t, Codex network=%t, want %t", readOnly, network, workspace.network, wantNetwork)
+		}
+	}
+	check(false, false)
+	source := domain.Source{ID: "git-source", ProjectID: project.ID, URL: "git@github.com:fixture/repo.git"}
+	if err := engine.Store.Save("source", source.ID, project.ID, source); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	check(true, false)
+}
 
 func TestCodexProjectsNativeToolSteps(t *testing.T) {
 	engine, record := testEngine(t, nil)

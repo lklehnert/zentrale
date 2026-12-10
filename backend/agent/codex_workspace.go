@@ -13,57 +13,63 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-func (engine *Engine) codexWorkspace(ctx context.Context, record domain.Agent) (string, string, func(), error) {
+type codexWorkspace struct {
+	cwd, relay string
+	network    bool
+	close      func()
+}
+
+func (engine *Engine) codexWorkspace(ctx context.Context, record domain.Agent) (codexWorkspace, error) {
 	if record.ChatOwnerID != "" {
-		return "", "", func() {}, engine.activeChatOwner(record)
+		return codexWorkspace{close: func() {}}, engine.activeChatOwner(record)
 	}
 	if err := engine.requireConnection(ctx, record.ID); err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	connection, machine, project, err := engine.connect(ctx, record)
 	if err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	return engine.startCodexExecutor(ctx, ctx, record, connection, machine, project, false)
 }
 
-func (engine *Engine) sideWorkspace(ctx, lifetime context.Context, record domain.Agent) (string, string, func(), error) {
+func (engine *Engine) sideWorkspace(ctx, lifetime context.Context, record domain.Agent) (codexWorkspace, error) {
 	var project domain.Project
 	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	machineID := workspaceMachineID(record, project)
 	if machineID == "" {
-		return "", "", nil, nil
+		return codexWorkspace{}, nil
 	}
 	directory, err := engine.Remote.KnownProjectDirectory(project, machineID)
 	if err != nil || directory == "" {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	project.Directory = directory
 	machine, err := engine.Remote.Connector.Machine(machineID)
 	if err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	if !remote.BuiltInMicroVMTarget(machine) {
-		return "", "", nil, nil
+		return codexWorkspace{}, nil
 	}
 	machine.StorageMounts, err = engine.Remote.KnownStorageMounts(project, machine)
 	if err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	connection, err := engine.Remote.Connector.Dial(ctx, machineID)
 	if err != nil {
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	return engine.startCodexExecutor(ctx, lifetime, record, connection, machine, project, true)
 }
 
-func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record domain.Agent, connection *remote.Connection, machine domain.Machine, project domain.Project, readOnly bool) (string, string, func(), error) {
+func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record domain.Agent, connection *remote.Connection, machine domain.Machine, project domain.Project, readOnly bool) (codexWorkspace, error) {
 	cleanup := func() { connection.Close() }
-	fail := func(err error) (string, string, func(), error) {
+	fail := func(err error) (codexWorkspace, error) {
 		cleanup()
-		return "", "", nil, err
+		return codexWorkspace{}, err
 	}
 	if !remote.BuiltInMicroVMTarget(machine) {
 		return fail(errors.New("Codex project execution requires the built-in project MicroVM"))
@@ -94,6 +100,12 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		if err != nil {
 			return fail(err)
 		}
+		sources, err := engine.Store.ListFields("source", &project.ID, 1, 0, []string{"id"})
+		if err != nil {
+			return fail(err)
+		}
+		// Native Git commands use the configured checkout's SSH transport.
+		execution.Network = len(sources) != 0
 		execution.VMCommand = remote.WithCommitIdentity("exec "+executor, identity)
 	}
 	execution.ProtocolIO = true
@@ -115,10 +127,10 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		_ = process.Close()
 		return fail(err)
 	}
-	return cwd, relay, func() {
+	return codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, close: func() {
 		closeRelay()
 		cleanup()
-	}, nil
+	}}, nil
 }
 
 func sideExecutorCommand(cwd, executor string) string {
