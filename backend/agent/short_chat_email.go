@@ -124,7 +124,7 @@ func (engine *Engine) acceptShortChatEmail(config shortChatEmailConfig, id strin
 	if err != nil {
 		return err
 	}
-	chat, approver := newShortChat(owner.ID, defaultShortChatName, false, domain.ModelChoice{})
+	chat := newShortChat(owner.ID, defaultShortChatName, false, domain.ModelChoice{})
 	receipt := shortChatEmail{
 		ID: id, Scope: config.scope(), ChatID: chat.ID, OwnerID: owner.ID,
 		From: msg.From, Subject: msg.Subject, MessageID: msg.ID, AuthService: config.AuthService,
@@ -139,14 +139,12 @@ func (engine *Engine) acceptShortChatEmail(config shortChatEmailConfig, id strin
 		files = append(files, datastore.EmailAttachment{Metadata: attachment, Bytes: file.Data})
 	}
 	accepted, err := engine.Store.AcceptShortChatEmail(receipt.write(), []datastore.ResourceWrite{
-		{Kind: "agent", ID: approver.ID, Value: approver},
 		{Kind: "agent", ID: chat.ID, Value: chat},
-		{Kind: "agent_input", ID: input.ID, Parent: chat.ID, Value: input},
+		agentInputWrite(chat.ID, input),
 	}, files)
 	if err != nil || !accepted {
 		return err
 	}
-	engine.Emit("agent", approver.ID, approver)
 	engine.Emit("agent", chat.ID, chat)
 	engine.wakeAcceptedInput(chat, input)
 	return nil
@@ -167,6 +165,26 @@ func (receipt shortChatEmail) write() datastore.ResourceWrite {
 	return datastore.ResourceWrite{Kind: datastore.ShortChatEmailKind, ID: receipt.ID, Parent: receipt.Scope, Value: receipt}
 }
 
+func shortChatEmailInput(input domain.AgentInput) bool {
+	return strings.HasPrefix(input.ID, shortChatEmailInputPrefix)
+}
+
+// A web question or approval can enrich the model's context with information
+// the user only supplied inside Zentrale. Keep that whole turn in the chat.
+func (engine *Engine) suppressShortChatEmail(chatID string) error {
+	inputs, err := engine.Store.AgentInputs(chatID)
+	if err != nil {
+		return err
+	}
+	for _, input := range inputs {
+		if input.Status == "active" && shortChatEmailInput(input) {
+			_, err := engine.Store.UpdateShortChatEmail(input.ID, "processing", map[string]string{"status": "discarded"})
+			return err
+		}
+	}
+	return nil
+}
+
 // The outbound reply is linked to the exact final message in the same commit
 // that completes its input. Steering from the web can introduce private context
 // into that turn, so only a turn with the mail input alone is eligible.
@@ -174,9 +192,9 @@ func (engine *Engine) shortChatEmailAnswer(inputs []domain.AgentInput, message d
 	var inputID string
 	active := 0
 	for _, input := range inputs {
-		if input.Status == "active" {
+		if input.Status == "active" && !input.Continuation {
 			active++
-			if strings.HasPrefix(input.ID, shortChatEmailInputPrefix) {
+			if shortChatEmailInput(input) {
 				inputID = input.ID
 			}
 		}
@@ -238,8 +256,15 @@ func (engine *Engine) processShortChatEmail(ctx context.Context, config shortCha
 			return false, err
 		}
 		switch input.Status {
-		case "cancelled", "paused", "completed":
+		case "paused", "completed":
 			return false, engine.finishShortChatEmail(receipt, "discarded")
+		case "cancelled":
+			if input.DeliveredAt.IsZero() || chat.Status == "idle" || chat.Status == "stopped" {
+				return false, engine.finishShortChatEmail(receipt, "discarded")
+			}
+			if chat.Status != "error" {
+				return false, nil
+			}
 		case "blocked":
 			// The turn failed before it produced a final answer. Send only a
 			// generic outcome. Provider diagnostics can contain private data.
@@ -325,7 +350,7 @@ func (engine *Engine) buildShortChatEmailReply(ctx context.Context, config short
 			// A later edit or turn must not be sent to the original recipient.
 			break
 		}
-		if message.ToolName == domain.DeliverFileTool || message.ID == receipt.FinalID {
+		if message.Role == "tool" || message.ID == receipt.FinalID {
 			attachments = append(attachments, message.Attachments...)
 		}
 		if message.ID == receipt.FinalID && message.Role == "assistant" {

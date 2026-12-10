@@ -2,7 +2,10 @@ import { Button } from "@heroui/react";
 import { useRef, useState } from "react";
 
 import { useAPI, useQuery } from "./api";
-import type { ShortChatDocument } from "./generated";
+import type {
+  ShortChatDocument,
+  ShortChatSettings as ChatSettingsData,
+} from "./generated";
 import { useI18n } from "./preferences";
 import { Editor, Failure, Inspect, Loading, useAction } from "./ui";
 
@@ -13,37 +16,21 @@ export function ShortChatSettings() {
   const [promptOpen, setPromptOpen] = useState(false);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const { data, error } = useQuery<{
-    shortChatSettings: {
-      local: boolean;
-      machineId: string;
-      poolId: string;
-      retentionDays: number;
-      vmLifetimeDays: number;
-    };
-    shortChatLocalIssue: string | null;
+    shortChatSettings: ChatSettingsData;
     shortChatSystemPrompt: string;
-    projectTargets: { id: string; name: string; kind: string }[];
+    machines?: { id: string; name: string; jumpHostOnly: boolean }[];
+    pools?: { id: string; name: string }[];
   }>(
-    "query{shortChatSettings{local machineId poolId retentionDays vmLifetimeDays} shortChatLocalIssue shortChatSystemPrompt projectTargets{id name kind}}",
+    "query{shortChatSettings{retentionDays vmLifetimeDays vmTarget} shortChatSystemPrompt machines{id name jumpHostOnly} pools{id name}}",
   );
 
   const settings = data?.shortChatSettings;
-  const localIssue = data?.shortChatLocalIssue;
-  const localAvailable = localIssue === null;
-  const active = settings?.local
-    ? "local"
-    : settings?.machineId
-      ? `machine:${settings.machineId}`
-      : settings?.poolId
-        ? `pool:${settings.poolId}`
-        : "off";
-
   return (
     <section className="space-y-3">
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
       <p className="text-sm text-muted">
         {t(
-          "Lege fest, wie lange Kurzchats bleiben und wo sie bei Bedarf Code ausführen. Für Antworten und Dateifreigaben wird keine VM gestartet.",
+          "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.",
         )}
       </p>
       <Failure message={error} />
@@ -96,39 +83,31 @@ export function ShortChatSettings() {
         <Editor
           title={t("Kurzchats konfigurieren")}
           initial={{
-            target: active,
             retentionDays: settings.retentionDays,
             vmLifetimeDays: settings.vmLifetimeDays,
+            vmTarget: settings.vmTarget ?? "disabled",
           }}
           fields={[
             {
-              key: "target",
-              label: t("Codeausführung"),
+              key: "vmTarget",
+              label: t("VM-Ziel für Kurzchats"),
               type: "select",
-              description: localIssue
-                ? t("Zentrale (lokal) ist nicht verfügbar: {reason}", {
-                    reason: localIssue,
-                  })
-                : undefined,
+              required: true,
               options: [
-                { key: "off", label: t("Deaktiviert") },
-                ...(localAvailable || settings.local
-                  ? [
-                      {
-                        key: "local",
-                        label: t(
-                          localAvailable
-                            ? "Zentrale (lokal)"
-                            : "Zentrale (KVM nicht verfügbar)",
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(data?.projectTargets ?? []).map(({ id, name, kind }) => ({
-                  key: `${kind}:${id}`,
-                  label: `${t(kind === "pool" ? "Pool" : "Fernmaschine")}: ${name}`,
+                { key: "disabled", label: t("Deaktiviert") },
+                { key: "local", label: t("Zentrale (lokal)") },
+                ...(data?.machines ?? [])
+                  .filter((machine) => !machine.jumpHostOnly)
+                  .map((machine) => ({
+                    key: `machine:${machine.id}`,
+                    label: machine.name || machine.id,
+                  })),
+                ...(data?.pools ?? []).map((pool) => ({
+                  key: `pool:${pool.id}`,
+                  label: t("Pool: {name}", { name: pool.name || pool.id }),
                 })),
               ],
+              description: t("Die MicroVM startet erst beim ersten Befehl."),
             },
             {
               key: "retentionDays",
@@ -145,13 +124,12 @@ export function ShortChatSettings() {
               type: "number",
               required: true,
               description: t(
-                "Pro Benutzer wird erst bei Bedarf eine VM erstellt. Nach Ablauf werden VM und Arbeitsdateien entfernt; Chat-Anhänge bleiben im Chat.",
+                "Nach Ablauf werden vorhandene VMs und Arbeitsdateien entfernt. Chat-Anhänge bleiben erhalten.",
               ),
             },
           ]}
           onClose={() => setOpen(false)}
-          onSave={async ({ target, retentionDays, vmLifetimeDays }) => {
-            const selection = String(target ?? "off");
+          onSave={async ({ retentionDays, vmLifetimeDays, vmTarget }) => {
             const keepChats = Number(retentionDays);
             const keepVMs = Number(vmLifetimeDays);
             if (
@@ -162,18 +140,12 @@ export function ShortChatSettings() {
               throw new Error(t("Gib ganze Tage zwischen 1 und 3650 ein."));
             }
             return api.mutate(
-              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){local machineId poolId retentionDays vmLifetimeDays}}",
+              "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){retentionDays vmLifetimeDays vmTarget}}",
               {
                 input: {
-                  local: selection === "local",
                   retentionDays: keepChats,
                   vmLifetimeDays: keepVMs,
-                  machineId: selection.startsWith("machine:")
-                    ? selection.slice(8)
-                    : "",
-                  poolId: selection.startsWith("pool:")
-                    ? selection.slice(5)
-                    : "",
+                  vmTarget: String(vmTarget ?? "disabled"),
                 },
               },
             );

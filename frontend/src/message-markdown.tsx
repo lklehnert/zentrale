@@ -1,4 +1,5 @@
 import { Link } from "@heroui/react";
+import type { Root } from "hast";
 import {
   isValidElement,
   memo,
@@ -6,7 +7,7 @@ import {
   useMemo,
   type ReactNode,
 } from "react";
-import Markdown, { type Components } from "react-markdown";
+import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useI18n } from "./preferences";
@@ -112,35 +113,59 @@ const components: Components = {
   ),
 };
 
+function markSourceLine(line: number) {
+  return (tree: Root) => {
+    if (line > (tree.position?.end.line ?? 0)) return;
+    const index = tree.children.findIndex(
+      (node) =>
+        node.type === "element" && (node.position?.end.line ?? 0) >= line,
+    );
+    const block = tree.children[index];
+    if (block?.type !== "element") return;
+    tree.children[index] = {
+      type: "element",
+      tagName: "div",
+      properties: { dataLine: line, className: ["rounded", "bg-accent-soft"] },
+      children: [block],
+    };
+  };
+}
+
 export const MessageMarkdown = memo(function MessageMarkdown({
   content,
   documentPath,
+  line,
   renderMath = false,
 }: {
   content: string;
   documentPath?: string;
+  line?: number;
   renderMath?: boolean;
 }) {
   const files = useContext(WorkspaceFileContext);
   const renderers = useMemo<Components>(() => {
     if (!files) return components;
     const anchor: Components["a"] = ({ href, children }) => {
-      const path = workspaceLink(href, files, documentPath);
+      const location = workspaceLink(href, files, documentPath);
       return (
         <Link
           href={
-            path ? workspaceFileURL(files.projectId, files.agentId, path) : href
+            location
+              ? workspaceFileURL(files.projectId, files.agentId, location.path)
+              : href
           }
-          target={path ? undefined : "_blank"}
-          rel={path ? undefined : "noopener noreferrer"}
+          target={location ? undefined : "_blank"}
+          rel={location ? undefined : "noopener noreferrer"}
           className="inline break-all text-sm underline underline-offset-4"
-          onFocus={path ? () => files.warm?.(path) : undefined}
-          onPointerEnter={path ? () => files.warm?.(path) : undefined}
+          onFocus={location ? () => files.warm?.(location.path) : undefined}
+          onPointerEnter={
+            location ? () => files.warm?.(location.path) : undefined
+          }
           onClick={
-            path
+            location
               ? (event) => {
                   event.preventDefault();
-                  files.open(path);
+                  files.open(location);
                 }
               : undefined
           }
@@ -154,6 +179,24 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       a: anchor,
       img: function ImageLink({ alt, src }) {
         const { t } = useI18n();
+        const location =
+          documentPath && workspaceLink(src, files, documentPath);
+        if (location) {
+          const url = workspaceFileURL(
+            files.projectId,
+            files.agentId,
+            location.path,
+          );
+          return (
+            <img
+              src={`${url}&preview=image`}
+              alt={alt ?? ""}
+              loading="lazy"
+              decoding="async"
+              className="h-auto max-w-full"
+            />
+          );
+        }
         return anchor({ href: src, children: alt || t("Bild öffnen") });
       },
     };
@@ -162,7 +205,12 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
       <Markdown
         remarkPlugins={renderMath ? responsePlugins : markdownPlugins}
+        rehypePlugins={line ? [[markSourceLine, line]] : undefined}
         components={renderers}
+        urlTransform={(href) =>
+          defaultUrlTransform(href) ||
+          (files && workspaceLink(href, files, documentPath) ? `./${href}` : "")
+        }
       >
         {content}
       </Markdown>

@@ -1,5 +1,6 @@
 import type { Goal, Message } from "./generated";
 import type { PreferenceSnapshot } from "./preferences";
+import TranscriptCompressionWorker from "./transcript-compression.worker?worker";
 
 export type ExportedThread = {
   id: string;
@@ -24,7 +25,18 @@ export type ExportDocument = TranscriptArchive & {
   preferences: PreferenceSnapshot;
 };
 
-const dataPlaceholder = ">__ZENTRALE_TRANSCRIPT_DATA__</script>";
+const dataPlaceholder = ">__ZENTRALE_TRANSCRIPT_GZIP__</script>";
+
+function compressTranscript(archive: ExportDocument): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(archive));
+  const worker = new TranscriptCompressionWorker();
+  return new Promise<string>((resolve, reject) => {
+    worker.onmessage = ({ data }: MessageEvent<string>) => resolve(data);
+    worker.onerror = worker.onmessageerror = () =>
+      reject(new Error("HTML-Export fehlgeschlagen."));
+    worker.postMessage(bytes, [bytes.buffer]);
+  }).finally(() => worker.terminate());
+}
 
 export async function downloadTranscript(
   agentId: string,
@@ -54,11 +66,8 @@ export async function downloadTranscript(
     throw new Error("HTML-Export fehlgeschlagen.");
   }
 
-  // The snapshot is untrusted text. No literal '<' can terminate the inert JSON block.
-  const data = JSON.stringify({ ...snapshot, preferences }).replaceAll(
-    "<",
-    "\\u003c",
-  );
+  // Base64 keeps untrusted archive contents from closing the inert data block.
+  const data = await compressTranscript({ ...snapshot, preferences });
   const html = template.replace(dataPlaceholder, () => `>${data}</script>`);
   const file = new Blob([html], { type: "text/html;charset=utf-8" });
   const url = URL.createObjectURL(file);

@@ -40,9 +40,6 @@ func (engine *Engine) ModelDefaults() (domain.ModelDefaults, error) {
 	err = decode(encoded, &defaults)
 	if err == nil {
 		defaults.Main, err = engine.normalizeReasoning(defaults.Main, "main")
-		if err == nil {
-			defaults.Approver, err = engine.normalizeReasoning(defaults.Approver, "approver")
-		}
 	}
 
 	return defaults, err
@@ -52,20 +49,14 @@ func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
-	for _, choice := range []domain.ModelChoice{defaults.Main, defaults.Approver} {
-		if err := engine.requireProviderScope(choice.ProviderID, ""); err != nil {
-			return err
-		}
-		if _, err := engine.validateModelChoice(choice); err != nil {
-			return err
-		}
+	if err := engine.requireProviderScope(defaults.Main.ProviderID, ""); err != nil {
+		return err
+	}
+	if _, err := engine.validateModelChoice(defaults.Main); err != nil {
+		return err
 	}
 	var err error
 	defaults.Main, err = engine.normalizeReasoning(defaults.Main, "main")
-	if err != nil {
-		return err
-	}
-	defaults.Approver, err = engine.normalizeReasoning(defaults.Approver, "approver")
 	if err != nil {
 		return err
 	}
@@ -139,7 +130,7 @@ func (engine *Engine) resolveChoice(choice domain.ModelChoice, role string) (dom
 	}
 
 	if _, err := engine.validateModelChoice(configured); err != nil {
-		return choice, errors.New("configure global main and approver model defaults first")
+		return choice, errors.New("configure a default model first")
 	}
 
 	return engine.normalizeReasoning(configured, role)

@@ -38,7 +38,6 @@ func (instance *Instance) ChangeResources(writes []ResourceWrite, removals []Res
 	if err := writeResources(tx, writes); err != nil {
 		return err
 	}
-
 	for _, removal := range removals {
 		if removal.Kind == "microvm" {
 			if err := queueVMRemovals(tx, "id=?", removal.ID); err != nil {
@@ -70,7 +69,6 @@ func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 			return err
 		}
 	}
-
 	return nil
 }
 

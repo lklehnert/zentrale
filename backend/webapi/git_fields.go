@@ -175,10 +175,6 @@ func (builder *schemaBuilder) gitMutations() graphql.Fields {
 					return false, err
 				}
 
-				if id == "github" && owner == domain.InitialUserID {
-					return true, builder.server.Store.SetSetting("github_token", "")
-				}
-
 				return true, nil
 			}),
 		},

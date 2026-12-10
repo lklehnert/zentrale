@@ -7,10 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -32,14 +32,13 @@ type Call struct {
 }
 
 type Result struct {
-	TraceID   string
-	Purpose   string
-	Text      string
-	Wire      string
-	Phase     string
-	Calls     []Call
-	Truncated bool
-	Refused   bool
+	TraceID            string
+	Purpose            string
+	Text               string
+	Calls              []Call // Scripted Codex fixtures can return tool calls.
+	UnexpectedToolCall bool
+	Truncated          bool
+	Refused            bool
 
 	InputTokens          int
 	OutputTokens         int
@@ -58,23 +57,14 @@ type Request struct {
 	Config          domain.Provider
 	Model           domain.LanguageModel
 	MaxOutputTokens int
-	SingleAttempt   bool // A separately approved, potentially billable request.
 	StopSequences   []string
 
 	System   string
 	Messages []domain.Message
-	Tools    []Tool
+	Tools    []Tool // Populated by scripted Codex fixtures.
 	CacheKey string
-	// OutputSchema optionally guides the final answer on Responses backends.
-	// It never grants execution authority or changes the caller's decision parser.
-	OutputSchema map[string]any
-
-	// OnText publishes visible assistant text in provider order.
-	// Reasoning and partial tool arguments stay within the provider adapter.
+	// OnText is used by scripted Codex fixtures. Auxiliary requests consume completed answers.
 	OnText func(string)
-	// OnRetry discards the previous attempt's display-only text and reports the
-	// upcoming attempt. No tools or conversation messages have committed yet.
-	OnRetry func(Retry)
 }
 
 type Client interface {
@@ -93,11 +83,8 @@ const (
 )
 
 type HTTPClient struct {
-	HTTP             *http.Client
-	waitRetry        func(context.Context, time.Duration) error
-	idleTimeout      time.Duration
-	featureMu        sync.Mutex
-	disabledFeatures map[[32]byte]map[string]time.Time
+	HTTP        *http.Client
+	idleTimeout time.Duration
 }
 
 func New() *HTTPClient {
@@ -137,9 +124,6 @@ var defaults = map[string]string{
 func Validate(configuration *domain.Provider) error {
 	if configuration.ResponsesTransport != "" && configuration.ResponsesTransport != "auto" && configuration.ResponsesTransport != "http" && configuration.ResponsesTransport != "websocket" {
 		return errors.New("responses transport must be auto, http or websocket")
-	}
-	if configuration.PromptCacheMode != "" && configuration.PromptCacheMode != "auto" && configuration.PromptCacheMode != "off" && configuration.PromptCacheMode != "explicit" {
-		return errors.New("prompt cache mode must be auto, off or explicit")
 	}
 	switch configuration.Kind {
 	case "openai", "anthropic", "openrouter", "commandcode", "opencode", "mistral", "litellm", "gemini", "featherless", "modal", "replicate", "fal":
@@ -230,15 +214,21 @@ func (client *HTTPClient) post(
 	configuration domain.Provider,
 	endpoint string,
 	body any,
-	stream streamRequest,
+	protocol inferenceProtocol,
 ) (map[string]any, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	requestContext, activity := watchProviderActivity(ctx, client.idleTimeout)
+	defer activity.close()
 	req, err := http.NewRequestWithContext(
-		ctx,
+		requestContext,
 		"POST",
 		strings.TrimRight(configuration.BaseURL, "/")+endpoint,
 		bytes.NewReader(encoded),
@@ -269,10 +259,10 @@ func (client *HTTPClient) post(
 		} else {
 			req.Header.Set("x-goog-api-key", credential)
 		}
-	} else if credential != "" {
+	} else if configuration.Kind != "openai" && credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
-	if stream.protocol == protocolMessages {
+	if protocol == protocolMessages {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 
@@ -281,20 +271,60 @@ func (client *HTTPClient) post(
 		req.Header.Set("X-Title", "Zentrale")
 	}
 
-	if configuration.Kind == "openai" && configuration.OAuth != nil {
-		req.Header.Set("originator", "zentrale")
-
-		if configuration.OAuth.AccountID != "" {
-			req.Header.Set("ChatGPT-Account-Id", configuration.OAuth.AccountID)
-		}
+	if configuration.Kind == "openai" {
+		setOpenAIHeaders(req.Header, configuration, asString(object["prompt_cache_key"]))
 	}
 
-	req = bindResponsesRoute(req, configuration, object)
 	defer req.Body.Close()
 
-	result, failure := client.postWithRetry(client.httpForProvider(configuration), req, stream)
+	// Each call is either a connectivity check or explicitly authorized
+	// inference. A failed or redirected POST may already have incurred costs.
+	direct := *client.httpForProvider(configuration)
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, failure := direct.Do(req)
+	var result map[string]any
+	var status int
+	if failure == nil {
+		defer response.Body.Close()
+		status = response.StatusCode
+		activity.touch()
+		response.Body = &activeProviderBody{ReadCloser: response.Body, activity: activity}
+		result, failure = decodeProviderResponse(response, protocol)
+		if failure == nil && (result["error"] != nil || result["status"] == "failed" || result["status"] == "incomplete") {
+			failure = responseFailure(result)
+		}
+	} else {
+		failure = fmt.Errorf("provider request failed: %w", failure)
+	}
+	if ctx.Err() != nil {
+		failure = ctx.Err()
+	} else if errors.Is(context.Cause(requestContext), errProviderIdle) && status < 300 && !IsCyberPolicyError(failure) {
+		failure = errProviderIdle
+	}
+	observeAttempt(ctx, protocol, started, int(req.ContentLength), status, result, failure)
+	if failure != nil {
+		return nil, failure
+	}
 
-	return result, sanitizeResponseFailure(failure, configuration)
+	return result, nil
+}
+
+func setOpenAIHeaders(header http.Header, configuration domain.Provider, key string) {
+	credential := configuration.Credential
+	if configuration.OAuth != nil {
+		credential = configuration.OAuth.AccessToken
+		header.Set("originator", "zentrale")
+		if configuration.OAuth.AccountID != "" {
+			header.Set("ChatGPT-Account-Id", configuration.OAuth.AccountID)
+		}
+		if configuration.AuthMode == "device" && key != "" && len(key) <= 256 && strings.IndexFunc(key, func(c rune) bool { return c < 32 || c > 126 }) == -1 {
+			header.Set("session-id", key)
+			header.Set("thread-id", key)
+		}
+	}
+	if credential != "" {
+		header.Set("Authorization", "Bearer "+credential)
+	}
 }
 
 func sanitizeResponseFailure(failure error, configuration domain.Provider) error {
@@ -400,23 +430,12 @@ func asInt(item any) int {
 	return int(f)
 }
 
-func encodeWire(item any) string {
-	b, _ := json.Marshal(item)
-
-	return string(b)
-}
-
-func parseToolArguments(item any) map[string]any {
-	if s, ok := item.(string); ok {
-		var message map[string]any
-		if json.Unmarshal([]byte(s), &message) == nil {
-			return message
-		}
-
-		return map[string]any{"_invalid": s}
+func textMessages(messages []domain.Message) []any {
+	result := make([]any, 0, len(messages))
+	for _, message := range messages {
+		result = append(result, map[string]any{"role": conversationRole(message.Role), "content": message.Content})
 	}
-
-	return asObject(item)
+	return result
 }
 
 // Harness events are explicitly identified as system-generated content, while

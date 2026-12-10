@@ -24,6 +24,8 @@
 **/*.pem
 **/*.key
 **/*.duckdb*
+**/*.sqlite*
+**/*.sqlite.codex
 **/__pycache__
 **/*.pyc
 **/node_modules

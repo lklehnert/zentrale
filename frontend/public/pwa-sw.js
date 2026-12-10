@@ -18,6 +18,17 @@ const offlinePage = `<!doctype html>
 </main>
 </html>`;
 
+const unavailable = () =>
+  new Response(offlinePage, {
+    status: 503,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    },
+  });
+
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
@@ -44,17 +55,12 @@ self.addEventListener("fetch", (event) => {
   // Handle only the app entry point and do not write anything to Cache Storage.
   // GraphQL, attachments, workspace files, the editor and previews go untouched.
   event.respondWith(
-    fetch(request, { cache: "no-store" }).catch(
-      () =>
-        new Response(offlinePage, {
-          status: 503,
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store",
-            "Content-Security-Policy":
-              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-          },
-        }),
+    fetch(request, { cache: "no-store" }).then(
+      (response) =>
+        [404, 502, 503, 504].includes(response.status)
+          ? unavailable()
+          : response,
+      unavailable,
     ),
   );
 });

@@ -13,6 +13,7 @@ import (
 )
 
 type oauthApp struct {
+	DatasetWrite bool   `json:"datasetWrite,omitempty"`
 	ClientID     string `json:"clientId"`
 	ClientSecret string `json:"clientSecret,omitempty"`
 }
@@ -49,6 +50,7 @@ func connectionMetadata(value account) domain.HuggingFaceConnection {
 	}
 
 	metadata.OAuthClientID = value.App.ClientID
+	metadata.OAuthDatasetWrite = value.App.DatasetWrite
 	metadata.OAuthConfigured = value.App.ClientID != ""
 	metadata.OAuthConfidential = value.App.ClientSecret != ""
 	metadata.Login = domain.HuggingFaceLogin{}
@@ -92,7 +94,7 @@ func (service *Service) ConfigureOAuth(config domain.HuggingFaceOAuthConfig) (do
 		return domain.HuggingFaceConnection{}, err
 	}
 
-	app := oauthApp{ClientID: config.ClientID}
+	app := oauthApp{ClientID: config.ClientID, DatasetWrite: config.ClientID != "" && config.DatasetWrite}
 	if app.ClientID != "" && !config.PublicClient {
 		app.ClientSecret = config.ClientSecret
 		if app.ClientSecret == "" && app.ClientID == value.App.ClientID {
@@ -153,11 +155,16 @@ func (service *Service) BeginOAuth(ctx context.Context) (domain.HuggingFaceLogin
 		return domain.HuggingFaceLogin{}, err
 	}
 
+	scopes := oauthScopes
+	if value.App.DatasetWrite {
+		scopes = append(append([]string(nil), scopes...), "write-repos", "contribute-repos")
+	}
+
 	login := oauthLogin{
 		Flow: flow,
 		Public: domain.HuggingFaceLogin{
 			ID:               id,
-			AuthorizationURL: flow.AuthorizationURL(origin+"/oauth/authorize", value.App.ClientID, oauthScopes, nil),
+			AuthorizationURL: flow.AuthorizationURL(origin+"/oauth/authorize", value.App.ClientID, scopes, nil),
 			ExpiresAt:        flow.ExpiresAt,
 		},
 	}

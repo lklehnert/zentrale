@@ -5,8 +5,66 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 )
+
+func TestShortChatsListByLastChangeBeforePaging(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := time.Now().UTC().Add(-24 * time.Hour)
+	for _, row := range []struct {
+		kind, id, parent string
+		minute           int
+		data             map[string]any
+	}{
+		{"agent", "renamed", "", 0, map[string]any{"role": "main", "chatOwnerId": "owner"}},
+		{"agent", "updated", "", 1, map[string]any{"role": "main", "chatOwnerId": "owner"}},
+		{"agent", "queued", "", 2, map[string]any{"role": "main", "chatOwnerId": "owner"}},
+		{"agent", "new", "", 3, map[string]any{"role": "main", "chatOwnerId": "owner"}},
+		{"message", "reply", "updated", 4, map[string]any{"role": "assistant"}},
+		{"agent_input", "instruction", "queued", 5, map[string]any{"status": "queued"}},
+		{"agent", "pinned", "", 6, map[string]any{"role": "main", "chatOwnerId": "owner", "chatPinned": true}},
+		{"agent", "private", "", 7, map[string]any{"role": "main", "chatOwnerId": "someone-else"}},
+	} {
+		row.data["id"] = row.id
+		if err := store.Save(row.kind, row.id, row.parent, row.data); err != nil {
+			t.Fatal(err)
+		}
+		at := base.Add(time.Duration(row.minute) * time.Minute).Format(resourceTimeLayout)
+		if _, err := store.db.Exec("UPDATE resources SET created_at=? WHERE kind=? AND id=?", at, row.kind, row.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PatchShortChat("renamed", map[string]any{"name": "New title"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, page := range []struct {
+		pinned bool
+		offset int
+		ids    []string
+	}{
+		{false, 0, []string{"renamed", "queued"}},
+		{false, 2, []string{"updated", "new"}},
+		{true, 0, []string{"pinned"}},
+	} {
+		rows, err := store.ShortChats("owner", 2, page.offset, []string{"id"}, &page.pinned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row["id"].(string))
+		}
+		if !slices.Equal(ids, page.ids) {
+			t.Fatalf("pinned=%t offset=%d: got %v, want %v", page.pinned, page.offset, ids, page.ids)
+		}
+	}
+}
 
 func TestRemoveProjectCascadesAndPreservesOtherResources(t *testing.T) {
 	store, err := Open("")

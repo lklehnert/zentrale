@@ -1,9 +1,10 @@
-import { Button, Link, buttonVariants } from "@heroui/react";
-import { useState } from "react";
+import { Link, buttonVariants } from "@heroui/react";
+import { useCallback, useEffect, useState } from "react";
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { AgentComposer } from "./agent-composer";
 import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
+import { MoreButton } from "./batches";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
 import type { LanguageModel, ModelChoice, ModelProvider } from "./generated";
 import { Icon } from "./icons";
@@ -17,7 +18,7 @@ import { ContextDetails } from "./context-window";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 
 type Chat = { id: string; name: string; status: string };
-const chatPageSize = 8;
+const chatPageSize = 20;
 export const newChatHref = "#/chats";
 
 function chatHref(id: string) {
@@ -226,47 +227,58 @@ function ChatHistoryGroup({
   const { t } = useI18n();
   const api = useAPI();
   const action = useAction();
-  const [offset, setOffset] = useState(0);
+  const [pageCount, setPageCount] = useState(1);
+  const [pages, setPages] = useState<ChatHistoryPageData[]>([]);
   const [renaming, setRenaming] = useState<Chat>();
-  const { data, error, loading } = useQuery<{ shortChats: Chat[] }>(
-    `query($limit:Int!,$offset:Int!,$pinned:Boolean!){
-      shortChats(limit:$limit,offset:$offset,pinned:$pinned){id name status}
-    }`,
-    { limit: chatPageSize + 1, offset, pinned },
-  );
-  const chats = data?.shortChats ?? [];
+  const receive = useCallback((index: number, page: ChatHistoryPageData) => {
+    setPages((current) => {
+      const next = current.slice();
+      next[index] = page;
+      return next;
+    });
+  }, []);
+  const showMore = useCallback(() => {
+    setPageCount((current) => (current === pageCount ? current + 1 : current));
+  }, [pageCount]);
+  const subscriptions = Array.from({ length: pageCount }, (_, index) => (
+    <ChatHistoryPage
+      key={index}
+      index={index}
+      pinned={pinned}
+      receive={receive}
+    />
+  ));
+  const chats = new Map<string, Chat>();
+  for (const page of pages) {
+    for (const chat of page?.chats?.slice(0, chatPageSize) ?? []) {
+      if (!chats.has(chat.id)) chats.set(chat.id, chat);
+    }
+  }
+  const error = pages.find((page) => page?.error)?.error;
+  const hasMore =
+    !error && (pages[pageCount - 1]?.chats?.length ?? 0) > chatPageSize;
   const label = t(pinned ? "Angeheftet" : "Unterhaltungsverlauf");
 
-  if (
-    pinned &&
-    !error &&
-    !action.error &&
-    !chats.length &&
-    offset === 0 &&
-    !renaming
-  )
-    return null;
-
-  return (
-    <details open className="group/chat-group">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted hover:bg-default [&::-webkit-details-marker]:hidden">
-        <Icon
-          name="chevron"
-          className="size-3.5 -rotate-90 group-open/chat-group:rotate-0"
-        />
-        {label}
-      </summary>
+  const content = (!pinned ||
+    error ||
+    action.error ||
+    chats.size > 0 ||
+    renaming) && (
+    <div>
+      {pinned && (
+        <h3 className="px-2 py-2 text-xs font-medium text-muted">{label}</h3>
+      )}
       <Failure
         message={error || action.error}
         onRetry={error ? () => api.refresh() : undefined}
       />
-      {!pinned && !loading && !error && !chats.length && offset === 0 && (
+      {!pinned && pages[0]?.chats && !error && !chats.size && (
         <p className="px-3 py-2 text-xs text-muted">
           {t("Noch keine Unterhaltungen")}
         </p>
       )}
       <ul aria-label={label}>
-        {chats.slice(0, chatPageSize).map((chat) => (
+        {[...chats.values()].map((chat) => (
           <li key={chat.id} className="flex min-w-0 items-center">
             <Link
               href={chatHref(chat.id)}
@@ -327,34 +339,43 @@ function ChatHistoryGroup({
           </li>
         ))}
       </ul>
-      {(offset > 0 || chats.length > chatPageSize) && (
-        <div className="flex justify-between gap-3">
-          <Button
-            variant="ghost"
-            size="sm"
-            isDisabled={offset === 0}
-            onPress={() =>
-              setOffset((value) => Math.max(0, value - chatPageSize))
-            }
-          >
-            {t("Zurück")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            isDisabled={chats.length <= chatPageSize}
-            onPress={() => setOffset((value) => value + chatPageSize)}
-          >
-            {t("Weiter")}
-          </Button>
-        </div>
-      )}
+      <MoreButton batch={{ hasMore, showMore }} />
       {renaming && (
         <RenameConversation
           agent={renaming}
           onClose={() => setRenaming(undefined)}
         />
       )}
-    </details>
+    </div>
   );
+  return (
+    <>
+      {subscriptions}
+      {content}
+    </>
+  );
+}
+
+type ChatHistoryPageData = { chats?: Chat[]; error: string };
+
+function ChatHistoryPage({
+  index,
+  pinned,
+  receive,
+}: {
+  index: number;
+  pinned: boolean;
+  receive: (index: number, page: ChatHistoryPageData) => void;
+}) {
+  const { data, error } = useQuery<{ shortChats: Chat[] }>(
+    `query($limit:Int!,$offset:Int!,$pinned:Boolean!){
+      shortChats(limit:$limit,offset:$offset,pinned:$pinned){id name status}
+    }`,
+    { limit: chatPageSize + 1, offset: index * chatPageSize, pinned },
+  );
+  useEffect(
+    () => receive(index, { chats: data?.shortChats, error }),
+    [data, error, index, receive],
+  );
+  return null;
 }

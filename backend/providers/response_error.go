@@ -55,7 +55,6 @@ type ResponseError struct {
 	Message string
 	Param   string
 	Reason  string
-	status  int
 	usage   Result
 }
 
@@ -108,17 +107,11 @@ func responseFailure(envelope map[string]any) *ResponseError {
 	if code == "" {
 		code = asString(detail["type"])
 	}
-	status := asInt(envelope["status"])
-	if status == 0 {
-		status = asInt(envelope["status_code"])
-	}
-
 	failure := &ResponseError{
 		Code:    code,
 		Message: asString(detail["message"]),
 		Param:   asString(detail["param"]),
 		Reason:  asString(asObject(response["incomplete_details"])["reason"]),
-		status:  status,
 	}
 	if IsOutputLimitError(failure) {
 		readUsage(&failure.usage, response, protocolResponses)

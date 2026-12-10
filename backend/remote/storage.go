@@ -113,17 +113,32 @@ func (manager *Manager) PrepareStorage(
 			return nil, fmt.Errorf("prepare storage %s: %w", volume.ID, err)
 		}
 
-		mounts = append(
-			mounts,
-			domain.StorageMount{
-				ID:        volume.ID,
-				HostPath:  directory,
-				GuestPath: "/mnt/zentrale-storage/" + volume.ID,
-			},
-		)
+		mounts = append(mounts, storageMount(volume, directory))
 	}
 
 	return mounts, nil
+}
+
+// KnownStorageMounts reuses the exports of a prepared project without
+// provisioning storage or changing the running guest's mount configuration.
+func (manager *Manager) KnownStorageMounts(project domain.Project, machine domain.Machine) ([]domain.StorageMount, error) {
+	var mounts []domain.StorageMount
+	for _, volume := range machine.Storage {
+		var binding workspaceBinding
+		if err := manager.Connector.Store.Load("project_storage", storageBindingID(project.ID, machine.ID, volume), &binding); err != nil {
+			return nil, err
+		}
+		directory := binding.Directories[machine.ID]
+		if directory == "" {
+			return nil, fmt.Errorf("project storage %s has not been prepared on this machine", volume.ID)
+		}
+		mounts = append(mounts, storageMount(volume, directory))
+	}
+	return mounts, nil
+}
+
+func storageMount(volume domain.StorageVolume, directory string) domain.StorageMount {
+	return domain.StorageMount{ID: volume.ID, HostPath: directory, GuestPath: "/mnt/zentrale-storage/" + volume.ID}
 }
 
 func storageBindingID(projectID, machineID string, volume domain.StorageVolume) string {

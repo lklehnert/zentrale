@@ -66,7 +66,7 @@ func TestUsageLimitsReserveAcrossChatAndProjectBeforeProviderCall(t *testing.T) 
 
 	select {
 	case request := <-started:
-		if !request.SingleAttempt || request.MaxOutputTokens <= 0 || request.MaxOutputTokens >= quota {
+		if request.MaxOutputTokens <= 0 || request.MaxOutputTokens >= quota {
 			t.Fatalf("provider call lacks a one-attempt output bound: %+v", request)
 		}
 	case err := <-done:
@@ -87,73 +87,6 @@ func TestUsageLimitsReserveAcrossChatAndProjectBeforeProviderCall(t *testing.T) 
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("got %d provider calls, want one", got)
-	}
-}
-
-func TestUsageLimitsFailClosedWhenPricesOrOutputBoundsUnavailable(t *testing.T) {
-	var calls int
-	provider := providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		calls++
-		return providers.Result{Text: "done", UsageKnown: true, InputTokens: 2, OutputTokens: 1}, nil
-	})
-	engine, chat, _ := quotaTestEngine(t, domain.User{MonthlyCostLimit: 0.05}, provider)
-	paid := providers.Request{Config: domain.Provider{Kind: "openai"}}
-	if _, err := engine.completeModel(t.Context(), chat.ID, "main", paid); !errors.Is(err, errUnknownPrice) {
-		t.Fatalf("unpriced metered call returned %v", err)
-	}
-	if err := engine.guardOpaqueUsage(chat, paid.Config); !errors.Is(err, errOpaqueUsage) {
-		t.Fatalf("unpriced hosted inference returned %v", err)
-	}
-	if _, err := engine.traceInference(t.Context(), chat.ID, "native_compaction", paid, provider); !errors.Is(err, providers.ErrCompactionUnsupported) {
-		t.Fatalf("native compaction did not fall back: %v", err)
-	}
-
-	fixed := paid
-	fixed.Config.BillingMode = "fixed"
-	if err := engine.guardOpaqueUsage(chat, fixed.Config); err != nil {
-		t.Fatalf("fixed-price operation incorrectly blocked by the dollar cap: %v", err)
-	}
-	if _, err := engine.completeModel(t.Context(), chat.ID, "main", fixed); err != nil {
-		t.Fatalf("fixed-price model incorrectly blocked by the dollar cap: %v", err)
-	}
-	paid.Model = domain.LanguageModel{PricesKnown: true, InputPrice: 1_000_000, OutputPrice: 1_000_000}
-	if _, err := engine.completeModel(t.Context(), chat.ID, "main", paid); !errors.Is(err, errMonthlyCost) {
-		t.Fatalf("known expensive paid call returned %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("got %d provider calls, want only the fixed-price one", calls)
-	}
-}
-
-func TestOutputLimitRetryRespectsMonthlyUsage(t *testing.T) {
-	for _, reportUsage := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unknown usage", true: "spent budget"}[reportUsage], func(t *testing.T) {
-			const quota = 200
-			calls := 0
-			limit := &providers.ResponseError{Reason: "max_output_tokens"}
-			provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-				calls++
-				if calls != 1 || !request.SingleAttempt || request.MaxOutputTokens >= quota || request.MaxOutputTokens <= 0 {
-					t.Fatalf("unexpected provider request: %+v", request)
-				}
-				if reportUsage {
-					return providers.Result{
-						UsageKnown: true, InputTokens: quota - request.MaxOutputTokens, OutputTokens: request.MaxOutputTokens,
-					}, limit
-				}
-				return providers.Result{}, limit
-			})
-			engine, chat, _ := quotaTestEngine(t, domain.User{MonthlyTokenLimit: quota}, provider)
-			engine.liveResponses = make(map[string]domain.LiveResponse)
-			_, message, err := engine.completeVisible(t.Context(), chat.ID, providers.Request{})
-			want := error(limit)
-			if reportUsage {
-				want = errMonthlyTokens
-			}
-			if !errors.Is(err, want) || message.ID != "" || calls != 1 {
-				t.Fatal(message, calls, err)
-			}
-		})
 	}
 }
 

@@ -2,16 +2,13 @@ import { createContext, useContext } from "react";
 import type { Status } from "./generated";
 
 export const SESSION_QUERY =
-  "query{status{needsSetup authenticated githubConnected oidc user{id username name role canCreateProjects}}}";
+  "query{status{needsSetup authenticated oidc user{id username name role canCreateProjects}}}";
 
 // Application-specific WebSocket close code; HTTP handshakes still return 401.
 export const SESSION_EXPIRED = 4401;
 
 export type SessionData = {
-  status: Pick<
-    Status,
-    "needsSetup" | "authenticated" | "githubConnected" | "oidc"
-  > & {
+  status: Pick<Status, "needsSetup" | "authenticated" | "oidc"> & {
     user?: Pick<
       NonNullable<Status["user"]>,
       "id" | "username" | "name" | "role" | "canCreateProjects"

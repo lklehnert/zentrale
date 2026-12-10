@@ -41,10 +41,10 @@ func TestProjectMaintenanceStopsOnlyItsOwnWork(t *testing.T) {
 	if operation := engine.ProjectOperation(main.ProjectID); !operation.Active || operation.Phase != "stopping" {
 		t.Fatal("the project must stay locked until the worker exits", operation)
 	}
-	if _, err := engine.Create(main.ProjectID, "Blocked", main.ProviderID, "approver-provider", ""); !errors.Is(err, errProjectOperationActive) {
+	if _, err := createTestAgent(engine, main.ProjectID, "Blocked", main.ProviderID); !errors.Is(err, errProjectOperationActive) {
 		t.Fatal("new conversations must wait for the operation", err)
 	}
-	if _, err := engine.Create("another-project", "Available", main.ProviderID, "approver-provider", ""); err != nil {
+	if _, err := createTestAgent(engine, "another-project", "Available", main.ProviderID); err != nil {
 		t.Fatal("unrelated conversation blocked", err)
 	}
 	engine.mu.Lock()

@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"path"
 	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
@@ -23,9 +25,10 @@ func (server *Server) workspaceFile(c echo.Context) error {
 		return echo.ErrUnauthorized
 	}
 	query := r.URL.Query()
+	preview := query.Get("preview")
 	// Leave room for the size header in the daemon's 64 MiB output budget.
 	limit := int64((64 << 20) - 4096)
-	switch query.Get("preview") {
+	switch preview {
 	case "text":
 		limit = 2 << 20
 	case "pdf":
@@ -34,9 +37,18 @@ func (server *Server) workspaceFile(c echo.Context) error {
 		limit = 25 << 20
 	}
 	err := server.Engine.ReadWorkspaceFile(r.Context(), c.Param("project"), query.Get("agent"), query.Get("path"), limit, func(name string, size int64, source io.Reader) error {
-		response.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-		response.Header().Set("Content-Type", "application/octet-stream")
-		response.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		headers := response.Header()
+		contentType := "application/octet-stream"
+		if preview == "image" {
+			// Embedded SVGs are images. Any direct navigation remains sandboxed.
+			if detected := mime.TypeByExtension(path.Ext(name)); strings.HasPrefix(detected, "image/") {
+				contentType = detected
+			}
+			headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		}
+		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		headers.Set("Content-Type", contentType)
+		headers.Set("Content-Length", strconv.FormatInt(size, 10))
 		response.WriteHeader(http.StatusOK)
 		_, err := io.CopyN(response, source, size)
 		return err

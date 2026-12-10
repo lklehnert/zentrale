@@ -24,6 +24,9 @@ export function HuggingFaceOAuthSettings({
   const [publicClient, setPublicClient] = useState(
     !connection.oauthConfidential,
   );
+  const [datasetWrite, setDatasetWrite] = useState(
+    Boolean(connection.oauthDatasetWrite),
+  );
   const login = connection.login;
   const redirectUri = browserLoginRedirectURI();
 
@@ -33,7 +36,12 @@ export function HuggingFaceOAuthSettings({
     setClientId(connection.oauthClientId ?? "");
     setPublicClient(!connection.oauthConfidential);
     setSecret("");
-  }, [connection.oauthClientId, connection.oauthConfidential]);
+    setDatasetWrite(Boolean(connection.oauthDatasetWrite));
+  }, [
+    connection.oauthClientId,
+    connection.oauthConfidential,
+    connection.oauthDatasetWrite,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -61,7 +69,14 @@ export function HuggingFaceOAuthSettings({
             void action.run(async () => {
               await api.mutate(
                 `mutation($value:HuggingFaceOAuthConfigInput!){configureHuggingFaceOAuth(value:$value){oauthConfigured}}`,
-                { value: { clientId, clientSecret: secret, publicClient } },
+                {
+                  value: {
+                    clientId,
+                    clientSecret: secret,
+                    publicClient,
+                    datasetWrite,
+                  },
+                },
               );
               setSecret("");
             });
@@ -100,6 +115,25 @@ export function HuggingFaceOAuthSettings({
               <Label>{t("Öffentliche OAuth-App ohne Client-Secret")}</Label>
             </Checkbox.Content>
           </Checkbox>
+          <Checkbox
+            isSelected={datasetWrite}
+            onChange={setDatasetWrite}
+            isDisabled={action.busy}
+          >
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              <Label>{t("Dataset-Uploads erlauben")}</Label>
+            </Checkbox.Content>
+          </Checkbox>
+          {datasetWrite && (
+            <p className="text-sm leading-6 text-muted">
+              {t(
+                "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.",
+              )}
+            </p>
+          )}
           {!publicClient && (
             <TextField
               type="password"

@@ -31,10 +31,14 @@ func (engine *Engine) RenameAgent(agentID, name string) error {
 	}
 
 	fields := map[string]any{"name": name}
+	var err error
 	if record.ChatOwnerID != "" {
 		fields["chatNamed"] = true
+		err = engine.Store.PatchShortChat(agentID, fields)
+	} else {
+		err = engine.Store.Patch("agent", agentID, fields)
 	}
-	if err := engine.Store.Patch("agent", agentID, fields); err != nil {
+	if err != nil {
 		return err
 	}
 

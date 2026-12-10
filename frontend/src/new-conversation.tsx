@@ -37,9 +37,8 @@ export function NewConversation({
   const [models, setModels] = useState<{
     projectId: string;
     main?: ModelSelection;
-    approver?: ModelSelection;
   }>();
-  const [picking, setPicking] = useState<"main" | "approver">();
+  const [picking, setPicking] = useState(false);
   const [githubUrl, setGitHubUrl] = useState("");
   const [separateWorktree, setSeparateWorktree] = useState(false);
   const active = useRef(true);
@@ -59,7 +58,7 @@ export function NewConversation({
   >(
     `query($projectId:String!){
       modelProviders(projectId:$projectId,includePersonal:true){id name personal}
-      modelDefaults(projectId:$projectId){main{modelId} approver{modelId}}
+      modelDefaults(projectId:$projectId){main{modelId}}
     }`,
     { projectId: permittedID },
     { enabled: Boolean(permittedID) },
@@ -77,19 +76,15 @@ export function NewConversation({
   }, []);
 
   const defaults = catalog.data?.modelDefaults;
-  const ready = Boolean(defaults?.main.modelId && defaults?.approver.modelId);
-  const canCreate = Boolean(
-    (selection?.main ?? defaults?.main)?.modelId &&
-    (selection?.approver ?? defaults?.approver)?.modelId,
-  );
+  const ready = Boolean(defaults?.main.modelId);
+  const canCreate = Boolean((selection?.main ?? defaults?.main)?.modelId);
   const create = async (id: string, choices?: typeof selection) => {
     const result = await api.mutate<{ createAgent: Agent }>(
-      "mutation($projectId:String!,$name:String!,$main:ModelChoiceInput,$approver:ModelChoiceInput,$githubUrl:String,$separateWorktree:Boolean){createAgent(projectId:$projectId,name:$name,main:$main,approver:$approver,githubUrl:$githubUrl,separateWorktree:$separateWorktree){id}}",
+      "mutation($projectId:String!,$name:String!,$main:ModelChoiceInput,$githubUrl:String,$separateWorktree:Boolean){createAgent(projectId:$projectId,name:$name,main:$main,githubUrl:$githubUrl,separateWorktree:$separateWorktree){id}}",
       {
         projectId: id,
         name: t("Neue Unterhaltung"),
         main: choices?.main,
-        approver: choices?.approver,
         githubUrl: githubUrl.trim() || undefined,
         separateWorktree,
       },
@@ -143,7 +138,7 @@ export function NewConversation({
               </div>
             }
           >
-            {t("Für Hauptagent und Auto-Approver wird je ein Modell benötigt.")}
+            {t("Modell auswählen")}
           </Empty>
         ) : (
           <form
@@ -213,21 +208,16 @@ export function NewConversation({
               </span>
             </label>
             {privateProviders.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {(["main", "approver"] as const).map((role) => (
-                  <Button
-                    key={role}
-                    type="button"
-                    variant="secondary"
-                    onPress={() => setPicking(role)}
-                  >
-                    {t(role === "main" ? "Hauptagent" : "Auto-Approver")}:{" "}
-                    {selection?.[role]?.modelId ||
-                      defaults?.[role]?.modelId ||
-                      t("Standard")}
-                  </Button>
-                ))}
-              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onPress={() => setPicking(true)}
+              >
+                {t("Modell")}:{" "}
+                {selection?.main?.modelId ||
+                  defaults?.main?.modelId ||
+                  t("Standard")}
+              </Button>
             )}
             <div className="flex justify-end">
               <Button
@@ -243,12 +233,12 @@ export function NewConversation({
       </div>
       {picking && privateProviders.length > 0 && (
         <ModelChooser
-          title={t(picking === "main" ? "Hauptagent" : "Auto-Approver")}
+          title={t("Modell")}
           providers={privateProviders}
           projectId={permittedID}
-          role={picking}
+          role="main"
           value={
-            selection?.[picking] ?? {
+            selection?.main ?? {
               providerId: "",
               modelId: "",
               reasoningLevel: "",
@@ -258,10 +248,10 @@ export function NewConversation({
             setModels({
               ...selection,
               projectId: permittedID,
-              [picking]: choice,
+              main: choice,
             })
           }
-          onClose={() => setPicking(undefined)}
+          onClose={() => setPicking(false)}
         />
       )}
     </Inspect>

@@ -62,7 +62,15 @@ for (const childView of [false, true]) {
                     id: "layout-message",
                     agentId: selected.id,
                     role: "assistant",
-                    content: "Kurzer Verlauf",
+                    content: childView
+                      ? "Kurzer Verlauf"
+                      : [
+                          "Kurzer Verlauf",
+                          ...Array.from(
+                            { length: 60 },
+                            (_, index) => `Absatz ${index + 1}`,
+                          ),
+                        ].join("\n\n"),
                     wire: "",
                   },
                 ],
@@ -101,13 +109,24 @@ for (const childView of [false, true]) {
       });
       await expect(composer).toBeVisible();
       const projectInput = (await composer.boundingBox())!;
-      const controls = page.getByRole("group", { name: "Agentensteuerung" });
-      await expect(
-        controls.getByRole("region", { name: "Zielstatus" }),
-      ).toHaveCSS("padding", "4px");
-      await expect(
-        controls.getByRole("button", { name: /Arbeitsziel/ }),
-      ).toContainText(goal.objective);
+      const header = page.getByRole("group", { name: "Agentensteuerung" });
+      await expect(header).toHaveCSS("position", "fixed");
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY))
+        .toBeGreaterThan(100);
+      const headerBeforeScroll = (await header.boundingBox())!;
+      await page.mouse.move(900, 400);
+      await page.mouse.wheel(0, -10000);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      await page.mouse.wheel(0, -800);
+      expect((await header.boundingBox())!.y).toBe(headerBeforeScroll.y);
+      expect((await composer.boundingBox())!.y).toBeCloseTo(projectInput.y, 0);
+      await page.getByRole("button", { name: "Projektaktionen" }).click();
+      await page.getByRole("menuitem", { name: "Aktueller Stand" }).click();
+      const controls = page.getByRole("region", { name: "Zielstatus" });
+      await expect(controls).toBeVisible();
+      await expect(controls).toContainText(goal.objective);
+      await page.keyboard.press("Escape");
       await expect(
         page
           .locator("[data-transcript-item]")

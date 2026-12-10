@@ -63,24 +63,14 @@ func (server *Server) side(request echo.Context) error {
 
 	ctx, cancel := context.WithTimeout(request.Request().Context(), 30*time.Minute)
 	defer cancel()
-	var session *agent.SideSession
-	var err error
-	thread := request.QueryParam("thread")
-	switch thread {
-	case "":
-		session, err = server.Engine.OpenSide(ctx, request.Param("agent"))
-	case "new": // Create the durable thread after the handshake succeeds.
-	default:
-		session, err = server.Engine.OpenAttachedSide(ctx, user.ID, request.Param("agent"), thread)
+	if request.QueryParam("thread") != "" {
+		return echo.ErrBadRequest
 	}
+	session, err := server.Engine.OpenSide(ctx, request.Param("agent"))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
-	defer func() {
-		if session != nil {
-			session.Close()
-		}
-	}()
+	defer session.Close()
 
 	upgrader := websocket.Upgrader{CheckOrigin: server.sameOrigin, ReadBufferSize: 1024, WriteBufferSize: 4096}
 	connection, err := upgrader.Upgrade(request.Response(), request.Request(), nil)
@@ -88,14 +78,6 @@ func (server *Server) side(request echo.Context) error {
 		return err
 	}
 	defer connection.Close()
-	if thread == "new" {
-		session, err = server.Engine.OpenAttachedSide(ctx, user.ID, request.Param("agent"), thread)
-		if err != nil {
-			_ = connection.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			_ = connection.WriteJSON(map[string]string{"type": "error", "error": err.Error()})
-			return nil
-		}
-	}
 	changes, unsubscribe := server.Engine.Subscribe()
 	defer unsubscribe()
 	connection.SetReadLimit(20000)
@@ -157,12 +139,7 @@ func (server *Server) side(request echo.Context) error {
 	seen := map[string]bool{}
 	heartbeat := time.NewTicker(5 * time.Second)
 	defer heartbeat.Stop()
-	ready := map[string]any{"type": "ready", "readOnly": true}
-	threadID := session.ThreadID()
-	if threadID != "" {
-		ready["threadId"], ready["recentExchanges"] = threadID, session.RecentExchanges()
-	}
-	if !write(ready) {
+	if !write(map[string]any{"type": "ready", "readOnly": true}) {
 		return nil
 	}
 
@@ -200,14 +177,14 @@ func (server *Server) side(request echo.Context) error {
 				continue
 			}
 			if question.Type != "question" || len(question.ID) == 0 || len(question.ID) > 64 || len(question.Text) > 16000 ||
-				activeID != "" || threadID == "" && seen[question.ID] {
+				activeID != "" || seen[question.ID] {
 				if !write(map[string]any{"type": "error", "id": question.ID, "error": "Question invalid, duplicated or another answer is still running."}) {
 					return nil
 				}
 				continue
 			}
 
-			if len(seen) >= 64 && !seen[question.ID] {
+			if len(seen) >= 64 {
 				write(map[string]any{"type": "error", "error": "Socket question limit reached; reopen the side conversation."})
 				return nil
 			}
@@ -220,7 +197,7 @@ func (server *Server) side(request echo.Context) error {
 			go func(question sideQuestion, answerContext context.Context) {
 				defer inference.Done()
 				defer stopAnswer()
-				text, err := session.AskWithID(answerContext, question.ID, question.Text, func(update agent.SideUpdate) {
+				text, err := session.AskContext(answerContext, question.Text, func(update agent.SideUpdate) {
 					write(map[string]any{"type": update.Type, "id": question.ID, "text": update.Text})
 				})
 				select {

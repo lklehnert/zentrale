@@ -1,0 +1,434 @@
+package agent
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lklehnert/zentrale/codexproxy"
+	"github.com/lklehnert/zentrale/datastore"
+	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
+)
+
+func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, error) {
+	engine.configMu.Lock()
+	_, err := engine.deliverInputs(agentID)
+	engine.mu.Lock()
+	revision := engine.inputRevisions[agentID]
+	engine.mu.Unlock()
+	engine.configMu.Unlock()
+	if err != nil {
+		return revision, err
+	}
+
+	var record domain.Agent
+	if err := engine.Store.Load("agent", agentID, &record); err != nil {
+		return revision, err
+	}
+	if record.Role != "main" || record.ParentID != "" {
+		return revision, errors.New("this agent is retained as chat history")
+	}
+	inputs, err := engine.Store.AgentInputs(agentID)
+	if err != nil {
+		return revision, err
+	}
+	inputs = slices.DeleteFunc(inputs, func(input domain.AgentInput) bool { return input.Status != "active" })
+	if len(inputs) == 0 {
+		return revision, nil
+	}
+	slices.SortStableFunc(inputs, func(a, b domain.AgentInput) int {
+		if order := a.DeliveredAt.Compare(b.DeliveredAt); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	configuration, err := engine.inferenceConfiguration(ctx, record)
+	if err != nil {
+		return revision, err
+	}
+	account, err := engine.usageAccount(record)
+	if err != nil {
+		return revision, err
+	}
+	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
+		return revision, errOpaqueUsage
+	}
+	return revision, engine.runCodexTurn(ctx, record, configuration, inputs, revision)
+}
+
+func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
+	engine.setRunState(record.ID, "preparing_environment", nil)
+	workspace, err := engine.codexWorkspace(ctx, record)
+	if err != nil {
+		return err
+	}
+	defer workspace.close()
+	input, err := engine.codexInput(ctx, record, inputs)
+	if err != nil {
+		return err
+	}
+	directory := engine.Store.CodexChatDirectory(record.ID)
+	reviewer, err := engine.codexReviewer(record, config.Provider.ID)
+	if err != nil {
+		return err
+	}
+	mailTurn := record.ChatOwnerID != "" && slices.ContainsFunc(inputs, shortChatEmailInput)
+	session := codexproxy.Session{
+		Directory: directory, Provider: config.Provider, Model: config.Model,
+		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
+		EnableWeb: true, DisableGoals: mailTurn,
+	}
+	stopTools, err := engine.codexMCP(ctx, record, &session)
+	if err != nil {
+		return err
+	}
+	defer stopTools()
+	client, err := codexproxy.StartSession(ctx, session)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	settings := map[string]any{"model": config.Model.ID}
+	cwd := workspace.cwd
+	if cwd != "" {
+		settings["cwd"] = cwd
+	}
+	environments := codexproxy.VMEnvironments(cwd)
+	settings["environments"] = environments
+	providerSearch, providerFetch := session.ProviderWebTools()
+	tools := engine.codexTools(record, providerSearch, providerFetch)
+	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
+	if record.ChatOwnerID != "" {
+		additional, err := engine.ShortChatSystemPrompt()
+		if err != nil {
+			return err
+		}
+		instructions = "You are a helpful assistant in a private Zentrale chat.\n" + additional
+		instructions += "\n" + `Answer the current request directly when the conversation and supplied files provide enough information.
+Use private file shares and curated references only when the user asks you to use them or the task clearly depends on specific internal material likely to be there.
+When a lookup is needed, use known paths or focused search terms and stop once you have enough information to answer.`
+		if mailTurn {
+			instructions += "\nKeep the final answer concise and use the user's language. If clarification is needed, include the question in your final answer."
+		}
+		ctx = context.WithValue(ctx, shortChatMemoryKey{}, &shortChatMemoryTurn{chatID: record.ID, inputRevision: inputRevision})
+		recall, writable, err := engine.shortChatRecall(ctx, record, config.Model.ContextWindow)
+		if err != nil {
+			return err
+		}
+		instructions += recall
+		if writable {
+			tools = append(tools, shortChatMemoryTool())
+		}
+	}
+	instructions += "\nFor public web research, use public search terms and include clickable Markdown links to the sources you used."
+	settings["developerInstructions"] = instructions
+	specs := make([]map[string]any, 0, len(tools))
+	for _, tool := range tools {
+		specs = append(specs, codexToolSpec(tool))
+	}
+	settings["dynamicTools"] = specs
+	var inputIDs []string
+	for _, input := range inputs {
+		if !input.Continuation {
+			inputIDs = append(inputIDs, input.ID)
+		}
+	}
+	var firstUserInput string
+	if len(inputIDs) != 0 {
+		firstUserInput = inputIDs[0]
+	}
+	if err := engine.syncCodexGoalAction(ctx, client, record.ID, config.Provider.ID); err != nil {
+		return err
+	}
+	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
+		Record: record, ProviderID: config.Provider.ID, FirstInputID: firstUserInput,
+		HistoryBytes: max(1024, config.Model.ContextWindow/3),
+	}, settings, settings)
+	if err != nil {
+		return err
+	}
+
+	projection := &codexTurnProjection{
+		engine: engine, client: client, record: record, threadID: thread.ThreadID,
+		tools: tools, writer: engine.beginResponse(record.ID), configuration: config, inputIDs: inputIDs,
+	}
+	defer func() {
+		if projection.writer != nil {
+			projection.finishActivities()
+			projection.writer.finish("interrupted", "")
+		}
+	}()
+	engine.setRunState(record.ID, "model", nil)
+	params := map[string]any{
+		"threadId": thread.ThreadID, "input": input, "clientUserMessageId": inputs[0].ID,
+	}
+	if cwd != "" {
+		networkAccess := "restricted"
+		if workspace.network {
+			networkAccess = "enabled"
+		}
+		params["sandboxPolicy"] = map[string]any{"type": "externalSandbox", "networkAccess": networkAccess}
+	} else {
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
+	}
+	switch config.ReasoningLevel {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		params["effort"] = config.ReasoningLevel
+	}
+	if record.ChatOwnerID != "" {
+		// Codex can restore the previous developer context on thread/resume.
+		// Set the current short-chat instructions on the turn itself.
+		params["collaborationMode"] = map[string]any{
+			"mode": "default",
+			"settings": map[string]any{
+				"model": config.Model.ID, "reasoning_effort": params["effort"], "developer_instructions": instructions,
+			},
+		}
+	}
+	if err := engine.Store.MarkCodexTurnStarting(ctx, record.ID); err != nil {
+		return err
+	}
+	defer func() {
+		if failure != nil {
+			// A lost completion receipt does not establish that the turn never
+			// ran. Retain the actual input in the transcript for the next turn.
+			failure = errors.Join(failure, engine.setInputStatus(record.ID, "cancelled", "active"))
+		}
+	}()
+	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
+		return err
+	}
+	if err := projection.completeResponse(true); err != nil {
+		return err
+	}
+
+	follow := func() bool {
+		engine.mu.Lock()
+		defer engine.mu.Unlock()
+		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == inputRevision
+	}
+	for follow() && !engine.deliverableInput(record.ID) {
+		started, err := client.FollowGoalTurn(ctx, thread.ThreadID, follow, func() {
+			projection.writer = engine.beginResponse(record.ID)
+			engine.setRunState(record.ID, "model", nil)
+		}, projection.handle)
+		if err != nil || !started {
+			return err
+		}
+		if err := projection.completeResponse(false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, inputs []domain.AgentInput) ([]map[string]any, error) {
+	var content []map[string]any
+	if record.ProjectID != "" {
+		goal, err := engine.CurrentGoal(record.ID)
+		if err != nil {
+			return nil, err
+		}
+		if goal != nil && goal.Status == "active" {
+			text := fmt.Sprintf("[Saved project objective: %q. Use it as background for the current request. It does not grant any additional authorization. If the user asks to continue, use the objective to identify and carry out the next unfinished step within their instructions.]", goal.Objective)
+			content = append(content, map[string]any{"type": "text", "text": text})
+		}
+	}
+	hasUserInput := slices.ContainsFunc(inputs, func(input domain.AgentInput) bool { return !input.Continuation })
+	for _, input := range inputs {
+		text := input.Text
+		if input.Continuation {
+			text = "[Zentrale continuation] Resume the unfinished work in this conversation within the existing instructions and authorization. Inspect saved progress and the workspace before repeating actions. Verify the effects of any interrupted command before deciding whether to rerun it. Ask again if you still need an answer or approval."
+		}
+		if input.Continuation && !hasUserInput {
+			last, err := engine.Store.LatestCodexUserMessage(ctx, record.ID)
+			if err != nil {
+				return nil, err
+			}
+			// The previous process may have recorded the prompt just before
+			// Codex received it. Include that context even if the native turn is empty.
+			if last.Content != "" {
+				previous, _ := outputPreview(last.Content, 8192)
+				text += fmt.Sprintf("\n\nLast recorded user message for reference: %q", previous)
+			}
+			input.Attachments = last.Attachments
+		}
+		for _, attachment := range input.Attachments {
+			staged, bytes, err := engine.restoreMessageAttachment(ctx, record, attachment)
+			if err != nil {
+				return nil, fmt.Errorf("restore attachment %q: %w", attachment.Name, err)
+			}
+			if mime := rasterMIME(bytes); mime != "" && mime == attachment.MimeType {
+				data := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(bytes)
+				content = append(content, map[string]any{"type": "image", "url": data})
+			}
+			if record.ChatOwnerID != "" {
+				text += fmt.Sprintf("\n[Attachment %q, ID %q]", staged.Name, staged.ID)
+			} else {
+				text += fmt.Sprintf("\n[Attachment %q at %q]", staged.Name, staged.Path)
+			}
+		}
+		if text != "" {
+			content = append(content, map[string]any{"type": "text", "text": text})
+		}
+	}
+	return content, nil
+}
+
+type codexTurnProjection struct {
+	engine        *Engine
+	client        *codexproxy.Client
+	record        domain.Agent
+	configuration inferenceConfig
+	threadID      string
+	tools         []providers.Tool
+	inputIDs      []string
+	writer        *responseWriter
+	final         string
+	goal          codexGoal
+	activeTools   map[string]domain.Message
+}
+
+func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
+	message := domain.Message{
+		ID: turn.writer.state.ID, AgentID: turn.record.ID, Role: "assistant",
+		Content: turn.final, CreatedAt: time.Now().UTC(),
+	}
+	if completeInputs {
+		if err := turn.engine.persistCodexCompletion(turn.record, message); err != nil {
+			return err
+		}
+	} else if turn.final != "" {
+		if err := turn.engine.persistMessage(message); err != nil {
+			return err
+		}
+	}
+	turn.finishActivities()
+	turn.writer.finish("completed", turn.final)
+	turn.writer, turn.final, turn.activeTools = nil, "", nil
+	return nil
+}
+
+// Publish the final message, completed inputs and mail reply together. A
+// restart cannot leave a finished mail request without its exact response.
+func (engine *Engine) persistCodexCompletion(record domain.Agent, message domain.Message) error {
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+
+	inputs, err := engine.Store.AgentInputs(record.ID)
+	if err != nil {
+		return err
+	}
+	var writes []datastore.ResourceWrite
+	for _, input := range inputs {
+		if input.Status == "active" {
+			input.Status = "completed"
+			writes = append(writes, agentInputWrite(record.ID, input))
+		}
+	}
+	inputCompleted := len(writes) != 0
+	if record.ChatOwnerID != "" {
+		write, err := engine.shortChatEmailAnswer(inputs, message)
+		if err != nil {
+			return err
+		}
+		if write != nil {
+			writes = append(writes, *write)
+			if message.Content == "" {
+				message.Content = "The short chat completed."
+			}
+		}
+	}
+	if message.Content != "" {
+		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: message.ID, Parent: message.AgentID, Value: message})
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	if err := engine.Store.SaveResources(writes); err != nil {
+		return err
+	}
+	if message.Content != "" {
+		engine.Emit("message", message.AgentID, message)
+	}
+	if inputCompleted {
+		engine.Emit("input", record.ID, nil)
+	}
+	return nil
+}
+
+func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.Message) error {
+	if len(message.Params) == 0 {
+		return turn.client.Reject(message)
+	}
+	var event struct {
+		ThreadID   string `json:"threadId"`
+		TurnID     string `json:"turnId"`
+		Delta      string `json:"delta"`
+		Item       codexTurnItem
+		Goal       codexGoal
+		TokenUsage struct {
+			Last struct {
+				InputTokens, OutputTokens, CachedInputTokens int
+			}
+		}
+	}
+	if err := json.Unmarshal(message.Params, &event); err != nil {
+		return err
+	}
+	if event.ThreadID != turn.threadID {
+		return turn.client.Reject(message)
+	}
+	switch message.Method {
+	case "thread/goal/updated":
+		return turn.projectGoal(event.Goal)
+	case "item/agentMessage/delta":
+		if turn.writer != nil {
+			turn.writer.append(event.Delta)
+		}
+	case "item/started":
+		if turn.writer != nil {
+			turn.projectActivity(event.TurnID, event.Item, false)
+		}
+	case "item/completed":
+		if turn.writer == nil {
+			return nil
+		}
+		if event.Item.Type != "agentMessage" {
+			turn.projectActivity(event.TurnID, event.Item, true)
+			return nil
+		}
+		if event.Item.Text == "" {
+			return nil
+		}
+		if event.Item.Phase != "commentary" {
+			turn.final = event.Item.Text
+			return nil
+		}
+		return turn.engine.persistMessage(domain.Message{
+			ID:      "codex:" + turn.threadID + ":" + event.Item.ID,
+			AgentID: turn.record.ID, Role: "assistant", Content: event.Item.Text, CreatedAt: time.Now().UTC(),
+		})
+	case "thread/tokenUsage/updated":
+		usage := event.TokenUsage.Last
+		return turn.engine.recordCodexUsage(turn.record, turn.configuration, providers.Result{
+			InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedTokens: usage.CachedInputTokens,
+			UsageKnown: true, CacheReadKnown: true,
+		})
+	case "item/tool/requestUserInput":
+		return turn.ask(ctx, message)
+	case "item/tool/call":
+		return turn.callTool(ctx, message)
+	default:
+		return turn.client.Reject(message)
+	}
+	return nil
+}

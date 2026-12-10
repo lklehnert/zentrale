@@ -2,9 +2,7 @@ package agent
 
 import (
 	"context"
-	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
@@ -40,26 +38,4 @@ func TestPublicThreadIncludesDescendantsButNotPrivateOrUnrelatedAgents(t *testin
 		}
 	}
 
-	agents, err := engine.threadAgents(root)
-	if err != nil || len(agents) != 3 {
-		t.Fatal("incorrect public tree", agents, err)
-	}
-
-	message := domain.Message{ID: "message", AgentID: "grandchild", Role: "assistant", Content: "ä😀" + strings.Repeat("data", 2000)}
-	if err := engine.Store.Save("message", message.ID, message.AgentID, message); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := engine.threadHistory(root, map[string]any{"agentId": "grandchild", "messageId": "message", "bytes": 8})
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := result["content"].(string)
-	if !utf8.ValidString(content) || len(content) > 8 || !strings.HasPrefix(message.Content, content) {
-		t.Fatal("slice lost byte bounds or UTF-8 integrity", content)
-	}
-
-	if _, err := engine.threadHistory(root, map[string]any{"messageId": "message"}); err == nil {
-		t.Fatal("message read crossed selected member")
-	}
 }

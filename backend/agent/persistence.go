@@ -1,10 +1,6 @@
 package agent
 
 import (
-	"context"
-	"fmt"
-	"time"
-
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -25,9 +21,6 @@ func (engine *Engine) listAll(kind string, parent *string, fields ...string) ([]
 }
 
 func (engine *Engine) Emit(kind, agentID string, value any) {
-	if kind == "agent" {
-		engine.signalSubagentStatus(agentID)
-	}
 	event, err := engine.Store.AppendEvent(kind, agentID, JSON(value))
 	if err != nil {
 		return
@@ -91,57 +84,8 @@ func (engine *Engine) patchAgent(agentID string, fields map[string]any) error {
 	return nil
 }
 
-func (engine *Engine) saveAgentContext(record domain.Agent) error {
-	return engine.patchAgent(record.ID, map[string]any{
-		"contextStart": record.ContextStart, "contextTokens": record.ContextTokens, "summary": record.Summary,
-	})
-}
-
-func (engine *Engine) appendMessage(agentID, role, content, wire, callID, toolName string, changes ...domain.FileChange) error {
-	message := domain.Message{
-		ID:        NewID(),
-		AgentID:   agentID,
-		Role:      role,
-		Content:   content,
-		Wire:      wire,
-		CallID:    callID,
-		ToolName:  toolName,
-		CreatedAt: time.Now().UTC(),
-	}
-
-	return engine.persistMessage(message, changes, nil)
-}
-
-func (engine *Engine) persistMessage(
-	message domain.Message,
-	changes []domain.FileChange,
-	activities []domain.ToolActivity,
-) error {
+func (engine *Engine) persistMessage(message domain.Message) error {
 	agentID := message.AgentID
-
-	for index, change := range changes {
-		change.ID = message.ID
-
-		if index > 0 {
-			change.ID = fmt.Sprintf("%s-%03d", message.ID, index)
-		}
-
-		change.MessageID = message.ID
-		change.AgentID = agentID
-		change.CreatedAt = message.CreatedAt
-
-		if err := engine.Store.Save("file_change", change.ID, agentID, change); err != nil {
-			return err
-		}
-	}
-
-	if len(activities) > 0 {
-		record := map[string]any{"id": message.ID, "agentId": agentID, "activities": activities}
-		if err := engine.Store.Save("tool_activity", message.ID, agentID, record); err != nil {
-			return err
-		}
-	}
-
 	if err := engine.Store.Save("message", message.ID, agentID, message); err != nil {
 		return err
 	}
@@ -149,8 +93,4 @@ func (engine *Engine) persistMessage(
 	engine.Emit("message", agentID, message)
 
 	return nil
-}
-
-func (engine *Engine) loadHistory(agentID string) ([]domain.Message, error) {
-	return engine.Store.MessageHistory(context.Background(), agentID)
 }

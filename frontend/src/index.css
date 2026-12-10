@@ -59,6 +59,12 @@ body {
   background: var(--background);
 }
 
+@media (min-width: 40rem) {
+  body:has([data-side-drawer]) {
+    --side-drawer-width: min(34rem, 45vw);
+  }
+}
+
 /* Tool logs and model output must wrap even when they contain long identifiers. */
 pre {
   white-space: pre-wrap;

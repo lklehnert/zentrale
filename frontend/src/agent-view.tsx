@@ -104,7 +104,7 @@ export function AgentView({
   );
   const conversationActions: MenuAction[] = [];
   const stop =
-    !readOnly && current?.status === "running"
+    !readOnly && current?.role === "main" && current.status === "running"
       ? () =>
           void action.run(() =>
             api.mutate(
@@ -303,7 +303,7 @@ export function AgentView({
   return (
     <section
       ref={viewport.root}
-      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-[var(--chat-header-space,6rem)]"
+      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-17"
       aria-label={current?.name || t("Agent")}
     >
       {project &&
@@ -314,7 +314,6 @@ export function AgentView({
         <AgentControls
           project={project}
           onProjectDialog={onProjectDialog}
-          headerRef={viewport.header}
           focusAgentSwitcher={Boolean(focusAgentSwitcher)}
           onAgentSwitcherFocus={onAgentSwitcherFocus}
           actions={conversationActions}
@@ -330,7 +329,6 @@ export function AgentView({
         />
       ) : (
         <ChatHeader
-          headerRef={viewport.header}
           status={current?.status}
           onStop={stop}
           busy={action.busy}
@@ -602,22 +600,9 @@ export function AgentView({
       {(readOnly || current?.role !== "main") && (
         <footer
           ref={viewport.readonlyBar}
-          className="fixed inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
+          className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
         >
           <p>{t("Dieser Verlauf ist schreibgeschützt.")}</p>
-          {!readOnly &&
-            !policyBlocked &&
-            current?.role === "subagent" &&
-            !stop && (
-              <Button
-                size="sm"
-                variant="secondary"
-                isPending={action.busy}
-                onPress={resume}
-              >
-                {t("Agent fortsetzen")}
-              </Button>
-            )}
         </footer>
       )}
       {inspectionDialog}

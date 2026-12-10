@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -11,11 +10,17 @@ import (
 )
 
 type ShortChatSettings struct {
-	MachineID      string `json:"machineId"`
-	PoolID         string `json:"poolId"`
-	Local          bool   `json:"local"`
 	RetentionDays  int    `json:"retentionDays"`
 	VMLifetimeDays int    `json:"vmLifetimeDays"`
+	VMTarget       string `json:"vmTarget,omitempty"`
+}
+
+// Persist the target in its existing format so previously selected workspaces remain reachable.
+type shortChatExecutionSettings struct {
+	ShortChatSettings
+	MachineID string `json:"machineId"`
+	PoolID    string `json:"poolId"`
+	Local     bool   `json:"local"`
 }
 
 const (
@@ -34,11 +39,11 @@ func (settings ShortChatSettings) withDefaults() ShortChatSettings {
 	return settings
 }
 
-func (settings ShortChatSettings) enabled() bool {
+func (settings shortChatExecutionSettings) enabled() bool {
 	return settings.Local || settings.MachineID != "" || settings.PoolID != ""
 }
 
-func (settings ShortChatSettings) executionTarget() (machineID, poolID string) {
+func (settings shortChatExecutionSettings) executionTarget() (machineID, poolID string) {
 	if settings.Local {
 		return remote.LocalShortChatMachineID, ""
 	}
@@ -46,17 +51,28 @@ func (settings ShortChatSettings) executionTarget() (machineID, poolID string) {
 }
 
 func (engine *Engine) ShortChatSettings() (ShortChatSettings, error) {
-	var settings ShortChatSettings
-	encoded, err := engine.Store.Setting("short_chat_execution")
-	if err != nil || encoded == "" {
-		return settings.withDefaults(), err
-	}
+	settings, err := engine.shortChatExecutionSettings()
+	return settings.displaySettings(), err
+}
 
-	if err := json.Unmarshal([]byte(encoded), &settings); err != nil {
+func (engine *Engine) shortChatExecutionSettings() (shortChatExecutionSettings, error) {
+	settings, err := engine.loadShortChatExecutionSettings()
+	if err != nil {
 		return settings, err
 	}
-	settings = settings.withDefaults()
+	settings.ShortChatSettings = settings.ShortChatSettings.withDefaults()
 	return settings, settings.validateDays()
+}
+
+func (engine *Engine) loadShortChatExecutionSettings() (shortChatExecutionSettings, error) {
+	var settings shortChatExecutionSettings
+	encoded, err := engine.Store.Setting("short_chat_execution")
+	if err != nil || encoded == "" {
+		return settings, err
+	}
+
+	err = json.Unmarshal([]byte(encoded), &settings)
+	return settings, err
 }
 
 func (settings ShortChatSettings) validateDays() error {
@@ -75,19 +91,45 @@ func (engine *Engine) SaveShortChatSettings(settings ShortChatSettings) (ShortCh
 	if err := settings.validateDays(); err != nil {
 		return settings, err
 	}
-	if settings.Local && (settings.MachineID != "" || settings.PoolID != "") {
-		return settings, errors.New("select one short-chat execution target")
+	saved, err := engine.loadShortChatExecutionSettings()
+	if err != nil {
+		return settings, err
 	}
-	if settings.Local {
-		if err := remote.CheckLocalShortChat(context.Background()); err != nil {
+	if settings.VMTarget != "" && settings.VMTarget != saved.displaySettings().VMTarget {
+		if err := engine.setShortChatVMTarget(&saved, settings.VMTarget); err != nil {
 			return settings, err
 		}
 	}
+	settings.VMTarget = ""
+	saved.ShortChatSettings = settings
+	return saved.displaySettings(), engine.Store.SetSetting("short_chat_execution", JSON(saved))
+}
 
-	if (settings.MachineID != "" && settings.PoolID != "") || strings.Contains(settings.MachineID, "/") {
-		return settings, errors.New("select one machine or one pool")
+func (settings shortChatExecutionSettings) displaySettings() ShortChatSettings {
+	result := settings.ShortChatSettings
+	switch {
+	case settings.Local:
+		result.VMTarget = "local"
+	case settings.MachineID != "":
+		result.VMTarget = "machine:" + settings.MachineID
+	case settings.PoolID != "":
+		result.VMTarget = "pool:" + settings.PoolID
+	default:
+		result.VMTarget = "disabled"
 	}
-	validate := func(id string) error {
+	return result
+}
+
+func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings, target string) error {
+	settings.Local, settings.MachineID, settings.PoolID = false, "", ""
+	kind, id, _ := strings.Cut(target, ":")
+	switch {
+	case target == "disabled":
+		return nil
+	case target == "local":
+		settings.Local = true
+		return nil
+	case kind == "machine" && id != "" && !strings.Contains(id, "/"):
 		if err := engine.Remote.Connector.RequireWorkTarget(id); err != nil {
 			return err
 		}
@@ -95,42 +137,27 @@ func (engine *Engine) SaveShortChatSettings(settings ShortChatSettings) (ShortCh
 		if err != nil {
 			return err
 		}
-		_, err = remote.ShortChatMachine(machine)
-		return err
-	}
-	if settings.MachineID != "" {
-		if err := validate(settings.MachineID); err != nil {
-			return settings, err
+		if _, err := remote.ShortChatMachine(machine); err != nil {
+			return err
 		}
-	}
-	if settings.PoolID != "" {
+		settings.MachineID = id
+		return nil
+	case kind == "pool" && id != "":
 		var pool domain.Pool
-		if err := engine.Store.Load("pool", settings.PoolID, &pool); err != nil {
-			return settings, err
+		if err := engine.Store.Load("pool", id, &pool); err != nil {
+			return err
 		}
 		if pool.OwnerID != "" {
-			return settings, errors.New("shared short chats require a global pool")
+			return errors.New("shared short chats require a global pool")
 		}
-		eligible := 0
-		for _, machine := range pool.Machines {
-			if machine.JumpHostOnly {
-				continue
+		for _, eligible := range remote.ShortChatPoolMembers(pool) {
+			if eligible {
+				settings.PoolID = id
+				return nil
 			}
-			if err := validate(pool.ID + "/" + machine.ID); err != nil {
-				return settings, err
-			}
-			eligible++
 		}
-		if eligible == 0 {
-			return settings, errors.New("the pool has no short-chat execution target")
-		}
+		return errors.New("the pool has no short-chat MicroVM target")
+	default:
+		return errors.New("select a valid short-chat VM target")
 	}
-
-	if err := engine.Store.SetSetting("short_chat_execution", JSON(settings)); err != nil {
-		return settings, err
-	}
-	if settings.Local {
-		engine.workers.Go(engine.prewarmLocalShortChatBase)
-	}
-	return settings, nil
 }

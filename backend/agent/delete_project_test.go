@@ -15,11 +15,8 @@ import (
 
 func TestProjectDeletionIncludesAllAgentFamiliesAndSources(t *testing.T) {
 	engine, main := testEngine(t, nil)
-	child, err := engine.Create(main.ProjectID, "Child", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := engine.Create(main.ProjectID, "Another conversation", main.ProviderID, "approver-provider", "")
+	child := seedLegacyChild(t, engine, main, "Child")
+	second, err := createTestAgent(engine, main.ProjectID, "Another conversation", main.ProviderID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,15 +35,15 @@ func TestProjectDeletionIncludesAllAgentFamiliesAndSources(t *testing.T) {
 	if err := engine.Delete("project", main.ProjectID); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{main.ID, main.ApproverID, child.ID, child.ApproverID, second.ID, second.ApproverID} {
+	for _, id := range []string{main.ID, main.ApproverID, child.ID, second.ID} {
 		var record domain.Agent
 		if err := engine.Store.Load("agent", id, &record); err == nil {
 			t.Fatal("orphaned agent", id)
 		}
 	}
 	waitForProjectPurge(t, engine, main.ProjectID)
-	for _, id := range []string{main.ID, main.ApproverID, child.ID, child.ApproverID, second.ID, second.ApproverID} {
-		history, err := engine.loadHistory(id)
+	for _, id := range []string{main.ID, main.ApproverID, child.ID, second.ID} {
+		history, err := engine.Store.MessageHistory(t.Context(), id)
 		if err != nil || len(history) != 0 {
 			t.Fatal("orphaned history", id, err)
 		}
@@ -109,7 +106,7 @@ func TestProjectDeletionAllowsOtherProjectsToWriteDuringPurge(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	other, err := engine.Create("unrelated", "Unrelated conversation", main.ProviderID, "approver-provider", "")
+	other, err := createTestAgent(engine, "unrelated", "Unrelated conversation", main.ProviderID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +117,7 @@ func TestProjectDeletionAllowsOtherProjectsToWriteDuringPurge(t *testing.T) {
 		t.Fatal("unrelated write did not finish during the purge", pending, err)
 	}
 	waitForProjectPurge(t, engine, main.ProjectID)
-	history, err := engine.loadHistory(other.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), other.ID)
 	if err != nil || len(history) != 1 || history[0].Content != "new message" {
 		t.Fatal("unrelated message was lost", history, err)
 	}
@@ -146,7 +143,7 @@ func TestProjectDeletionRejectsBusyWorkBeforeDeletingAnyFamily(t *testing.T) {
 	for _, busy := range []string{"worker", "job", "preparation", "editor"} {
 		t.Run(busy, func(t *testing.T) {
 			engine, main := testEngine(t, nil)
-			other, err := engine.Create(main.ProjectID, "Idle", main.ProviderID, "approver-provider", "")
+			other, err := createTestAgent(engine, main.ProjectID, "Idle", main.ProviderID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +169,7 @@ func TestProjectDeletionRejectsBusyWorkBeforeDeletingAnyFamily(t *testing.T) {
 			if err == nil || (!strings.Contains(err.Error(), "stop the project") && !strings.Contains(err.Error(), "editor is still starting")) {
 				t.Fatal("busy project was removed", err)
 			}
-			for _, id := range []string{main.ID, other.ID, main.ApproverID, other.ApproverID} {
+			for _, id := range []string{main.ID, other.ID, main.ApproverID} {
 				var record domain.Agent
 				if err := engine.Store.Load("agent", id, &record); err != nil {
 					t.Fatal("partial deletion", id, err)

@@ -81,7 +81,7 @@ export function Notifications() {
           variant: "warning",
           actionProps: {
             children: t("Seite neu laden"),
-            onPress: () => location.reload(),
+            onPress: () => void api.reloadWhenReachable(),
           },
         },
         { timeout: 0 },

@@ -151,98 +151,33 @@ test.beforeAll(async () => {
       return;
     }
 
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-
-    const body = JSON.parse(Buffer.concat(chunks).toString());
-    const isApprover = body.instructions?.includes("independent auto-approval");
-    const hasResults = body.input?.some(
-      (item: { type?: string }) => item.type === "function_call_output",
-    );
-    let output;
-    if (body.instructions?.includes("goal_completion_review")) {
-      output = [
-        {
-          type: "message",
-          role: "assistant",
-          content: [
-            {
-              type: "output_text",
-              text: JSON.stringify({
-                status: "complete",
-                reason: "Fixture task finished",
-                evidence: "The fixture actions and saved note were checked",
-              }),
-            },
-          ],
-        },
-      ];
-    } else if (isApprover) {
-      output = [
-        {
-          type: "message",
-          role: "assistant",
-          content: [
-            {
-              type: "output_text",
-              text: JSON.stringify({
-                allowed: false,
-                reason: "Nicht durch den Auftrag gedeckt",
-                blanket: false,
-              }),
-            },
-          ],
-        },
-      ];
-    } else if (hasResults) {
-      output = [
-        {
-          type: "message",
-          role: "assistant",
-          content: [
-            { type: "output_text", text: "Die Aufgabe ist abgeschlossen." },
-          ],
-        },
-      ];
-    } else {
-      output = [
-        {
-          type: "function_call",
-          call_id: "note-call",
-          name: "harness",
-          arguments: JSON.stringify({
-            action: "note_save",
-            arguments: JSON.stringify({
-              title: "Arbeitsplan",
-              content: "Dieser Plan überlebt die Kontextverdichtung.",
-            }),
-          }),
-        },
-        {
-          type: "function_call",
-          call_id: "command-call",
-          name: "harness",
-          arguments: JSON.stringify({
-            action: "exec",
-            arguments: JSON.stringify({
-              command: "echo test",
-              timeout_ms: 5000,
-            }),
-          }),
-        },
-      ];
+    if (request.method !== "POST" || request.url !== "/responses") {
+      response.writeHead(404).end();
+      return;
     }
-
-    response.setHeader("Content-Type", "application/json");
-    response.end(
-      JSON.stringify({
-        output,
-        usage: {
-          input_tokens: 100,
-          output_tokens: 20,
-          input_tokens_details: { cached_tokens: 60 },
+    for await (const _chunk of request) {
+      // The fixture only emits a fixed response for this integration.
+    }
+    const reply = {
+      type: "message",
+      id: "fixture-message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "Der Kurzchat funktioniert." }],
+    };
+    const events = [
+      { type: "response.created", response: { id: "fixture-response" } },
+      { type: "response.output_item.done", item: reply },
+      {
+        type: "response.completed",
+        response: {
+          id: "fixture-response",
+          usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
         },
-      }),
+      },
+    ];
+    response.setHeader("Content-Type", "text/event-stream");
+    response.end(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
     );
   });
   await new Promise<void>((resolve) =>
@@ -263,7 +198,7 @@ test.afterAll(async () => {
   );
 });
 
-test("setup, configuration, agents, approvals and responsive navigation", async ({
+test("setup, project creation, Codex short chat and responsive navigation", async ({
   page,
 }, testInfo) => {
   const errors: string[] = [];
@@ -445,84 +380,47 @@ test("setup, configuration, agents, approvals and responsive navigation", async 
 
   await expect(page.getByLabel("Aufgabe oder neue Instruktion")).toBeVisible();
 
-  await page
-    .getByLabel("Aufgabe oder neue Instruktion")
-    .fill("Prüfe den Ablauf und speichere eine Notiz.");
-  await page.getByLabel("Aufgabe oder neue Instruktion").press("Enter");
-
-  await expect(
-    page
-      .getByRole("list", { name: /Nachrichten und/ })
-      .getByText("Die Aufgabe ist abgeschlossen.", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/^Nicht durch den Auftrag gedeckt \(approvalId:/),
-  ).toBeHidden();
-  await page
-    .getByRole("button", { name: /Befehl ausführen.*echo test.*Abgelehnt/ })
-    .click();
-  await expect(
-    page.getByText(/^Nicht durch den Auftrag gedeckt \(approvalId:/),
-  ).toBeVisible();
-
-  await openChatContext(page);
-  const detailsDialog = page.getByRole("dialog", { name: "Kontextfenster" });
-
-  await expect(
-    detailsDialog.getByText("Nicht durch den Auftrag gedeckt", { exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    detailsDialog.getByText(
-      "Der Kontext wird bei Bedarf automatisch verdichtet.",
-    ),
-  ).toBeVisible();
-
-  await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "Projektaktionen", exact: true })
-    .click();
-  await expect(
-    page.getByRole("menuitem", { name: "Auto-Approver ↗", exact: true }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Escape");
-
-  // Approver conversations remain addressable and read-only; the redundant
-  // navigation links are deliberately no longer part of the actions menu.
-  const location = new URL(page.url());
-  const projectRoute = location.hash.split("?")[0];
-  const projectId = projectRoute.split("/").at(-1)!;
+  const projectURL = page.url();
+  const projectId = new URL(projectURL).hash.split("?")[0].split("/").at(-1)!;
   const response = await page.request.post("/graphql", {
     data: {
-      query: "query($id:String!){agents(projectId:$id){id role name}}",
+      query:
+        "query($id:String!){agents(projectId:$id){id role providerId modelId}}",
       variables: { id: projectId },
     },
   });
   const result = await response.json();
   expect(result.errors).toBeUndefined();
-  const sessions: { id: string; role: string; name: string }[] =
-    result.data.agents;
-  const approver = sessions.find((item) => item.role === "approver");
-  const main = sessions.find((item) => item.role === "main");
-  expect(approver).toBeDefined();
-  expect(main).toBeDefined();
-  await page.goto(
-    `${location.origin}${location.pathname}${projectRoute}?agent=${approver!.id}`,
-  );
+  expect(
+    result.data.agents.map((entry: { role: string }) => entry.role),
+  ).toEqual(["main"]);
+  const [{ providerId, modelId }] = result.data.agents;
+  const defaults = await page.request.post("/graphql", {
+    data: {
+      query:
+        "mutation($input:ModelDefaultsInput!){setModelDefaults(input:$input)}",
+      variables: { input: { main: { providerId, modelId } } },
+    },
+  });
+  expect((await defaults.json()).errors).toBeUndefined();
+
+  await page.goto("/#/chats");
+  await page
+    .getByRole("textbox", { name: "Nachricht", exact: true })
+    .fill("Prüfe den Kurzchat.");
+  await page
+    .getByRole("textbox", { name: "Nachricht", exact: true })
+    .press("Enter");
   await expect(
-    page.getByRole("button", { name: /^Agent wechseln:/ }),
+    page.getByText("Der Kurzchat funktioniert.", { exact: true }),
   ).toBeVisible();
 
+  await openChatContext(page, false);
   await expect(
-    page.getByLabel("Aufgabe oder neue Instruktion"),
-  ).not.toBeVisible();
-
-  await page.getByRole("button", { name: /^Agent wechseln:/ }).click();
-  await page
-    .getByRole("menuitemradio", {
-      name: main!.name,
-      exact: true,
-    })
-    .click();
+    page.getByRole("dialog", { name: "Kontextfenster" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.goto(projectURL);
   await expect(page.getByLabel("Aufgabe oder neue Instruktion")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("desktop.png"),

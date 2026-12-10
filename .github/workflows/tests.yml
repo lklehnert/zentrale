@@ -53,6 +53,8 @@ jobs:
       - name: Install native test dependencies
         run: |
           sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
+      - name: Install pinned Codex
+        run: sh ../.github/scripts/install-test-codex.sh
       - name: Verify Go modules
         run: |
           go mod download
@@ -140,6 +142,8 @@ jobs:
           sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
       - name: Install locked frontend dependencies
         run: npm ci
+      - name: Install pinned Codex
+        run: sh ../.github/scripts/install-test-codex.sh
       - name: Check formatting and types
         run: |
           node ../.github/scripts/test_report_browser_tests.mjs
@@ -231,7 +235,7 @@ jobs:
           trap 'docker logs zentrale-ci || true; docker rm -f zentrale-ci >/dev/null 2>&1 || true' EXIT
           docker run --detach --name zentrale-ci \
             --publish 127.0.0.1:18082:8080 zentrale:ci -db :memory:
-          docker exec zentrale-ci sh -ec 'command -v file && command -v strings'
+          docker exec zentrale-ci sh -ec 'command -v file && command -v strings && codex-code-mode-host --help >/dev/null'
           ready=0
           for attempt in $(seq 1 60); do
             if curl --fail --silent --max-time 2 http://127.0.0.1:18082/ >/dev/null; then

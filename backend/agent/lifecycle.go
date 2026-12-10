@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -13,39 +12,14 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func (engine *Engine) Create(projectID, name, providerID, approverProviderID, parentID string) (domain.Agent, error) {
-	return engine.CreateWithModels(projectID, name,
-		domain.ModelChoice{ProviderID: providerID},
-		domain.ModelChoice{ProviderID: approverProviderID}, parentID)
-}
-
-func (engine *Engine) CreateWithModels(projectID, name string, mainChoice, approverChoice domain.ModelChoice, parentID string) (domain.Agent, error) {
-	return engine.CreateWithModelsFor("", projectID, name, mainChoice, approverChoice, parentID)
-}
-
-func (engine *Engine) CreateWithModelsFor(
+func (engine *Engine) CreateProjectTaskFor(
 	userID, projectID, name string,
-	mainChoice, approverChoice domain.ModelChoice,
-	parentID string,
+	mainChoice domain.ModelChoice,
+	options ProjectTaskOptions,
 ) (domain.Agent, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
-	return engine.createWithModels(userID, projectID, name, mainChoice, approverChoice, parentID, nil)
-}
-
-// Caller holds configMu. A delegated task can commit its initial input and
-// retry receipt in the same transaction that publishes the child.
-func (engine *Engine) createWithModels(
-	userID, projectID, name string,
-	mainChoice, approverChoice domain.ModelChoice,
-	parentID string,
-	task *subagentSpawn,
-	options ...ProjectTaskOptions,
-) (domain.Agent, error) {
-	if engine.agentRemoving(parentID) {
-		return domain.Agent{}, errAgentRemoving
-	}
 	if err := engine.projectEnvironmentAvailable(projectID); err != nil {
 		return domain.Agent{}, err
 	}
@@ -57,21 +31,16 @@ func (engine *Engine) createWithModels(
 	if err := engine.Store.Load("project", projectID, &project); err != nil {
 		return domain.Agent{}, err
 	}
-	allowPrivateDefault := (userID == "" || userID == project.Owner()) && parentID == ""
-	if !allowPrivateDefault {
-		for _, choice := range []domain.ModelChoice{mainChoice, approverChoice} {
-			if choice.ProviderID == "" {
-				continue
-			}
-			owner, err := engine.providerOwner(choice.ProviderID)
-			if err != nil {
-				return domain.Agent{}, err
-			}
-			if owner != "" {
-				found, err := engine.Store.ProjectHasModel(projectID, choice.ProviderID, choice.ModelID)
-				if err != nil || !found {
-					return domain.Agent{}, errors.New("private model is not configured in this project")
-				}
+	allowPrivateDefault := userID == "" || userID == project.Owner()
+	if !allowPrivateDefault && mainChoice.ProviderID != "" {
+		owner, err := engine.providerOwner(mainChoice.ProviderID)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		if owner != "" {
+			found, err := engine.Store.ProjectHasModel(projectID, mainChoice.ProviderID, mainChoice.ModelID)
+			if err != nil || !found {
+				return domain.Agent{}, errors.New("private model is not configured in this project")
 			}
 		}
 	}
@@ -80,107 +49,21 @@ func (engine *Engine) createWithModels(
 	if err != nil {
 		return domain.Agent{}, err
 	}
-
-	role, err := engine.childRole(parentID, projectID)
-	if err != nil {
-		return domain.Agent{}, err
-	}
-	if role == "main" {
-		approverChoice, err = engine.resolveScopedChoiceWithDefaults(ProjectModels, project.Owner(), approverChoice, "approver", allowPrivateDefault)
-		if err != nil {
-			return domain.Agent{}, err
-		}
-	}
-
-	mainAgent := domain.Agent{
-		ID:        NewID(),
-		ProjectID: projectID,
-		ParentID:  parentID,
-		Name:      name,
-		Role:      role,
-
+	record := domain.Agent{
+		ID:             NewID(),
+		ProjectID:      projectID,
+		Name:           name,
+		Role:           "main",
+		Status:         "idle",
 		ProviderID:     mainChoice.ProviderID,
 		ModelID:        mainChoice.ModelID,
 		ReasoningLevel: mainChoice.ReasoningLevel,
-
-		ApproverID: NewID(),
-		Status:     "idle",
 	}
-
-	if len(options) > 0 {
-		mainAgent.TaskSources = options[0].TaskSources
-		if options[0].SeparateWorktree {
-			mainAgent.TaskWorktreeID = mainAgent.ID
-		}
+	record.TaskSources = options.TaskSources
+	if options.SeparateWorktree {
+		record.TaskWorktreeID = record.ID
 	}
-
-	if role == "subagent" {
-		var parent domain.Agent
-		if err := engine.Store.Load("agent", parentID, &parent); err != nil {
-			return domain.Agent{}, err
-		}
-		shared, err := engine.familyApprover(parent)
-		if err != nil {
-			return domain.Agent{}, err
-		}
-		if (approverChoice.ProviderID != "" && approverChoice.ProviderID != shared.ProviderID) ||
-			(approverChoice.ModelID != "" && approverChoice.ModelID != shared.ModelID) ||
-			(approverChoice.ReasoningLevel != "" && approverChoice.ReasoningLevel != shared.ReasoningLevel) {
-			return domain.Agent{}, errors.New("subagents must use their main agent's shared auto-approver")
-		}
-		mainAgent.ApproverID = shared.ID
-		mainAgent.TaskWorktreeID = parent.TaskWorktreeID
-		if task != nil {
-			mainAgent.AgentType = task.agentType
-			return mainAgent, engine.saveSubagentTask(mainAgent, *task)
-		}
-		if err := engine.saveAgent(mainAgent); err != nil {
-			return domain.Agent{}, err
-		}
-		return mainAgent, nil
-	}
-
-	approver := domain.Agent{
-		ID:             mainAgent.ApproverID,
-		ProjectID:      projectID,
-		ParentID:       mainAgent.ID,
-		TaskWorktreeID: mainAgent.TaskWorktreeID,
-
-		Name:       "Auto-Approver",
-		Role:       "approver",
-		ProviderID: approverChoice.ProviderID,
-
-		ModelID:        approverChoice.ModelID,
-		ReasoningLevel: approverChoice.ReasoningLevel,
-		Status:         "idle",
-	}
-	if err := engine.saveAgent(approver); err != nil {
-		return domain.Agent{}, err
-	}
-
-	if err := engine.saveAgent(mainAgent); err != nil {
-		_ = engine.Store.Remove("agent", approver.ID)
-		return domain.Agent{}, err
-	}
-
-	return mainAgent, nil
-}
-
-func (engine *Engine) childRole(parentID, projectID string) (string, error) {
-	if parentID == "" {
-		return "main", nil
-	}
-
-	var parent domain.Agent
-	if err := engine.Store.Load("agent", parentID, &parent); err != nil {
-		return "", err
-	}
-
-	if parent.Role != "main" || parent.ProjectID != projectID {
-		return "", errors.New("only main agents may create subagents in their own project")
-	}
-
-	return "subagent", nil
+	return record, engine.saveAgent(record)
 }
 
 // Prompt accepts input durably before any network or sandbox preparation.
@@ -212,7 +95,9 @@ func (engine *Engine) NotifyAgent(agentID, text string) error {
 		return errors.New("send instructions to the main agent")
 	}
 
-	if err := engine.appendMessage(agentID, "event", text, "", "", ""); err != nil {
+	if err := engine.persistMessage(domain.Message{
+		ID: NewID(), AgentID: agentID, Role: "event", Content: text, CreatedAt: time.Now().UTC(),
+	}); err != nil {
 		return err
 	}
 
@@ -244,10 +129,9 @@ func (engine *Engine) wakeNotPaused(agentRecord domain.Agent) error {
 }
 
 func (engine *Engine) startOrWakeAgent(agentRecord domain.Agent) error {
-	return engine.startAgent(agentRecord, false)
-}
-
-func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error {
+	if agentRecord.Role != "main" || agentRecord.ParentID != "" {
+		return errors.New("this agent is retained as chat history")
+	}
 	agentID := agentRecord.ID
 	if engine.agentRemoving(agentID) {
 		return errAgentRemoving
@@ -267,17 +151,6 @@ func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error 
 		return errors.New("this project is moving; wait for the move to finish")
 	}
 	engine.inputRevisions[agentID]++
-	if sampling := engine.activeSampling[agentID]; steering && sampling != nil && sampling.interruptible {
-		sampling.cancel(errSamplingSteered)
-	}
-
-	if wakeChannel := engine.wake[agentID]; wakeChannel != nil {
-		select {
-		case wakeChannel <- struct{}{}:
-		default:
-		}
-	}
-
 	if engine.running[agentID] != nil {
 		engine.mu.Unlock()
 		return nil
@@ -285,7 +158,6 @@ func (engine *Engine) startAgent(agentRecord domain.Agent, steering bool) error 
 
 	workerContext, cancel := context.WithCancel(engine.ctx)
 	engine.running[agentID] = cancel
-	engine.wake[agentID] = make(chan struct{}, 1)
 	engine.workers.Add(1)
 	engine.mu.Unlock()
 	if err := engine.beginAgentRun(agentID); err != nil {
@@ -329,8 +201,9 @@ func (engine *Engine) removeWorker(agentID string) {
 	defer engine.mu.Unlock()
 
 	delete(engine.running, agentID)
-	delete(engine.wake, agentID)
-	delete(engine.pendingChildReports, agentID)
+	if engine.agentRemoving(agentID) {
+		engine.wakeDeletionCleanup()
+	}
 }
 
 func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel context.CancelFunc) {
@@ -338,15 +211,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 	defer cancel()
 
 	for {
-		processedRevision, runError := engine.loop(ctx, agentID)
-		if providers.IsCyberPolicyError(runError) {
-			resumed, handoverError := engine.recoverPolicyRejection(ctx, agentID, runError)
-			if handoverError != nil {
-				runError = handoverError
-			} else if resumed {
-				continue
-			}
-		}
+		processedRevision, runError := engine.codexLoop(ctx, agentID)
 
 		engine.configMu.Lock()
 
@@ -370,9 +235,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		clarified := !providers.IsCyberPolicyError(runError) || engine.deliverableInput(agentID)
 
 		if runError == nil && ctx.Err() == nil {
-			if err := engine.setInputStatus(agentID, "active", "completed"); err != nil {
-				runError = err
-			} else if next, err := engine.deliverInputs(agentID, true); err != nil {
+			if next, err := engine.deliverInputs(agentID); err != nil {
 				runError = err
 			} else if next {
 				engine.configMu.Unlock()
@@ -380,24 +243,16 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 			}
 		}
 
-		var waiting *questionWaitingError
-		if runError != nil && engine.ctx.Err() == nil && !errors.As(runError, &waiting) {
+		if runError != nil && engine.ctx.Err() == nil {
 			status := "blocked"
 
 			if errors.Is(runError, context.Canceled) {
 				status = "paused"
 			}
 
-			var stopped *goalStoppedError
-			if errors.As(runError, &stopped) && stopped.Status == "paused" {
-				status = "paused"
-			}
-
-			_ = engine.setInputStatus(agentID, "active", status)
-			_ = engine.setInputStatus(agentID, "pending", status)
+			_ = engine.setInputStatus(agentID, status, "active", "pending")
 		}
 
-		engine.invalidate(agentID)
 		// Keep the running pin while remote teardown runs, but let unrelated
 		// configuration and lifecycle requests continue in the meantime.
 		engine.configMu.Unlock()
@@ -412,7 +267,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		if finished && restart && clarified {
 			var record domain.Agent
 			if engine.Store.Load("agent", agentID, &record) == nil {
-				_ = engine.resumeBlockedInputs(agentID)
+				_ = engine.resumeBlockedInputs(record, false)
 				_ = engine.startOrWakeAgent(record)
 			}
 		}
@@ -435,38 +290,20 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 			status, failure = "stopped", ""
 		}
 
-		var stopped *goalStoppedError
-		if errors.As(runError, &stopped) {
-			status = "blocked"
-
-			if stopped.Status == "paused" {
-				status, failure = "stopped", ""
-			}
-		}
-		var waiting *questionWaitingError
-		if errors.As(runError, &waiting) {
-			status, failure = "waiting", ""
-		}
 	}
 
 	// Process cancellation is not a user stop. Retain a restart marker even
-	// for notification-driven turns that have no active input or goal.
+	// for a run that has already consumed its input.
 	engine.mu.Lock()
 	explicitStop := engine.stopRequested[agentID]
 	engine.mu.Unlock()
-	var goalStop *goalStoppedError
-	if engine.ctx.Err() != nil && runError != nil && !explicitStop && !errors.As(runError, &goalStop) &&
+	if engine.ctx.Err() != nil && runError != nil && !explicitStop &&
 		!providers.IsCyberPolicyError(runError) {
 		status, failure = "interrupted", ""
 		runError = nil
 	}
 
-	phase := status
-	var waiting *questionWaitingError
-	if errors.As(runError, &waiting) && phase == "waiting" {
-		phase = "waiting_question"
-	}
-	applied, err := engine.writeAgentRun(status, failure, agentRunState(agentID, phase, runError), false)
+	applied, err := engine.writeAgentRun(status, failure, agentRunState(agentID, status, runError), false)
 	if err != nil {
 		slog.Error("persist agent completion", "agent", agentID, "error", err)
 	}
@@ -474,38 +311,9 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 }
 
 func (engine *Engine) Stop(agentID string) error {
-	return engine.stopAgent(agentID, "Paused by the user", false)
-}
-
-func (engine *Engine) agentStop(agentID string) (agentStopRecord, error) {
-	var stop agentStopRecord
-	err := engine.Store.Load("agent_stop", agentID, &stop)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return stop, err
-}
-
-func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 	engine.configMu.Lock()
-	if byParent {
-		stop, err := engine.agentStop(agentID)
-		if err != nil || (stop.Requested && !stop.ByParent) {
-			engine.configMu.Unlock()
-			return err // Preserve a stronger user stop across a repeated stop request.
-		}
-	}
 	writes := []datastore.ResourceWrite{
-		{
-			Kind:   "agent_stop",
-			ID:     agentID,
-			Parent: agentID,
-			Value: agentStopRecord{
-				AgentID:   agentID,
-				Requested: true,
-				ByParent:  byParent,
-			},
-		},
+		agentStopWrite(agentID, true),
 	}
 
 	goal, err := engine.CurrentGoal(agentID)
@@ -515,7 +323,7 @@ func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 	}
 
 	if goal != nil && goal.Status == "active" {
-		goal.Status, goal.Reason = "paused", reason
+		goal.Status, goal.Reason = "paused", "Paused by the user"
 		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
 		goal.Revision++
 		goal.UpdatedAt = time.Now().UTC()
@@ -578,7 +386,6 @@ func (engine *Engine) stopAgent(agentID, reason string, byParent bool) error {
 
 	engine.configMu.Unlock()
 	engine.Emit("goal", agentID, goal)
-	engine.closeMCPServers(agentID)
 
 	return nil
 }

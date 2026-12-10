@@ -76,18 +76,10 @@ type activeProviderBody struct {
 	activity *providerActivity
 }
 
-type providerReadError struct{ error }
-
-func (failure *providerReadError) Unwrap() error { return failure.error }
-
 func (body *activeProviderBody) Read(buffer []byte) (int, error) {
 	count, err := body.ReadCloser.Read(buffer)
 	if count > 0 {
 		body.activity.touch()
-	}
-
-	if err != nil && !errors.Is(err, io.EOF) {
-		err = &providerReadError{err}
 	}
 
 	return count, err

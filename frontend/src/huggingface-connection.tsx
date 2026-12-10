@@ -18,7 +18,7 @@ import { useResourcePage } from "./resource-page";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 
 const connectionFields = `connected userName checkedAt authMode
-  oauthClientId oauthConfigured oauthConfidential
+  oauthClientId oauthConfigured oauthConfidential oauthDatasetWrite
   login{id authorizationUrl expiresAt}`;
 const connectionQuery = `query{huggingFaceConnection{${connectionFields}}}`;
 type ConnectionDialog = { method: "token" | "oauth"; configure?: boolean };
@@ -186,7 +186,7 @@ function HuggingFaceConnect({
           >
             <p className="text-sm leading-6 text-muted">
               {t(
-                "Datensätze für Agenten freigeben. Verwende einen fein eingeschränkten Lese-Token für die benötigten Repositories und gegebenenfalls freigeschaltete Gated-Datensätze.",
+                "Verwende einen fein eingeschränkten Token für die gewünschten Repositories und Funktionen.",
               )}
             </p>
             <Link

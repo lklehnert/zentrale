@@ -44,7 +44,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if _, err := engine.deliverShortChatFile(ctx, chat, "files/result.txt"); err == nil {
 		t.Fatal("delivery was allowed while short-chat execution was disabled")
 	}
-	settings := ShortChatSettings{MachineID: project.MachineIDs[0]}
+	settings := shortChatExecutionSettings{MachineID: project.MachineIDs[0]}
 	if err := engine.Store.SetSetting("short_chat_execution", JSON(settings)); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,9 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		t.Fatalf("new chat did not fail without remote work: reads=%d err=%v", reads.Load(), err)
 	}
 
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{RetentionDays: 60, VMLifetimeDays: 14}); err != nil {
+		t.Fatal(err)
+	}
 	placement := shortChatVMPlacement{TargetMachineID: settings.MachineID, MemberID: settings.MachineID, Stopped: true}
 	if err := engine.Store.Save(shortChatVMKind, owner, "", placement); err != nil {
 		t.Fatal(err)
@@ -112,16 +115,17 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		t.Fatalf("oversized file was not rejected: %v", err)
 	}
 
-	if err := engine.executeCalls(ctx, chat, []providers.Call{{
-		ID: "delivery-call", Name: domain.DeliverFileTool, Arguments: map[string]any{"path": "./files/" + filename},
-	}}); err != nil {
+	result, err := engine.shortChatTool(ctx, chat, providers.Call{
+		Name: domain.DeliverFileTool, Arguments: map[string]any{"path": "./files/" + filename},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	messages := readBranchMessages(t, engine, chat.ID)
-	if len(messages) != 1 || len(messages[0].Attachments) != 1 || messages[0].ToolName != domain.DeliverFileTool {
-		t.Fatalf("stable attachment metadata missing from stored tool result: %+v", messages)
-	}
-	assertDeliveredFile(t, engine, chat.ID, filename, content, messages[0])
+	file := result.(domain.FileDelivery)
+	seedBranchMessages(t, engine, chat, []domain.Message{{
+		ID: "delivery", Role: "tool", ToolName: domain.DeliverFileTool,
+		Content: JSON(map[string]any{"result": file}), Attachments: []domain.Attachment{file.Attachment},
+	}})
 	if stored, ok, err := engine.loadShortChatPlacement(owner, settings.MachineID, ""); err != nil || !ok || stored != placement {
 		t.Fatalf("delivery changed VM placement or stopped state: %+v, %t, %v", stored, ok, err)
 	}
@@ -131,7 +135,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.StopAndDeleteAgent(ctx, chat.ID); err != nil {
+	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertDeliveredFile(t, engine, branch.ID, filename, content, readBranchMessages(t, engine, branch.ID)[0])

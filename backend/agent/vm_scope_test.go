@@ -2,184 +2,21 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
 )
 
-func TestSharedEnvironmentStopsAfterLastWorkerAndRestartsOnResume(t *testing.T) {
-	var mainID string
-	mainDone, childDone := make(chan struct{}), make(chan struct{})
-	defer func() {
-		select {
-		case <-mainDone:
-		default:
-			close(mainDone)
-		}
-		select {
-		case <-childDone:
-		default:
-			close(childDone)
-		}
-	}()
-	started := make(chan string, 8)
-	provider := providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
-		started <- request.CacheKey
-		finished := childDone
-		if request.CacheKey == mainID {
-			finished = mainDone
-		}
-		select {
-		case <-ctx.Done():
-			return providers.Result{}, ctx.Err()
-		case <-finished:
-			return providers.Result{Text: "Done", UsageKnown: true}, nil
-		}
-	})
-	var stops atomic.Int32
-	var mutex sync.Mutex
-	var prepared []remote.Execution
-	shell := shellPeerHandler("/bin/sh", os.Environ())
-	engine, main, project := vmExecutionTestEngine(t, provider, func(command string, input io.Reader, stdout, stderr io.Writer) int {
-		if strings.Contains(command, "<zentrale-microvm>") {
-			command = strings.ReplaceAll(command, `'"'"'`, `'`)
-			if strings.Contains(command, " 'select'") || strings.Contains(command, " 'ensure'") {
-				fmt.Fprintln(stdout, "microvm")
-				return 0
-			}
-			if strings.Contains(command, " 'stage'") || strings.Contains(command, " 'run'") {
-				io.Copy(io.Discard, input)
-				if strings.Contains(command, " 'stage'") {
-					fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")
-				}
-				return 0
-			}
-			var payload struct {
-				Execution remote.Execution `json:"execution"`
-			}
-			if err := json.NewDecoder(input).Decode(&payload); err != nil {
-				t.Error(err)
-				return 1
-			}
-			if strings.Contains(command, " 'prepare'") {
-				mutex.Lock()
-				prepared = append(prepared, payload.Execution)
-				mutex.Unlock()
-			} else if strings.Contains(command, " 'stop'") {
-				stops.Add(1)
-			} else {
-				t.Error("unexpected lifecycle action")
-				return 1
-			}
-			fmt.Fprint(stdout, `{"os":"fedora","version":"45"}`)
-			return 0
-		}
-		if strings.Contains(command, "test -c /dev/kvm") {
-			fmt.Fprintln(stdout, "microvm")
-			return 0
-		}
-		return shell(command, input, stdout, stderr)
-	})
-	mainID = main.ID
-	child, err := engine.Create(project.ID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitStarted := func(id string) {
-		t.Helper()
-		select {
-		case got := <-started:
-			if got != id {
-				t.Fatalf("started %s, wanted %s", got, id)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("worker did not reach inference")
-		}
-	}
-	for _, id := range []string{main.ID, child.ID} {
-		if err := engine.Prompt(id, "Inspect this project"); err != nil {
-			t.Fatal(err)
-		}
-		waitStarted(id)
-	}
-	close(mainDone)
-	if final := waitForAgent(t, engine, main.ID); final.Status != "idle" {
-		t.Fatal(final)
-	}
-	if err := engine.stopIdleVMs(context.Background(), main); err != nil {
-		t.Fatal(err)
-	}
-	if stops.Load() != 0 {
-		t.Fatal("main completion stopped the active subagent")
-	}
-	close(childDone)
-	if final := waitForAgent(t, engine, child.ID); final.Status != "idle" {
-		t.Fatal(final)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for stops.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if stops.Load() != 1 {
-		t.Fatalf("automatic stops: %d", stops.Load())
-	}
-	if err := engine.Prompt(child.ID, "Continue the inspection"); err != nil {
-		t.Fatal(err)
-	}
-	waitStarted(child.ID)
-	if final := waitForAgent(t, engine, child.ID); final.Status != "idle" {
-		t.Fatal(final)
-	}
-	mutex.Lock()
-	defer mutex.Unlock()
-	if len(prepared) != 3 {
-		t.Fatalf("preparations: %d", len(prepared))
-	}
-	for _, execution := range prepared {
-		if execution.AgentID != remote.EditorScopeID(project.ID, "") || execution.TemporaryDirectory != engine.environmentTemporaryDirectory(remote.EditorScopeID(project.ID, "")) {
-			t.Fatalf("worker received a separate environment: %+v", execution)
-		}
-	}
-	records, err := engine.listAll("microvm", &project.ID)
-	if err != nil || len(records) != 1 {
-		t.Fatalf("shared VM records: %v %v", records, err)
-	}
-}
-
-func TestSubagentCannotResetSharedEnvironmentOrReachApproval(t *testing.T) {
-	var approvals atomic.Int32
-	engine, main := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		approvals.Add(1)
-		return providers.Result{}, nil
-	}))
-	child, err := engine.Create(main.ProjectID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = engine.dispatch(context.Background(), child, providers.Call{Name: "harness", Arguments: map[string]any{
-		"action": "microvm_reset", "arguments": "{}", "justification": "recover",
-	}})
-	if err == nil || !strings.Contains(err.Error(), "VM reset is a user action") || approvals.Load() != 0 {
-		t.Fatalf("subagent reset: %v approvals=%d", err, approvals.Load())
-	}
-}
-
 func TestResetPreservesActiveSubagentsAndPreparingCommands(t *testing.T) {
 	engine, main := testEngine(t, nil)
-	child, err := engine.Create(main.ProjectID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	reset := engine.useEnvironment(main.ID)
 	defer reset()
 	check := func() {
@@ -208,10 +45,7 @@ func TestMainAndSubagentOpenTheSameEditorSession(t *testing.T) {
 		}
 		return shell(command, input, stdout, stderr)
 	})
-	child, err := engine.Create(project.ID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	first, err := engine.StartEditor(context.Background(), project.ID, child.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -230,10 +64,7 @@ func TestMainAndSubagentOpenTheSameEditorSession(t *testing.T) {
 
 func TestEnvironmentBusyIncludesBackgroundJobsAndPreparationOnTheirHost(t *testing.T) {
 	engine, main := testEngine(t, nil)
-	child, err := engine.Create(main.ProjectID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	family, err := engine.agentFamily(main)
 	if err != nil {
 		t.Fatal(err)
@@ -338,14 +169,8 @@ func TestDeletingFamilyRemovesDescendantsButChildKeepsSharedDisk(t *testing.T) {
 		fmt.Fprint(stdout, `{}`)
 		return 0
 	})
-	first, err := engine.Create(project.ID, "First", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := engine.Create(project.ID, "Second", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := seedLegacyChild(t, engine, main, "First")
+	second := seedLegacyChild(t, engine, main, "Second")
 	machine, err := engine.Remote.Connector.Machine(project.MachineIDs[0])
 	if err != nil {
 		t.Fatal(err)

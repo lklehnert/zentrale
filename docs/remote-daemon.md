@@ -72,5 +72,5 @@ isolation and fails when it cannot provide it. See
 [Sandboxes, GPUs, and editor](sandbox-and-editor.md) for tooling and permissions.
 
 Disposable evaluation snapshots must receive a fresh installation identity and
-remove runtime attachments before starting an engine. `harness-eval` does this
+remove runtime attachments before starting an engine. The VM integration tests do this
 automatically so an evaluation cannot reattach production jobs or daemons.

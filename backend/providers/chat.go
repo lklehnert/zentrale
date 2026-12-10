@@ -2,46 +2,13 @@ package providers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 )
 
 func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, error) {
-	messages := make([]any, 0, len(request.Messages)+1)
+	messages := textMessages(request.Messages)
 	if request.System != "" {
-		messages = append(messages, map[string]any{"role": "system", "content": request.System})
-	}
-	for _, message := range request.Messages {
-		if message.Role == "tool" {
-			messages = append(messages, map[string]any{
-				"role":         "tool",
-				"tool_call_id": message.CallID,
-				"content":      message.Content,
-			})
-		} else if message.Wire != "" {
-			var item any
-			if json.Unmarshal([]byte(message.Wire), &item) == nil {
-				messages = append(messages, item)
-			}
-		} else {
-			messages = append(messages, map[string]any{
-				"role":    conversationRole(message.Role),
-				"content": imageContent(message, "chat"),
-			})
-		}
-	}
-
-	tools := []any{}
-	for _, tool := range request.Tools {
-		tools = append(tools, map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        tool.Name,
-				"description": tool.Description,
-				"parameters":  tool.Schema,
-			},
-		})
+		messages = append([]any{map[string]any{"role": "system", "content": request.System}}, messages...)
 	}
 
 	body := map[string]any{"model": request.Model.ID, "messages": messages}
@@ -56,32 +23,8 @@ func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, er
 		body[key] = request.MaxOutputTokens
 	}
 
-	if request.OnText != nil {
-		body["stream"] = true
-
-		if request.Config.Kind != "mistral" {
-			body["stream_options"] = map[string]any{"include_usage": true}
-		}
-	}
-
-	if len(tools) > 0 {
-		body["tools"] = tools
-	}
-
 	applyReasoning(body, request, protocolChatCompletions)
-	var hints map[string]any
-	if reusablePrompt(request) {
-		switch request.Config.Kind {
-		case "mistral":
-			hints = map[string]any{"prompt_cache_key": request.CacheKey}
-		case "openrouter":
-			hints = map[string]any{"session_id": request.CacheKey}
-			if strings.HasPrefix(strings.TrimPrefix(request.Model.ID, "~"), "anthropic/") {
-				hints["cache_control"] = ephemeralCache()
-			}
-		}
-	}
-	data, err := client.postWithCacheHints(ctx, request, protocolChatCompletions, "/chat/completions", body, hints)
+	data, err := client.post(ctx, request.Config, "/chat/completions", body, protocolChatCompletions)
 	if err != nil {
 		return Result{}, err
 	}
@@ -93,23 +36,14 @@ func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, er
 
 	choice := asObject(choices[0])
 	message := asObject(choice["message"])
-	result := Result{Text: chatVisibleText(message["content"]), Wire: encodeWire(message)}
+	result := Result{Text: chatVisibleText(message["content"])}
 	result.Truncated = choice["finish_reason"] == "length"
 	result.Refused = choice["finish_reason"] == "content_filter" || asString(message["refusal"]) != ""
 	if result.Text == "" {
 		result.Text = asString(message["refusal"])
 	}
 
-	for _, item := range asArray(message["tool_calls"]) {
-		item := asObject(item)
-		f := asObject(item["function"])
-		result.Calls = append(result.Calls, Call{
-			asString(item["id"]),
-			asString(f["name"]),
-			parseToolArguments(f["arguments"]),
-		})
-	}
-
+	result.UnexpectedToolCall = len(asArray(message["tool_calls"])) > 0 || message["function_call"] != nil || choice["finish_reason"] == "tool_calls" || choice["finish_reason"] == "function_call"
 	readUsage(&result, data, protocolChatCompletions)
 
 	return result, nil

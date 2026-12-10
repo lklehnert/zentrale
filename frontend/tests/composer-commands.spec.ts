@@ -16,7 +16,6 @@ test("the command registry drives matching and dispatch without changing request
   );
   expect(commandSuggestions("/").map((command) => command.name)).toEqual([
     "side",
-    "teamwork",
     "continue",
     "stop",
   ]);
@@ -38,9 +37,6 @@ test("the command registry drives matching and dispatch without changing request
     side: (question: string) => {
       effects.push(`side:${question}`);
     },
-    teamwork: () => {
-      effects.push("board");
-    },
     resume: async () => {
       effects.push("resume");
     },
@@ -48,14 +44,12 @@ test("the command registry drives matching and dispatch without changing request
       effects.push("stop");
     },
   };
-  for (const input of ["/side How?", "/teamwork", "/continue", "/stop"]) {
+  for (const input of ["/side How?", "/continue", "/stop"]) {
     const parsed = composerCommand(input)!;
     expect(await parsed.command.execute(context, parsed.args)).toBe(true);
   }
 
-  expect(effects).toEqual(["side:How?", "board", "resume", "stop"]);
-  const request = composerCommand("/teamwork Prüfe zwei unabhängige Ansätze")!;
-  expect(await request.command.execute(context, request.args)).toBe(false);
+  expect(effects).toEqual(["side:How?", "resume", "stop"]);
   expect(composerCommand("/stopper")).toBeUndefined();
 });
 
@@ -98,8 +92,6 @@ async function commandFixture(page: Page) {
         },
       };
     }
-
-    if (query.includes("teamwork(")) return { teamwork: null };
 
     if (isTranscriptQuery(query))
       return bootstrapData(query, {
@@ -172,8 +164,7 @@ test("native HeroUI suggestions support filtering, arrows and lifecycle commands
   const { composer, actions, submissions } = await commandFixture(page);
   await composer.fill("/");
   const menu = page.getByRole("listbox", { name: "Befehle" });
-  await expect(menu.getByRole("option")).toHaveCount(4);
-  await composer.press("ArrowDown");
+  await expect(menu.getByRole("option")).toHaveCount(3);
   await composer.press("ArrowDown");
   await composer.press("Enter");
   await expect.poll(() => actions).toEqual(["continue"]);
@@ -251,9 +242,8 @@ test("the project menu offers Stop, removal and VM reset while the agent works",
     );
   }
 
-  await menu
-    .getByRole("menuitem", { name: "Agent stoppen", exact: true })
-    .click();
+  await page.keyboard.press("Escape");
+  await header.getByRole("button", { name: "Stoppen", exact: true }).click();
   await expect.poll(() => actions).toEqual(["stop"]);
 });
 
@@ -271,12 +261,7 @@ test("project VM reset requires explicit user confirmation and supports cancella
       .getByRole("menuitem", { name: "Projekt-VM zurücksetzen", exact: true })
       .click();
   }
-  await header
-    .getByRole("button", { name: "Projektaktionen", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "Agent stoppen", exact: true })
-    .click();
+  await header.getByRole("button", { name: "Stoppen", exact: true }).click();
   await expect.poll(() => actions).toEqual(["stop"]);
   await openReset();
   const dialog = page.getByRole("dialog", { name: "Aktion bestätigen" });
@@ -288,16 +273,6 @@ test("project VM reset requires explicit user confirmation and supports cancella
     .getByRole("button", { name: "Projekt-VM zurücksetzen", exact: true })
     .click();
   await expect.poll(() => actions).toEqual(["stop", "reset-vm"]);
-});
-
-test("the teamwork board remains available as a command, not a side button", async ({
-  page,
-}) => {
-  await commandFixture(page);
-  await openComposerCommand(page, "teamwork");
-  await expect(
-    page.getByRole("dialog", { name: "Teamwork", exact: true }),
-  ).toBeVisible();
 });
 
 test("ArrowUp and Escape reopening use native focus without losing the draft", async ({

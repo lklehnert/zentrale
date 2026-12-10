@@ -39,5 +39,12 @@ func (engine *Engine) projectAvailableFor(id, operationID string) error {
 	if operation := engine.ProjectOperation(id); operation.Active && operation.ID != operationID {
 		return errProjectOperationActive
 	}
+	pending, err := engine.Store.ProjectHasDeletedAgents(id)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errAgentRemoving
+	}
 	return engine.projectEnvironmentStateAvailable(id)
 }

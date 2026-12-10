@@ -14,11 +14,7 @@ import (
 )
 
 func TestEditConversationBranchesThroughNormalInput(t *testing.T) {
-	requests := make(chan providers.Request, 2)
-	engine, original := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		requests <- request
-		return providers.Result{Text: "new answer", UsageKnown: true}, nil
-	}))
+	engine, original := testEngine(t, nil)
 	owner := domain.InitialUserID
 	projectID := original.ProjectID
 
@@ -43,25 +39,12 @@ func TestEditConversationBranchesThroughNormalInput(t *testing.T) {
 		t.Fatalf("unexpected branch metadata: %+v", branch)
 	}
 
-	if record := waitForAgent(t, engine, branch.ID); record.Status != "idle" {
-		t.Fatalf("branch input did not finish: %+v", record)
+	if record := waitForAgent(t, engine, branch.ID); !strings.Contains(record.Error, "requires the built-in project MicroVM") {
+		t.Fatalf("the edited branch did not reach isolated execution setup: %+v", record)
 	}
-	select {
-	case request := <-requests:
-		found := map[string]bool{}
-		for _, message := range request.Messages {
-			found[message.Content] = true
-		}
-		if !found["Keep the answer short"] || !found["Hello"] || !found[edit] || found["Old instruction"] || found["Old answer"] {
-			t.Fatalf("provider saw wrong branch context: %v", found)
-		}
-	default:
-		t.Fatal("branch edit did not invoke the provider")
-	}
-
 	history := readBranchMessages(t, engine, branch.ID)
-	if len(history) != 4 || history[0].Lineage() != "prior" || history[1].Lineage() != "first-answer" ||
-		history[2].Lineage() != "edit-point" || history[2].Content != edit || history[3].Content != "new answer" {
+	if len(history) != 3 || history[0].Lineage() != "prior" || history[1].Lineage() != "first-answer" ||
+		history[2].Lineage() != "edit-point" || history[2].Content != edit {
 		t.Fatalf("unexpected edited history: %+v", history)
 	}
 	if after := readBranchMessages(t, engine, original.ID); !reflect.DeepEqual(before, after) {
@@ -72,23 +55,8 @@ func TestEditConversationBranchesThroughNormalInput(t *testing.T) {
 			t.Fatalf("branch inherited reviewer state: %+v", message)
 		}
 	}
-	if receipt, err := engine.Store.AgentInputs(branch.ID); err != nil || len(receipt) != 0 {
-		t.Fatalf("replacement receipt did not complete: %v, %v", receipt, err)
-	}
-	approval, err := engine.approvalInstructions(branch)
-	if err != nil || len(approval.UserInstructions) != 2 || approval.UserInstructions[0]["inherited"] != true ||
-		approval.UserInstructions[1]["content"] != edit || approval.UserInstructions[1]["authority"] != "original_user_instruction_at_stated_scope" {
-		t.Fatalf("original and replacement instruction authority was confused: %+v, %v", approval, err)
-	}
-
-	if _, err := engine.SubmitInput(branch.ID, "followup", "Keep going", "steer"); err != nil {
-		t.Fatal(err)
-	}
-	if record := waitForAgent(t, engine, branch.ID); record.Status != "idle" {
-		t.Fatalf("a subsequent branch turn failed: %+v", record)
-	}
-	if history := readBranchMessages(t, engine, branch.ID); len(history) != 6 || history[4].ID != "followup" {
-		t.Fatalf("subsequent turn did not extend the branch: %+v", history)
+	if receipt, err := engine.Store.AgentInputs(branch.ID); err != nil || len(receipt) != 1 || receipt[0].Text != edit {
+		t.Fatalf("replacement receipt was lost: %v, %v", receipt, err)
 	}
 }
 
@@ -147,7 +115,7 @@ func TestConversationForkAttachmentsSurviveSourceDeletion(t *testing.T) {
 	if err != nil || nested.BranchParentID != branch.ID || nested.BranchRootID != chat.ID || nested.BranchMessageLineageID != "target" {
 		t.Fatalf("nested fork did not retain lineage: %+v, %v", nested, err)
 	}
-	if err := engine.StopAndDeleteAgent(t.Context(), chat.ID); err != nil {
+	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
 	}
 	changes, err := engine.Store.MessageFileChanges(branch.ID, []string{history[1].ID}, nil)
@@ -194,10 +162,15 @@ func TestConversationBranchRejectsForeignAttachmentAtomically(t *testing.T) {
 }
 
 func TestConversationBranchEditShortChatAttachment(t *testing.T) {
-	seen := make(chan providers.Request, 1)
-	engine, _ := testEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		seen <- request
-		return providers.Result{Text: "Read the note", UsageKnown: true}, nil
+	engine, _ := testEngine(t, nil)
+	useCodexTestProvider(t, engine, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
+		for _, message := range request.Messages {
+			if message.Role == "user" && strings.Contains(message.Content, "note.txt") {
+				return providers.Result{Text: "Read the note", UsageKnown: true}, nil
+			}
+		}
+		t.Error("Codex did not receive the attachment metadata")
+		return providers.Result{Text: "The test input was missing a file."}, nil
 	}))
 	owner := addTestChatUser(t, engine, "short-chat-edit-owner")
 	chat := createTestShortChat(t, engine, owner)
@@ -223,16 +196,8 @@ func TestConversationBranchEditShortChatAttachment(t *testing.T) {
 		len(history[0].Attachments) != 1 || history[0].Attachments[0].AgentID != branch.ID {
 		t.Fatalf("attachment-only edit was not delivered with scoped metadata: %+v", history)
 	}
-	select {
-	case request := <-seen:
-		for _, message := range request.Messages {
-			if message.Role == "user" && len(message.Attachments) == 1 && message.Attachments[0].AgentID == branch.ID {
-				return
-			}
-		}
-		t.Fatal("model request did not include the scoped attachment")
-	default:
-		t.Fatal("attachment-only branch edit never started")
+	if history[1].Content != "Read the note" {
+		t.Fatalf("unexpected Codex response: %+v", history[1])
 	}
 }
 

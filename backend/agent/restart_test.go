@@ -31,57 +31,6 @@ func restartTestEngine(t *testing.T, provider providers.Client) (*Engine, domain
 	return engine, record
 }
 
-func waitForRestartProvider(t *testing.T, engine *Engine, agentID string, started <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-started:
-	case <-time.After(restartTestTimeout(t)):
-		var record domain.Agent
-		_ = engine.Store.Load("agent", agentID, &record)
-		t.Fatalf("provider never started: %+v", record)
-	}
-}
-
-func restartTestTimeout(t *testing.T) time.Duration {
-	t.Helper()
-	// CPU emulation is needed on hosts lacking DuckDB's required instructions.
-	// Opt in to a larger integration budget there; ordinary runs stay bounded
-	// to thirty seconds and all completion/replay assertions remain identical.
-	if value := os.Getenv("ZENTRALE_RESTART_TEST_TIMEOUT"); value != "" {
-		duration, err := time.ParseDuration(value)
-		if err != nil || duration <= 0 {
-			t.Fatalf("invalid ZENTRALE_RESTART_TEST_TIMEOUT %q", value)
-		}
-		return duration
-	}
-	return 30 * time.Second
-}
-
-// Real SSH preparation and CPU-emulated DuckDB can exceed the legacy fixture's
-// five-second deadline. Keep a bounded integration deadline without changing
-// any completion, replay, input-count or goal-intent assertions.
-func waitForRestartAgent(t *testing.T, engine *Engine, agentID string) domain.Agent {
-	t.Helper()
-	timeout := time.NewTimer(restartTestTimeout(t))
-	defer timeout.Stop()
-	updates, unsubscribe := engine.Subscribe()
-	defer unsubscribe()
-	for {
-		var record domain.Agent
-		if err := engine.Store.Load("agent", agentID, &record); err != nil {
-			t.Fatal(err)
-		}
-		if record.Status != "running" {
-			return record
-		}
-		select {
-		case <-updates:
-		case <-timeout.C:
-			t.Fatalf("agent did not finish: %+v", record)
-		}
-	}
-}
-
 func TestShutdownCannotRegisterAnotherAgentWorker(t *testing.T) {
 	engine, record := restartTestEngine(t, nil)
 	engine.Close()
@@ -127,53 +76,78 @@ func TestRestartHonorsStopCommittedBeforeWorkerExit(t *testing.T) {
 	}
 }
 
-func TestRestartNotificationDrivenTurn(t *testing.T) {
-	for _, graceful := range []bool{false, true} {
-		t.Run(map[bool]string{false: "abrupt", true: "graceful"}[graceful], func(t *testing.T) {
-			started := make(chan struct{})
-			engine, record := restartTestEngine(t, providerFunction(func(ctx context.Context, _ providers.Request) (providers.Result, error) {
-				close(started)
-				<-ctx.Done()
-				return providers.Result{}, ctx.Err()
-			}))
-			if graceful {
-				if err := engine.NotifyAgent(record.ID, "Continue interrupted work"); err != nil {
-					t.Fatal(err)
-				}
-				waitForRestartProvider(t, engine, record.ID, started)
-				engine.Close()
-				if err := engine.Store.Load("agent", record.ID, &record); err != nil || record.Status != "interrupted" || record.Error != "" {
-					t.Fatal(record, err)
-				}
-				if state := engine.RunState(record.ID); state.Phase != "interrupted" || state.Error != "" {
-					t.Fatal(state)
-				}
-			} else {
-				// Persist exactly the state left by a killed process, with no worker
-				// in this test engine and no accepted input or persistent goal.
-				record.Status = "running"
-				if err := engine.saveAgent(record); err != nil {
-					t.Fatal(err)
-				}
-				if err := engine.appendMessage(record.ID, "event", "Continue interrupted work", "", "", ""); err != nil {
-					t.Fatal(err)
-				}
-			}
+func TestResumeSavedGoalWithoutOpenInput(t *testing.T) {
+	engine, record := restartTestEngine(t, nil)
+	goal := domain.Goal{
+		ID: NewID(), AgentID: record.ID, Status: "active", Objective: "Finish the project documentation",
+	}
+	if err := engine.Store.SaveResources(goalWrites(goal)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := engine.ResumeInputs(record.ID); err != nil {
+			t.Fatal(err)
+		}
+		if final := waitForAgent(t, engine, record.ID); !strings.Contains(final.Error, "requires the built-in project MicroVM") {
+			t.Fatalf("resuming the goal did not reach Codex workspace preparation: %v", final)
+		}
+		inputs, err := engine.Store.AgentInputs(record.ID)
+		if err != nil || len(inputs) != 1 || !inputs[0].Continuation || inputs[0].Status != "blocked" || !inputs[0].AwaitingCodex {
+			t.Fatalf("expected one outstanding goal continuation: %v %v", inputs, err)
+		}
+		history, err := engine.Store.MessageHistory(t.Context(), record.ID)
+		if err != nil || len(history) != 0 {
+			t.Fatalf("internal continuation was visible in the transcript: %v %v", history, err)
+		}
+	}
+}
 
-			var calls atomic.Int32
-			restarted, err := New(engine.Store, withTestGoalReviewer(providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-				calls.Add(1)
-				return providers.Result{Text: "Done", UsageKnown: true}, nil
-			})))
-			if err != nil {
-				t.Fatal(err)
-			}
-			restarted.Remote.Connector.NativeSessionsForTests = true
-			t.Cleanup(restarted.Close)
-			if final := waitForRestartAgent(t, restarted, record.ID); final.Status != "idle" || calls.Load() != 1 {
-				t.Fatal(final, calls.Load())
-			}
-		})
+func TestRestartContinuesInterruptedNativeChatWithoutAnotherVisibleUserMessage(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "restart-short-chat"))
+	started := make(chan struct{})
+	var requests atomic.Int32
+	const original = "Please finish the calculation for fixture 772."
+	const answer = "The interrupted calculation is complete."
+	useCodexTestProvider(t, engine, providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
+		if requests.Add(1) == 1 {
+			close(started)
+			<-ctx.Done()
+			return providers.Result{}, ctx.Err()
+		}
+		if text := request.Messages[len(request.Messages)-1].Content; !strings.Contains(text, "[Zentrale continuation]") || !strings.Contains(text, original) {
+			t.Errorf("unexpected restart input: %q", text)
+		}
+		return providers.Result{Text: answer}, nil
+	}))
+	if err := engine.Prompt(chat.ID, original); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first Codex turn did not start")
+	}
+	thread, err := engine.Store.CodexThread(chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.Close()
+	restarted, err := New(engine.Store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if final := waitForAgent(t, restarted, chat.ID); final.Status != "idle" || requests.Load() != 2 {
+		t.Fatalf("the interrupted chat did not resume once: %+v, requests=%d", final, requests.Load())
+	}
+	resumed, err := restarted.Store.CodexThread(chat.ID)
+	if err != nil || resumed.ThreadID != thread.ThreadID {
+		t.Fatalf("the restarted worker did not keep its Codex thread: %v, %v", resumed, err)
+	}
+	history, err := restarted.Store.MessageHistory(t.Context(), chat.ID)
+	if err != nil || len(history) != 2 || history[0].Content != original || history[1].Content != answer {
+		t.Fatalf("a restart message leaked into the transcript: %v, %v", history, err)
 	}
 }
 
@@ -231,149 +205,5 @@ func TestConnectionFromInterruptedSnapshotKeepsResumedAgentRunning(t *testing.T)
 	}
 	if stored.Status != "running" || stored.Error != "" || stored.Name != resumed.Name || stored.MachineID != project.MachineIDs[0] {
 		t.Fatalf("connection replaced the current agent state: %+v", stored)
-	}
-}
-
-func TestRestartPreservesGoalIntent(t *testing.T) {
-	for _, status := range []string{"active", "paused", "blocked", "complete", "cancelled"} {
-		t.Run(status, func(t *testing.T) {
-			engine, record := restartTestEngine(t, nil)
-			record.Status = "waiting"
-			if err := engine.saveAgent(record); err != nil {
-				t.Fatal(err)
-			}
-			goal := domain.Goal{ID: "restart-goal", AgentID: record.ID, Status: status, Objective: "Preserve this task", SourceInputIDs: []string{"old-input"}}
-			if err := engine.saveGoal(goal); err != nil {
-				t.Fatal(err)
-			}
-			// Active-goal recovery must work even without an active input. For
-			// terminal goals, simulate a crash before input finalization.
-			if status != "active" {
-				input := domain.AgentInput{ID: "old-input", AgentID: record.ID, ProjectID: record.ProjectID, Status: "active", Text: "Old task", DeliveredAt: time.Now().UTC()}
-				if err := engine.Store.Save("agent_input", input.ID, record.ID, input); err != nil {
-					t.Fatal(err)
-				}
-			}
-			var calls atomic.Int32
-			restarted, err := New(engine.Store, withTestGoalReviewer(providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-				calls.Add(1)
-				return providers.Result{Text: "Done", UsageKnown: true}, nil
-			})))
-			if err != nil {
-				t.Fatal(err)
-			}
-			restarted.Remote.Connector.NativeSessionsForTests = true
-			t.Cleanup(restarted.Close)
-			waitForRestartAgent(t, restarted, record.ID)
-			if status == "active" {
-				if calls.Load() != 1 {
-					t.Fatal("active goal did not resume", calls.Load())
-				}
-			} else {
-				current, err := restarted.CurrentGoal(record.ID)
-				if err != nil || current.Status != status || calls.Load() != 0 {
-					t.Fatal("terminal intent changed", current, calls.Load(), err)
-				}
-			}
-		})
-	}
-}
-
-func TestRestartDoesNotReplayPartialToolBatch(t *testing.T) {
-	engine, record := restartTestEngine(t, nil)
-	record.Status = "running"
-	if err := engine.saveAgent(record); err != nil {
-		t.Fatal(err)
-	}
-	wire := `{"tool_calls":[{"id":"known","type":"function","function":{"name":"create_goal","arguments":"{\"objective\":\"MUST_NOT_REPLAY\"}"}},{"id":"unknown","type":"function","function":{"name":"create_goal","arguments":"{\"objective\":\"MUST_NOT_REPLAY\"}"}}]}`
-	if err := engine.appendMessage(record.ID, "assistant", "", wire, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := engine.appendMessage(record.ID, "tool", "KNOWN_RESULT", "", "known", "create_goal"); err != nil {
-		t.Fatal(err)
-	}
-	job := domain.Job{ID: "old-job", AgentID: record.ID, Status: "running"}
-	if err := engine.Store.Save("job", job.ID, record.ID, job); err != nil {
-		t.Fatal(err)
-	}
-	var calls atomic.Int32
-	restarted, err := New(engine.Store, withTestGoalReviewer(providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		calls.Add(1)
-		current, err := engine.CurrentGoal(record.ID)
-		if err != nil || current != nil {
-			t.Error("stored call replayed", current, err)
-		}
-		known, unknown := 0, 0
-		for _, message := range request.Messages {
-			if message.Role != "tool" {
-				continue
-			}
-			switch message.CallID {
-			case "known":
-				known++
-				if message.Content != "KNOWN_RESULT" {
-					t.Error("persisted result replaced", message)
-				}
-			case "unknown":
-				unknown++
-				if !strings.Contains(message.Content, "Inspect current state before retrying") || !strings.Contains(message.Content, "not a successful result") {
-					t.Error("missing side-effect safety warning", message)
-				}
-			}
-		}
-		if known != 1 || unknown != 1 {
-			t.Error("invalid recovered tool batch", request.Messages)
-		}
-		return providers.Result{Text: "Done", UsageKnown: true}, nil
-	})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted.Remote.Connector.NativeSessionsForTests = true
-	t.Cleanup(restarted.Close)
-	if final := waitForRestartAgent(t, restarted, record.ID); final.Status != "idle" || calls.Load() != 1 {
-		t.Fatal(final, calls.Load())
-	}
-	if err := engine.Store.Load("job", job.ID, &job); err != nil || job.Status != "interrupted" {
-		t.Fatal("old job was replayed", job, err)
-	}
-}
-
-func TestRestartCompletedGoalAllowsFreshQueuedWork(t *testing.T) {
-	engine, record := restartTestEngine(t, nil)
-	goal := domain.Goal{ID: "finished-goal", AgentID: record.ID, Status: "complete", Objective: "Finished task", SourceInputIDs: []string{"finished-input"}}
-	if err := engine.saveGoal(goal); err != nil {
-		t.Fatal(err)
-	}
-	// Put the queued input first to ensure cleanup precedes worker launch,
-	// independent of input ordering.
-	now := time.Now().UTC()
-	for _, input := range []domain.AgentInput{
-		{ID: "fresh-input", AgentID: record.ID, ProjectID: record.ProjectID, Status: "queued", Mode: "queue", Text: "FRESH_TASK", CreatedAt: now},
-		{ID: "finished-input", AgentID: record.ID, ProjectID: record.ProjectID, Status: "active", Text: "Finished task", CreatedAt: now.Add(time.Second), DeliveredAt: now},
-	} {
-		if err := engine.Store.Save("agent_input", input.ID, record.ID, input); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var calls atomic.Int32
-	restarted, err := New(engine.Store, withTestGoalReviewer(providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		calls.Add(1)
-		if !strings.Contains(JSON(request.Messages), "FRESH_TASK") {
-			t.Error("stale active input prevented fresh delivery", request.Messages)
-		}
-		return providers.Result{Text: "Done", UsageKnown: true}, nil
-	})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted.Remote.Connector.NativeSessionsForTests = true
-	t.Cleanup(restarted.Close)
-	if final := waitForRestartAgent(t, restarted, record.ID); final.Status != "idle" || calls.Load() != 1 {
-		t.Fatal(final, calls.Load())
-	}
-	var finished domain.AgentInput
-	if err := engine.Store.Load("agent_input", "finished-input", &finished); err != nil || finished.Status != "completed" {
-		t.Fatal(finished, err)
 	}
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 import type { Message } from "../src/generated";
 import type { TranscriptArchive } from "../src/transcript-export";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
@@ -188,6 +189,14 @@ for (const short of [false, true]) {
       viewer.on("pageerror", (error) => errors.push(error.message));
       await viewer.goto(pathToFileURL(path).href);
 
+      const payload = await viewer
+        .locator('#transcript-data[type="application/gzip"]')
+        .textContent();
+      expect(payload).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+      const uncompressed = gunzipSync(Buffer.from(payload!, "base64"));
+      expect(payload!.length).toBeLessThan(uncompressed.length);
+      expect(JSON.parse(uncompressed.toString("utf8"))).toMatchObject(archive);
+
       await expect(
         viewer.getByRole("heading", { name: "Exporttest" }),
       ).toBeVisible();
@@ -205,9 +214,6 @@ for (const short of [false, true]) {
       await expect(disclosure).toBeVisible();
       await disclosure.click();
       await expect(viewer.getByText("Text aus der Webseite")).toBeVisible();
-      await expect(
-        viewer.locator('script[type="application/json"]'),
-      ).toHaveCount(1);
       await expect(
         viewer.locator("script[src], link[rel=stylesheet]"),
       ).toHaveCount(0);

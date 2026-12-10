@@ -144,10 +144,7 @@ func TestVMPreflightRecoversAutomaticallyAndAccountsForSharedJobs(t *testing.T) 
 		}
 		return shell(command, input, stdout, stderr)
 	})
-	child, err := engine.Create(project.ID, "Worker", main.ProviderID, "approver-provider", main.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	child := seedLegacyChild(t, engine, main, "Worker")
 	var cancelled atomic.Bool
 	affected := &runningJob{sandbox: remote.SandboxMicroVM, job: domain.Job{AgentID: child.ID, MachineID: project.MachineIDs[0]}, cancel: func() { cancelled.Store(true) }}
 	unrelated := &runningJob{sandbox: remote.SandboxMicroVM, job: domain.Job{AgentID: child.ID, MachineID: "other-host"}, cancel: func() { t.Error("another host's job was cancelled") }}
@@ -229,42 +226,5 @@ func TestStagingRecoversBeforeStartingTheRequestedCommand(t *testing.T) {
 	command, level, err := engine.sandbox(context.Background(), connection, machine, remote.Execution{AgentID: main.ID, ProjectID: project.ID, Workspace: project.Directory, Command: "printf ready"})
 	if err != nil || level != remote.SandboxMicroVM || !strings.HasPrefix(command, "exec ") || stages.Load() != 2 || stops.Load() != 1 {
 		t.Fatalf("stage recovery: stages=%d stops=%d level=%s error=%v", stages.Load(), stops.Load(), level, err)
-	}
-}
-
-func TestFilePatchWaitsForBusyVMBeforeLaunching(t *testing.T) {
-	const patch = "*** Begin Patch\n*** Add File: changed.txt\n+done\n*** End Patch"
-	var stages, launches, stops atomic.Int32
-	shell := shellPeerHandler("/bin/sh", os.Environ())
-	engine, main, _ := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
-		if !strings.Contains(command, "<zentrale-microvm>") {
-			return shell(command, input, stdout, stderr)
-		}
-		command = strings.ReplaceAll(command, `'"'"'`, `'`)
-		switch {
-		case strings.Contains(command, " 'select'"), strings.Contains(command, " 'ensure'"):
-			fmt.Fprintln(stdout, "microvm")
-		case strings.Contains(command, " 'stage'"):
-			io.Copy(io.Discard, input)
-			if stages.Add(1) == 1 {
-				fmt.Fprintln(stdout, `ZENTRALE_VM_RECOVERY_REQUIRED {"reason":"guest_busy"}`)
-				return 75
-			}
-			fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")
-		case strings.Contains(command, " 'run'"):
-			launches.Add(1)
-			data, err := io.ReadAll(input)
-			if err != nil || string(data) != patch {
-				t.Errorf("file helper did not receive the original patch: %v", err)
-			}
-			fmt.Fprintln(stdout, `{"applied":true}`)
-		case strings.Contains(command, " 'stop'"), strings.Contains(command, " 'reset'"):
-			stops.Add(1)
-		}
-		return 0
-	})
-	result, err := engine.file(context.Background(), main, "apply_patch", map[string]any{"input": patch})
-	if err != nil || result["applied"] != true || stages.Load() != 2 || launches.Load() != 1 || stops.Load() != 0 {
-		t.Fatalf("patch after delayed VM response: result=%v err=%v stages=%d launches=%d stops=%d", result, err, stages.Load(), launches.Load(), stops.Load())
 	}
 }

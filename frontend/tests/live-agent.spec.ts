@@ -284,18 +284,12 @@ for (const english of [false, true]) {
         exact: true,
       });
 
-      const actions = page.getByRole("button", {
-        name: label("Projektaktionen", "Project actions"),
-        exact: true,
-      });
-      await actions.click();
       await expect(
-        page.getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        page.getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         }),
       ).toBeVisible();
-      await page.keyboard.press("Escape");
       await expect(output.locator(".working-indicator")).toBeVisible();
 
       phase = "recovering_sandbox";
@@ -535,10 +529,9 @@ for (const english of [false, true]) {
       await expect(prompt).toHaveValue("A follow-up instruction");
 
       await prompt.fill("");
-      await actions.click();
       await page
-        .getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        .getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         })
         .click();
@@ -556,14 +549,12 @@ for (const english of [false, true]) {
         label("Antwort unterbrochen", "Response interrupted"),
       );
       await expect(prompt).toHaveValue("");
-      await actions.click();
       await expect(
-        page.getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        page.getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         }),
       ).toHaveCount(0);
-      await page.keyboard.press("Escape");
       expect(errors).toEqual([]);
     },
   );

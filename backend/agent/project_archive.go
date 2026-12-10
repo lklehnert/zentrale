@@ -70,8 +70,7 @@ func (engine *Engine) archiveProject(ctx context.Context, id, ownerID, operation
 
 	engine.projectOperationPhase(id, operationID, "cleanup")
 	for agentID := range family {
-		engine.invalidate(agentID)
-		engine.closeMCPServers(agentID)
+
 		engine.releaseConnection(agentID)
 	}
 	if err := engine.retireArchive(ctx, id, token, directories, vms); err != nil {

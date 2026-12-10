@@ -1,7 +1,7 @@
 import { Button } from "@heroui/react";
 import { useState } from "react";
 import {
-  Button as SegmentButton,
+  Button as DayButton,
   Tooltip,
   TooltipTrigger,
 } from "react-aria-components";
@@ -68,6 +68,7 @@ export function UsageChart({
 }) {
   const { t, locale } = useI18n();
   const [group, setGroup] = useState<Group>("userId");
+  const [openDay, setOpenDay] = useState<string | null>(null);
   const { stacks, groups } = stackedDays(days, samples, group);
   const highest = Math.max(0, ...stacks.map(({ total }) => total));
   const number = new Intl.NumberFormat(
@@ -83,6 +84,10 @@ export function UsageChart({
   const date = new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
+  });
+  const tooltipDate = new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
     timeZone: "UTC",
   });
   const colors = [
@@ -146,7 +151,7 @@ export function UsageChart({
 
       <div className="overflow-x-auto pb-1">
         <div style={{ minWidth: Math.max(240, days.length * 8) }}>
-          <div className="flex h-36 items-end gap-0.5 border-b border-separator sm:gap-1">
+          <div className="flex h-36 border-b border-separator">
             {stacks.map(({ day, total, segments }) => {
               const entries = series.flatMap((item) => {
                 const value = segments.get(item.id);
@@ -158,40 +163,85 @@ export function UsageChart({
                   ({ label, value }) => `${label}: ${number.format(value)}`,
                 ),
               ].join(" · ");
+              const setOpen = (open: boolean) =>
+                setOpenDay((current) =>
+                  open ? day : current === day ? null : current,
+                );
 
               return (
-                <div
+                <TooltipTrigger
                   key={day}
-                  role="group"
-                  aria-label={label}
-                  title={total === 0 ? label : undefined}
-                  data-usage-day={day}
-                  className="flex h-full min-w-0 flex-1 flex-col justify-end"
+                  isOpen={openDay === day}
+                  onOpenChange={setOpen}
+                  delay={0}
+                  closeDelay={0}
                 >
-                  {total > 0 ? (
-                    <div
-                      className="flex flex-col-reverse overflow-hidden rounded-t-sm"
-                      style={{ height: `${(100 * total) / highest}%` }}
-                    >
-                      {entries.map(({ id, label, color, value }) => (
-                        <UsageSegment
-                          key={id}
-                          id={id}
-                          day={day}
-                          label={label}
-                          color={color}
-                          value={number.format(value)}
-                          height={`${(100 * value) / total}%`}
-                        />
-                      ))}
+                  <DayButton
+                    aria-label={label}
+                    data-usage-day={day}
+                    onHoverChange={setOpen}
+                    className="flex h-full min-w-0 flex-1 cursor-default flex-col justify-end px-px outline-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground sm:px-0.5"
+                  >
+                    {total > 0 ? (
+                      <span
+                        aria-hidden="true"
+                        className="flex w-full flex-col-reverse overflow-hidden rounded-t-sm"
+                        style={{ height: `${(100 * total) / highest}%` }}
+                      >
+                        {entries.map(({ id, color, value }) => (
+                          <span
+                            key={id}
+                            data-usage-segment={id}
+                            className="w-full shrink-0"
+                            style={{
+                              height: `${(100 * value) / total}%`,
+                              backgroundColor: color,
+                            }}
+                          />
+                        ))}
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="h-0.5 w-full rounded bg-separator"
+                      />
+                    )}
+                  </DayButton>
+                  <Tooltip
+                    placement="top"
+                    offset={6}
+                    className="pointer-events-none z-50 w-max min-w-44 max-w-[min(22rem,calc(100vw-2rem))] rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground shadow-md"
+                  >
+                    <div className="text-xs text-muted">
+                      {tooltipDate.format(new Date(`${day}T00:00:00Z`))}
                     </div>
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className="h-0.5 rounded bg-separator"
-                    />
-                  )}
-                </div>
+                    {entries.length > 0 && (
+                      <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1">
+                        {entries.map(({ id, label, color, value }) => (
+                          <div key={id} className="contents">
+                            <dt className="flex items-baseline gap-2 wrap-anywhere">
+                              <span
+                                aria-hidden="true"
+                                className="size-2 shrink-0 rounded-sm"
+                                style={{ backgroundColor: color }}
+                              />
+                              <span>{label}</span>
+                            </dt>
+                            <dd className="text-right whitespace-nowrap tabular-nums">
+                              {number.format(value)}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                    <div className="mt-2 flex justify-between gap-4 border-t border-separator pt-2 font-semibold">
+                      <span>{t("Summe")}</span>
+                      <span className="whitespace-nowrap tabular-nums">
+                        {number.format(total)}
+                      </span>
+                    </div>
+                  </Tooltip>
+                </TooltipTrigger>
               );
             })}
           </div>
@@ -235,45 +285,5 @@ export function UsageChart({
         </ul>
       )}
     </section>
-  );
-}
-
-function UsageSegment({
-  id,
-  day,
-  label,
-  color,
-  value,
-  height,
-}: {
-  id: string;
-  day: string;
-  label: string;
-  color: string;
-  value: string;
-  height: string;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <TooltipTrigger isOpen={open} onOpenChange={setOpen} closeDelay={0}>
-      <SegmentButton
-        aria-label={`${label}: ${value}`}
-        data-usage-segment={id}
-        onHoverChange={setOpen}
-        className="w-full shrink-0 cursor-default outline-none hover:brightness-110 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground"
-        style={{ height, backgroundColor: color }}
-      />
-      <Tooltip
-        placement="top"
-        offset={6}
-        className="pointer-events-none z-50 max-w-56 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground shadow-md"
-      >
-        <div className="text-xs text-muted">{day}</div>
-        <div className="break-words">
-          {label}: <strong className="tabular-nums">{value}</strong>
-        </div>
-      </Tooltip>
-    </TooltipTrigger>
   );
 }

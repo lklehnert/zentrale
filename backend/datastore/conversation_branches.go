@@ -82,9 +82,9 @@ func branchMessages(tx *sql.Tx, sourceID, messageID string) ([]branchMessage, er
 	return messages, rows.Err()
 }
 
-// CreateConversationBranch commits a scoped snapshot, a fresh reviewer, and an
-// optional accepted input together. It never writes to the source conversation.
-func (instance *Instance) CreateConversationBranch(ctx context.Context, source, branch, approver domain.Agent, edit *domain.AgentInput) (domain.Agent, error) {
+// CreateConversationBranch saves the scoped snapshot and optional accepted input
+// in one transaction without modifying the source conversation.
+func (instance *Instance) CreateConversationBranch(ctx context.Context, source, branch domain.Agent, edit *domain.AgentInput) (domain.Agent, error) {
 	if instance == nil || instance.Closed() {
 		return domain.Agent{}, errClosed
 	}
@@ -108,10 +108,8 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 	}
 	branch.BranchMessageLineageID = point.Lineage()
 
-	for _, record := range []domain.Agent{branch, approver} {
-		if err := insertBranchResource(tx, "agent", record.ID, record.ProjectID, resourceCreatedAt(), record); err != nil {
-			return domain.Agent{}, err
-		}
+	if err := insertBranchResource(tx, "agent", branch.ID, branch.ProjectID, resourceCreatedAt(), branch); err != nil {
+		return domain.Agent{}, err
 	}
 
 	attachments := map[string]domain.Attachment{}
@@ -150,16 +148,8 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 		if err := insertBranchResource(tx, "message", id, branch.ID, row.createdAt, message); err != nil {
 			return domain.Agent{}, err
 		}
-		if message.Role == "user" {
-			if err := insertBranchInstruction(tx, branch, message, row.createdAt); err != nil {
-				return domain.Agent{}, err
-			}
-		}
 	}
 	if err := copyBranchTranscriptDetails(tx, source.ID, branch.ID, ids); err != nil {
-		return domain.Agent{}, err
-	}
-	if err := copyBranchInferenceScope(tx, source.ID, branch.ID, len(messages)); err != nil {
 		return domain.Agent{}, err
 	}
 	if edit != nil {
@@ -172,25 +162,6 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 	}
 
 	return branch, nil
-}
-
-func copyBranchInferenceScope(tx *sql.Tx, sourceID, branchID string, messageCount int) error {
-	var data string
-	err := tx.QueryRow(`SELECT data FROM resources WHERE kind='inference_scope' AND id=?`, sourceID).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	var scope domain.InferenceScope
-	if err := json.Unmarshal([]byte(data), &scope); err != nil {
-		return err
-	}
-	scope.AgentID = branchID
-	scope.WireStart = min(scope.WireStart, messageCount)
-	return insertBranchResource(tx, "inference_scope", branchID, branchID, resourceCreatedAt(), scope)
 }
 
 // The attachment copy is independent of the source. Keep the tool result URL
@@ -222,21 +193,6 @@ func insertBranchResource(tx *sql.Tx, kind, id, parentID, createdAt string, valu
 	}
 	_, err = tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES(?,?,?,?,?)`, kind, id, parentID, string(data), createdAt)
 	return err
-}
-
-func insertBranchInstruction(tx *sql.Tx, branch domain.Agent, message domain.Message, createdAt string) error {
-	scopeID := branch.ProjectID
-	if branch.ChatOwnerID != "" {
-		scopeID = branch.ID
-	}
-	instruction := struct {
-		domain.Message
-		RecipientAgentID string `json:"recipientAgentId"`
-		Origin           string `json:"origin"`
-		Inherited        bool   `json:"inherited"`
-	}{message, branch.ID, "user", true}
-
-	return insertBranchResource(tx, "instruction", message.ID, scopeID, createdAt, instruction)
 }
 
 func copyBranchAttachments(tx *sql.Tx, source domain.Agent, branchID string, references []domain.Attachment, copied map[string]domain.Attachment) ([]domain.Attachment, error) {

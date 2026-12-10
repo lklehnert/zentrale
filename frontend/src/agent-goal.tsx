@@ -40,6 +40,7 @@ export function AgentGoal({
   const terminal = ["complete", "cancelled", "superseded"].includes(
     goal.status,
   );
+  const limitReached = ["budgetLimited", "usageLimited"].includes(goal.status);
 
   const body = (
     <>
@@ -75,7 +76,7 @@ export function AgentGoal({
               {t("Ziel pausieren")}
             </Button>
           )}
-          {!working && allowResume && (
+          {!working && allowResume && !limitReached && (
             <Button
               size="sm"
               variant="secondary"

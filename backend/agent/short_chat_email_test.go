@@ -1,9 +1,15 @@
 package agent
 
 import (
-	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -12,19 +18,65 @@ import (
 )
 
 func TestShortChatEmailUsesPrivateChatAndExactFinalTurn(t *testing.T) {
-	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		if len(request.Messages) == 1 {
-			if !strings.Contains(request.System, "Keep the final answer concise") || strings.Contains(request.System, "mail@example.org") {
+	if os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {
+		t.Skip("requires the pinned Codex binary and loopback HTTP")
+	}
+	const modelID = "~deepseek/deepseek-flash-latest"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		var request struct{ Input json.RawMessage }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			http.Error(w, "bad fixture request", http.StatusBadRequest)
+			return
+		}
+		step := requests.Add(1)
+		text := "Private follow-up"
+		if step == 1 {
+			input := string(request.Input)
+			if !strings.Contains(input, "Keep the final answer concise") || strings.Contains(input, "mail@example.org") {
 				t.Error("the incoming turn is missing its format hint or discloses its transport")
 			}
-			if len(request.Messages[0].Attachments) != 1 {
-				t.Error("incoming attachment was not included in the turn")
+			if !strings.Contains(input, "source.txt") {
+				t.Error("the input omitted the incoming attachment")
 			}
-			return providers.Result{Text: "First reply", UsageKnown: true}, nil
+			text = "First reply"
 		}
-		return providers.Result{Text: "Private follow-up", UsageKnown: true}, nil
-	})
-	engine, _ := testEngine(t, provider)
+		responseID := fmt.Sprintf("mail-response-%d", step)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []map[string]any{
+			{"type": "response.created", "response": map[string]any{"id": responseID}},
+			{"type": "response.output_item.done", "item": map[string]any{
+				"type": "message", "role": "assistant", "id": fmt.Sprintf("mail-reply-%d", step),
+				"content": []map[string]string{{"type": "output_text", "text": text}},
+			}},
+			{"type": "response.completed", "response": map[string]any{"id": responseID}},
+		} {
+			fmt.Fprintf(w, "data: %s\n\n", JSON(event))
+		}
+	}))
+	defer server.Close()
+	engine, _ := testEngine(t, providers.New())
+	if err := engine.Store.Patch("provider", "main-provider", map[string]any{
+		"kind": "openrouter", "baseUrl": server.URL + "/v1", "credential": "fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model := domain.LanguageModel{ID: modelID, ProviderID: "main-provider", Name: "DeepSeek Flash", ContextWindow: 128000, PricesKnown: true}
+	if err := engine.Store.Save("model", modelResourceID(model.ProviderID, model.ID), model.ProviderID, model); err != nil {
+		t.Fatal(err)
+	}
+	main := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: model.ID}
+	reviewer := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: "test"}
+	if err := engine.SaveModelPresetPolicy(ChatModels, ModelPresetPolicy{
+		Presets: []domain.ModelChoice{main, reviewer}, Defaults: domain.ModelDefaults{Main: main, Approver: reviewer},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	owner := addTestChatUser(t, engine, "mail-user")
 	settings := ShortChatEmailSettings{
 		Protocol: "imap", Endpoint: "localhost:993", Username: "chat", AuthService: "mx.example.org",
@@ -66,7 +118,9 @@ func TestShortChatEmailUsesPrivateChatAndExactFinalTurn(t *testing.T) {
 	if err := engine.Prompt(chat.ID, "Private subsequent question"); err != nil {
 		t.Fatal(err)
 	}
-	waitForAgent(t, engine, chat.ID)
+	if next := waitForAgent(t, engine, chat.ID); next.Status != "idle" || requests.Load() != 2 {
+		t.Fatalf("follow-up did not complete: %s, %d model requests", next.Error, requests.Load())
+	}
 	fileID := domain.DeliveredAttachmentPrefix + "example"
 	file := domain.Attachment{ID: fileID, AgentID: chat.ID, Name: "result.txt", Size: 6}
 	if err := engine.Store.SaveAttachment(file, []byte("result")); err != nil {
@@ -87,5 +141,29 @@ func TestShortChatEmailUsesPrivateChatAndExactFinalTurn(t *testing.T) {
 	chats, err := engine.Store.ShortChats(owner, 100, 0, nil, nil)
 	if err != nil || len(chats) != 1 {
 		t.Fatalf("mail was accepted more than once: %v, %v", chats, err)
+	}
+}
+
+func TestShortChatEmailKeepsWebAnswersPrivate(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "mail-privacy"))
+	id := shortChatEmailInputPrefix + "test"
+	receipt := shortChatEmail{ID: id, Scope: "mailbox", ChatID: chat.ID, Status: "processing"}
+	input := domain.AgentInput{ID: id, AgentID: chat.ID, Status: "active"}
+	if err := engine.Store.SaveResources([]datastore.ResourceWrite{receipt.write(), agentInputWrite(chat.ID, input)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.suppressShortChatEmail(chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	final := domain.Message{ID: NewID(), AgentID: chat.ID, Role: "assistant", Content: "Web-only information", CreatedAt: time.Now().UTC()}
+	if err := engine.persistCodexCompletion(chat, final); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Store.Load(datastore.ShortChatEmailKind, id, &receipt); err != nil || receipt.Status != "discarded" || receipt.FinalID != "" {
+		t.Fatalf("web answer could be emailed: %+v, %v", receipt, err)
+	}
+	if err := engine.Store.Load("agent_input", id, &input); err != nil || input.Status != "completed" {
+		t.Fatalf("web turn completion was lost: %+v, %v", input, err)
 	}
 }

@@ -1,3 +1,4 @@
+import { openVMTerminal } from "./fixtures/chat-actions";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { installPushFixture } from "./fixtures/push-fixture";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
@@ -189,8 +190,9 @@ test("missing terminal and highlighter chunks leave the conversation usable", as
   await expect(page.locator("pre").getByText("print(42)")).toBeVisible();
   await expect(page.locator(".syntax-highlight")).toHaveCount(0);
   await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
+    .getByRole("button", { name: "Benachrichtigung schließen", exact: true })
     .click();
+  await openVMTerminal(page);
   const unavailable = page.getByRole("alert").filter({
     hasText: "Terminal konnte nicht geladen werden.",
   });
@@ -338,19 +340,24 @@ test("failed command output stays inside its disclosure and is not duplicated", 
 });
 
 test("web search shows a readable list of linked sources", async ({ page }) => {
-  const call = message("search-call", "assistant", "", 1);
-  call.wire = JSON.stringify([
-    {
-      type: "function_call",
-      call_id: "search-1",
-      name: "web_search",
-      arguments: '{"query":"Port history"}',
-    },
-  ]);
-  const result = message(
-    "search-result",
-    "tool",
-    JSON.stringify({
+  const search = message("search-1", "tool", '{"status":"running"}', 1);
+  search.callId = search.id;
+  search.toolName = "web_search";
+  search.wire = JSON.stringify({
+    id: search.id,
+    name: search.toolName,
+    arguments: { query: "Port history" },
+  });
+  const messages = [search];
+  const { refresh } = await fixture(page, messages);
+  const step = page.getByRole("button", {
+    name: /Im Web suchen.*Port history/,
+  });
+  await expect(step).toContainText("Arbeitet");
+
+  messages[0] = {
+    ...search,
+    content: JSON.stringify({
       result: {
         source: "Example Search",
         results: [
@@ -367,15 +374,12 @@ test("web search shows a readable list of linked sources", async ({ page }) => {
         ],
       },
     }),
-    2,
-  );
-  result.callId = "search-1";
-  result.toolName = "web_search";
-  await fixture(page, [call, result]);
+  };
+  await refresh();
 
-  await page
-    .getByRole("button", { name: /Im Web suchen.*Port history/ })
-    .click();
+  await expect(step).toHaveCount(1);
+  await expect(step).toContainText("Abgeschlossen");
+  await step.click();
   const results = page.getByRole("list", { name: "Suchergebnisse" });
   await expect(results.getByRole("listitem")).toHaveCount(2);
   await expect(

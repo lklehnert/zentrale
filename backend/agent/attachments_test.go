@@ -43,22 +43,18 @@ func TestAttachmentQueueReceiptsAndHistoryMetadata(t *testing.T) {
 	if _, err := engine.SubmitInput(record.ID, "receipt", "", "queue"); err == nil {
 		t.Fatal("receipt attachment mismatch accepted")
 	}
-	if history, err := engine.loadHistory(record.ID); err != nil || len(history) != 0 {
+	if history, err := engine.Store.MessageHistory(t.Context(), record.ID); err != nil || len(history) != 0 {
 		t.Fatal("queued input leaked into history", history, err)
 	}
 	engine.configMu.Lock()
-	delivered, err := engine.deliverInputs(record.ID, true)
+	delivered, err := engine.deliverInputs(record.ID)
 	engine.configMu.Unlock()
 	if err != nil || !delivered {
 		t.Fatal(delivered, err)
 	}
-	history, err := engine.loadHistory(record.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(history) != 1 || history[0].Content != "" || len(history[0].Attachments) != 1 {
 		t.Fatal(history, err)
-	}
-	instructions, err := engine.ownInstructions(record)
-	if err != nil || len(instructions) != 1 || !strings.Contains(JSON(instructions), "picture.png") {
-		t.Fatal("approver/original-instruction attachment lost", instructions, err)
 	}
 	if _, err := engine.SubmitInputWithAttachments(record.ID, "receipt", "", "queue", []string{a.ID}); err != nil {
 		t.Fatal("delivered receipt retry failed", err)
@@ -177,7 +173,18 @@ func TestAttachmentRestoresOnCurrentMachineAfterProjectMove(t *testing.T) {
 		case strings.Contains(command, " 'ensure'"), strings.Contains(command, " 'select'"):
 			fmt.Fprintln(stdout, "microvm")
 		case strings.Contains(command, " 'stage'"):
-			io.Copy(io.Discard, input)
+			var request struct {
+				Execution struct {
+					Command string
+				}
+			}
+			if err := json.NewDecoder(input).Decode(&request); err != nil {
+				t.Errorf("decode staged attachment operation: %v", err)
+				return 1
+			}
+			if !strings.HasPrefix(request.Execution.Command, "exec python3 -I -c ") {
+				t.Error("attachment helper must replace the guest shell without forking")
+			}
 			fmt.Fprintf(stdout, "/tmp/test-vm/session/requests/%032x\n", stages.Add(1))
 		case strings.Contains(command, " 'run'"):
 			if runs.Add(1) == 1 {
@@ -196,111 +203,18 @@ func TestAttachmentRestoresOnCurrentMachineAfterProjectMove(t *testing.T) {
 	if err := engine.Store.SaveAttachment(attachment, data); err != nil {
 		t.Fatal(err)
 	}
-	message := domain.Message{AgentID: record.ID, Role: "user", Attachments: []domain.Attachment{attachment}}
-	history := []domain.Message{message, message}
-	request, err := engine.prepareAttachmentRequestMessages(context.Background(), record.ID, history)
+	restored, image, err := engine.restoreMessageAttachment(t.Context(), record, attachment)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if runs.Load() != 2 || stages.Load() != 2 {
 		t.Fatalf("expected one check and one upload, got %d calls", runs.Load())
 	}
-	for _, prepared := range request {
-		got := prepared.Attachments[0]
-		if got.MachineID != project.MachineIDs[0] || got.Path != "/tmp/zentrale/attachments/picture/picture.png" {
-			t.Fatalf("outgoing attachment uses the wrong machine or path: %+v", got)
-		}
-		if len(prepared.Images) != 1 || !bytes.Equal(prepared.Images[0].Data, data) {
-			t.Fatal("request-local image hydration failed")
-		}
+	if restored.MachineID != project.MachineIDs[0] || restored.Path != "/tmp/zentrale/attachments/picture/picture.png" || !bytes.Equal(image, data) {
+		t.Fatalf("restored attachment uses the wrong machine, path or content: %+v", restored)
 	}
-	stored, _, err := engine.Store.Attachment(record.ID, attachment.ID)
-	if err != nil || stored != attachment || history[0].Attachments[0] != attachment || len(history[0].Images) != 0 {
-		t.Fatal("restoration modified persisted or original message metadata", err)
-	}
-	encoded, err := json.Marshal(request)
-	if err != nil || strings.Contains(string(encoded), "base64") || strings.Contains(string(encoded), "Images") {
-		t.Fatal("attachment bytes entered the message JSON", err)
-	}
-}
-
-func TestModelTurnStagesAttachmentAfterBusyVMBecomesReady(t *testing.T) {
-	data := []byte("document\x00\xff")
-	var stages, prepares, checks, uploads, stops, modelCalls atomic.Int32
-	shell := shellPeerHandler("/bin/sh", os.Environ())
-	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		modelCalls.Add(1)
-		attachments := request.Messages[0].Attachments
-		if checks.Load() != 1 || uploads.Load() != 1 || len(attachments) != 1 {
-			t.Error("model received a request before the attachment was staged")
-		} else if attachments[0].Path != "/tmp/zentrale/attachments/document/document.txt" || attachments[0].MachineID == "" {
-			t.Errorf("model received an attachment without the correct VM placement: %+v", attachments[0])
-		}
-
-		return providers.Result{Text: "ready"}, nil
-	})
-	engine, record, _ := vmExecutionTestEngine(t, provider, func(command string, input io.Reader, stdout, stderr io.Writer) int {
-		if !strings.Contains(command, "<zentrale-microvm>") {
-			return shell(command, input, stdout, stderr)
-		}
-		command = strings.ReplaceAll(command, `'"'"'`, `'`)
-		switch {
-		case strings.Contains(command, " 'select'"), strings.Contains(command, " 'ensure'"):
-			fmt.Fprintln(stdout, "microvm")
-		case strings.Contains(command, " 'prepare'"):
-			prepares.Add(1)
-			fmt.Fprintln(stdout, `{"os":"fedora","version":"45","bootId":"fixture"}`)
-		case strings.Contains(command, " 'stage'"):
-			io.Copy(io.Discard, input)
-			stage := stages.Add(1)
-			if stage <= 3 {
-				fmt.Fprintln(stderr, `ZENTRALE_VM_RECOVERY_REQUIRED {"reason":"guest_busy"}`)
-				return 75
-			}
-			fmt.Fprintf(stdout, "/tmp/test-vm/session/requests/%032x\n", stage)
-		case strings.Contains(command, " 'run'"):
-			payload, err := io.ReadAll(input)
-			if err != nil {
-				t.Error(err)
-				return 1
-			}
-
-			switch {
-			case len(payload) == 0:
-				checks.Add(1)
-				fmt.Fprintln(stdout, "missing")
-			case bytes.Equal(payload, data):
-				uploads.Add(1)
-			case !bytes.Contains(payload, []byte("clear-project-git")):
-				t.Error("unexpected guest invocation or changed upload bytes")
-				return 1
-			}
-		case strings.Contains(command, " 'stop'"), strings.Contains(command, " 'reset'"):
-			stops.Add(1)
-		}
-		return 0
-	})
-
-	attachment, err := engine.UploadAttachment(context.Background(), record.ID, "document", "document.txt", "application/octet-stream", bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stages.Load() != 0 || prepares.Load() != 0 || attachment.Path != "" || attachment.MachineID != "" {
-		t.Fatalf("upload should not touch the VM: stages=%d prepares=%d receipt=%+v", stages.Load(), prepares.Load(), attachment)
-	}
-
-	release := engine.useEnvironment(record.ID)
-	defer release()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	request := providers.Request{Messages: []domain.Message{{
-		Role: "user", AgentID: record.ID, Attachments: []domain.Attachment{attachment},
-	}}}
-	_, reply, err := engine.completeVisible(ctx, record.ID, request)
-	if err != nil || reply.Content != "ready" || modelCalls.Load() != 1 || prepares.Load() != 1 ||
-		checks.Load() != 1 || uploads.Load() != 1 || stops.Load() != 0 {
-		t.Fatalf("attachment wait: error=%v reply=%q stages=%d checks=%d uploads=%d prepares=%d modelCalls=%d stops=%d",
-			err, reply.Content, stages.Load(), checks.Load(), uploads.Load(), prepares.Load(), modelCalls.Load(), stops.Load())
+	if stored, _, err := engine.Store.Attachment(record.ID, attachment.ID); err != nil || stored != attachment {
+		t.Fatal("restoration modified persisted attachment metadata", err)
 	}
 }
 

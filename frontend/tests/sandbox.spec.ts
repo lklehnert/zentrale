@@ -138,17 +138,6 @@ for (const variant of [
             }),
           ).toBeVisible();
           await expect(badge(label)).toHaveCount(0);
-          const model = page
-            .getByRole("group", {
-              name: english ? "Agent controls" : "Agentensteuerung",
-            })
-            .getByTitle(agent.modelId, { exact: true });
-          await expect(model).toBeVisible();
-          expect(
-            await model.evaluate(
-              (element) => element.scrollWidth <= element.clientWidth,
-            ),
-          ).toBe(true);
         }
 
         if (view === "machines" && level === "error")

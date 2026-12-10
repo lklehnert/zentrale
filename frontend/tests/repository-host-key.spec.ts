@@ -1,3 +1,4 @@
+import { openVMTerminal } from "./fixtures/chat-actions";
 import { expect, test } from "@playwright/test";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
@@ -135,7 +136,7 @@ test("Git trust can be updated without closing the running VM terminal", async (
   });
 
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page.getByRole("button", { name: "Terminal in der VM öffnen" }).click();
+  await openVMTerminal(page);
   const terminal = page.getByRole("dialog", { name: "VM-Terminal" });
   await expect(terminal.getByText("Verbunden", { exact: true })).toBeVisible();
   await terminal.getByRole("button", { name: "Git-Verbindung prüfen" }).click();

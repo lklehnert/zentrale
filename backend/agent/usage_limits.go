@@ -79,18 +79,7 @@ func hasRelevantUsageLimit(account domain.User, provider domain.Provider) bool {
 	return account.MonthlyTokenLimit > 0 || (account.MonthlyCostLimit > 0 && usesRealInferenceCost(provider))
 }
 
-func (engine *Engine) guardOpaqueUsage(record domain.Agent, provider domain.Provider) error {
-	account, err := engine.usageAccount(record)
-	if err != nil {
-		return err
-	}
-	if hasRelevantUsageLimit(account, provider) {
-		return errOpaqueUsage
-	}
-	return nil
-}
-
-func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.Agent, purpose string, request *providers.Request, boundsOutput bool) (func(bool), error) {
+func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.Agent, request *providers.Request, boundsOutput bool) (func(bool), error) {
 	account, err := engine.usageAccount(record)
 	if err != nil {
 		return nil, err
@@ -99,10 +88,6 @@ func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.A
 		return nil, nil
 	}
 	if !boundsOutput {
-		if purpose == "native_compaction" {
-			// This API ignores MaxOutputTokens. Use the quota-checked text fallback.
-			return nil, providers.ErrCompactionUnsupported
-		}
 		return nil, errOpaqueUsage
 	}
 
@@ -133,7 +118,6 @@ func (engine *Engine) reserveInferenceUsage(ctx context.Context, record domain.A
 	active.pending.cost += next.cost
 	reservations.accounts[account.ID] = active
 	request.MaxOutputTokens = output
-	request.SingleAttempt = true
 
 	return func(settled bool) {
 		reservations.mu.Lock()
@@ -175,7 +159,7 @@ func (engine *Engine) monthlyInferenceUsage(ctx context.Context, userID string, 
 }
 
 func inferencePromptEstimate(request providers.Request) int {
-	return estimatedPromptTokens(request.System, request.Tools) + (len(JSON(request.OutputSchema))+3)/4
+	return (len(request.System) + 3) / 4
 }
 
 func inferenceQuotaEstimate(account domain.User, request providers.Request, used quotaAmount) (quotaAmount, int, error) {

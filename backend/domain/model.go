@@ -161,7 +161,6 @@ type Provider struct {
 	AuthMode           string       `json:"authMode"`
 	BillingMode        string       `json:"billingMode"`
 	ResponsesTransport string       `json:"responsesTransport"`
-	PromptCacheMode    string       `json:"promptCacheMode"`
 	OAuth              *OAuthTokens `json:"oauth,omitempty"`
 
 	OAuthClientID     string `json:"oauthClientId"`
@@ -253,13 +252,6 @@ type HostedHumanizer struct {
 	Target     string `json:"target"`
 }
 
-// PolicyHandoverSettings selects the installation-wide model that condenses a
-// conversation after a provider declined it under its cyber policy. An empty
-// choice keeps the shared reviewer model of the affected conversation.
-type PolicyHandoverSettings struct {
-	Model ModelChoice `json:"model"`
-}
-
 type ProviderLogin struct {
 	ID         string `json:"id"`
 	ProviderID string `json:"providerId"`
@@ -286,6 +278,7 @@ type Agent struct {
 	ChatPinned     bool   `json:"chatPinned"`
 	ChatNamed      bool   `json:"chatNamed,omitempty"` // A standalone chat was explicitly named.
 	ChatUnpinnedAt string `json:"chatUnpinnedAt,omitempty"`
+	ChatUpdatedAt  string `json:"chatUpdatedAt,omitempty" graphql:"-"`
 
 	TaskSources    []TaskSource `json:"taskSources,omitempty"`
 	TaskWorktreeID string       `json:"taskWorktreeId,omitempty"` // Shared by the agents and branches of one task.
@@ -320,11 +313,10 @@ type Message struct {
 	Content   string    `json:"content"`
 	CreatedAt time.Time `json:"createdAt"`
 
-	Wire        string            `json:"wire,omitempty"`
-	CallID      string            `json:"callId,omitempty"`
-	ToolName    string            `json:"toolName,omitempty"`
-	Attachments []Attachment      `json:"attachments"`
-	Images      []AttachmentImage `json:"-"`
+	Wire        string       `json:"wire,omitempty"`
+	CallID      string       `json:"callId,omitempty"`
+	ToolName    string       `json:"toolName,omitempty"`
+	Attachments []Attachment `json:"attachments"`
 }
 
 func (message Message) Lineage() string {
@@ -343,6 +335,8 @@ type Note struct {
 }
 
 type Question struct {
+	ApproverUserID string `json:"approverUserId,omitempty"`
+
 	ID      string `json:"id"`
 	AgentID string `json:"agentId"`
 

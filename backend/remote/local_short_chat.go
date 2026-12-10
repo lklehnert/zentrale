@@ -3,13 +3,10 @@ package remote
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -17,48 +14,6 @@ import (
 
 // LocalShortChatMachineID never refers to an SSH machine or a project target.
 const LocalShortChatMachineID = "@zentrale"
-
-// CheckLocalShortChat runs only the prerequisites probe. It never provisions
-// a workspace, downloads an image, or starts a guest.
-func CheckLocalShortChat(ctx context.Context) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return errors.New("the managed MicroVM runner requires Linux x86-64")
-	}
-
-	info, err := os.Stat("/dev/kvm")
-	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("/dev/kvm is not present; pass the device through to the container")
-	}
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeCharDevice == 0 {
-		return errors.New("/dev/kvm is not a character device")
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-
-	// Unlike "select", "ensure" reports the reason when a prerequisite fails.
-	command := exec.CommandContext(ctx, "python3", "-I", "-c", microVMBootstrap(), "ensure")
-	var output, diagnostics limitedOutput
-	command.Stdout, command.Stderr = &output, &diagnostics
-	command.WaitDelay = time.Second
-	if err := command.Run(); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("local MicroVM check: %w", ctx.Err())
-		}
-		if detail := strings.TrimSpace(diagnostics.String()); detail != "" {
-			return errors.New(strings.SplitN(detail, "\n", 2)[0])
-		}
-		return fmt.Errorf("could not run the local MicroVM check: %w", err)
-	}
-
-	if strings.TrimSpace(output.String()) != SandboxMicroVM {
-		return errors.New("unexpected result from the local MicroVM check")
-	}
-	return nil
-}
 
 func LocalShortChatConnection(installationID string) (*Connection, domain.Machine, error) {
 	if !shortChatInstallationPattern.MatchString(installationID) {
@@ -75,18 +30,6 @@ func LocalShortChatConnection(installationID string) (*Connection, domain.Machin
 	machine := domain.Machine{ID: LocalShortChatMachineID, Name: "Zentrale", Sandbox: SandboxMicroVM}
 	connection := &Connection{machineID: machine.ID, installationID: installationID, localShortChatRoot: filepath.Join(root, installationID)}
 	return connection, machine, nil
-}
-
-// PrewarmLocalShortChatBase prepares the shared Fedora tool image without a
-// user workspace or any chat data. A running user VM does not depend on it.
-func PrewarmLocalShortChatBase(ctx context.Context, installationID string) error {
-	connection, machine, err := LocalShortChatConnection(installationID)
-	if err != nil {
-		return err
-	}
-	defer connection.Close()
-	_, err = runLocalMicroVM(ctx, connection, machine, "warm-local-base", nil, "")
-	return err
 }
 
 func localVMEnvironment(connection *Connection) []string {

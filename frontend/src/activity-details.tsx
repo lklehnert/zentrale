@@ -18,12 +18,16 @@ import { GitHubResult } from "./github-activity";
 
 const toolLabels: Record<string, string> = {
   exec: "Befehl ausführen",
+  run_code: "Befehl ausführen",
   approval_clarify: "Freigabemissverständnis klären",
   write_stdin: "Prozess fortsetzen",
   python: "Python ausführen",
   read_file: "Datei lesen",
   inspect_workspace: "Projektdateien prüfen",
   view_image: "Bild ansehen",
+  huggingface_dataset_files: "Hugging-Face-Dataset ansehen",
+  huggingface_dataset_download: "Hugging-Face-Dataset herunterladen",
+  huggingface_dataset_publish: "Hugging-Face-Dataset veröffentlichen",
   deliver_file: "Datei bereitstellen",
   write_file: "Datei schreiben",
   apply_patch: "Dateien ändern",

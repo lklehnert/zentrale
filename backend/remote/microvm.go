@@ -351,8 +351,7 @@ func microVMAction(
 	if failure := parseVMStorageFull(output, err); failure != nil {
 		return "", failure
 	}
-	var exit interface{ ExitStatus() int }
-	if errors.As(err, &exit) && exit.ExitStatus() == 75 {
+	if vmCommandExitCode(err) == 75 {
 		const marker = "ZENTRALE_VM_RECOVERY_REQUIRED "
 		for _, line := range strings.Split(output, "\n") {
 			if !strings.HasPrefix(line, marker) {
@@ -373,9 +372,20 @@ func microVMAction(
 	return output, err
 }
 
+func vmCommandExitCode(err error) int {
+	var remoteExit interface{ ExitStatus() int }
+	if errors.As(err, &remoteExit) {
+		return remoteExit.ExitStatus()
+	}
+	var localExit interface{ ExitCode() int }
+	if errors.As(err, &localExit) {
+		return localExit.ExitCode()
+	}
+	return -1
+}
+
 func parseVMStorageFull(output string, err error) *VMStorageFull {
-	var exit interface{ ExitStatus() int }
-	if !errors.As(err, &exit) || exit.ExitStatus() != 79 {
+	if vmCommandExitCode(err) != 79 {
 		return nil
 	}
 	for _, line := range strings.Split(output, "\n") {
@@ -429,8 +439,7 @@ func stripStartupBootMarker(output string) string {
 }
 
 func parseVMStartupFailure(output string, err error) *VMStartupFailure {
-	var exit interface{ ExitStatus() int }
-	if !errors.As(err, &exit) || exit.ExitStatus() != 76 {
+	if vmCommandExitCode(err) != 76 {
 		return nil
 	}
 	const marker = "ZENTRALE_VM_STARTUP_FAILED "

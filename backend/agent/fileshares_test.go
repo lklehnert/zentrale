@@ -112,19 +112,19 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 		t.Fatalf("stored password followed a changed endpoint: %v, requests=%d", err, requests.Load())
 	}
 
-	if _, err := engine.ReadChatFile(context.Background(), project.ID, share.ID, "notes.txt", 1024); err == nil {
+	if _, err := engine.readChatShareExcerpt(context.Background(), project.ID, share.ID, "notes.txt", nil); err == nil {
 		t.Fatal("project agent accessed a fileshare")
 	}
-	if _, err := engine.ReadChatFile(context.Background(), chat.ID, share.ID, "../bob/notes.txt", 1024); err == nil {
+	if _, err := engine.readChatShareExcerpt(context.Background(), chat.ID, share.ID, "../bob/notes.txt", nil); err == nil {
 		t.Fatal("chat accessed another user's folder")
 	}
-	data, err := engine.ReadChatFile(context.Background(), chat.ID, share.ID, "notes.txt", 1024)
-	if err != nil || string(data) != "Hello Alice" {
-		t.Fatalf("read from user's share without remote engine: %q, %v", data, err)
+	data, err := engine.readChatShareExcerpt(context.Background(), chat.ID, share.ID, "notes.txt", nil)
+	if err != nil || data.Text != "Hello Alice" {
+		t.Fatalf("read from user's share without remote engine: %q, %v", data.Text, err)
 	}
-	data, err = engine.ReadChatFile(context.Background(), bobChat.ID, share.ID, "notes.txt", 1024)
-	if err != nil || string(data) != "Hello Bob" {
-		t.Fatalf("second user's share did not get a separate root: %q, %v", data, err)
+	data, err = engine.readChatShareExcerpt(context.Background(), bobChat.ID, share.ID, "notes.txt", nil)
+	if err != nil || data.Text != "Hello Bob" {
+		t.Fatalf("second user's share did not get a separate root: %q, %v", data.Text, err)
 	}
 
 	public, err := engine.chatFileShares(chat.ID)
@@ -196,14 +196,14 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 		t.Fatalf("excluded user could discover share: %+v, %v", visible, err)
 	}
 	before = requests.Load()
-	if _, err := engine.ReadChatFile(t.Context(), bobChat.ID, share.ID, "notes.txt", 1024); !errors.Is(err, errChatShareUnavailable) {
+	if _, err := engine.readChatShareExcerpt(t.Context(), bobChat.ID, share.ID, "notes.txt", nil); !errors.Is(err, errChatShareUnavailable) {
 		t.Fatal("excluded user was not rejected", err)
 	}
 	if _, err := engine.CheckFileShare(t.Context(), share, nil, bobAccount.ID); err == nil || requests.Load() != before {
 		t.Fatalf("excluded user reached the remote share: %v", err)
 	}
-	if data, err := engine.ReadChatFile(t.Context(), chat.ID, share.ID, "notes.txt", 1024); err != nil || string(data) != "Hello Alice" {
-		t.Fatalf("other users lost access: %q, %v", data, err)
+	if data, err := engine.readChatShareExcerpt(t.Context(), chat.ID, share.ID, "notes.txt", nil); err != nil || data.Text != "Hello Alice" {
+		t.Fatalf("other users lost access: %q, %v", data.Text, err)
 	}
 
 	account.Disabled = true
@@ -213,7 +213,7 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 	if names := shareToolNames(chat.ID); names != "" {
 		t.Fatalf("disabled owner has share tools: %s", names)
 	}
-	if _, err := engine.ReadChatFile(t.Context(), chat.ID, share.ID, "notes.txt", 1024); err == nil {
+	if _, err := engine.readChatShareExcerpt(t.Context(), chat.ID, share.ID, "notes.txt", nil); err == nil {
 		t.Fatal("disabled owner could still read files")
 	}
 
