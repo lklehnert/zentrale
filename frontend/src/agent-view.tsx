@@ -24,6 +24,8 @@ import { LiveAssistantResponse } from "./live-assistant-response";
 import { AgentComposer } from "./agent-composer";
 import { useStableValue } from "./stable-data";
 import { AgentGoal } from "./agent-goal";
+import { goalStatusLabels } from "./goal-format";
+import { Icon } from "./icons";
 import { downloadTranscript } from "./transcript-export";
 import {
   BranchableMessage,
@@ -166,6 +168,31 @@ export function AgentView({
       ? data?.questions.find((question) => question.status === "open")?.id
       : undefined;
   const canReview = Boolean(project && current && current.role !== "approver");
+  const goal = data?.goal;
+  const codexGoal = goal?.id.startsWith("codex-goal:") ? goal : null;
+  const reviewingGoal = data?.agentRunState?.phase === "goal_review";
+  const goalStatus = codexGoal
+    ? reviewingGoal && codexGoal.status === "active"
+      ? "reviewing"
+      : codexGoal.status
+    : "";
+  const goalLabel = goalStatus
+    ? t(goalStatusLabels[goalStatus] ?? goalStatus)
+    : t("Kein Codex-Ziel");
+  const goalShortcut = project && data && current?.role === "main" && (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="min-h-11 max-w-[34%] shrink-0 gap-1 px-2 text-xs text-muted"
+      aria-label={`${t("Zielstatus")} · ${goalLabel}`}
+      onPress={() => setChatDialog("recap")}
+    >
+      <Icon name="goal" className="size-4" />
+      <span className="truncate" title={codexGoal?.objective ?? goalLabel}>
+        {goalLabel}
+      </span>
+    </Button>
+  );
   const hasChanges = useMemo(
     () => reviewFiles(visibleMessages).size > 0,
     [visibleMessages],
@@ -321,12 +348,14 @@ export function AgentView({
           terminalOpen={terminalOpen}
           onOpenTerminal={setTerminalOpen}
           branchSwitcher={branchSwitcher}
-          reviewShortcut={reviewShortcut}
           current={current}
           agents={agents}
           onSelect={onSelect}
           action={action}
-        />
+        >
+          {goalShortcut}
+          {reviewShortcut}
+        </AgentControls>
       ) : (
         <ChatHeader
           status={current?.status}
@@ -338,6 +367,7 @@ export function AgentView({
             </h1>
           }
         >
+          {goalShortcut}
           {reviewShortcut}
           {conversationActions.length > 0 && (
             <ActionsMenu
@@ -412,16 +442,21 @@ export function AgentView({
               setRecapJobId(id);
             }}
             goal={
-              data.goal && (
+              goal ? (
                 <AgentGoal
                   embedded
                   readOnly={readOnly}
-                  goal={data.goal}
+                  goal={goal}
+                  saved={!codexGoal}
                   working={current.status === "running"}
-                  reviewing={data.agentRunState?.phase === "goal_review"}
+                  reviewing={reviewingGoal}
                   allowDiscard={current.role === "main"}
                   allowResume={!policyBlocked}
                 />
+              ) : (
+                <p className="mb-4 text-sm text-muted">
+                  {t("Noch kein Ziel gesetzt")}
+                </p>
               )
             }
           />

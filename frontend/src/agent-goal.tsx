@@ -18,6 +18,7 @@ export function AgentGoal({
   allowDiscard = true,
   allowResume = true,
   readOnly = false,
+  saved = false,
   compact = false,
   embedded = false,
 }: {
@@ -27,6 +28,7 @@ export function AgentGoal({
   allowDiscard?: boolean;
   allowResume?: boolean;
   readOnly?: boolean;
+  saved?: boolean;
   compact?: boolean;
   embedded?: boolean;
 }) {
@@ -125,7 +127,8 @@ export function AgentGoal({
         className="mb-4 space-y-3 border-b border-border pb-4"
       >
         <h3 className="text-sm font-medium">
-          {t("Arbeitsziel")} · {t(goalStatusLabels[status] ?? status)}
+          {t(saved ? "Gespeichertes Arbeitsziel" : "Arbeitsziel")} ·{" "}
+          {t(goalStatusLabels[status] ?? status)}
         </h3>
         {body}
         {goal.status === "blocked" && (

@@ -302,6 +302,8 @@ export const english: Record<string, string> = {
   // Goals and completion review.
   Aktiv: "Active",
   Arbeitsziel: "Goal",
+  "Kein Codex-Ziel": "No Codex goal",
+  "Gespeichertes Arbeitsziel": "Saved goal",
   "Der Auto-Approver hat noch offene Arbeit festgestellt.":
     "The auto-approver identified remaining work.",
   Zielstatus: "Goal status",

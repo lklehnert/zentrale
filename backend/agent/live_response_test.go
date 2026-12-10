@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -46,7 +48,7 @@ func TestLiveResponsesAreTransientOrderedAndRecoverable(t *testing.T) {
 	events, unsubscribe := engine.Subscribe()
 	defer unsubscribe()
 
-	writer := engine.beginResponse(agent.ID)
+	writer := engine.beginResponse(agent.ID, NewID())
 	start := nextLiveResponse(t, events)
 	if !start.Snapshot || start.Text != "" || start.Status != "running" {
 		t.Fatal(start)
@@ -96,5 +98,69 @@ func TestLiveResponsesAreTransientOrderedAndRecoverable(t *testing.T) {
 
 	if remaining != 0 {
 		t.Fatal("finished draft retained", remaining)
+	}
+}
+
+func TestCodexStreamsEachAssistantItemSeparately(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{engine: engine, record: record, threadID: "thread", running: true}
+	events, unsubscribe := engine.Subscribe()
+	defer unsubscribe()
+
+	send := func(method string, fields map[string]any) {
+		t.Helper()
+		fields["threadId"], fields["turnId"] = turn.threadID, "turn"
+		event := codexproxy.Message{Method: method, Params: json.RawMessage(JSON(fields))}
+		if err := turn.handle(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream := func(item, text, phase string) {
+		t.Helper()
+		send("item/agentMessage/delta", map[string]any{"itemId": item, "delta": text})
+		start := nextLiveResponse(t, events)
+		if start.ID != "codex:thread:turn:"+item || start.Text != "" || !start.Snapshot {
+			t.Fatalf("the item did not start its own draft: %+v", start)
+		}
+		delta := nextLiveResponse(t, events)
+		if delta.ID != start.ID || delta.Delta != text {
+			t.Fatalf("the draft received text from another item: %+v", delta)
+		}
+		send("item/completed", map[string]any{"item": map[string]string{
+			"type": "agentMessage", "id": item, "text": text, "phase": phase,
+		}})
+	}
+	assertCompleted := func(item, text string) {
+		t.Helper()
+		response := nextLiveResponse(t, events)
+		if response.ID != "codex:thread:turn:"+item || response.Status != "completed" || response.Text != text {
+			t.Fatalf("incorrect completed draft: %+v", response)
+		}
+	}
+	stream("first", "First update.", "")
+	send("item/started", map[string]any{"item": map[string]string{
+		"type": "commandExecution", "id": "command", "command": "git status",
+	}})
+	assertCompleted("first", "First update.")
+	send("item/completed", map[string]any{"item": map[string]string{
+		"type": "commandExecution", "id": "command", "status": "completed",
+	}})
+	stream("second", "Second update.", "commentary")
+	assertCompleted("second", "Second update.")
+	stream("final", "Finished.", "final_answer")
+	if err := turn.completeResponse(true); err != nil {
+		t.Fatal(err)
+	}
+	assertCompleted("final", "Finished.")
+
+	history := readBranchMessages(t, engine, record.ID)
+	want := []string{"codex:thread:turn:first", "codex-item:turn:command", "codex:thread:turn:second", "codex:thread:turn:final"}
+	if len(history) != len(want) {
+		t.Fatalf("unexpected timeline: %+v", history)
+	}
+	for i, entry := range history {
+		if entry.ID != want[i] {
+			t.Fatalf("timeline entry %d has ID %q, want %q", i, entry.ID, want[i])
+		}
 	}
 }

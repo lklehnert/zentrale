@@ -52,11 +52,11 @@ func (engine *Engine) publishResponse(state, update domain.LiveResponse, finishe
 	}
 }
 
-func (engine *Engine) beginResponse(agentID string) *responseWriter {
+func (engine *Engine) beginResponse(agentID, messageID string) *responseWriter {
 	writer := &responseWriter{
 		engine: engine,
 		state: domain.LiveResponse{
-			ID:        NewID(),
+			ID:        messageID,
 			AgentID:   agentID,
 			Status:    "running",
 			Snapshot:  true,

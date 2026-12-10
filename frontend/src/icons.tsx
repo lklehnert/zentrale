@@ -31,6 +31,7 @@ import {
   ArrowUp,
   Pin,
   Search,
+  Target,
   X,
   type LucideProps,
 } from "lucide-react";
@@ -68,6 +69,7 @@ const icons = {
   send: ArrowUp,
   pin: Pin,
   search: Search,
+  goal: Target,
   close: X,
 };
 

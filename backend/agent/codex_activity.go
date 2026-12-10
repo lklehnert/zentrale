@@ -234,9 +234,9 @@ func (turn *codexTurnProjection) projectActivity(turnID string, item codexTurnIt
 	if started {
 		at = pending.CreatedAt
 	}
-	id := "codex-tool:" + turn.writer.state.ID + ":" + item.ID
-	if turnID != "" {
-		id = codexActivityID(turnID, item.ID)
+	id := codexActivityID(turnID, item.ID)
+	if turnID == "" {
+		id = "codex-tool:" + turn.threadID + ":" + item.ID
 	}
 	if started {
 		id = pending.ID

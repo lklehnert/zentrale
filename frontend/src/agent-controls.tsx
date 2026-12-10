@@ -27,7 +27,7 @@ export function AgentControls({
   onOpenTerminal,
   terminalOpen,
   branchSwitcher,
-  reviewShortcut,
+  children,
 }: {
   current?: Agent;
   project: Project;
@@ -42,7 +42,7 @@ export function AgentControls({
   onOpenTerminal: (open: boolean) => void;
   terminalOpen: boolean;
   branchSwitcher?: ReactNode;
-  reviewShortcut?: ReactNode;
+  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const api = useAPI();
@@ -131,7 +131,7 @@ export function AgentControls({
           )
         }
       >
-        {reviewShortcut}
+        {children}
         <ActionsMenu
           triggerRef={projectActions}
           label={t("Projektaktionen")}
