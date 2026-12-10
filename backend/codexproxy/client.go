@@ -208,25 +208,73 @@ func (client *Client) InterruptibleTurn(ctx, session context.Context, threadID s
 	return client.turn(ctx, session, threadID, params, handle)
 }
 
-func (client *Client) turn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
-	var status, failure string
-	client.Handle = func(ctx context.Context, message Message) error {
-		if message.Method == "turn/completed" {
-			var event struct {
-				ThreadID string
-				Turn     struct {
-					Status string
-					Error  *struct{ Message string }
+type turnResult struct {
+	ThreadID string
+	Turn     struct {
+		Status string
+		Error  *struct{ Message string }
+	}
+}
+
+func (result turnResult) err() error {
+	if result.Turn.Status == "completed" {
+		return nil
+	}
+	if result.Turn.Error != nil && result.Turn.Error.Message != "" {
+		return fmt.Errorf("Codex turn ended: %s", result.Turn.Error.Message)
+	}
+	return fmt.Errorf("Codex turn ended: %s", result.Turn.Status)
+}
+
+// FollowGoalTurn drains a turn admitted by Codex's idle goal runtime. The
+// idle hook runs after turn/completed and may decline to start another turn.
+func (client *Client) FollowGoalTurn(ctx context.Context, threadID string, follow func() bool, started func(), handle func(context.Context, Message) error) (bool, error) {
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	readContext := wait
+	running := false
+	for running || follow() {
+		message, err := client.Next(readContext)
+		if err != nil {
+			if !running && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+				return false, nil
+			}
+			return running, err
+		}
+		switch message.Method {
+		case "turn/started", "turn/completed":
+			var event turnResult
+			if err := json.Unmarshal(message.Params, &event); err != nil {
+				return running, err
+			}
+			if event.ThreadID == threadID {
+				if message.Method == "turn/completed" && running {
+					return true, event.err()
+				}
+				if message.Method == "turn/started" && !running {
+					running, readContext = true, ctx
+					cancel()
+					started()
 				}
 			}
+		}
+		if err := handle(ctx, message); err != nil {
+			return running, err
+		}
+	}
+	return false, nil
+}
+
+func (client *Client) turn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
+	var result turnResult
+	client.Handle = func(ctx context.Context, message Message) error {
+		if message.Method == "turn/completed" {
+			var event turnResult
 			if err := json.Unmarshal(message.Params, &event); err != nil {
 				return err
 			}
 			if event.ThreadID == threadID {
-				status = event.Turn.Status
-				if event.Turn.Error != nil {
-					failure = event.Turn.Error.Message
-				}
+				result = event
 			}
 		}
 		return handle(ctx, message)
@@ -247,7 +295,7 @@ func (client *Client) turn(ctx, session context.Context, threadID string, params
 		return false, err
 	}
 	drain := func(ctx context.Context) error {
-		for status == "" {
+		for result.Turn.Status == "" {
 			message, err := client.Next(ctx)
 			if err != nil {
 				return err
@@ -266,18 +314,12 @@ func (client *Client) turn(ctx, session context.Context, threadID string, params
 		defer cancel()
 		if err := client.Call(interrupt, "turn/interrupt", map[string]string{
 			"threadId": threadID, "turnId": started.Turn.ID,
-		}, nil); err == nil && status == "" {
+		}, nil); err == nil && result.Turn.Status == "" {
 			_ = drain(interrupt)
 		}
-		return status != "", ctx.Err()
+		return result.Turn.Status != "", ctx.Err()
 	}
-	if status == "completed" {
-		return true, nil
-	}
-	if failure == "" {
-		failure = status
-	}
-	return true, fmt.Errorf("Codex turn ended: %s", failure)
+	return true, result.err()
 }
 
 func (client *Client) Reply(id json.RawMessage, result any) error {

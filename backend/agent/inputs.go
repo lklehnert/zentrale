@@ -410,6 +410,7 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool
 	}
 	goalChanged := goal != nil && (goal.Status == "paused" || goal.Status == "blocked")
 	if goalChanged {
+		goal.CodexResumeRequested = strings.HasPrefix(goal.ID, codexGoalIDPrefix)
 		goal.Status = "active"
 		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
 		goal.Blocker, goal.BlockedAttempts = "", 0

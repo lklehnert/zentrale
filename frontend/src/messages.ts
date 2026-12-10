@@ -274,6 +274,8 @@ export const english: Record<string, string> = {
   "Ziel erreicht": "Goal achieved",
   Blockiert: "Blocked",
   Pausiert: "Paused",
+  "Tokenbudget erreicht": "Token budget reached",
+  "Nutzungslimit erreicht": "Usage limit reached",
   Verworfen: "Discarded",
   "Weitere Arbeit nötig": "More work required",
   "Durch neue Anweisung überholt": "Superseded by new instruction",

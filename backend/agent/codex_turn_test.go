@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -86,6 +87,102 @@ func useCodexTestProvider(t *testing.T, engine *Engine, provider providers.Clien
 		"baseUrl": base, "credential": "fixture",
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCodexContinuesNativeGoalInSameSession(t *testing.T) {
+	engine, _ := testEngine(t, providers.New())
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "codex-goal"))
+	const (
+		objective = "Solve the fixture in two stages and verify the result."
+		prompt    = "Set a goal and work toward it: " + objective
+		progress  = "The first stage is done."
+		blocked   = "The second stage is blocked on the fixture dependency."
+		final     = "Both stages are done and the result is verified."
+	)
+	var requests atomic.Int32
+	useCodexTestProvider(t, engine, providerFunction(func(ctx context.Context, _ providers.Request) (providers.Result, error) {
+		step := requests.Add(1)
+		switch step {
+		case 1:
+			return providers.Result{Calls: []providers.Call{
+				{ID: "start-goal", Name: "create_goal", Arguments: map[string]any{"objective": objective}},
+			}}, nil
+		case 2:
+			return providers.Result{Text: progress}, nil
+		case 3:
+			goal, err := engine.CurrentGoal(chat.ID)
+			if err != nil || goal == nil || goal.Status != "active" || goal.Objective != objective {
+				t.Errorf("missing active goal projection: %+v, %v", goal, err)
+			}
+			return providers.Result{Calls: []providers.Call{
+				{ID: "block-goal", Name: "update_goal", Arguments: map[string]any{"status": "blocked"}},
+			}}, nil
+		case 4:
+			return providers.Result{Text: blocked}, nil
+		case 5:
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				goal, err := engine.CurrentGoal(chat.ID)
+				if err != nil || goal == nil || time.Now().After(deadline) {
+					t.Errorf("Codex did not acknowledge the resumed goal: %+v, %v", goal, err)
+					break
+				}
+				if goal.Status == "active" && !goal.CodexResumeRequested {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return providers.Result{}, ctx.Err()
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			return providers.Result{Calls: []providers.Call{
+				{ID: "inspect-resumed-goal", Name: "get_goal", Arguments: map[string]any{}},
+			}}, nil
+		case 6:
+			return providers.Result{Calls: []providers.Call{
+				{ID: "finish-goal", Name: "update_goal", Arguments: map[string]any{"status": "complete"}},
+			}}, nil
+		case 7:
+			return providers.Result{Text: final}, nil
+		default:
+			t.Errorf("unexpected provider request %d after the goal should be complete", step)
+			return providers.Result{}, fmt.Errorf("unexpected fixture request %d", step)
+		}
+	}))
+	if err := engine.Prompt(chat.ID, prompt); err != nil {
+		t.Fatal(err)
+	}
+	if record := waitForAgent(t, engine, chat.ID); record.Status != "idle" || requests.Load() != 4 {
+		t.Fatalf("native continuation did not stop at the blocker: %+v, requests=%d", record, requests.Load())
+	}
+	goal, err := engine.CurrentGoal(chat.ID)
+	if err != nil || goal == nil || goal.Status != "blocked" {
+		t.Fatalf("missing blocked goal projection: %+v, %v", goal, err)
+	}
+	if err := engine.ResumeInputs(chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if record := waitForAgent(t, engine, chat.ID); record.Status != "idle" || requests.Load() != 7 {
+		t.Fatalf("native goal did not finish after resume: %+v, requests=%d", record, requests.Load())
+	}
+	completed, err := engine.CurrentGoal(chat.ID)
+	if err != nil || completed == nil || completed.ID != goal.ID || completed.Status != "complete" || completed.Objective != objective {
+		t.Fatalf("missing completed goal projection: %+v, %v", completed, err)
+	}
+	history, err := engine.Store.MessageHistory(t.Context(), chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []string
+	for _, entry := range history {
+		if entry.Role == "user" || entry.Role == "assistant" {
+			messages = append(messages, entry.Content)
+		}
+	}
+	if strings.Join(messages, "\n") != strings.Join([]string{prompt, progress, blocked, final}, "\n") {
+		t.Fatalf("unexpected transcript: %v", messages)
 	}
 }
 

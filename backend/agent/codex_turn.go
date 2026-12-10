@@ -129,12 +129,18 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 		specs = append(specs, codexToolSpec(tool))
 	}
 	settings["dynamicTools"] = specs
-	var firstUserInput string
+	var inputIDs []string
 	for _, input := range inputs {
 		if !input.Continuation {
-			firstUserInput = input.ID
-			break
+			inputIDs = append(inputIDs, input.ID)
 		}
+	}
+	var firstUserInput string
+	if len(inputIDs) != 0 {
+		firstUserInput = inputIDs[0]
+	}
+	if err := engine.syncCodexGoalAction(ctx, client, record.ID, config.Provider.ID); err != nil {
+		return err
 	}
 	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
 		Record: record, ProviderID: config.Provider.ID, FirstInputID: firstUserInput,
@@ -146,15 +152,13 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 
 	projection := &codexTurnProjection{
 		engine: engine, client: client, record: record, threadID: thread.ThreadID,
-		tools: tools, writer: engine.beginResponse(record.ID), configuration: config,
+		tools: tools, writer: engine.beginResponse(record.ID), configuration: config, inputIDs: inputIDs,
 	}
 	defer func() {
-		projection.finishActivities()
-		status := "completed"
-		if failure != nil {
-			status = "interrupted"
+		if projection.writer != nil {
+			projection.finishActivities()
+			projection.writer.finish("interrupted", "")
 		}
-		projection.writer.finish(status, projection.final)
 	}()
 	engine.setRunState(record.ID, "model", nil)
 	params := map[string]any{
@@ -192,17 +196,34 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
 		return err
 	}
-	if projection.final != "" {
-		if err := engine.persistMessage(domain.Message{
-			ID: projection.writer.state.ID, AgentID: record.ID, Role: "assistant",
-			Content: projection.final, CreatedAt: time.Now().UTC(),
-		}); err != nil {
+	if err := projection.completeResponse(); err != nil {
+		return err
+	}
+	engine.configMu.Lock()
+	err = engine.setInputStatus(record.ID, "completed", "active")
+	engine.configMu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	follow := func() bool {
+		engine.mu.Lock()
+		defer engine.mu.Unlock()
+		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == inputRevision
+	}
+	for follow() && !engine.deliverableInput(record.ID) {
+		started, err := client.FollowGoalTurn(ctx, thread.ThreadID, follow, func() {
+			projection.writer = engine.beginResponse(record.ID)
+			engine.setRunState(record.ID, "model", nil)
+		}, projection.handle)
+		if err != nil || !started {
+			return err
+		}
+		if err := projection.completeResponse(); err != nil {
 			return err
 		}
 	}
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-	return engine.setInputStatus(record.ID, "completed", "active")
+	return nil
 }
 
 func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, inputs []domain.AgentInput) ([]map[string]any, error) {
@@ -265,9 +286,26 @@ type codexTurnProjection struct {
 	configuration inferenceConfig
 	threadID      string
 	tools         []providers.Tool
+	inputIDs      []string
 	writer        *responseWriter
 	final         string
+	goal          codexGoal
 	activeTools   map[string]domain.Message
+}
+
+func (turn *codexTurnProjection) completeResponse() error {
+	if turn.final != "" {
+		if err := turn.engine.persistMessage(domain.Message{
+			ID: turn.writer.state.ID, AgentID: turn.record.ID, Role: "assistant",
+			Content: turn.final, CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+	}
+	turn.finishActivities()
+	turn.writer.finish("completed", turn.final)
+	turn.writer, turn.final, turn.activeTools = nil, "", nil
+	return nil
 }
 
 func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.Message) error {
@@ -279,6 +317,7 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		TurnID     string `json:"turnId"`
 		Delta      string `json:"delta"`
 		Item       codexTurnItem
+		Goal       codexGoal
 		TokenUsage struct {
 			Last struct {
 				InputTokens, OutputTokens, CachedInputTokens int
@@ -292,11 +331,20 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.client.Reject(message)
 	}
 	switch message.Method {
+	case "thread/goal/updated":
+		return turn.projectGoal(event.Goal)
 	case "item/agentMessage/delta":
-		turn.writer.append(event.Delta)
+		if turn.writer != nil {
+			turn.writer.append(event.Delta)
+		}
 	case "item/started":
-		turn.projectActivity(event.TurnID, event.Item, false)
+		if turn.writer != nil {
+			turn.projectActivity(event.TurnID, event.Item, false)
+		}
 	case "item/completed":
+		if turn.writer == nil {
+			return nil
+		}
 		if event.Item.Type != "agentMessage" {
 			turn.projectActivity(event.TurnID, event.Item, true)
 			return nil
