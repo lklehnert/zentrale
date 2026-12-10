@@ -430,7 +430,12 @@ const MessageContent = memo(function MessageContent({
     return <ActivityValue value={value} />;
   }
 
-  return <MessageMarkdown content={message.content} />;
+  return (
+    <MessageMarkdown
+      content={message.content}
+      renderMath={message.role === "assistant"}
+    />
+  );
 });
 
 export const AgentConversation = memo(function AgentConversation({

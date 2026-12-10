@@ -129,6 +129,47 @@ async function fixture(
   };
 }
 
+test("agent replies render TeX without interpreting code or prices", async ({
+  page,
+}) => {
+  const interval = String.raw`0{,}590040 \le p_c \le 0{,}59750453125`;
+  const reply = [
+    String.raw`Die Grenzen sind \(${interval}\), mit einem \(2\times2\)-Rechteck.`,
+    "Die Rechnung $x_1+x_2$ kostet zwischen $5 und $10.",
+    "",
+    String.raw`\[`,
+    String.raw`\frac{1}{2}`,
+    String.raw`\]`,
+    "",
+    "$$",
+    String.raw`\sum_{i=1}^{n} x_i`,
+    "$$",
+    "",
+    "TeX als Code `" + String.raw`\(x_0\)` + "`.",
+    "",
+    "```tex",
+    "$$x^2$$",
+    "```",
+    "",
+    String.raw`Ungültiger Befehl \(\frac\).`,
+  ].join("\n");
+  await fixture(page, [message("math", "assistant", reply, 1)]);
+
+  await expect(page.locator(".katex")).toHaveCount(5);
+  await expect(page.locator(".katex-display")).toHaveCount(2);
+  await expect(page.locator(".katex-mathml annotation").first()).toHaveText(
+    interval,
+  );
+  await expect(
+    page.getByText("kostet zwischen $5 und $10.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.locator("p code")).toHaveText(String.raw`\(x_0\)`);
+  await expect(page.locator("pre code")).toHaveText("$$x^2$$");
+  await expect(
+    page.getByText(String.raw`\(\frac\)`, { exact: true }),
+  ).toBeVisible();
+});
+
 test("missing terminal and highlighter chunks leave the conversation usable", async ({
   page,
 }) => {

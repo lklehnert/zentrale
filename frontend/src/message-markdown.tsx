@@ -11,6 +11,8 @@ import remarkGfm from "remark-gfm";
 
 import { useI18n } from "./preferences";
 import { CodeSnippet } from "./code-snippet";
+import { MessageMath } from "./message-math";
+import { mathClass, remarkMessageMath } from "./message-math-syntax";
 import {
   WorkspaceFileContext,
   workspaceFileURL,
@@ -30,7 +32,16 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return <CodeSnippet text={text} label={language} />;
 }
 
+const markdownPlugins = [remarkGfm];
+const responsePlugins = [remarkGfm, remarkMessageMath];
+
 const components: Components = {
+  span: ({ className, children }) =>
+    className === mathClass && typeof children === "string" ? (
+      <MessageMath source={children} />
+    ) : (
+      <span className={className}>{children}</span>
+    ),
   h1: ({ children }) => (
     <h3 className="pt-2 text-lg font-medium">{children}</h3>
   ),
@@ -104,9 +115,11 @@ const components: Components = {
 export const MessageMarkdown = memo(function MessageMarkdown({
   content,
   documentPath,
+  renderMath = false,
 }: {
   content: string;
   documentPath?: string;
+  renderMath?: boolean;
 }) {
   const files = useContext(WorkspaceFileContext);
   const renderers = useMemo<Components>(() => {
@@ -147,7 +160,10 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   }, [files, documentPath]);
   return (
     <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
-      <Markdown remarkPlugins={[remarkGfm]} components={renderers}>
+      <Markdown
+        remarkPlugins={renderMath ? responsePlugins : markdownPlugins}
+        components={renderers}
+      >
         {content}
       </Markdown>
     </div>

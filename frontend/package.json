@@ -19,8 +19,11 @@
     "@heroui/react": "^3.2.7",
     "@heroui/styles": "^3.0.0",
     "@wterm/dom": "0.5.10",
+    "katex": "^0.19.1",
     "lowlight": "^3.3.0",
     "lucide-react": "^1.70.0",
+    "micromark-util-character": "^2.1.1",
+    "micromark-util-symbol": "^2.0.1",
     "monaco-editor": "0.57.0",
     "react": "^19.2.0",
     "react-aria-components": "^1.22.1",
@@ -41,9 +44,13 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.2.1",
     "fflate": "0.8.2",
+    "mdast-util-from-markdown": "^2.1.0",
+    "micromark-util-types": "^2.0.3",
     "prettier": "^3.9.10",
+    "remark-parse": "^11.0.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^7.0.2",
+    "unified": "^11.0.5",
     "vite": "^8.3.8"
   }
 }
