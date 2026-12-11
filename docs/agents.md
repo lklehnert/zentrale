@@ -5,6 +5,8 @@
 ## Conversations
 
 Enter sends a message, Shift+Enter adds a line, and Tab queues the next message.
+During an active turn, Enter steers Codex. If that turn cannot accept steering,
+the message stays pending for the next turn. Tab waits for the current turn.
 Pending inputs have durable receipts. Stop interrupts the current Codex turn.
 Codex handles context compaction, tool calls, review, and subagent coordination.
 Zentrale streams the response and shows questions that need an answer from the

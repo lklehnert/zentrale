@@ -177,7 +177,20 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 
 	projection := &codexTurnProjection{
 		engine: engine, client: client, record: record, threadID: thread.ThreadID,
-		tools: tools, configuration: config, inputIDs: inputIDs, running: true,
+		tools: tools, configuration: config, inputIDs: inputIDs, inputRevision: inputRevision, running: true,
+	}
+	wake := make(chan struct{}, 1)
+	engine.codexSteerWake.Store(record.ID, wake)
+	defer engine.codexSteerWake.Delete(record.ID)
+	client.Steering = &codexproxy.TurnSteering{Wake: wake, Deliver: projection.steer}
+	engine.mu.Lock()
+	inputArrived := engine.inputRevisions[record.ID] != inputRevision
+	engine.mu.Unlock()
+	if inputArrived {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 	defer func() {
 		projection.finishActivities()
@@ -225,7 +238,7 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 	follow := func() bool {
 		engine.mu.Lock()
 		defer engine.mu.Unlock()
-		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == inputRevision
+		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == projection.inputRevision
 	}
 	for follow() && !engine.deliverableInput(record.ID) {
 		started, err := client.FollowGoalTurn(ctx, thread.ThreadID, follow, func() {
@@ -306,6 +319,8 @@ type codexTurnProjection struct {
 	threadID      string
 	tools         []providers.Tool
 	inputIDs      []string
+	inputRevision uint64
+	steered       bool
 	running       bool
 	writer        *responseWriter
 	final         domain.Message
@@ -386,7 +401,7 @@ func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
 			ID: NewID(), AgentID: turn.record.ID, Role: "assistant", CreatedAt: time.Now().UTC(),
 		}
 	}
-	if completeInputs {
+	if completeInputs || turn.steered {
 		if err := turn.engine.persistCodexCompletion(turn.record, turn.final); err != nil {
 			return err
 		}
@@ -404,7 +419,7 @@ func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
 		turn.writer.finish("completed", text)
 	}
 	turn.writer, turn.final, turn.finalSaved = nil, domain.Message{}, false
-	turn.activeTools, turn.running = nil, false
+	turn.activeTools, turn.running, turn.steered = nil, false, false
 	return nil
 }
 

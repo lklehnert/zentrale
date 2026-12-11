@@ -103,6 +103,7 @@ type Engine struct {
 	sideSlots            chan struct{}
 	questionGates        keylock.Group
 	codexQuestionWake    sync.Map // Chat ID -> wakeup for its pending Codex request.
+	codexSteerWake       sync.Map // Chat ID -> new input for the current Codex turn.
 	codexActivityImports keylock.Group
 	questionMu           sync.Mutex
 

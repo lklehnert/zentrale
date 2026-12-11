@@ -156,11 +156,18 @@ func (engine *Engine) wakeAcceptedInput(record domain.Agent, input domain.AgentI
 	if err := engine.startOrWakeAgent(record); err != nil {
 		engine.setRunState(agentID, "error", err)
 	}
+	if input.Mode == "steer" {
+		if wake, ok := engine.codexSteerWake.Load(agentID); ok {
+			select {
+			case wake.(chan struct{}) <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
-// Caller holds configMu. Steering is delivered between whole tool batches.
-// Exactly one queued message starts when a turn ends; it cannot leak into the
-// current model context or its auto-approver's user instruction history.
+// Caller holds configMu. Pending instructions can start a turn. Exactly one
+// queued message starts after the active inputs complete.
 func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {
@@ -229,15 +236,7 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 		if input.Continuation {
 			continue
 		}
-		message := domain.Message{
-			ID:          input.ID,
-			AgentID:     agentID,
-			Role:        "user",
-			LineageID:   input.LineageID,
-			Content:     input.Text,
-			Attachments: input.Attachments,
-			CreatedAt:   input.DeliveredAt,
-		}
+		message := userInputMessage(input)
 		messages = append(messages, message)
 		ids = append(ids, input.ID)
 		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: input.ID, Parent: agentID, Value: message})
@@ -277,6 +276,18 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 	}
 
 	return true, nil
+}
+
+func userInputMessage(input domain.AgentInput) domain.Message {
+	return domain.Message{
+		ID:          input.ID,
+		AgentID:     input.AgentID,
+		Role:        "user",
+		LineageID:   input.LineageID,
+		Content:     input.Text,
+		Attachments: input.Attachments,
+		CreatedAt:   input.DeliveredAt,
+	}
 }
 
 func (engine *Engine) setInputStatus(agentID, to string, from ...string) error {

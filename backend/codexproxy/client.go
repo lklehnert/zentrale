@@ -40,6 +40,13 @@ type readResult struct {
 	err     error
 }
 
+// TurnSteering wakes the chat worker when it has a new instruction for the
+// active native turn. Deliver runs on the same worker as the RPC event handler.
+type TurnSteering struct {
+	Wake    <-chan struct{}
+	Deliver func(ctx context.Context, turnID string) error
+}
+
 // Client is owned by one chat worker. That worker can answer server requests
 // from its event handler while waiting for an RPC reply or turn to complete.
 type Client struct {
@@ -51,6 +58,7 @@ type Client struct {
 	receive       chan readResult
 	nextID        uint64
 	Handle        func(context.Context, Message) error
+	Steering      *TurnSteering
 }
 
 func Start(ctx context.Context, binary, workdir string, environment []string, experimental bool) (*Client, error) {
@@ -211,6 +219,7 @@ func (client *Client) InterruptibleTurn(ctx, session context.Context, threadID s
 type turnResult struct {
 	ThreadID string
 	Turn     struct {
+		ID     string
 		Status string
 		Error  *struct{ Message string }
 	}
@@ -231,55 +240,88 @@ func (result turnResult) err() error {
 func (client *Client) FollowGoalTurn(ctx context.Context, threadID string, follow func() bool, started func(), handle func(context.Context, Message) error) (bool, error) {
 	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	readContext := wait
-	running := false
-	for running || follow() {
-		message, err := client.Next(readContext)
+	for follow() {
+		message, err := client.Next(wait)
 		if err != nil {
-			if !running && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 				return false, nil
 			}
-			return running, err
+			return false, err
 		}
-		switch message.Method {
-		case "turn/started", "turn/completed":
+		if message.Method == "turn/started" {
 			var event turnResult
 			if err := json.Unmarshal(message.Params, &event); err != nil {
-				return running, err
+				return false, err
 			}
 			if event.ThreadID == threadID {
-				if message.Method == "turn/completed" && running {
-					return true, event.err()
+				started()
+				if err := handle(ctx, message); err != nil {
+					return true, err
 				}
-				if message.Method == "turn/started" && !running {
-					running, readContext = true, ctx
-					cancel()
-					started()
+				var result turnResult
+				result.Turn.ID = event.Turn.ID
+				defer client.watchTurnCompletion(threadID, &result, handle)()
+				if err := client.drainTurn(ctx, event.Turn.ID, &result); err != nil {
+					return true, err
 				}
+				return true, result.err()
 			}
 		}
 		if err := handle(ctx, message); err != nil {
-			return running, err
+			return false, err
 		}
 	}
 	return false, nil
 }
 
-func (client *Client) turn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
-	var result turnResult
+func (client *Client) watchTurnCompletion(threadID string, result *turnResult, handle func(context.Context, Message) error) func() {
+	previous := client.Handle
 	client.Handle = func(ctx context.Context, message Message) error {
 		if message.Method == "turn/completed" {
 			var event turnResult
 			if err := json.Unmarshal(message.Params, &event); err != nil {
 				return err
 			}
-			if event.ThreadID == threadID {
-				result = event
+			if event.ThreadID == threadID && (result.Turn.ID == "" || event.Turn.ID == result.Turn.ID) {
+				*result = event
 			}
 		}
 		return handle(ctx, message)
 	}
-	defer func() { client.Handle = nil }()
+	return func() { client.Handle = previous }
+}
+
+func (client *Client) drainTurn(ctx context.Context, turnID string, result *turnResult) error {
+	var wake <-chan struct{}
+	if client.Steering != nil && turnID != "" {
+		wake = client.Steering.Wake
+	}
+	for result.Turn.Status == "" {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-wake:
+			if err := client.Steering.Deliver(ctx, turnID); err != nil {
+				return err
+			}
+		case incoming, ok := <-client.receive:
+			if !ok {
+				return io.ErrUnexpectedEOF
+			}
+			if incoming.err != nil {
+				return incoming.err
+			}
+			if err := client.Dispatch(ctx, incoming.message); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (client *Client) turn(ctx, session context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) (bool, error) {
+	var result turnResult
+	defer client.watchTurnCompletion(threadID, &result, handle)()
 	params["threadId"] = threadID
 	var started struct{ Turn struct{ ID string } }
 	startContext := ctx
@@ -294,19 +336,11 @@ func (client *Client) turn(ctx, session context.Context, threadID string, params
 	if err := client.Call(startContext, "turn/start", params, &started); err != nil {
 		return false, err
 	}
-	drain := func(ctx context.Context) error {
-		for result.Turn.Status == "" {
-			message, err := client.Next(ctx)
-			if err != nil {
-				return err
-			}
-			if err := client.Dispatch(ctx, message); err != nil {
-				return err
-			}
-		}
-		return nil
+	if result.Turn.ID != started.Turn.ID {
+		result = turnResult{}
+		result.Turn.ID = started.Turn.ID
 	}
-	if err := drain(ctx); err != nil {
+	if err := client.drainTurn(ctx, started.Turn.ID, &result); err != nil {
 		if session == nil || ctx.Err() == nil || started.Turn.ID == "" {
 			return false, err
 		}
@@ -315,7 +349,7 @@ func (client *Client) turn(ctx, session context.Context, threadID string, params
 		if err := client.Call(interrupt, "turn/interrupt", map[string]string{
 			"threadId": threadID, "turnId": started.Turn.ID,
 		}, nil); err == nil && result.Turn.Status == "" {
-			_ = drain(interrupt)
+			_ = client.drainTurn(interrupt, "", &result)
 		}
 		return result.Turn.Status != "", ctx.Err()
 	}
