@@ -39,7 +39,7 @@ for (const english of [false, true])
       let phase = "goal_review";
       const main = { ...agent, status: "running", error: "" };
       let goal: Goal = {
-        id: "PRIVATE_GOAL_ID",
+        id: "codex-goal:PRIVATE_GOAL_ID",
         agentId: agent.id,
         objective: label(
           "Benchmark erstellen und die Ergebnisse prüfen.",
@@ -256,6 +256,17 @@ for (const english of [false, true])
         captures.push({ name, file });
       }
       await page.goto("/#/projects/" + project.id + "?agent=" + agent.id);
+      const goalShortcut = page
+        .locator("[data-chat-header]")
+        .getByRole("button", {
+          name: new RegExp("^" + label("Zielstatus", "Goal status") + " · "),
+        });
+      await expect(goalShortcut).toHaveAccessibleName(
+        label(
+          "Zielstatus · Abschluss wird geprüft",
+          "Goal status · Completion under review",
+        ),
+      );
       const openRecap = async () => {
         await page
           .getByRole("button", {
@@ -279,7 +290,7 @@ for (const english of [false, true])
           { exact: true },
         ),
       ).toBeVisible();
-      await openRecap();
+      await goalShortcut.click();
       const panel = page.getByRole("dialog").getByRole("region", {
         name: label("Zielstatus", "Goal status"),
         exact: true,
@@ -326,6 +337,9 @@ for (const english of [false, true])
         .getByRole("dialog")
         .getByRole("button", { name: label("Schließen", "Close"), exact: true })
         .click();
+      await expect(goalShortcut).toHaveAccessibleName(
+        label("Zielstatus · Aktiv", "Goal status · Active"),
+      );
       await expect(
         page.getByText(
           label(

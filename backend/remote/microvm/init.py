@@ -655,6 +655,25 @@ def prepare_csvkit(root, requirements):
         os.replace(temporary, link)
 
 
+def prepare_podman_launcher(root):
+    directory = root / "opt/zentrale/bin"
+    if directory.resolve() != directory:
+        raise RuntimeError("Podman launcher directory must not contain symlinks")
+    directory.mkdir(parents=True, exist_ok=True)
+    launcher = directory / "podman"
+    launcher.unlink(missing_ok=True)
+    # Buildah puts the build-context overlay under TMPDIR, even with VFS
+    # image storage. Use the guest's ext4 disk for the shared scratch default.
+    with launcher.open("x", encoding="ascii") as output:
+        output.write("""#!/bin/sh
+case "${TMPDIR:-}" in
+    /tmp/zentrale|/tmp/zentrale/) export TMPDIR=/var/tmp ;;
+esac
+exec /usr/bin/podman "$@"
+""")
+    launcher.chmod(0o755)
+
+
 def prepare_guest_administration(root, request):
     # Agent tasks retain no_new_privs and a nosuid root mount. Only the trusted
     # browser-terminal launcher enables sudo in its private mount namespace.
@@ -692,6 +711,7 @@ def prepare_guest_administration(root, request):
         '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\n'
         '[network]\nfirewall_driver="nftables"\n'
     )
+    prepare_podman_launcher(root)
 
 
 def prepare_container_cgroups(uid, gid):

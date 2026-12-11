@@ -64,12 +64,30 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, er
 }
 
 func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
+	sessionContext := ctx
 	engine.setRunState(record.ID, "preparing_environment", nil)
 	workspace, err := engine.codexWorkspace(ctx, record)
 	if err != nil {
 		return err
 	}
 	defer workspace.close()
+	if workspace.executor != nil {
+		workspaceContext, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		go func() {
+			err := workspace.executor.Wait(workspaceContext)
+			if workspaceContext.Err() == nil {
+				cancel(&codexExecutorExit{cause: err})
+			}
+		}()
+		ctx = workspaceContext
+		defer func() {
+			var stopped *codexExecutorExit
+			if errors.Is(failure, context.Canceled) && errors.As(context.Cause(ctx), &stopped) {
+				failure = stopped
+			}
+		}()
+	}
 	input, err := engine.codexInput(ctx, record, inputs)
 	if err != nil {
 		return err
@@ -90,7 +108,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		return err
 	}
 	defer stopTools()
-	client, err := codexproxy.StartSession(ctx, session)
+	client, err := codexproxy.StartSession(sessionContext, session)
 	if err != nil {
 		return err
 	}
@@ -105,7 +123,8 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	settings["environments"] = environments
 	providerSearch, providerFetch := session.ProviderWebTools()
 	tools := engine.codexTools(record, providerSearch, providerFetch)
-	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
+	instructions := `You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions.
+When a persistent goal would help carry substantial work across turns, such as a multi-step implementation, training run, or validation, use the native create_goal tool early if there is no unfinished native goal. Describe the requested outcome and how you will verify it. Keep goal work within the user's scope and mark it complete after verification. Handle straightforward questions and quick changes directly.`
 	if record.ChatOwnerID != "" {
 		additional, err := engine.ShortChatSystemPrompt()
 		if err != nil {
@@ -158,11 +177,25 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 
 	projection := &codexTurnProjection{
 		engine: engine, client: client, record: record, threadID: thread.ThreadID,
-		tools: tools, writer: engine.beginResponse(record.ID), configuration: config, inputIDs: inputIDs,
+		tools: tools, configuration: config, inputIDs: inputIDs, inputRevision: inputRevision, running: true,
+	}
+	wake := make(chan struct{}, 1)
+	engine.codexSteerWake.Store(record.ID, wake)
+	defer engine.codexSteerWake.Delete(record.ID)
+	client.Steering = &codexproxy.TurnSteering{Wake: wake, Deliver: projection.steer}
+	engine.mu.Lock()
+	inputArrived := engine.inputRevisions[record.ID] != inputRevision
+	engine.mu.Unlock()
+	if inputArrived {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 	defer func() {
+		projection.finishReasoning()
+		projection.finishActivities()
 		if projection.writer != nil {
-			projection.finishActivities()
 			projection.writer.finish("interrupted", "")
 		}
 	}()
@@ -183,27 +216,20 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		params["effort"] = config.ReasoningLevel
 	}
-	if record.ChatOwnerID != "" {
-		// Codex can restore the previous developer context on thread/resume.
-		// Set the current short-chat instructions on the turn itself.
-		params["collaborationMode"] = map[string]any{
-			"mode": "default",
-			"settings": map[string]any{
-				"model": config.Model.ID, "reasoning_effort": params["effort"], "developer_instructions": instructions,
-			},
-		}
+	// Codex can restore older developer instructions when resuming a thread.
+	params["collaborationMode"] = map[string]any{
+		"mode": "default",
+		"settings": map[string]any{
+			"model": config.Model.ID, "reasoning_effort": params["effort"], "developer_instructions": instructions,
+		},
 	}
 	if err := engine.Store.MarkCodexTurnStarting(ctx, record.ID); err != nil {
 		return err
 	}
-	defer func() {
-		if failure != nil {
-			// A lost completion receipt does not establish that the turn never
-			// ran. Retain the actual input in the transcript for the next turn.
-			failure = errors.Join(failure, engine.setInputStatus(record.ID, "cancelled", "active"))
-		}
-	}()
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := projection.completeResponse(true); err != nil {
@@ -213,14 +239,17 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 	follow := func() bool {
 		engine.mu.Lock()
 		defer engine.mu.Unlock()
-		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == inputRevision
+		return projection.goal.Status == "active" && engine.inputRevisions[record.ID] == projection.inputRevision
 	}
 	for follow() && !engine.deliverableInput(record.ID) {
 		started, err := client.FollowGoalTurn(ctx, thread.ThreadID, follow, func() {
-			projection.writer = engine.beginResponse(record.ID)
+			projection.running = true
 			engine.setRunState(record.ID, "model", nil)
 		}, projection.handle)
 		if err != nil || !started {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := projection.completeResponse(false); err != nil {
@@ -291,29 +320,150 @@ type codexTurnProjection struct {
 	threadID      string
 	tools         []providers.Tool
 	inputIDs      []string
+	inputRevision uint64
+	steered       bool
+	running       bool
 	writer        *responseWriter
-	final         string
+	reasoning     *responseWriter
+	reasoningItem string
+	final         domain.Message
+	finalSaved    bool
 	goal          codexGoal
 	activeTools   map[string]domain.Message
 }
 
-func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
-	message := domain.Message{
-		ID: turn.writer.state.ID, AgentID: turn.record.ID, Role: "assistant",
-		Content: turn.final, CreatedAt: time.Now().UTC(),
+func (turn *codexTurnProjection) messageID(turnID, itemID string) string {
+	return "codex:" + turn.threadID + ":" + turnID + ":" + itemID
+}
+
+func (turn *codexTurnProjection) appendReasoning(turnID, itemID, kind string, index int, text string) {
+	if !turn.running || itemID == "" || text == "" {
+		return
 	}
-	if completeInputs {
-		if err := turn.engine.persistCodexCompletion(turn.record, message); err != nil {
+	item := turn.messageID(turnID, itemID)
+	id := fmt.Sprintf("%s:%s:%d", item, kind, index)
+	if turn.reasoning == nil || turn.reasoning.state.ID != id {
+		turn.finishReasoning()
+		turn.reasoning = turn.engine.beginResponse(turn.record.ID, id, kind)
+		turn.reasoningItem = item
+	}
+	turn.reasoning.append(text)
+}
+
+func (turn *codexTurnProjection) completeReasoningItem(turnID, itemID string, params json.RawMessage) {
+	if turn.reasoningItem == turn.messageID(turnID, itemID) {
+		return
+	}
+	// Some providers only supply the completed item. Select display text from
+	// the explicit summary or content fields of the Codex protocol.
+	var data struct {
+		Item struct{ Summary, Content []string }
+	}
+	if json.Unmarshal(params, &data) != nil {
+		return
+	}
+	kind, preview := "summary", strings.Join(data.Item.Summary, "\n")
+	if strings.TrimSpace(preview) == "" {
+		kind, preview = "text", strings.Join(data.Item.Content, "\n")
+	}
+	turn.appendReasoning(turnID, itemID, kind, 0, preview)
+}
+
+func (turn *codexTurnProjection) finishReasoning() {
+	if turn.reasoning != nil {
+		turn.reasoning.finish("completed", "")
+		turn.reasoning, turn.reasoningItem = nil, ""
+	}
+}
+
+func (turn *codexTurnProjection) appendMessageDelta(turnID, itemID, delta string) error {
+	id := turn.messageID(turnID, itemID)
+	if turn.writer == nil || turn.writer.state.ID != id {
+		if err := turn.saveEarlierMessage(id); err != nil {
 			return err
 		}
-	} else if turn.final != "" {
+		if turn.writer != nil {
+			turn.writer.finish("interrupted", "")
+		}
+		turn.writer = turn.engine.beginResponse(turn.record.ID, id, "")
+	}
+	turn.writer.append(delta)
+	return nil
+}
+
+func (turn *codexTurnProjection) completeMessageItem(turnID string, item codexTurnItem) error {
+	if item.ID == "" {
+		return nil
+	}
+	message := domain.Message{
+		ID: turn.messageID(turnID, item.ID), AgentID: turn.record.ID, Role: "assistant",
+		Content: item.Text, CreatedAt: time.Now().UTC(),
+	}
+	if turn.writer != nil && turn.writer.state.ID == message.ID {
+		message.CreatedAt = turn.writer.state.CreatedAt
+	}
+	if item.Phase == "commentary" || item.Text == "" {
+		return turn.saveAssistantMessage(message)
+	}
+	if err := turn.saveEarlierMessage(message.ID); err != nil {
+		return err
+	}
+	turn.final, turn.finalSaved = message, false
+	return nil
+}
+
+// Some providers omit the phase. Keep the last answer for turn completion
+// and save it to the transcript when another message or tool starts.
+func (turn *codexTurnProjection) saveEarlierMessage(nextID string) error {
+	if turn.final.ID == "" || turn.final.ID == nextID || turn.finalSaved {
+		return nil
+	}
+	if err := turn.saveAssistantMessage(turn.final); err != nil {
+		return err
+	}
+	turn.finalSaved = true
+	return nil
+}
+
+func (turn *codexTurnProjection) saveAssistantMessage(message domain.Message) error {
+	if message.Content != "" {
 		if err := turn.engine.persistMessage(message); err != nil {
 			return err
 		}
 	}
+	if turn.writer != nil && turn.writer.state.ID == message.ID {
+		turn.writer.finish("completed", message.Content)
+		turn.writer = nil
+	}
+	return nil
+}
+
+func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
+	turn.finishReasoning()
+	if turn.final.ID == "" {
+		turn.final = domain.Message{
+			ID: NewID(), AgentID: turn.record.ID, Role: "assistant", CreatedAt: time.Now().UTC(),
+		}
+	}
+	if completeInputs || turn.steered {
+		if err := turn.engine.persistCodexCompletion(turn.record, turn.final); err != nil {
+			return err
+		}
+	} else if turn.final.Content != "" && !turn.finalSaved {
+		if err := turn.engine.persistMessage(turn.final); err != nil {
+			return err
+		}
+	}
 	turn.finishActivities()
-	turn.writer.finish("completed", turn.final)
-	turn.writer, turn.final, turn.activeTools = nil, "", nil
+	if turn.writer != nil {
+		text := ""
+		if turn.writer.state.ID == turn.final.ID {
+			text = turn.final.Content
+		}
+		turn.writer.finish("completed", text)
+	}
+	turn.writer, turn.final, turn.finalSaved = nil, domain.Message{}, false
+	turn.activeTools, turn.running, turn.steered = nil, false, false
 	return nil
 }
 
@@ -370,12 +520,15 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.client.Reject(message)
 	}
 	var event struct {
-		ThreadID   string `json:"threadId"`
-		TurnID     string `json:"turnId"`
-		Delta      string `json:"delta"`
-		Item       codexTurnItem
-		Goal       codexGoal
-		TokenUsage struct {
+		ThreadID     string `json:"threadId"`
+		TurnID       string `json:"turnId"`
+		ItemID       string `json:"itemId"`
+		Delta        string `json:"delta"`
+		SummaryIndex int    `json:"summaryIndex"`
+		ContentIndex int    `json:"contentIndex"`
+		Item         codexTurnItem
+		Goal         codexGoal
+		TokenUsage   struct {
 			Last struct {
 				InputTokens, OutputTokens, CachedInputTokens int
 			}
@@ -390,33 +543,41 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 	switch message.Method {
 	case "thread/goal/updated":
 		return turn.projectGoal(event.Goal)
+	case "item/reasoning/summaryTextDelta":
+		turn.appendReasoning(event.TurnID, event.ItemID, "summary", event.SummaryIndex, event.Delta)
+	case "item/reasoning/textDelta":
+		turn.appendReasoning(event.TurnID, event.ItemID, "text", event.ContentIndex, event.Delta)
 	case "item/agentMessage/delta":
-		if turn.writer != nil {
-			turn.writer.append(event.Delta)
+		if turn.running && event.ItemID != "" && event.Delta != "" {
+			turn.finishReasoning()
+			return turn.appendMessageDelta(event.TurnID, event.ItemID, event.Delta)
 		}
 	case "item/started":
-		if turn.writer != nil {
+		if turn.running {
+			if event.Item.Type != "reasoning" {
+				turn.finishReasoning()
+			}
+			if event.Item.Type != "agentMessage" {
+				if err := turn.saveEarlierMessage(""); err != nil {
+					return err
+				}
+			}
 			turn.projectActivity(event.TurnID, event.Item, false)
 		}
 	case "item/completed":
-		if turn.writer == nil {
+		if !turn.running {
+			return nil
+		}
+		if event.Item.Type == "reasoning" {
+			turn.completeReasoningItem(event.TurnID, event.Item.ID, message.Params)
 			return nil
 		}
 		if event.Item.Type != "agentMessage" {
 			turn.projectActivity(event.TurnID, event.Item, true)
 			return nil
 		}
-		if event.Item.Text == "" {
-			return nil
-		}
-		if event.Item.Phase != "commentary" {
-			turn.final = event.Item.Text
-			return nil
-		}
-		return turn.engine.persistMessage(domain.Message{
-			ID:      "codex:" + turn.threadID + ":" + event.Item.ID,
-			AgentID: turn.record.ID, Role: "assistant", Content: event.Item.Text, CreatedAt: time.Now().UTC(),
-		})
+		turn.finishReasoning()
+		return turn.completeMessageItem(event.TurnID, event.Item)
 	case "thread/tokenUsage/updated":
 		usage := event.TokenUsage.Last
 		return turn.engine.recordCodexUsage(turn.record, turn.configuration, providers.Result{
@@ -424,8 +585,10 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 			UsageKnown: true, CacheReadKnown: true,
 		})
 	case "item/tool/requestUserInput":
+		turn.finishReasoning()
 		return turn.ask(ctx, message)
 	case "item/tool/call":
+		turn.finishReasoning()
 		return turn.callTool(ctx, message)
 	default:
 		return turn.client.Reject(message)

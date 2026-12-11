@@ -246,7 +246,7 @@ metrics_exporter = "none"
 	if session.MCPURL != "" {
 		env = append(env, "ZENTRALE_CODEX_MCP_KEY="+session.MCPKey)
 	}
-	for _, name := range []string{"huggingface", "workspace"} {
+	for _, name := range []string{"huggingface", "workspace", "github"} {
 		if !slices.Contains(session.MCPServers, name) {
 			continue
 		}
@@ -260,6 +260,13 @@ bearer_token_env_var = "ZENTRALE_CODEX_MCP_KEY"
 tool_timeout_sec = 1800
 default_tools_approval_mode = %s
 `, name, quote(session.MCPURL+"/"+name), quote(approval))
+		if name == "github" {
+			config += `[mcp_servers.github.tools.read_repository]
+approval_mode = "approve"
+[mcp_servers.github.tools.write_repository]
+approval_mode = "prompt"
+`
+		}
 	}
 	return env, config, nil
 }

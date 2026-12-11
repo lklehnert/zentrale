@@ -139,13 +139,13 @@ func waitMovePeers(ctx context.Context, first, second *Process) (error, error) {
 	case <-second.done:
 		first, second = second, first
 	}
-	firstErr := waitMoveStream(ctx, first)
+	firstErr := first.Wait(ctx)
 	if firstErr != nil {
 		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		ctx = wait
 	}
-	return firstErr, waitMoveStream(ctx, second)
+	return firstErr, second.Wait(ctx)
 }
 
 func startMovePeer(ctx context.Context, connection *Connection, settings movePeerSettings) (*Process, error) {

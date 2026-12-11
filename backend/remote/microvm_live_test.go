@@ -212,22 +212,27 @@ func TestManagedMicroVMLive(t *testing.T) {
 		run(first, "for tool in python python3 rg fd ast-grep sg cloc tree sudo bat jq yq gron jc duckdb sqlite3 csvcut mlr qsv sd perl delta direnv mise just podman podman-compose; do command -v \"$tool\" || exit 1; done", false, false)
 		run(first, "if sudo -n true 2>/dev/null; then exit 1; fi", false, false)
 	})
-	t.Run("rootless Compose applies cgroup limits on its default network", func(t *testing.T) {
+	t.Run("rootless Compose builds from shared scratch and applies cgroup limits", func(t *testing.T) {
 		output := run(first, `set -eu
-directory=$(mktemp -d)
+directory=$(mktemp -d /tmp/zentrale/compose-build.XXXXXXXX)
 cd "$directory"
-trap 'podman compose --project-name zentrale-cgroup-probe down; rm -rf -- "$directory"' EXIT
+trap 'podman compose --project-name zentrale-cgroup-probe down; podman image rm localhost/zentrale-cgroup-probe:live-test; rm -rf -- "$directory"' EXIT
+printf 'FROM docker.io/library/alpine:3.22\nCOPY marker /marker\n' > Containerfile
+printf 'build-context-ok\n' > marker
 cat > compose.yaml <<'YAML'
 services:
   probe:
-    image: docker.io/library/alpine:3.22
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/zentrale-cgroup-probe:live-test
     mem_limit: 48m
     pids_limit: 48
-    command: ["/bin/sh", "-c", 'test "$(cat /sys/fs/cgroup/memory.max)" = 50331648 && test "$(cat /sys/fs/cgroup/pids.max)" = 48 && echo compose-limits-ok']
+    command: ["/bin/sh", "-c", 'test "$(cat /marker)" = build-context-ok && test "$(cat /sys/fs/cgroup/memory.max)" = 50331648 && test "$(cat /sys/fs/cgroup/pids.max)" = 48 && echo compose-probe-ok']
 YAML
-podman compose --project-name zentrale-cgroup-probe up --abort-on-container-exit`, true, false)
-		if !strings.Contains(output, "compose-limits-ok") {
-			t.Fatalf("Compose did not start with the requested limits: %s", output)
+podman compose --project-name zentrale-cgroup-probe up --build --abort-on-container-exit`, true, false)
+		if !strings.Contains(output, "compose-probe-ok") {
+			t.Fatalf("Compose build or runtime limits failed: %s", output)
 		}
 	})
 	if firstBoot == "" ||

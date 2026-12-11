@@ -131,7 +131,13 @@ test("a shared project's private model is selectable alongside released presets"
       expect(variables.projectId).toBe(project.id);
       return {
         conversationModels: { main, approver: globalChoice },
-        conversationModelPresets: [globalChoice],
+        conversationModelPresets: [
+          {
+            ...globalChoice,
+            displayName: "Global model",
+            providerName: "Global",
+          },
+        ],
         modelProviders,
       };
     }
@@ -179,6 +185,11 @@ test("a shared project's private model is selectable alongside released presets"
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
     .click();
   await expect.poll(() => main.modelId).toBe(privateModel.id);
+
+  await dialog
+    .getByRole("combobox", { name: "Modell", exact: true })
+    .selectOption({ label: "Global · global-model · high" });
+  await expect.poll(() => main).toEqual(globalChoice);
 });
 
 test("the conversation menu sets reasoning and a same-provider Codex reviewer", async ({

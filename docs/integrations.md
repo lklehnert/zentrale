@@ -201,7 +201,14 @@ directory and additional sources into their named subdirectories. Existing
 checkouts are reused without fetching, pulling or resetting; local changes stay
 intact. A nonempty directory without a checkout or with a different origin stops
 preparation with an error. Checkout failures keep the submitted task available
-for retry. Agents use `source_git` for subsequent Git operations.
+for retry. Agents use Git in the project VM for subsequent Git operations.
+
+In private projects, Codex can use GitHub's repository REST API for sources
+connected through the GitHub picker. It can read Dependabot alerts, work on
+issues and pull requests, manage releases or run workflows on request. Codex
+reviews write calls through its native approval flow. Zentrale enforces the
+connected repository and source access, and GitHub enforces the account's API
+permissions. The OAuth token stays on Zentrale.
 
 Zentrale generates a dedicated read/write deploy key per repository. Projects
 using the same repository share its binding. Interrupted key registration stays

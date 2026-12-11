@@ -14,7 +14,8 @@ type LiveResponse struct {
 	Revision uint64 `json:"revision"`
 	Snapshot bool   `json:"snapshot"`
 
-	Status string `json:"status"`
+	Status    string `json:"status"`
+	Reasoning string `json:"reasoning,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 }

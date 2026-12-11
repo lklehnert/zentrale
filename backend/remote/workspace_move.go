@@ -105,7 +105,7 @@ func transferMoveStream(ctx context.Context, source, destination *Connection, se
 		{"source relay", reader}, {"destination relay", writer},
 		{"archive producer", process}, {"archive receiver", receiver},
 	} {
-		if err := waitMoveStream(ctx, endpoint.process); err != nil {
+		if err := endpoint.process.Wait(ctx); err != nil {
 			return fmt.Errorf("%s: %w", endpoint.name, err)
 		}
 	}
@@ -125,7 +125,7 @@ func startMoveStream(ctx context.Context, connection *Connection, mode, command 
 	connect := func() (*Process, error) {
 		line, err := bufio.NewReaderSize(endpoint.reader, 256).ReadSlice('\n')
 		if err != nil {
-			if failure := waitMoveStream(ctx, endpoint); failure != nil {
+			if failure := endpoint.Wait(ctx); failure != nil {
 				return nil, failure
 			}
 			return nil, fmt.Errorf("read transfer socket address: %w", err)
@@ -156,18 +156,6 @@ func startMoveStream(ctx context.Context, connection *Connection, mode, command 
 		return nil, nil, err
 	}
 	return endpoint, relay, nil
-}
-
-func waitMoveStream(ctx context.Context, process *Process) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-process.done:
-		if process.exitError != nil {
-			return commandFailure(process.exitError, process.stderr.String())
-		}
-		return nil
-	}
 }
 
 // MoveDirectories enumerates recorded project-owned storage on the old target.

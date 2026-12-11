@@ -29,6 +29,13 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 		servers["huggingface"] = codexMCPServer(turn, "huggingface", datasetTools(record.ChatOwnerID != ""), turn.datasetTool)
 		session.MCPServers = append(session.MCPServers, "huggingface")
 	}
+	if _, sources, err := engine.githubSources(record.ProjectID); err == nil && len(sources) != 0 {
+		servers["github"] = codexMCPServer(turn, "github", githubTools,
+			func(ctx context.Context, tool string, args map[string]any) (any, error) {
+				return engine.githubTool(ctx, record.ProjectID, tool, args)
+			})
+		session.MCPServers = append(session.MCPServers, "github")
+	}
 	if record.ChatOwnerID != "" {
 		settings, err := engine.shortChatExecutionSettings()
 		if err != nil {

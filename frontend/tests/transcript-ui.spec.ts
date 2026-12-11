@@ -215,6 +215,16 @@ test("completed goals stay between their historical messages after new output an
     message("after", "user", "Neue Arbeit nach dem Abschluss", 3),
   ];
   const state = await fixture(page, messages, [completed]);
+  const goalShortcut = page.locator("[data-chat-header]").getByRole("button", {
+    name: "Zielstatus · Kein Codex-Ziel",
+  });
+  await expect(goalShortcut).toBeVisible();
+  await goalShortcut.click();
+  const recap = page.getByRole("dialog");
+  await expect(recap.getByRole("region", { name: "Zielstatus" })).toContainText(
+    "Gespeichertes Arbeitsziel",
+  );
+  await recap.getByRole("button", { name: "Schließen", exact: true }).click();
   const timeline = page.getByRole("list", {
     name: "Nachrichten und Werkzeugaktivität",
   });

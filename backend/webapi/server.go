@@ -374,7 +374,7 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 		}
 		if event.AgentID == "" {
 			switch event.Type {
-			case "resource_changed", "resources", "editor", "environment_reset", "provider", "provider_login", "model":
+			case "resource_changed", "resources", "editor", "environment_reset", "provider", "provider_login", "model", "response_reset":
 				// These are invalidations, not authorization to read a resource.
 				event.Data = ""
 			default:

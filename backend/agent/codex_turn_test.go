@@ -76,7 +76,7 @@ func TestCodexProjectsNativeToolSteps(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	turn := &codexTurnProjection{
 		engine: engine, record: record, threadID: "test-thread",
-		writer: engine.beginResponse(record.ID),
+		running: true,
 	}
 	send := func(method, item string) {
 		t.Helper()

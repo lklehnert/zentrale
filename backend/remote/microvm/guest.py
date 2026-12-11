@@ -119,7 +119,7 @@ def execute(request, session, command):
 
     guest_root = request.get("guestRoot", False) and not tooling
     environment = {
-        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "PATH": "/usr/local/sbin:/usr/local/bin:/opt/zentrale/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME": "/root" if guest_root else "/home/zentrale",
         "LANG": "C.UTF-8",
         "SHELL": login_shell(root, guest_root, tooling),

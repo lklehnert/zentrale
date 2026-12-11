@@ -7,6 +7,7 @@ export type LiveResponse = {
   snapshot: boolean;
   status: "running" | "completed" | "failed" | "interrupted";
   createdAt: string;
+  reasoning?: "text" | "summary";
 };
 
 // Keep token frames out of the query cache. Each mounted response subscribes
@@ -14,6 +15,7 @@ export type LiveResponse = {
 export class LiveResponses {
   private responses = new Map<string, LiveResponse>();
   private listeners = new Map<string, Set<() => void>>();
+  private expirations = new Map<string, ReturnType<typeof setTimeout>>();
 
   get(agentId: string) {
     return this.responses.get(agentId);
@@ -57,6 +59,18 @@ export class LiveResponses {
       return;
     }
 
+    if (update.reasoning) {
+      if (update.status !== "running") {
+        this.acknowledge(update.agentId, update.id);
+        return;
+      }
+      clearTimeout(this.expirations.get(update.agentId));
+      this.expirations.set(
+        update.agentId,
+        setTimeout(() => this.acknowledge(update.agentId, update.id), 4000),
+      );
+    }
+
     this.responses.set(update.agentId, {
       ...update,
       text: update.snapshot
@@ -72,11 +86,15 @@ export class LiveResponses {
     }
 
     this.responses.delete(agentId);
+    clearTimeout(this.expirations.get(agentId));
+    this.expirations.delete(agentId);
     this.notify(agentId);
   }
 
   reset() {
     const agents = [...this.responses.keys()];
+    this.expirations.forEach((timer) => clearTimeout(timer));
+    this.expirations.clear();
     this.responses.clear();
     agents.forEach((agentId) => this.notify(agentId));
   }

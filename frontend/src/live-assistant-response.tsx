@@ -9,6 +9,7 @@ import { useAPI } from "./api";
 import type { Message } from "./generated";
 import { MessageMarkdown } from "./message-markdown";
 import { useI18n } from "./preferences";
+import { ReasoningPreview } from "./reasoning-preview";
 import { terminalStartupLabels } from "./terminal-startup";
 import { WorkingIndicator } from "./working-indicator";
 
@@ -132,6 +133,11 @@ export function LiveAssistantResponse({
           )}
         </article>
       )}
+      <ReasoningPreview
+        key={agentId}
+        agentId={agentId}
+        active={working && (!phase || phase === "model")}
+      />
       {working && <WorkingIndicator label={statusLabel} />}
     </>
   );

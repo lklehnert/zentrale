@@ -7,7 +7,7 @@ import {
   connectionErrorMessage,
 } from "./connection";
 import { fetchGraphQL } from "./transport";
-import { LiveResponses } from "./live-responses";
+import { LiveResponses, type LiveResponse } from "./live-responses";
 import { InputDelivery } from "./input-delivery";
 import { sameJSONValue } from "./stable-data";
 import { uploadAttachment } from "./attachments";
@@ -23,6 +23,7 @@ import {
 
 export class API {
   readonly responses = new LiveResponses();
+  readonly reasoning = new LiveResponses();
 
   readonly inputs = new InputDelivery(
     async (query, variables) => {
@@ -426,11 +427,14 @@ export class API {
         }
         if (data.type === "response_reset") {
           this.responses.reset();
+          this.reasoning.reset();
           return;
         }
 
         if (data.type === "response") {
-          this.responses.receive(JSON.parse(data.data));
+          const frame: LiveResponse = JSON.parse(data.data);
+          const stream = frame.reasoning ? this.reasoning : this.responses;
+          stream.receive(frame);
           return;
         }
 
@@ -440,6 +444,7 @@ export class API {
       };
       socket.onclose = (event) => {
         if (!this.stopped && generation === this.connectionGeneration) {
+          this.reasoning.reset();
           if (event.code === SESSION_EXPIRED) {
             this.expireSession();
             return;
@@ -485,6 +490,7 @@ export class API {
   }
 
   disconnect() {
+    this.reasoning.reset();
     this.stopped = true;
     this.connectionGeneration++;
     clearTimeout(this.reconnect);

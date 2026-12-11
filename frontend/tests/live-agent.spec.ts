@@ -12,7 +12,7 @@ import {
 } from "./fixtures/visual-data";
 import type { LiveResponse } from "../src/live-responses";
 
-test("short chats show tool and VM phases while waiting for model text", async ({
+test("short chats show tool and VM phases and transient reasoning", async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
@@ -55,14 +55,46 @@ test("short chats show tool and VM phases while waiting for model text", async (
     status: "running",
     createdAt: new Date().toISOString(),
   };
-  socket!.send(
-    JSON.stringify({
-      id: 0,
-      type: "response",
-      agentId: chat.id,
-      data: JSON.stringify(draft),
-    }),
+  const send = (frame: Partial<LiveResponse>) => {
+    socket!.send(
+      JSON.stringify({
+        id: 0,
+        type: "response",
+        agentId: chat.id,
+        data: JSON.stringify({ ...draft, ...frame }),
+      }),
+    );
+  };
+  send({ id: "thinking", reasoning: "text", text: "Erster Gedanke" });
+  const thinking = page.getByRole("complementary", { name: "Live-Denktext" });
+  await expect(thinking).toContainText("Erster Gedanke");
+  send({
+    id: "thinking",
+    reasoning: "text",
+    text: "Neuer Ausschnitt",
+    revision: 1,
+  });
+  await expect(thinking).toContainText("Neuer Ausschnitt");
+  await expect(thinking).toHaveCount(0, { timeout: 6000 });
+  await expect(status).toHaveText("Antwort wird vorbereitet …");
+
+  send({ id: "summary", reasoning: "summary", text: "Kurze Zusammenfassung" });
+  const summary = page.getByRole("complementary", {
+    name: "Denkzusammenfassung",
+  });
+  await expect(summary).toContainText("Kurze Zusammenfassung");
+  send({
+    id: "summary",
+    reasoning: "summary",
+    status: "completed",
+    revision: 1,
+  });
+  send({ text: "Die eigentliche Antwort." });
+  await expect(summary).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Live-Antwort" })).toHaveText(
+    "Die eigentliche Antwort.",
   );
+  send({ status: "completed", revision: 1 });
   for (const [step, label] of [
     ["searching_shares", "Dateifreigabe wird durchsucht …"],
     ["tool_review", "Auto-Approver prüft den Werkzeugaufruf …"],

@@ -4,11 +4,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lklehnert/zentrale/domain"
 )
 
-const responseFrameInterval = 35 * time.Millisecond
+const (
+	responseFrameInterval    = 35 * time.Millisecond
+	reasoningFrameInterval   = 100 * time.Millisecond
+	reasoningPreviewBytes    = 480
+	reasoningPreviewLifetime = 4 * time.Second
+)
+
+type liveResponseKey struct {
+	agentID   string
+	reasoning bool
+}
 
 type responseWriter struct {
 	engine   *Engine
@@ -34,10 +45,11 @@ func (engine *Engine) publishResponse(state, update domain.LiveResponse, finishe
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 
+	key := liveResponseKey{state.AgentID, state.Reasoning != ""}
 	if finished {
-		delete(engine.liveResponses, state.AgentID)
+		delete(engine.liveResponses, key)
 	} else {
-		engine.liveResponses[state.AgentID] = state
+		engine.liveResponses[key] = state
 	}
 
 	event := liveResponseEvent(update)
@@ -52,19 +64,22 @@ func (engine *Engine) publishResponse(state, update domain.LiveResponse, finishe
 	}
 }
 
-func (engine *Engine) beginResponse(agentID string) *responseWriter {
+func (engine *Engine) beginResponse(agentID, messageID, reasoning string) *responseWriter {
 	writer := &responseWriter{
 		engine: engine,
 		state: domain.LiveResponse{
-			ID:        NewID(),
+			ID:        messageID,
 			AgentID:   agentID,
 			Status:    "running",
 			Snapshot:  true,
+			Reasoning: reasoning,
 			CreatedAt: time.Now().UTC(),
 		},
 	}
 
-	engine.publishResponse(writer.state, writer.state, false)
+	if reasoning == "" {
+		engine.publishResponse(writer.state, writer.state, false)
+	}
 
 	return writer
 }
@@ -86,12 +101,31 @@ func (writer *responseWriter) append(text string) {
 		writer.engine.setRunState(writer.state.AgentID, "model", nil)
 	}
 
-	writer.text.WriteString(text)
-	writer.pending.WriteString(text)
+	interval := responseFrameInterval
+	if writer.state.Reasoning != "" {
+		interval = reasoningFrameInterval
+		preview := reasoningPreviewTail(writer.pending.String() + text)
+		writer.pending.Reset()
+		writer.pending.WriteString(preview)
+	} else {
+		writer.text.WriteString(text)
+		writer.pending.WriteString(text)
+	}
 
 	if writer.timer == nil {
-		writer.timer = time.AfterFunc(responseFrameInterval, writer.flush)
+		writer.timer = time.AfterFunc(interval, writer.flush)
 	}
+}
+
+func reasoningPreviewTail(text string) string {
+	if len(text) <= reasoningPreviewBytes {
+		return text
+	}
+	start := len(text) - reasoningPreviewBytes + len("…")
+	for !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return "…" + text[start:]
 }
 
 func (writer *responseWriter) flush() {
@@ -105,6 +139,13 @@ func (writer *responseWriter) flush() {
 	}
 
 	writer.state.Revision++
+	if writer.state.Reasoning != "" {
+		writer.state.CreatedAt = time.Now().UTC()
+		writer.state.Text = writer.pending.String()
+		writer.engine.publishResponse(writer.state, writer.state, false)
+		return
+	}
+
 	writer.state.Text = writer.text.String()
 	update := writer.state
 	update.Text, update.Delta, update.Snapshot = "", writer.pending.String(), false
