@@ -255,6 +255,28 @@ func (fixture *forgeFixture) serve(response http.ResponseWriter, request *http.R
 		response.WriteHeader(204)
 	case path == "/repos/team/demo" || path == "/repos/moved/demo" || path == "/projects/42":
 		write(fixture.repository())
+	case path == "/repos/moved/demo/dependabot/alerts":
+		if request.Method != "GET" || request.Header.Get("Authorization") != "Bearer access-one" ||
+			request.URL.Query().Get("state") != "open" {
+			http.Error(response, "incorrect Dependabot request", 400)
+			return
+		}
+		response.Header().Set("Link", `<https://api.github.com/repos/moved/demo/dependabot/alerts?after=fixture>; rel="next"`)
+		write([]map[string]any{{
+			"number":            6,
+			"dependency":        map[string]any{"package": map[string]string{"name": "fixture-dependency", "ecosystem": "npm"}},
+			"security_advisory": map[string]string{"ghsa_id": "GHSA-xxxx-xxxx-xxxx", "severity": "high"},
+		}})
+	case path == "/repos/moved/demo/dependabot/alerts/6":
+		var body map[string]string
+		if request.Method != "PATCH" || request.Header.Get("Authorization") != "Bearer access-one" ||
+			json.NewDecoder(request.Body).Decode(&body) != nil || body["state"] != "dismissed" {
+			http.Error(response, "incorrect Dependabot write", 400)
+			return
+		}
+		write(map[string]string{"state": "dismissed"})
+	case path == "/repos/moved/demo/redirect-to-other-repository":
+		http.Redirect(response, request, "/repos/other/repo/dependabot/alerts/6", http.StatusTemporaryRedirect)
 	default:
 		response.WriteHeader(404)
 		write(map[string]any{"message": fmt.Sprintf("unexpected %s %s", request.Method, path)})
