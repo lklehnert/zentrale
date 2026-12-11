@@ -37,9 +37,8 @@ export function ReasoningPreview({
   const preview = current ?? leaving;
   if (!preview) return null;
 
-  const label = t(
-    preview.reasoning === "summary" ? "Denkzusammenfassung" : "Live-Denktext",
-  );
+  const summary = preview.reasoning === "summary";
+  const label = t(summary ? "Zusammenfassung" : "Denkt nach …");
   return (
     <aside
       aria-label={label}
@@ -48,7 +47,11 @@ export function ReasoningPreview({
       data-fading={!current}
       className="reasoning-preview my-1 min-w-0 overflow-hidden rounded-lg bg-default/40 px-3 py-2 text-sm text-muted"
     >
-      <div className="mb-0.5 text-xs font-medium text-foreground">{label}</div>
+      {summary && (
+        <div className="mb-0.5 text-xs font-medium text-foreground">
+          {label}
+        </div>
+      )}
       <div className="flex max-h-[4.5em] flex-col justify-end overflow-hidden leading-[1.5] [overflow-wrap:anywhere]">
         <p>{preview.text}</p>
       </div>

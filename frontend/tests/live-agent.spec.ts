@@ -66,8 +66,8 @@ test("short chats show tool and VM phases and transient reasoning", async ({
     );
   };
   send({ id: "thinking", reasoning: "text", text: "Erster Gedanke" });
-  const thinking = page.getByRole("complementary", { name: "Live-Denktext" });
-  await expect(thinking).toContainText("Erster Gedanke");
+  const thinking = page.getByRole("complementary", { name: "Denkt nach …" });
+  await expect(thinking).toHaveText("Erster Gedanke");
   send({
     id: "thinking",
     reasoning: "text",
@@ -80,7 +80,7 @@ test("short chats show tool and VM phases and transient reasoning", async ({
 
   send({ id: "summary", reasoning: "summary", text: "Kurze Zusammenfassung" });
   const summary = page.getByRole("complementary", {
-    name: "Denkzusammenfassung",
+    name: "Zusammenfassung",
   });
   await expect(summary).toContainText("Kurze Zusammenfassung");
   send({

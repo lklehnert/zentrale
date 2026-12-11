@@ -123,8 +123,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	settings["environments"] = environments
 	providerSearch, providerFetch := session.ProviderWebTools()
 	tools := engine.codexTools(record, providerSearch, providerFetch)
-	instructions := `You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions.
-When a persistent goal would help carry substantial work across turns, such as a multi-step implementation, training run, or validation, use the native create_goal tool early if there is no unfinished native goal. Describe the requested outcome and how you will verify it. Keep goal work within the user's scope and mark it complete after verification. Handle straightforward questions and quick changes directly.`
+	instructions := "You are working in a Zentrale project. Use Codex's native tools and respect the user's project instructions."
 	if record.ChatOwnerID != "" {
 		additional, err := engine.ShortChatSystemPrompt()
 		if err != nil {
@@ -133,7 +132,8 @@ When a persistent goal would help carry substantial work across turns, such as a
 		instructions = "You are a helpful assistant in a private Zentrale chat.\n" + additional
 		instructions += "\n" + `Answer the current request directly when the conversation and supplied files provide enough information.
 Use private file shares and curated references only when the user asks you to use them or the task clearly depends on specific internal material likely to be there.
-When a lookup is needed, use known paths or focused search terms and stop once you have enough information to answer.`
+When a lookup is needed, use known paths or focused search terms. Once you have enough information, use it to complete the request.
+When asked to do work, use commentary for progress updates and keep working while useful, authorized steps remain. Finish when you have delivered the requested result or can name the concrete blocker. After context compaction, check the latest request and pick up the remaining work before finishing.`
 		if mailTurn {
 			instructions += "\nKeep the final answer concise and use the user's language. If clarification is needed, include the question in your final answer."
 		}
@@ -146,6 +146,9 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 		if writable {
 			tools = append(tools, shortChatMemoryTool())
 		}
+	}
+	if !session.DisableGoals {
+		instructions += "\nWhen a persistent goal would help carry substantial work across turns, such as a multi-step implementation, file-processing task, training run, or validation, use the native create_goal tool early if there is no unfinished native goal. Describe the requested outcome and how you will verify it. Keep goal work within the user's scope and mark it complete after verification and delivery. Handle straightforward questions and quick changes directly."
 	}
 	instructions += "\nFor public web research, use public search terms and include clickable Markdown links to the sources you used."
 	settings["developerInstructions"] = instructions

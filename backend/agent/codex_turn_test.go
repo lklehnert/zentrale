@@ -280,6 +280,10 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		if !strings.Contains(input, "Use private file shares and curated references only when the user asks you to use them or the task clearly depends") {
 			t.Errorf("short chat missed the file-share policy at step %d", step)
 		}
+		if !strings.Contains(input, "use the native create_goal tool early") ||
+			!strings.Contains(input, "After context compaction, check the latest request and pick up the remaining work") {
+			t.Errorf("short chat missed the instructions for seeing longer work through at step %d", step)
+		}
 		if step == 3 && !strings.Contains(input, updatedInstructions) {
 			t.Error("resuming the short chat did not apply the current instructions")
 		}
