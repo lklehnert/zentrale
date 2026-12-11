@@ -125,7 +125,7 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 			}, "shareId", "path"),
 		}, providers.Tool{
 			Name:        "share_read",
-			Description: "Read a needed text excerpt from a share file or an indexed textPath. Default: first 4096 bytes. Continue with nextOffset if more text is needed.",
+			Description: "Read a UTF-8 excerpt from a share file or an indexed textPath. Default: first 4096 bytes. Continue with nextOffset if more text is needed. Use share_download for original binary files.",
 			Schema: objectSchema(map[string]any{
 				"shareId": textProperty("File share ID from share_list"),
 				"path":    textProperty("Share-relative path, or the textPath from a DomainShare search result"),
@@ -205,6 +205,9 @@ func (engine *Engine) shortChatTool(ctx context.Context, chat domain.Agent, call
 	case "share_read":
 		reportPhase("reading_file")
 		return engine.readChatShareExcerpt(ctx, chat.ID, shareID, path, call.Arguments)
+	case domain.ShareDownloadTool:
+		reportPhase("delivering_file")
+		return engine.downloadChatShareFile(ctx, chat.ID, shareID, path)
 	case "attachment_read":
 		reportPhase("reading_file")
 		_, data, err := engine.Store.Attachment(chat.ID, stringArg(call.Arguments, "id"))
@@ -229,7 +232,7 @@ func chatShareActionError(err error, fallback string) error {
 	case errors.Is(err, fileshare.ErrNotFound):
 		return errors.New("the file share path was not found")
 	case errors.Is(err, fileshare.ErrNoIndexedText):
-		return errors.New("the document has no indexed text")
+		return errors.New("the document has no indexed text. Use share_download with the original path if the file is needed")
 	case errors.Is(err, fileshare.ErrInvalidPath):
 		return errors.New("invalid file share path")
 	case errors.Is(err, fileshare.ErrTooLarge):

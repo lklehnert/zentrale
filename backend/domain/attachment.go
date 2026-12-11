@@ -6,6 +6,7 @@ import "net/url"
 const DeliveredAttachmentPrefix = "delivered-"
 
 const DeliverFileTool = "deliver_file"
+const ShareDownloadTool = "share_download"
 
 // Attachment is immutable, scope-bound metadata. File bytes never belong in
 // messages, events, receipts, GraphQL or runtime snapshots.

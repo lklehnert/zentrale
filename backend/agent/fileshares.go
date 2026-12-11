@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 
@@ -261,4 +262,22 @@ func (engine *Engine) SearchChatFiles(ctx context.Context, chatID, shareID, quer
 	}
 
 	return share.Search(ctx, username, query, cursor)
+}
+
+func (engine *Engine) downloadChatShareFile(ctx context.Context, chatID, shareID, filename string) (domain.FileDelivery, error) {
+	share, username, err := engine.chatFileShare(chatID, shareID)
+	if err != nil {
+		return domain.FileDelivery{}, chatShareActionError(err, "could not open this file share")
+	}
+	data, err := share.ReadOriginal(ctx, username, filename, fileshare.MaxReadBytes)
+	if err != nil {
+		return domain.FileDelivery{}, chatShareActionError(err, "could not download this share file")
+	}
+	attachment, err := engine.receiveAttachment(ctx, chatID, domain.DeliveredAttachmentPrefix+NewID(), path.Base(filename), int64(len(data)), func() ([]byte, error) {
+		return data, nil
+	})
+	if err != nil {
+		return domain.FileDelivery{}, err
+	}
+	return attachment.Delivery(), nil
 }

@@ -194,7 +194,7 @@ func (activity codexActivity) message(agentID, id string, createdAt time.Time, c
 	}
 	if completed {
 		message.Content = JSON(map[string]any{"result": activityPreview(activity.result, 8192), "error": activity.failure})
-		if (activity.name == domain.DeliverFileTool || activity.name == domain.HuggingFaceDownloadTool) && activity.failure == "" {
+		if (activity.name == domain.DeliverFileTool || activity.name == domain.HuggingFaceDownloadTool || activity.name == domain.ShareDownloadTool) && activity.failure == "" {
 			var delivery domain.FileDelivery
 			if raw, ok := activity.result.(json.RawMessage); ok && json.Unmarshal(raw, &delivery) == nil &&
 				delivery.Attachment.AgentID == agentID && strings.HasPrefix(delivery.Attachment.ID, domain.DeliveredAttachmentPrefix) {

@@ -89,6 +89,12 @@ func (engine *Engine) UploadAttachment(ctx context.Context, agentID, id, name, _
 // A framed remote stream also provides its expected size, so an incomplete
 // transfer is never persisted as a delivered attachment.
 func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name string, expectedSize int64, source io.Reader) (domain.Attachment, error) {
+	return engine.receiveAttachment(ctx, agentID, id, name, expectedSize, func() ([]byte, error) {
+		return io.ReadAll(io.LimitReader(source, MaxAttachmentBytes+1))
+	})
+}
+
+func (engine *Engine) receiveAttachment(ctx context.Context, agentID, id, name string, expectedSize int64, read func() ([]byte, error)) (domain.Attachment, error) {
 	var result domain.Attachment
 
 	if !inputIDPattern.MatchString(id) {
@@ -117,7 +123,7 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 		return result, err
 	}
 
-	data, err := io.ReadAll(io.LimitReader(source, MaxAttachmentBytes+1))
+	data, err := read()
 	if err != nil {
 		return result, err
 	}

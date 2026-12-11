@@ -1390,6 +1390,8 @@ Object.assign(english, {
   "Freigabeordner anzeigen": "Show shared folder",
   "Dateifreigabe durchsuchen": "Search file share",
   "Datei aus Freigabe lesen": "Read shared file",
+  "Originaldatei aus Freigabe herunterladen":
+    "Download original from file share",
   "GitHub-Anfrage": "GitHub request",
   "Quelle klonen": "Clone source",
   "Git ausführen": "Run Git",

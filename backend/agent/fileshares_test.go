@@ -178,7 +178,7 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 	if err != nil || len(list.([]chatFileShareInfo)) != 1 || list.([]chatFileShareInfo)[0].ID != share.ID {
 		t.Fatalf("hidden share was discoverable by Bob: %+v, %v", list, err)
 	}
-	for _, name := range []string{"share_directory", "share_search", "share_read"} {
+	for _, name := range []string{"share_directory", "share_search", "share_read", domain.ShareDownloadTool} {
 		forged := providers.Call{Name: name, Arguments: map[string]any{
 			"shareId": domainShare.ID, "path": "notes.txt", "query": "notes",
 		}}

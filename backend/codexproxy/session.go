@@ -246,7 +246,7 @@ metrics_exporter = "none"
 	if session.MCPURL != "" {
 		env = append(env, "ZENTRALE_CODEX_MCP_KEY="+session.MCPKey)
 	}
-	for _, name := range []string{"huggingface", "workspace", "github"} {
+	for _, name := range []string{"huggingface", "workspace", "github", "fileshares"} {
 		if !slices.Contains(session.MCPServers, name) {
 			continue
 		}

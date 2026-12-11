@@ -37,6 +37,20 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 		session.MCPServers = append(session.MCPServers, "github")
 	}
 	if record.ChatOwnerID != "" {
+		if shares, _ := engine.chatFileShares(record.ID); len(shares) != 0 {
+			servers["fileshares"] = codexMCPServer(turn, "fileshares", []providers.Tool{{
+				Name: domain.ShareDownloadTool,
+				Description: "Download an original file from a private file share into this chat, including PDFs, images and spreadsheets. " +
+					"Use the original path from share_search or share_directory. Returns a download link for the user and an attachment ID for run_code's attachmentIds. Limit: 16 MiB.",
+				Schema: objectSchema(map[string]any{
+					"shareId": textProperty("File share ID from share_list"),
+					"path":    textProperty("Original file path relative to the share root"),
+				}, "shareId", "path"),
+			}}, func(ctx context.Context, name string, args map[string]any) (any, error) {
+				return engine.shortChatTool(ctx, record, providers.Call{Name: name, Arguments: args})
+			})
+			session.MCPServers = append(session.MCPServers, "fileshares")
+		}
 		settings, err := engine.shortChatExecutionSettings()
 		if err != nil {
 			return nil, err

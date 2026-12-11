@@ -61,6 +61,7 @@ const toolLabels: Record<string, string> = {
   share_directory: "Freigabeordner anzeigen",
   share_search: "Dateifreigabe durchsuchen",
   share_read: "Datei aus Freigabe lesen",
+  share_download: "Originaldatei aus Freigabe herunterladen",
   humanize_text: "Text umformulieren",
   run_hosted_model: "Gehostetes Modell ausführen",
   github: "GitHub-Anfrage",
