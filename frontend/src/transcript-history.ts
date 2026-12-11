@@ -108,5 +108,12 @@ export function useTranscriptHistory(
     return () => observer.disconnect();
   }, [api, agentId, oldestId, hasMore, following, error]);
 
-  return { messages, sentinel, loading, error, retry: () => setError("") };
+  return {
+    messages,
+    hasMore,
+    sentinel,
+    loading,
+    error,
+    retry: () => setError(""),
+  };
 }

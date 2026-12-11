@@ -96,16 +96,21 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 	queries["recentMessages"] = &graphql.Field{
 		Type: graphql.NewList(builder.output(reflect.TypeFor[domain.Message]())),
 		Args: graphql.FieldConfigArgument{
-			"agentId":  {Type: graphql.NewNonNull(graphql.String)},
-			"beforeId": {Type: graphql.String, DefaultValue: ""},
+			"agentId":     {Type: graphql.NewNonNull(graphql.String)},
+			"beforeId":    {Type: graphql.String, DefaultValue: ""},
+			"promptsOnly": {Type: graphql.Boolean, DefaultValue: false},
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			agentID := params.Args["agentId"].(string)
 			beforeID := params.Args["beforeId"].(string)
+			fields := requestedResourceFields(params.Info, false)
+			if promptsOnly, _ := params.Args["promptsOnly"].(bool); promptsOnly {
+				return server.Store.PromptsBeforeFields(agentID, 100, beforeID, fields)
+			}
 			if beforeID == "" {
 				server.Engine.RestoreCodexActivities(params.Context, agentID)
 			}
-			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, beforeID, requestedResourceFields(params.Info, false))
+			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, beforeID, fields)
 			if err == nil {
 				err = server.attachFileChanges(agentID, rows, params.Info)
 			}

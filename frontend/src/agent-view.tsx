@@ -625,6 +625,8 @@ export function AgentView({
           key={agentId}
           agentId={agentId}
           inputs={inputs}
+          messages={visibleMessages}
+          hasOlderMessages={history.hasMore}
           following={viewport.following}
           latest={viewport.latest}
           composerRef={viewport.composer}

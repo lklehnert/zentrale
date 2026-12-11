@@ -416,6 +416,17 @@ func TestConversationBootstrapRecentMessagesMatchPaginationAndKeepPendingQuestio
 	if len(older) != 5 {
 		t.Fatalf("pagination cursor lost messages: %v", older)
 	}
+	saveBootstrapResource(t, f, "message", "assistant", "main", map[string]any{"role": "assistant", "content": "An answer"})
+	saveBootstrapResource(t, f, "message", "attachment-only", "main", map[string]any{"role": "user", "content": "\n"})
+	prompts := `query($before:String!){recentMessages(agentId:"main",beforeId:$before,promptsOnly:true){id content}}`
+	newest := requireData(t, f.query(t, prompts, map[string]any{"before": ""}))["recentMessages"].([]any)
+	if len(newest) != 100 || newest[0].(map[string]any)["content"] != "message-104" || newest[99].(map[string]any)["id"] != beforeID {
+		t.Fatal("prompt history included other transcript entries or skipped a prompt")
+	}
+	olderPrompts := requireData(t, f.query(t, prompts, map[string]any{"before": beforeID}))["recentMessages"].([]any)
+	if len(olderPrompts) != 5 || olderPrompts[4].(map[string]any)["content"] != "message-000" {
+		t.Fatalf("prompt history lost its older page: %v", olderPrompts)
+	}
 	questions := data["questions"].([]any)
 	if len(questions) != 1 || questions[0].(map[string]any)["status"] != "open" {
 		t.Fatalf("pending question lost beyond first page: %v", questions)

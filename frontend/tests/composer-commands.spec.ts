@@ -53,10 +53,15 @@ test("the command registry drives matching and dispatch without changing request
   expect(composerCommand("/stopper")).toBeUndefined();
 });
 
-async function commandFixture(page: Page) {
+async function commandFixture(
+  page: Page,
+  messages: typeof transcript.messages = [],
+  olderPrompts: Record<string, string>[] = [],
+) {
   const current = { ...agent, status: "running" };
   const actions: string[] = [];
   const submissions: Record<string, unknown>[] = [];
+  const historyRequests: Record<string, unknown>[] = [];
   const resolve = (query: string, variables: Record<string, unknown>) => {
     if (query.includes("status{"))
       return { status: { authenticated: true, needsSetup: false } };
@@ -93,11 +98,15 @@ async function commandFixture(page: Page) {
       };
     }
 
+    if (query.includes("promptsOnly:true")) {
+      historyRequests.push(variables);
+      return { messages: olderPrompts };
+    }
     if (isTranscriptQuery(query))
       return bootstrapData(query, {
         ...transcript,
         agent: current,
-        messages: [],
+        messages,
         recentMessages: [],
         questions: [],
         jobs: [],
@@ -117,6 +126,7 @@ async function commandFixture(page: Page) {
   return {
     actions,
     submissions,
+    historyRequests,
     composer: page.getByRole("textbox", {
       name: "Aufgabe oder neue Instruktion",
     }),
@@ -156,6 +166,80 @@ test("the compact project composer sends by button or keyboard", async ({
     text: "Eine weitere Aufgabe",
     mode: "steer",
   });
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue("Eine weitere Aufgabe");
+  expect(submissions).toHaveLength(2);
+});
+
+test("prompt history preserves drafts and cursor keys inside recalled text", async ({
+  page,
+}) => {
+  const latest = "Letzter Prompt\nmit zweiter Zeile";
+  const earlier = "Vorletzter Prompt";
+  const older = "Älterer Prompt";
+  const userMessage = transcript.messages[0];
+  const { composer, historyRequests, submissions } = await commandFixture(
+    page,
+    [
+      { ...userMessage, id: "earlier", content: earlier },
+      { ...userMessage, id: "latest", content: latest },
+      ...Array.from({ length: 98 }, (_, index) => ({
+        ...transcript.messages[1],
+        id: `reply-${index}`,
+      })),
+    ],
+    [{ id: "older", content: older }],
+  );
+  const caret = (start: number, end = start) =>
+    composer.evaluate(
+      (field: HTMLTextAreaElement, range) => field.setSelectionRange(...range),
+      [start, end] as const,
+    );
+
+  // Even matching text is a fresh draft until it was recalled by the keys.
+  await composer.fill(latest);
+  await caret(0);
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(latest);
+  await composer.fill("");
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(latest);
+  expect(
+    await composer.evaluate(
+      (field: HTMLTextAreaElement) => field.selectionStart,
+    ),
+  ).toBe(latest.length);
+
+  await caret(18);
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(latest);
+  expect(
+    await composer.evaluate(
+      (field: HTMLTextAreaElement) => field.selectionStart,
+    ),
+  ).toBeLessThan(18);
+  await caret(0, 5);
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(latest);
+  await caret(0);
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(earlier);
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(older);
+  expect(historyRequests).toEqual([{ id: agent.id, beforeId: "earlier" }]);
+
+  await composer.press("ArrowDown");
+  await expect(composer).toHaveValue(earlier);
+  await composer.press("ArrowDown");
+  await expect(composer).toHaveValue(latest);
+  await composer.press("ArrowDown");
+  await expect(composer).toHaveValue("");
+
+  await composer.press("ArrowUp");
+  await composer.press("Space");
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue(latest + " ");
+  expect(submissions).toHaveLength(0);
 });
 
 test("native HeroUI suggestions support filtering, arrows and lifecycle commands", async ({

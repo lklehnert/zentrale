@@ -39,6 +39,14 @@ func (instance *Instance) TranscriptBefore(agentID string, limit int, beforeID s
 // projects the selected messages in SQL. Large wire payloads must not enter Go
 // just because a conversation requests its compact UI transcript.
 func (instance *Instance) TranscriptBeforeFields(agentID string, limit int, beforeID string, fields []string) ([]map[string]any, error) {
+	return instance.transcriptBeforeFields(agentID, limit, beforeID, fields, false)
+}
+
+func (instance *Instance) PromptsBeforeFields(agentID string, limit int, beforeID string, fields []string) ([]map[string]any, error) {
+	return instance.transcriptBeforeFields(agentID, limit, beforeID, fields, true)
+}
+
+func (instance *Instance) transcriptBeforeFields(agentID string, limit int, beforeID string, fields []string, promptsOnly bool) ([]map[string]any, error) {
 	if instance == nil || instance.Closed() {
 		return nil, errClosed
 	}
@@ -46,6 +54,11 @@ func (instance *Instance) TranscriptBeforeFields(agentID string, limit int, befo
 		limit = 100
 	}
 	messages := transcriptMessage + ` INDEXED BY resource_parent WHERE kind='message' AND parent_id=:agent`
+	goals := ` UNION ALL ` + transcriptGoal
+	if promptsOnly {
+		messages += ` AND data->>'role'='user' AND trim(data->>'content', char(9,10,13,32))<>''`
+		goals = ""
+	}
 	query := "WITH "
 	args := []any{sql.Named("agent", agentID), sql.Named("limit", limit)}
 	recent := messages + ` AND ` + transcriptUTC
@@ -67,8 +80,7 @@ func (instance *Instance) TranscriptBeforeFields(agentID string, limit int, befo
 	query += `recent AS (` + recent + ` ORDER BY created_at DESC,id DESC LIMIT :limit),
 		entries AS (
 			SELECT * FROM recent
-			UNION ALL ` + messages + ` AND NOT ` + transcriptUTC + `
-			UNION ALL ` + transcriptGoal + `
+			UNION ALL ` + messages + ` AND NOT ` + transcriptUTC + goals + `
 		), page AS MATERIALIZED (` + transcriptPositions("SELECT * FROM entries") + before + `
 			ORDER BY position DESC,id DESC LIMIT :limit
 		)`
