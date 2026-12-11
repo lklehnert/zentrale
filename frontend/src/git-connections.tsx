@@ -1,8 +1,12 @@
 import { Alert, Button, Card, Chip, Link, buttonVariants } from "@heroui/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { useAPI } from "./api";
-import { browserLoginRedirectURI } from "./browser-login";
+import {
+  browserLoginRedirectURI,
+  type LoginProtocol,
+  useBrowserLogin,
+} from "./browser-login";
 import { ResourceContent, useResourcePage } from "./resource-page";
 import { ActionsMenu } from "./actions-menu";
 import { CodeSnippet } from "./code-snippet";
@@ -340,6 +344,29 @@ export function GitConnect({
   return <GitDeviceLogin connection={current} onClose={onClose} />;
 }
 
+const loginProtocol: LoginProtocol<GitLogin> = {
+  begin: (api, connectionId) =>
+    api
+      .mutate<{ beginGitLogin: GitLogin }>(
+        `mutation($connectionId:String!,$redirectUri:String){beginGitLogin(connectionId:$connectionId,redirectUri:$redirectUri){${loginFields}}}`,
+        { connectionId, redirectUri: browserLoginRedirectURI() },
+        { announce: false, refresh: false },
+      )
+      .then((result) => result.beginGitLogin),
+  cancel: (api, connectionId, loginId) =>
+    api.query(
+      "mutation($connectionId:String!,$loginId:String!){cancelGitLogin(connectionId:$connectionId,loginId:$loginId)}",
+      { connectionId, loginId },
+    ),
+  watch: (api, connectionId, loginId, onLogin, onError) =>
+    api.watch<{ gitLogin: GitLogin | null }>(
+      `query($connectionId:String!,$loginId:String!){gitLogin(connectionId:$connectionId,loginId:$loginId){${loginFields}}}`,
+      { connectionId, loginId },
+      (result) => onLogin(result.gitLogin),
+      onError,
+    ),
+};
+
 function GitDeviceLogin({
   connection,
   onClose,
@@ -347,101 +374,11 @@ function GitDeviceLogin({
   connection: GitConnection;
   onClose: () => void;
 }) {
-  const api = useAPI();
   const { t } = useI18n();
-  const [login, setLogin] = useState<GitLogin>();
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const request = useRef<
-    | {
-        attempt: number;
-        connectionId: string;
-        promise: Promise<{ beginGitLogin: GitLogin }>;
-      }
-    | undefined
-  >(undefined);
-  const lifecycle = useRef(0);
-
-  useEffect(() => {
-    let active = true;
-    const generation = ++lifecycle.current;
-    if (
-      request.current?.attempt !== attempt ||
-      request.current.connectionId !== connection.id
-    )
-      request.current = {
-        attempt,
-        connectionId: connection.id,
-        promise: api.mutate(
-          `mutation($connectionId:String!,$redirectUri:String){beginGitLogin(connectionId:$connectionId,redirectUri:$redirectUri){${loginFields}}}`,
-          {
-            connectionId: connection.id,
-            redirectUri: browserLoginRedirectURI(),
-          },
-          { announce: false, refresh: false },
-        ),
-      };
-
-    const promise = request.current.promise;
-    promise
-      .then((value) => {
-        if (active) {
-          setLogin(value.beginGitLogin);
-          setError("");
-        }
-      })
-      .catch((failure: Error) => {
-        if (active) setError(failure.message);
-      });
-
-    return () => {
-      active = false;
-      // StrictMode reuses the same begin request on its immediate remount.
-      // Cancel only a real close/replacement, including a begin still in flight.
-      queueMicrotask(() => {
-        if (
-          lifecycle.current !== generation &&
-          request.current?.promise === promise
-        )
-          return;
-        void promise
-          .then((value) =>
-            api.query(
-              "mutation($connectionId:String!,$loginId:String!){cancelGitLogin(connectionId:$connectionId,loginId:$loginId)}",
-              { connectionId: connection.id, loginId: value.beginGitLogin.id },
-            ),
-          )
-          .catch(() => {});
-      });
-    };
-  }, [api, connection.id, attempt]);
-
-  const loginId = login?.id;
-  useEffect(() => {
-    if (!loginId) return;
-    return api.watch<{ gitLogin: GitLogin | null }>(
-      `query($connectionId:String!,$loginId:String!){gitLogin(connectionId:$connectionId,loginId:$loginId){${loginFields}}}`,
-      { connectionId: connection.id, loginId },
-      (value) => {
-        if (value.gitLogin) {
-          setLogin(value.gitLogin);
-          setError("");
-        } else {
-          setLogin((previous) =>
-            previous ? { ...previous, status: "cancelled" } : previous,
-          );
-          setError("This login is no longer current; start again.");
-        }
-      },
-      (failure) => setError(failure.message),
-    );
-  }, [api, connection.id, loginId]);
-
-  const restart = () => {
-    setLogin(undefined);
-    setError("");
-    setAttempt((value) => value + 1);
-  };
+  const { login, error, restart } = useBrowserLogin(
+    connection.id,
+    loginProtocol,
+  );
 
   return (
     <Inspect

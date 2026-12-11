@@ -12,9 +12,10 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
-test("workspace Markdown wraps prose without losing explicit line breaks", async ({
+test("workspace line references keep Markdown images and scroll to the requested line", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
   const resolve = (query: string) => {
     if (query.includes("status{"))
       return { status: { authenticated: true, needsSetup: false } };
@@ -24,9 +25,9 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
         messages: [
           {
             ...transcript.messages[0],
-            id: "markdown-link",
+            id: "line-links",
             role: "assistant",
-            content: "[Markdown preview](docs/wrapping.md)",
+            content: "[README.md:11](README.md:11) · [README](README.md)",
             wire: "",
           },
         ],
@@ -40,13 +41,112 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
       json: { data: resolve(route.request().postDataJSON().query) },
     });
   });
-  await page.route("**/workspace-file/**", (route) =>
-    route.fulfill({
+  const readme = [
+    ...Array(9).fill("Ein längerer Satz im README. ".repeat(9)),
+    "",
+    "# Ziel in Zeile 11",
+    "",
+    "![Bauteil](/home/zentrale/project/images/teil.svg)",
+    "",
+    "![Relatives Bauteil](images/teil.svg)",
+    "",
+    "[Notizen](/home/zentrale/project/docs/notes.txt#L45)",
+  ].join("\r\n");
+  const notes = Array.from(
+    { length: 60 },
+    (_, index) => `Notiz ${index + 1}`,
+  ).join("\n");
+  await page.route("**/workspace-file/**", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get("path");
+    if (path === "README.md") return route.fulfill({ body: readme });
+    if (path === "docs/notes.txt") return route.fulfill({ body: notes });
+    if (path === "images/teil.svg") {
+      expect(query.get("preview")).toBe("image");
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        headers: {
+          "Content-Disposition": 'attachment; filename="teil.svg"',
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+        },
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="blue"/></svg>',
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  const link = page.getByRole("link", { name: "README.md:11", exact: true });
+  await expect(link).toHaveAttribute(
+    "href",
+    `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
+  );
+  await link.click();
+  const guide = page.getByRole("dialog", { name: "README.md" });
+  const line = guide.locator('[data-line="11"]');
+  await expect(
+    line.getByRole("heading", { name: "Ziel in Zeile 11" }),
+  ).toBeVisible();
+  await expect(line).toBeInViewport();
+  for (const name of ["Bauteil", "Relatives Bauteil"]) {
+    const image = guide.locator(`img[alt="${name}"]`);
+    await expect(image).toHaveJSProperty("naturalWidth", 80);
+  }
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("link", { name: "README", exact: true }).click();
+  await expect(
+    guide.getByRole("heading", { name: "Ziel in Zeile 11" }),
+  ).toBeVisible();
+  await guide.getByRole("link", { name: "Notizen" }).click();
+  const notesLine = page
+    .getByRole("dialog", { name: "notes.txt" })
+    .locator('mark[data-line="45"]');
+  await expect(notesLine).toHaveText("Notiz 45");
+  await expect(notesLine).toBeInViewport();
+});
+
+test("absolute guest scratch Markdown and its relative links open in the preview", async ({
+  page,
+}) => {
+  const resolve = (query: string) => {
+    if (query.includes("status{"))
+      return { status: { authenticated: true, needsSetup: false } };
+    if (isTranscriptQuery(query))
+      return bootstrapData(query, {
+        ...transcript,
+        messages: [
+          {
+            ...transcript.messages[0],
+            id: "markdown-link",
+            role: "assistant",
+            content: "[Markdown preview](/tmp/zentrale/report/wrapping.md)",
+            wire: "",
+          },
+        ],
+      });
+    if (query.includes("agents(projectId:")) return { project, agents };
+    return config;
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", async (route) => {
+    await route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    });
+  });
+  await page.route("**/workspace-file/**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path === "/tmp/zentrale/report/local notes.txt")
+      return route.fulfill({ body: "Same guest scratch directory." });
+    if (path !== "/tmp/zentrale/report/wrapping.md")
+      return route.fulfill({ status: 404 });
+    return route.fulfill({
       body:
         "[FreeHand](https://microsoft.github.io/FreeHand/) gives the model a\nshell and memory.\n\n" +
-        "Two trailing spaces.  \nA backslash.\\\nA third line.",
-    }),
-  );
+        "Two trailing spaces.  \nA backslash.\\\nA third line.\n\n" +
+        "[Notes](local%20notes.txt) · [Readme](/home/zentrale/project/README.md)",
+    });
+  });
 
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
   await page.getByRole("link", { name: "Markdown preview" }).click();
@@ -65,6 +165,14 @@ test("workspace Markdown wraps prose without losing explicit line breaks", async
     "innerText",
     "Two trailing spaces.\nA backslash.\nA third line.",
   );
+  await expect(preview.getByRole("link", { name: "Readme" })).toHaveAttribute(
+    "href",
+    `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
+  );
+  await preview.getByRole("link", { name: "Notes" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "local notes.txt" }),
+  ).toContainText("Same guest scratch directory.");
 });
 
 test("workspace Office links reuse a warmed editor and read the current file", async ({
@@ -200,6 +308,10 @@ test("workspace documents open in a stack and use the conversation's file route"
   });
   const payload = Buffer.from([0, 255, 1, 2]);
   const pdf = twoPagePDF();
+  let releasePDF!: () => void;
+  const pendingPDF = new Promise<void>((resolve) => {
+    releasePDF = resolve;
+  });
   const requests: string[] = [];
   await page.route("**/workspace-file/**", async (route) => {
     const url = new URL(route.request().url());
@@ -215,6 +327,7 @@ test("workspace documents open in a stack and use the conversation's file route"
       "data.zip": payload,
     };
     if (!(path in files)) return route.fulfill({ status: 404 });
+    if (path === "paper/main.pdf") await pendingPDF;
     await route.fulfill({
       body: files[path],
       contentType: "application/octet-stream",
@@ -251,6 +364,12 @@ test("workspace documents open in a stack and use the conversation's file route"
   await guide.getByRole("link", { name: "Paper" }).click();
   const paper = page.getByRole("dialog", { name: "main.pdf" });
   const viewer = paper.frameLocator("iframe");
+  try {
+    await expect(paper.getByRole("status")).toHaveText("Datei wird geladen …");
+    await expect(paper.getByRole("button", { name: "Zurück" })).toHaveText("");
+  } finally {
+    releasePDF();
+  }
   const expectPaintedPage = async (number: number) => {
     const canvas = viewer
       .locator(`.page[data-page-number="${number}"] canvas`)
@@ -271,6 +390,7 @@ test("workspace documents open in a stack and use the conversation's file route"
       .toBe(true);
   };
   await expectPaintedPage(1);
+  await expect(paper.getByRole("status")).toHaveCount(0);
   await expect(viewer.locator("#zoomInButton")).toBeVisible();
   await expect(viewer.locator("#downloadButton")).toBeVisible();
   await viewer.locator("#next").click();

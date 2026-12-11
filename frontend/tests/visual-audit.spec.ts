@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openChatContext } from "./fixtures/chat-actions";
 import { installPushFixture } from "./fixtures/push-fixture";
 import {
   bootstrapData,
@@ -869,11 +870,7 @@ for (const variant of variants) {
     await capture("agent-wire");
     await close();
     await setLogDiagnostics(page, false);
-    await page
-      .getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      })
-      .click();
+    await openChatContext(page);
     await capture("agent-context");
     await page.keyboard.press("Escape");
     const jobOutput = page
@@ -897,11 +894,7 @@ for (const variant of variants) {
     emptyTranscript = true;
     await go("projects/forecast");
     await capture("agent-empty-conversation");
-    await page
-      .getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      })
-      .click();
+    await openChatContext(page);
     await capture("agent-empty-context");
     await page.keyboard.press("Escape");
     emptyTranscript = false;

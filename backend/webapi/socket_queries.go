@@ -204,13 +204,6 @@ func startSocketQueryExecution(parent context.Context) *socketQueryExecution {
 	return &socketQueryExecution{ctx: ctx, cancel: cancel}
 }
 
-func (execution *socketQueryExecution) done() <-chan struct{} {
-	if execution == nil {
-		return nil
-	}
-	return execution.ctx.Done()
-}
-
 func (execution *socketQueryExecution) stop() {
 	if execution != nil {
 		execution.cancel()

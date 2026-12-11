@@ -109,7 +109,7 @@ func (engine *Engine) resetProjectVM(ctx context.Context, projectID, operationID
 		return err
 	}
 	for id := range users {
-		engine.invalidate(id)
+
 		if entry := engine.connectionEntry(id); entry != nil {
 			entry.mutex.Lock()
 			entry.ready = nil

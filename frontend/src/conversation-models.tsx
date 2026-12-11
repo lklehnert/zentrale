@@ -1,128 +1,25 @@
-import { Link, Tabs } from "@heroui/react";
-import { useState, type ReactNode } from "react";
-
-import { ActionsMenu, type MenuAction } from "./actions-menu";
+import { Button, Link } from "@heroui/react";
+import { useState } from "react";
 import { useAPI, useQuery } from "./api";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
 import type { ModelChoice, ModelProvider } from "./generated";
-import { PresetSelect } from "./model-presets";
-import type { ModelSelection, ModelSelections } from "./model-selection";
-import { ModelChooser, ModelChoiceForm } from "./models";
+import { emptyChoice, PresetSelect } from "./model-presets";
+import { modelSelectionKey, type ModelSelection } from "./model-selection";
+import { ModelChoiceForm } from "./models";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 
-const projectModelQuery = `query($agentId:String!,$projectId:String!) {
+const modelQuery = `query($agentId:String!,$projectId:String!,$project:Boolean!) {
   conversationModels(agentId:$agentId) {
-    main { providerId modelId reasoningLevel }
-    approver { providerId modelId reasoningLevel }
+    main { ${chatModelFields} }
+    approver @include(if:$project) { providerId modelId reasoningLevel }
   }
-  conversationModelPresets(agentId:$agentId) { providerId modelId reasoningLevel }
+  conversationModelPresets(agentId:$agentId) { ${chatModelFields} }
   modelProviders(projectId:$projectId,includePersonal:true) { id name personal }
 }`;
 
-const chatModelQuery = `query($agentId:String!) {
-  conversationModels(agentId:$agentId) { main { ${chatModelFields} } }
-  conversationModelPresets(agentId:$agentId) { ${chatModelFields} }
-  modelProviders(includePersonal:true) { id name personal }
-}`;
-
-type ChatModelData = {
-  conversationModels: { main: ModelChoice };
-  conversationModelPresets: ModelChoice[] | null;
-  modelProviders: ModelProvider[];
-};
-
 const changeModel =
   "mutation($agentId:String!,$role:String!,$choice:ModelChoiceInput!){setConversationModel(agentId:$agentId,role:$role,choice:$choice)}";
-
-export function ShortChatControls({
-  agentId,
-  title,
-  editableModel,
-  actions,
-  menuDisabled,
-  branchSwitcher,
-}: {
-  agentId: string;
-  title: string;
-  editableModel: boolean;
-  actions: MenuAction[];
-  menuDisabled: boolean;
-  branchSwitcher: ReactNode;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const action = useAction();
-  const [personal, setPersonal] = useState(false);
-  const { data, error } = useQuery<ChatModelData>(
-    chatModelQuery,
-    { agentId },
-    { enabled: editableModel },
-  );
-  const value = editableModel ? data?.conversationModels?.main : undefined;
-  const presets = [...(data?.conversationModelPresets ?? [])];
-  if (
-    value?.modelId &&
-    !presets.some(
-      (choice) =>
-        choice.providerId === value.providerId &&
-        choice.modelId === value.modelId &&
-        choice.reasoningLevel === value.reasoningLevel,
-    )
-  ) {
-    presets.unshift(value);
-  }
-  const privateProviders = (data?.modelProviders ?? []).filter(
-    (provider) => provider.personal,
-  );
-  const change = (choice: ModelSelection) =>
-    action.run(() =>
-      api.mutate(changeModel, { agentId, role: "main", choice }),
-    );
-  const menuActions = [...actions];
-  if (value && privateProviders.length > 0) {
-    menuActions.unshift({
-      id: "personal-model",
-      label: t("Persönliches Modell"),
-      isDisabled: action.busy,
-      onAction: () => setPersonal(true),
-    });
-  }
-
-  return (
-    <>
-      {value && (
-        <div className="min-w-0 max-w-[65%]">
-          <ChatModelSelect
-            value={value}
-            presets={presets}
-            disabled={action.busy}
-            onChange={change}
-          />
-        </div>
-      )}
-      <h1 className="min-w-0 flex-1 truncate text-lg font-medium">{title}</h1>
-      {branchSwitcher}
-      {menuActions.length > 0 && (
-        <ActionsMenu
-          label={t("Unterhaltungsaktionen")}
-          actions={menuActions}
-          isDisabled={menuDisabled}
-        />
-      )}
-      {personal && value && privateProviders.length > 0 && (
-        <ModelChooser
-          title={t("Persönliches Modell")}
-          providers={privateProviders}
-          value={value}
-          onChange={change}
-          onClose={() => setPersonal(false)}
-        />
-      )}
-      {editableModel && <Failure message={error || action.error} />}
-    </>
-  );
-}
 
 export function ConversationModelDialog({
   agentId,
@@ -138,28 +35,55 @@ export function ConversationModelDialog({
   const { t } = useI18n();
   const api = useAPI();
   const action = useAction();
+  const [reviewerOpen, setReviewerOpen] = useState(false);
   const { data, error, loading } = useQuery<{
-    conversationModels: ModelSelections;
-    conversationModelPresets?: ModelSelection[] | null;
+    conversationModels: { main: ModelChoice; approver?: ModelChoice };
+    conversationModelPresets?: ModelChoice[] | null;
     modelProviders: ModelProvider[];
-  }>(projectModelQuery, { agentId, projectId });
-  const roles = ["main", "approver"] as const;
+  }>(modelQuery, { agentId, projectId, project: !shortChat });
   const providers = data?.modelProviders ?? [];
   const privateProviders = providers.filter((provider) => provider.personal);
+  const reviewerProviders = providers.filter(
+    (provider) => provider.id === data?.conversationModels.main.providerId,
+  );
+  const reviewer = data?.conversationModels.approver ?? emptyChoice;
+  const setModel = async (
+    role: "main" | "approver",
+    { providerId, modelId, reasoningLevel }: ModelSelection,
+  ) => {
+    await api.mutate(changeModel, {
+      agentId,
+      role,
+      choice: { providerId, modelId, reasoningLevel },
+    });
+  };
 
-  function picker(role: (typeof roles)[number]) {
+  function picker() {
     if (!data) return null;
 
-    const choice = data.conversationModels[role];
+    const choice = data.conversationModels.main;
     const presets = data.conversationModelPresets;
-    const selectModel = async (choice: ModelSelection) => {
-      await api.mutate(changeModel, { agentId, role, choice });
-    };
+    const selectModel = (choice: ModelSelection) => setModel("main", choice);
 
     if (presets) {
       return (
         <>
-          {presets.length ? (
+          {shortChat ? (
+            <ChatModelSelect
+              value={data.conversationModels.main}
+              presets={
+                choice.modelId &&
+                !presets.some(
+                  (preset) =>
+                    modelSelectionKey(preset) === modelSelectionKey(choice),
+                )
+                  ? [data.conversationModels.main, ...presets]
+                  : presets
+              }
+              disabled={action.busy}
+              onChange={(choice) => action.run(() => selectModel(choice))}
+            />
+          ) : presets.length ? (
             <PresetSelect
               label={t("Modell")}
               placeholder={t("Modell auswählen")}
@@ -183,7 +107,7 @@ export function ConversationModelDialog({
               <ModelChoiceForm
                 providers={privateProviders}
                 value={choice}
-                role={role}
+                role="main"
                 projectId={projectId}
                 onApply={selectModel}
               />
@@ -196,7 +120,7 @@ export function ConversationModelDialog({
     return (
       <ModelChoiceForm
         providers={providers}
-        role={role}
+        role="main"
         value={choice}
         projectId={projectId}
         onApply={selectModel}
@@ -217,27 +141,7 @@ export function ConversationModelDialog({
       {loading && <Loading />}
       {data &&
         (data.conversationModelPresets || providers.length ? (
-          shortChat ? (
-            picker("main")
-          ) : (
-            <Tabs variant="secondary" align="start" className="gap-4">
-              <Tabs.ListContainer>
-                <Tabs.List aria-label={t("Modelle der Unterhaltung")}>
-                  {roles.map((role) => (
-                    <Tabs.Tab key={role} id={role} className="min-h-11">
-                      {t(role === "main" ? "Hauptagent" : "Auto-Approver")}
-                      <Tabs.Indicator />
-                    </Tabs.Tab>
-                  ))}
-                </Tabs.List>
-              </Tabs.ListContainer>
-              {roles.map((role) => (
-                <Tabs.Panel key={role} id={role} className="space-y-4 p-0">
-                  {picker(role)}
-                </Tabs.Panel>
-              ))}
-            </Tabs>
-          )
+          picker()
         ) : (
           <p className="text-sm text-muted">
             {t("Zuerst einen Provider verbinden und seine Modelle laden.")}{" "}
@@ -246,6 +150,41 @@ export function ConversationModelDialog({
             </Link>
           </p>
         ))}
+      {!shortChat && reviewerProviders.length > 0 && (
+        <details
+          className="space-y-3"
+          onToggle={(event) => setReviewerOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer text-sm">
+            {t("Codex-Prüfmodell")} · {reviewer.modelId || t("Codex-Standard")}
+          </summary>
+          <p className="text-sm text-muted">
+            {t("Das Prüfmodell verwendet dieselbe Provider-Verbindung.")}
+          </p>
+          {reviewerOpen && (
+            <ModelChoiceForm
+              key={reviewerProviders[0].id}
+              providers={reviewerProviders}
+              role="approver"
+              showReasoning={false}
+              value={reviewer}
+              projectId={projectId}
+              onApply={(choice) => setModel("approver", choice)}
+            />
+          )}
+          {reviewer.modelId && (
+            <Button
+              variant="ghost"
+              isDisabled={action.busy}
+              onPress={() =>
+                action.run(() => setModel("approver", emptyChoice))
+              }
+            >
+              {t("Codex-Standard verwenden")}
+            </Button>
+          )}
+        </details>
+      )}
     </Inspect>
   );
 }

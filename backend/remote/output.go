@@ -8,7 +8,7 @@ import (
 
 // Keep startup context and the newest diagnostics. A compiler error or traceback
 // at the end of a long command must survive the same limit as its progress log.
-type OutputBuffer struct {
+type limitedOutput struct {
 	mutex     sync.Mutex
 	head      []byte
 	tail      []byte
@@ -17,27 +17,7 @@ type OutputBuffer struct {
 	onOutput  func(string)
 }
 
-type limitedOutput = OutputBuffer
-
-// OutputWindow keeps raw bytes so cursors survive split UTF-8 writes.
-type OutputWindow struct {
-	Head  []byte `json:"head"`
-	Tail  []byte `json:"tail"`
-	Total uint64 `json:"total"`
-}
-
-func (output *OutputBuffer) Window() OutputWindow {
-	output.mutex.Lock()
-	defer output.mutex.Unlock()
-
-	return OutputWindow{
-		Head:  append([]byte(nil), output.head...),
-		Tail:  append(append([]byte(nil), output.tail[output.tailStart:]...), output.tail[:output.tailStart]...),
-		Total: output.total,
-	}
-}
-
-func (output *OutputBuffer) Write(chunk []byte) (int, error) {
+func (output *limitedOutput) Write(chunk []byte) (int, error) {
 	length := len(chunk)
 	output.mutex.Lock()
 	output.total += uint64(length)
@@ -75,7 +55,7 @@ func (output *OutputBuffer) Write(chunk []byte) (int, error) {
 	return length, nil
 }
 
-func (output *OutputBuffer) snapshotLocked() string {
+func (output *limitedOutput) snapshotLocked() string {
 	omitted := output.total - uint64(len(output.head)+len(output.tail))
 	tail := string(output.tail[output.tailStart:]) + string(output.tail[:output.tailStart])
 
@@ -88,7 +68,7 @@ func (output *OutputBuffer) snapshotLocked() string {
 		strings.ToValidUTF8(tail, "�")
 }
 
-func (output *OutputBuffer) String() string {
+func (output *limitedOutput) String() string {
 	output.mutex.Lock()
 	defer output.mutex.Unlock()
 

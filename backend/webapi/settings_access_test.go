@@ -257,7 +257,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	}
 	chat := requireData(t, admin.query(t, `mutation{createShortChat{name id}}`, nil))["createShortChat"].(map[string]any)
 	choices, err := admin.engine.ConversationModels(chat["id"].(string))
-	if err != nil || choices.Main != private || choices.Approver != private {
+	if err != nil || choices.Main != private || choices.Approver.ModelID != "" {
 		t.Fatalf("short chat did not use personal defaults: %+v, %v", choices, err)
 	}
 	const chatContext = `query($id:String!){

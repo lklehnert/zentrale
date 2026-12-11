@@ -147,7 +147,7 @@ async function connectionFixture(page: Page, locale = "de") {
     }
   });
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/connections");
   const section = page.getByRole("region", {
     name: "Hugging Face",
     exact: true,
@@ -268,7 +268,7 @@ test("Hugging Face permission failure permits retry and closing discards token d
     dialog.getByText("Hugging Face access unavailable (HTTP 403)"),
   ).toBeVisible();
   await expect(token).toHaveValue("hf_DummyDeniedCredential123456789");
-  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(page).toHaveURL(/#\/settings\/connections$/);
   state.failLogin = false;
   await token.press("Enter");
   await expect(dialog).toHaveCount(0);
@@ -326,15 +326,20 @@ for (const locale of ["de", "en"]) {
       dialog.getByRole("button", { name: signIn, exact: true }),
     ).toBeDisabled();
     await appID.fill("hf-browser-app");
-    await dialog
-      .getByText(
-        german
-          ? "Öffentliche OAuth-App ohne Client-Secret"
-          : "Public OAuth app without a client secret",
-        { exact: true },
-      )
-      .click();
-    await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+    const publicClient = german
+      ? "Öffentliche OAuth-App ohne Client-Secret"
+      : "Public OAuth app without a client secret";
+    await dialog.getByText(publicClient, { exact: true }).click();
+    await expect(
+      dialog.getByRole("checkbox", { name: publicClient }),
+    ).not.toBeChecked();
+    const datasetWrite = german
+      ? "Dataset-Uploads erlauben"
+      : "Allow dataset uploads";
+    await expect(
+      dialog.getByRole("checkbox", { name: datasetWrite }),
+    ).not.toBeChecked();
+    await dialog.getByText(datasetWrite, { exact: true }).click();
     const secret = dialog.getByLabel(
       german
         ? "Hugging-Face-OAuth-Client-Secret"
@@ -354,6 +359,7 @@ for (const locale of ["de", "en"]) {
         clientId: "hf-browser-app",
         clientSecret: "private-browser-app-secret",
         publicClient: false,
+        datasetWrite: true,
       },
     ]);
     await expect(
@@ -388,7 +394,7 @@ for (const locale of ["de", "en"]) {
       german ? "Anmeldung übermittelt" : "Sign-in submitted",
     );
     expect(state.completions).toEqual(["private-browser-grant"]);
-    await page.goto("/#/settings");
+    await page.goto("/#/settings/connections");
     await expect(
       section.getByText("oauth-owner", { exact: true }),
     ).toBeVisible();

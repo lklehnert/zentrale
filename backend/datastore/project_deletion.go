@@ -117,7 +117,10 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 		return err
 	}
 	for _, agentID := range agents {
-		if err := i.purgeDeletedProjectAgent(ctx, id, agentID); err != nil {
+		if err := i.purgeAgentRows(ctx, agentID); err != nil {
+			return err
+		}
+		if _, err := i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='project_deletion_agent' AND id=? AND parent_id=?", agentID, id); err != nil {
 			return err
 		}
 	}
@@ -136,7 +139,7 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 	return err
 }
 
-func (i *Instance) purgeDeletedProjectAgent(ctx context.Context, projectID, agentID string) error {
+func (i *Instance) purgeAgentRows(ctx context.Context, agentID string) error {
 	for {
 		count, err := detachUsage(ctx, i.db, "(?)", deletionRows, []any{agentID})
 		if err != nil {
@@ -161,15 +164,14 @@ func (i *Instance) purgeDeletedProjectAgent(ctx context.Context, projectID, agen
 	if err := i.purgeProjectRows(ctx, "resources", "resource_agent", "json_extract(data,'$.agentId')=?", "length(CAST(data AS BLOB))", agentID, false); err != nil {
 		return err
 	}
-	_, err := i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='project_deletion_agent' AND id=? AND parent_id=?", agentID, projectID)
-	return err
+	return i.removeCodexState(agentID)
 }
 
 // The row and byte limits keep a batch of large messages or BLOBs from
 // monopolizing SQLite's writer. Always take at least one row.
 func (i *Instance) purgeProjectRows(ctx context.Context, table, index, condition, size, owner string, keyset bool) error {
 	if table == "resources" {
-		condition += " AND kind NOT IN ('usage','project_deletion','project_deletion_agent')"
+		condition += " AND kind NOT IN ('usage','agent_deletion','project_deletion','project_deletion_agent')"
 	}
 	from := table
 	if index != "" {

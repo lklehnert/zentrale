@@ -1,3 +1,8 @@
+import {
+  chatActions,
+  openVMTerminal,
+  openWorkspace,
+} from "./fixtures/chat-actions";
 import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { Buffer } from "node:buffer";
@@ -178,9 +183,7 @@ test("wterm stays responsive while hidden conversation pushes are suspended and 
     );
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
-    .click();
+  await openVMTerminal(page);
   const dialog = page.getByRole("dialog", { name: "VM-Terminal", exact: true });
   const screen = dialog.getByRole("group", {
     name: "Terminal-Ein- und Ausgabe",
@@ -321,9 +324,7 @@ test("real rejected WebSocket handshake shows actionable origin diagnostics", as
     return route.fulfill({ json: { data: bootstrapData(query, data) } });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
-    .click();
+  await openVMTerminal(page);
   const dialog = page.getByRole("dialog", { name: "VM-Terminal", exact: true });
   await expect(dialog.getByRole("alert")).toContainText(
     "Terminal-Origin abgelehnt",
@@ -394,9 +395,7 @@ test("opened startup transports reconnect to the same session, and missing exit 
       }
     };
   });
-  await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
-    .click();
+  await openVMTerminal(page);
   const dialog = page.getByRole("dialog", { name: "VM-Terminal", exact: true });
   await expect(dialog.getByRole("status")).toHaveText(
     "Terminal-Verbindung wird vorbereitet …",
@@ -452,7 +451,7 @@ test("macOS Neo2 Option keys and dead keys reach the VM as text", async ({
   });
 
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  await page.getByRole("button", { name: "Terminal in der VM öffnen" }).click();
+  await openVMTerminal(page);
   const dialog = page.getByRole("dialog", { name: "VM-Terminal" });
   const field = dialog.getByRole("textbox", { name: "Terminal-Eingabe" });
   await expect(field).toBeFocused();
@@ -599,11 +598,12 @@ for (const variant of [
       return route.fulfill({ json: { data: bootstrapData(query, data) } });
     });
     await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-    const launch = page.getByRole("button", {
+    const workspace = await openWorkspace(page);
+    const launch = workspace.getByRole("button", {
       name: label("Terminal in der VM öffnen", "Open terminal in VM"),
       exact: true,
     });
-    const vscode = page.getByRole("link", {
+    const vscode = workspace.getByRole("link", {
       name: label(
         "VS Code in neuem Tab öffnen ↗",
         "Open VS Code in a new tab ↗",
@@ -611,11 +611,7 @@ for (const variant of [
       exact: true,
     });
     await expect(launch).toBeVisible();
-    expect(
-      await vscode.evaluate((element) =>
-        element.nextElementSibling?.getAttribute("aria-label"),
-      ),
-    ).toBe(label("Terminal in der VM öffnen", "Open terminal in VM"));
+    await expect(vscode).toBeVisible();
     expect(sockets).toHaveLength(0);
     await launch.click();
     const dialog = page.getByRole("dialog", {
@@ -697,9 +693,15 @@ for (const variant of [
     await page.keyboard.press("Alt+Shift+T");
     await expect(dialog).not.toBeVisible();
     await expect.poll(() => closed.size).toBe(1);
-    await expect(launch).toBeFocused();
+    await expect(chatActions(page)).toBeFocused();
 
-    await launch.press("Enter");
+    const reopened = await openWorkspace(page);
+    await reopened
+      .getByRole("button", {
+        name: label("Terminal in der VM öffnen", "Open terminal in VM"),
+        exact: true,
+      })
+      .press("Enter");
     await expect(screen).toContainText("READY_2");
     sockets[1].send(JSON.stringify({ type: "exit", code: 7 }));
     await expect(dialog.getByRole("status")).toContainText("7");

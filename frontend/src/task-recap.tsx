@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { Empty, Inspect } from "./ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Message } from "./generated";
 import type { Transcript } from "./agent-transcript";
 import { parseJSON } from "./agent-activity";
@@ -16,15 +17,24 @@ export function TaskRecap({
   messages,
   userId,
   onJob,
+  open,
+  onClose,
+  goal,
 }: {
   data: Transcript;
   messages: Message[];
-  userId: string;
+  userId?: string;
   onJob: (id: string) => void;
+  open: boolean;
+  onClose: () => void;
+  goal?: ReactNode;
 }) {
   const { t } = useI18n();
-  const key = `zentrale-task-visit:${userId}:${data.agent.id}`;
+  const key = userId
+    ? `zentrale-task-visit:${userId}:${data.agent.id}`
+    : undefined;
   const [since] = useState(() => {
+    if (!key) return 0;
     try {
       return Number(localStorage.getItem(key)) || 0;
     } catch {
@@ -33,6 +43,7 @@ export function TaskRecap({
   });
   const lastSeen = useRef(Date.now());
   useEffect(() => {
+    if (!key) return;
     const save = () => {
       try {
         localStorage.setItem(
@@ -83,26 +94,28 @@ export function TaskRecap({
         ),
     )
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-  if (!data.goal && !result && !question && !test) return null;
+  if (!open) return null;
+  const jump = (id: string) => {
+    onClose();
+    requestAnimationFrame(() => jumpToTaskItem(id));
+  };
 
   return (
-    <details className="mx-auto mt-3 max-w-[96rem] rounded-lg border border-border p-3 text-sm">
-      <summary className="cursor-pointer font-medium">
-        {t(since ? "Stand seit deinem letzten Besuch" : "Aktueller Stand")}
-      </summary>
-      <ul className="mt-2 space-y-2">
-        {data.goal && (
-          <li>
-            <strong>{t("Ziel")}: </strong>
-            {data.goal.objective}
-          </li>
-        )}
+    <Inspect
+      title={t(since ? "Stand seit deinem letzten Besuch" : "Aktueller Stand")}
+      onClose={onClose}
+    >
+      {goal}
+      {!goal && !result && !question && !test && (
+        <Empty>{t("Noch keine Ergebnisse.")}</Empty>
+      )}
+      <ul className="space-y-3 text-sm">
         {result && (
           <li>
             <button
               type="button"
               className="underline"
-              onClick={() => jumpToTaskItem(`recap-message-${result.id}`)}
+              onClick={() => jump(`recap-message-${result.id}`)}
             >
               {t("Letztes Ergebnis")}
             </button>
@@ -116,7 +129,7 @@ export function TaskRecap({
             <button
               type="button"
               className="underline"
-              onClick={() => jumpToTaskItem(`task-question-${question.id}`)}
+              onClick={() => jump(`task-question-${question.id}`)}
             >
               {t("Offene Rückfrage")}: {question.title}
             </button>
@@ -137,6 +150,6 @@ export function TaskRecap({
           </li>
         )}
       </ul>
-    </details>
+    </Inspect>
   );
 }

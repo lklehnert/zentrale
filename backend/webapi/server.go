@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -105,8 +104,7 @@ func (server *Server) Handler() (*echo.Echo, error) {
 			if strings.HasPrefix(requestContext.Request().URL.Path, "/graphql") ||
 				strings.HasPrefix(requestContext.Request().URL.Path, "/events") ||
 				strings.HasPrefix(requestContext.Request().URL.Path, "/terminal/") ||
-				strings.HasPrefix(requestContext.Request().URL.Path, "/side/") ||
-				strings.HasPrefix(requestContext.Request().URL.Path, "/mcp") {
+				strings.HasPrefix(requestContext.Request().URL.Path, "/side/") {
 				requestContext.Response().Header().Set("Cache-Control", "no-store")
 			}
 
@@ -213,11 +211,7 @@ func (server *Server) Handler() (*echo.Echo, error) {
 	e.GET("/terminal/:project", server.terminal)
 	e.GET("/side/:agent", server.side)
 	e.HEAD("/side/:agent", server.sideStatus)
-	e.GET("/side/:agent/threads", server.listSideThreads)
-	e.GET("/side/:agent/threads/:thread", server.sideThreadExchanges)
-	e.DELETE("/side/:agent/threads/:thread", server.deleteSideThread)
 	e.POST("/terminal/:project", server.terminal)
-	e.POST("/mcp", server.mcp)
 	e.Any("/ide/:project/:session/*", server.ide, server.projectURL("project", false, true))
 	e.Any("/preview/:project/:session/:port/*", server.preview, server.projectURL("project", false, true))
 	e.Any("/preview/:project/:session/:port", server.preview, server.projectURL("project", false, true))
@@ -380,7 +374,7 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 		}
 		if event.AgentID == "" {
 			switch event.Type {
-			case "resource_changed", "resources", "editor", "environment_reset", "provider", "provider_login", "model":
+			case "resource_changed", "resources", "editor", "environment_reset", "provider", "provider_login", "model", "response_reset":
 				// These are invalidations, not authorization to read a resource.
 				event.Data = ""
 			default:
@@ -553,105 +547,6 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 			return nil
 		}
 	}
-}
-
-func (server *Server) mcp(requestContext echo.Context) error {
-	user, ok := server.Auth.User(server.token(requestContext.Request()))
-	if !ok {
-		return echo.ErrUnauthorized
-	}
-
-	if !server.sameOrigin(requestContext.Request()) {
-		return echo.ErrForbidden
-	}
-
-	var req struct {
-		JSONRPC string         `json:"jsonrpc"`
-		ID      any            `json:"id"`
-		Method  string         `json:"method"`
-		Params  map[string]any `json:"params"`
-	}
-	if err := json.NewDecoder(io.LimitReader(requestContext.Request().Body, 128*1024)).Decode(&req); err != nil {
-		return echo.ErrBadRequest
-	}
-
-	var result any
-	var rpcErr error
-
-	switch req.Method {
-	case "initialize":
-		result = map[string]any{
-			"protocolVersion": "2025-03-26",
-			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]string{"name": "zentrale-inspector", "version": "1.0.0"},
-		}
-	case "notifications/initialized":
-		return requestContext.NoContent(202)
-	case "tools/list":
-		result = map[string]any{
-			"tools": []any{
-				map[string]any{
-					"name":        "inspect",
-					"description": "Read-only project files, instructions, histories and grants",
-					"inputSchema": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"agentId":   map[string]string{"type": "string"},
-							"action":    map[string]string{"type": "string"},
-							"arguments": map[string]string{"type": "object"},
-						},
-						"required": []string{"agentId", "action"},
-					},
-				},
-			},
-		}
-	case "tools/call":
-		name, _ := req.Params["name"].(string)
-		args, _ := req.Params["arguments"].(map[string]any)
-
-		if name != "inspect" {
-			rpcErr = errors.New("read-only inspect tool expected")
-			break
-		}
-
-		id, _ := args["agentId"].(string)
-		action, _ := args["action"].(string)
-		input, _ := args["arguments"].(map[string]any)
-		if rpcErr = server.agentAccess(user, id, true); rpcErr != nil {
-			break
-		}
-		var a domain.Agent
-		if rpcErr = server.Store.Load("agent", id, &a); rpcErr == nil {
-			var value any
-			value, rpcErr = server.Engine.Inspect(requestContext.Request().Context(), a, action, input)
-			result = map[string]any{
-				"content": []any{
-					map[string]string{
-						"type": "text",
-						"text": agent.JSON(value),
-					},
-				},
-			}
-		}
-	default:
-		rpcErr = errors.New("method not found")
-	}
-
-	if rpcErr != nil {
-		return requestContext.JSON(
-			200,
-			map[string]any{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"error": map[string]any{
-					"code":    -32602,
-					"message": rpcErr.Error(),
-				},
-			},
-		)
-	}
-
-	return requestContext.JSON(200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 }
 
 // Use the actual peer for login throttling. Forwarded headers are untrusted

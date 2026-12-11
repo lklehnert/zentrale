@@ -11,7 +11,10 @@ import {
   Ellipsis,
   Plus,
   Copy,
+  ArrowLeft,
   ArrowRight,
+  Download,
+  GitBranch,
   RotateCw,
   CodeXml,
   Info,
@@ -28,6 +31,8 @@ import {
   ArrowUp,
   Pin,
   Search,
+  Target,
+  X,
   type LucideProps,
 } from "lucide-react";
 
@@ -44,7 +49,10 @@ const icons = {
   more: Ellipsis,
   plus: Plus,
   copy: Copy,
+  back: ArrowLeft,
   arrow: ArrowRight,
+  download: Download,
+  git: GitBranch,
   refresh: RotateCw,
   code: CodeXml,
   info: Info,
@@ -61,6 +69,8 @@ const icons = {
   send: ArrowUp,
   pin: Pin,
   search: Search,
+  goal: Target,
+  close: X,
 };
 
 export function Icon({

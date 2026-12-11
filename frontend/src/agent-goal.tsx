@@ -18,7 +18,9 @@ export function AgentGoal({
   allowDiscard = true,
   allowResume = true,
   readOnly = false,
+  saved = false,
   compact = false,
+  embedded = false,
 }: {
   goal: Goal;
   working: boolean;
@@ -26,7 +28,9 @@ export function AgentGoal({
   allowDiscard?: boolean;
   allowResume?: boolean;
   readOnly?: boolean;
+  saved?: boolean;
   compact?: boolean;
+  embedded?: boolean;
 }) {
   const { t } = useI18n();
   const api = useOptionalAPI();
@@ -38,6 +42,102 @@ export function AgentGoal({
   const terminal = ["complete", "cancelled", "superseded"].includes(
     goal.status,
   );
+  const limitReached = ["budgetLimited", "usageLimited"].includes(goal.status);
+
+  const body = (
+    <>
+      <p className="whitespace-pre-wrap break-words text-sm leading-6">
+        {goal.objective}
+      </p>
+      {goal.reason && goal.status !== "blocked" && (
+        <p className="whitespace-pre-wrap text-sm">{t(goal.reason)}</p>
+      )}
+      {goal.evidence && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted">{t("Geprüfte Belege")}</p>
+          <p className="whitespace-pre-wrap text-sm">{goal.evidence}</p>
+        </div>
+      )}
+      {api && !terminal && !readOnly && (
+        <div className="flex flex-wrap gap-2">
+          {goal.status === "active" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              isPending={action.busy}
+              onPress={() =>
+                action.run(() =>
+                  api.mutate(
+                    "mutation($agentId:String!){stopAgent(agentId:$agentId)}",
+                    { agentId: goal.agentId },
+                    { announce: false },
+                  ),
+                )
+              }
+            >
+              {t("Ziel pausieren")}
+            </Button>
+          )}
+          {!working && allowResume && !limitReached && (
+            <Button
+              size="sm"
+              variant="secondary"
+              isPending={action.busy}
+              onPress={() =>
+                action.run(() =>
+                  api.mutate(
+                    "mutation($agentId:String!){resumeInputs(agentId:$agentId)}",
+                    { agentId: goal.agentId },
+                    { announce: false },
+                  ),
+                )
+              }
+            >
+              {t("Ziel fortsetzen")}
+            </Button>
+          )}
+          {!working && allowDiscard && (
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={action.busy}
+              onPress={() =>
+                action.run(() =>
+                  api.mutate(
+                    "mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}",
+                    { agentId: goal.agentId, goalId: goal.id },
+                    { announce: false },
+                  ),
+                )
+              }
+            >
+              {t("Ziel verwerfen")}
+            </Button>
+          )}
+        </div>
+      )}
+      <Failure message={action.error} />
+    </>
+  );
+
+  if (embedded)
+    return (
+      <section
+        aria-label={t("Zielstatus")}
+        className="mb-4 space-y-3 border-b border-border pb-4"
+      >
+        <h3 className="text-sm font-medium">
+          {t(saved ? "Gespeichertes Arbeitsziel" : "Arbeitsziel")} ·{" "}
+          {t(goalStatusLabels[status] ?? status)}
+        </h3>
+        {body}
+        {goal.status === "blocked" && (
+          <p role="status" className="text-sm text-muted">
+            {goal.reason}
+          </p>
+        )}
+      </section>
+    );
 
   return (
     <Card
@@ -83,83 +183,7 @@ export function AgentGoal({
               </Accordion.Trigger>
             </Accordion.Heading>
             <Accordion.Panel>
-              <Accordion.Body className="space-y-3 pb-4">
-                <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                  {goal.objective}
-                </p>
-                {goal.reason && goal.status !== "blocked" && (
-                  <p className="whitespace-pre-wrap text-sm">
-                    {t(goal.reason)}
-                  </p>
-                )}
-                {goal.evidence && (
-                  <div className="space-y-1">
-                    <p className="text-xs text-muted">{t("Geprüfte Belege")}</p>
-                    <p className="whitespace-pre-wrap text-sm">
-                      {goal.evidence}
-                    </p>
-                  </div>
-                )}
-                {api && !terminal && !readOnly && (
-                  <div className="flex flex-wrap gap-2">
-                    {goal.status === "active" && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        isPending={action.busy}
-                        onPress={() =>
-                          action.run(() =>
-                            api.mutate(
-                              "mutation($agentId:String!){stopAgent(agentId:$agentId)}",
-                              { agentId: goal.agentId },
-                              { announce: false },
-                            ),
-                          )
-                        }
-                      >
-                        {t("Ziel pausieren")}
-                      </Button>
-                    )}
-                    {!working && allowResume && (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        isPending={action.busy}
-                        onPress={() =>
-                          action.run(() =>
-                            api.mutate(
-                              "mutation($agentId:String!){resumeInputs(agentId:$agentId)}",
-                              { agentId: goal.agentId },
-                              { announce: false },
-                            ),
-                          )
-                        }
-                      >
-                        {t("Ziel fortsetzen")}
-                      </Button>
-                    )}
-                    {!working && allowDiscard && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={action.busy}
-                        onPress={() =>
-                          action.run(() =>
-                            api.mutate(
-                              "mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}",
-                              { agentId: goal.agentId, goalId: goal.id },
-                              { announce: false },
-                            ),
-                          )
-                        }
-                      >
-                        {t("Ziel verwerfen")}
-                      </Button>
-                    )}
-                  </div>
-                )}
-                <Failure message={action.error} />
-              </Accordion.Body>
+              <Accordion.Body className="space-y-3 pb-4">{body}</Accordion.Body>
             </Accordion.Panel>
           </Accordion.Item>
         </Accordion>

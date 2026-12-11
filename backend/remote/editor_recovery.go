@@ -68,7 +68,7 @@ func (editors *Editors) Restore() error {
 			if !sameEditorProject(receipt.Project, project) {
 				continue
 			}
-			if err := editors.remote.RestoreUsage(project, "ide:"+receipt.Info.ID, receipt.Info.MachineID, false); err != nil {
+			if err := editors.remote.RestoreUsage(project, "ide:"+receipt.Info.ID, receipt.Info.MachineID); err != nil {
 				return err
 			}
 			ctx, cancel := context.WithCancel(editors.ctx)

@@ -100,20 +100,47 @@ async function openChat(
   await page.goto(`/#/chats/${chat.id}`);
 }
 
-test("an image attachment opens in a dialog, not a new tab", async ({
+test("an image attachment opens in a fullscreen dialog with centered loading", async ({
   page,
   context,
 }) => {
-  await page.route(`**/attachments/${chat.id}/picture`, (route) =>
-    route.fulfill({ contentType: "image/png", body: pixel }),
-  );
+  let releaseImage!: () => void;
+  const image = new Promise<void>((resolve) => {
+    releaseImage = resolve;
+  });
+  await page.route(`**/attachments/${chat.id}/picture`, async (route) => {
+    await image;
+    await route.fulfill({ contentType: "image/png", body: pixel });
+  });
   await openChat(page, [
     attachment("picture", "bild.png", "image/png", pixel.length),
   ]);
 
   await page.getByRole("button", { name: "Bild öffnen: bild.png" }).click();
   const preview = page.getByRole("dialog", { name: "bild.png" });
+  const loading = preview.getByRole("status");
+  try {
+    await expect(loading).toHaveText("Datei wird geladen …");
+    const close = preview.getByRole("button", { name: "Schließen" });
+    await expect(close).toHaveText("");
+    await expect(close).toHaveAttribute("title", "Schließen");
+    const viewport = (await loading.boundingBox())!;
+    const spinner = (await loading
+      .locator("[data-slot=spinner]")
+      .boundingBox())!;
+    expect(
+      Math.abs(viewport.x + viewport.width / 2 - spinner.x - spinner.width / 2),
+    ).toBeLessThan(2);
+    expect(
+      Math.abs(
+        viewport.y + viewport.height / 2 - spinner.y - spinner.height / 2,
+      ),
+    ).toBeLessThan(2);
+  } finally {
+    releaseImage();
+  }
   await expect(preview.getByRole("img", { name: "bild.png" })).toBeVisible();
+  await expect(loading).toHaveCount(0);
   expect(context.pages()).toHaveLength(1);
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
@@ -150,6 +177,12 @@ test("the XLSX preview stages distinct cell values for EuroOffice", async ({
       body: "self.onmessage = () => {};",
     }),
   );
+  await page.route("**/office/x2t/x2t.wasm", (route) =>
+    route.fulfill({
+      contentType: "application/wasm",
+      body: Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
+    }),
+  );
   await page.addInitScript(() => {
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, options) {
@@ -175,6 +208,13 @@ test("the XLSX preview stages distinct cell values for EuroOffice", async ({
     ),
   ]);
   await page.getByRole("button", { name: "mappe.xlsx", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "mappe.xlsx" });
+  await expect(
+    preview.getByRole("status").locator("[data-slot=spinner]"),
+  ).toBeVisible();
+  await expect(preview.getByRole("link", { name: "Herunterladen" })).toHaveText(
+    "",
+  );
   const conversion = await page.waitForFunction(
     () => (window as Window & { previewBytes?: number[] }).previewBytes,
     undefined,
@@ -226,6 +266,7 @@ for (const extension of ["xlsx", "docx", "pptx"]) {
       !fixtureDirectory,
       "Set ZENTRALE_OFFICE_FIXTURES to a directory with sample XLSX, DOCX and PPTX files.",
     );
+    if (extension === "xlsx") await page.emulateMedia({ colorScheme: "light" });
     const bytes = await readFile(
       join(fixtureDirectory!, `sample.${extension}`),
     );
@@ -242,11 +283,14 @@ for (const extension of ["xlsx", "docx", "pptx"]) {
       bytes.length,
     );
     const outside: string[] = [];
+    const wasmRequests: string[] = [];
     let downloads = 0;
     let converterStarts = 0;
     page.on("request", (request) => {
-      if (new URL(request.url()).pathname.endsWith("/x2t/preview-worker.js"))
-        converterStarts++;
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/x2t/preview-worker.js")) converterStarts++;
+      if (path.endsWith("/x2t.wasm") || path.endsWith("/fonts.wasm"))
+        wasmRequests.push(path.split("/").at(-1)!);
       if (
         request.url().startsWith("http") &&
         new URL(request.url()).origin !== new URL(baseURL!).origin
@@ -320,6 +364,18 @@ for (const extension of ["xlsx", "docx", "pptx"]) {
       expect(
         await (await preview.locator("iframe").elementHandle()).contentFrame(),
       ).toBe(warmFrame);
+      const canvas = preview.frameLocator("iframe").locator("#ws-canvas");
+      const headers = await canvas.evaluate((element: HTMLCanvasElement) => {
+        const context = element.getContext("2d")!;
+        return [
+          [...context.getImageData(77, 10, 1, 1).data],
+          [...context.getImageData(10, 95, 1, 1).data],
+        ];
+      });
+      for (const [r, g, b, alpha] of headers) {
+        expect(alpha).toBe(255);
+        expect(r + g + b).toBeGreaterThan(0);
+      }
       await preview.getByRole("button", { name: "Schließen" }).click();
       const beforeReopen = { downloads, converterStarts };
       await page.getByRole("button", { name: input.name, exact: true }).click();
@@ -329,6 +385,19 @@ for (const extension of ["xlsx", "docx", "pptx"]) {
         await (await reopened.locator("iframe").elementHandle()).contentFrame(),
       ).toBe(firstFrame);
       expect({ downloads, converterStarts }).toEqual(beforeReopen);
+      expect([...wasmRequests].sort()).toEqual(["fonts.wasm", "x2t.wasm"]);
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const cache = await caches.open("zentrale-office-wasm");
+            return (await cache.keys()).length;
+          }),
+        )
+        .toBe(2);
+      await page.reload();
+      await page.getByRole("button", { name: input.name, exact: true }).click();
+      await expect(reopened.locator("iframe")).toBeVisible({ timeout: 30_000 });
+      expect([...wasmRequests].sort()).toEqual(["fonts.wasm", "x2t.wasm"]);
     }
     expect(outside).toEqual([]);
   });

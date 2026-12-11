@@ -135,6 +135,19 @@ func (process *Process) CloseWrite() error {
 	return process.writer.Close()
 }
 
+// Wait reports the remote process exit with its stderr diagnostics.
+func (process *Process) Wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-process.done:
+		if process.exitError != nil {
+			return commandFailure(process.exitError, process.stderr.String())
+		}
+		return nil
+	}
+}
+
 // OnClose attaches bookkeeping to the channel, including channels that closed
 // during startup. Callbacks must not call Close on this process recursively.
 func (process *Process) OnClose(cleanup func()) {

@@ -4,14 +4,13 @@ import { installPushFixture } from "./fixtures/push-fixture";
 import { adminStatus, config, gitConnections } from "./fixtures/visual-data";
 
 for (const width of [1440, 390]) {
-  test(`settings show summaries and keep credential drafts inside dialogs: ${width}`, async ({
+  test(`settings show the saved identity and keep edits inside its dialog: ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() =>
       localStorage.setItem("zentrale-locale", "de"),
     );
-    const writes: string[] = [];
     const resolve = (query: string) => {
       if (query.includes("status{")) return { status: adminStatus };
       if (query.includes("gitConnections")) return { gitConnections };
@@ -32,11 +31,7 @@ for (const width of [1440, 390]) {
     };
     await installPushFixture(page, resolve);
     await page.route("**/graphql", async (route) => {
-      const { query, variables } = route.request().postDataJSON();
-      if (query.includes("setGitHubToken")) {
-        writes.push(variables.token);
-        return route.fulfill({ json: { data: { setGitHubToken: true } } });
-      }
+      const { query } = route.request().postDataJSON();
       return route.fulfill({ json: { data: resolve(query) } });
     });
     await page.goto("/#/settings");
@@ -57,7 +52,7 @@ for (const width of [1440, 390]) {
     await identity
       .getByRole("button", { name: "Bearbeiten", exact: true })
       .click();
-    let dialog = page.getByRole("dialog", {
+    const dialog = page.getByRole("dialog", {
       name: "Standard-Identität für Commits",
       exact: true,
     });
@@ -77,49 +72,6 @@ for (const width of [1440, 390]) {
       .getByRole("button", { name: "Schließen", exact: true })
       .click();
 
-    await page.goto("/#/admin-settings");
-    const openAccess = page.getByRole("button", {
-      name: "Erweiterter API-Zugang",
-      exact: true,
-    });
-    await openAccess.click();
-    dialog = page.getByRole("dialog", {
-      name: "GitHub-API-Zugang",
-      exact: true,
-    });
-    const token = dialog.getByLabel("GitHub-Token", { exact: true });
-    await token.fill("discarded-sensitive-draft");
-    await dialog
-      .getByRole("button", { name: "Abbrechen", exact: true })
-      .click();
-    expect(writes).toEqual([]);
-    await openAccess.click();
-    await expect(token).toHaveValue("");
-    await token.fill("saved-sensitive-token");
-    await token.press("Enter");
-    await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual(["saved-sensitive-token"]);
-    expect(
-      await page.evaluate(() =>
-        JSON.stringify({ ...localStorage, ...sessionStorage }),
-      ),
-    ).not.toContain("sensitive");
-    await expect(page.locator("body")).not.toContainText(
-      "saved-sensitive-token",
-    );
-    await page
-      .getByRole("button", { name: "Benachrichtigung schließen" })
-      .click();
-    await openAccess.click();
-    await expect(token).toHaveValue("");
-    await dialog
-      .getByRole("button", {
-        name: "Gespeicherten API-Token entfernen",
-        exact: true,
-      })
-      .click();
-    await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual(["saved-sensitive-token", ""]);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - innerWidth,

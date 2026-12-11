@@ -101,7 +101,11 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			agentID := params.Args["agentId"].(string)
-			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, params.Args["beforeId"].(string), requestedResourceFields(params.Info, false))
+			beforeID := params.Args["beforeId"].(string)
+			if beforeID == "" {
+				server.Engine.RestoreCodexActivities(params.Context, agentID)
+			}
+			rows, err := server.Store.TranscriptBeforeFields(agentID, 100, beforeID, requestedResourceFields(params.Info, false))
 			if err == nil {
 				err = server.attachFileChanges(agentID, rows, params.Info)
 			}
@@ -158,13 +162,6 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 		Type: builder.output(reflect.TypeFor[domain.HumanizerSettings]()),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			settings, err := server.Engine.HumanizerSettings()
-			return mapOf(settings), err
-		}),
-	}
-	queries["policyHandoverSettings"] = &graphql.Field{
-		Type: builder.output(reflect.TypeFor[domain.PolicyHandoverSettings]()),
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			settings, err := server.Engine.PolicyHandoverSettings()
 			return mapOf(settings), err
 		}),
 	}
@@ -388,21 +385,6 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 			return err == nil, err
 		}),
 	}
-	mutations["setPolicyHandover"] = &graphql.Field{
-		Type: graphql.Boolean,
-		Args: graphql.FieldConfigArgument{
-			"input": {Type: graphql.NewNonNull(builder.input(reflect.TypeFor[domain.PolicyHandoverSettings]()))},
-		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			settings, err := convert[domain.PolicyHandoverSettings](params.Args["input"])
-			if err != nil {
-				return false, err
-			}
-			err = server.Engine.SavePolicyHandover(settings)
-			return err == nil, err
-		}),
-	}
-
 	mutations["refreshModels"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: requiredString("providerId"),
@@ -498,7 +480,7 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 
 			created, err := server.Engine.CreateProjectTaskFor(
 				state(params.Context).user.ID, params.Args["projectId"].(string),
-				params.Args["name"].(string), mainChoice, approverChoice, options,
+				params.Args["name"].(string), mainChoice, options,
 			)
 
 			return mapOf(created), err

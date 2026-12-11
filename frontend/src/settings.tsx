@@ -1,151 +1,145 @@
-import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
-import { useState } from "react";
+import { Button, Link } from "@heroui/react";
+import type { ReactNode } from "react";
 
-import { useAPI } from "./api";
 import { CommitIdentitySettings } from "./commit-identity";
 import { GitConnections } from "./git-connections";
 import { HuggingFaceSettings } from "./huggingface-connection";
 import { ModelPresetSettings } from "./model-presets";
 import { HumanizerSettings } from "./humanizer-settings";
 import { useI18n } from "./preferences";
-import { Failure, Inspect, Title, useAction } from "./ui";
+import { useRoute } from "./navigation";
+import { useSidebar } from "./shell";
+import { Title } from "./ui";
 import { AccountSettings } from "./account-settings";
 import { FileShareSettings } from "./file-share-settings";
+import { ShortChatEmailSettings } from "./short-chat-email-settings";
 import { ShortChatSettings } from "./short-chat-settings";
 import { ShortChatMemorySettings } from "./short-chat-memory";
-import { PolicyHandoverSettings } from "./policy-handover-settings";
+
+type SettingsSection = { id: string; label: string; content: ReactNode };
+
+function SettingsPage({
+  title,
+  page,
+  sections,
+}: {
+  title: string;
+  page: "settings" | "admin-settings";
+  sections: [SettingsSection, ...SettingsSection[]];
+}) {
+  const { t } = useI18n();
+  const { projectId: sectionId } = useRoute();
+  const active = sections.find(({ id }) => id === sectionId) ?? sections[0];
+
+  return (
+    <>
+      <Title>{t(title)}</Title>
+      <nav
+        aria-label={t(title)}
+        className="mb-6 flex flex-wrap gap-x-4 border-b border-separator"
+      >
+        {sections.map(({ id, label }) => (
+          <Link
+            key={id}
+            href={`#/${page}/${id}`}
+            aria-current={id === active.id ? "page" : undefined}
+            className="min-h-11 border-b-2 border-transparent px-1 text-sm text-muted no-underline aria-[current=page]:border-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+          >
+            {t(label)}
+          </Link>
+        ))}
+      </nav>
+      <div
+        key={active.id}
+        className="max-w-4xl min-w-0 space-y-6 divide-y divide-separator [&>*+*]:pt-6"
+      >
+        {active.content}
+      </div>
+    </>
+  );
+}
 
 export function Settings({ admin }: { admin: boolean }) {
   const { t } = useI18n();
+  const sidebar = useSidebar();
+  const sections: [SettingsSection, ...SettingsSection[]] = [
+    {
+      id: "account",
+      label: "Konto",
+      content: (
+        <>
+          {sidebar && (
+            <Button
+              variant="secondary"
+              className="min-h-11"
+              onPress={sidebar.preferences}
+            >
+              {t("Darstellung und Sprache")}
+            </Button>
+          )}
+          <CommitIdentitySettings />
+        </>
+      ),
+    },
+    {
+      id: "connections",
+      label: "Verbindungen",
+      content: (
+        <>
+          <GitConnections />
+          <HuggingFaceSettings />
+        </>
+      ),
+    },
+    { id: "chat", label: "Chat", content: <ShortChatMemorySettings /> },
+  ];
+  if (admin)
+    sections.splice(2, 0, {
+      id: "models",
+      label: "Modelle",
+      content: <ModelPresetSettings personal />,
+    });
+
   return (
-    <>
-      <Title>{t("Persönliche Einstellungen")}</Title>
-      <div className="max-w-4xl space-y-8">
-        <ShortChatMemorySettings />
-        <GitConnections />
-        <HuggingFaceSettings />
-        <CommitIdentitySettings />
-        {admin && <ModelPresetSettings personal />}
-      </div>
-    </>
+    <SettingsPage
+      title="Persönliche Einstellungen"
+      page="settings"
+      sections={sections}
+    />
   );
 }
 
 export function AdminSettings({ oidc }: { oidc: boolean }) {
-  const { t } = useI18n();
-  return (
-    <>
-      <Title>{t("Admin-Einstellungen")}</Title>
-      <div className="max-w-4xl space-y-8">
-        <AccountSettings oidc={oidc} />
-        <ModelPresetSettings />
-        <ShortChatSettings />
-        <FileShareSettings />
-        <HumanizerSettings />
-        <PolicyHandoverSettings />
-        <GitHubAPIAccess />
-      </div>
-    </>
-  );
-}
+  const sections: [SettingsSection, ...SettingsSection[]] = [
+    {
+      id: "accounts",
+      label: "Konten",
+      content: <AccountSettings oidc={oidc} />,
+    },
+    { id: "models", label: "Modelle", content: <ModelPresetSettings /> },
+    {
+      id: "chat",
+      label: "Chat",
+      content: (
+        <>
+          <ShortChatSettings />
+          <ShortChatEmailSettings />
+          <HumanizerSettings />
+        </>
+      ),
+    },
+    {
+      id: "sharing",
+      label: "Freigaben und Richtlinien",
+      content: <FileShareSettings />,
+    },
+  ];
 
-function GitHubAPIAccess() {
-  const { t } = useI18n();
-  const api = useAPI();
-  const [open, setOpen] = useState(false);
-  const [token, setToken] = useState("");
-  const action = useAction();
-  const close = () => {
-    setOpen(false);
-    setToken("");
-    action.clearError();
-  };
   return (
-    <div className="border-t border-separator pt-6">
-      <Button
-        variant="ghost"
-        className="min-h-11 text-muted"
-        onPress={() => setOpen(true)}
-      >
-        {t("Erweiterter API-Zugang")}
-      </Button>
-      {open && (
-        <Inspect
-          title={t("GitHub-API-Zugang")}
-          isBusy={action.busy}
-          onClose={close}
-        >
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (action.busy || !token.trim()) return;
-              void action.run(async () => {
-                await api.mutate(
-                  "mutation($token:String!){setGitHubToken(token:$token)}",
-                  { token },
-                );
-                close();
-              });
-            }}
-          >
-            <p className="text-sm leading-6 text-muted">
-              {t(
-                "Optionaler Token für GitHub-API-Werkzeuge. Die Repo-Auswahl verwendet die Git-Verbindung.",
-              )}
-            </p>
-            <TextField
-              type="password"
-              value={token}
-              onChange={setToken}
-              isDisabled={action.busy}
-              autoComplete="off"
-              className="min-w-0 gap-2"
-            >
-              <Label>{t("GitHub-Token")}</Label>
-              <Input className="min-h-11" />
-              <FieldError />
-            </TextField>
-            <Failure message={action.error} />
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                className="mr-auto min-h-11"
-                isDisabled={action.busy}
-                onPress={() =>
-                  action.run(async () => {
-                    await api.mutate(
-                      "mutation($token:String!){setGitHubToken(token:$token)}",
-                      { token: "" },
-                    );
-                    close();
-                  })
-                }
-              >
-                {t("Gespeicherten API-Token entfernen")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="min-h-11"
-                isDisabled={action.busy}
-                onPress={close}
-              >
-                {t("Abbrechen")}
-              </Button>
-              <Button
-                type="submit"
-                className="min-h-11"
-                isPending={action.busy}
-                isDisabled={!token.trim() || action.busy}
-              >
-                {t("Speichern")}
-              </Button>
-            </div>
-          </form>
-        </Inspect>
-      )}
-    </div>
+    <SettingsPage
+      title="Admin-Einstellungen"
+      page="admin-settings"
+      sections={sections}
+    />
   );
 }

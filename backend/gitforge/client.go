@@ -70,7 +70,7 @@ func (client *Client) request(
 	form bool,
 	result any,
 ) error {
-	return client.requestWithHTTP(ctx, client.HTTP, method, address, token, body, form, result)
+	return client.requestWithHTTP(ctx, client.HTTP, method, address, token, body, form, result, nil)
 }
 
 func (client *Client) accountRequest(
@@ -100,7 +100,7 @@ func (client *Client) accountRequest(
 		}
 	}
 
-	err := client.requestWithHTTP(ctx, transport, method, address, value.AccessToken, body, form, result)
+	err := client.requestWithHTTP(ctx, transport, method, address, value.AccessToken, body, form, result, nil)
 	var failure *APIError
 	if isForge(value.Public.Kind) && errors.As(err, &failure) {
 		return &APIError{Status: failure.Status, Message: http.StatusText(failure.Status)}
@@ -116,6 +116,7 @@ func (client *Client) requestWithHTTP(
 	body any,
 	form bool,
 	result any,
+	responseHeaders *http.Header,
 ) error {
 	var data []byte
 	var err error
@@ -149,6 +150,9 @@ func (client *Client) requestWithHTTP(
 		return errors.New("Git service request failed")
 	}
 	defer response.Body.Close()
+	if responseHeaders != nil {
+		*responseHeaders = response.Header
+	}
 
 	data, err = io.ReadAll(io.LimitReader(response.Body, 4*1024*1024+1))
 	if err != nil {

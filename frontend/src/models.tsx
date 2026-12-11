@@ -84,6 +84,7 @@ type ModelChoiceFormProps = {
   providers: Pick<Provider, "id" | "name">[];
   value: ModelChoice;
   role?: "main" | "approver" | "humanizer" | "policy_handover";
+  showReasoning?: boolean;
   projectId?: string;
   onApply: (choice: ModelChoice, model?: LanguageModel) => void | Promise<void>;
 };
@@ -115,6 +116,7 @@ export function ModelChoiceForm({
   providers,
   value,
   role = "main",
+  showReasoning = true,
   projectId,
   onApply,
 }: ModelChoiceFormProps) {
@@ -176,7 +178,8 @@ export function ModelChoiceForm({
           }}
         />
       )}
-      {role !== "humanizer" &&
+      {showReasoning &&
+        role !== "humanizer" &&
         role !== "policy_handover" &&
         draft.modelId &&
         draft.providerId === providerId && (

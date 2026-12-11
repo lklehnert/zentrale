@@ -13,7 +13,7 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
-test("users can pause/resume subagents but cannot prompt them or answer their questions", async ({
+test("archived subagent transcripts have no execution or question controls", async ({
   page,
 }) => {
   const child = { ...agents[2], status: "stopped" };
@@ -81,18 +81,13 @@ test("users can pause/resume subagents but cannot prompt them or answer their qu
   ).toBeVisible();
   await expect(page.locator("textarea")).toHaveCount(0);
   await expect(page.getByText("Which implementation?")).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Agent fortsetzen", exact: true })
-    .click();
-  await expect.poll(() => actions).toEqual(["resume"]);
-  await page
-    .getByRole("button", { name: "Agent stoppen", exact: true })
-    .click();
-  await expect.poll(() => actions).toEqual(["resume", "pause"]);
   await expect(
     page.getByRole("button", { name: "Agent fortsetzen", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator("textarea")).toHaveCount(0);
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Stoppen", exact: true }),
+  ).toHaveCount(0);
+  expect(actions).toHaveLength(0);
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
   await expect(page.locator("textarea")).toHaveCount(1);
 });

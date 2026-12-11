@@ -271,7 +271,7 @@ func TestOAuthRefreshIsSerializedAndRevocationFailsClosed(t *testing.T) {
 	var workers sync.WaitGroup
 	for range 8 {
 		workers.Go(func() {
-			_, token, release, err := service.beginRequest(context.Background())
+			_, token, release, err := service.beginRequestFor(context.Background(), "")
 			if err != nil {
 				t.Error(err)
 				return
@@ -371,7 +371,7 @@ func TestOAuthWithoutRefreshRemainsUsableUntilActualExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, token, release, err := service.beginRequest(context.Background())
+	_, token, release, err := service.beginRequestFor(context.Background(), "")
 	if err != nil {
 		t.Fatal("unexpired access without a refresh token was rejected", err)
 	}

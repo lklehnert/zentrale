@@ -91,7 +91,7 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	server.agentResourceField(mutations["stopJob"], "job", true)
 	server.agentResourceField(mutations["answerQuestion"], "question", true)
 
-	for _, name := range []string{"goal", "goalHistory", "goalReviews", "teamwork"} {
+	for _, name := range []string{"goal", "goalHistory", "goalReviews"} {
 		guardField(queries[name], "agentId", func(user domain.User, id string) error {
 			return server.projectAgentAccess(user, id, false)
 		})

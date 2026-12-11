@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -88,7 +89,7 @@ func (builder *schemaBuilder) output(goType reflect.Type) graphql.Output {
 	for index := 0; index < goType.NumField(); index++ {
 		field := goType.Field(index)
 		name := strings.Split(field.Tag.Get("json"), ",")[0]
-		if name == "" || name == "-" || name == "credential" || name == "oauth" || name == "oauthClientSecret" {
+		if name == "" || name == "-" || field.Tag.Get("graphql") == "-" || name == "credential" || name == "oauth" || name == "oauthClientSecret" {
 			continue
 		}
 
@@ -215,6 +216,9 @@ func (builder *schemaBuilder) input(goType reflect.Type) graphql.Input {
 		field := goType.Field(index)
 		name := strings.Split(field.Tag.Get("json"), ",")[0]
 		if goType == resourceTypes["project"] && (name == "ownerId" || name == "memberIds" || name == "readOnlyMemberIds" || name == "archived") {
+			continue
+		}
+		if goType == reflect.TypeFor[agent.ShortChatEmailSettings]() && (name == "passwordSet" || name == "smtpPasswordSet") {
 			continue
 		}
 		if name != "" &&

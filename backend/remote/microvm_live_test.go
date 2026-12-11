@@ -212,22 +212,27 @@ func TestManagedMicroVMLive(t *testing.T) {
 		run(first, "for tool in python python3 rg fd ast-grep sg cloc tree sudo bat jq yq gron jc duckdb sqlite3 csvcut mlr qsv sd perl delta direnv mise just podman podman-compose; do command -v \"$tool\" || exit 1; done", false, false)
 		run(first, "if sudo -n true 2>/dev/null; then exit 1; fi", false, false)
 	})
-	t.Run("rootless Compose applies cgroup limits on its default network", func(t *testing.T) {
+	t.Run("rootless Compose builds from shared scratch and applies cgroup limits", func(t *testing.T) {
 		output := run(first, `set -eu
-directory=$(mktemp -d)
+directory=$(mktemp -d /tmp/zentrale/compose-build.XXXXXXXX)
 cd "$directory"
-trap 'podman compose --project-name zentrale-cgroup-probe down; rm -rf -- "$directory"' EXIT
+trap 'podman compose --project-name zentrale-cgroup-probe down; podman image rm localhost/zentrale-cgroup-probe:live-test; rm -rf -- "$directory"' EXIT
+printf 'FROM docker.io/library/alpine:3.22\nCOPY marker /marker\n' > Containerfile
+printf 'build-context-ok\n' > marker
 cat > compose.yaml <<'YAML'
 services:
   probe:
-    image: docker.io/library/alpine:3.22
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/zentrale-cgroup-probe:live-test
     mem_limit: 48m
     pids_limit: 48
-    command: ["/bin/sh", "-c", 'test "$(cat /sys/fs/cgroup/memory.max)" = 50331648 && test "$(cat /sys/fs/cgroup/pids.max)" = 48 && echo compose-limits-ok']
+    command: ["/bin/sh", "-c", 'test "$(cat /marker)" = build-context-ok && test "$(cat /sys/fs/cgroup/memory.max)" = 50331648 && test "$(cat /sys/fs/cgroup/pids.max)" = 48 && echo compose-probe-ok']
 YAML
-podman compose --project-name zentrale-cgroup-probe up --abort-on-container-exit`, true, false)
-		if !strings.Contains(output, "compose-limits-ok") {
-			t.Fatalf("Compose did not start with the requested limits: %s", output)
+podman compose --project-name zentrale-cgroup-probe up --build --abort-on-container-exit`, true, false)
+		if !strings.Contains(output, "compose-probe-ok") {
+			t.Fatalf("Compose build or runtime limits failed: %s", output)
 		}
 	})
 	if firstBoot == "" ||
@@ -481,23 +486,6 @@ print('guest administration stays inside Fedora')`), false, true)
 			t.Fatal("large command failed")
 		}
 
-		patchScript, err := os.ReadFile("../agent/scripts/patch.py")
-		if err != nil {
-			t.Fatal(err)
-		}
-		fileScript, err := os.ReadFile("../agent/scripts/files.py")
-		if err != nil {
-			t.Fatal(err)
-		}
-		fileSource, err := json.Marshal(string(fileScript))
-		if err != nil {
-			t.Fatal(err)
-		}
-		script := "import sys, types\n" +
-			"file_helpers = types.ModuleType('zentrale_files')\n" +
-			"exec(" + string(fileSource) + ", file_helpers.__dict__)\n" +
-			"sys.modules['zentrale_files'] = file_helpers\n" + string(patchScript)
-
 		run(first, `printf '%s' "raise RuntimeError('project module executed')" > json.py`, false, false)
 		probe := "python3 -I -c " + Quote(`import os
 from pathlib import Path
@@ -508,20 +496,12 @@ print('tool filesystem is isolated')`)
 			!strings.Contains(output, "tool filesystem is isolated") {
 			t.Fatalf("tool isolation: %q %v", output, err)
 		}
-
-		patch := "*** Begin Patch\n*** Add File: large.txt\n" + strings.Repeat("+checkpoint line\n", 20000) + "*** End Patch\n"
-		command := "python3 -I -c " + Quote(script) + " " + Quote(first.Workspace) + " " + Quote(first.TemporaryDirectory)
-		output, err = RunPipe(ctx, connection, wrap(first, command, false, false, true), strings.NewReader(patch))
-		var result map[string]any
-		if err != nil ||
-			json.Unmarshal([]byte(output), &result) != nil ||
-			result["_changes"] == nil {
-			t.Fatalf("large patch: %q %v", output, err)
+		payload := strings.Repeat("checkpoint line\n", 20000)
+		output, err = RunPipe(ctx, connection, wrap(first, "wc -c", false, false, true), strings.NewReader(payload))
+		if err != nil || strings.TrimSpace(output) != fmt.Sprint(len(payload)) {
+			t.Fatalf("large guest stdin transfer: %q %v", output, err)
 		}
 
-		if run(first, "wc -l < large.txt", false, false) != "20000" {
-			t.Fatal("file harness and Fedora see different projects")
-		}
 	})
 
 	secondBoot := boot(second)

@@ -1,4 +1,4 @@
-import { Button } from "@heroui/react";
+import { buttonVariants } from "@heroui/react";
 import {
   createContext,
   useCallback,
@@ -14,6 +14,14 @@ import {
 import { createPortal } from "react-dom";
 
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
+import {
+  FullscreenDialogHeader,
+  FullscreenLoading,
+  fullscreenActionClass,
+  fullscreenDialogClass,
+} from "./fullscreen-dialog";
+import { Icon } from "./icons";
+import { officeConverter, officeFontData } from "./office-wasm";
 import { useI18n } from "./preferences";
 
 const editors: Record<string, string> = {
@@ -132,6 +140,19 @@ function OfficeDocument({
     function onMessage(event: MessageEvent) {
       if (event.source !== child?.contentWindow || event.origin !== "null")
         return;
+      if (event.data?.type === "zentrale:office-fonts-request") {
+        const reply = (bytes?: ArrayBuffer) => {
+          if (!disposed)
+            child.contentWindow?.postMessage(
+              { type: "zentrale:office-fonts", bytes },
+              "*",
+            );
+        };
+        void officeAssets()
+          .then(officeFontData)
+          .then(reply, () => reply());
+        return;
+      }
       if (typeof event.data !== "string") return;
 
       let message;
@@ -181,6 +202,7 @@ function OfficeDocument({
         lang: locale,
         parentOrigin: location.origin,
         frameEditorId: "zentrale-office-preview",
+        sharedFonts: "1",
         mode: "view",
       }).toString();
       child.src = entry.href;
@@ -227,13 +249,13 @@ function OfficeDocument({
         className={`absolute inset-0 size-full border-0 ${status === "ready" ? "" : "invisible"}`}
       />
       {file && (status === "loading" || status === "starting") && (
-        <p className="p-4 text-sm text-muted" role="status">
-          {t(
+        <FullscreenLoading
+          label={t(
             status === "starting"
               ? "Office-Vorschau wird gestartet …"
               : "Datei wird geladen …",
           )}
-        </p>
+        />
       )}
       {file && status === "error" && (
         <p className="p-4 text-sm text-danger" role="alert">
@@ -259,7 +281,7 @@ async function convertOfficeFile(
         () => reject(request.signal.reason),
         { once: true },
       );
-      const runtime = officeAssets().then((root) => {
+      const runtime = officeAssets().then(async (root) => {
         request.signal.throwIfAborted();
         const converter = new Worker(new URL("x2t/preview-worker.js", root));
         worker = converter;
@@ -268,17 +290,17 @@ async function convertOfficeFile(
           if (data.binary instanceof ArrayBuffer) resolve(data);
           else reject(new Error("Office conversion failed"));
         };
-        return converter;
+        return { converter, module: await officeConverter(root) };
       });
       void Promise.all([runtime, documentBytes(url, request.signal)])
-        .then(async ([converter, bytes]) => {
+        .then(async ([{ converter, module }, bytes]) => {
           if (extension === "xlsx") {
             const { prepareXlsxPreview } = await import("./xlsx-preview");
             request.signal.throwIfAborted();
             bytes = prepareXlsxPreview(bytes);
           }
           request.signal.throwIfAborted();
-          converter.postMessage({ extension, bytes }, [bytes]);
+          converter.postMessage({ extension, bytes, module }, [bytes]);
         })
         .catch(reject);
     });
@@ -514,12 +536,15 @@ function OfficePreview({
     dialog.current?.close();
     onClose();
   };
+  const downloadLabel = t("Herunterladen");
+  // Firefox needs a laid-out frame to resolve the warm editor's theme colors.
   return (
     <dialog
       ref={dialog}
       data-react-aria-top-layer
       aria-labelledby={heading}
-      className="m-0 h-dvh w-full max-h-none max-w-none overflow-hidden bg-background p-0 text-foreground open:flex open:flex-col"
+      inert={!open}
+      className={`${fullscreenDialogClass} fixed inset-0 m-0 w-full max-w-none [&:not([open])]:invisible`}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
@@ -531,28 +556,34 @@ function OfficePreview({
         dismiss();
       }}
     >
-      <header className="flex shrink-0 items-center gap-3 border-b border-border p-3">
-        <div className="min-w-0 flex-1">
-          <h2 id={heading} className="truncate font-medium">
-            {file?.name}
-          </h2>
-          {file?.workspace && file.workspace.path !== file.name && (
-            <p className="truncate text-xs text-muted">{file.workspace.path}</p>
-          )}
-        </div>
-        {file && (
-          <a
-            href={file.workspace?.download ?? file.url}
-            download={file.name}
-            className="shrink-0 text-sm text-accent underline-offset-4 hover:underline"
-          >
-            {t("Herunterladen")}
-          </a>
-        )}
-        <Button variant="ghost" size="sm" onPress={dismiss}>
-          {t(file?.workspace?.nested ? "Zurück" : "Schließen")}
-        </Button>
-      </header>
+      <FullscreenDialogHeader
+        title={file?.name}
+        titleId={heading}
+        subtitle={
+          file?.workspace?.path !== file?.name
+            ? file?.workspace?.path
+            : undefined
+        }
+        nested={file?.workspace?.nested}
+        onClose={dismiss}
+        actions={
+          file && (
+            <a
+              href={file.workspace?.download ?? file.url}
+              download={file.name}
+              aria-label={downloadLabel}
+              title={downloadLabel}
+              className={buttonVariants({
+                variant: "ghost",
+                isIconOnly: true,
+                className: fullscreenActionClass,
+              })}
+            >
+              <Icon name="download" />
+            </a>
+          )
+        }
+      />
       <div className="min-h-0 flex-1">
         <OfficeDocument
           editor={editor}

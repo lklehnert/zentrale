@@ -15,7 +15,33 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM golang:1.27.3-bookworm AS backend
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS codex
+ARG TARGETARCH
+WORKDIR /codex
+COPY backend/codexproxy/version .
+RUN --mount=type=cache,target=/root/.npm \
+    set -eu; \
+    version=$(cat version); \
+    case "$TARGETARCH" in \
+        amd64) arch=x64; target=x86_64 ;; \
+        arm64) arch=arm64; target=aarch64 ;; \
+        *) exit 1 ;; \
+    esac; \
+    mkdir /out; \
+    package=$(npm pack --silent "@openai/codex@${version}-linux-$arch"); \
+    native=package/vendor/$target-unknown-linux-musl/bin; \
+    tar -xzf "$package" -C /out --strip-components=4 "$native/codex" "$native/codex-code-mode-host"; \
+    test -x /out/codex; \
+    test -x /out/codex-code-mode-host; \
+    guest=/out/codex; \
+    if [ "$arch" != x64 ]; then \
+        package=$(npm pack --silent "@openai/codex@${version}-linux-x64"); \
+        guest=package/vendor/x86_64-unknown-linux-musl/bin/codex; \
+        tar -xzf "$package" "$guest"; \
+    fi; \
+    gzip -1c "$guest" > /out/codex-guest.gz
+
+FROM golang:1.27.4-bookworm AS backend
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -45,15 +71,23 @@ RUN python3 -m venv /opt/zentrale-modal \
 RUN python3 -m venv /opt/zentrale-search \
     && /opt/zentrale-search/bin/pip install --no-cache-dir 'ddgs==9.16.1' 'primp==2.0.1' \
     && /opt/zentrale-search/bin/python -I -c 'from ddgs import DDGS'
+RUN python3 -m venv /opt/zentrale-huggingface \
+    && /opt/zentrale-huggingface/bin/pip install --no-cache-dir 'huggingface_hub==1.27.0' \
+    && /opt/zentrale-huggingface/bin/python -I -c 'from huggingface_hub import HfApi'
 COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentrale-modal-app/
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb /usr/local/bin/import-duckdb
+COPY --from=codex /out/codex /usr/local/bin/codex
+COPY --from=codex /out/codex-code-mode-host /usr/local/bin/codex-code-mode-host
+COPY --from=codex /out/codex-guest.gz /opt/zentrale/codex-guest.gz
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=office-assets /out/office/ ./frontend/office/
 ENV ZENTRALE_VSCODE_CACHE=/data/cache/vscode
 ENV ZENTRALE_MODAL_PYTHON=/opt/zentrale-modal/bin/python ZENTRALE_MODAL_ASSETS=/opt/zentrale-modal-app
+ENV ZENTRALE_HF_PYTHON=/opt/zentrale-huggingface/bin/python
 ENV ZENTRALE_DDGS_PYTHON=/opt/zentrale-search/bin/python
 ENV ZENTRALE_SHORT_CHAT_VM_DIR=/data/short-chat-vms
+ENV ZENTRALE_CODEX_GUEST_ASSET=/opt/zentrale/codex-guest.gz
 USER 10001:10001
 VOLUME ["/data"]
 EXPOSE 8080

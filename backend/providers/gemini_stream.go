@@ -1,84 +1,50 @@
 package providers
 
-type geminiStream struct {
-	request streamRequest
+import "strings"
 
-	content map[string]any
-	parts   []any
-	usage   any
-	finish  string
+type geminiStream struct {
+	text     strings.Builder
+	usage    any
+	finish   string
+	toolCall bool
 }
 
 func (stream *geminiStream) consume(event map[string]any) (bool, error) {
 	if event["usageMetadata"] != nil {
 		stream.usage = event["usageMetadata"]
 	}
-
 	for _, value := range asArray(event["candidates"]) {
 		candidate := asObject(value)
 		if asInt(candidate["index"]) != 0 {
 			continue
 		}
-
 		if reason := asString(candidate["finishReason"]); reason != "" {
 			stream.finish = reason
 		}
-
-		content := asObject(candidate["content"])
-		stream.content = content
-
-		for _, value := range asArray(content["parts"]) {
-			part := asObject(value)
-			text, isText := part["text"].(string)
-			if isText && part["thought"] != true {
-				stream.request.text(text)
+		for _, item := range asArray(asObject(candidate["content"])["parts"]) {
+			part := asObject(item)
+			if part["thought"] != true {
+				stream.text.WriteString(asString(part["text"]))
 			}
-
-			if isText && len(stream.parts) > 0 {
-				previous := asObject(stream.parts[len(stream.parts)-1])
-				_, previousText := previous["text"].(string)
-				if previousText &&
-					previous["thought"] == part["thought"] &&
-					previous["thoughtSignature"] == nil {
-					previous["text"] = asString(previous["text"]) + text
-
-					if part["thoughtSignature"] != nil {
-						previous["thoughtSignature"] = part["thoughtSignature"]
-					}
-
-					continue
-				}
-			}
-
-			stream.parts = append(stream.parts, part)
+			stream.toolCall = stream.toolCall || part["functionCall"] != nil
 		}
 	}
-
 	return false, nil
 }
 
 func (stream *geminiStream) result() (map[string]any, error) {
-	if stream.finish == "" {
+	data := map[string]any{"usageMetadata": stream.usage}
+	switch stream.finish {
+	case "STOP":
+	case "":
 		return nil, errStreamInterrupted
+	default:
+		return nil, streamFailure(stream.finish, data, protocolGenerateContent)
 	}
-
-	if stream.finish != "STOP" {
-		failure := &ResponseError{Reason: stream.finish}
-		if IsOutputLimitError(failure) {
-			readUsage(&failure.usage, map[string]any{"usageMetadata": stream.usage}, protocolGenerateContent)
-		}
-		return nil, failure
+	parts := []any{map[string]any{"text": stream.text.String()}}
+	if stream.toolCall {
+		parts = append(parts, map[string]any{"functionCall": true})
 	}
-
-	if stream.content == nil {
-		return nil, errStreamInterrupted
-	}
-
-	stream.content["parts"] = stream.parts
-	stream.content["role"] = "model"
-
-	return map[string]any{
-		"candidates":    []any{map[string]any{"content": stream.content}},
-		"usageMetadata": stream.usage,
-	}, nil
+	data["candidates"] = []any{map[string]any{"content": map[string]any{"parts": parts}}}
+	return data, nil
 }

@@ -85,6 +85,23 @@ test("the worker offers an offline page without caching app data", async ({
   expect((await attachmentResponse).fromServiceWorker()).toBe(false);
   expect(await page.evaluate(() => caches.keys())).toEqual([]);
 
+  const proxyResponse = (route: import("@playwright/test").Route) =>
+    route.request().serviceWorker()
+      ? route.fulfill({
+          status: 503,
+          contentType: "text/html",
+          body: "<h1>Upstream restarting</h1>",
+        })
+      : route.fallback();
+  await context.route(new URL("/", page.url()).href, proxyResponse);
+  const duringDeployment = await page.reload({ waitUntil: "domcontentloaded" });
+  expect(duringDeployment?.fromServiceWorker()).toBe(true);
+  expect(duringDeployment?.status()).toBe(503);
+  await expect(
+    page.getByRole("heading", { name: "Keine Verbindung zum Server" }),
+  ).toBeVisible();
+  await context.unroute(new URL("/", page.url()).href, proxyResponse);
+
   try {
     await context.setOffline(true);
     const offline = await page.reload({ waitUntil: "domcontentloaded" });

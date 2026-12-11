@@ -59,6 +59,12 @@ body {
   background: var(--background);
 }
 
+@media (min-width: 40rem) {
+  body:has([data-side-drawer]) {
+    --side-drawer-width: min(34rem, 45vw);
+  }
+}
+
 /* Tool logs and model output must wrap even when they contain long identifiers. */
 pre {
   white-space: pre-wrap;
@@ -107,6 +113,30 @@ pre {
   .working-indicator > span {
     animation: none;
     opacity: 0.7;
+  }
+}
+
+.reasoning-preview[data-fading="true"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reasoning-preview {
+    animation: reasoning-appear 180ms ease-out;
+    transition:
+      opacity 180ms ease-in,
+      transform 180ms ease-in;
+  }
+
+  .reasoning-preview[data-fading="true"] {
+    transform: translateY(-0.2rem);
+  }
+
+  @keyframes reasoning-appear {
+    from {
+      opacity: 0;
+      transform: translateY(0.25rem);
+    }
   }
 }
 

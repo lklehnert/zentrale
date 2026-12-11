@@ -1,9 +1,13 @@
-import { Button, Modal } from "@heroui/react";
 import { WTerm } from "@wterm/dom";
 import { useEffect, useRef, useState } from "react";
 import "@wterm/dom/css";
 
-import { Icon } from "./icons";
+import {
+  FullscreenDialog,
+  FullscreenDialogAction,
+  FullscreenDialogHeader,
+  FullscreenLoading,
+} from "./fullscreen-dialog";
 import { useAPI } from "./api";
 import { useI18n } from "./preferences";
 import { RepositoryConnection } from "./repository-connection";
@@ -353,125 +357,111 @@ export default function VMTerminal({
           ? "Verbindung fehlgeschlagen"
           : "Terminal-Verbindung beendet";
   return (
-    <Modal
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+    <FullscreenDialog
+      className="vm-terminal-dialog"
+      keyboardDismissDisabled
+      onClose={onClose}
     >
-      <Modal.Backdrop isDismissable={false} isKeyboardDismissDisabled>
-        <Modal.Container size="full" scroll="inside">
-          <Modal.Dialog className="vm-terminal-dialog">
-            <div
-              className="flex h-full min-h-0 flex-col"
-              onKeyDownCapture={(event) => {
-                if (
-                  macKeyboard &&
-                  event.target instanceof HTMLTextAreaElement &&
-                  host.current?.contains(event.target) &&
-                  isMacOptionInput(event.nativeEvent)
-                ) {
-                  // WTerm handles the textarea's input and composition events.
-                  // Leave the browser's text insertion intact by stopping only
-                  // keydown, which WTerm would encode as a terminal shortcut.
-                  event.stopPropagation();
-                  return;
-                }
-                if (
-                  event.altKey &&
-                  event.shiftKey &&
-                  event.ctrlKey === macKeyboard &&
-                  !event.metaKey &&
-                  !event.nativeEvent.isComposing &&
-                  event.code === "KeyT"
-                ) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onClose();
-                }
-              }}
-            >
-              <Modal.Header className="flex shrink-0 flex-row flex-wrap items-center gap-3 border-b border-border p-3">
-                <Icon name="terminal" className="size-5" />
-                <div className="min-w-0 flex-1">
-                  <Modal.Heading>{t("VM-Terminal")}</Modal.Heading>
-                  <p className="truncate text-xs text-muted">{projectName}</p>
-                </div>
-                <p role="status" className="text-xs text-muted">
-                  {t(status)}
-                  {exitCode !== undefined && ` · ${t("Exit-Code")} ${exitCode}`}
-                </p>
-                {(state === "closed" || state === "error") && (
-                  <Button
-                    variant="secondary"
-                    className="min-h-11"
-                    onPress={() => setAttempt((value) => value + 1)}
-                  >
-                    {t("Erneut verbinden")}
-                  </Button>
-                )}
-                {agentId && hasRepository && (
-                  <Button
-                    variant="ghost"
-                    className="min-h-11"
-                    onPress={() => setCheckingRepository(true)}
-                  >
-                    {t("Git-Verbindung prüfen")}
-                  </Button>
-                )}
-                <Button
-                  ref={(element) => {
-                    // React Aria filters aria-keyshortcuts from Button props.
-                    element?.setAttribute("aria-keyshortcuts", closeShortcut);
-                  }}
-                  variant="ghost"
-                  className="min-h-11"
-                  onPress={onClose}
-                >
-                  {t("Schließen")}
-                </Button>
-              </Modal.Header>
-              {error && (
-                <p
-                  role="alert"
-                  className="shrink-0 break-words bg-danger-soft p-3 text-sm text-danger-soft-foreground"
-                >
-                  {t(error)}
-                </p>
+      <div
+        className="flex h-full min-h-0 flex-col"
+        onKeyDownCapture={(event) => {
+          if (
+            macKeyboard &&
+            event.target instanceof HTMLTextAreaElement &&
+            host.current?.contains(event.target) &&
+            isMacOptionInput(event.nativeEvent)
+          ) {
+            // WTerm handles the textarea's input and composition events.
+            // Leave the browser's text insertion intact by stopping only
+            // keydown, which WTerm would encode as a terminal shortcut.
+            event.stopPropagation();
+            return;
+          }
+          if (
+            event.altKey &&
+            event.shiftKey &&
+            event.ctrlKey === macKeyboard &&
+            !event.metaKey &&
+            !event.nativeEvent.isComposing &&
+            event.code === "KeyT"
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        <FullscreenDialogHeader
+          title={t("VM-Terminal")}
+          subtitle={
+            <>
+              {projectName}
+              {state !== "starting" && (
+                <>
+                  {" · "}
+                  <span role="status">
+                    {t(status)}
+                    {exitCode !== undefined &&
+                      ` · ${t("Exit-Code")} ${exitCode}`}
+                  </span>
+                </>
               )}
+            </>
+          }
+          onClose={onClose}
+          closeShortcut={closeShortcut}
+          actions={
+            <>
               {(state === "closed" || state === "error") && (
-                <p className="shrink-0 px-3 py-2 text-xs text-muted">
-                  {t(
-                    "Erneut verbinden startet eine neue Shell. Eingaben werden nicht wiederholt.",
-                  )}
-                </p>
-              )}
-              <div className="relative min-h-0 flex-1 overflow-hidden">
-                <div
-                  ref={host}
-                  role="group"
-                  aria-label={t("Terminal-Ein- und Ausgabe")}
-                  className="vm-terminal-screen"
-                />
-                {state === "starting" && (
-                  <div
-                    className="absolute inset-0 flex items-center justify-center bg-surface/80 p-4 text-sm"
-                    aria-hidden="true"
-                  >
-                    {t(terminalStartupLabels[startupPhase])}
-                  </div>
-                )}
-              </div>
-              {checkingRepository && (
-                <RepositoryConnection
-                  agentId={agentId}
-                  onClose={() => setCheckingRepository(false)}
+                <FullscreenDialogAction
+                  icon="refresh"
+                  label={t("Erneut verbinden")}
+                  onPress={() => setAttempt((value) => value + 1)}
                 />
               )}
-            </div>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </Modal>
+              {agentId && hasRepository && (
+                <FullscreenDialogAction
+                  icon="git"
+                  label={t("Git-Verbindung prüfen")}
+                  onPress={() => setCheckingRepository(true)}
+                />
+              )}
+            </>
+          }
+        />
+        {error && (
+          <p
+            role="alert"
+            className="shrink-0 break-words bg-danger-soft p-3 text-sm text-danger-soft-foreground"
+          >
+            {t(error)}
+          </p>
+        )}
+        {(state === "closed" || state === "error") && (
+          <p className="shrink-0 px-3 py-2 text-xs text-muted">
+            {t(
+              "Erneut verbinden startet eine neue Shell. Eingaben werden nicht wiederholt.",
+            )}
+          </p>
+        )}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div
+            ref={host}
+            role="group"
+            aria-label={t("Terminal-Ein- und Ausgabe")}
+            className="vm-terminal-screen"
+          />
+          {state === "starting" && (
+            <FullscreenLoading label={t(status)} showLabel />
+          )}
+        </div>
+        {checkingRepository && (
+          <RepositoryConnection
+            agentId={agentId}
+            onClose={() => setCheckingRepository(false)}
+          />
+        )}
+      </div>
+    </FullscreenDialog>
   );
 }

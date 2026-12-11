@@ -189,7 +189,7 @@ func (engine *Engine) manageVM(
 }
 
 func (engine *Engine) agentFamily(owner domain.Agent) (map[string]bool, error) {
-	records, err := engine.listAll("agent", &owner.ProjectID)
+	records, err := engine.listAll("agent", &owner.ProjectID, "id", "parentId")
 	if err != nil {
 		return nil, err
 	}
@@ -200,15 +200,26 @@ func (engine *Engine) agentFamily(owner domain.Agent) (map[string]bool, error) {
 		}
 		return selected, nil
 	}
+	children := make(map[string][]string)
+	for _, record := range records {
+		parent := stringArg(record, "parentId")
+		children[parent] = append(children[parent], stringArg(record, "id"))
+	}
 	selected := map[string]bool{owner.ID: true}
-	for changed := true; changed; {
-		changed = false
-		for _, record := range records {
-			id := stringArg(record, "id")
-			if selected[stringArg(record, "parentId")] && !selected[id] {
-				selected[id], changed = true, true
+	queue := []string{owner.ID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, child := range children[id] {
+			if !selected[child] {
+				selected[child] = true
+				queue = append(queue, child)
 			}
 		}
 	}
 	return selected, nil
+}
+
+func agentTemporaryDirectory(agentID string) string {
+	return "/tmp/zentrale-" + agentID
 }

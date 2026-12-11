@@ -22,7 +22,6 @@ type Manager struct {
 	// Pool -> owner -> machine. Jobs hold separate leases so a background process
 	// keeps its slot after its parent agent becomes idle or changes machines.
 	leases         map[string]map[string]string
-	gpuLeases      map[string]string
 	poolSearchNext map[string]string
 	workspaceLocks sync.Map
 }
@@ -33,11 +32,18 @@ type machineCandidate struct {
 	configured *domain.Machine
 }
 
+func (manager *Manager) candidateConfiguration(candidate machineCandidate) (domain.Machine, error) {
+	if candidate.pool != nil && candidate.configured != nil {
+		return poolMachine(*candidate.pool, candidate.id, *candidate.configured), nil
+	}
+
+	return manager.Connector.Machine(candidate.id)
+}
+
 func NewManager(connector *Connector) *Manager {
 	return &Manager{
 		Connector:      connector,
 		leases:         make(map[string]map[string]string),
-		gpuLeases:      make(map[string]string),
 		poolSearchNext: make(map[string]string),
 	}
 }
@@ -49,8 +55,6 @@ func (manager *Manager) Release(ownerID string) {
 	for _, poolLeases := range manager.leases {
 		delete(poolLeases, ownerID)
 	}
-
-	delete(manager.gpuLeases, ownerID)
 }
 
 func (manager *Manager) reserve(pool domain.Pool, ownerID, machineID string) bool {
@@ -89,10 +93,6 @@ func (manager *Manager) Hold(ownerID, jobID string) {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
 
-	if machineID := manager.gpuLeases[ownerID]; machineID != "" {
-		manager.gpuLeases["job:"+jobID] = machineID
-	}
-
 	for _, poolLeases := range manager.leases {
 		if machineID, exists := poolLeases[ownerID]; exists {
 			poolLeases["job:"+jobID] = machineID
@@ -102,7 +102,7 @@ func (manager *Manager) Hold(ownerID, jobID string) {
 
 // RestoreUsage accounts for existing remote work before any new placement.
 // Existing work must be counted even if it already fills the pool's limit.
-func (manager *Manager) RestoreUsage(project domain.Project, ownerID, machineID string, gpu bool) error {
+func (manager *Manager) RestoreUsage(project domain.Project, ownerID, machineID string) error {
 	candidates, err := manager.projectCandidates(project)
 	if err != nil {
 		return err
@@ -118,9 +118,6 @@ func (manager *Manager) RestoreUsage(project domain.Project, ownerID, machineID 
 				manager.leases[candidate.pool.ID] = make(map[string]string)
 			}
 			manager.leases[candidate.pool.ID][ownerID] = machineID
-		}
-		if gpu {
-			manager.gpuLeases[ownerID] = machineID
 		}
 		return nil
 	}

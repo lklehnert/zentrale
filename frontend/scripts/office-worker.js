@@ -1,13 +1,20 @@
 /* global importScripts, Module */
 
-// One conversion per worker. The viewer terminates it after receiving the result.
-let initialize;
-const ready = new Promise((resolve) => {
-  initialize = resolve;
-});
-
-self.Module = { onRuntimeInitialized: initialize };
-importScripts("x2t.js");
+// Reuse compiled code and start with fresh converter memory for each document.
+function initialize(module) {
+  return new Promise((resolve, reject) => {
+    self.Module = { onRuntimeInitialized: resolve };
+    if (module) {
+      self.Module.instantiateWasm = (imports, receive) => {
+        WebAssembly.instantiate(module, imports)
+          .then((instance) => receive(instance, module))
+          .catch(reject);
+        return {};
+      };
+    }
+    importScripts("x2t.js");
+  });
+}
 
 const imageTypes = {
   png: "image/png",
@@ -17,10 +24,10 @@ const imageTypes = {
   webp: "image/webp",
 };
 
-async function convert(extension, bytes) {
-  await ready;
+async function convert(extension, bytes, module) {
   if (!/^(docx?|xlsx?|pptx?)$/.test(extension))
     throw new Error("Unsupported Office format");
+  await initialize(module);
 
   const { FS } = Module;
   for (const directory of ["", "/media", "/themes"])
@@ -63,7 +70,7 @@ async function convert(extension, bytes) {
 }
 
 self.onmessage = ({ data }) => {
-  convert(data.extension, data.bytes).catch(() =>
+  convert(data.extension, data.bytes, data.module).catch(() =>
     self.postMessage({ error: true }),
   );
 };

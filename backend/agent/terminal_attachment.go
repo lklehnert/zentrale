@@ -156,7 +156,7 @@ func (engine *Engine) TerminalAttached(ctx context.Context, projectID, agentID s
 			return err
 		}
 		owner := "terminal:" + attachment.ID
-		if err := engine.Remote.RestoreUsage(project, owner, machine.ID, false); err != nil {
+		if err := engine.Remote.RestoreUsage(project, owner, machine.ID); err != nil {
 			return err
 		}
 		defer engine.Remote.Release(owner)

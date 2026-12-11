@@ -50,7 +50,7 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM resources WHERE kind='agent' AND parent_id=''
+	query := `SELECT ` + projection + ` FROM resources AS chat WHERE kind='agent' AND parent_id=''
 		AND json_extract(data, '$.chatOwnerId')=? AND json_extract(data, '$.role')='main'`
 	args = append(args, userID)
 	if pinned != nil {
@@ -58,8 +58,23 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 		args = append(args, *pinned)
 	}
 
-	query += ` ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`
+	// Each lookup seeks to the newest row by (kind, parent_id, created_at).
+	query += ` ORDER BY max(
+		chat.created_at,
+		coalesce(chat.data->>'chatUpdatedAt', ''),
+		coalesce((SELECT m.created_at FROM resources AS m
+			WHERE m.kind='message' AND m.parent_id=chat.id ORDER BY m.created_at DESC LIMIT 1), ''),
+		coalesce((SELECT input.created_at FROM resources AS input
+			WHERE input.kind='agent_input' AND input.parent_id=chat.id ORDER BY input.created_at DESC LIMIT 1), '')
+	) DESC, chat.id DESC LIMIT ? OFFSET ?`
 	return i.queryResources(query, append(args, limit, offset)...)
+}
+
+// PatchShortChat records an explicit metadata change without changing creation
+// time or writing an extra activity row.
+func (i *Instance) PatchShortChat(id string, fields map[string]any) error {
+	fields["chatUpdatedAt"] = resourceCreatedAt()
+	return i.Patch("agent", id, fields)
 }
 
 // ExpiredShortChats returns a keyset page of unpinned short chats whose most

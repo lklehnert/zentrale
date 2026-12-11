@@ -47,7 +47,7 @@ test("tests the DomainShare draft as an eligible user without saving it", async 
     await route.fulfill({ json: { data: resolve(query) } });
   });
 
-  await page.goto("/#/admin-settings");
+  await page.goto("/#/admin-settings/sharing");
   await page.getByRole("button", { name: "Freigabe hinzufügen" }).click();
 
   const dialog = page.getByRole("dialog");

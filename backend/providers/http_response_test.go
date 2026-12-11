@@ -29,7 +29,7 @@ func TestResponsesRecognizeEventStreamsWithoutReliableHeaders(t *testing.T) {
 					Body: io.NopCloser(strings.NewReader(body)),
 				}
 
-				result, err := decodeProviderResponse(response, streamRequest{protocol: protocolResponses})
+				result, err := decodeProviderResponse(response, protocolResponses)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -61,7 +61,7 @@ func TestJSONResponsesAndHTTPFailuresRemainDistinct(t *testing.T) {
 			Body:       io.NopCloser(strings.NewReader(test.body)),
 		}
 
-		_, err := decodeProviderResponse(response, streamRequest{protocol: protocolResponses})
+		_, err := decodeProviderResponse(response, protocolResponses)
 		if test.wantError == "" &&
 			err != nil ||
 			test.wantError != "" &&
@@ -92,7 +92,7 @@ func TestProviderBadRequestDisplaysContextCategoryWithoutResponseText(t *testing
 			if message := failure.Error(); !strings.Contains(message, test.want) || strings.Contains(message, "private input") {
 				t.Fatalf("unexpected diagnostic: %q", message)
 			}
-			if temporaryProviderFailure(failure) || IsCyberPolicyError(failure) != (test.want == "cyber_policy") {
+			if IsCyberPolicyError(failure) != (test.want == "cyber_policy") {
 				t.Fatalf("bad request changed retry or policy classification: %v", failure)
 			}
 		})

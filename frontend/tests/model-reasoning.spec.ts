@@ -64,7 +64,7 @@ test("personal standards can use a private model without global releases", async
     if (query.includes("setPersonalModelDefaults(")) await push.push();
   });
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/models");
   const chatSettings = page
     .getByRole("heading", { name: "Unterhaltungen", exact: true })
     .locator("..");
@@ -131,7 +131,13 @@ test("a shared project's private model is selectable alongside released presets"
       expect(variables.projectId).toBe(project.id);
       return {
         conversationModels: { main, approver: globalChoice },
-        conversationModelPresets: [globalChoice],
+        conversationModelPresets: [
+          {
+            ...globalChoice,
+            displayName: "Global model",
+            providerName: "Global",
+          },
+        ],
         modelProviders,
       };
     }
@@ -179,9 +185,14 @@ test("a shared project's private model is selectable alongside released presets"
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
     .click();
   await expect.poll(() => main.modelId).toBe(privateModel.id);
+
+  await dialog
+    .getByRole("combobox", { name: "Modell", exact: true })
+    .selectOption({ label: "Global · global-model · high" });
+  await expect.poll(() => main).toEqual(globalChoice);
 });
 
-test("the conversation menu changes both models and their reasoning while the agent runs", async ({
+test("the conversation menu sets reasoning and a same-provider Codex reviewer", async ({
   page,
 }) => {
   const choices = {
@@ -197,14 +208,14 @@ test("the conversation menu changes both models and their reasoning while the ag
     },
   };
   const providers = [
-    { id: "openai", name: "OpenAI", connected: true, modelCount: 2 },
-    { id: "other", name: "Weiterer Provider", connected: true, modelCount: 1 },
+    { id: "openai", name: "OpenAI", connected: true, modelCount: 1 },
+    { id: "other", name: "Weiterer Provider", connected: true, modelCount: 2 },
   ];
   const models = ["original", "new-reviewer", "new-main"].map((id) => ({
     ...catalogModels[0],
     id,
     name: id,
-    providerId: id === "new-main" ? "other" : "openai",
+    providerId: id === "original" ? "openai" : "other",
     reasoningLevels: ["low", "medium", "high", "xhigh"],
   }));
   const submitted: unknown[] = [];
@@ -248,10 +259,6 @@ test("the conversation menu changes both models and their reasoning while the ag
     if (query.includes("setConversationModel(")) await push.push();
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
-  const controls = page.getByRole("group", { name: "Agentensteuerung" });
-  await expect(
-    controls.getByText("original · xhigh", { exact: true }),
-  ).toBeVisible();
   const open = async () => {
     await page
       .getByRole("button", { name: "Projektaktionen", exact: true })
@@ -262,6 +269,9 @@ test("the conversation menu changes both models and their reasoning while the ag
   };
   await open();
   const dialog = page.getByRole("dialog", { name: "Modelle der Unterhaltung" });
+  await expect(
+    dialog.getByRole("button", { name: /Denkintensität/ }),
+  ).toContainText("xhigh");
   await dialog.getByRole("button", { name: /Provider/ }).click();
   await page
     .getByRole("option", { name: "Weiterer Provider", exact: true })
@@ -273,11 +283,12 @@ test("the conversation menu changes both models and their reasoning while the ag
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
     .click();
   await expect.poll(() => submitted.length).toBe(1);
-  await dialog.getByRole("tab", { name: "Auto-Approver", exact: true }).click();
-  await dialog.getByRole("option", { name: /new-reviewer/ }).click();
-  await dialog.getByRole("button", { name: /Denkintensität/ }).click();
-  await page.getByRole("option", { name: "low", exact: true }).click();
-  await dialog
+  const reviewer = dialog
+    .locator("details")
+    .filter({ hasText: "Codex-Prüfmodell" });
+  await reviewer.getByText(/^Codex-Prüfmodell/).click();
+  await reviewer.getByRole("option", { name: /new-reviewer/ }).click();
+  await reviewer
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
     .click();
   await expect.poll(() => submitted.length).toBe(2);
@@ -290,24 +301,20 @@ test("the conversation menu changes both models and their reasoning while the ag
     },
     {
       role: "approver",
-      providerId: "openai",
+      providerId: "other",
       modelId: "new-reviewer",
-      reasoningLevel: "low",
+      reasoningLevel: "",
     },
   ]);
   await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
-  await expect(
-    controls.getByText("new-main · high", { exact: true }),
-  ).toBeVisible();
   await expect(page.getByText("Arbeitet …", { exact: true })).toBeVisible();
   await open();
   await expect(
     dialog.getByRole("button", { name: /Denkintensität/ }),
   ).toContainText("high");
-  await dialog.getByRole("tab", { name: "Auto-Approver", exact: true }).click();
   await expect(
-    dialog.getByRole("button", { name: /Denkintensität/ }),
-  ).toContainText("low");
+    dialog.getByText(/^Codex-Prüfmodell.*new-reviewer/),
+  ).toBeVisible();
 });
 
 for (const known of [true, false]) {
@@ -372,7 +379,7 @@ for (const known of [true, false]) {
         });
       return send(config);
     });
-    await page.goto("/#/admin-settings");
+    await page.goto("/#/admin-settings/models");
     const projectSettings = page.locator("div.rounded-xl").filter({
       has: page.getByRole("heading", { name: "Projekte", exact: true }),
     });

@@ -2,7 +2,6 @@ import {
   Accordion,
   Alert,
   Button,
-  Card,
   Checkbox,
   Description,
   FieldError,
@@ -94,12 +93,10 @@ export function Empty({
   action?: ReactNode;
 }) {
   return (
-    <Card variant="secondary">
-      <Card.Content className="items-center gap-4 px-6 py-12 text-center text-sm leading-6 text-muted">
-        <div>{children}</div>
-        {action}
-      </Card.Content>
-    </Card>
+    <div className="flex flex-col items-center gap-4 px-6 py-12 text-center text-sm leading-6 text-muted">
+      <div>{children}</div>
+      {action}
+    </div>
   );
 }
 

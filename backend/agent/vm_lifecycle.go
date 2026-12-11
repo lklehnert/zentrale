@@ -240,12 +240,6 @@ func (engine *Engine) stopVMRecord(ctx context.Context, record map[string]any, f
 	if operation.stopped || (family != nil && engine.environmentBusy(family, machineID)) {
 		return nil
 	}
-	if family != nil {
-		engine.closeMCPServersMatching(func(server *mcpServer) bool {
-			return family[server.agentID] && server.info.MachineID == machineID
-		})
-	}
-
 	connection, err := engine.Remote.Connector.Dial(ctx, machineID)
 	if err != nil {
 		return err

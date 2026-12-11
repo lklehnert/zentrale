@@ -12,7 +12,7 @@ import {
 } from "./fixtures/visual-data";
 import type { LiveResponse } from "../src/live-responses";
 
-test("short chats show tool and VM phases while waiting for model text", async ({
+test("short chats show tool and VM phases and transient reasoning", async ({
   page,
 }) => {
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
@@ -55,14 +55,46 @@ test("short chats show tool and VM phases while waiting for model text", async (
     status: "running",
     createdAt: new Date().toISOString(),
   };
-  socket!.send(
-    JSON.stringify({
-      id: 0,
-      type: "response",
-      agentId: chat.id,
-      data: JSON.stringify(draft),
-    }),
+  const send = (frame: Partial<LiveResponse>) => {
+    socket!.send(
+      JSON.stringify({
+        id: 0,
+        type: "response",
+        agentId: chat.id,
+        data: JSON.stringify({ ...draft, ...frame }),
+      }),
+    );
+  };
+  send({ id: "thinking", reasoning: "text", text: "Erster Gedanke" });
+  const thinking = page.getByRole("complementary", { name: "Live-Denktext" });
+  await expect(thinking).toContainText("Erster Gedanke");
+  send({
+    id: "thinking",
+    reasoning: "text",
+    text: "Neuer Ausschnitt",
+    revision: 1,
+  });
+  await expect(thinking).toContainText("Neuer Ausschnitt");
+  await expect(thinking).toHaveCount(0, { timeout: 6000 });
+  await expect(status).toHaveText("Antwort wird vorbereitet …");
+
+  send({ id: "summary", reasoning: "summary", text: "Kurze Zusammenfassung" });
+  const summary = page.getByRole("complementary", {
+    name: "Denkzusammenfassung",
+  });
+  await expect(summary).toContainText("Kurze Zusammenfassung");
+  send({
+    id: "summary",
+    reasoning: "summary",
+    status: "completed",
+    revision: 1,
+  });
+  send({ text: "Die eigentliche Antwort." });
+  await expect(summary).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Live-Antwort" })).toHaveText(
+    "Die eigentliche Antwort.",
   );
+  send({ status: "completed", revision: 1 });
   for (const [step, label] of [
     ["searching_shares", "Dateifreigabe wird durchsucht …"],
     ["tool_review", "Auto-Approver prüft den Werkzeugaufruf …"],
@@ -284,18 +316,12 @@ for (const english of [false, true]) {
         exact: true,
       });
 
-      const actions = page.getByRole("button", {
-        name: label("Projektaktionen", "Project actions"),
-        exact: true,
-      });
-      await actions.click();
       await expect(
-        page.getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        page.getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         }),
       ).toBeVisible();
-      await page.keyboard.press("Escape");
       await expect(output.locator(".working-indicator")).toBeVisible();
 
       phase = "recovering_sandbox";
@@ -535,10 +561,9 @@ for (const english of [false, true]) {
       await expect(prompt).toHaveValue("A follow-up instruction");
 
       await prompt.fill("");
-      await actions.click();
       await page
-        .getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        .getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         })
         .click();
@@ -556,14 +581,12 @@ for (const english of [false, true]) {
         label("Antwort unterbrochen", "Response interrupted"),
       );
       await expect(prompt).toHaveValue("");
-      await actions.click();
       await expect(
-        page.getByRole("menuitem", {
-          name: label("Agent stoppen", "Stop agent"),
+        page.getByRole("button", {
+          name: label("Stoppen", "Stop"),
           exact: true,
         }),
       ).toHaveCount(0);
-      await page.keyboard.press("Escape");
       expect(errors).toEqual([]);
     },
   );

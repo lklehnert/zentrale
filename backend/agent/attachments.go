@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -164,9 +163,14 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 		return result, err
 	}
 
-	result = domain.Attachment{
+	result = storedAttachment(record, id, name, data)
+	return result, engine.Store.SaveAttachment(result, data)
+}
+
+func storedAttachment(record domain.Agent, id, name string, data []byte) domain.Attachment {
+	result := domain.Attachment{
 		ID:        id,
-		AgentID:   agentID,
+		AgentID:   record.ID,
 		ProjectID: record.ProjectID,
 		Name:      name,
 		MimeType:  http.DetectContentType(data),
@@ -176,7 +180,7 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 		result.MimeType = "application/octet-stream"
 	}
 
-	return result, engine.Store.SaveAttachment(result, data)
+	return result
 }
 
 func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, attachment domain.Attachment, filename string, data []byte) (domain.Attachment, error) {
@@ -201,8 +205,10 @@ func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, 
 	}
 
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	// Replace the guest shell so active jobs using the same UID cannot block
+	// attachment staging by filling its process limit.
 	baseCommand := strings.Join([]string{
-		"python3", "-I", "-c", remote.Quote(attachmentScript),
+		"exec python3", "-I", "-c", remote.Quote(attachmentScript),
 		`"$TMPDIR"`,
 		remote.Quote(attachment.ID),
 		remote.Quote(filename),
@@ -304,83 +310,6 @@ func (engine *Engine) DownloadAttachment(agentID, id string) (domain.Attachment,
 	}
 
 	return attachment, data, nil
-}
-
-func (engine *Engine) prepareTurnAttachments(ctx context.Context, agentID string, messages []domain.Message) ([]domain.Message, error) {
-	var prepared []domain.Message
-	waiting := false
-	err := retryConnectionUntilReady(ctx, time.Second, time.Minute, func(attempt context.Context) error {
-		if waiting {
-			// The normal environment check can recover an unresponsive VM after
-			// its jobs finish. The attachment operation itself cannot stop a VM.
-			if err := engine.requireConnection(attempt, agentID); err != nil {
-				return err
-			}
-		}
-		var err error
-		prepared, err = engine.prepareAttachmentRequestMessages(attempt, agentID, messages)
-		return err
-	}, func(failure error) {
-		waiting = true
-		engine.reportConnectionRetry(agentID, failure)
-		engine.releaseConnection(agentID)
-	})
-	if waiting && err == nil {
-		engine.setRunState(agentID, "model", nil)
-	}
-	return prepared, err
-}
-
-// Materialize attachments in the current environment and populate VM locations
-// only in the outgoing request. Stored upload metadata remains immutable.
-func (engine *Engine) prepareAttachmentRequestMessages(ctx context.Context, agentID string, messages []domain.Message) ([]domain.Message, error) {
-	if !slices.ContainsFunc(messages, func(message domain.Message) bool {
-		return message.Role == "user" && len(message.Attachments) > 0
-	}) {
-		return messages, nil
-	}
-
-	var current domain.Agent
-	if err := engine.Store.Load("agent", agentID, &current); err != nil {
-		return nil, err
-	}
-	type preparedAttachment struct {
-		metadata domain.Attachment
-		image    domain.AttachmentImage
-	}
-	prepared := make(map[domain.Attachment]preparedAttachment)
-	result := slices.Clone(messages)
-	for index := range result {
-		message := &result[index]
-		if message.Role != "user" || len(message.Attachments) == 0 {
-			continue
-		}
-		message.Attachments = slices.Clone(message.Attachments)
-		message.Images = nil
-		for i, metadata := range message.Attachments {
-			if metadata.AgentID != message.AgentID || metadata.ProjectID != current.ProjectID {
-				return nil, errors.New("attachment message scope mismatch")
-			}
-
-			restored, ok := prepared[metadata]
-			if !ok {
-				attachment, data, err := engine.restoreMessageAttachment(ctx, current, metadata)
-				if err != nil {
-					return nil, fmt.Errorf("restore attachment %q: %w", metadata.Name, err)
-				}
-				restored.metadata = attachment
-				if mime := rasterMIME(data); mime != "" && mime == metadata.MimeType {
-					restored.image = domain.AttachmentImage{MimeType: mime, Data: data}
-				}
-				prepared[metadata] = restored
-			}
-			message.Attachments[i] = restored.metadata
-			if restored.image.Data != nil {
-				message.Images = append(message.Images, restored.image)
-			}
-		}
-	}
-	return result, nil
 }
 
 func (engine *Engine) restoreMessageAttachment(ctx context.Context, current domain.Agent, metadata domain.Attachment) (domain.Attachment, []byte, error) {

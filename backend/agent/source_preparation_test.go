@@ -237,32 +237,18 @@ func TestRepositoryProgressReaderHandlesSplitTransferUpdates(t *testing.T) {
 	}
 }
 
-func TestModelRoundsReusePreparedSourcesUntilReconnectOrConfigurationChanges(t *testing.T) {
+func TestConnectionsReusePreparedSourcesUntilReconnectOrConfigurationChanges(t *testing.T) {
 	fixture := newRepositoryFixture(t, nil)
 	engine, record := fixture.engine, fixture.record
-	var calls atomic.Int32
-	engine.Provider = withTestGoalReviewer(providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		if request.Config.ID == "approver-provider" {
-			return providers.Result{Text: `{"allowed":true,"reason":"","blanket":false}`, UsageKnown: true}, nil
+	for range 4 {
+		if err := engine.requireConnection(t.Context(), record.ID); err != nil {
+			t.Fatal(err)
 		}
-		round := calls.Add(1)
-		if round < 4 {
-			return providers.Result{
-				Calls:      []providers.Call{{ID: NewID(), Name: "read_file", Arguments: map[string]any{"path": "README.md"}}},
-				UsageKnown: true,
-			}, nil
-		}
-		return providers.Result{Text: "Repository inspected.", UsageKnown: true}, nil
-	}))
-	if err := engine.Prompt(record.ID, "Read the repository in several steps"); err != nil {
-		t.Fatal(err)
 	}
-	if final := waitForAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatal(final.Error)
+	if fixture.inspections.Load() != 1 || fixture.clones.Load() != 1 {
+		t.Fatal("the same connection repeated repository preparation", fixture.inspections.Load(), fixture.clones.Load())
 	}
-	if calls.Load() != 4 || fixture.inspections.Load() != 1 || fixture.clones.Load() != 1 {
-		t.Fatal("model rounds repeated repository preparation", calls.Load(), fixture.inspections.Load(), fixture.clones.Load())
-	}
+	engine.releaseConnection(record.ID)
 
 	// The lifecycle releases the SSH connection when a task finishes. Its next
 	// task must inspect again, even though it keeps the existing working tree.
@@ -384,7 +370,7 @@ func TestCancelledRepositoryInspectionInvalidatesEarlierSuccess(t *testing.T) {
 	}
 }
 
-func TestRepositoriesAreClonedBeforeInferenceAndReusedWithoutNetwork(t *testing.T) {
+func TestRepositoriesAreClonedDuringPreparationAndReusedWithoutNetwork(t *testing.T) {
 	fixture := newRepositoryFixture(t, nil)
 	engine, record := fixture.engine, fixture.record
 	additional := fixture.source
@@ -394,30 +380,17 @@ func TestRepositoriesAreClonedBeforeInferenceAndReusedWithoutNetwork(t *testing.
 		t.Fatal(err)
 	}
 
-	content := "Repository content\n"
-	var calls atomic.Int32
-	engine.Provider = withTestGoalReviewer(providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
-		calls.Add(1)
-		for _, directory := range []string{fixture.directory, filepath.Join(fixture.directory, "library")} {
-			actual, err := os.ReadFile(filepath.Join(directory, "README.md"))
-			expected := "Repository content\n"
-			if directory == fixture.directory {
-				expected = content
-			}
-			if err != nil || string(actual) != expected {
-				t.Errorf("model saw an unprepared repository: %q, %v", actual, err)
-			}
-		}
-		return providers.Result{Text: "Repository inspected.", UsageKnown: true}, nil
-	}))
-	if err := engine.Prompt(record.ID, "Explain the project"); err != nil {
+	if err := engine.requireConnection(t.Context(), record.ID); err != nil {
 		t.Fatal(err)
 	}
-	if final := waitForAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatal(final.Error)
+	for _, directory := range []string{fixture.directory, filepath.Join(fixture.directory, "library")} {
+		actual, err := os.ReadFile(filepath.Join(directory, "README.md"))
+		if err != nil || string(actual) != "Repository content\n" {
+			t.Errorf("unprepared repository: %q, %v", actual, err)
+		}
 	}
-	if fixture.clones.Load() != 2 || calls.Load() != 1 {
-		t.Fatal("expected two checkouts before the first model call", fixture.clones.Load(), calls.Load())
+	if fixture.clones.Load() != 2 {
+		t.Fatal("expected two initial checkouts", fixture.clones.Load())
 	}
 	events, err := engine.Store.Events(0, 500)
 	if err != nil {
@@ -428,10 +401,6 @@ func TestRepositoriesAreClonedBeforeInferenceAndReusedWithoutNetwork(t *testing.
 	}) {
 		t.Fatal("Git checkout did not publish its transfer progress")
 	}
-	history, err := engine.loadHistory(record.ID)
-	if err != nil || len(history) != 2 || history[0].Role != "user" || history[1].Role != "assistant" {
-		t.Fatal("initial checkout leaked into model tool history", history, err)
-	}
 	pushURL := exec.Command(
 		"git", "-C", filepath.Join(fixture.directory, "library"),
 		"remote", "get-url", "--push", "origin",
@@ -440,7 +409,7 @@ func TestRepositoriesAreClonedBeforeInferenceAndReusedWithoutNetwork(t *testing.
 		t.Fatal("additional read-only source became writable", string(output), err)
 	}
 
-	content = "Local work must survive\n"
+	content := "Local work must survive\n"
 	for name, body := range map[string]string{"README.md": content, "untracked.txt": "keep"} {
 		if err := os.WriteFile(filepath.Join(fixture.directory, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -448,14 +417,11 @@ func TestRepositoriesAreClonedBeforeInferenceAndReusedWithoutNetwork(t *testing.
 	}
 	fixture.server.RejectAuthentication(true)
 	engine.releaseConnection(record.ID)
-	if err := engine.Prompt(record.ID, "Continue inspecting"); err != nil {
+	if err := engine.requireConnection(t.Context(), record.ID); err != nil {
 		t.Fatal(err)
 	}
-	if final := waitForAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatal(final.Error)
-	}
-	if fixture.clones.Load() != 2 || calls.Load() != 2 {
-		t.Fatal("reconnect fetched or recloned an existing repository", fixture.clones.Load(), calls.Load())
+	if fixture.clones.Load() != 2 {
+		t.Fatal("reconnect fetched or recloned an existing repository", fixture.clones.Load())
 	}
 	if actual, err := os.ReadFile(filepath.Join(fixture.directory, "untracked.txt")); err != nil || string(actual) != "keep" {
 		t.Fatal("preparation removed local work", string(actual), err)
@@ -474,10 +440,10 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	engine.Provider = withTestGoalReviewer(providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
+	engine.Provider = providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
 		calls.Add(1)
 		return providers.Result{Text: "Repository inspected.", UsageKnown: true}, nil
-	}))
+	})
 	updates, unsubscribe := engine.Subscribe()
 	defer unsubscribe()
 	if err := engine.Prompt(record.ID, "Explain this repository"); err != nil {
@@ -500,7 +466,7 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 	if challenge.RepositorySourceID != fixture.source.ID || challenge.Fingerprint != remote.KeyFingerprint(public) {
 		t.Fatal("wrong repository challenge", challenge)
 	}
-	history, err := engine.loadHistory(record.ID)
+	history, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(history) != 1 || history[0].Content != "Explain this repository" || calls.Load() != 0 {
 		t.Fatal("failed checkout consumed the task or reached inference", history, err, calls.Load())
 	}
@@ -510,11 +476,11 @@ func TestRepositoryCloneFailureStopsInferenceAndRetainsThePromptForRetry(t *test
 	if err := engine.ResumeInputs(record.ID); err != nil {
 		t.Fatal(err)
 	}
-	if final := waitForAgent(t, engine, record.ID); final.Status != "idle" {
-		t.Fatal("checkout could not recover after trust was corrected", final.Error)
+	if final := waitForAgent(t, engine, record.ID); !strings.Contains(final.Error, "requires the built-in project MicroVM") {
+		t.Fatal("checkout did not reach isolated execution setup", final.Error)
 	}
-	history, err = engine.loadHistory(record.ID)
-	if err != nil || len(history) != 2 || calls.Load() != 1 || fixture.clones.Load() != 1 {
+	history, err = engine.Store.MessageHistory(t.Context(), record.ID)
+	if err != nil || len(history) != 1 || calls.Load() != 0 || fixture.clones.Load() != 1 {
 		t.Fatal("retry duplicated or lost work", history, err, calls.Load(), fixture.clones.Load())
 	}
 }

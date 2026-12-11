@@ -27,6 +27,8 @@ type Goal struct {
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+
+	CodexResumeRequested bool `json:"codexResumeRequested,omitempty" graphql:"-"`
 }
 
 type GoalReview struct {

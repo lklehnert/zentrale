@@ -15,10 +15,6 @@ import (
 )
 
 const humanizerAction = "humanize_text"
-const humanizerToolHelp = humanizerAction + " {text?,texts?:[string],network:true,justification?} " +
-	"(Humanizer for natural rewrites requested by the user. Use either text or one ordered texts batch. " +
-	"Up to 12,000 UTF-8 bytes per text, 24 texts and 64,000 bytes per batch. " +
-	"Sends text to the configured external service after Auto-Approver review; may consume credits.)"
 const maxHumanizerInput = 12000
 const maxHumanizerBatchItems = 24
 const maxHumanizerBatchBytes = 64000
@@ -113,14 +109,14 @@ func (engine *Engine) withHumanizerTool(tools []providers.Tool) []providers.Tool
 	return tools
 }
 
-func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request interaction) (any, error) {
+func (engine *Engine) humanizeWithReview(ctx context.Context, record domain.Agent, arguments map[string]any, review func(context.Context, map[string]any) error) (any, error) {
 	if record.Role == "approver" {
 		return nil, errors.New("only working agents can use the Humanizer")
 	}
-	if !request.Network {
+	if !boolArg(arguments, "network") {
 		return nil, errors.New("request network=true for this individual interaction")
 	}
-	texts, batch, err := humanizerTexts(request.Arguments)
+	texts, batch, err := humanizerTexts(arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -137,15 +133,15 @@ func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request
 	}
 	// Review the actual text and the server-selected destination. Discard any
 	// model, account, or routing fields supplied by the calling agent.
-	request.Arguments = map[string]any{
+	disclosure := map[string]any{
 		"provider": configuration.Provider.Name,
 		"model":    configuration.Model.ID, "destination": configuration.Provider.BaseURL,
 		"billingMode": configuration.Provider.BillingMode,
 	}
 	if batch {
-		request.Arguments["texts"] = texts
+		disclosure["texts"] = texts
 	} else {
-		request.Arguments["text"] = texts[0]
+		disclosure["text"] = texts[0]
 	}
 	maxOutput := maxHumanizerOutputTokens
 	if configuration.Provider.Kind == "openai" && configuration.Provider.AuthMode == "device" {
@@ -154,23 +150,23 @@ func (engine *Engine) humanize(ctx context.Context, record domain.Agent, request
 	}
 	switch {
 	case settings.Hosted.ProviderID != "":
-		request.Arguments["target"] = settings.Hosted.Target
-		request.Arguments["timeoutSeconds"] = humanizerHostedTimeout(configuration.Provider.Kind).Seconds()
-		request.Arguments["maxRequests"] = 1
+		disclosure["target"] = settings.Hosted.Target
+		disclosure["timeoutSeconds"] = humanizerHostedTimeout(configuration.Provider.Kind).Seconds()
+		disclosure["maxRequests"] = 1
 	case settings.SpaceURL == "":
 		if maxOutput > 0 {
-			request.Arguments["maxOutputTokensPerText"] = maxOutput
+			disclosure["maxOutputTokensPerText"] = maxOutput
 		}
-		request.Arguments["maxRequests"] = len(texts)
+		disclosure["maxRequests"] = len(texts)
 	default:
-		request.Arguments["endpoint"] = settings.SpaceEndpoint
-		request.Arguments["huggingFaceAccount"] = account
-		request.Arguments["maxRequests"] = len(texts)
+		disclosure["endpoint"] = settings.SpaceEndpoint
+		disclosure["huggingFaceAccount"] = account
+		disclosure["maxRequests"] = len(texts)
 		if settings.SpaceBatch {
-			request.Arguments["maxRequests"] = 1
+			disclosure["maxRequests"] = 1
 		}
 	}
-	if _, err := engine.approve(ctx, record, request); err != nil {
+	if err := review(ctx, disclosure); err != nil {
 		return nil, err
 	}
 	current, err := engine.HumanizerSettings()
@@ -218,7 +214,7 @@ func humanizerTexts(arguments map[string]any) ([]string, bool, error) {
 	}
 	total := 0
 	for _, text := range texts {
-		if strings.TrimSpace(text) == "" || len(text) > maxHumanizerInput || !noSecrets(text) {
+		if strings.TrimSpace(text) == "" || len(text) > maxHumanizerInput || strings.ContainsRune(text, '\x00') {
 			return nil, false, errors.New("provide nonempty Humanizer text of at most 12,000 UTF-8 bytes per item")
 		}
 		total += len(text)
@@ -264,7 +260,7 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 	messages := []domain.Message{{Role: "user", Content: text}}
 	inference := providers.Request{
 		Config: configuration.Provider, Model: configuration.Model,
-		Messages: messages, SingleAttempt: true,
+		Messages: messages,
 	}
 	var result providers.Result
 	var err error
@@ -287,16 +283,13 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 	if err != nil {
 		return "", err
 	}
-	if err := engine.recordAuxiliaryUsage(record, configuration, result, messages, estimatedPromptTokens(inference.System, nil)); err != nil {
-		return "", err
-	}
 	if result.Truncated {
 		return "", errors.New("the Humanizer reached its output limit; split the text into shorter passages")
 	}
 	if result.Refused {
 		return "", errors.New("the Humanizer declined to rewrite this text")
 	}
-	if len(result.Calls) != 0 || strings.TrimSpace(result.Text) == "" {
+	if result.UnexpectedToolCall || len(result.Calls) != 0 || strings.TrimSpace(result.Text) == "" {
 		return "", errors.New("the Humanizer returned no rewritten text")
 	}
 	return result.Text, nil
@@ -305,7 +298,7 @@ func (engine *Engine) rewriteHumanizerText(ctx context.Context, record domain.Ag
 func (engine *Engine) rewriteNativeBatch(ctx context.Context, record domain.Agent, settings domain.HumanizerSettings, configuration inferenceConfig, account string, texts []string) ([]string, error) {
 	messages := []domain.Message{{Role: "user", Content: JSON(texts)}}
 	var outputs []string
-	result, err := engine.traceInference(ctx, record.ID, "humanizer", providers.Request{
+	_, err := engine.traceInference(ctx, record.ID, "humanizer", providers.Request{
 		Config: configuration.Provider, Model: configuration.Model, Messages: messages,
 	}, func(ctx context.Context, _ providers.Request) (providers.Result, error) {
 		var failure error
@@ -331,9 +324,6 @@ func (engine *Engine) rewriteNativeBatch(ctx context.Context, record domain.Agen
 		return providers.Result{Text: JSON(outputs)}, failure
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err := engine.recordAuxiliaryUsage(record, configuration, result, messages); err != nil {
 		return nil, err
 	}
 	if len(outputs) != len(texts) {

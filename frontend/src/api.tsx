@@ -7,7 +7,7 @@ import {
   connectionErrorMessage,
 } from "./connection";
 import { fetchGraphQL } from "./transport";
-import { LiveResponses } from "./live-responses";
+import { LiveResponses, type LiveResponse } from "./live-responses";
 import { InputDelivery } from "./input-delivery";
 import { sameJSONValue } from "./stable-data";
 import { uploadAttachment } from "./attachments";
@@ -23,6 +23,7 @@ import {
 
 export class API {
   readonly responses = new LiveResponses();
+  readonly reasoning = new LiveResponses();
 
   readonly inputs = new InputDelivery(
     async (query, variables) => {
@@ -237,7 +238,6 @@ export class API {
       status: {
         needsSetup: false,
         authenticated: false,
-        githubConnected: false,
         oidc: this.oidc,
       },
     });
@@ -274,6 +274,22 @@ export class API {
       this.reconnectNow();
     }
     this.notifyListeners();
+  };
+
+  reloadWhenReachable = async () => {
+    try {
+      const session = await fetchGraphQL<SessionData>(
+        SESSION_QUERY,
+        {},
+        AbortSignal.timeout(5000),
+      );
+      if (!session?.status) throw new ConnectionError("Session unavailable");
+    } catch {
+      this.connection.reportFailure();
+      if (this.socket?.readyState === WebSocket.OPEN) this.reconnectNow();
+      return;
+    }
+    location.reload();
   };
 
   private notifyListeners() {
@@ -411,11 +427,14 @@ export class API {
         }
         if (data.type === "response_reset") {
           this.responses.reset();
+          this.reasoning.reset();
           return;
         }
 
         if (data.type === "response") {
-          this.responses.receive(JSON.parse(data.data));
+          const frame: LiveResponse = JSON.parse(data.data);
+          const stream = frame.reasoning ? this.reasoning : this.responses;
+          stream.receive(frame);
           return;
         }
 
@@ -425,6 +444,7 @@ export class API {
       };
       socket.onclose = (event) => {
         if (!this.stopped && generation === this.connectionGeneration) {
+          this.reasoning.reset();
           if (event.code === SESSION_EXPIRED) {
             this.expireSession();
             return;
@@ -470,6 +490,7 @@ export class API {
   }
 
   disconnect() {
+    this.reasoning.reset();
     this.stopped = true;
     this.connectionGeneration++;
     clearTimeout(this.reconnect);
@@ -529,6 +550,7 @@ export function useQuery<T>(
       ? failure.message
       : "";
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -596,7 +618,7 @@ export function useQuery<T>(
       unsubscribe();
       controller.abort();
     };
-  }, [api, query, stableVars, enabled]);
+  }, [api, query, stableVars, enabled, attempt]);
 
   return {
     data,
@@ -605,6 +627,11 @@ export function useQuery<T>(
       enabled &&
       !data &&
       (loading || !error || error === connectionErrorMessage),
+    retry: () => {
+      setLoading(true);
+      setFailure(undefined);
+      setAttempt((current) => current + 1);
+    },
   };
 }
 
@@ -617,7 +644,7 @@ export const CONFIG = `query {
     id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500) {
-    id name kind baseUrl authMode billingMode responsesTransport promptCacheMode oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
+    id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
   }
   sshKeys { id name publicKey fingerprint purpose purposeId canDelete canRevoke usages { kind id name projectId } }
   trustedKeys { publicKey fingerprint }
@@ -636,7 +663,7 @@ export const PERSONAL_RESOURCES = `query {
     id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500,personal:true) {
-    id name kind baseUrl authMode billingMode responsesTransport promptCacheMode oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
+    id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
   }
   sshKeys(personal:true) { id name publicKey fingerprint purpose purposeId canDelete canRevoke usages { kind id name projectId } }
   trustedKeys(personal:true) { publicKey fingerprint }

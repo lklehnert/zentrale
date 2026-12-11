@@ -1,6 +1,44 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
+  "Kurzchats per E-Mail": "Short chats by email",
+  Deaktiviert: "Disabled",
+  "E-Mails von zugelassenen Absendern starten einen privaten Kurzchat. Die Antwort und bereitgestellte Dateien gehen an die Absenderadresse.":
+    "Email from allowed senders starts a private short chat. The reply and delivered files go to the sender's address.",
+  "Mailbox konfigurieren": "Configure mailbox",
+  "E-Mail-Kurzchats aktivieren": "Enable short chats by email",
+  Abrufprotokoll: "Incoming mail protocol",
+  "JMAP-Sitzungs-URL": "JMAP session URL",
+  Posteingangsserver: "Incoming mail server",
+  "Mailbox-Benutzername": "Mailbox username",
+  "Für ein JMAP-Bearer-Token leer lassen.":
+    "Leave blank to use a JMAP bearer token.",
+  "Mailbox-Passwort oder Token": "Mailbox password or token",
+  "Mailbox-Passwort": "Mailbox password",
+  "Leer lassen, um den gespeicherten Wert zu behalten.":
+    "Leave blank to keep the saved value.",
+  "Mailbox-Ordner": "Mailbox folder",
+  "Leer lassen, um den Posteingang zu verwenden.":
+    "Leave blank to use the inbox.",
+  "Vertrauenswürdige Authentifizierungsdienst-ID":
+    "Trusted authentication service ID",
+  "Der Eingangsserver muss SPF und DKIM prüfen, von außen eingeschleuste Prüfergebnisse mit seiner ID entfernen und eigene Authentication-Results setzen.":
+    "The incoming server must verify SPF and DKIM, remove externally supplied results bearing its ID and add its own Authentication-Results.",
+  "Erlaubte Absenderdomänen": "Allowed sender domains",
+  "Eine exakte Domäne pro Zeile. Der Mailanbieter muss absichern, wer die einzelnen Absenderadressen verwenden darf.":
+    "Enter one exact domain per line. The mail provider must enforce which users can send from each address.",
+  "Nur ausdrücklich zugeordnete Adressen zulassen":
+    "Only allow explicitly mapped addresses",
+  "Standardmäßig entspricht der Teil vor dem @ dem Zentrale-Benutzernamen.":
+    "By default, the part before @ is used as the Zentrale username.",
+  "Absenderadressen zuordnen": "Map sender addresses",
+  "Eine Zuordnung pro Zeile im Format Adresse = Benutzername.":
+    "Enter one mapping per line as address = username.",
+  "SMTP-Server für Antworten": "SMTP server for replies",
+  "SMTP-Verschlüsselung": "SMTP encryption",
+  "SMTP-Benutzername": "SMTP username",
+  "SMTP-Passwort": "SMTP password",
+  "Adresse für den Antwortversand": "Reply sender address",
   "Erinnerungen für Kurzchats": "Short chat memories",
   "Kurzchats können sich dauerhaft gemeinte Präferenzen merken und Lernvorschläge machen. Gespeicherte Erinnerungen werden bei aktiver Funktion an das gewählte Chatmodell gesendet.":
     "Short chats can remember lasting preferences and suggest lessons. When enabled, saved memories are sent to the model you choose for the chat.",
@@ -122,8 +160,6 @@ export const english: Record<string, string> = {
   "Bericht des Subagenten": "Subagent report",
   "Nebenfrage zum aktuellen Verlauf stellen":
     "Ask a side question about this thread",
-  "Teamwork-Board öffnen; mit Aufgabe Teamwork beauftragen":
-    "Open the teamwork board; add a task to request teamwork",
   "An der aktuellen Aufgabe weiterarbeiten":
     "Continue working on the current task",
   "Den aktuellen Agenten stoppen": "Stop the current agent",
@@ -181,14 +217,14 @@ export const english: Record<string, string> = {
   "Token ersetzen": "Replace token",
   "Token bei Hugging Face erstellen oder widerrufen":
     "Create or revoke a token on Hugging Face",
-  "Datensätze für Agenten freigeben. Verwende einen fein eingeschränkten Lese-Token für die benötigten Repositories und gegebenenfalls freigeschaltete Gated-Datensätze.":
-    "Make datasets available to agents. Use a fine-grained read token for the required repositories and, if needed, approved gated datasets.",
+  "Verwende einen fein eingeschränkten Token für die gewünschten Repositories und Funktionen.":
+    "Use a fine-grained token scoped to the repositories and actions you need.",
   "Der Token bleibt bei Zentrale und wird nicht an Agenten oder die VM weitergegeben. Bedingungen und Zugriffsanfragen für Gated-Datensätze erledigst du selbst bei Hugging Face.":
     "The token stays with Zentrale and is not shared with agents or the VM. You accept gated dataset terms and request access yourself on Hugging Face.",
   "Trennen löscht die lokale Verbindung und beendet laufende HF-Übertragungen. Bereits geladene Dateien bleiben erhalten; den Token selbst widerrufst du bei Hugging Face.":
     "Disconnecting removes the local connection and cancels active HF transfers. Downloaded files remain; revoke the token itself on Hugging Face.",
 
-  // Temporary side questions and explicit collaboration.
+  // Temporary side questions.
   "Nebenfrage (/side)": "Side question (/side)",
   Nebenunterhaltung: "Side conversation",
   "Frage zum Hauptthread": "Question about the main thread",
@@ -197,21 +233,14 @@ export const english: Record<string, string> = {
   "Was möchtest du wissen?": "What would you like to know?",
   "Nebenfrage senden": "Send side question",
   "Nebenunterhaltung wird geöffnet …": "Opening side conversation …",
-  "Nebenunterhaltung beendet. Für weitere Fragen das Modal neu öffnen.":
-    "Side conversation ended. Reopen the modal for more questions.",
+  "Nebenunterhaltung beendet. Für weitere Fragen den Drawer neu öffnen.":
+    "Side conversation ended. Reopen the drawer for more questions.",
   "Nur lesender Zugriff · temporär": "Read-only access · temporary",
   "Die Nebenfrage darf höchstens 16000 Bytes lang sein.":
     "The side question must not exceed 16000 bytes.",
   "Ungültige Antwort der Nebenunterhaltung.":
     "Invalid side conversation response.",
   "Nebenfrage fehlgeschlagen.": "Side question failed.",
-  "Teamwork-Board öffnen": "Open teamwork board",
-  "Teamwork-Board": "Teamwork board",
-  "Worker-Limit": "Worker limit",
-  "Noch kein Teamwork-Board. Mit /teamwork <Aufgabe> kannst du gezielte Zusammenarbeit anfordern. Agenten werden nicht automatisch gestartet.":
-    "No teamwork board yet. Use /teamwork <task> to request focused collaboration. Agents are not started automatically.",
-  "Deklarierte Schreibbereiche koordinieren die Arbeit; sie sind keine Dateisperren oder Berechtigungen. Ein Board-Abbruch beendet keine laufenden Agenten oder Jobs.":
-    "Declared write scopes coordinate work; they are not file locks or permissions. Cancelling a board does not stop running agents or jobs.",
   Abgebrochen: "Cancelled",
   Abnahme: "Acceptance criteria",
   Zuständig: "Owner",
@@ -219,8 +248,6 @@ export const english: Record<string, string> = {
   Schreibbereiche: "Write scopes",
   Belege: "Evidence",
   Verifikation: "Verification",
-  "Gesamtprüfung / Abbruchgrund":
-    "Integration verification / cancellation reason",
 
   "Bestehende Umgebung wird geprüft …": "Checking the existing environment …",
   "Vorbereitete Umgebung ist bereit …": "Prepared environment is ready …",
@@ -233,6 +260,19 @@ export const english: Record<string, string> = {
   "Dateien anhängen": "Attach files",
   "Anhang entfernen: {name}": "Remove attachment: {name}",
   "Bild öffnen: {name}": "Open image: {name}",
+  "Hugging-Face-Dataset ansehen": "Browse Hugging Face dataset",
+  "Hugging-Face-Dataset herunterladen": "Download Hugging Face dataset",
+  "Hugging-Face-Dataset veröffentlichen": "Publish Hugging Face dataset",
+  "Dataset-Uploads erlauben": "Allow dataset uploads",
+  "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.":
+    "For uploads, enable write-repos and contribute-repos in the Hugging Face app and sign in again.",
+  "Zentrale (lokal)": "Zentrale (local)",
+  "Pool: {name}": "Pool: {name}",
+  "VM-Ziel für Kurzchats": "Short chat VM target",
+  "Die MicroVM startet erst beim ersten Befehl.":
+    "The MicroVM starts with the first command.",
+  "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.":
+    "Choose where short chats run commands when needed and how long their data is kept.",
   "Datei bereitstellen": "Deliver file",
   "Die Office-Vorschau konnte nicht geöffnet werden. Du kannst die Datei herunterladen.":
     "The Office preview couldn't open. You can download the file instead.",
@@ -262,6 +302,8 @@ export const english: Record<string, string> = {
   // Goals and completion review.
   Aktiv: "Active",
   Arbeitsziel: "Goal",
+  "Kein Codex-Ziel": "No Codex goal",
+  "Gespeichertes Arbeitsziel": "Saved goal",
   "Der Auto-Approver hat noch offene Arbeit festgestellt.":
     "The auto-approver identified remaining work.",
   Zielstatus: "Goal status",
@@ -272,6 +314,8 @@ export const english: Record<string, string> = {
   "Ziel erreicht": "Goal achieved",
   Blockiert: "Blocked",
   Pausiert: "Paused",
+  "Tokenbudget erreicht": "Token budget reached",
+  "Nutzungslimit erreicht": "Usage limit reached",
   Verworfen: "Discarded",
   "Weitere Arbeit nötig": "More work required",
   "Durch neue Anweisung überholt": "Superseded by new instruction",
@@ -381,6 +425,8 @@ export const english: Record<string, string> = {
   "Datei wird bereitgestellt …": "Delivering file …",
   "Text wird umformuliert …": "Rewriting text …",
   "Schreibt …": "Writing …",
+  "Live-Denktext": "Live reasoning",
+  Denkzusammenfassung: "Reasoning summary",
   "Arbeitet …": "Working …",
   "Ausgabe öffnen: {command}": "Open output: {command}",
   "Job beenden: {command}": "Stop job: {command}",
@@ -523,7 +569,6 @@ export const english: Record<string, string> = {
   "Konto oder Organisation": "Account or organization",
   "Beschreibung (optional)": "Description (optional)",
   "Privates Repository": "Private repository",
-  "Erweiterter API-Zugang": "Advanced API access",
   "Repository verbinden": "Connect repository",
   "Quelle manuell hinzufügen": "Add source manually",
   "Repo-Zugriff widerrufen und Schlüssel löschen":
@@ -559,6 +604,8 @@ export const english: Record<string, string> = {
   Agentaktionen: "Agent actions",
   Agentendetails: "Agent details",
   Projektaktionen: "Project actions",
+  Arbeitsbereich: "Workspace",
+  Änderungen: "Changes",
   "Quellen verwalten": "Manage sources",
   Editorverbindung: "Editor connection",
   "Laufende Jobs": "Running jobs",
@@ -839,7 +886,6 @@ Object.assign(english, {
   "Datensätze für Agenten freigeben.": "Make datasets available to agents.",
   "Mit Token verbinden": "Connect with a token",
   "Noch nicht festgelegt": "Not configured yet",
-  "GitHub-API-Zugang": "GitHub API access",
   "OAuth erlaubt Profil- und Lesezugriff. Für einzelne Repositories ist ein fein eingeschränkter Token genauer.":
     "OAuth grants profile and read access. A fine-grained token is more precise for individual repositories.",
   "Noch keine vertrauenswürdigen Hosts": "No trusted hosts yet",
@@ -884,7 +930,6 @@ Object.assign(english, {
   Hauptagent: "Main agent",
   "Modelle ändern": "Change models",
   "Modelle der Unterhaltung": "Conversation models",
-  "Modell-Defaults speichern": "Save model defaults",
   "Ein Sprachmodell auswählen.": "Select a language model.",
   "Provider verbinden, verfügbare Modelle laden und anschließend die globalen Modell-Defaults festlegen.":
     "Connect providers, load available models, then choose the global model defaults.",
@@ -1069,18 +1114,14 @@ Object.assign(english, {
   "Projekt-VM zurücksetzen": "Reset project VM",
   "Fernmaschine oder Pool": "Remote machine or pool",
   "Kurzchats konfigurieren": "Configure short chats",
-  "Lege fest, wie lange Kurzchats bleiben und wo sie bei Bedarf Code ausführen. Für Antworten und Dateifreigaben wird keine VM gestartet.":
-    "Choose how long short chats are kept and where they can run code. Replies and file shares do not start a VM.",
-  "Zentrale (lokal)": "Zentrale (local)",
-  "Zentrale (KVM nicht verfügbar)": "Zentrale (KVM unavailable)",
-  "Zentrale (lokal) ist nicht verfügbar: {reason}":
-    "Zentrale (local) is unavailable: {reason}",
+  "Lege fest, wie lange Kurzchats und vorhandene VM-Arbeitsdateien aufbewahrt werden.":
+    "Choose how long to keep short chats and existing VM workspace files.",
   "Chat-Aufbewahrung (Tage)": "Chat retention (days)",
   "Gepinnte Chats bleiben erhalten. Eine neue Nachricht startet die volle Frist neu. Nach dem Entpinnen bleibt mindestens die halbe Frist.":
     "Pinned chats are kept. A new message restarts the full period. Unpinning leaves at least half the period.",
   "VM-Lebensdauer (Tage)": "VM lifetime (days)",
-  "Pro Benutzer wird erst bei Bedarf eine VM erstellt. Nach Ablauf werden VM und Arbeitsdateien entfernt; Chat-Anhänge bleiben im Chat.":
-    "Each user gets a VM only when needed. At expiry, the VM and its working files are removed; chat attachments stay in the chat.",
+  "Nach Ablauf werden vorhandene VMs und Arbeitsdateien entfernt. Chat-Anhänge bleiben erhalten.":
+    "Existing VMs and workspace files are removed when they expire. Chat attachments are kept.",
   "Gib ganze Tage zwischen 1 und 3650 ein.":
     "Enter a whole number of days between 1 and 3650.",
   "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, wird die Ausführung gestoppt.":
@@ -1233,6 +1274,7 @@ Object.assign(english, {
   Netzwerkzugriff: "Network access",
   "Außerhalb der Sandbox": "Outside the sandbox",
   "Administration im Gast": "Guest administration",
+  Pakete: "Packages",
   Maschine: "Machine",
   Maschinen: "Machines",
   "Übergeordneter Agent": "Parent agent",
@@ -1321,6 +1363,7 @@ Object.assign(english, {
   "Datei schreiben": "Write file",
   "Datei entfernen": "Remove file",
   "Dateien auflisten": "List files",
+  "Pakete installieren": "Install packages",
   "MicroVM prüfen": "Inspect MicroVM",
   "MicroVM zurücksetzen": "Reset MicroVM",
   "Python-Umgebung erstellen": "Create Python environment",
@@ -1331,6 +1374,8 @@ Object.assign(english, {
   "Als HTML exportieren": "Export as HTML",
   "HTML-Export fehlgeschlagen.": "HTML export failed.",
   Unterhaltungsaktionen: "Conversation actions",
+  "Aktueller Stand": "Current status",
+  "Kontextfenster fast voll": "Context window nearly full",
   "HTML-Export": "HTML export",
   "Thread auswählen": "Select thread",
   "Nicht im Export enthalten": "Not included in this export",
@@ -1422,11 +1467,9 @@ Object.assign(english, {
     "New agents use the main model for tasks and the auto-approver for permissions. Existing agents keep their models.",
   "Bearbeitet die Aufgabe": "Works on the task",
   "Prüft Aktionen und Zugriffe": "Reviews actions and access",
-  "Noch nicht ausgewählt": "Not selected yet",
   Ändern: "Change",
   Verwerfen: "Discard",
   "Nicht gespeicherte Änderungen": "Unsaved changes",
-  "Hauptmodell auswählen": "Choose main model",
   "Auto-Approver auswählen": "Choose auto-approver",
   "Verbinde einen Zugang, entdecke seine Modelle und wähle die Modelle für deine Agenten.":
     "Connect an account, explore its models and choose models for your agents.",
@@ -1521,11 +1564,17 @@ Object.assign(english, {
   "Unterhaltungen in {name}": "Conversations in {name}",
   "Noch keine Unterhaltungen": "No conversations yet",
   Aufschlüsselung: "Breakdown",
+  Summe: "Total",
   Legende: "Legend",
   "Projekte filtern": "Filter projects",
   "Projekt zum Umsortieren ziehen": "Drag to reorder project",
   Verwaltung: "Administration",
   "Allgemeine Einstellungen": "General settings",
+  Konto: "Account",
+  Konten: "Accounts",
+  Verbindungen: "Connections",
+  Modelle: "Models",
+  "Freigaben und Richtlinien": "Sharing and policies",
   "Persönliche Einstellungen": "Personal settings",
   "Admin-Einstellungen": "Admin settings",
   "Nur für Administratoren verfügbar.": "Only available to administrators.",
@@ -1608,9 +1657,7 @@ Object.assign(english, {
     "No valid review decision received.",
 });
 
-Object.assign(english, {
-  "Gespeicherten API-Token entfernen": "Remove saved API token",
-});
+Object.assign(english, {});
 
 Object.assign(germanErrors, {
   "OAuth client ID is required": "Die Client-ID der OAuth-App eingeben.",
@@ -1738,6 +1785,4 @@ Object.assign(english, {
   "Zu viele ausstehende Terminal-Eingaben. Verbindung beendet.":
     "Too much pending terminal input. Connection closed.",
   "Stopp angefordert.": "Stop requested.",
-  "Optionaler Token für GitHub-API-Werkzeuge. Die Repo-Auswahl verwendet die Git-Verbindung.":
-    "Optional token for GitHub API tools. Repository selection uses the Git connection.",
 });

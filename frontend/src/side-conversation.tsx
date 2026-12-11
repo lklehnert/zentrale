@@ -1,5 +1,14 @@
-import { Button, Modal } from "@heroui/react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@heroui/react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { createPortal } from "react-dom";
 
 import { AgentConversation } from "./agent-conversation";
 import { useAPI } from "./api";
@@ -31,7 +40,7 @@ function sideURL(agentId: string) {
   return url;
 }
 
-// The modal owns the socket and all its messages. No draft, input receipt or
+// The drawer owns the socket and all its messages. No draft, input receipt or
 // transcript entry survives closing, and reconnect never replays a question.
 export function SideConversation({
   agentId,
@@ -44,6 +53,7 @@ export function SideConversation({
 }) {
   const { t } = useI18n();
   const api = useAPI();
+  const heading = useId();
   const translator = useRef(t);
   translator.current = t;
   const [state, setState] = useState<State>("connecting");
@@ -242,137 +252,137 @@ export function SideConversation({
     return () => observer.disconnect();
   }, []);
 
-  return (
-    <Modal
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose();
+  return createPortal(
+    <section
+      role="dialog"
+      data-side-drawer
+      aria-labelledby={heading}
+      className="fixed inset-y-0 right-0 z-50 flex h-dvh w-[var(--side-drawer-width,100%)] flex-col overflow-hidden border-l border-border bg-surface shadow-xl"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          onClose();
+        }
       }}
     >
-      <Modal.Backdrop isDismissable={false}>
-        <Modal.Container size="full" scroll="inside">
-          <Modal.Dialog className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-surface p-0">
-            <Modal.Header className="shrink-0 border-b border-border px-4 py-3 sm:px-6 lg:px-8">
-              <div className="mx-auto flex w-full max-w-[96rem] items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <Modal.Heading>{t("Nebenfrage (/side)")}</Modal.Heading>
-                  <p className="text-xs text-muted">
-                    {t("Nur lesender Zugriff · temporär")}
-                  </p>
-                </div>
-                <Button variant="ghost" className="min-h-11" onPress={onClose}>
-                  {t("Schließen")}
-                </Button>
+      <header className="shrink-0 border-b border-border px-4 py-3">
+        <div className="mx-auto flex w-full max-w-[96rem] items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id={heading} className="font-semibold">
+              {t("Nebenfrage (/side)")}
+            </h2>
+            <p className="text-xs text-muted">
+              {t("Nur lesender Zugriff · temporär")}
+            </p>
+          </div>
+          <Button variant="ghost" className="min-h-11" onPress={onClose}>
+            {t("Schließen")}
+          </Button>
+        </div>
+      </header>
+      <div
+        ref={scroll}
+        role="region"
+        aria-label={t("Nebenunterhaltung")}
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4"
+        onScroll={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          const atEnd = scrollHeight - scrollTop - clientHeight <= 2;
+          followsOutput.current = atEnd;
+          setFollowing(atEnd);
+        }}
+      >
+        <div
+          ref={transcript}
+          className="mx-auto min-w-0 max-w-[96rem] py-6 sm:py-8"
+        >
+          {messages.length > 0 ? (
+            <AgentConversation messages={messages} working={busy} />
+          ) : (
+            state === "ready" && (
+              <div className="flex min-h-[calc(100dvh-19rem)] flex-col items-center justify-center px-3 py-8 text-center">
+                <h2 className="text-2xl font-medium tracking-tight">
+                  {t("Was möchtest du zum Hauptthread wissen?")}
+                </h2>
               </div>
-            </Modal.Header>
-            <div
-              ref={scroll}
-              role="region"
-              aria-label={t("Nebenunterhaltung")}
-              tabIndex={0}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 lg:px-8"
-              onScroll={(event) => {
-                const { scrollHeight, scrollTop, clientHeight } =
-                  event.currentTarget;
-                const atEnd = scrollHeight - scrollTop - clientHeight <= 2;
-                followsOutput.current = atEnd;
-                setFollowing(atEnd);
-              }}
+            )
+          )}
+          {busy && (
+            <WorkingIndicator
+              label={t(
+                exchanges.at(-1)?.answer
+                  ? "Schreibt …"
+                  : "Antwort wird vorbereitet …",
+              )}
+            />
+          )}
+          {state === "connecting" && (
+            <WorkingIndicator label={t("Nebenunterhaltung wird geöffnet …")} />
+          )}
+          {state === "closed" && (
+            <p role="status" className="text-sm text-muted">
+              {t(
+                "Nebenunterhaltung beendet. Für weitere Fragen den Drawer neu öffnen.",
+              )}
+            </p>
+          )}
+        </div>
+      </div>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          submit(question);
+        }}
+        className="shrink-0 bg-surface px-4 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="relative mx-auto max-w-[96rem]">
+          {!following && (
+            <Button
+              isIconOnly
+              size="sm"
+              aria-label={t("Zu neuesten Einträgen ↓")}
+              className="absolute -top-10 right-1.5 size-8 min-h-8 min-w-8 rounded-full border border-border bg-surface text-muted shadow-none"
+              variant="secondary"
+              onPress={latest}
             >
-              <div
-                ref={transcript}
-                className="mx-auto min-w-0 max-w-[96rem] py-6 sm:py-8"
-              >
-                {messages.length > 0 ? (
-                  <AgentConversation messages={messages} working={busy} />
-                ) : (
-                  state === "ready" && (
-                    <div className="flex min-h-[calc(100dvh-19rem)] flex-col items-center justify-center px-3 py-8 text-center">
-                      <h2 className="text-2xl font-medium tracking-tight">
-                        {t("Was möchtest du zum Hauptthread wissen?")}
-                      </h2>
-                    </div>
-                  )
-                )}
-                {busy && (
-                  <WorkingIndicator
-                    label={t(
-                      exchanges.at(-1)?.answer
-                        ? "Schreibt …"
-                        : "Antwort wird vorbereitet …",
-                    )}
-                  />
-                )}
-                {state === "connecting" && (
-                  <WorkingIndicator
-                    label={t("Nebenunterhaltung wird geöffnet …")}
-                  />
-                )}
-                {state === "closed" && (
-                  <p role="status" className="text-sm text-muted">
-                    {t(
-                      "Nebenunterhaltung beendet. Für weitere Fragen das Modal neu öffnen.",
-                    )}
-                  </p>
-                )}
-              </div>
-            </div>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                submit(question);
+              <Icon name="down" className="size-3.5" />
+            </Button>
+          )}
+          <Failure message={error} />
+          <div className="flex items-end gap-3">
+            <ChatInput
+              autoFocus
+              label={t("Frage zum Hauptthread")}
+              placeholder={t("Was möchtest du wissen?")}
+              value={question}
+              onChange={setQuestion}
+              isDisabled={state === "closed"}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  submit(question);
+                }
               }}
-              className="shrink-0 bg-surface px-4 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8"
+            />
+            <Button
+              isIconOnly
+              type="submit"
+              className="min-h-11 min-w-11 shrink-0"
+              aria-label={t("Nebenfrage senden")}
+              isDisabled={state !== "ready" || busy || !question.trim()}
             >
-              <div className="relative mx-auto max-w-[96rem]">
-                {!following && (
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    aria-label={t("Zu neuesten Einträgen ↓")}
-                    className="absolute -top-10 right-1.5 size-8 min-h-8 min-w-8 rounded-full border border-border bg-surface text-muted shadow-none"
-                    variant="secondary"
-                    onPress={latest}
-                  >
-                    <Icon name="down" className="size-3.5" />
-                  </Button>
-                )}
-                <Failure message={error} />
-                <div className="flex items-end gap-3">
-                  <ChatInput
-                    autoFocus
-                    label={t("Frage zum Hauptthread")}
-                    placeholder={t("Was möchtest du wissen?")}
-                    value={question}
-                    onChange={setQuestion}
-                    isDisabled={state === "closed"}
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === "Enter" &&
-                        !event.shiftKey &&
-                        !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault();
-                        submit(question);
-                      }
-                    }}
-                  />
-                  <Button
-                    isIconOnly
-                    type="submit"
-                    className="min-h-11 min-w-11 shrink-0"
-                    aria-label={t("Nebenfrage senden")}
-                    isDisabled={state !== "ready" || busy || !question.trim()}
-                  >
-                    <Icon name="arrow" />
-                  </Button>
-                </div>
-              </div>
-            </form>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </Modal>
+              <Icon name="arrow" />
+            </Button>
+          </div>
+        </div>
+      </form>
+    </section>,
+    document.body,
   );
 }

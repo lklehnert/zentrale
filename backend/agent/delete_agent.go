@@ -3,8 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
-	"time"
+	"log/slog"
 
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -49,72 +50,93 @@ func (engine *Engine) AgentRemovalBusy(agentID string) (bool, error) {
 	return err == nil && engine.agentsAreBusy(selected), err
 }
 
-func (engine *Engine) deleteAgent(agentID string) error {
+func (engine *Engine) deleteAgent(agentID string, stopRunning bool) error {
 	selected, err := engine.agentRemovalTargets(agentID)
 	if err != nil {
 		return err
 	}
-	if engine.agentsAreBusy(selected) {
+	if !stopRunning && engine.agentsAreBusy(selected) {
 		return errors.New("stop the agent and its jobs before removing it")
 	}
-	return engine.removeAgentRecords(agentID, selected)
-}
-
-// StopAndDeleteAgent requires the user's confirmation. Hold configMu only for
-// lifecycle transitions so canceled workers can finish and other requests run.
-func (engine *Engine) StopAndDeleteAgent(ctx context.Context, agentID string) error {
-	engine.configMu.Lock()
-	if err := engine.ctx.Err(); err != nil {
-		engine.configMu.Unlock()
+	ids := make([]string, 0, len(selected))
+	for id := range selected {
+		ids = append(ids, id)
+	}
+	// Recovery registers daemon jobs before serving mutations, so the live
+	// registry supplies stop intent without touching any historical job rows.
+	var stops []datastore.ResourceWrite
+	var cancelJobs []context.CancelFunc
+	engine.mu.Lock()
+	for _, job := range engine.jobs {
+		job.mu.Lock()
+		if selected[job.job.AgentID] {
+			stops = append(stops, jobStopWrite(job.job))
+			cancelJobs = append(cancelJobs, job.cancel)
+		}
+		job.mu.Unlock()
+	}
+	engine.mu.Unlock()
+	if err := engine.Store.BeginAgentDeletion(ids, stops); err != nil {
 		return err
 	}
-	selected, err := engine.agentRemovalTargets(agentID)
-	if err != nil {
-		engine.configMu.Unlock()
-		return err
-	}
+	engine.mu.Lock()
 	for id := range selected {
 		engine.agentsRemoving.Store(id, true)
-	}
-	engine.workers.Add(1)
-	engine.configMu.Unlock()
-	defer engine.workers.Done()
-	defer func() {
-		for id := range selected {
-			engine.agentsRemoving.Delete(id)
+		if cancel := engine.running[id]; cancel != nil {
+			cancel()
 		}
-	}()
+	}
+	engine.mu.Unlock()
+	for _, cancel := range cancelJobs {
+		cancel()
+	}
+	engine.Emit("resources", "", map[string]string{"removedAgent": agentID})
+	engine.wakeDeletionCleanup()
+	return nil
+}
 
-	for id := range selected {
-		if err := engine.Stop(id); err != nil {
-			return err
-		}
+// StopAndDeleteAgent is the explicitly confirmed operation for running work.
+func (engine *Engine) StopAndDeleteAgent(agentID string) error {
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	if err := engine.ctx.Err(); err != nil {
+		return err
 	}
-	// A job whose daemon is unreachable keeps its independent job_stop receipt.
-	// runJob writes this before dropping its pin; removing history retains it.
-	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	poll := time.NewTicker(100 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		engine.configMu.Lock()
-		if err := engine.ctx.Err(); err != nil {
-			engine.configMu.Unlock()
-			return err
+	return engine.deleteAgent(agentID, true)
+}
+
+func (engine *Engine) purgeDeletedAgents() {
+	ids, err := engine.Store.PendingAgentDeletions(engine.ctx)
+	if err != nil && engine.ctx.Err() == nil {
+		slog.Warn("list pending agent deletions", "error", err)
+	}
+	for _, id := range ids {
+		if engine.ctx.Err() != nil {
+			return
 		}
-		if !engine.agentsAreBusy(selected) {
-			err := engine.removeAgentRecords(agentID, selected)
-			engine.configMu.Unlock()
-			return err
+		selected := map[string]bool{id: true}
+		engine.configMu.Lock()
+		busy := engine.agentsAreBusy(selected)
+		engine.configMu.Unlock()
+		if busy {
+			continue
+		}
+		if err := engine.Store.PurgeDeletedAgent(engine.ctx, id); err != nil {
+			if engine.ctx.Err() == nil {
+				slog.Warn("agent deletion cleanup will retry", "agent", id, "error", err)
+			}
+			continue
+		}
+		engine.configMu.Lock()
+		if engine.ctx.Err() == nil {
+			engine.mu.Lock()
+			delete(engine.stopRequested, id)
+			delete(engine.inputRevisions, id)
+			engine.mu.Unlock()
+			engine.agentsRemoving.Delete(id)
+			engine.scheduleRemovalCleanup(selected, "")
 		}
 		engine.configMu.Unlock()
-		select {
-		case <-wait.Done():
-			return errors.New("the agent is still stopping; retry removing it")
-		case <-engine.ctx.Done():
-			return engine.ctx.Err()
-		case <-poll.C:
-		}
 	}
 }
 
@@ -129,15 +151,11 @@ func (engine *Engine) removeAgentRecords(agentID string, selected map[string]boo
 	engine.mu.Lock()
 	for id := range selected {
 		delete(engine.stopRequested, id)
-		delete(engine.delegationRevisions, id)
 	}
 	engine.mu.Unlock()
 	engine.scheduleRemovalCleanup(selected, "")
 
 	engine.Emit("resources", "", map[string]string{"removedAgent": agentID})
-	for _, id := range ids {
-		engine.signalSubagentStatus(id)
-	}
 	return nil
 }
 
@@ -166,8 +184,7 @@ func (engine *Engine) scheduleRemovalCleanup(selected map[string]bool, projectID
 			if wait := previous[id]; wait != nil {
 				<-wait
 			}
-			engine.closeMCPServers(id)
-			engine.invalidate(id)
+
 			engine.releaseConnection(id)
 			engine.mu.Lock()
 			delete(engine.connections, id)

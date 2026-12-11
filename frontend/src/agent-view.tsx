@@ -16,7 +16,7 @@ import { Failure, Inspect, Loading, useAction } from "./ui";
 import { JobsPanel } from "./jobs-panel";
 import { AgentControls } from "./agent-controls";
 import { AgentConversation } from "./agent-conversation";
-import { ShortChatControls } from "./conversation-models";
+import { ConversationModelDialog } from "./conversation-models";
 import { ApproverLog } from "./approver-log";
 import { useTranscriptViewport } from "./transcript-viewport";
 import { useRoute } from "./navigation";
@@ -24,6 +24,8 @@ import { LiveAssistantResponse } from "./live-assistant-response";
 import { AgentComposer } from "./agent-composer";
 import { useStableValue } from "./stable-data";
 import { AgentGoal } from "./agent-goal";
+import { goalStatusLabels } from "./goal-format";
+import { Icon } from "./icons";
 import { downloadTranscript } from "./transcript-export";
 import {
   BranchableMessage,
@@ -32,8 +34,10 @@ import {
 } from "./conversation-branches";
 import { parseJSON } from "./agent-activity";
 import { record } from "./activity-values";
-import { SidebarToggle } from "./shell";
-import { ChangeReview } from "./change-review";
+import { ActionsMenu } from "./actions-menu";
+import { ChatHeader } from "./chat-header";
+import { ContextDetails } from "./context-window";
+import { ChangeReview, reviewFiles } from "./change-review";
 import { usePaletteCommands } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
@@ -66,6 +70,10 @@ export function AgentView({
 
   const api = useAPI();
   const user = useSessionUser();
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [chatDialog, setChatDialog] = useState<
+    "recap" | "models" | "context" | "branches" | null
+  >(null);
   const [review, setReview] = useState(false);
   const [recapJobId, setRecapJobId] = useState("");
   const { params } = useRoute();
@@ -97,21 +105,17 @@ export function AgentView({
     data?.agent ?? agents?.find((agent) => agent.id === agentId),
   );
   const conversationActions: MenuAction[] = [];
-  if (!readOnly && current?.status === "running") {
-    conversationActions.push({
-      id: "stop",
-      label: t("Stoppen"),
-      isDisabled: action.busy,
-      onAction: () =>
-        void action.run(() =>
-          api.mutate(
-            "mutation($agentId:String!){stopAgent(agentId:$agentId)}",
-            { agentId },
-            { announce: false },
-          ),
-        ),
-    });
-  }
+  const stop =
+    !readOnly && current?.role === "main" && current.status === "running"
+      ? () =>
+          void action.run(() =>
+            api.mutate(
+              "mutation($agentId:String!){stopAgent(agentId:$agentId)}",
+              { agentId },
+              { announce: false },
+            ),
+          )
+      : undefined;
   if (current) {
     conversationActions.push({
       id: "export-html",
@@ -164,6 +168,82 @@ export function AgentView({
       ? data?.questions.find((question) => question.status === "open")?.id
       : undefined;
   const canReview = Boolean(project && current && current.role !== "approver");
+  const goal = data?.goal;
+  const codexGoal = goal?.id.startsWith("codex-goal:") ? goal : null;
+  const reviewingGoal = data?.agentRunState?.phase === "goal_review";
+  const goalStatus = codexGoal
+    ? reviewingGoal && codexGoal.status === "active"
+      ? "reviewing"
+      : codexGoal.status
+    : "";
+  const goalLabel = goalStatus
+    ? t(goalStatusLabels[goalStatus] ?? goalStatus)
+    : t("Kein Codex-Ziel");
+  const goalShortcut = project && data && current?.role === "main" && (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="min-h-11 max-w-[34%] shrink-0 gap-1 px-2 text-xs text-muted"
+      aria-label={`${t("Zielstatus")} · ${goalLabel}`}
+      onPress={() => setChatDialog("recap")}
+    >
+      <Icon name="goal" className="size-4" />
+      <span className="truncate" title={codexGoal?.objective ?? goalLabel}>
+        {goalLabel}
+      </span>
+    </Button>
+  );
+  const hasChanges = useMemo(
+    () => reviewFiles(visibleMessages).size > 0,
+    [visibleMessages],
+  );
+  const reviewShortcut =
+    canReview && hasChanges ? (
+      <Button
+        size="sm"
+        variant="secondary"
+        className="min-h-11 shrink-0"
+        onPress={() => setReview(true)}
+      >
+        {t("Änderungen")}
+      </Button>
+    ) : null;
+  if (canReview)
+    conversationActions.push({
+      id: "changes",
+      label: t("Änderungen"),
+      onAction: () => setReview(true),
+    });
+  if (current)
+    conversationActions.push({
+      id: "context",
+      label: t("Kontextfenster"),
+      onAction: () => setChatDialog("context"),
+    });
+  if (
+    project &&
+    data &&
+    (current?.role === "main" || (current?.role === "subagent" && data.goal))
+  ) {
+    conversationActions.unshift({
+      id: "recap",
+      label: t("Aktueller Stand"),
+      onAction: () => setChatDialog("recap"),
+    });
+  }
+  if (!project && current) {
+    if (!readOnly)
+      conversationActions.unshift({
+        id: "models",
+        label: t("Modelle ändern"),
+        onAction: () => setChatDialog("models"),
+      });
+    conversationActions.push({
+      id: "branches",
+      label: t("Unterhaltungszweige"),
+      onAction: () => setChatDialog("branches"),
+    });
+  }
   const commands = useMemo(() => {
     const entries = [];
     if (canReview)
@@ -182,10 +262,7 @@ export function AgentView({
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
-        run: () =>
-          viewport.root.current
-            ?.querySelector<HTMLButtonElement>("[data-task-terminal]")
-            ?.click(),
+        run: () => setTerminalOpen(true),
       });
     return entries;
   }, [
@@ -195,7 +272,6 @@ export function AgentView({
     Boolean(onProjectDialog),
     readOnly,
     t,
-    viewport.root,
   ]);
   usePaletteCommands(commands);
   const recapJob = data?.jobs.find((job) => job.id === recapJobId);
@@ -254,7 +330,7 @@ export function AgentView({
   return (
     <section
       ref={viewport.root}
-      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-[var(--chat-header-space,6rem)]"
+      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-17"
       aria-label={current?.name || t("Agent")}
     >
       {project &&
@@ -265,78 +341,126 @@ export function AgentView({
         <AgentControls
           project={project}
           onProjectDialog={onProjectDialog}
-          headerRef={viewport.header}
           focusAgentSwitcher={Boolean(focusAgentSwitcher)}
           onAgentSwitcherFocus={onAgentSwitcherFocus}
-          onExport={exportHTML}
+          actions={conversationActions}
+          onStop={stop}
+          terminalOpen={terminalOpen}
+          onOpenTerminal={setTerminalOpen}
           branchSwitcher={branchSwitcher}
           current={current}
           agents={agents}
           onSelect={onSelect}
           action={action}
         >
-          {data?.goal &&
-            !["complete", "cancelled", "superseded"].includes(
-              data.goal.status,
-            ) &&
-            current?.role !== "approver" && (
-              <AgentGoal
-                compact
-                goal={data.goal}
-                working={current?.status === "running"}
-                reviewing={data.agentRunState?.phase === "goal_review"}
-                allowDiscard={current?.role === "main"}
-                allowResume={!policyBlocked}
-              />
-            )}
+          {goalShortcut}
+          {reviewShortcut}
         </AgentControls>
       ) : (
-        <header
-          ref={viewport.header}
-          className="sticky top-0 z-10 flex min-h-16 items-center gap-3 border-b border-border bg-surface"
+        <ChatHeader
+          status={current?.status}
+          onStop={stop}
+          busy={action.busy}
+          title={
+            <h1 className="truncate text-lg font-medium">
+              {current?.name || t("Kurzchat")}
+            </h1>
+          }
         >
-          <SidebarToggle iconOnly />
-          <ShortChatControls
-            agentId={agentId}
-            title={current?.name || t("Kurzchat")}
-            editableModel={!project && !readOnly}
-            actions={conversationActions}
-            menuDisabled={exportAction.busy}
-            branchSwitcher={branchSwitcher}
-          />
-        </header>
+          {goalShortcut}
+          {reviewShortcut}
+          {conversationActions.length > 0 && (
+            <ActionsMenu
+              label={t("Unterhaltungsaktionen")}
+              actions={conversationActions}
+              isDisabled={exportAction.busy}
+            />
+          )}
+        </ChatHeader>
       )}
-      {readOnly && data?.goal && current?.role === "main" && (
-        <AgentGoal
-          compact
-          readOnly
-          goal={data.goal}
-          working={current.status === "running"}
-          reviewing={data.agentRunState?.phase === "goal_review"}
+      {chatDialog === "models" && (
+        <ConversationModelDialog
+          agentId={agentId}
+          shortChat
+          onClose={() => setChatDialog(null)}
         />
       )}
+      {chatDialog === "branches" && (
+        <Inspect
+          title={t("Unterhaltungszweige")}
+          onClose={() => setChatDialog(null)}
+        >
+          {branchSwitcher}
+        </Inspect>
+      )}
+      {chatDialog === "context" && current && (
+        <Inspect
+          title={t("Kontextfenster")}
+          onClose={() => setChatDialog(null)}
+        >
+          <ContextDetails
+            agentId={current.id}
+            tokens={current.contextTokens}
+            limit={current.contextWindow}
+          />
+        </Inspect>
+      )}
+      {current?.contextWindow &&
+      (current.contextTokens ?? 0) >= 0.9 * current.contextWindow ? (
+        <p
+          role="status"
+          className="mx-auto mt-2 max-w-[96rem] text-sm text-muted"
+        >
+          <button
+            type="button"
+            className="min-h-11 underline"
+            onClick={() => setChatDialog("context")}
+          >
+            {t("Kontextfenster fast voll")}
+          </button>
+        </p>
+      ) : null}
       <Failure message={exportAction.error} />
       {project && current?.taskSources?.length ? (
         <div className="mx-auto mt-3 max-w-[96rem] space-y-2">
           <TaskSources sources={current.taskSources} />
         </div>
       ) : null}
-      {canReview && (
-        <div className="mx-auto max-w-[96rem] pt-3">
-          <Button size="sm" variant="secondary" onPress={() => setReview(true)}>
-            {t("Änderungen")}
-          </Button>
-        </div>
-      )}
-      {project && data && current?.role === "main" && user && (
-        <TaskRecap
-          key={`${user.id}:${agentId}`}
-          data={data}
-          messages={visibleMessages}
-          userId={user.id}
-          onJob={setRecapJobId}
-        />
-      )}
+      {project &&
+        data &&
+        (current?.role === "main" ||
+          (current?.role === "subagent" && data.goal)) && (
+          <TaskRecap
+            key={`${user?.id ?? ""}:${agentId}`}
+            open={chatDialog === "recap"}
+            onClose={() => setChatDialog(null)}
+            data={data}
+            messages={visibleMessages}
+            userId={user?.id}
+            onJob={(id) => {
+              setChatDialog(null);
+              setRecapJobId(id);
+            }}
+            goal={
+              goal ? (
+                <AgentGoal
+                  embedded
+                  readOnly={readOnly}
+                  goal={goal}
+                  saved={!codexGoal}
+                  working={current.status === "running"}
+                  reviewing={reviewingGoal}
+                  allowDiscard={current.role === "main"}
+                  allowResume={!policyBlocked}
+                />
+              ) : (
+                <p className="mb-4 text-sm text-muted">
+                  {t("Noch kein Ziel gesetzt")}
+                </p>
+              )
+            }
+          />
+        )}
       {canReview && review && (
         <Inspect title={t("Änderungen")} onClose={() => setReview(false)}>
           <ChangeReview
@@ -500,7 +624,6 @@ export function AgentView({
         <AgentComposer
           key={agentId}
           agentId={agentId}
-          current={current}
           inputs={inputs}
           following={viewport.following}
           latest={viewport.latest}
@@ -512,34 +635,9 @@ export function AgentView({
       {(readOnly || current?.role !== "main") && (
         <footer
           ref={viewport.readonlyBar}
-          className="fixed inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
+          className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
         >
           <p>{t("Dieser Verlauf ist schreibgeschützt.")}</p>
-          {!readOnly && !policyBlocked && current?.role === "subagent" && (
-            <Button
-              size="sm"
-              variant="secondary"
-              isPending={action.busy}
-              onPress={
-                current.status === "running"
-                  ? () =>
-                      action.run(() =>
-                        api.mutate(
-                          "mutation($agentId:String!){stopAgent(agentId:$agentId)}",
-                          { agentId },
-                          { announce: false },
-                        ),
-                      )
-                  : resume
-              }
-            >
-              {t(
-                current.status === "running"
-                  ? "Agent stoppen"
-                  : "Agent fortsetzen",
-              )}
-            </Button>
-          )}
         </footer>
       )}
       {inspectionDialog}

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chatActions, openChatContext } from "./fixtures/chat-actions";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { mkdir } from "node:fs/promises";
 
@@ -76,7 +77,7 @@ for (const variant of [
       const request = {
         action: name,
         arguments: JSON.stringify(args),
-        network: false,
+        network: name === "packages_install",
         justification: name === "exec" ? "Prüft das Beispielprogramm." : "",
       };
       const wire =
@@ -181,6 +182,12 @@ for (const variant of [
       "list_files",
       { path: "empty" },
       { result: { entries: [] } },
+      "chat",
+    );
+    action(
+      "packages_install",
+      { packages: ["python3", "git"] },
+      { result: { status: "running", jobId: "package-job" } },
       "chat",
     );
     action(
@@ -450,6 +457,26 @@ for (const variant of [
 
     await empty.press("Enter");
 
+    const packages = output.getByRole("button", {
+      name: new RegExp(label("Pakete installieren", "Install packages")),
+    });
+    await packages.press("Enter");
+
+    await expect(output.getByText("python3", { exact: true })).toBeVisible();
+    await expect(output.getByText("git", { exact: true })).toBeVisible();
+    await expect(
+      output
+        .getByLabel(
+          label(
+            "Aktionsdetails: Pakete installieren",
+            "Action details: Install packages",
+          ),
+          { exact: true },
+        )
+        .getByText(label("Netzwerkzugriff", "Network access"), { exact: true }),
+    ).toBeVisible();
+
+    await packages.press("Enter");
     await output
       .getByRole("button", {
         name: new RegExp(label("MicroVM prüfen", "Inspect MicroVM")),
@@ -496,12 +523,10 @@ for (const variant of [
       animations: "disabled",
     });
 
-    await page
-      .getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      })
-      .click();
-    dialog = page.getByRole("dialog");
+    await openChatContext(page);
+    dialog = page.getByRole("dialog", {
+      name: label("Kontextfenster", "Context window"),
+    });
 
     await expect(
       dialog.getByRole("heading", { name: /Freigaben|Approvals/ }),
@@ -519,11 +544,7 @@ for (const variant of [
     });
     await page.keyboard.press("Escape");
 
-    await expect(
-      page.getByRole("button", {
-        name: label("Kontextfenster", "Context window"),
-      }),
-    ).toBeFocused();
+    await expect(chatActions(page)).toBeFocused();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - innerWidth,

@@ -42,16 +42,11 @@ const agentsForRecoveryQuery = `SELECT json_object(
         WHERE ` + recoveryResources + ` AND kind IN ('agent','agent_input','goal','agent_stop')
     ) candidate
     JOIN resources agent ON agent.kind='agent' AND agent.id=candidate.agent_id
-    WHERE json_extract(agent.data,'$.role') IS NOT 'approver'
+    WHERE agent.data->>'role'='main' AND coalesce(agent.data->>'parentId','')=''
     ORDER BY agent.created_at,agent.id`
 
 // AgentsForRecovery includes persisted stop records even when their agents
 // have no open input, so later notifications respect the explicit stop.
 func (i *Instance) AgentsForRecovery() ([]map[string]any, error) {
 	return i.queryResources(agentsForRecoveryQuery)
-}
-
-func (i *Instance) SubagentsForApproverMigration() ([]map[string]any, error) {
-	return i.queryResources(`SELECT data FROM resources
-	    WHERE kind='agent' AND json_extract(data,'$.role')='subagent' ORDER BY created_at,id`)
 }

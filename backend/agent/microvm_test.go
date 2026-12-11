@@ -16,7 +16,7 @@ import (
 )
 
 func TestFullMicroVMHostFallsBackBeforeStartingWork(t *testing.T) {
-	for _, entryPoint := range []string{"connection", "job", "editor"} {
+	for _, entryPoint := range []string{"connection", "editor"} {
 		t.Run(entryPoint, func(t *testing.T) {
 			var peers []*testssh.Server
 			t.Cleanup(func() {
@@ -56,16 +56,13 @@ func TestFullMicroVMHostFallsBackBeforeStartingWork(t *testing.T) {
 							return 79
 						}
 						if strings.Contains(plain, " 'stage'") {
-							if entryPoint == "job" {
-								successfulAttempts.Add(1)
-							}
 							fmt.Fprintln(stdout, "/var/tmp/test/requests/0123456789abcdef0123456789abcdef")
 						} else {
 							successfulAttempts.Add(1)
 							fmt.Fprintln(stdout, `{"bootId":"replacement"}`)
 						}
 					case strings.Contains(plain, " 'reset'"),
-						strings.Contains(plain, " 'run'") && (id == "full" || entryPoint == "job"):
+						strings.Contains(plain, " 'run'") && id == "full":
 						t.Errorf("unexpected VM action for %s", id)
 						return 1
 					case strings.Contains(plain, " 'stop'"):
@@ -100,16 +97,6 @@ func TestFullMicroVMHostFallsBackBeforeStartingWork(t *testing.T) {
 				result := engine.CheckAgentConnection(ctx, record.ID)
 				if !result.Connected || result.Sandbox.MachineID != "vm-pool/available" {
 					t.Fatalf("connection did not recover: %+v", result)
-				}
-			case "job":
-				prepared, err := engine.prepareJobExecution(ctx, record, &executionRequest{Command: "echo once"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer prepared.connection.Close()
-				defer prepared.release()
-				if prepared.machine.ID != "vm-pool/available" {
-					t.Fatalf("job prepared on %s", prepared.machine.ID)
 				}
 			case "editor":
 				_, err := engine.withEditorEnvironment(ctx, project.ID, record.ID, func(
@@ -185,36 +172,6 @@ func TestAutomaticVMStopPreservesScopeAndDisk(t *testing.T) {
 	}
 }
 
-func TestMicroVMInspectionRequiresApproval(t *testing.T) {
-	var remoteCalls, approvals atomic.Int32
-	engine, record, _ := vmExecutionTestEngine(t, providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		approvals.Add(1)
-		return providers.Result{
-			Text:       `{"allowed":false,"reason":"test denial","blanket":false}`,
-			UsageKnown: true,
-		}, nil
-	}), func(_ string, _ io.Reader, _, _ io.Writer) int {
-		remoteCalls.Add(1)
-		return 0
-	})
-
-	call := providers.Call{
-		Name: "harness",
-		Arguments: map[string]any{
-			"action":        "microvm_info",
-			"arguments":     `{}`,
-			"justification": "test VM inspection",
-		},
-	}
-	if _, err := engine.dispatch(context.Background(), record, call); err == nil ||
-		!strings.Contains(err.Error(), "test denial") {
-		t.Fatalf("VM inspection bypassed approval: %v", err)
-	}
-	if approvals.Load() != 1 || remoteCalls.Load() != 0 {
-		t.Fatalf("denied inspection reached the SSH host: approvals=%d remote=%d", approvals.Load(), remoteCalls.Load())
-	}
-}
-
 func TestAgentMicroVMStartupFailureBlocksInference(t *testing.T) {
 	var providerCalls atomic.Int32
 	engine, record, _ := vmExecutionTestEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) {
@@ -241,7 +198,7 @@ func TestAgentMicroVMStartupFailureBlocksInference(t *testing.T) {
 		t.Fatal(final)
 	}
 
-	messages, err := engine.loadHistory(record.ID)
+	messages, err := engine.Store.MessageHistory(t.Context(), record.ID)
 	if err != nil || len(messages) != 1 || providerCalls.Load() != 0 {
 		t.Fatalf(
 			"broken guest consumed prompt or called provider: messages=%v provider=%d err=%v",

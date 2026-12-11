@@ -20,15 +20,12 @@ func TestPersonalProviderCannotReachLoopback(t *testing.T) {
 	defer server.Close()
 	client := New()
 	client.HTTP = server.Client()
-	for _, transport := range []string{"http", "websocket"} {
-		request := Request{
-			Config:        domain.Provider{OwnerID: "account", Kind: "openai", BaseURL: server.URL, ResponsesTransport: transport},
-			Model:         domain.LanguageModel{ID: "test"},
-			SingleAttempt: transport == "http",
-		}
-		if _, err := client.Complete(t.Context(), request); err == nil || calls.Load() != 0 {
-			t.Fatalf("%s reached loopback: calls=%d error=%v", transport, calls.Load(), err)
-		}
+	request := Request{
+		Config: domain.Provider{OwnerID: "account", Kind: "openai", BaseURL: server.URL},
+		Model:  domain.LanguageModel{ID: "test"},
+	}
+	if _, err := client.Complete(t.Context(), request); err == nil || calls.Load() != 0 {
+		t.Fatalf("personal inference reached loopback: calls=%d error=%v", calls.Load(), err)
 	}
 }
 
@@ -59,7 +56,7 @@ func TestFeatherlessRewriteBoundsOutputAndDoesNotRetry(t *testing.T) {
 		Model:           domain.LanguageModel{ID: "abacusai/Smaug-Humanizer"},
 		Messages:        []domain.Message{{Role: "user", Content: "Revise this sentence."}},
 		StopSequences:   []string{"<end_of_turn>"},
-		MaxOutputTokens: 4096, SingleAttempt: true,
+		MaxOutputTokens: 4096,
 	})
 	if err == nil || calls.Load() != 1 {
 		t.Fatalf("expected one Featherless request, got %d with error %v", calls.Load(), err)
@@ -89,7 +86,7 @@ func TestChatCompletionReportsTruncationAndRefusal(t *testing.T) {
 	}
 }
 
-func TestAllProviderProtocolsAndReplay(tool *testing.T) {
+func TestAuxiliaryProviderProtocolsAndUsage(tool *testing.T) {
 	tests := []struct{ kind, path, response string }{
 		{
 			"openai",
@@ -153,16 +150,7 @@ func TestAllProviderProtocolsAndReplay(tool *testing.T) {
 				Config:   domain.Provider{Kind: test.kind, BaseURL: server.URL, Credential: "secret"},
 				Model:    domain.LanguageModel{ID: "test-model"},
 				System:   "Test system",
-				Messages: []domain.Message{{Role: "user", Content: "List notes"}},
-				Tools: []Tool{
-					{
-						Name: "harness",
-						Schema: map[string]any{
-							"type":       "object",
-							"properties": map[string]any{},
-						},
-					},
-				},
+				Messages: []domain.Message{{Role: "user", Content: "Rewrite this"}},
 				CacheKey: "separate-agent-context",
 			}
 
@@ -171,10 +159,8 @@ func TestAllProviderProtocolsAndReplay(tool *testing.T) {
 				tool.Fatal(err)
 			}
 
-			if len(result.Calls) != 1 ||
-				result.Calls[0].Name != "harness" ||
-				result.Calls[0].Arguments["action"] != "note_list" {
-				tool.Fatalf("tool call: %+v", result)
+			if !result.UnexpectedToolCall {
+				tool.Fatalf("unsolicited tool call was not reported: %+v", result)
 			}
 
 			if result.InputTokens != 100 ||
@@ -192,40 +178,10 @@ func TestAllProviderProtocolsAndReplay(tool *testing.T) {
 				tool.Fatalf("cache metadata: %+v", result)
 			}
 
-			request.Messages = append(
-				request.Messages,
-				domain.Message{
-					Role: "assistant",
-					Wire: result.Wire,
-				},
-				domain.Message{
-					Role:     "tool",
-					CallID:   result.Calls[0].ID,
-					ToolName: "harness",
-					Content:  "[]",
-				},
-			)
-
-			if _, err := client.Complete(context.Background(), request); err != nil {
-				tool.Fatal(err)
-			}
-
-			replay := encodeWire(requests[1])
-			if !strings.Contains(replay, "[]") {
-				tool.Fatal("tool result not replayed")
-			}
-
 			if test.kind == "openai" && requests[0]["prompt_cache_key"] != "separate-agent-context" {
 				tool.Fatal("agent cache key missing")
 			}
 
-			if test.kind == "anthropic" && !strings.Contains(replay, "cache_control") {
-				tool.Fatal("Anthropic prompt caching missing")
-			}
-
-			if (test.kind == "gemini" || test.kind == "anthropic") && !strings.Contains(replay, "signature") {
-				tool.Fatal("provider reasoning signature lost during replay")
-			}
 		})
 	}
 }
@@ -286,15 +242,20 @@ func TestNativeAccountStreamingInference(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if result.Text != "OK" || result.InputTokens != 50 || !strings.Contains(result.Wire, "opaque") {
+	if result.Text != "OK" || result.InputTokens != 50 {
 		t.Fatalf("native response: %+v", result)
 	}
 
-	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.failed\"}\n\n"), streamRequest{protocol: protocolResponses}); err == nil {
+	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.failed\"}\n\n"), protocolResponses); err == nil {
 		t.Fatal("failed stream accepted")
 	}
 
-	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.created\"}\n\n"), streamRequest{protocol: protocolResponses}); err == nil {
+	if _, err := readProviderStream(strings.NewReader("data: {\"type\":\"response.created\"}\n\n"), protocolResponses); err == nil {
 		t.Fatal("truncated stream accepted")
 	}
+}
+
+func encodeWire(item any) string {
+	encoded, _ := json.Marshal(item)
+	return string(encoded)
 }

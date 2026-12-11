@@ -55,7 +55,6 @@ for (const failure of [
         status: {
           authenticated: false,
           needsSetup: false,
-          githubConnected: false,
           oidc: false,
         },
       },
@@ -96,7 +95,6 @@ test("a late unauthorized response cannot invalidate a newer login", async () =>
             status: {
               authenticated: true,
               needsSetup: false,
-              githubConnected: false,
             },
           },
         })
@@ -122,7 +120,6 @@ async function sessionFixture(page: Page) {
           status: {
             authenticated: state.authenticated,
             needsSetup: false,
-            githubConnected: false,
           },
         }
       : config;
@@ -230,7 +227,6 @@ test("a rejected WebSocket handshake rechecks credentials instead of reconnectin
           status: {
             authenticated: ++statusReads === 1,
             needsSetup: false,
-            githubConnected: false,
           },
         }
       : config;

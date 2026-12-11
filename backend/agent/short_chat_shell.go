@@ -1,0 +1,220 @@
+package agent
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
+	"github.com/lklehnert/zentrale/remote"
+)
+
+const shortChatShellTool = "run_code"
+
+var errShortChatVMUnavailable = errors.New("the short-chat MicroVM is unavailable for this turn; report the current result using existing files and wait for a new user message before running more commands")
+
+// Access is serialized by the short-chat owner's VM operation lock.
+type shortChatShellTurn struct {
+	recoveryAttempted bool
+	unavailable       bool
+}
+
+func shortChatShellTools() []providers.Tool {
+	return []providers.Tool{{
+		Name: shortChatShellTool,
+		Description: "Run a shell script offline in this short chat's isolated MicroVM when execution is needed. The first call starts the VM. " +
+			"The working directory persists across calls. Save files for the user there and use deliver_file to attach them. " +
+			"Selected attachments are available for this call under /tmp/attachments/<id>/<filename>.",
+		Schema: objectSchema(map[string]any{
+			"command":       textProperty("Shell script to execute in this chat's workspace"),
+			"attachmentIds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}, "command"),
+	}, {
+		Name:        domain.DeliverFileTool,
+		Description: "Attach a requested file from this short chat's workspace. The path is relative to the working directory. Limit: 25 MiB.",
+		Schema:      objectSchema(map[string]any{"path": textProperty("File path relative to this chat's workspace")}, "path"),
+	}}
+}
+
+func (engine *Engine) runShortChatShell(request context.Context, chat domain.Agent, turn *shortChatShellTurn, args map[string]any) (result remote.ShortChatShellResult, failure error) {
+	command := stringArg(args, "command")
+	if strings.TrimSpace(command) == "" || len(command) > 32768 || strings.ContainsRune(command, 0) {
+		return result, errors.New("provide a shell script of 1–32768 bytes without NUL")
+	}
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return result, err
+	}
+	var selected struct{ AttachmentIDs []string }
+	encoded, err := json.Marshal(args)
+	if err != nil || json.Unmarshal(encoded, &selected) != nil {
+		return result, errors.New("attachmentIds must be an array of attachment IDs")
+	}
+	attachments, err := engine.inputAttachments(chat, selected.AttachmentIDs)
+	if err != nil {
+		return result, err
+	}
+
+	ctx, cancel := context.WithTimeout(request, 5*time.Minute)
+	defer cancel()
+	ctx = remote.WithStartupProgress(ctx, func(phase string) {
+		_ = engine.setToolRunPhase(ctx, chat.ID, phase)
+	})
+	scope, directory := engine.shortChatWorkspace(chat)
+	entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
+	operation := entry.(*vmOperation)
+	remote.ReportStartupPhase(ctx, "waiting_runtime")
+	if err := operation.Lock(ctx); err != nil {
+		return result, err
+	}
+	defer operation.Unlock()
+	if turn.unavailable {
+		return result, errShortChatVMUnavailable
+	}
+	defer func() {
+		if errors.Is(failure, errShortChatVMUnavailable) {
+			turn.unavailable = true
+		}
+	}()
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return result, err
+	}
+	settings, err := engine.shortChatExecutionSettings()
+	if err != nil {
+		return result, err
+	}
+	machineID, poolID := settings.executionTarget()
+	if (machineID == "") == (poolID == "") {
+		return result, errors.New("short-chat execution requires one configured machine or pool")
+	}
+	if err := engine.expireShortChatVM(ctx, chat.ChatOwnerID, scope, settings.VMLifetimeDays); err != nil {
+		slog.Warn("short-chat MicroVM expiration failed", "chat", chat.ID, "error", err)
+		return result, errShortChatVMUnavailable
+	}
+	placement, pinned, err := engine.loadShortChatPlacement(chat.ChatOwnerID, machineID, poolID)
+	if err != nil {
+		return result, err
+	}
+
+	remote.ReportStartupPhase(ctx, "connecting")
+	var connection *remote.Connection
+	var machine domain.Machine
+	if machineID == remote.LocalShortChatMachineID {
+		connection, machine, err = remote.LocalShortChatConnection(engine.installationID)
+	} else {
+		target := domain.Project{ManagedWorkspace: true}
+		excluded := make(map[string]bool)
+		if machineID != "" {
+			target.MachineIDs = []string{machineID}
+		} else {
+			var pool domain.Pool
+			if err := engine.Store.Load("pool", poolID, &pool); err != nil {
+				return result, err
+			}
+			if pool.OwnerID != "" {
+				return result, errors.New("shared short chats require a global pool")
+			}
+			target.PoolIDs = []string{poolID}
+			for id, eligible := range remote.ShortChatPoolMembers(pool) {
+				if !eligible || pinned && id != placement.MemberID {
+					excluded[id] = true
+				}
+			}
+		}
+		connection, machine, err = engine.Remote.Connect(ctx, target, scope, placement.MemberID, excluded)
+		defer engine.Remote.Release(scope)
+	}
+	if err != nil {
+		if request.Err() != nil {
+			return result, request.Err()
+		}
+		slog.Warn("short-chat MicroVM connection failed", "chat", chat.ID, "error", err)
+		return result, errShortChatVMUnavailable
+	}
+	defer connection.Close()
+	machine, err = remote.ShortChatMachine(machine)
+	if err != nil {
+		return result, err
+	}
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return result, err
+	}
+
+	placement = shortChatVMPlacement{
+		TargetMachineID: machineID, TargetPoolID: poolID, MemberID: machine.ID, UsedAt: time.Now().UTC(),
+	}
+	if err := engine.Store.Save(shortChatVMKind, chat.ChatOwnerID, "", placement); err != nil {
+		return result, err
+	}
+	defer func() {
+		placement.UsedAt = time.Now().UTC()
+		if err := engine.Store.Save(shortChatVMKind, chat.ChatOwnerID, "", placement); err != nil {
+			slog.Warn("update short-chat VM activity", "error", err)
+		}
+	}()
+
+	var input io.Reader
+	if len(attachments) != 0 {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		input = reader
+		go func() {
+			_ = writer.CloseWithError(engine.writeShortChatAttachments(writer, chat.ID, attachments))
+		}()
+	}
+	result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
+	var recovery *remote.VMRecoveryRequired
+	if !turn.recoveryAttempted && errors.As(err, &recovery) && recovery.Reason == "unresponsive" && ctx.Err() == nil {
+		// stage reported that the guest had no attached jobs. Retry only this
+		// unstaged invocation, keeping its input and the VM's workspace intact.
+		turn.recoveryAttempted = true
+		remote.ReportStartupPhase(ctx, "recovering_sandbox")
+		stop, cancel := context.WithTimeout(ctx, 20*time.Second)
+		stopErr := remote.StopShortChatVM(stop, connection, machine, scope)
+		cancel()
+		if stopErr == nil {
+			result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
+		} else {
+			err = fmt.Errorf("stop unresponsive short-chat MicroVM: %w", stopErr)
+		}
+	}
+	if err != nil {
+		if request.Err() != nil {
+			return result, request.Err()
+		}
+		slog.Warn("short-chat MicroVM shell failed", "chat", chat.ID, "error", err)
+		if errors.Is(err, remote.ErrShortChatShellTimeout) {
+			return result, err
+		}
+		return result, errShortChatVMUnavailable
+	}
+	result.Output, _ = outputPreview(result.Output, 8192)
+	return result, nil
+}
+
+func (engine *Engine) writeShortChatAttachments(output io.Writer, chatID string, attachments []domain.Attachment) error {
+	archive := tar.NewWriter(output)
+	for _, attachment := range attachments {
+		name, err := attachmentFilename(attachment.Name)
+		if err != nil || !inputIDPattern.MatchString(attachment.ID) {
+			return errors.New("invalid chat attachment name or ID")
+		}
+		_, data, err := engine.Store.Attachment(chatID, attachment.ID)
+		if err != nil || int64(len(data)) != attachment.Size {
+			return errors.New("chat attachment is unavailable")
+		}
+		if err := archive.WriteHeader(&tar.Header{Name: attachment.ID + "/" + name, Mode: 0600, Size: attachment.Size}); err != nil {
+			return err
+		}
+		if _, err := archive.Write(data); err != nil {
+			return err
+		}
+	}
+	return archive.Close()
+}

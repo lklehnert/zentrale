@@ -1,4 +1,4 @@
-// Package agent coordinates inference, independent approval contexts and tools.
+// Package agent coordinates conversations, workspaces and application tools.
 package agent
 
 import (
@@ -37,36 +37,13 @@ func JSON(value any) string {
 	return string(encoded)
 }
 
-type grant struct {
-	Path      string
-	Hash      string
-	MachineID string
-
-	Revision approvalRevision
-}
-
 type runningJob struct {
 	cancel context.CancelFunc
-	done   chan struct{}
 
 	mu                sync.Mutex
 	job               domain.Job
 	terminationReason string
-	input             *jobInput
-	output            *remote.OutputBuffer
-	changed           chan struct{}
-
-	execution       executionRequest
-	sandbox         string
-	yielded         bool
-	connection      *remote.Connection
-	launchDirectory string
-	daemonReceipt   *daemonJobReceipt
-	daemonInput     func(context.Context, []byte, bool) error
-	inputReady      chan struct{}
-
-	inputHistory        []string
-	inputHistoryOmitted bool
+	sandbox           string
 }
 
 // Engine owns application-wide work. configMu serializes configuration and
@@ -104,40 +81,35 @@ type Engine struct {
 	workers  sync.WaitGroup
 	runOwner string
 
-	mu                   sync.Mutex
-	running              map[string]context.CancelFunc
-	wake                 map[string]chan struct{}
-	inputRevisions       map[string]uint64
-	instructionRevisions map[string]uint64
-	delegationRevisions  map[string]uint64
-	stopRequested        map[string]bool
-	subagentWatches      map[string]map[chan struct{}]struct{}
-	pendingChildReports  map[string]map[string]string // Parent -> child's latest report committed during sampling.
-	activeSampling       map[string]*agentSampling
-	agentsRemoving       sync.Map // Agent ID -> pending confirmed removal.
+	mu             sync.Mutex
+	running        map[string]context.CancelFunc
+	inputRevisions map[string]uint64
 
-	jobs       map[string]*runningJob
-	mcpServers map[string]*mcpServer
-	grants     map[string]map[string]grant
+	stopRequested map[string]bool
+
+	agentsRemoving sync.Map // Agent ID -> pending confirmed removal.
+
+	jobs map[string]*runningJob
 
 	subscribers   map[chan domain.Event]bool
-	liveResponses map[string]domain.LiveResponse
+	liveResponses map[liveResponseKey]domain.LiveResponse
 
-	configMu            sync.Mutex
-	projectGates        keylock.Group
-	projectOperations   map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
-	projectDeletionWake chan struct{}
-	attachmentGate      chan struct{}
-	sideSlots           chan struct{}
-	openSideThreads     sync.Map // Side thread ID -> locally open session.
-	questionMu          sync.Mutex
-	teamworkMu          sync.Mutex // Short atomic board transitions, never inference or remote work.
-	reviewGates         sync.Map   // Shared approver ID -> cancellable review semaphore.
-	inferenceMu         sync.Mutex
-	inferencePrefixes   map[string]inferencePrefix
-	usageReservations   usageReservations
-	clarificationMu     sync.Mutex
-	sandboxMu           sync.Mutex
+	configMu             sync.Mutex
+	projectGates         keylock.Group
+	projectOperations    map[string]domain.Project // Protected by configMu; remote Git operations release the global mutex.
+	shortChatEmailWake   chan struct{}
+	pendingDeletionWake  chan struct{}
+	attachmentGate       chan struct{}
+	sideSlots            chan struct{}
+	questionGates        keylock.Group
+	codexQuestionWake    sync.Map // Chat ID -> wakeup for its pending Codex request.
+	codexSteerWake       sync.Map // Chat ID -> new input for the current Codex turn.
+	codexActivityImports keylock.Group
+	questionMu           sync.Mutex
+
+	usageReservations usageReservations
+
+	sandboxMu sync.Mutex
 
 	sourcePreparations sync.Map // Workspace directory -> checkout semaphore.
 	vmOperations       sync.Map // Main agent and machine -> environment lifecycle.
@@ -149,7 +121,11 @@ type Engine struct {
 }
 
 func New(store *datastore.Instance, providerClient providers.Client) (*Engine, error) {
-	return newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+	if err == nil {
+		engine.workers.Go(engine.superviseShortChatEmail)
+	}
+	return engine, err
 }
 
 func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager) (*Engine, error) {
@@ -160,38 +136,37 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	ctx, cancel := context.WithCancel(context.Background())
 	hostedClient := hosted.NewWithPredictionStore(store)
 	engine := &Engine{
-		installationID:       installationID,
-		Store:                store,
-		connections:          make(map[string]*agentConnection),
-		preparing:            make(map[string]int),
-		editorPreparing:      make(map[string]int),
-		projectDeletionWake:  make(chan struct{}, 1),
-		catalogRevisions:     make(map[string]uint64),
-		Provider:             providerClient,
-		Catalog:              modelcatalog.New(),
-		AccountLogin:         providerlogin.New(),
-		GitForge:             gitforge.New(store),
-		HuggingFace:          huggingface.New(store),
-		hosted:               hostedClient,
-		deployModal:          hosted.DeployModalHumanizer,
-		modalDeployments:     make(map[string]*modalDeployment),
-		Remote:               remoteManager,
-		ctx:                  ctx,
-		runOwner:             NewID(),
-		attachmentGate:       make(chan struct{}, 1),
-		sideSlots:            make(chan struct{}, 8),
-		cancel:               cancel,
-		running:              make(map[string]context.CancelFunc),
-		wake:                 make(map[string]chan struct{}),
-		inputRevisions:       make(map[string]uint64),
-		instructionRevisions: make(map[string]uint64),
-		stopRequested:        make(map[string]bool),
-		jobs:                 make(map[string]*runningJob),
-		mcpServers:           make(map[string]*mcpServer),
-		grants:               make(map[string]map[string]grant),
-		movingProjects:       make(map[string]bool),
-		subscribers:          make(map[chan domain.Event]bool),
-		liveResponses:        make(map[string]domain.LiveResponse),
+		installationID:      installationID,
+		Store:               store,
+		connections:         make(map[string]*agentConnection),
+		preparing:           make(map[string]int),
+		editorPreparing:     make(map[string]int),
+		shortChatEmailWake:  make(chan struct{}, 1),
+		pendingDeletionWake: make(chan struct{}, 1),
+		catalogRevisions:    make(map[string]uint64),
+		Provider:            providerClient,
+		Catalog:             modelcatalog.New(),
+		AccountLogin:        providerlogin.New(),
+		GitForge:            gitforge.New(store),
+		HuggingFace:         huggingface.New(store),
+		hosted:              hostedClient,
+		deployModal:         hosted.DeployModalHumanizer,
+		modalDeployments:    make(map[string]*modalDeployment),
+		Remote:              remoteManager,
+		ctx:                 ctx,
+		runOwner:            NewID(),
+		attachmentGate:      make(chan struct{}, 1),
+		sideSlots:           make(chan struct{}, 8),
+		cancel:              cancel,
+		running:             make(map[string]context.CancelFunc),
+		inputRevisions:      make(map[string]uint64),
+
+		stopRequested: make(map[string]bool),
+		jobs:          make(map[string]*runningJob),
+
+		movingProjects: make(map[string]bool),
+		subscribers:    make(map[chan domain.Event]bool),
+		liveResponses:  make(map[liveResponseKey]domain.LiveResponse),
 	}
 	engine.Editors = remote.NewEditors(engine.Remote, func(session domain.EditorSession) {
 		engine.scheduleVMIdleCheck(remote.EditorScopeID(session.ProjectID, session.AgentID))
@@ -201,8 +176,9 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		name string
 		run  func() error
 	}{
-		{"shared_approvers", engine.migrateSharedApprovers},
 		{"interrupted_work", engine.recoverInterruptedWork},
+		{"interrupted_chat_turns", store.CloseInterruptedCodexWork},
+		{"deleted_codex_state", store.PruneCodexState},
 		{"editors", engine.Editors.Restore},
 		{"daemon_jobs", engine.recoverDaemonJobs},
 		{"logins", engine.recoverLoginProtocols},
@@ -222,9 +198,8 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	}
 	slog.Info("Zentrale recovery complete", "phases_ms", timings)
 	engine.workers.Go(engine.superviseVMs)
-	engine.workers.Go(engine.prewarmLocalShortChatBase)
 	engine.workers.Go(engine.cleanupDeletedVMs)
-	engine.workers.Go(engine.purgeDeletedProjects)
+	engine.workers.Go(engine.purgeDeletedResources)
 	engine.workers.Go(engine.superviseDaemonStops)
 	engine.workers.Go(func() { hostedClient.RecoverPredictions(ctx) })
 
@@ -291,7 +266,7 @@ func (engine *Engine) Close() {
 	}
 
 	engine.mu.Unlock()
-	engine.closeMCPServers("")
+
 	engine.Editors.Close()
 	engine.workers.Wait()
 	engine.mu.Lock()

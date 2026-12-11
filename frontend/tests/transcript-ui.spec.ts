@@ -1,3 +1,4 @@
+import { openVMTerminal } from "./fixtures/chat-actions";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { installPushFixture } from "./fixtures/push-fixture";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
@@ -129,6 +130,47 @@ async function fixture(
   };
 }
 
+test("agent replies render TeX without interpreting code or prices", async ({
+  page,
+}) => {
+  const interval = String.raw`0{,}590040 \le p_c \le 0{,}59750453125`;
+  const reply = [
+    String.raw`Die Grenzen sind \(${interval}\), mit einem \(2\times2\)-Rechteck.`,
+    "Die Rechnung $x_1+x_2$ kostet zwischen $5 und $10.",
+    "",
+    String.raw`\[`,
+    String.raw`\frac{1}{2}`,
+    String.raw`\]`,
+    "",
+    "$$",
+    String.raw`\sum_{i=1}^{n} x_i`,
+    "$$",
+    "",
+    "TeX als Code `" + String.raw`\(x_0\)` + "`.",
+    "",
+    "```tex",
+    "$$x^2$$",
+    "```",
+    "",
+    String.raw`Ungültiger Befehl \(\frac\).`,
+  ].join("\n");
+  await fixture(page, [message("math", "assistant", reply, 1)]);
+
+  await expect(page.locator(".katex")).toHaveCount(5);
+  await expect(page.locator(".katex-display")).toHaveCount(2);
+  await expect(page.locator(".katex-mathml annotation").first()).toHaveText(
+    interval,
+  );
+  await expect(
+    page.getByText("kostet zwischen $5 und $10.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.locator("p code")).toHaveText(String.raw`\(x_0\)`);
+  await expect(page.locator("pre code")).toHaveText("$$x^2$$");
+  await expect(
+    page.getByText(String.raw`\(\frac\)`, { exact: true }),
+  ).toBeVisible();
+});
+
 test("missing terminal and highlighter chunks leave the conversation usable", async ({
   page,
 }) => {
@@ -148,8 +190,9 @@ test("missing terminal and highlighter chunks leave the conversation usable", as
   await expect(page.locator("pre").getByText("print(42)")).toBeVisible();
   await expect(page.locator(".syntax-highlight")).toHaveCount(0);
   await page
-    .getByRole("button", { name: "Terminal in der VM öffnen", exact: true })
+    .getByRole("button", { name: "Benachrichtigung schließen", exact: true })
     .click();
+  await openVMTerminal(page);
   const unavailable = page.getByRole("alert").filter({
     hasText: "Terminal konnte nicht geladen werden.",
   });
@@ -172,6 +215,16 @@ test("completed goals stay between their historical messages after new output an
     message("after", "user", "Neue Arbeit nach dem Abschluss", 3),
   ];
   const state = await fixture(page, messages, [completed]);
+  const goalShortcut = page.locator("[data-chat-header]").getByRole("button", {
+    name: "Zielstatus · Kein Codex-Ziel",
+  });
+  await expect(goalShortcut).toBeVisible();
+  await goalShortcut.click();
+  const recap = page.getByRole("dialog");
+  await expect(recap.getByRole("region", { name: "Zielstatus" })).toContainText(
+    "Gespeichertes Arbeitsziel",
+  );
+  await recap.getByRole("button", { name: "Schließen", exact: true }).click();
   const timeline = page.getByRole("list", {
     name: "Nachrichten und Werkzeugaktivität",
   });
@@ -297,19 +350,24 @@ test("failed command output stays inside its disclosure and is not duplicated", 
 });
 
 test("web search shows a readable list of linked sources", async ({ page }) => {
-  const call = message("search-call", "assistant", "", 1);
-  call.wire = JSON.stringify([
-    {
-      type: "function_call",
-      call_id: "search-1",
-      name: "web_search",
-      arguments: '{"query":"Port history"}',
-    },
-  ]);
-  const result = message(
-    "search-result",
-    "tool",
-    JSON.stringify({
+  const search = message("search-1", "tool", '{"status":"running"}', 1);
+  search.callId = search.id;
+  search.toolName = "web_search";
+  search.wire = JSON.stringify({
+    id: search.id,
+    name: search.toolName,
+    arguments: { query: "Port history" },
+  });
+  const messages = [search];
+  const { refresh } = await fixture(page, messages);
+  const step = page.getByRole("button", {
+    name: /Im Web suchen.*Port history/,
+  });
+  await expect(step).toContainText("Arbeitet");
+
+  messages[0] = {
+    ...search,
+    content: JSON.stringify({
       result: {
         source: "Example Search",
         results: [
@@ -326,15 +384,12 @@ test("web search shows a readable list of linked sources", async ({ page }) => {
         ],
       },
     }),
-    2,
-  );
-  result.callId = "search-1";
-  result.toolName = "web_search";
-  await fixture(page, [call, result]);
+  };
+  await refresh();
 
-  await page
-    .getByRole("button", { name: /Im Web suchen.*Port history/ })
-    .click();
+  await expect(step).toHaveCount(1);
+  await expect(step).toContainText("Abgeschlossen");
+  await step.click();
   const results = page.getByRole("list", { name: "Suchergebnisse" });
   await expect(results.getByRole("listitem")).toHaveCount(2);
   await expect(

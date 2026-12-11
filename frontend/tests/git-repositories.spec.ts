@@ -68,7 +68,7 @@ test("GitHub workflow reauthorization is visible and clears after consent", asyn
     if (query.includes("sidebarAgents")) return send({ sidebarAgents: [] });
     return send({});
   });
-  await page.goto("/#/settings");
+  await page.goto("/#/settings/connections");
   const notice = page.getByText(
     "Authorize the GitHub connection again to allow changes to GitHub Actions workflows.",
   );

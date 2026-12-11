@@ -2,12 +2,9 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,28 +12,10 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-type inferencePrefix struct {
-	id                 string
-	configuration      [32]byte
-	messages           [][32]byte
-	projectStart       int
-	observationAnchors []string
-	model              domain.ModelChoice
-}
-
-func (engine *Engine) newProjectPrompt(agentID string, model domain.ModelChoice) *projectPrompt {
-	engine.inferenceMu.Lock()
-	defer engine.inferenceMu.Unlock()
-	if previous, found := engine.inferencePrefixes[agentID+":main"]; found && previous.model == model {
-		return &projectPrompt{start: previous.projectStart, observationAnchors: slices.Clone(previous.observationAnchors)}
-	}
-	return &projectPrompt{start: -1}
-}
-
 // Installation-wide requests use a destination chosen in global settings rather
 // than a conversation model, so per-scope model presets do not apply to them.
 func installationWideDestination(purpose string) bool {
-	return purpose == "humanizer" || purpose == "policy_handover"
+	return purpose == "humanizer"
 }
 
 func (engine *Engine) completeModel(ctx context.Context, agentID, purpose string, request providers.Request) (providers.Result, error) {
@@ -58,12 +37,6 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 			return providers.Result{}, fmt.Errorf("load inference agent: %w", err)
 		}
 		record.ID = agentID
-		// Admit the inference against the current selection before reserving usage.
-		// A change after admission takes effect at the next request boundary.
-		if snapshot, ok := ctx.Value(conversationModelSnapshotKey{}).(conversationModelSnapshot); ok &&
-			snapshot.agentID == agentID && snapshot.choice != agentModelChoice(record) {
-			return providers.Result{}, errConversationModelChanged
-		}
 		if request.Config.OwnerID != "" {
 			owner, err := engine.conversationOwner(record)
 			if err != nil || owner != request.Config.OwnerID {
@@ -79,7 +52,7 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 		}
 	}
 
-	settle, err := engine.reserveInferenceUsage(ctx, record, purpose, &request, boundsOutput)
+	settle, err := engine.reserveInferenceUsage(ctx, record, &request, boundsOutput)
 	if err != nil {
 		return providers.Result{}, err
 	}
@@ -87,76 +60,15 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 	if settle != nil {
 		defer func() { settle(settled) }()
 	}
-	if err := engine.admitSamplingRequest(ctx, request.SingleAttempt); err != nil {
+	if err := ctx.Err(); err != nil {
 		return providers.Result{}, err
 	}
 
 	started := time.Now()
 	trace := domain.InferenceTrace{ID: NewID(), AgentID: agentID, ProviderID: request.Config.ID, ModelID: request.Model.ID,
 		Purpose: purpose, ReasoningLevel: request.ReasoningLevel, CreatedAt: started.UTC(), MessageCount: len(request.Messages), Attempts: []domain.InferenceAttempt{},
-		EstimatedSystemTokens: (len(request.System) + 3) / 4, EstimatedToolTokens: (len(JSON(request.Tools)) + 3) / 4}
-	account := request.Config.Credential
-	if request.Config.OAuth != nil {
-		account = request.Config.OAuth.AccountID
-		if account == "" {
-			account = request.Config.OAuth.AccessToken
-		}
-	}
-	prefix := inferencePrefix{id: trace.ID, projectStart: -1, configuration: sha256.Sum256([]byte(JSON([]any{
-		request.Config.ID, request.Config.BaseURL, request.Config.AuthMode, request.Config.ResponsesTransport, request.Config.PromptCacheMode, account, request.Model.ID,
-		request.ReasoningLevel, request.System, request.Tools, request.OutputSchema,
-	})))}
-	var prompt *projectPrompt
-	if purpose == "main" {
-		prompt, _ = ctx.Value(projectPromptKey{}).(*projectPrompt)
-		if prompt != nil {
-			prefix.projectStart = prompt.start
-			prefix.observationAnchors = slices.Clone(prompt.observationAnchors)
-			prefix.model = domain.ModelChoice{ProviderID: request.Config.ID, ModelID: request.Model.ID, ReasoningLevel: request.ReasoningLevel}
-		}
-	}
-	for _, message := range request.Messages {
-		prefix.messages = append(prefix.messages, sha256.Sum256([]byte(JSON([]any{message.Role, message.Content, message.Wire, message.CallID, message.ToolName, message.Attachments}))))
-		if message.Role == "context" && message.Content == projectObservationNotice {
-			trace.RepeatedToolObservation = true
-		}
-		cost := estimateMessageTokens([]domain.Message{message}, prompt)
-		if message.Role == "context" && strings.HasPrefix(message.Content, "Harness runtime") {
-			trace.EstimatedRuntimeTokens += cost
-		} else {
-			trace.EstimatedConversationTokens += cost
-		}
-	}
-	engine.inferenceMu.Lock()
-	if engine.inferencePrefixes == nil {
-		engine.inferencePrefixes = map[string]inferencePrefix{}
-	}
-	key := agentID + ":" + purpose
-	previous, found := engine.inferencePrefixes[key]
-	trace.PrefixChange = "first_request"
-	if found {
-		trace.PreviousTraceID = previous.id
-		trace.PrefixChange = "configuration_changed"
-		if previous.configuration == prefix.configuration {
-			for trace.SharedMessages < min(len(previous.messages), len(prefix.messages)) && previous.messages[trace.SharedMessages] == prefix.messages[trace.SharedMessages] {
-				trace.SharedMessages++
-			}
-			trace.PrefixChange = "message_changed"
-			if trace.SharedMessages == len(previous.messages) {
-				trace.PrefixChange = "append_only"
-			} else if len(prefix.messages) < len(previous.messages) && trace.SharedMessages == len(prefix.messages) {
-				trace.PrefixChange = "window_shortened"
-			}
-		}
-	}
-	if len(engine.inferencePrefixes) >= 256 {
-		for old := range engine.inferencePrefixes {
-			delete(engine.inferencePrefixes, old)
-			break
-		}
-	}
-	engine.inferencePrefixes[key] = prefix
-	engine.inferenceMu.Unlock()
+		EstimatedSystemTokens: (len(request.System) + 3) / 4}
+	trace.EstimatedConversationTokens = estimatedMessageTokens(request.Messages)
 	var mutex sync.Mutex
 	ctx = providers.WithAttemptObserver(ctx, func(attempt domain.InferenceAttempt) {
 		mutex.Lock()
@@ -179,7 +91,7 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 		slog.Warn("save inference trace", "error", saveError)
 	}
 	result.TraceID, result.Purpose = trace.ID, purpose
-	if err == nil || result.UsageKnown || result.Cost != nil || result.Text != "" || result.Wire != "" {
+	if err == nil || result.UsageKnown || result.Cost != nil || result.Text != "" {
 		configuration := inferenceConfig{Provider: request.Config, Model: request.Model}
 		usage := inferenceUsage(record, configuration, result, request.Messages, inferencePromptEstimate(request))
 		if saveError := engine.persistInferenceUsage(record, usage); saveError != nil {

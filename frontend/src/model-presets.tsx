@@ -96,7 +96,7 @@ export function ModelPresetSettings({
   const { t } = useI18n();
 
   return (
-    <section className="space-y-4 border-t border-border pt-6">
+    <section className="space-y-4">
       <h2 className="font-medium">
         {t(
           personal

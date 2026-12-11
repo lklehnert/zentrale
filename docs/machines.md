@@ -113,20 +113,15 @@ Other user files are not exported. Shared storage uses project marker checks;
 changing a default path does not move an established directory. VM reset and
 project removal do not automatically delete these files.
 
-`storage_list` gives exact mounts. `storage_quota` runs only the configured fixed
-argument vector on the SSH host, independently reviewed, without starting a VM.
-It accepts no model-supplied host command. Account quota may include unrelated
-files outside the project's mounts.
-
-Agents are instructed to check capacity before large datasets and checkpoints.
-Cleanup must preserve valuable results, active checkpoints, and unrelated data.
+Agents can check the mounted volumes and their available space from the VM.
+The host-side quota command is available to the managed-VM integration check.
 For FAU CIP, use `/proj/ciptmp/<user>` and `quota_command: [/usr/bin/cip-quota]`.
 
 ## Move a project
 
 Choose **Move project** from the project actions and select a machine or a pool. Finish running jobs and close editors and terminals before starting. The move transfers Zentrale-managed workspaces, full Git state and managed storage. Each used storage volume must have a matching ID at the destination. Volumes on the destination pool must be shared. Resolve independent copies of the same volume before starting a move.
 
-Zentrale verifies the transfer before switching the project's assignment and removing the old files and environments. If both assignments reach the same storage, Zentrale keeps that directory in place. The destination starts fresh MicroVMs on demand. The destination needs space to stage the project data. Keep both routes connected until cleanup finishes. Use **Resume move** to retry after a failure.
+Zentrale tries a direct encrypted transfer between the two machines. It relays the stream over the existing SSH connections if the machines cannot connect to each other. It verifies the copy before switching the project's assignment and removing the old files and environments. If both assignments reach the same storage, Zentrale keeps that directory in place. The destination starts fresh MicroVMs on demand. The destination needs space to stage the project data. Keep both routes connected until cleanup finishes. Use **Resume move** to retry after a failure.
 
 Projects that use manually assigned workspace paths need their storage managed by Zentrale before they can be moved through this action.
 

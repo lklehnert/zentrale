@@ -51,7 +51,7 @@ async function viewerTemplate() {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <title>Zentrale · HTML</title><style>${css.source}</style></head>
 <body><div id="root"></div>
-<script id="transcript-data" type="application/json">__ZENTRALE_TRANSCRIPT_DATA__</script>
+<script id="transcript-data" type="application/gzip">__ZENTRALE_TRANSCRIPT_GZIP__</script>
 <script>${script}</script></body></html>`;
 }
 

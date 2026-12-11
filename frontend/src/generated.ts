@@ -26,6 +26,7 @@ export type Agent = {
   status: string;
   summary: string;
   taskSources: Array<TaskSource>;
+  taskWorktreeId: string;
 };
 export type AgentInput = {
   agentId: string;
@@ -259,6 +260,7 @@ export type HuggingFaceConnection = {
   oauthClientId: string;
   oauthConfidential: boolean;
   oauthConfigured: boolean;
+  oauthDatasetWrite: boolean;
   userName: string;
 };
 export type HuggingFaceLogin = {
@@ -269,6 +271,7 @@ export type HuggingFaceLogin = {
 export type HuggingFaceOAuthConfigInput = {
   clientId?: string | null;
   clientSecret?: string | null;
+  datasetWrite?: boolean | null;
   publicClient?: boolean | null;
 };
 export type HumanizerSettings = {
@@ -507,18 +510,17 @@ export type Mutation = {
   savePool: Pool | null;
   saveProject: Project | null;
   saveProvider: Provider | null;
+  saveShortChatEmailSettings: ShortChatEmailSettings | null;
   saveShortChatSettings: ShortChatSettings | null;
   saveShortChatSystemPrompt: boolean | null;
   saveSource: Source | null;
   saveUser: User | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
-  setGitHubToken: boolean | null;
   setHumanizer: boolean | null;
   setModelDefaults: boolean | null;
   setModelPresetPolicy: boolean | null;
   setPersonalModelDefaults: boolean | null;
-  setPolicyHandover: boolean | null;
   setProjectMember: boolean | null;
   setProjectTargetGrants: boolean | null;
   setShortChatPinned: boolean | null;
@@ -541,12 +543,6 @@ export type Note = {
   content: string;
   id: string;
   title: string;
-};
-export type PolicyHandoverSettings = {
-  model: ModelChoice;
-};
-export type PolicyHandoverSettingsInput = {
-  model?: ModelChoiceInput | null;
 };
 export type Pool = {
   id: string;
@@ -662,7 +658,6 @@ export type Provider = {
   oauthClientId: string;
   oauthProjectId: string;
   ownerId: string;
-  promptCacheMode: string;
   responsesTransport: string;
 };
 export type ProviderInput = {
@@ -677,7 +672,6 @@ export type ProviderInput = {
   oauthClientSecret?: string | null;
   oauthProjectId?: string | null;
   ownerId?: string | null;
-  promptCacheMode?: string | null;
   responsesTransport?: string | null;
 };
 export type ProviderKind = {
@@ -733,7 +727,6 @@ export type Query = {
   models: Array<LanguageModel> | null;
   notes: Array<Note | null> | null;
   personalModelDefaults: ModelDefaults | null;
-  policyHandoverSettings: PolicyHandoverSettings | null;
   poolConfiguration: string;
   pools: Array<Pool | null> | null;
   project: Project | null;
@@ -750,8 +743,7 @@ export type Query = {
   sandboxStatuses: Array<SandboxStatus | null> | null;
   shortChat: Agent | null;
   shortChatDocuments: Array<ShortChatDocument | null> | null;
-  shortChatLocalAvailable: boolean | null;
-  shortChatLocalIssue: string | null;
+  shortChatEmailSettings: ShortChatEmailSettings | null;
   shortChatMemory: ShortChatMemory | null;
   shortChatModelOptions: ModelPresetPolicy | null;
   shortChats: Array<Agent | null> | null;
@@ -760,7 +752,6 @@ export type Query = {
   sources: Array<Source | null> | null;
   sshKeys: Array<SSHKey | null> | null;
   status: Status | null;
-  teamwork: Teamwork | null;
   trustedKeys: Array<SSHKey | null> | null;
   usage: Array<Usage | null> | null;
   usageReport: Array<UsageReportRow>;
@@ -770,6 +761,7 @@ export type Query = {
 export type Question = {
   agentId: string;
   answer: string;
+  approverUserId: string;
   id: string;
   mode: string;
   options: Array<string>;
@@ -789,6 +781,46 @@ export type ShortChatDocument = {
   name: string;
   size: number;
 };
+export type ShortChatEmailAlias = {
+  address: string;
+  username: string;
+};
+export type ShortChatEmailAliasInput = {
+  address?: string | null;
+  username?: string | null;
+};
+export type ShortChatEmailSettings = {
+  aliases: Array<ShortChatEmailAlias>;
+  aliasesOnly: boolean;
+  allowedDomains: Array<string>;
+  authService: string;
+  enabled: boolean;
+  endpoint: string;
+  folder: string;
+  from: string;
+  passwordSet: boolean;
+  protocol: string;
+  smtp: string;
+  smtpPasswordSet: boolean;
+  smtpSecurity: string;
+  smtpUsername: string;
+  username: string;
+};
+export type ShortChatEmailSettingsInput = {
+  aliases?: Array<ShortChatEmailAliasInput> | null;
+  aliasesOnly?: boolean | null;
+  allowedDomains?: Array<string> | null;
+  authService?: string | null;
+  enabled?: boolean | null;
+  endpoint?: string | null;
+  folder?: string | null;
+  from?: string | null;
+  protocol?: string | null;
+  smtp?: string | null;
+  smtpSecurity?: string | null;
+  smtpUsername?: string | null;
+  username?: string | null;
+};
 export type ShortChatMemory = {
   enabled: boolean;
   entries: Array<ShortChatMemoryEntry>;
@@ -801,18 +833,14 @@ export type ShortChatMemoryEntry = {
   updatedAt: string;
 };
 export type ShortChatSettings = {
-  local: boolean;
-  machineId: string;
-  poolId: string;
   retentionDays: number;
   vmLifetimeDays: number;
+  vmTarget: string;
 };
 export type ShortChatSettingsInput = {
-  local?: boolean | null;
-  machineId?: string | null;
-  poolId?: string | null;
   retentionDays?: number | null;
   vmLifetimeDays?: number | null;
+  vmTarget?: string | null;
 };
 export type Source = {
   bindingId: string;
@@ -863,7 +891,6 @@ export type SSHKeyUsage = {
 };
 export type Status = {
   authenticated: boolean;
-  githubConnected: boolean;
   needsSetup: boolean;
   oidc: boolean;
   user: User | null;
@@ -884,32 +911,6 @@ export type TaskSource = {
   description: string;
   title: string;
   url: string;
-};
-export type TeamTask = {
-  acceptance: string;
-  dependsOn: Array<string>;
-  evidence: string;
-  id: string;
-  kind: string;
-  objective: string;
-  ownerId: string;
-  result: string;
-  status: string;
-  title: string;
-  writePaths: Array<string>;
-};
-export type Teamwork = {
-  agentId: string;
-  evidence: string;
-  id: string;
-  maxWorkers: number;
-  objective: string;
-  pattern: string;
-  projectId: string;
-  revision: number;
-  status: string;
-  tasks: Array<TeamTask>;
-  updatedAt: string;
 };
 export type ToolActivity = {
   arguments: string;

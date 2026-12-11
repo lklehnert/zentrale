@@ -168,7 +168,7 @@ func (engine *Engine) connectWithReadinessCandidate(ctx context.Context, agentRe
 			}
 
 			if !alive {
-				engine.closeMCPServers(agentRecord.ID)
+
 				entry.connection.Close()
 				entry.connection = nil
 				entry.sourcesKey = ""
@@ -217,7 +217,6 @@ func (engine *Engine) connectWithReadinessCandidate(ctx context.Context, agentRe
 
 			if agentRecord.MachineID != machine.ID {
 				previous := agentRecord.MachineID
-				engine.invalidate(agentRecord.ID)
 
 				if err := engine.patchAgent(agentRecord.ID, map[string]any{"machineId": machine.ID}); err != nil {
 					connection.Close()

@@ -9,51 +9,74 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
-// AgentInstructions accepts the verified scope and recipients from the caller.
-// Keep full original instructions in delivery order for independent review.
-func (instance *Instance) AgentInstructions(scopeID, rootAgentID, recipientID string) ([]map[string]any, error) {
-	return instance.queryResources(`SELECT data FROM resources WHERE kind='instruction' AND parent_id=?
-		AND json_extract(data,'$.agentId') IN (?,?) ORDER BY created_at,id`, scopeID, rootAgentID, recipientID)
-}
-
-func (instance *Instance) DirectSubagents(ctx context.Context, parentID, projectID string, limit, offset int) ([]domain.Agent, error) {
-	if instance == nil || instance.Closed() {
-		return nil, errClosed
+// BeginAgentDeletion hides the family and records stop requests in the same
+// transaction. Recovery must never reattach a job belonging to a deleted agent.
+func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) error {
+	if len(ids) == 0 {
+		return nil
 	}
-	rows, err := instance.readDB().QueryContext(ctx, `SELECT data FROM resources
-		WHERE kind='agent' AND parent_id=? AND json_extract(data,'$.parentId')=?
-		AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.role')='subagent'
-		ORDER BY CASE json_extract(data,'$.status') WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END,
-		created_at DESC,id DESC LIMIT ? OFFSET ?`, projectID, parentID, projectID, limit, offset)
+	targets, err := json.Marshal(ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-	children := []domain.Agent{}
-	for rows.Next() {
-		var data []byte
-		var child domain.Agent
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(data, &child); err != nil {
-			return nil, err
-		}
-		children = append(children, child)
+	tx, err := i.db.Begin()
+	if err != nil {
+		return err
 	}
-	return children, rows.Err()
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE resources SET kind='agent_deletion'
+		WHERE kind='agent' AND id IN (SELECT value FROM json_each(?))`, string(targets)); err != nil {
+		return err
+	}
+	if err := writeResources(tx, jobStops); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (instance *Instance) ActiveSubagentCount(parentID, projectID string) (int, error) {
-	if instance == nil || instance.Closed() {
-		return 0, errClosed
+func (i *Instance) PendingAgentDeletions(ctx context.Context) ([]string, error) {
+	return queryProjectIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='agent_deletion' ORDER BY created_at,id"))
+}
+
+func (i *Instance) ProjectHasDeletedAgents(id string) (bool, error) {
+	if id == "" {
+		return false, nil
 	}
-	var active int
-	err := instance.readDB().QueryRow(`SELECT count(*) FROM resources
-		WHERE kind='agent' AND parent_id=? AND json_extract(data,'$.parentId')=?
-		AND json_extract(data,'$.projectId')=? AND json_extract(data,'$.role')='subagent'
-		AND json_extract(data,'$.status')='running'`, projectID, parentID, projectID).Scan(&active)
-	return active, err
+	var pending bool
+	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM resources WHERE kind='agent_deletion' AND parent_id=?)`, id).Scan(&pending)
+	return pending, err
+}
+
+// PurgeDeletedAgent runs after local workers have released their pins. Queue
+// remote cleanup before removing the metadata it needs, then purge in batches.
+func (i *Instance) PurgeDeletedAgent(ctx context.Context, id string) error {
+	tx, err := i.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var pending bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM resources WHERE kind='agent_deletion' AND id=?)", id).Scan(&pending); err != nil || !pending {
+		return err
+	}
+	ownedVM := "json_extract(data,'$.agentId')=?"
+	if err := queueVMRemovals(tx, ownedVM, id); err != nil {
+		return err
+	}
+	if err := queueShortChatRemovals(tx, "(?)", []any{id}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM resources WHERE kind='microvm' AND "+ownedVM, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := i.purgeAgentRows(ctx, id); err != nil {
+		return err
+	}
+	_, err = i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='agent_deletion' AND id=?", id)
+	return err
 }
 
 // WriteAgentRun publishes status and phase together. A retiring engine may
@@ -130,7 +153,14 @@ func (instance *Instance) RemoveAgents(ids []string) error {
 	if err := removeAgents(transaction, ids); err != nil {
 		return err
 	}
-	return transaction.Commit()
+	if err := transaction.Commit(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		// Startup prunes any directory left after a committed deletion.
+		_ = instance.removeCodexState(id)
+	}
+	return nil
 }
 
 func removeAgents(transaction *sql.Tx, ids []string) error {
@@ -173,7 +203,7 @@ func queueShortChatRemovals(tx *sql.Tx, in string, args []any) error {
 	 'memberId',json_extract(vm.data,'$.memberId'))
 	 FROM resources a JOIN resources vm ON vm.kind='short_chat_vm_placement'
 	 AND vm.id=json_extract(a.data,'$.chatOwnerId')
-	 WHERE a.kind='agent' AND a.id IN `+in+`
+	 WHERE a.kind IN ('agent','agent_deletion') AND a.id IN `+in+`
 	 AND coalesce(json_extract(a.data,'$.projectId'),'')=''
 	 AND json_extract(a.data,'$.role')='main' AND a.parent_id=''
 	 ON CONFLICT(kind,id) DO NOTHING`, args...)

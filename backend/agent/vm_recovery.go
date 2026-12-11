@@ -85,10 +85,6 @@ func (engine *Engine) RecoverVM(
 	if err := engine.Editors.StopEnvironment(family, machine.ID, execution.EditorSessionID); err != nil {
 		return err
 	}
-	engine.closeMCPServersMatching(func(server *mcpServer) bool {
-		return family[server.agentID] && server.info.MachineID == machine.ID
-	})
-
 	// Stop releases processes and devices, preserving the existing guest disk.
 	// The caller retries prepare/stage once, which starts that disk automatically.
 	if _, err := remote.ManageMicroVM(ctx, connection, machine, "stop", execution); err != nil {

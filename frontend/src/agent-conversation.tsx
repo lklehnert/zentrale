@@ -184,8 +184,7 @@ const ToolEntry = memo(function ToolEntry({
                           hasChanges={hasAppliedChanges}
                         />
                       )}
-                    {message.toolName !== "deliver_file" ||
-                    !message.attachments?.length ? (
+                    {!message.attachments?.length ? (
                       <ActivityResult
                         name={call?.name || message.toolName}
                         value={outcome.result}
@@ -227,9 +226,7 @@ const ToolEntry = memo(function ToolEntry({
           )}
         </Accordion.Item>
       </Accordion>
-      {message.toolName === "deliver_file" &&
-      message.agentId &&
-      message.attachments?.length ? (
+      {message.agentId && message.attachments?.length ? (
         <AttachmentList
           attachments={message.attachments}
           agentId={message.agentId}
@@ -430,7 +427,12 @@ const MessageContent = memo(function MessageContent({
     return <ActivityValue value={value} />;
   }
 
-  return <MessageMarkdown content={message.content} />;
+  return (
+    <MessageMarkdown
+      content={message.content}
+      renderMath={message.role === "assistant"}
+    />
+  );
 });
 
 export const AgentConversation = memo(function AgentConversation({

@@ -1,6 +1,60 @@
 import { expect, test } from "@playwright/test";
 import { adminStatus, agent, config, project } from "./fixtures/visual-data";
 
+test("short chat history stays open and appends older chats when scrolled", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  await page.routeWebSocket("**/events?*", () => {});
+  const chats = Array.from({ length: 45 }, (_, index) => ({
+    id: `chat-${index + 1}`,
+    name: `Unterhaltung ${index + 1}`,
+    status: "idle",
+  }));
+  await page.route("**/graphql", (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    const data = query.includes("status{")
+      ? { status: adminStatus }
+      : query.includes("shortChats(")
+        ? {
+            shortChats: variables.pinned
+              ? []
+              : chats.slice(
+                  variables.offset,
+                  variables.offset + variables.limit,
+                ),
+          }
+        : config;
+    return route.fulfill({ json: { data } });
+  });
+
+  await page.goto("/#/chats");
+  const history = page.getByRole("list", { name: "Unterhaltungsverlauf" });
+  const panel = page.getByRole("tabpanel", { name: "Unterhaltungen" });
+  await expect(history.getByRole("link")).toHaveCount(20);
+  await expect(
+    panel.getByRole("heading", { name: "Unterhaltungsverlauf" }),
+  ).toHaveCount(0);
+  await expect(panel.locator("summary")).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Weiter", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    panel.getByRole("button", { name: "Zurück", exact: true }),
+  ).toHaveCount(0);
+
+  for (const count of [40, 45]) {
+    await panel.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(history.getByRole("link")).toHaveCount(count);
+  }
+  await expect(history.getByRole("link")).toHaveText(
+    chats.map(({ name }) => name),
+  );
+});
+
 for (const mobile of [false, true]) {
   test(`sidebar icon tabs show separate panels and expand projects in place (${mobile ? "mobile" : "desktop"})`, async ({
     page,

@@ -1,5 +1,5 @@
 import { Link, buttonVariants } from "@heroui/react";
-import { useRef } from "react";
+import { useState } from "react";
 
 import { AgentControls } from "./agent-controls";
 import { AgentView } from "./agent-view";
@@ -36,8 +36,8 @@ export function Workspace({
   const { t } = useI18n();
 
   const admin = useSessionUser()?.role === "admin";
-  const header = useRef<HTMLDivElement>(null);
   const action = useAction();
+  const [terminalOpen, setTerminalOpen] = useState(false);
   const { params } = useRoute();
   const selected = params.get("agent") ?? "";
   // Each agent remounts its history and draft. Restore keyboard focus when the
@@ -102,7 +102,9 @@ export function Workspace({
             agents={agents}
             onSelect={setSelected}
             action={action}
-            headerRef={header}
+            actions={[]}
+            terminalOpen={terminalOpen}
+            onOpenTerminal={setTerminalOpen}
             focusAgentSwitcher={false}
             onAgentSwitcherFocus={() => {}}
           />

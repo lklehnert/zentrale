@@ -1,5 +1,10 @@
-import { Modal } from "@heroui/react";
+import { useState } from "react";
 
+import {
+  FullscreenDialog,
+  FullscreenDialogHeader,
+  FullscreenLoading,
+} from "./fullscreen-dialog";
 import { useI18n } from "./preferences";
 
 export function ImagePreview({
@@ -11,26 +16,43 @@ export function ImagePreview({
   src: string;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
   return (
-    <Modal isOpen onOpenChange={(open) => !open && onClose()}>
-      <Modal.Backdrop>
-        <Modal.Container size="full">
-          <Modal.Dialog className="flex h-dvh max-h-dvh flex-col gap-0 overflow-hidden p-0">
-            <Modal.CloseTrigger aria-label={t("Schließen")} />
-            <Modal.Header className="shrink-0 border-b border-border px-4 py-3 pr-12">
-              <Modal.Heading className="truncate">{name}</Modal.Heading>
-            </Modal.Header>
-            <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-              <img
-                src={src}
-                alt={name}
-                className="max-h-full max-w-full object-contain"
-              />
-            </div>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </Modal>
+    <FullscreenDialog onClose={onClose}>
+      <FullscreenDialogHeader title={name} onClose={onClose} />
+      <ImagePreviewContent key={src} name={name} src={src} />
+    </FullscreenDialog>
+  );
+}
+
+export function ImagePreviewContent({
+  name,
+  src,
+}: {
+  name: string;
+  src: string;
+}) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
+  return (
+    <div className="relative flex h-full min-h-0 flex-1 items-center justify-center p-4">
+      {status === "error" ? (
+        <p role="alert" className="text-sm text-danger">
+          {t("Die Datei konnte nicht geladen werden.")}
+        </p>
+      ) : (
+        <img
+          src={src}
+          alt={name}
+          onLoad={() => setStatus("ready")}
+          onError={() => setStatus("error")}
+          className={`max-h-full max-w-full object-contain ${status === "loading" ? "invisible" : ""}`}
+        />
+      )}
+      {status === "loading" && (
+        <FullscreenLoading label={t("Datei wird geladen …")} />
+      )}
+    </div>
   );
 }

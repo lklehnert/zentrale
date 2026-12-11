@@ -3,8 +3,6 @@ package remote
 import (
 	"strings"
 	"testing"
-
-	"github.com/lklehnert/zentrale/domain"
 )
 
 func TestPoolStorageAndQuotaConfiguration(t *testing.T) {
@@ -42,34 +40,5 @@ func TestPoolStorageAndQuotaConfiguration(t *testing.T) {
 	if pool.Machines[0].Storage[0].Path != "/proj/ciptmp/user" ||
 		pool.Machines[0].QuotaCommand[0] != "/usr/bin/cip-quota" {
 		t.Fatal("defaults mutated shared configuration")
-	}
-}
-
-func TestGPUJobReservationsSurviveHandoffAndRespectPoolLimit(t *testing.T) {
-	manager := NewManager(nil)
-	pool := domain.Pool{ID: "gpu", MaxMachines: 2}
-	one := machineCandidate{id: "gpu/one", pool: &pool}
-	two := machineCandidate{id: "gpu/two", pool: &pool}
-	three := machineCandidate{id: "gpu/three", pool: &pool}
-
-	if !manager.reserveJobCandidate(one, "launch-a", true) ||
-		!manager.reserveJobCandidate(two, "launch-b", true) {
-		t.Fatal("parallel GPU hosts not reserved")
-	}
-
-	manager.Hold("launch-a", "a")
-	manager.Hold("launch-b", "b")
-	manager.Release("launch-a")
-	manager.Release("launch-b")
-
-	if manager.reserveJobCandidate(one, "collision", true) ||
-		manager.reserveJobCandidate(three, "over-limit", true) {
-		t.Fatal("GPU exclusivity or pool limit bypassed")
-	}
-
-	manager.Release("job:a")
-
-	if !manager.reserveJobCandidate(three, "replacement", true) {
-		t.Fatal("completed job did not free pool capacity")
 	}
 }

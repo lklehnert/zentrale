@@ -44,6 +44,12 @@ the original resource after service restart, including when a host is offline.
 Actual remote host restart or daemon failure can lose running work; retained
 project files/checkpoints remain the recovery boundary.
 
+If the VM executor exits during a project turn, Zentrale checks the environment
+again and resumes the same Codex thread. When a turn may already have run,
+Codex receives a hidden continuation asking it to check saved progress and
+the effects of interrupted commands. Zentrale tries once automatically and
+offers the normal retry action if the interruption persists.
+
 The daemon bounds output to 64 MiB per resource and 256 MiB overall; exceeding
 the limit stops the resource with an explicit error. Completed output is retained
 for 15 minutes. Unattached resources also expire after 15 minutes of inactivity.
@@ -72,5 +78,5 @@ isolation and fails when it cannot provide it. See
 [Sandboxes, GPUs, and editor](sandbox-and-editor.md) for tooling and permissions.
 
 Disposable evaluation snapshots must receive a fresh installation identity and
-remove runtime attachments before starting an engine. `harness-eval` does this
+remove runtime attachments before starting an engine. The VM integration tests do this
 automatically so an evaluation cannot reattach production jobs or daemons.

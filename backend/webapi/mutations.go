@@ -161,7 +161,7 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 			return err == nil, err
 		}
 		if kind == "agent" && params.Args["stopRunning"] == true {
-			err := server.Engine.StopAndDeleteAgent(params.Context, id)
+			err := server.Engine.StopAndDeleteAgent(id)
 			return err == nil, err
 		}
 		err := server.Engine.Delete(kind, id)
@@ -253,6 +253,9 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 		if err := userInputTarget(question.AgentID); err != nil {
 			return nil, err
 		}
+		if question.ApproverUserID != "" && question.ApproverUserID != state(params.Context).user.ID {
+			return nil, errors.New("only the connected account's owner can answer this question")
+		}
 		return true, server.Engine.AnswerQuestion(
 			params.Args["id"].(string),
 			params.Args["answer"].(string),
@@ -339,14 +342,6 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 		}
 
 		return true, server.Store.DropPrivSSHKey(id)
-	})
-
-	simple("setGitHubToken", strArg("token"), func(params graphql.ResolveParams) (any, error) {
-		if state(params.Context).user.ID != domain.InitialUserID {
-			return false, errors.New("the legacy GitHub token belongs to the initial account")
-		}
-
-		return true, server.Store.SetSetting("github_token", params.Args["token"].(string))
 	})
 
 	simple("setCommitIdentity", saveArgs(resourceTypes["commitIdentity"]), func(params graphql.ResolveParams) (any, error) {

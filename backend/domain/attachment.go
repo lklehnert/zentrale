@@ -21,12 +21,6 @@ type Attachment struct {
 	MachineID string `json:"machineId"`
 }
 
-// AttachmentImage exists only on an outgoing provider request copy.
-type AttachmentImage struct {
-	MimeType string
-	Data     []byte
-}
-
 type FileDelivery struct {
 	Attachment  Attachment `json:"attachment"`
 	DownloadURL string     `json:"downloadUrl"`

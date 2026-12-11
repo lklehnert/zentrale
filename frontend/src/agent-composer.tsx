@@ -2,43 +2,37 @@ import { Button } from "@heroui/react";
 import { memo, useEffect, useRef, useState, type Ref } from "react";
 import { useAPI } from "./api";
 import { useDraft } from "./drafts";
-import type { Agent, AgentInput } from "./generated";
+import type { AgentInput } from "./generated";
 import type { ModelSelection } from "./model-selection";
 import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
 import { AgentInbox } from "./agent-inbox";
 import { ChatInput } from "./chat-input";
-import { ContextWindow } from "./context-window";
 import { Icon } from "./icons";
 import { useComposerAttachments } from "./composer-attachments";
 import { SideConversation } from "./side-conversation";
-import { TeamworkBoard } from "./teamwork-board";
 import { composerCommand } from "./composer-commands";
 import { ComposerCommandMenu } from "./composer-command-menu";
 
 // Keystrokes stay in this small subtree, never in the transcript owner.
 export const AgentComposer = memo(function AgentComposer({
   agentId,
-  current,
   inputs,
   following,
   latest,
   composerRef,
   autoFocus,
-  draftContextWindow,
   persistDraft = true,
   shortChat = false,
   initialChatModel,
   onShortChatStarted,
 }: {
   agentId: string;
-  current?: Agent;
   inputs: AgentInput[];
   following: boolean;
   latest: () => void;
   composerRef?: Ref<HTMLFormElement>;
   autoFocus: boolean;
-  draftContextWindow?: number | null;
   persistDraft?: boolean;
   shortChat?: boolean;
   initialChatModel?: ModelSelection;
@@ -56,11 +50,9 @@ export const AgentComposer = memo(function AgentComposer({
   const createdChatId = useRef("");
   const mounted = useRef(true);
   const [sideQuestion, setSideQuestion] = useState<string | null>(null);
-  const [teamworkOpen, setTeamworkOpen] = useState(false);
 
   useEffect(() => {
     setSideQuestion(null);
-    setTeamworkOpen(false);
   }, [agentId]);
 
   useEffect(() => {
@@ -89,7 +81,6 @@ export const AgentComposer = memo(function AgentComposer({
           handled = await parsed.command.execute(
             {
               side: setSideQuestion,
-              teamwork: () => setTeamworkOpen(true),
               resume: () =>
                 api.mutate(
                   "mutation($agentId:String!){resumeInputs(agentId:$agentId)}",
@@ -138,8 +129,6 @@ export const AgentComposer = memo(function AgentComposer({
       const uploaded = await attachments.upload(targetId);
       if (!uploaded || !mounted.current) return;
 
-      // /teamwork is an ordinary durable user request understood by the main
-      // prompt. Preserve its wording; no routing inference or automatic spawn.
       api.inputs.submit(targetId, text, mode, uploaded);
       setPrompt("");
       attachments.clear();
@@ -198,7 +187,7 @@ export const AgentComposer = memo(function AgentComposer({
         onDragEnter={attachments.dragEnter}
         onDragLeave={attachments.dragLeave}
         onDragOver={attachments.dragOver}
-        className="fixed inset-x-0 bottom-0 z-20 bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
+        className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
         onSubmit={(event) => {
           event.preventDefault();
           void send();
@@ -331,11 +320,6 @@ export const AgentComposer = memo(function AgentComposer({
                 {renderInput}
               </ComposerCommandMenu>
             )}
-            <ContextWindow
-              agentId={current?.id}
-              tokens={current?.contextTokens}
-              limit={current?.contextWindow ?? draftContextWindow}
-            />
             <Button
               isIconOnly
               type="submit"
@@ -354,12 +338,6 @@ export const AgentComposer = memo(function AgentComposer({
           agentId={agentId}
           initialQuestion={sideQuestion}
           onClose={() => setSideQuestion(null)}
-        />
-      )}
-      {!shortChat && teamworkOpen && (
-        <TeamworkBoard
-          agentId={agentId}
-          onClose={() => setTeamworkOpen(false)}
         />
       )}
     </>

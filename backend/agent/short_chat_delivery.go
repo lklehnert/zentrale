@@ -64,7 +64,7 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 		return delivery, err
 	}
 
-	settings, err := engine.ShortChatSettings()
+	settings, err := engine.shortChatExecutionSettings()
 	if err != nil || !settings.enabled() {
 		return delivery, errors.New("short-chat execution is disabled")
 	}
@@ -121,6 +121,6 @@ func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, scope, 
 	if memberID == remote.LocalShortChatMachineID {
 		return streamLocalChatFile(workspace, relative, send)
 	}
-	command := workspaceFileCommand(workspace, relative, MaxAttachmentBytes)
+	command := remote.WorkspaceFileCommand(workspace, relative, MaxAttachmentBytes)
 	return streamWorkspaceFile(ctx, connection, command, MaxAttachmentBytes, send)
 }
