@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/domain"
@@ -48,7 +49,7 @@ func TestLiveResponsesAreTransientOrderedAndRecoverable(t *testing.T) {
 	events, unsubscribe := engine.Subscribe()
 	defer unsubscribe()
 
-	writer := engine.beginResponse(agent.ID, NewID())
+	writer := engine.beginResponse(agent.ID, NewID(), "")
 	start := nextLiveResponse(t, events)
 	if !start.Snapshot || start.Text != "" || start.Status != "running" {
 		t.Fatal(start)
@@ -162,5 +163,59 @@ func TestCodexStreamsEachAssistantItemSeparately(t *testing.T) {
 		if entry.ID != want[i] {
 			t.Fatalf("timeline entry %d has ID %q, want %q", i, entry.ID, want[i])
 		}
+	}
+}
+
+func TestCodexReasoningPreviewUsesOnlyVisibleContent(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{engine: engine, record: record, threadID: "thread", running: true}
+	defer turn.finishReasoning()
+	events, unsubscribe := engine.Subscribe()
+	defer unsubscribe()
+	send := func(method string, fields string) {
+		t.Helper()
+		if err := turn.handle(t.Context(), codexproxy.Message{
+			Method: method, Params: json.RawMessage(`{"threadId":"thread","turnId":"turn",` + fields + `}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("item/completed", `"item":{"type":"reasoning","id":"opaque","encryptedContent":"ciphertext"}`)
+	if turn.reasoning != nil {
+		t.Fatal("an opaque item started a preview")
+	}
+	send("item/reasoning/textDelta", `"itemId":"plain","contentIndex":0,"delta":`+JSON(strings.Repeat("é🙂", 100)+"latest words"))
+	plain := nextLiveResponse(t, events)
+	if plain.Reasoning != "text" || !plain.Snapshot || !utf8.ValidString(plain.Text) ||
+		len(plain.Text) > reasoningPreviewBytes || !strings.HasSuffix(plain.Text, "latest words") {
+		t.Fatalf("unexpected reasoning window: %+v", plain)
+	}
+	// An item can supply a summary only when it completes.
+	send("item/completed", `"item":{"type":"reasoning","id":"summary","summary":["Visible summary."],"encryptedContent":"ciphertext"}`)
+	summary := awaitLiveResponse(t, events, func(frame domain.LiveResponse) bool {
+		return frame.Reasoning == "summary"
+	})
+	if summary.Text != "Visible summary." {
+		t.Fatal(summary)
+	}
+	send("item/reasoning/summaryTextDelta", `"itemId":"summary","summaryIndex":1,"delta":"New section."`)
+	section := awaitLiveResponse(t, events, func(frame domain.LiveResponse) bool {
+		return frame.Reasoning == "summary" && frame.Status == "running"
+	})
+	if section.ID == summary.ID || section.Text != "New section." {
+		t.Fatal(section)
+	}
+	send("item/agentMessage/delta", `"itemId":"answer","delta":"Answer."`)
+	end := nextLiveResponse(t, events)
+	if end.ID != section.ID || end.Status != "completed" || end.Text != "" {
+		t.Fatal(end)
+	}
+	send("item/completed", `"item":{"type":"agentMessage","id":"answer","text":"Answer."}`)
+	if err := turn.completeResponse(true); err != nil {
+		t.Fatal(err)
+	}
+	history := readBranchMessages(t, engine, record.ID)
+	if len(history) != 1 || history[0].Content != "Answer." {
+		t.Fatalf("reasoning mixed into the transcript: %+v", history)
 	}
 }

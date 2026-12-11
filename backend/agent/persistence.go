@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"time"
+
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -47,6 +49,9 @@ func (engine *Engine) Subscribe() (chan domain.Event, func()) {
 	ch <- domain.Event{Type: "response_reset"}
 
 	for _, response := range engine.liveResponses {
+		if response.Reasoning != "" && time.Since(response.CreatedAt) >= reasoningPreviewLifetime {
+			continue
+		}
 		ch <- liveResponseEvent(response)
 	}
 

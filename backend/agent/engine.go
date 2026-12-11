@@ -92,7 +92,7 @@ type Engine struct {
 	jobs map[string]*runningJob
 
 	subscribers   map[chan domain.Event]bool
-	liveResponses map[string]domain.LiveResponse
+	liveResponses map[liveResponseKey]domain.LiveResponse
 
 	configMu             sync.Mutex
 	projectGates         keylock.Group
@@ -166,7 +166,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 
 		movingProjects: make(map[string]bool),
 		subscribers:    make(map[chan domain.Event]bool),
-		liveResponses:  make(map[string]domain.LiveResponse),
+		liveResponses:  make(map[liveResponseKey]domain.LiveResponse),
 	}
 	engine.Editors = remote.NewEditors(engine.Remote, func(session domain.EditorSession) {
 		engine.scheduleVMIdleCheck(remote.EditorScopeID(session.ProjectID, session.AgentID))

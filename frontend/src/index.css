@@ -116,6 +116,30 @@ pre {
   }
 }
 
+.reasoning-preview[data-fading="true"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reasoning-preview {
+    animation: reasoning-appear 180ms ease-out;
+    transition:
+      opacity 180ms ease-in,
+      transform 180ms ease-in;
+  }
+
+  .reasoning-preview[data-fading="true"] {
+    transform: translateY(-0.2rem);
+  }
+
+  @keyframes reasoning-appear {
+    from {
+      opacity: 0;
+      transform: translateY(0.25rem);
+    }
+  }
+}
+
 .project-name-working {
   color: var(--accent);
 }

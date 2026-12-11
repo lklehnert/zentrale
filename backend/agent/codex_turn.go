@@ -193,6 +193,7 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 		}
 	}
 	defer func() {
+		projection.finishReasoning()
 		projection.finishActivities()
 		if projection.writer != nil {
 			projection.writer.finish("interrupted", "")
@@ -323,6 +324,8 @@ type codexTurnProjection struct {
 	steered       bool
 	running       bool
 	writer        *responseWriter
+	reasoning     *responseWriter
+	reasoningItem string
 	final         domain.Message
 	finalSaved    bool
 	goal          codexGoal
@@ -331,6 +334,46 @@ type codexTurnProjection struct {
 
 func (turn *codexTurnProjection) messageID(turnID, itemID string) string {
 	return "codex:" + turn.threadID + ":" + turnID + ":" + itemID
+}
+
+func (turn *codexTurnProjection) appendReasoning(turnID, itemID, kind string, index int, text string) {
+	if !turn.running || itemID == "" || text == "" {
+		return
+	}
+	item := turn.messageID(turnID, itemID)
+	id := fmt.Sprintf("%s:%s:%d", item, kind, index)
+	if turn.reasoning == nil || turn.reasoning.state.ID != id {
+		turn.finishReasoning()
+		turn.reasoning = turn.engine.beginResponse(turn.record.ID, id, kind)
+		turn.reasoningItem = item
+	}
+	turn.reasoning.append(text)
+}
+
+func (turn *codexTurnProjection) completeReasoningItem(turnID, itemID string, params json.RawMessage) {
+	if turn.reasoningItem == turn.messageID(turnID, itemID) {
+		return
+	}
+	// Some providers only supply the completed item. Select display text from
+	// the explicit summary or content fields of the Codex protocol.
+	var data struct {
+		Item struct{ Summary, Content []string }
+	}
+	if json.Unmarshal(params, &data) != nil {
+		return
+	}
+	kind, preview := "summary", strings.Join(data.Item.Summary, "\n")
+	if strings.TrimSpace(preview) == "" {
+		kind, preview = "text", strings.Join(data.Item.Content, "\n")
+	}
+	turn.appendReasoning(turnID, itemID, kind, 0, preview)
+}
+
+func (turn *codexTurnProjection) finishReasoning() {
+	if turn.reasoning != nil {
+		turn.reasoning.finish("completed", "")
+		turn.reasoning, turn.reasoningItem = nil, ""
+	}
 }
 
 func (turn *codexTurnProjection) appendMessageDelta(turnID, itemID, delta string) error {
@@ -342,7 +385,7 @@ func (turn *codexTurnProjection) appendMessageDelta(turnID, itemID, delta string
 		if turn.writer != nil {
 			turn.writer.finish("interrupted", "")
 		}
-		turn.writer = turn.engine.beginResponse(turn.record.ID, id)
+		turn.writer = turn.engine.beginResponse(turn.record.ID, id, "")
 	}
 	turn.writer.append(delta)
 	return nil
@@ -396,6 +439,7 @@ func (turn *codexTurnProjection) saveAssistantMessage(message domain.Message) er
 }
 
 func (turn *codexTurnProjection) completeResponse(completeInputs bool) error {
+	turn.finishReasoning()
 	if turn.final.ID == "" {
 		turn.final = domain.Message{
 			ID: NewID(), AgentID: turn.record.ID, Role: "assistant", CreatedAt: time.Now().UTC(),
@@ -476,13 +520,15 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.client.Reject(message)
 	}
 	var event struct {
-		ThreadID   string `json:"threadId"`
-		TurnID     string `json:"turnId"`
-		ItemID     string `json:"itemId"`
-		Delta      string `json:"delta"`
-		Item       codexTurnItem
-		Goal       codexGoal
-		TokenUsage struct {
+		ThreadID     string `json:"threadId"`
+		TurnID       string `json:"turnId"`
+		ItemID       string `json:"itemId"`
+		Delta        string `json:"delta"`
+		SummaryIndex int    `json:"summaryIndex"`
+		ContentIndex int    `json:"contentIndex"`
+		Item         codexTurnItem
+		Goal         codexGoal
+		TokenUsage   struct {
 			Last struct {
 				InputTokens, OutputTokens, CachedInputTokens int
 			}
@@ -497,12 +543,20 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 	switch message.Method {
 	case "thread/goal/updated":
 		return turn.projectGoal(event.Goal)
+	case "item/reasoning/summaryTextDelta":
+		turn.appendReasoning(event.TurnID, event.ItemID, "summary", event.SummaryIndex, event.Delta)
+	case "item/reasoning/textDelta":
+		turn.appendReasoning(event.TurnID, event.ItemID, "text", event.ContentIndex, event.Delta)
 	case "item/agentMessage/delta":
 		if turn.running && event.ItemID != "" && event.Delta != "" {
+			turn.finishReasoning()
 			return turn.appendMessageDelta(event.TurnID, event.ItemID, event.Delta)
 		}
 	case "item/started":
 		if turn.running {
+			if event.Item.Type != "reasoning" {
+				turn.finishReasoning()
+			}
 			if event.Item.Type != "agentMessage" {
 				if err := turn.saveEarlierMessage(""); err != nil {
 					return err
@@ -514,10 +568,15 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		if !turn.running {
 			return nil
 		}
+		if event.Item.Type == "reasoning" {
+			turn.completeReasoningItem(event.TurnID, event.Item.ID, message.Params)
+			return nil
+		}
 		if event.Item.Type != "agentMessage" {
 			turn.projectActivity(event.TurnID, event.Item, true)
 			return nil
 		}
+		turn.finishReasoning()
 		return turn.completeMessageItem(event.TurnID, event.Item)
 	case "thread/tokenUsage/updated":
 		usage := event.TokenUsage.Last
@@ -526,8 +585,10 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 			UsageKnown: true, CacheReadKnown: true,
 		})
 	case "item/tool/requestUserInput":
+		turn.finishReasoning()
 		return turn.ask(ctx, message)
 	case "item/tool/call":
+		turn.finishReasoning()
 		return turn.callTool(ctx, message)
 	default:
 		return turn.client.Reject(message)
