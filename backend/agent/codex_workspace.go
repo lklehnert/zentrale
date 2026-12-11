@@ -16,6 +16,7 @@ import (
 type codexWorkspace struct {
 	cwd, relay string
 	network    bool
+	executor   *remote.Process
 	close      func()
 }
 
@@ -127,7 +128,7 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		_ = process.Close()
 		return fail(err)
 	}
-	return codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, close: func() {
+	return codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, executor: process, close: func() {
 		closeRelay()
 		cleanup()
 	}}, nil

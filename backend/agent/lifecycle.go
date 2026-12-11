@@ -210,18 +210,38 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 	defer engine.workers.Done()
 	defer cancel()
 
+	recoveryAttempted := false
 	for {
 		processedRevision, runError := engine.codexLoop(ctx, agentID)
 
 		engine.configMu.Lock()
 
-		if runError == nil {
-			runError = ctx.Err()
+		if cancelled := ctx.Err(); cancelled != nil && !providers.IsCyberPolicyError(runError) {
+			runError = cancelled
 		}
 
 		engine.mu.Lock()
 		hasNewInput := engine.inputRevisions[agentID] > processedRevision
 		engine.mu.Unlock()
+
+		if runError == nil {
+			recoveryAttempted = false
+		} else {
+			var workspaceExit *codexExecutorExit
+			recover := ctx.Err() == nil && !engine.agentRemoving(agentID) &&
+				errors.As(runError, &workspaceExit) && workspaceExit.recoverable()
+			ready, err := engine.settleInterruptedCodexInputs(agentID, recover)
+			if err != nil {
+				runError = errors.Join(runError, err)
+			}
+			if ready && !recoveryAttempted {
+				recoveryAttempted = true
+				engine.setRunState(agentID, "recovering_sandbox", nil)
+				engine.configMu.Unlock()
+				engine.releaseConnection(agentID)
+				continue
+			}
+		}
 
 		if runError == nil && hasNewInput && ctx.Err() == nil {
 			engine.configMu.Unlock()

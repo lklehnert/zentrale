@@ -64,12 +64,30 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, er
 }
 
 func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
+	sessionContext := ctx
 	engine.setRunState(record.ID, "preparing_environment", nil)
 	workspace, err := engine.codexWorkspace(ctx, record)
 	if err != nil {
 		return err
 	}
 	defer workspace.close()
+	if workspace.executor != nil {
+		workspaceContext, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		go func() {
+			err := workspace.executor.Wait(workspaceContext)
+			if workspaceContext.Err() == nil {
+				cancel(&codexExecutorExit{cause: err})
+			}
+		}()
+		ctx = workspaceContext
+		defer func() {
+			var stopped *codexExecutorExit
+			if errors.Is(failure, context.Canceled) && errors.As(context.Cause(ctx), &stopped) {
+				failure = stopped
+			}
+		}()
+	}
 	input, err := engine.codexInput(ctx, record, inputs)
 	if err != nil {
 		return err
@@ -90,7 +108,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		return err
 	}
 	defer stopTools()
-	client, err := codexproxy.StartSession(ctx, session)
+	client, err := codexproxy.StartSession(sessionContext, session)
 	if err != nil {
 		return err
 	}
@@ -194,14 +212,10 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 	if err := engine.Store.MarkCodexTurnStarting(ctx, record.ID); err != nil {
 		return err
 	}
-	defer func() {
-		if failure != nil {
-			// A lost completion receipt does not establish that the turn never
-			// ran. Retain the actual input in the transcript for the next turn.
-			failure = errors.Join(failure, engine.setInputStatus(record.ID, "cancelled", "active"))
-		}
-	}()
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := projection.completeResponse(true); err != nil {
@@ -219,6 +233,9 @@ When a lookup is needed, use known paths or focused search terms and stop once y
 			engine.setRunState(record.ID, "model", nil)
 		}, projection.handle)
 		if err != nil || !started {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := projection.completeResponse(false); err != nil {
