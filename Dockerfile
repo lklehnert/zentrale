@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/root/.npm \
     fi; \
     gzip -1c "$guest" > /out/codex-guest.gz
 
-FROM golang:1.27.3-bookworm AS backend
+FROM golang:1.27.4-bookworm AS backend
 RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ \
     && rm -rf /var/lib/apt/lists/*
