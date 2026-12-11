@@ -4,8 +4,7 @@ import { useAPI, useQuery } from "./api";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
 import type { ModelChoice, ModelProvider } from "./generated";
 import { emptyChoice, PresetSelect } from "./model-presets";
-import type { ModelSelection } from "./model-selection";
-import { modelSelectionKey } from "./model-selection";
+import { modelSelectionKey, type ModelSelection } from "./model-selection";
 import { ModelChoiceForm } from "./models";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
@@ -48,17 +47,23 @@ export function ConversationModelDialog({
     (provider) => provider.id === data?.conversationModels.main.providerId,
   );
   const reviewer = data?.conversationModels.approver ?? emptyChoice;
-  const setReviewer = async (choice: ModelSelection) =>
-    api.mutate(changeModel, { agentId, role: "approver", choice });
+  const setModel = async (
+    role: "main" | "approver",
+    { providerId, modelId, reasoningLevel }: ModelSelection,
+  ) => {
+    await api.mutate(changeModel, {
+      agentId,
+      role,
+      choice: { providerId, modelId, reasoningLevel },
+    });
+  };
 
   function picker() {
     if (!data) return null;
 
     const choice = data.conversationModels.main;
     const presets = data.conversationModelPresets;
-    const selectModel = async (choice: ModelSelection) => {
-      await api.mutate(changeModel, { agentId, role: "main", choice });
-    };
+    const selectModel = (choice: ModelSelection) => setModel("main", choice);
 
     if (presets) {
       return (
@@ -164,16 +169,16 @@ export function ConversationModelDialog({
               showReasoning={false}
               value={reviewer}
               projectId={projectId}
-              onApply={async (choice) => {
-                await setReviewer(choice);
-              }}
+              onApply={(choice) => setModel("approver", choice)}
             />
           )}
           {reviewer.modelId && (
             <Button
               variant="ghost"
               isDisabled={action.busy}
-              onPress={() => action.run(() => setReviewer(emptyChoice))}
+              onPress={() =>
+                action.run(() => setModel("approver", emptyChoice))
+              }
             >
               {t("Codex-Standard verwenden")}
             </Button>
