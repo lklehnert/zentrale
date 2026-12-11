@@ -152,6 +152,9 @@ or moves of host data. Old project/scratch paths remain compatibility mounts for
 queued actions and existing Git SSH settings; they do not expose the host home.
 File tools also accept `/home/zentrale/project/...` with the same project-boundary
 and symlink checks. Other sources within the project remain intact.
+Podman uses the guest's ext4-backed `/var/tmp` for its own temporary build files
+when it inherits the shared scratch default. Buildah's build-context overlay
+needs a local writable layer even when container images use the VFS driver.
 
 ## GPU passthrough
 
