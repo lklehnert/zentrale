@@ -21,6 +21,7 @@ import { Icon } from "./icons";
 
 function keyAlgorithm(key: SSHKey) {
   const algorithm = key.publicKey?.split(" ")[0] ?? "SSH";
+  if (algorithm === "ssh-mldsa44-ed25519") return "ML-DSA-44 + Ed25519";
   return algorithm === "ssh-ed25519"
     ? "Ed25519"
     : algorithm.startsWith("ecdsa-")
@@ -38,6 +39,11 @@ export function Keys({ personal = false }: { personal?: boolean }) {
   const selected = params.get("type") === "hosts" ? "hosts" : "private";
   const [addingHost, setAddingHost] = useState(false);
   const [renaming, setRenaming] = useState<{ id: number; name: string }>();
+  const generate = (compatibility: boolean) =>
+    mutate(
+      "mutation($personal:Boolean!,$compatibility:Boolean!){generateSSHKey(personal:$personal,compatibility:$compatibility){id publicKey}}",
+      { personal, compatibility },
+    );
 
   return (
     <>
@@ -52,20 +58,24 @@ export function Keys({ personal = false }: { personal?: boolean }) {
               {t("Host-Schlüssel hinzufügen")}
             </Button>
           ) : (
-            <Button
-              className="min-h-11"
-              isPending={resource.busy}
-              onPress={() =>
-                mutate(
-                  personal
-                    ? "mutation{generateSSHKey(personal:true){id publicKey}}"
-                    : "mutation{generateSSHKey{id publicKey}}",
-                )
-              }
-            >
-              <Icon name="plus" />
-              {t("SSH-Schlüssel erzeugen")}
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                className="min-h-11"
+                isDisabled={resource.busy}
+                onPress={() => generate(true)}
+              >
+                {t("ECDSA für ältere Server")}
+              </Button>
+              <Button
+                className="min-h-11"
+                isPending={resource.busy}
+                onPress={() => generate(false)}
+              >
+                <Icon name="plus" />
+                {t("SSH-Schlüssel erzeugen")}
+              </Button>
+            </>
           )
         }
       >
@@ -95,6 +105,9 @@ export function Keys({ personal = false }: { personal?: boolean }) {
           <p className="mb-5 max-w-2xl text-sm leading-6 text-muted">
             {t(
               "Maschinenschlüssel gehören in ~/.ssh/authorized_keys. Repo-Schlüssel werden automatisch als Deploy-Keys hinterlegt. Private Schlüssel bleiben in der Zentrale.",
+            )}{" "}
+            {t(
+              "Der Standardschlüssel verwendet ML-DSA-44 + Ed25519 und benötigt OpenSSH 10.6 oder einen kompatiblen SSH-Server.",
             )}
           </p>
           <ResourceList

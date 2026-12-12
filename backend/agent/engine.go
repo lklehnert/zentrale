@@ -201,6 +201,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	engine.workers.Go(engine.cleanupDeletedVMs)
 	engine.workers.Go(engine.purgeDeletedResources)
 	engine.workers.Go(engine.superviseDaemonStops)
+	engine.workers.Go(engine.rotateSSHKeys)
 	engine.workers.Go(func() { hostedClient.RecoverPredictions(ctx) })
 
 	return engine, nil

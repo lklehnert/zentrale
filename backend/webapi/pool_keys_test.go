@@ -50,7 +50,7 @@ func TestPoolKeyIsGeneratedAndExposedOnlyAsPublicSetupData(t *testing.T) {
 		key["purpose"] != "pool" ||
 		key["purposeId"] != "pool" ||
 		key["canDelete"] != false ||
-		!strings.HasPrefix(key["publicKey"].(string), "ecdsa-sha2-nistp521 ") {
+		!strings.HasPrefix(key["publicKey"].(string), "ssh-mldsa44-ed25519 ") {
 		t.Fatal("public setup data or ownership was incorrect")
 	}
 

@@ -164,7 +164,7 @@ func (service *Service) ensureBinding(
 	}
 
 	if binding.KeyID == 0 {
-		key, err := service.Store.GenerateSSHKey()
+		key, err := service.Store.GenerateCompatibleSSHKeyFor("")
 		if err != nil {
 			return binding, err
 		}

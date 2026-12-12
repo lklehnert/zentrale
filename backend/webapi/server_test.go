@@ -178,8 +178,12 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		),
 	)
 	key := requireData(t, fixture.query(t, `mutation{generateSSHKey{id publicKey}}`, nil))["generateSSHKey"].(map[string]any)
-	if !strings.HasPrefix(key["publicKey"].(string), "ecdsa-sha2-nistp521 ") {
+	if !strings.HasPrefix(key["publicKey"].(string), "ssh-mldsa44-ed25519 ") {
 		t.Fatal("unexpected SSH public key")
+	}
+	compatible := requireData(t, fixture.query(t, `mutation{generateSSHKey(compatibility:true){publicKey}}`, nil))["generateSSHKey"].(map[string]any)
+	if !strings.HasPrefix(compatible["publicKey"].(string), "ecdsa-sha2-nistp521 ") {
+		t.Fatal("legacy SSH compatibility key unavailable")
 	}
 
 	machine := requireData(t, fixture.query(t, `mutation($input:MachineInput!){saveMachine(input:$input){id name jumps properties}}`, map[string]any{

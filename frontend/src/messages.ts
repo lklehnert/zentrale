@@ -1716,6 +1716,9 @@ Object.assign(english, {
     "Keys allow access to machines and repositories. Each key has a dedicated purpose.",
   "Maschinenschlüssel gehören in ~/.ssh/authorized_keys. Repo-Schlüssel werden automatisch als Deploy-Keys hinterlegt. Private Schlüssel bleiben in der Zentrale.":
     "Machine keys belong in ~/.ssh/authorized_keys. Repository keys are registered automatically as deploy keys. Private keys stay in Zentrale.",
+  "ECDSA für ältere Server": "ECDSA for older servers",
+  "Der Standardschlüssel verwendet ML-DSA-44 + Ed25519 und benötigt OpenSSH 10.6 oder einen kompatiblen SSH-Server.":
+    "The default key uses ML-DSA-44 + Ed25519 and requires OpenSSH 10.6 or a compatible SSH server.",
   "Gefundene Werkzeuge": "Discovered tools",
   "Terminal in der VM öffnen": "Open terminal in VM",
   "Terminal wird geladen …": "Loading terminal …",

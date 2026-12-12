@@ -63,6 +63,26 @@ dedicated SSH identity for a new pool; key IDs cannot be supplied. Copy its publ
 key from the pool card into the members' `authorized_keys`. Updating the same
 pool keeps its identity.
 
+New machine and pool keys use the hybrid SSH signature algorithm
+`ssh-mldsa44-ed25519` (ML-DSA-44 + Ed25519). The SSH server on each target and
+jump host that uses one of these keys needs OpenSSH 10.6 or another implementation
+that accepts this algorithm. For direct Git over SSH, the workspace's SSH client
+must also understand the key format. The SSH clients negotiate the session's
+key exchange separately.
+
+The **Keys** page can issue an ECDSA compatibility key for an older SSH server.
+GitHub and GitLab bindings use ECDSA deploy keys for provider compatibility.
+On startup, Zentrale rotates legacy machine and pool keys in the background.
+It adds the hybrid key alongside the legacy entry in `~/.ssh/authorized_keys`,
+preserving the entry's restrictions. After a fresh login with the hybrid key
+on every target that uses the identity, it switches the stored key under the
+same ID and removes the old entries. An interrupted rotation resumes on the
+next startup. Unreachable or incompatible targets keep their previous login.
+This requires a writable, user-owned `~/.ssh/authorized_keys` file and Python 3
+on each target. Keys for jump-only hosts, repositories, and unassigned keys
+require rotation at their authorization source. Explicit ECDSA compatibility
+keys are kept.
+
 **Check connection** on a pool tests a fresh random sample: 10% of its members,
 rounded up, with a minimum of 3 and a maximum of 8. Pools with fewer than 3 members
 are checked in full. Each selected member gets its own SSH and sandbox result.

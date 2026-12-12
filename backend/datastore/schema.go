@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS personal_ssh_keys (
     key_id INTEGER PRIMARY KEY REFERENCES private_ssh_keys(id) ON DELETE CASCADE,
     owner_id TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ssh_key_rotations (
+    key_id INTEGER PRIMARY KEY REFERENCES private_ssh_keys(id) ON DELETE CASCADE,
+    replacement BLOB NOT NULL,
+    old_public TEXT NOT NULL DEFAULT '',
+    routes TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS personal_known_ssh_keys (
     owner_id TEXT NOT NULL, x509_data BLOB NOT NULL,
     PRIMARY KEY(owner_id,x509_data)
@@ -104,6 +110,7 @@ func initializeSchema(db *sql.DB) error {
 		"SELECT id,x509_data,purpose,purpose_id FROM private_ssh_keys LIMIT 0",
 		"SELECT x509_data FROM known_ssh_keys LIMIT 0",
 		"SELECT key_id,owner_id FROM personal_ssh_keys LIMIT 0",
+		"SELECT key_id,replacement,old_public,routes FROM ssh_key_rotations LIMIT 0",
 		"SELECT owner_id,x509_data FROM personal_known_ssh_keys LIMIT 0",
 		"SELECT name,value FROM settings LIMIT 0",
 		"SELECT name,ciphertext FROM credential_records LIMIT 0",

@@ -88,7 +88,7 @@ func TestRepositoryTrustRetainsOtherAlgorithmsAndReplacesRotatedKey(t *testing.T
 	}
 	newECDSA := func() datastore.RepositoryHostKey {
 		t.Helper()
-		key, err := engine.Store.GenerateSSHKey()
+		key, err := engine.Store.GenerateCompatibleSSHKeyFor("")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +142,7 @@ func TestAutomaticClonePromptsForRepositoryHostKey(t *testing.T) {
 			}
 			prior := ""
 			if changed {
-				old, err := engine.Store.GenerateSSHKey()
+				old, err := engine.Store.GenerateCompatibleSSHKeyFor("")
 				if err != nil {
 					t.Fatal(err)
 				}

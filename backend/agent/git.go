@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/pem"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
@@ -48,10 +47,7 @@ func (engine *Engine) sourceGitConfiguration(
 		return nil, err
 	}
 	return map[string]any{
-		"key": string(pem.EncodeToMemory(&pem.Block{
-			Type:  "EC PRIVATE KEY",
-			Bytes: privateKey,
-		})),
+		"key":               string(remote.PrivateKeyPEM(privateKey)),
 		"known":             knownHosts,
 		"repositoryHostKey": hostKey,
 		"url":               source.URL,

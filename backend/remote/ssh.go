@@ -1,10 +1,11 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -213,7 +214,7 @@ func (connector *Connector) Dial(ctx context.Context, id string) (*Connection, e
 	if err != nil {
 		return nil, err
 	}
-	configuration, err := connector.routeIdentity(id)
+	configuration, err := connector.SSHRoute(id)
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +240,13 @@ func (connector *Connector) Dial(ctx context.Context, id string) (*Connection, e
 	return &Connection{Client: wire.connection.Client, shared: wire.connection.shared, daemon: client, store: connector.Store, installationID: installation, machineID: id}, nil
 }
 
-func (connector *Connector) routeIdentity(id string) (string, error) {
+// SSHRoute identifies the addresses and key assignments used by a connection.
+// Rotating the credential behind an existing assignment preserves running jobs.
+func (connector *Connector) SSHRoute(id string) (string, error) {
 	type hop struct {
-		ID, Host, User, KeyDigest string
-		Port, KeyID               int
-		Jumps                     []string
+		ID, Host, User, OwnerID string
+		Port, KeyID             int
+		Jumps                   []string
 	}
 	var route []hop
 	visiting := map[string]bool{}
@@ -258,11 +261,7 @@ func (connector *Connector) routeIdentity(id string) (string, error) {
 		if err != nil {
 			return err
 		}
-		key, err := connector.Store.PrivateKey(machine.KeyID)
-		if err != nil {
-			return err
-		}
-		route = append(route, hop{ID: id, Host: machine.Host, Port: machine.Port, User: machine.User, KeyID: machine.KeyID, Jumps: machine.Jumps, KeyDigest: fmt.Sprintf("%x", sha256.Sum256(key))})
+		route = append(route, hop{ID: id, Host: machine.Host, Port: machine.Port, User: machine.User, OwnerID: machine.OwnerID, KeyID: machine.KeyID, Jumps: machine.Jumps})
 		for _, jump := range machine.Jumps {
 			if err := visit(jump); err != nil {
 				return err
@@ -297,7 +296,11 @@ func (connector *Connector) Close() {
 }
 
 func (connector *Connector) dialNative(ctx context.Context, id string) (*Connection, error) {
-	conn := &Connection{store: connector.Store, machineID: id}
+	return connector.dialNativeWithIdentity(ctx, id, nil)
+}
+
+func (connector *Connector) dialNativeWithIdentity(ctx context.Context, target string, identity ssh.Signer) (*Connection, error) {
+	conn := &Connection{store: connector.Store, machineID: target}
 	visiting := map[string]bool{}
 	var identities []verifiedHostIdentity
 	var dial func(string, *ssh.Client) (*ssh.Client, error)
@@ -321,19 +324,16 @@ func (connector *Connector) dialNative(ctx context.Context, id string) (*Connect
 			}
 		}
 
-		raw, err := connector.Store.PrivateKey(machine.KeyID)
-		if err != nil {
-			return nil, err
-		}
-
-		key, err := x509.ParseECPrivateKey(raw)
-		if err != nil {
-			return nil, err
-		}
-
-		signer, err := ssh.NewSignerFromKey(key)
-		if err != nil {
-			return nil, err
+		signer := identity
+		if id != target || signer == nil {
+			raw, err := connector.Store.PrivateKey(machine.KeyID)
+			if err != nil {
+				return nil, err
+			}
+			signer, err = ssh.ParsePrivateKey(PrivateKeyPEM(raw))
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		policy, err := connector.hostPolicy(id)
@@ -394,7 +394,7 @@ func (connector *Connector) dialNative(ctx context.Context, id string) (*Connect
 		return client, nil
 	}
 
-	client, err := dial(id, nil)
+	client, err := dial(target, nil)
 	if err != nil {
 		conn.Close()
 		return nil, err
@@ -424,18 +424,21 @@ func KeyFingerprint(raw []byte) string {
 	return ssh.FingerprintSHA256(key)
 }
 
+// PrivateKeyPEM converts the stored encoding into an SSH identity file.
+func PrivateKeyPEM(raw []byte) []byte {
+	if bytes.HasPrefix(raw, []byte("-----BEGIN OPENSSH PRIVATE KEY-----")) {
+		return raw
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw})
+}
+
 func PublicKey(raw []byte) (string, error) {
-	key, err := x509.ParseECPrivateKey(raw)
+	signer, err := ssh.ParsePrivateKey(PrivateKeyPEM(raw))
 	if err != nil {
 		return "", err
 	}
 
-	pub, err := ssh.NewPublicKey(&key.PublicKey)
-	if err != nil {
-		return "", err
-	}
-
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))), nil
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))), nil
 }
 
 // VerifyTrust applies later trust revocations to a reused SSH connection too.

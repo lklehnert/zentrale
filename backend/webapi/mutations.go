@@ -299,13 +299,19 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 
 	mutations["generateSSHKey"] = &graphql.Field{
 		Type: builder.sshKeyType(),
-		Args: scopedArgument(graphql.FieldConfigArgument{}),
+		Args: scopedArgument(graphql.FieldConfigArgument{
+			"compatibility": {Type: graphql.Boolean, DefaultValue: false},
+		}),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			owner, err := requestedResourceScope(params)
 			if err != nil {
 				return nil, err
 			}
-			key, err := server.Store.GenerateSSHKeyFor(owner)
+			generate := server.Store.GenerateSSHKeyFor
+			if compatible, _ := params.Args["compatibility"].(bool); compatible {
+				generate = server.Store.GenerateCompatibleSSHKeyFor
+			}
+			key, err := generate(owner)
 			if err != nil {
 				return nil, err
 			}

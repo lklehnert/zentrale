@@ -17,7 +17,7 @@ func TestDirectSSHProjectRepositoryPreparesCheckoutAndClaimsKey(t *testing.T) {
 	if err := engine.Store.Remove("source", fixture.source.ID); err != nil {
 		t.Fatal(err)
 	}
-	key, err := engine.Store.GenerateSSHKey()
+	key, err := engine.Store.GenerateCompatibleSSHKeyFor("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestDirectSSHProjectRepositoryPreparesCheckoutAndClaimsKey(t *testing.T) {
 		t.Fatal("changing project metadata must preserve the repository", err)
 	}
 	bad := project
-	bad.RepositorySSHKeyID = fixture.source.KeyID // Already belongs to the worker.
+	bad.RepositorySSHKeyID = fixture.machineKeyID
 	if _, err := engine.SaveProject(bad); err == nil {
 		t.Fatal("project repository claimed a machine key")
 	}

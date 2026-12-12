@@ -4,12 +4,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+
+	"golang.org/x/crypto/ssh"
 )
 
-// SSHPrivKey is a stored EC private key with its database-generated identifier and
-// DER-encoded key data. A zero ID is omitted on insert so the database assigns it.
+// SSHPrivKey holds OpenSSH PEM or legacy SEC1 DER.
+// The column name is retained for compatibility with existing databases.
 type SSHPrivKey struct {
 	ID        int    `db:"id,omitempty"`
 	X509Data  []byte `db:"x509_data"`
@@ -17,30 +19,38 @@ type SSHPrivKey struct {
 	PurposeID string `db:"purpose_id"`
 }
 
-// GenerateSSHKey generates and stores a P-521 EC private key, returning its
-// database identifier and encoded data. Generation, encoding, insertion, or
-// decoding failures return a nil key and a wrapped error.
 func (i *Instance) GenerateSSHKey() (*SSHPrivKey, error) {
-	data, err := generateSSHKeyData()
-	if err != nil {
-		return nil, err
-	}
-
-	key, err := i.insertOne[*SSHPrivKey]("private_ssh_keys", SSHPrivKey{X509Data: data})
-	if err != nil {
-		return nil, fmt.Errorf("GenerateSSHKey(): db insertion failed: %w", err)
-	}
-
-	return key, nil
+	return i.GenerateSSHKeyFor("")
 }
 
 func (i *Instance) GenerateSSHKeyFor(ownerID string) (*SSHPrivKey, error) {
-	if ownerID == "" {
-		return i.GenerateSSHKey()
-	}
 	data, err := generateSSHKeyData()
 	if err != nil {
 		return nil, err
+	}
+	return i.saveSSHKey(ownerID, data)
+}
+
+// GenerateCompatibleSSHKeyFor serves SSH implementations that do not accept
+// hybrid authentication keys, including hosted forge deploy-key APIs.
+func (i *Instance) GenerateCompatibleSSHKeyFor(ownerID string) (*SSHPrivKey, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate compatible SSH key: %w", err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		return nil, fmt.Errorf("encode compatible SSH key: %w", err)
+	}
+	return i.saveSSHKey(ownerID, pem.EncodeToMemory(block))
+}
+
+func (i *Instance) saveSSHKey(ownerID string, data []byte) (*SSHPrivKey, error) {
+	if ownerID == "" {
+		return i.insertOne[*SSHPrivKey]("private_ssh_keys", SSHPrivKey{X509Data: data})
+	}
+	if i == nil || i.Closed() {
+		return nil, errClosed
 	}
 	tx, err := i.db.Begin()
 	if err != nil {
@@ -94,17 +104,15 @@ func (i *Instance) SetSSHKeyTrustFor(ownerID string, data []byte, trust bool) er
 }
 
 func generateSSHKeyData() ([]byte, error) {
-	privkey, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	key, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
 	if err != nil {
-		return nil, fmt.Errorf("GenerateSSHKey(): generation failed: %w", err)
+		return nil, fmt.Errorf("generate hybrid SSH key: %w", err)
 	}
-
-	encPrivkey, err := x509.MarshalECPrivateKey(privkey)
+	block, err := ssh.MarshalPrivateKey(key, "")
 	if err != nil {
-		return nil, fmt.Errorf("GenerateSSHKey(): marshalling failed: %w", err)
+		return nil, fmt.Errorf("encode hybrid SSH key: %w", err)
 	}
-
-	return encPrivkey, nil
+	return pem.EncodeToMemory(block), nil
 }
 
 // ListPrivSSHKeys retrieves the stored private keys. An empty table returns a

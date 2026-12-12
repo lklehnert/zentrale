@@ -42,15 +42,19 @@ func Start() (*Server, error) {
 }
 
 func StartWithCommandHandler(handler CommandHandler) (*Server, error) {
-	return start(handler, false)
+	return start(handler, false, nil)
 }
 
 // StartEditorPeer enables Unix-socket forwarding for remote-agent tests.
 func StartEditorPeer(handler CommandHandler) (*Server, error) {
-	return start(handler, true)
+	return start(handler, true, nil)
 }
 
-func start(handler CommandHandler, allowUnixForwarding bool) (*Server, error) {
+func StartKeyPeer(handler CommandHandler, authorized func(ssh.PublicKey) bool) (*Server, error) {
+	return start(handler, false, authorized)
+}
+
+func start(handler CommandHandler, allowUnixForwarding bool, authorized func(ssh.PublicKey) bool) (*Server, error) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -76,8 +80,8 @@ func start(handler CommandHandler, allowUnixForwarding bool) (*Server, error) {
 	server.commandHandler = handler
 	server.allowUnixForwarding = allowUnixForwarding
 	configuration := &ssh.ServerConfig{
-		PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
-			if server.rejectAuthentication.Load() {
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if server.rejectAuthentication.Load() || (authorized != nil && !authorized(key)) {
 				return nil, errors.New("test authentication refused")
 			}
 

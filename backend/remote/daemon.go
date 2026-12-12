@@ -128,7 +128,7 @@ func (client *daemonClient) connect(ctx context.Context) (*daemonWire, error) {
 			return wire, nil
 		}
 	}
-	configuration, err := client.connector.routeIdentity(client.machineID)
+	configuration, err := client.connector.SSHRoute(client.machineID)
 	if err != nil {
 		return nil, &DaemonError{Message: "original SSH configuration is unavailable"}
 	}

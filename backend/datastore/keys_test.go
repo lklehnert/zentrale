@@ -2,11 +2,11 @@ package datastore
 
 import (
 	"bytes"
-	"crypto/elliptic"
-	"crypto/x509"
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func newKeyTestInstance(t *testing.T) *Instance {
@@ -45,9 +45,9 @@ func TestSSHKeys(t *testing.T) {
 			t.Fatalf("missing generated identifier or encoded key")
 		}
 
-		privateKey, err := x509.ParseECPrivateKey(key.X509Data)
-		if err != nil || privateKey.Curve != elliptic.P521() {
-			t.Fatalf("expected a DER-encoded P-521 private key: err=%v", err)
+		signer, err := ssh.ParsePrivateKey(key.X509Data)
+		if err != nil || signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			t.Fatalf("expected an OpenSSH-encoded hybrid key: err=%v", err)
 		}
 
 		var stored []byte

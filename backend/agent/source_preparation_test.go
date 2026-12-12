@@ -30,6 +30,7 @@ type repositoryFixture struct {
 	record        domain.Agent
 	project       domain.Project
 	source        domain.Source
+	machineKeyID  int
 	directory     string
 	server        *testssh.Server
 	clones        atomic.Int32
@@ -72,6 +73,7 @@ func newRepositoryFixture(t *testing.T, beforeClone func()) *repositoryFixture {
 		return shell(command, stdin, stdout, stderr)
 	})
 	fixture.engine, fixture.record, fixture.project = engine, record, project
+	fixture.machineKeyID = machine.KeyID
 	fixture.directory = filepath.Join(machine.WorkspaceRoot, "project-"+project.ID)
 	t.Cleanup(func() { _ = os.RemoveAll(agentTemporaryDirectory(record.ID)) })
 
@@ -117,9 +119,14 @@ func newRepositoryFixture(t *testing.T, beforeClone func()) *repositoryFixture {
 		Scheme: "ssh", User: url.User("git"),
 		Host: net.JoinHostPort(server.Host, strconv.Itoa(server.Port)), Path: bare,
 	}
+	// The system SSH client used by this Git fixture may predate hybrid keys.
+	key, err := engine.Store.GenerateCompatibleSSHKeyFor("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fixture.source = domain.Source{
 		ID: "root-repository", ProjectID: project.ID, Name: "repository",
-		URL: address.String(), KeyID: machine.KeyID, ProjectRoot: true,
+		URL: address.String(), KeyID: key.ID, ProjectRoot: true,
 	}
 	if err := engine.Store.Save("source", fixture.source.ID, project.ID, fixture.source); err != nil {
 		t.Fatal(err)
