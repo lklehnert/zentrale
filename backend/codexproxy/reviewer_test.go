@@ -20,32 +20,63 @@ func TestCodexUsesConfiguredReviewerModel(t *testing.T) {
 	if os.Getenv("ZENTRALE_CODEX_INTEGRATION") == "" {
 		t.Skip("requires the pinned Codex binary and loopback HTTP")
 	}
+	for _, test := range []struct {
+		name, main, reviewer, wantReviewer string
+		device                             bool
+	}{
+		{"bundled model alias", "openai/gpt-6.2-sol", "openai/gpt-6-luna", "openai/gpt-6-luna", false},
+		{"unbundled ChatGPT model", "gpt-6.3-astra", "codex-auto-review", "codex-auto-review", true},
+		{"unbundled model with custom reviewer", "example/latest", "openai/gpt-6-luna", "example/latest", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testCodexReviewerModel(t, test.main, test.reviewer, test.wantReviewer, test.device)
+		})
+	}
+}
+
+func testCodexReviewerModel(t *testing.T, model, reviewer, wantReviewer string, device bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	const reviewer = "openai/gpt-6-luna"
-	var reviews atomic.Int32
+	var turns, reviews atomic.Int32
+	var reviewing atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct{ Model string }
+		var request struct {
+			Model     string
+			Reasoning struct{ Effort string }
+		}
 		if r.URL.Path != "/v1/responses" || json.NewDecoder(r.Body).Decode(&request) != nil {
 			http.Error(w, "unexpected call", http.StatusBadRequest)
 			return
 		}
-		if request.Model != reviewer {
-			t.Errorf("Codex selected reviewer %q, want %q", request.Model, reviewer)
-			http.Error(w, "unexpected reviewer", http.StatusBadRequest)
+		id, output := "main", "Fixture turn completed."
+		wantModel := model
+		if reviewing.Load() {
+			wantModel = wantReviewer
+			reviews.Add(1)
+			id = "review"
+			output = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"This is a fixed fixture."}`
+		} else {
+			turns.Add(1)
+			if device && request.Reasoning.Effort != "xhigh" {
+				t.Errorf("Astra turn used effort %q, want xhigh", request.Reasoning.Effort)
+			}
+		}
+		if request.Model != wantModel {
+			t.Errorf("Codex selected model %q, want %q", request.Model, wantModel)
+			http.Error(w, "unexpected model", http.StatusBadRequest)
 			return
 		}
-		reviews.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		events := []map[string]any{
-			{"type": "response.created", "response": map[string]string{"id": "review"}},
+			{"type": "response.created", "response": map[string]string{"id": id}},
 			{"type": "response.output_item.done", "item": map[string]any{
-				"type": "message", "id": "assessment", "role": "assistant", "content": []map[string]string{
-					{"type": "output_text", "text": `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"This is a fixed fixture."}`},
+				"type": "message", "id": id + "-answer", "role": "assistant", "content": []map[string]string{
+					{"type": "output_text", "text": output},
 				},
 			}},
 			{"type": "response.completed", "response": map[string]any{
-				"id": "review", "usage": map[string]int{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+				"id": id, "usage": map[string]int{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
 			}},
 		}
 		for _, event := range events {
@@ -72,9 +103,14 @@ func TestCodexUsesConfiguredReviewerModel(t *testing.T) {
 	), 0600); err != nil {
 		t.Fatal(err)
 	}
+	provider := domain.Provider{Kind: "openrouter", BaseURL: server.URL + "/v1"}
+	if device {
+		provider.Kind, provider.AuthMode = "openai", "device"
+		provider.OAuth = &domain.OAuthTokens{AccessToken: "fixture-access-token", AccountID: "fixture-account"}
+	}
 	client, err := StartSession(ctx, Session{
-		Directory: directory, Provider: domain.Provider{Kind: "openrouter", BaseURL: server.URL + "/v1"},
-		Model: domain.LanguageModel{ID: "openai/gpt-6.2-sol"}, ReviewerModelID: reviewer, CacheKey: "test", Relay: relay,
+		Directory: directory, Provider: provider,
+		Model: domain.LanguageModel{ID: model}, ReviewerModelID: reviewer, CacheKey: "test", Relay: relay,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -88,11 +124,21 @@ func TestCodexUsesConfiguredReviewerModel(t *testing.T) {
 	}, &thread); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.Turn(ctx, thread.Thread.ID, map[string]any{
+		"input":  []map[string]string{{"type": "text", "text": "Run the turn fixture."}},
+		"effort": "xhigh",
+	}, func(context.Context, Message) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if turns.Load() != 1 {
+		t.Fatalf("expected one request to the selected chat model, got %d", turns.Load())
+	}
 	var result struct {
 		CallID     string
 		Assessment *struct{ Outcome string }
 	}
 	// This RPC performs the review only. The injected command never runs.
+	reviewing.Store(true)
 	if err := client.Call(ctx, "thread/guardianReview", map[string]any{
 		"threadId": thread.Thread.ID,
 		"toolCall": map[string]string{

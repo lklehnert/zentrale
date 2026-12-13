@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -316,20 +317,31 @@ func (session Session) modelCatalog(ctx context.Context, binary string, env []st
 		return nil
 	}
 	main := aliasOf(session.Model.ID)
-	if main == nil {
-		if session.ReviewerModelID != "" {
-			return "", fmt.Errorf("Codex's bundled catalog has no reviewer override entry for %q", session.Model.ID)
+	reviewerID := session.ReviewerModelID
+	if main == nil && reviewerID != "codex-auto-review" {
+		if reviewerID != "" {
+			slog.Warn("Using Codex default reviewer for model outside bundled catalog",
+				"model", session.Model.ID, "configured_reviewer", reviewerID)
 		}
 		return "", nil
 	}
-	catalog := modelCatalog{Models: []map[string]json.RawMessage{main}}
-	if session.ReviewerModelID != "" {
-		main["auto_review_model_override"], _ = json.Marshal(session.ReviewerModelID)
-		if session.ReviewerModelID != session.Model.ID {
-			if reviewer := aliasOf(session.ReviewerModelID); reviewer != nil {
-				catalog.Models = append(catalog.Models, reviewer)
-			}
+
+	// An unbundled chat model can use the native reviewer without a parent
+	// entry. Codex will resolve the chat model using its own fallback metadata.
+	var catalog modelCatalog
+	if main != nil {
+		catalog.Models = append(catalog.Models, main)
+		if reviewerID != "" {
+			main["auto_review_model_override"], _ = json.Marshal(reviewerID)
 		}
+	}
+	if reviewerID != "" && reviewerID != session.Model.ID {
+		if reviewer := aliasOf(reviewerID); reviewer != nil {
+			catalog.Models = append(catalog.Models, reviewer)
+		}
+	}
+	if len(catalog.Models) == 0 {
+		return "", nil
 	}
 	data, err := json.Marshal(catalog)
 	if err != nil {

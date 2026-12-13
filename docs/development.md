@@ -271,10 +271,11 @@ reviews via `auto_review`, and subagent coordination.
 
 The project chat's Codex reviewer model can use a separate model ID on the
 same provider connection. Zentrale writes `auto_review_model_override` in the
-selected model's catalog entry and Codex performs the assessment. This override
-uses the pinned Codex catalog's model metadata. Short chats and project chats
-with an old reviewer selection on a different connection use Codex's default
-reviewer selection.
+selected model's catalog entry and Codex performs the assessment. When a chat
+model is newer than the bundle, Codex can use its native model fallback with
+`codex-auto-review` directly. For other reviewer overrides on unbundled models,
+short chats, and old reviewer selections on a different connection, Zentrale
+leaves reviewer selection to Codex.
 
 The image packages the App Server, its sibling `codex-code-mode-host`, and the
 guest executor from [`backend/codexproxy/version`](../backend/codexproxy/version).
