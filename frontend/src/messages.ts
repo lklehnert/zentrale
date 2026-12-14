@@ -1161,6 +1161,22 @@ Object.assign(english, { Anfragedaten: "Request details" });
 Object.assign(english, {
   "SSH-Host": "SSH host",
   "Dateiänderungen: {path}": "File changes: {path}",
+  "Letzte aufgezeichnete Änderung pro Datei im geladenen Verlauf.":
+    "Latest recorded change per file in the loaded conversation history.",
+  "Keine aufgezeichneten Dateiänderungen.": "No recorded file changes.",
+  "1 Datei im Verlauf": "1 file in history",
+  "{count} Dateien im Verlauf": "{count} files in history",
+  Dateiliste: "File list",
+  Zeilenkommentare: "Line comments",
+  "Zeile kommentieren …": "Comment on this line…",
+  "Diff hat sich geändert. Bitte Zeile erneut auswählen.":
+    "The diff changed. Select the line again.",
+  "Kommentar hinzufügen": "Add comment",
+  "Kommentar entfernen": "Remove comment",
+  "Vorgemerkte Kommentare": "Pending comments",
+  "1 Kommentar": "1 comment",
+  "{count} Kommentare": "{count} comments",
+  "Review als Nachricht senden": "Send review as a message",
   "Alte Zeile": "Old line",
   "Neue Zeile": "New line",
   Änderung: "Change",

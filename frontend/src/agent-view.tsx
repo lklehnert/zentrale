@@ -193,12 +193,12 @@ export function AgentView({
       </span>
     </Button>
   );
-  const hasChanges = useMemo(
-    () => reviewFiles(visibleMessages).size > 0,
+  const recordedChanges = useMemo(
+    () => reviewFiles(visibleMessages),
     [visibleMessages],
   );
   const reviewShortcut =
-    canReview && hasChanges ? (
+    canReview && recordedChanges.size > 0 ? (
       <Button
         size="sm"
         variant="secondary"
@@ -465,20 +465,19 @@ export function AgentView({
           />
         )}
       {canReview && review && (
-        <Inspect title={t("Änderungen")} onClose={() => setReview(false)}>
-          <ChangeReview
-            messages={visibleMessages}
-            onSend={
-              !readOnly && current?.role === "main"
-                ? (text) => {
-                    // The shared outbox owns delivery and retry under the same ID.
-                    api.inputs.submit(agentId, text, "queue");
-                    setReview(false);
-                  }
-                : undefined
-            }
-          />
-        </Inspect>
+        <ChangeReview
+          files={recordedChanges}
+          onClose={() => setReview(false)}
+          onSend={
+            !readOnly && current?.role === "main"
+              ? (text) => {
+                  // The shared outbox owns delivery and retry under the same ID.
+                  api.inputs.submit(agentId, text, "queue");
+                  setReview(false);
+                }
+              : undefined
+          }
+        />
       )}
       {recapJob && (
         <Inspect

@@ -1,6 +1,6 @@
 import { Accordion } from "@heroui/react";
 import { MoreButton } from "./batches";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { FileChange } from "./generated";
 import { DiffStats, diffTone } from "./diff-presentation";
@@ -76,27 +76,31 @@ const kinds: Record<string, string> = {
   unchanged: "Unverändert",
 };
 
-export function FileDiff({
+export function FileDiffContent({
   change,
   onLine,
+  activeLine,
 }: {
   change: FileChange;
   onLine?: (line: DiffLine) => void;
+  activeLine?: DiffLine;
 }) {
   const { t } = useI18n();
-  const projectPath = useProjectPath();
   const [visibleLines, setVisibleLines] = useState(80);
-  const lines = patchLines(change.patch);
+  const lines = useMemo(() => patchLines(change.patch), [change.patch]);
   const renderRows = (highlighted?: SyntaxToken[][]) =>
     lines.slice(0, visibleLines).map((line, index) => (
-      <tr key={index} className={diffTone[line.kind]}>
+      <tr
+        key={index}
+        className={`${diffTone[line.kind]} ${activeLine && line.oldLine === activeLine.oldLine && line.newLine === activeLine.newLine ? "outline-1 -outline-offset-1 outline-accent" : ""}`}
+      >
         <td className="w-10 min-w-10 select-none px-2 text-right">
           {onLine &&
           line.oldLine !== undefined &&
           line.newLine === undefined ? (
             <button
               type="button"
-              className="underline"
+              className="rounded px-0.5 underline decoration-current/40 underline-offset-2 hover:bg-danger/15 focus-visible:outline-2 focus-visible:outline-focus"
               onClick={() => onLine(line)}
               aria-label={t("Alte Zeile") + " " + line.oldLine}
             >
@@ -110,7 +114,7 @@ export function FileDiff({
           {onLine && line.newLine !== undefined ? (
             <button
               type="button"
-              className="underline"
+              className="rounded px-0.5 underline decoration-current/40 underline-offset-2 hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-focus"
               onClick={() => onLine(line)}
               aria-label={t("Neue Zeile") + " " + line.newLine}
             >
@@ -147,6 +151,63 @@ export function FileDiff({
     ));
 
   return (
+    <>
+      {lines.length > 0 && (
+        <div
+          role="region"
+          aria-label={t("Dateiänderungen: {path}", { path: change.path })}
+          tabIndex={0}
+          className="min-w-0 overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+        >
+          <table className="w-max min-w-full border-collapse font-mono text-xs leading-6">
+            <caption className="sr-only">
+              {t("Dateiänderungen: {path}", { path: change.path })}
+            </caption>
+            <thead className="sr-only">
+              <tr>
+                <th>{t("Alte Zeile")}</th>
+                <th>{t("Neue Zeile")}</th>
+                <th>{t("Änderung")}</th>
+                <th>{t("Inhalt")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <DiffSyntax lines={lines} language={change.path}>
+                {renderRows}
+              </DiffSyntax>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <MoreButton
+        batch={{
+          hasMore: visibleLines < lines.length,
+          showMore: () => setVisibleLines((count) => count + 80),
+        }}
+      />
+      {(change.notice || change.truncated || !lines.length) && (
+        <p className="px-3 py-2 text-xs leading-6 text-muted" role="note">
+          {change.notice
+            ? t(notices[change.notice] ?? "Kein Text-Diff verfügbar.")
+            : change.truncated
+              ? t(
+                  "Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.",
+                )
+              : t(
+                  change.kind === "unchanged"
+                    ? "Dateiinhalt unverändert."
+                    : "Leere Datei.",
+                )}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function FileDiff({ change }: { change: FileChange }) {
+  const { t } = useI18n();
+  const projectPath = useProjectPath();
+  return (
     <Accordion
       hideSeparator
       defaultExpandedKeys={["diff"]}
@@ -169,58 +230,8 @@ export function FileDiff({
           </Accordion.Trigger>
         </Accordion.Heading>
         <Accordion.Panel>
-          <Accordion.Body className="min-w-0 p-0">
-            {lines.length > 0 && (
-              <div
-                role="region"
-                aria-label={t("Dateiänderungen: {path}", { path: change.path })}
-                tabIndex={0}
-                className="min-w-0 overflow-x-auto border-t border-border outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
-              >
-                <table className="w-max min-w-full border-collapse font-mono text-xs leading-6">
-                  <caption className="sr-only">
-                    {t("Dateiänderungen: {path}", { path: change.path })}
-                  </caption>
-                  <thead className="sr-only">
-                    <tr>
-                      <th>{t("Alte Zeile")}</th>
-                      <th>{t("Neue Zeile")}</th>
-                      <th>{t("Änderung")}</th>
-                      <th>{t("Inhalt")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <DiffSyntax lines={lines} language={change.path}>
-                      {renderRows}
-                    </DiffSyntax>
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <MoreButton
-              batch={{
-                hasMore: visibleLines < lines.length,
-                showMore: () => setVisibleLines((count) => count + 80),
-              }}
-            />
-            {(change.notice || change.truncated || !lines.length) && (
-              <p
-                className="border-t border-border px-3 py-2 text-xs leading-6 text-muted"
-                role="note"
-              >
-                {change.notice
-                  ? t(notices[change.notice] ?? "Kein Text-Diff verfügbar.")
-                  : change.truncated
-                    ? t(
-                        "Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.",
-                      )
-                    : t(
-                        change.kind === "unchanged"
-                          ? "Dateiinhalt unverändert."
-                          : "Leere Datei.",
-                      )}
-              </p>
-            )}
+          <Accordion.Body className="min-w-0 border-t border-border p-0">
+            <FileDiffContent change={change} />
           </Accordion.Body>
         </Accordion.Panel>
       </Accordion.Item>

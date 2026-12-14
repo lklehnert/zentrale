@@ -524,6 +524,12 @@ test("the command palette opens the diff review and sends one batch of line feed
     kind: "modified",
     truncated: false,
   };
+  const configPatch = {
+    ...patch,
+    id: "patch-2",
+    path: "src/config.ts",
+    patch: "@@ -5 +5 @@\n-const enabled = false;\n+const enabled = true;\n",
+  };
   const sent: Array<{ id: string; text: string }> = [];
   let rejectReview = true;
   const resolve = (query: string, variables: Record<string, string> = {}) => {
@@ -537,7 +543,9 @@ test("the command palette opens the diff review and sends one batch of line feed
       return bootstrapData(query, {
         ...transcript,
         messages: transcript.messages.map((message) =>
-          message.id === "m3" ? { ...message, changes: [patch] } : message,
+          message.id === "m3"
+            ? { ...message, changes: [patch, configPatch] }
+            : message,
         ),
       });
     }
@@ -570,6 +578,16 @@ test("the command palette opens the diff review and sends one batch of line feed
   await search.fill("Änderungen");
   await search.press("Enter");
   const review = page.getByRole("dialog", { name: "Änderungen" });
+  const files = review.getByRole("listbox", { name: "Dateien" });
+  await expect(files.getByRole("option")).toHaveCount(2);
+  await files.getByRole("option", { name: "src/config.ts" }).click();
+  await expect(
+    review.getByRole("heading", { name: "src/config.ts" }),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Neue Zeile 5" }),
+  ).toBeVisible();
+  await files.getByRole("option", { name: "settings.txt" }).click();
   for (const [line, text] of [
     ["Alte Zeile 1", "Warum entfällt der alte Wert?"],
     ["Neue Zeile 1", "Bitte einen Test ergänzen."],
