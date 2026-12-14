@@ -566,7 +566,19 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
       </SidebarContext.Provider>
       {paletteOpen && (
         <CommandPalette
-          commands={activeCommands.current}
+          commands={[
+            ...activeCommands.current,
+            {
+              id: "new-chat",
+              label: t("Neue Unterhaltung"),
+              icon: "compose",
+              run: () => {
+                location.hash = newChatHref;
+                setMenuOpen(false);
+                setFocusDraft(true);
+              },
+            },
+          ]}
           onClose={() => setPaletteOpen(false)}
         />
       )}

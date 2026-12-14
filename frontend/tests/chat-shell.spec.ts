@@ -16,6 +16,66 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
+test("the command palette ranks results and supports keyboard navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const projects = [
+    { ...project, id: "alpha", name: "Alpha Beta" },
+    { ...project, id: "beta", name: "Beta Übergabe" },
+  ];
+  const resolve = (query: string) =>
+    query.includes("status{")
+      ? { status: adminStatus }
+      : bootstrapData(query, { ...config, projects });
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", (route) =>
+    route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    }),
+  );
+  await page.goto("/#/chats");
+  const trigger = page.getByRole("button", { name: "Befehlspalette" });
+  await trigger.click();
+  const palette = page.getByRole("dialog", { name: "Befehlspalette" });
+  const search = palette.getByRole("textbox", {
+    name: "Aktion, Projekt oder Agent suchen",
+  });
+  const results = palette.getByRole("listbox", { name: "Befehle" });
+  await expect(search).toBeFocused();
+  await expect(results.getByRole("group", { name: "Aktionen" })).toBeVisible();
+  await expect(results.getByRole("group", { name: "Projekte" })).toBeVisible();
+
+  await search.fill("beta");
+  await expect(results.getByRole("option")).toHaveText([
+    /Beta Übergabe/,
+    /Alpha Beta/,
+  ]);
+  await search.fill("beta ubergabe");
+  await expect(results.getByRole("option")).toHaveCount(1);
+  await search.fill("zzzzzz");
+  await expect(palette.getByText("Keine Treffer")).toBeVisible();
+  await search.press("Escape");
+  await expect(palette).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await page.keyboard.press("Control+k");
+  await search.pressSequentially("beta");
+  await expect(results.getByRole("option").first()).toHaveAttribute(
+    "data-focused",
+    "true",
+  );
+  await search.press("ArrowDown");
+  await expect(results.getByRole("option").last()).toHaveAttribute(
+    "data-focused",
+    "true",
+  );
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/projects\/alpha$/);
+  await expect(palette).toBeHidden();
+});
+
 test("the app opens a blank short chat without replacing a saved draft", async ({
   page,
 }) => {

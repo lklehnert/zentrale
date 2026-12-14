@@ -38,7 +38,7 @@ import { ActionsMenu } from "./actions-menu";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
 import { ChangeReview, reviewFiles } from "./change-review";
-import { usePaletteCommands } from "./command-palette";
+import { usePaletteCommands, type PaletteCommand } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
 import { TaskSources } from "./task-sources";
@@ -245,23 +245,26 @@ export function AgentView({
     });
   }
   const commands = useMemo(() => {
-    const entries = [];
+    const entries: PaletteCommand[] = [];
     if (canReview)
       entries.push({
         id: "changes",
         label: t("Änderungen"),
+        icon: "git",
         run: () => setReview(true),
       });
     if (questionId)
       entries.push({
         id: "question",
         label: t("Offene Rückfrage"),
+        icon: "chat",
         run: () => jumpToTaskItem(`task-question-${questionId}`),
       });
     if (project && onProjectDialog && !readOnly)
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
+        icon: "terminal",
         run: () => setTerminalOpen(true),
       });
     return entries;

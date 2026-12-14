@@ -156,6 +156,13 @@ export const english: Record<string, string> = {
   "Ein Verzeichnis pro Zeile. Beim ersten Checkout werden diese Verzeichnisse und die Dateien auf oberster Ebene angelegt. Leer lassen für einen vollständigen Checkout.":
     "Enter one directory per line. The initial checkout includes these directories and top-level files. Leave blank for a full checkout.",
   Befehle: "Commands",
+  Befehlspalette: "Command palette",
+  Aktionen: "Actions",
+  Aktion: "Action",
+  "Aktion, Projekt oder Agent suchen": "Search actions, projects, or agents",
+  "Aktionen und Projekte suchen …": "Find commands and projects…",
+  "Keine Treffer": "No results",
+  Navigieren: "Navigate",
   "Anweisung des Hauptagenten": "Instruction from main agent",
   "Bericht des Subagenten": "Subagent report",
   "Nebenfrage zum aktuellen Verlauf stellen":
