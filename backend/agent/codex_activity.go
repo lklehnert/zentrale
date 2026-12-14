@@ -102,6 +102,14 @@ func (item codexTurnItem) activity() codexActivity {
 			name = "wait_agent"
 		case "sendInput", "sendMessage", "followupTask":
 			name = "steer_agent"
+		case "closeAgent":
+			name = "close_agent"
+		case "interruptAgent":
+			name = "interrupt_agent"
+		case "resumeAgent":
+			name = "resume_agent"
+		case "listAgents":
+			name = "list_agents"
 		default:
 			name = "coordinate_agents"
 		}

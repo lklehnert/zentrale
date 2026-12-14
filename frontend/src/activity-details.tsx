@@ -9,105 +9,13 @@ import {
   record,
   structured,
 } from "./activity-values";
+import { toolLabel } from "./activity-labels";
 import { useI18n } from "./preferences";
 import { MessageMarkdown } from "./message-markdown";
 import { MCPRequest, MCPResult } from "./mcp-activity";
 import { goalStatusLabels } from "./goal-format";
 import { useProjectPath } from "./project-path";
 import { GitHubResult } from "./github-activity";
-
-const toolLabels: Record<string, string> = {
-  exec: "Befehl ausführen",
-  run_code: "Befehl ausführen",
-  approval_clarify: "Freigabemissverständnis klären",
-  write_stdin: "Prozess fortsetzen",
-  python: "Python ausführen",
-  read_file: "Datei lesen",
-  inspect_workspace: "Projektdateien prüfen",
-  view_image: "Bild ansehen",
-  huggingface_dataset_files: "Hugging-Face-Dataset ansehen",
-  huggingface_dataset_download: "Hugging-Face-Dataset herunterladen",
-  huggingface_dataset_publish: "Hugging-Face-Dataset veröffentlichen",
-  deliver_file: "Datei bereitstellen",
-  write_file: "Datei schreiben",
-  apply_patch: "Dateien ändern",
-  code_mode: "Werkzeuge kombinieren",
-  chat_memory: "Kurzchat-Erinnerung speichern",
-  tool_search: "Werkzeug suchen",
-  create_goal: "Ziel setzen",
-  get_goal: "Ziel ansehen",
-  update_goal: "Zielstatus anfordern",
-  goal_completion: "Zielabschluss prüfen",
-  mcp_connect: "MCP-Server verbinden",
-  mcp_list: "MCP-Verbindungen prüfen",
-  mcp_tools: "MCP-Werkzeuge entdecken",
-  mcp_call: "MCP-Werkzeug ausführen",
-  mcp_disconnect: "MCP-Verbindung beenden",
-  instructions_read: "Originalanweisungen lesen",
-  update_plan: "Plan aktualisieren",
-  delete_file: "Datei entfernen",
-  list_files: "Dateien auflisten",
-  packages_install: "Pakete installieren",
-  microvm_info: "MicroVM prüfen",
-  microvm_reset: "MicroVM zurücksetzen",
-  venv_create: "Python-Umgebung erstellen",
-  venv_cleanup: "Python-Umgebung entfernen",
-  container: "Container ausführen",
-  websearch: "Im Web suchen",
-  web_search: "Im Web suchen",
-  webfetch: "Webseite abrufen",
-  web_read: "Webseite abrufen",
-  share_list: "Dateifreigaben anzeigen",
-  share_directory: "Freigabeordner anzeigen",
-  share_search: "Dateifreigabe durchsuchen",
-  share_read: "Datei aus Freigabe lesen",
-  share_download: "Originaldatei aus Freigabe herunterladen",
-  humanize_text: "Text umformulieren",
-  run_hosted_model: "Gehostetes Modell ausführen",
-  github: "GitHub-Anfrage",
-  clone_source: "Quelle klonen",
-  source_git: "Git ausführen",
-  machine_list: "Maschinen auflisten",
-  machine_properties: "Maschineneigenschaften auflisten",
-  question_answer: "Rückfrage beantworten",
-  machine_select: "Maschine auswählen",
-  resource_list: "Rechenressourcen prüfen",
-  storage_list: "Projektspeicher prüfen",
-  storage_quota: "Speicherquota abfragen",
-  note_save: "Notiz speichern",
-  note_list: "Notizen auflisten",
-  note_read: "Notiz lesen",
-  note_delete: "Notiz entfernen",
-  context_clear: "Kontext leeren",
-  context_rotate: "Kontext verschieben",
-  context_compact: "Kontext verdichten",
-  subagent: "Unteragent starten",
-  spawn_agent: "Unteragent starten",
-  steer_agent: "Unteragent anweisen",
-  inspect_agent: "Unteragent prüfen",
-  instructions: "Nutzeranweisungen lesen",
-  history: "Verlauf lesen",
-  grants: "Lesefreigaben prüfen",
-  tool_output: "Weitere Ausgabe lesen",
-  question_ask: "Rückfrage stellen",
-  question_list: "Rückfragen auflisten",
-  question_withdraw: "Rückfrage zurückziehen",
-  job_poll: "Job prüfen",
-  job_status: "Job prüfen",
-  job_logs: "Job-Ausgabe lesen",
-  job_wait: "Auf Job warten",
-  job_stop: "Job beenden",
-};
-
-export function toolLabel(name: string, input?: unknown) {
-  if (name === "write_stdin" && input !== undefined) {
-    const args = record(structured(input));
-    if (!args.chars && !args.eof) {
-      return "Prozessausgabe abrufen";
-    }
-  }
-  return toolLabels[name] ?? name.replaceAll("_", " ");
-}
 
 export function ActivityRequest({
   name,
@@ -211,7 +119,7 @@ export function ActivityRequest({
     <div
       className="min-w-0 space-y-3"
       aria-label={t("Aktionsdetails: {action}", {
-        action: t(toolLabel(name, args)),
+        action: toolLabel(t, name, args),
       })}
     >
       {showDiagnostics && justification && (
@@ -438,9 +346,7 @@ function ToolSearchResults({ items }: { items: unknown[] }) {
             className="min-w-0 space-y-2 rounded-lg border border-border p-3"
           >
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-sm font-medium">
-                {t(toolLabel(name, {}))}
-              </span>
+              <span className="text-sm font-medium">{toolLabel(t, name)}</span>
               <code className="break-all text-xs text-muted">{name}</code>
             </div>
             {description && (

@@ -8,7 +8,8 @@ import {
   toolSummary,
   type ToolCall,
 } from "./agent-activity";
-import { ActivityRequest, ActivityResult, toolLabel } from "./activity-details";
+import { ActivityRequest, ActivityResult } from "./activity-details";
+import { toolLabel } from "./activity-labels";
 import {
   ActivityFields,
   ActivityValue,
@@ -129,8 +130,10 @@ const ToolEntry = memo(function ToolEntry({
                     />
                   </span>
                   <span className="shrink-0 font-medium text-accent">
-                    {t(
-                      call ? toolLabel(call.name, call.arguments) : "Werkzeug",
+                    {toolLabel(
+                      t,
+                      call?.name || message.toolName,
+                      call?.arguments,
                     )}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-left font-normal text-muted">
@@ -381,7 +384,7 @@ const MessageContent = memo(function MessageContent({
               <Accordion.Heading>
                 <Accordion.Trigger className="min-h-11 gap-3 text-left text-sm">
                   <span className="min-w-0 flex-1">
-                    {t(toolLabel(String(request.action)))}
+                    {toolLabel(t, String(request.action), request.arguments)}
                   </span>
                   <Accordion.Indicator />
                 </Accordion.Trigger>
@@ -548,7 +551,7 @@ export const AgentConversation = memo(function AgentConversation({
                               ›
                             </span>
                             <span className="text-accent">
-                              {t(toolLabel(call.name, call.arguments))}
+                              {toolLabel(t, call.name, call.arguments)}
                             </span>
                             <span className="min-w-0 flex-1 truncate text-muted">
                               {relativeProjectPath(

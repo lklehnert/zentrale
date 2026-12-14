@@ -6,6 +6,7 @@ import {
 } from "react";
 
 import { useAPI } from "./api";
+import { knownToolLabel } from "./activity-labels";
 import type { Message } from "./generated";
 import { MessageMarkdown } from "./message-markdown";
 import { useI18n } from "./preferences";
@@ -93,14 +94,19 @@ export function LiveAssistantResponse({
   }, [api, agentId, persisted, response]);
 
   const generating = response?.status === "running";
-  const label = t(
-    phaseLabels[phase ?? ""] ??
-      (phase === "model" || generating
-        ? generating && text
-          ? "Schreibt …"
-          : "Antwort wird vorbereitet …"
-        : "Arbeitet …"),
-  );
+  const phaseLabel = phaseLabels[phase ?? ""];
+  const tool = phase && knownToolLabel(phase);
+  const label = phaseLabel
+    ? t(phaseLabel)
+    : tool
+      ? `${t(tool)} …`
+      : t(
+          phase === "model" || generating
+            ? generating && text
+              ? "Schreibt …"
+              : "Antwort wird vorbereitet …"
+            : "Arbeitet …",
+        );
   const step = phase === "repository" ? repositoryStep : undefined;
   const percentage =
     step && repositoryPercent !== undefined && repositoryPercent >= 0

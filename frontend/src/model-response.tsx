@@ -1,9 +1,6 @@
 import { parseJSON, parseToolCalls } from "./agent-activity";
-import {
-  ActivityContent,
-  ActivityRequest,
-  toolLabel,
-} from "./activity-details";
+import { ActivityContent, ActivityRequest } from "./activity-details";
+import { toolLabel } from "./activity-labels";
 import { record } from "./activity-values";
 import { useI18n } from "./preferences";
 
@@ -72,7 +69,9 @@ export function ModelResponse({ content }: { content: string }) {
           key={call.id || index}
           className="min-w-0 space-y-3 border-t border-border pt-4 first:border-t-0 first:pt-0"
         >
-          <h3 className="text-sm font-medium">{t(toolLabel(call.name))}</h3>
+          <h3 className="text-sm font-medium">
+            {toolLabel(t, call.name, call.arguments)}
+          </h3>
           <ActivityRequest
             name={call.name}
             arguments={call.arguments}

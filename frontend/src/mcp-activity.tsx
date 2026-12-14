@@ -1,4 +1,5 @@
 import { ActivityFields, ActivityValue, record } from "./activity-values";
+import { toolLabel } from "./activity-labels";
 import { CodeSnippet } from "./code-snippet";
 import { MessageMarkdown } from "./message-markdown";
 import { useI18n } from "./preferences";
@@ -73,10 +74,11 @@ export function MCPResult({ name, value }: { name: string; value: unknown }) {
         <ul className="space-y-3">
           {items.map((item, index) => {
             const tool = record(item);
+            const name = String(tool.name ?? "");
             return (
               <li key={index} className="min-w-0 space-y-1">
                 <p className="break-words font-mono text-sm">
-                  {String(tool.name ?? "")}
+                  {tools && name ? toolLabel(t, name) : name}
                 </p>
                 {typeof tool.description === "string" && (
                   <p className="whitespace-pre-wrap break-words text-sm text-muted">
