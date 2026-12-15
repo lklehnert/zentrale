@@ -1,0 +1,213 @@
+"""Inspect and update the selected Git working tree inside the project VM."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def git(repo, args, limit, write=False):
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": os.environ.get("HOME", "/home/zentrale"),
+        "LANG": "C.UTF-8",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+    }
+    if write:
+        for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            if name in os.environ:
+                env[name] = os.environ[name]
+    command = [
+        "git", "--no-pager", "--no-optional-locks", "--literal-pathspecs",
+        "-c", "core.fsmonitor=false", *args,
+    ]
+    with subprocess.Popen(command, cwd=repo, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT if write else subprocess.DEVNULL) as process:
+        value = process.stdout.read(limit + 1)
+        truncated = len(value) > limit
+        if truncated:
+            if write:
+                while process.stdout.read(8192):
+                    pass
+            else:
+                process.kill()
+        return value[:limit], process.wait(), truncated
+
+
+def patch(repo, filename, status):
+    kind = "created" if status == "??" or "A" in status else (
+        "deleted" if "D" in status else "modified"
+    )
+    file = repo / filename
+    if not file.parent.resolve().is_relative_to(repo):
+        return {"kind": kind, "notice": "unavailable"}
+    try:
+        oversized = file.lstat().st_size > 8 * 1024 * 1024
+    except FileNotFoundError:
+        oversized = False
+    if oversized:
+        return {"kind": kind, "notice": "too_large"}
+    diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
+    _, head, _ = git(repo, ["rev-parse", "--verify", "HEAD"], 128)
+    if status == "??" or head != 0:
+        args = [*diff, "--no-index", "--", "/dev/null", filename]
+        success = (0, 1)
+    else:
+        args = [*diff, "--ignore-submodules=dirty", "HEAD", "--", filename]
+        success = (0,)
+    data, exit_code, truncated = git(repo, args, 48 * 1024)
+    lines = data.decode("utf-8", errors="replace")
+    notice = ""
+    if truncated:
+        lines = lines.rpartition("\n")[0]
+        notice = "worktree_truncated"
+    elif exit_code not in success:
+        lines, notice = "", "unavailable"
+    elif any(line.startswith("Binary files ") for line in lines.splitlines()):
+        lines, notice = "", "binary"
+
+    body = lines.partition("\n@@ ")[2].splitlines()
+    if not lines and not notice:
+        kind = "unchanged"
+    return {
+        "kind": kind, "patch": lines, "truncated": truncated, "notice": notice,
+        "added": sum(line.startswith("+") for line in body),
+        "removed": sum(line.startswith("-") for line in body),
+    }
+
+
+def read_git(repo, *args):
+    data, code, truncated = git(repo, args, 4096)
+    return data.decode("utf-8", errors="replace").strip() if code == 0 and not truncated else ""
+
+
+def repo_state(repo, name, read_only, files):
+    branch = read_git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    head = read_git(repo, "rev-parse", "--verify", "HEAD")
+    upstream = read_git(repo, "config", "--get", f"branch.{branch}.remote") if branch else ""
+    remote = (read_git(repo, "config", "--get", f"branch.{branch}.pushRemote")
+              or read_git(repo, "config", "--get", "remote.pushDefault")
+              or upstream or "origin")
+    ref = read_git(repo, "config", "--get", f"branch.{branch}.merge") if remote == upstream else ""
+    ref = ref or f"refs/heads/{branch}"
+    urls = read_git(repo, "remote", "get-url", "--push", "--all", "--", remote).splitlines()
+    push_target = ""
+    if (branch and len(urls) == 1 and urls[0] != "DISABLED_READ_ONLY"
+            and ref.startswith("refs/heads/") and not read_only):
+        _, code, _ = git(repo, ["check-ref-format", ref], 128)
+        if code == 0:
+            push_target = remote + "/" + ref.removeprefix("refs/heads/")
+    revision = hashlib.sha256(json.dumps([head, branch, remote, ref, urls, files]).encode()).hexdigest()
+    return {
+        "path": name, "branch": branch, "revision": revision, "pushTarget": push_target,
+        "canPush": bool(push_target and head),
+    }, head, remote, ref
+
+
+def status(repo, filename=""):
+    args = ["status", "--porcelain=v1", "-z", "--untracked-files=all",
+            "--no-renames", "--ignore-submodules=dirty"]
+    if filename:
+        args += ["--", filename]
+    raw, code, truncated = git(repo, args, 48 * 1024)
+    if code != 0 and not truncated:
+        raise ValueError("Unable to read Git status in the project workspace.")
+    entries = [(entry[:2].decode("ascii"), os.fsdecode(entry[3:]))
+               for entry in raw.split(b"\0")[:-1]]
+    return entries, truncated
+
+
+def run_write(repo, *args):
+    data, code, _ = git(repo, args, 4096, write=True)
+    if code:
+        output = data.decode("utf-8", errors="replace").strip()
+        output = re.sub(r"(https?://)[^/\s@]+@", r"\1[redacted]@", output)
+        raise ValueError(output or f"git {args[0]} failed")
+
+
+def changes(workspace, names, request):
+    root = workspace.resolve(strict=True)
+    repositories = {}
+    for name in names:
+        repo = (root / name).resolve()
+        if (repo.is_relative_to(root) and (repo / ".git").exists()
+                and read_git(repo, "rev-parse", "--show-toplevel") == str(repo)):
+            repositories[name] = repo
+    if not repositories:
+        raise ValueError("No Git working tree is available in this project.")
+
+    result = {"files": [], "repositories": [], "truncated": False, "diff": None}
+    requested = request.get("path", "")
+    action = request.get("action", "")
+    if action:
+        name = request["repository"]
+        repo = repositories.get(name)
+        if repo is None:
+            raise ValueError("The selected repository is unavailable.")
+        files, truncated = status(repo)
+        state, head, remote, ref = repo_state(repo, name, names[name], files)
+        if not state["branch"] or state["revision"] != request["revision"]:
+            raise ValueError("The branch or push target changed. Reload the Git changes.")
+        if action == "commit":
+            # Do not silently include nested repositories or files omitted from the list.
+            prefix = "" if name == "." else name + "/"
+            paths = [file for _, file in files if (prefix + file).rstrip("/") not in repositories]
+            if truncated or len(paths) > 200:
+                raise ValueError("Too many changes for a commit from this dialog.")
+            if not paths:
+                raise ValueError("There are no changes to commit.")
+            run_write(repo, "add", "--all", "--", *paths)
+            run_write(repo, "commit", "--only", "-m", request["message"], "--", *paths)
+        elif action == "push":
+            if not state["canPush"]:
+                raise ValueError("The branch has no writable push target.")
+            run_write(repo, "-c", "push.followTags=false", "-c", "protocol.ext.allow=never",
+                      "push", "--porcelain", "--", remote, f"{head}:{ref}")
+        else:
+            raise ValueError("Unknown Git action.")
+
+    path_bytes = 0
+    for name, repo in repositories.items():
+        prefix = "" if name == "." else name + "/"
+        if requested and (not requested.startswith(prefix) or requested == prefix):
+            continue
+        filename = requested.removeprefix(prefix) if requested else ""
+        files, cut = status(repo, filename)
+        if not requested:
+            state, _, _, _ = repo_state(repo, name, names[name], files)
+            result["repositories"].append(state)
+        result["truncated"] |= cut
+        for state, file in files:
+            path = prefix + file
+            if path.rstrip("/") in repositories:
+                continue
+            if requested:
+                if path == requested:
+                    result["diff"] = {"path": path, **patch(repo, file, state)}
+                    return result
+                continue
+            path_bytes += len(os.fsencode(path))
+            if len(result["files"]) == 200 or path_bytes > 48 * 1024:
+                result["truncated"] = True
+                break
+            result["files"].append({"path": path, "status": state, "repository": name})
+    return result
+
+
+if __name__ == "__main__":
+    root, names, request = sys.argv[1:]
+    workspace = Path.cwd()
+    selected = (workspace / root).resolve()
+    try:
+        if not selected.is_relative_to(workspace):
+            raise ValueError("Invalid project worktree.")
+        result = changes(selected, json.loads(names), json.loads(request))
+    except (OSError, ValueError) as error:
+        result = {"error": str(error)}
+    print(json.dumps(result, ensure_ascii=True))

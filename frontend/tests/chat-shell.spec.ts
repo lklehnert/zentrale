@@ -531,6 +531,8 @@ test("the command palette opens the diff review and sends one batch of line feed
     patch: "@@ -5 +5 @@\n-const enabled = false;\n+const enabled = true;\n",
   };
   const sent: Array<{ id: string; text: string }> = [];
+  const gitActions: Array<Record<string, string>> = [];
+  let committed = false;
   let rejectReview = true;
   const resolve = (query: string, variables: Record<string, string> = {}) => {
     if (query.includes("status{")) return { status: adminStatus };
@@ -540,18 +542,43 @@ test("the command palette opens the diff review and sends one batch of line feed
       return { submitInput: { ...variables, status: "queued" } };
     }
     if (isTranscriptQuery(query)) {
-      return bootstrapData(query, {
-        ...transcript,
-        messages: transcript.messages.map((message) =>
-          message.id === "m3"
-            ? { ...message, changes: [patch, configPatch] }
-            : message,
-        ),
-      });
+      return bootstrapData(query, transcript);
     }
     return bootstrapData(query, config);
   };
   await installPushFixture(page, resolve);
+  await page.route(`**/workspace-changes/${agent.id}*`, async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      gitActions.push(body);
+      if (body.action === "commit") committed = true;
+    }
+    const path = new URL(request.url()).searchParams.get("path");
+    const patches = [patch, configPatch];
+    await route.fulfill({
+      json: {
+        files: committed
+          ? []
+          : patches.map(({ path }) => ({
+              path,
+              status: " M",
+              repository: ".",
+            })),
+        repositories: [
+          {
+            path: ".",
+            branch: "main",
+            revision: committed ? "new-tree" : "old-tree",
+            pushTarget: "origin/main",
+            canPush: true,
+          },
+        ],
+        truncated: false,
+        diff: patches.find((file) => file.path === path) ?? null,
+      },
+    });
+  });
   await page.route("**/graphql", async (route) => {
     const { query, variables } = route.request().postDataJSON();
     const data = resolve(query, variables);
@@ -593,7 +620,7 @@ test("the command palette opens the diff review and sends one batch of line feed
     ["Neue Zeile 1", "Bitte einen Test ergänzen."],
   ]) {
     await review.getByRole("button", { name: line }).click();
-    await review.getByRole("textbox").fill(text);
+    await review.getByPlaceholder("Zeile kommentieren …").fill(text);
     await review.getByRole("button", { name: "Kommentar hinzufügen" }).click();
   }
   await review
@@ -609,4 +636,26 @@ test("the command palette opens the diff review and sends one batch of line feed
   await retry.click();
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]).toEqual(sent[0]);
+
+  await page.getByRole("button", { name: "Änderungen", exact: true }).click();
+  await review
+    .getByRole("textbox", { name: "Commit-Nachricht" })
+    .fill("Save reviewed changes");
+  await review
+    .getByRole("button", { name: "Alle Änderungen committen" })
+    .click();
+  await expect(
+    review.getByText("Keine Git-Änderungen im Arbeitsbaum."),
+  ).toBeVisible();
+  await review.getByRole("button", { name: "origin/main pushen" }).click();
+  await expect(review.getByText("Push abgeschlossen.")).toBeVisible();
+  expect(gitActions).toEqual([
+    {
+      action: "commit",
+      repository: ".",
+      revision: "old-tree",
+      message: "Save reviewed changes",
+    },
+    { action: "push", repository: ".", revision: "new-tree", message: "" },
+  ]);
 });

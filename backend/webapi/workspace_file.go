@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -13,6 +14,29 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 )
+
+func (server *Server) workspaceChanges(c echo.Context) error {
+	r := c.Request()
+	c.Response().Header().Set("Cache-Control", "private, no-store")
+	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return echo.ErrForbidden
+	}
+	request := agent.WorkspaceGitRequest{Path: c.QueryParam("path")}
+	if r.Method == http.MethodPost {
+		body := http.MaxBytesReader(c.Response().Writer, r.Body, 16<<10)
+		if err := json.NewDecoder(body).Decode(&request); err != nil || request.Action == "" {
+			return echo.ErrBadRequest
+		}
+	}
+	changes, err := server.Engine.WorkspaceChanges(r.Context(), c.Param("agent"), request)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
+	}
+	if changes.Error != "" {
+		return echo.NewHTTPError(http.StatusConflict, changes.Error)
+	}
+	return c.JSON(http.StatusOK, changes)
+}
 
 func (server *Server) workspaceFile(c echo.Context) error {
 	r := c.Request()

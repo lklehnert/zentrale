@@ -37,7 +37,7 @@ import { record } from "./activity-values";
 import { ActionsMenu } from "./actions-menu";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
-import { ChangeReview, reviewFiles } from "./change-review";
+import { ChangeReview } from "./change-review";
 import { usePaletteCommands, type PaletteCommand } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
@@ -193,21 +193,16 @@ export function AgentView({
       </span>
     </Button>
   );
-  const recordedChanges = useMemo(
-    () => reviewFiles(visibleMessages),
-    [visibleMessages],
-  );
-  const reviewShortcut =
-    canReview && recordedChanges.size > 0 ? (
-      <Button
-        size="sm"
-        variant="secondary"
-        className="min-h-11 shrink-0"
-        onPress={() => setReview(true)}
-      >
-        {t("Änderungen")}
-      </Button>
-    ) : null;
+  const reviewShortcut = canReview ? (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="min-h-11 shrink-0"
+      onPress={() => setReview(true)}
+    >
+      {t("Änderungen")}
+    </Button>
+  ) : null;
   if (canReview)
     conversationActions.push({
       id: "changes",
@@ -466,7 +461,9 @@ export function AgentView({
         )}
       {canReview && review && (
         <ChangeReview
-          files={recordedChanges}
+          key={`review:${agentId}`}
+          agentId={agentId}
+          readOnly={readOnly}
           onClose={() => setReview(false)}
           onSend={
             !readOnly && current?.role === "main"

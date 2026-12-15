@@ -65,6 +65,7 @@ const notices: Record<string, string> = {
   binary: "Für Binärdateien ist kein Text-Diff verfügbar.",
   too_large: "Die Datei ist für einen Text-Diff zu groß.",
   unavailable: "Der vorherige Dateiinhalt konnte nicht gelesen werden.",
+  worktree_truncated: "Der Git-Diff wird gekürzt angezeigt.",
   directory:
     "Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar.",
 };
@@ -88,6 +89,7 @@ export function FileDiffContent({
   const { t } = useI18n();
   const [visibleLines, setVisibleLines] = useState(80);
   const lines = useMemo(() => patchLines(change.patch), [change.patch]);
+  const metadataOnly = !lines.length && Boolean(change.patch.trim());
   const renderRows = (highlighted?: SyntaxToken[][]) =>
     lines.slice(0, visibleLines).map((line, index) => (
       <tr
@@ -179,13 +181,20 @@ export function FileDiffContent({
           </table>
         </div>
       )}
+      {metadataOnly && (
+        <pre className="overflow-x-auto px-3 py-2 font-mono text-xs leading-6">
+          {change.patch}
+        </pre>
+      )}
       <MoreButton
         batch={{
           hasMore: visibleLines < lines.length,
           showMore: () => setVisibleLines((count) => count + 80),
         }}
       />
-      {(change.notice || change.truncated || !lines.length) && (
+      {(change.notice ||
+        change.truncated ||
+        (!lines.length && !metadataOnly)) && (
         <p className="px-3 py-2 text-xs leading-6 text-muted" role="note">
           {change.notice
             ? t(notices[change.notice] ?? "Kein Text-Diff verfügbar.")

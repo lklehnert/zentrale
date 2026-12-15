@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Dialog,
   ListBox,
@@ -8,32 +8,40 @@ import {
   ModalOverlay,
 } from "react-aria-components";
 
+import { type API, useAPI } from "./api";
 import { DiffStats } from "./diff-presentation";
 import { FileDiffContent, type DiffLine } from "./file-diff";
 import { FullscreenDialogHeader } from "./fullscreen-dialog";
-import type { FileChange, Message } from "./generated";
+import type { FileChange } from "./generated";
 import { Icon } from "./icons";
 import { useI18n } from "./preferences";
-import { useProjectPath } from "./project-path";
+import { Failure, Loading, useAction } from "./ui";
 
 type Comment = { change: FileChange; line: DiffLine; text: string };
 
-export function reviewFiles(messages: Message[]) {
-  const files = new Map<string, FileChange>();
-  for (const message of messages) {
-    for (const change of message.changes?.length
-      ? message.changes
-      : message.change
-        ? [message.change]
-        : []) {
-      files.set(change.path, change);
-    }
-  }
-  return files;
-}
+type WorkspaceChanges = {
+  files: { path: string; status: string; repository: string }[];
+  repositories: {
+    path: string;
+    branch: string;
+    revision: string;
+    pushTarget: string;
+    canPush: boolean;
+  }[];
+  truncated: boolean;
+  diff: FileChange | null;
+};
 
-function sameRevision(a: FileChange, b?: FileChange) {
-  return a.id === b?.id && a.patch === b.patch;
+async function loadChanges(
+  api: API,
+  url: string,
+  options?: RequestInit,
+): Promise<WorkspaceChanges> {
+  const response = await api.fetch(url, options);
+  const result = await response.json();
+  if (!response.ok)
+    throw new Error(result.message || "Git-Änderungen nicht verfügbar.");
+  return result;
 }
 
 function location(line: DiffLine) {
@@ -43,37 +51,134 @@ function location(line: DiffLine) {
 }
 
 export function ChangeReview({
-  files,
+  agentId,
+  readOnly,
   onClose,
   onSend,
 }: {
-  files: Map<string, FileChange>;
+  agentId: string;
+  readOnly: boolean;
   onClose: () => void;
   onSend?: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const projectPath = useProjectPath();
+  const api = useAPI();
+  const url = `/workspace-changes/${encodeURIComponent(agentId)}`;
+  const action = useAction();
   const titleId = useId();
   const listId = useId();
   const fileTitle = useRef<HTMLHeadingElement>(null);
-  const [path, setPath] = useState(() => files.keys().next().value ?? "");
+  const [path, setPath] = useState("");
   const [filesOpen, setFilesOpen] = useState(false);
   const [draft, setDraft] = useState<Comment>();
   const [comments, setComments] = useState<Comment[]>([]);
+  const [workspace, setWorkspace] = useState<WorkspaceChanges>();
+  const [loadError, setLoadError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [repoPath, setRepoPath] = useState("");
+  const [commitMessage, setCommitMessage] = useState("");
+  const [notice, setNotice] = useState("");
+  const [patch, setPatch] = useState<{
+    path: string;
+    workspace: WorkspaceChanges;
+    change?: FileChange | null;
+    error?: string;
+  }>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadError("");
+    void loadChanges(api, url, { signal: controller.signal }).then(
+      (value) => {
+        if (!controller.signal.aborted) setWorkspace(value);
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted) setLoadError(error.message);
+      },
+    );
+    return () => controller.abort();
+  }, [api, url, revision]);
+
+  const repository =
+    workspace?.repositories.find((repo) => repo.path === repoPath) ??
+    workspace?.repositories.find(
+      (repo) => repo.path === workspace.files[0]?.repository,
+    ) ??
+    workspace?.repositories[0];
   const orderedFiles = useMemo(
-    () => [...files.values()].sort((a, b) => a.path.localeCompare(b.path)),
-    [files],
+    () =>
+      (workspace?.files ?? [])
+        .filter((file) => file.repository === repository?.path)
+        .sort((a, b) => a.path.localeCompare(b.path)),
+    [workspace, repository],
   );
-  const selected = files.get(path) ?? orderedFiles[0];
-  const stale = (comment: Comment) =>
-    !sameRevision(comment.change, files.get(comment.change.path));
-  const draftStale = draft ? stale(draft) : false;
-  const hasStaleComments = comments.some(stale);
+  const selected =
+    orderedFiles.find((file) => file.path === path) ?? orderedFiles[0];
+  const selectedPath = selected?.path;
+  useEffect(() => {
+    if (!selectedPath || !workspace) return;
+    const controller = new AbortController();
+    void loadChanges(
+      api,
+      url + "?" + new URLSearchParams({ path: selectedPath }),
+      {
+        signal: controller.signal,
+      },
+    ).then(
+      ({ diff }) => {
+        if (!controller.signal.aborted)
+          setPatch({ path: selectedPath, workspace, change: diff });
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted)
+          setPatch({ path: selectedPath, workspace, error: error.message });
+      },
+    );
+    return () => controller.abort();
+  }, [api, url, selectedPath, workspace]);
+
+  const selectedPatch =
+    patch?.path === selectedPath && patch?.workspace === workspace
+      ? patch
+      : undefined;
+  const change = selectedPatch?.change;
   const commentPath = ({ change, line }: Comment) =>
-    `${projectPath(change.path)} · ${line.newLine === undefined ? t("Alte Zeile") + " " + line.oldLine : t("Neue Zeile") + " " + line.newLine}`;
+    `${change.path} · ${line.newLine === undefined ? t("Alte Zeile") + " " + line.oldLine : t("Neue Zeile") + " " + line.newLine}`;
+
+  function git(operation: "commit" | "push") {
+    if (!repository || readOnly || action.busy) return;
+    void action.run(
+      async () => {
+        setNotice("");
+        const value = await loadChanges(api, url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: operation,
+            repository: repository.path,
+            revision: repository.revision,
+            message: operation === "commit" ? commitMessage.trim() : "",
+          }),
+        }).catch((error: unknown) => {
+          setRevision((value) => value + 1);
+          throw error;
+        });
+        setRepoPath(repository.path);
+        setWorkspace(value);
+        if (operation === "commit") setCommitMessage("");
+        setNotice(
+          t(
+            operation === "commit" ? "Commit erstellt." : "Push abgeschlossen.",
+          ),
+        );
+      },
+      operation,
+      { announce: false },
+    );
+  }
 
   const send = () => {
-    if (!onSend || !comments.length || hasStaleComments || draft) return;
+    if (!onSend || !comments.length || draft) return;
     onSend(
       `Review feedback (line numbers refer to the reviewed diff snapshots, not the current workspace):\n${comments.map(({ change, line, text }) => `\n${JSON.stringify(change.path)} ${location(line)} · diff ${change.id}\nReviewed line: ${JSON.stringify(line.text)}\n${text}`).join("\n")}`,
     );
@@ -91,7 +196,7 @@ export function ChangeReview({
             className="space-y-2 py-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!draft.text.trim() || draftStale) return;
+              if (!draft.text.trim()) return;
               setComments([...comments, draft]);
               setDraft(undefined);
             }}
@@ -114,11 +219,6 @@ export function ChangeReview({
                 }
               />
             </label>
-            {draftStale && (
-              <p className="text-xs text-danger" role="alert">
-                {t("Diff hat sich geändert. Bitte Zeile erneut auswählen.")}
-              </p>
-            )}
             <div className="flex flex-wrap justify-end gap-1.5">
               <Button
                 type="button"
@@ -128,11 +228,7 @@ export function ChangeReview({
               >
                 {t("Abbrechen")}
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                isDisabled={!draft.text.trim() || draftStale}
-              >
+              <Button type="submit" size="sm" isDisabled={!draft.text.trim()}>
                 {t("Kommentar hinzufügen")}
               </Button>
             </div>
@@ -158,13 +254,6 @@ export function ChangeReview({
                   <p className="whitespace-pre-wrap break-words">
                     {comment.text}
                   </p>
-                  {stale(comment) && (
-                    <p className="text-xs text-danger" role="alert">
-                      {t(
-                        "Diff hat sich geändert. Bitte Zeile erneut auswählen.",
-                      )}
-                    </p>
-                  )}
                 </div>
                 <Button
                   isIconOnly
@@ -192,7 +281,7 @@ export function ChangeReview({
           </span>
           <Button
             size="sm"
-            isDisabled={!onSend || Boolean(draft) || hasStaleComments}
+            isDisabled={!onSend || Boolean(draft)}
             onPress={send}
           >
             {t("Review als Nachricht senden")}
@@ -205,7 +294,7 @@ export function ChangeReview({
   return (
     <ModalOverlay
       isOpen
-      isDismissable={!draft && comments.length === 0}
+      isDismissable={!draft && comments.length === 0 && !action.busy}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -222,38 +311,71 @@ export function ChangeReview({
             titleId={titleId}
             title={t("Änderungen")}
             subtitle={
-              selected && (
-                <span
-                  title={t(
-                    "Letzte aufgezeichnete Änderung pro Datei im geladenen Verlauf.",
-                  )}
-                >
-                  {t(
-                    files.size === 1
-                      ? "1 Datei im Verlauf"
-                      : "{count} Dateien im Verlauf",
-                    { count: files.size },
-                  )}
-                </span>
-              )
+              repository && (repository.branch || t("Kein Branch ausgecheckt"))
             }
             onClose={onClose}
             actions={
-              selected && (
+              <>
                 <Button
                   isIconOnly
                   variant="ghost"
-                  aria-label={t("Dateiliste")}
-                  aria-controls={listId}
-                  aria-expanded={filesOpen}
-                  className="size-11 min-w-11 md:hidden"
-                  onPress={() => setFilesOpen(!filesOpen)}
+                  aria-label={t("Aktualisieren")}
+                  className="size-11 min-w-11"
+                  isDisabled={action.busy}
+                  onPress={() => setRevision((value) => value + 1)}
                 >
-                  <Icon name="projects" />
+                  <Icon name="refresh" />
                 </Button>
-              )
+                {selected && (
+                  <Button
+                    isIconOnly
+                    variant="ghost"
+                    aria-label={t("Dateiliste")}
+                    aria-controls={listId}
+                    aria-expanded={filesOpen}
+                    className="size-11 min-w-11 md:hidden"
+                    onPress={() => setFilesOpen(!filesOpen)}
+                  >
+                    <Icon name="projects" />
+                  </Button>
+                )}
+              </>
             }
           />
+          {workspace && workspace.repositories.length > 1 && (
+            <label className="flex shrink-0 items-center gap-2 border-b border-separator px-3 py-2 text-sm text-muted">
+              <span>{t("Repository")}</span>
+              <select
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-foreground"
+                value={repository?.path}
+                disabled={action.busy}
+                onChange={(event) => {
+                  setRepoPath(event.target.value);
+                  setPath("");
+                  setCommitMessage("");
+                  setNotice("");
+                  action.clearError();
+                }}
+              >
+                {workspace.repositories.map(({ path }) => (
+                  <option key={path} value={path}>
+                    {path === "." ? t("Projektverzeichnis") : path}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {workspace?.truncated && (
+            <p className="shrink-0 border-b border-separator px-3 py-2 text-xs text-muted">
+              {t("Die Git-Dateiliste wurde gekürzt.")}
+            </p>
+          )}
+          {selected && loadError && (
+            <Failure
+              message={loadError}
+              onRetry={() => setRevision((value) => value + 1)}
+            />
+          )}
           {selected ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col md:grid md:grid-cols-[minmax(12rem,15.5rem)_minmax(0,1fr)]">
               <aside
@@ -281,7 +403,7 @@ export function ChangeReview({
                   }}
                 >
                   {(file) => {
-                    const relative = projectPath(file.path);
+                    const relative = file.path;
                     const slash = relative.lastIndexOf("/");
                     return (
                       <ListBoxItem
@@ -305,11 +427,7 @@ export function ChangeReview({
                           )}
                         </span>
                         <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                          <DiffStats
-                            added={file.added}
-                            removed={file.removed}
-                            compact
-                          />
+                          {file.status.trim()}
                         </span>
                       </ListBoxItem>
                     );
@@ -325,46 +443,126 @@ export function ChangeReview({
                     title={selected.path}
                     className="min-w-0 flex-1 truncate font-mono font-medium outline-none"
                   >
-                    {projectPath(selected.path)}
+                    {selected.path}
                   </h3>
-                  <DiffStats
-                    added={selected.added}
-                    removed={selected.removed}
-                    compact
-                  />
+                  {change && (
+                    <DiffStats
+                      added={change.added}
+                      removed={change.removed}
+                      compact
+                    />
+                  )}
                 </div>
                 <div
-                  key={selected.path + selected.id}
+                  key={selected.path + (change?.id ?? "")}
                   className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-1 [scrollbar-width:thin]"
                 >
-                  <FileDiffContent
-                    change={selected}
-                    onLine={
-                      onSend
-                        ? (line) =>
-                            setDraft({ change: selected, line, text: "" })
-                        : undefined
-                    }
-                    activeLine={
-                      draft?.change.path === selected.path && !draftStale
-                        ? draft.line
-                        : undefined
-                    }
-                  />
+                  {change ? (
+                    <FileDiffContent
+                      change={change}
+                      onLine={
+                        onSend
+                          ? (line) => setDraft({ change, line, text: "" })
+                          : undefined
+                      }
+                      activeLine={
+                        draft?.change.id === change.id ? draft.line : undefined
+                      }
+                    />
+                  ) : selectedPatch?.error ? (
+                    <Failure
+                      message={selectedPatch.error}
+                      onRetry={() => setRevision((value) => value + 1)}
+                    />
+                  ) : selectedPatch ? (
+                    <p className="p-3 text-sm text-muted">
+                      {t("Diese Datei hat keinen aktuellen Diff.")}
+                    </p>
+                  ) : (
+                    <Loading />
+                  )}
                 </div>
                 {feedback}
               </section>
             </div>
+          ) : loadError ? (
+            <div className="p-3">
+              <Failure
+                message={loadError}
+                onRetry={() => setRevision((value) => value + 1)}
+              />
+            </div>
+          ) : !workspace ? (
+            <Loading />
           ) : (
             <>
               <div className="flex items-center gap-3 p-4 text-sm text-muted">
                 <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-default/55">
                   <Icon name="file" />
                 </span>
-                <p>{t("Keine aufgezeichneten Dateiänderungen.")}</p>
+                <p>{t("Keine Git-Änderungen im Arbeitsbaum.")}</p>
               </div>
               {feedback}
             </>
+          )}
+          {repository && !readOnly && (
+            <div className="shrink-0 space-y-2 border-t border-separator bg-surface p-3">
+              <Failure message={action.error} />
+              {notice && (
+                <p role="status" className="text-sm text-success">
+                  {notice}
+                </p>
+              )}
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (
+                    orderedFiles.length &&
+                    repository.branch &&
+                    !workspace?.truncated &&
+                    commitMessage.trim() &&
+                    !action.busy
+                  )
+                    git("commit");
+                }}
+              >
+                <input
+                  aria-label={t("Commit-Nachricht")}
+                  placeholder={t("Commit-Nachricht")}
+                  className="min-h-9 min-w-32 flex-1 rounded-lg border border-border bg-background px-2.5 text-sm focus:border-accent focus:outline-none"
+                  value={commitMessage}
+                  maxLength={1000}
+                  onChange={(event) => setCommitMessage(event.target.value)}
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  isPending={action.isPending("commit")}
+                  isDisabled={
+                    action.busy ||
+                    !orderedFiles.length ||
+                    !repository.branch ||
+                    workspace?.truncated ||
+                    !commitMessage.trim()
+                  }
+                >
+                  {t("Alle Änderungen committen")}
+                </Button>
+                {repository.pushTarget && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    isPending={action.isPending("push")}
+                    isDisabled={!repository.canPush || action.busy}
+                    onPress={() => git("push")}
+                  >
+                    {t("{target} pushen", { target: repository.pushTarget })}
+                  </Button>
+                )}
+              </form>
+            </div>
           )}
         </Dialog>
       </Modal>
