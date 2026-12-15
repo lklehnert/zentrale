@@ -34,6 +34,7 @@ type WorkspaceRepository struct {
 
 type WorkspaceGitRequest struct {
 	Path       string `json:"path"`
+	Selected   string `json:"selected,omitempty"`
 	Action     string `json:"action"`
 	Repository string `json:"repository"`
 	Revision   string `json:"revision"`
@@ -45,6 +46,7 @@ type WorkspaceChanges struct {
 	Repositories []WorkspaceRepository  `json:"repositories"`
 	Truncated    bool                   `json:"truncated"`
 	Diff         *domain.FileChange     `json:"diff"`
+	Diffs        []*domain.FileChange   `json:"diffs,omitempty"`
 	Error        string                 `json:"error,omitempty"`
 }
 
@@ -52,7 +54,7 @@ type WorkspaceChanges struct {
 // creating a task worktree. Git runs inside the existing project VM boundary.
 func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, request WorkspaceGitRequest) (WorkspaceChanges, error) {
 	var result WorkspaceChanges
-	if !validGitReviewPath(request.Path) || !validGitReviewPath(request.Repository) {
+	if !validGitReviewPath(request.Path) || !validGitReviewPath(request.Selected) || !validGitReviewPath(request.Repository) {
 		return result, errors.New("invalid Git path")
 	}
 	if request.Action != "" {
@@ -161,11 +163,14 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		return result, errors.New("invalid working tree response")
 	}
-	if result.Diff != nil {
-		diff := result.Diff
-		diff.ID = fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(raw)))
+	now := time.Now().UTC()
+	for _, diff := range append(result.Diffs, result.Diff) {
+		if diff == nil {
+			continue
+		}
+		diff.ID = fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(JSON(diff))))
 		diff.AgentID = record.ID
-		diff.CreatedAt = time.Now().UTC()
+		diff.CreatedAt = now
 	}
 	return result, nil
 }

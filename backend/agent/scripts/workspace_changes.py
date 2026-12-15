@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 def git(repo, args, limit, write=False):
@@ -40,7 +41,7 @@ def git(repo, args, limit, write=False):
         return value[:limit], process.wait(), truncated
 
 
-def patch(repo, filename, status):
+def patch(repo, filename, status, head):
     kind = "created" if status == "??" or "A" in status else (
         "deleted" if "D" in status else "modified"
     )
@@ -54,12 +55,11 @@ def patch(repo, filename, status):
     if oversized:
         return {"kind": kind, "notice": "too_large"}
     diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
-    _, head, _ = git(repo, ["rev-parse", "--verify", "HEAD"], 128)
-    if status == "??" or head != 0:
+    if status == "??" or not head:
         args = [*diff, "--no-index", "--", "/dev/null", filename]
         success = (0, 1)
     else:
-        args = [*diff, "--ignore-submodules=dirty", "HEAD", "--", filename]
+        args = [*diff, "--ignore-submodules=dirty", head, "--", filename]
         success = (0,)
     data, exit_code, truncated = git(repo, args, 48 * 1024)
     lines = data.decode("utf-8", errors="replace")
@@ -131,6 +131,33 @@ def run_write(repo, *args):
         raise ValueError(output or f"git {args[0]} failed")
 
 
+def initial_diffs(files, repositories, heads, selected):
+    if not files:
+        return []
+    primary = next((file for file in files if file["path"] == selected), files[0])
+    ordered = sorted(files, key=lambda file: (
+        file["repository"] != primary["repository"],
+        file["path"] != primary["path"],
+        file["path"],
+    ))
+    # Reuse the status scan and VM invocation, with a small budget for
+    # neighbouring patches so a large worktree cannot delay the initial view.
+    deadline = time.monotonic() + 0.15
+    remaining = 160 * 1024
+    diffs = []
+    for file in ordered[:8]:
+        name, path = file["repository"], file["path"]
+        filename = path if name == "." else path.removeprefix(name + "/")
+        diff = {"path": path, **patch(repositories[name], filename, file["status"], heads[name])}
+        remaining -= len(json.dumps(diff, ensure_ascii=True))
+        if remaining < 0 and diffs:
+            break
+        diffs.append(diff)
+        if remaining <= 0 or time.monotonic() >= deadline:
+            break
+    return diffs
+
+
 def changes(workspace, names, request):
     root = workspace.resolve(strict=True)
     repositories = {}
@@ -173,6 +200,7 @@ def changes(workspace, names, request):
             raise ValueError("Unknown Git action.")
 
     path_bytes = 0
+    heads = {}
     for name, repo in repositories.items():
         prefix = "" if name == "." else name + "/"
         if requested and (not requested.startswith(prefix) or requested == prefix):
@@ -180,7 +208,7 @@ def changes(workspace, names, request):
         filename = requested.removeprefix(prefix) if requested else ""
         files, cut = status(repo, filename)
         if not requested:
-            state, _, _, _ = repo_state(repo, name, names[name], files)
+            state, heads[name], _, _ = repo_state(repo, name, names[name], files)
             result["repositories"].append(state)
         result["truncated"] |= cut
         for state, file in files:
@@ -189,7 +217,8 @@ def changes(workspace, names, request):
                 continue
             if requested:
                 if path == requested:
-                    result["diff"] = {"path": path, **patch(repo, file, state)}
+                    head = read_git(repo, "rev-parse", "--verify", "HEAD")
+                    result["diff"] = {"path": path, **patch(repo, file, state, head)}
                     return result
                 continue
             path_bytes += len(os.fsencode(path))
@@ -197,6 +226,8 @@ def changes(workspace, names, request):
                 result["truncated"] = True
                 break
             result["files"].append({"path": path, "status": state, "repository": name})
+    if not requested:
+        result["diffs"] = initial_diffs(result["files"], repositories, heads, request.get("selected"))
     return result
 
 

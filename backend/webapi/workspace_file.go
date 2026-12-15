@@ -21,7 +21,7 @@ func (server *Server) workspaceChanges(c echo.Context) error {
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return echo.ErrForbidden
 	}
-	request := agent.WorkspaceGitRequest{Path: c.QueryParam("path")}
+	request := agent.WorkspaceGitRequest{Path: c.QueryParam("path"), Selected: c.QueryParam("selected")}
 	if r.Method == http.MethodPost {
 		body := http.MaxBytesReader(c.Response().Writer, r.Body, 16<<10)
 		if err := json.NewDecoder(body).Decode(&request); err != nil || request.Action == "" {

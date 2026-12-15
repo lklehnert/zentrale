@@ -530,6 +530,8 @@ test("the command palette opens the diff review and sends one batch of line feed
     path: "src/config.ts",
     patch: "@@ -5 +5 @@\n-const enabled = false;\n+const enabled = true;\n",
   };
+  const extraPatch = { ...patch, id: "patch-3", path: "src/extra.ts" };
+  const gitReads: string[] = [];
   const sent: Array<{ id: string; text: string }> = [];
   const gitActions: Array<Record<string, string>> = [];
   let committed = false;
@@ -555,7 +557,8 @@ test("the command palette opens the diff review and sends one batch of line feed
       if (body.action === "commit") committed = true;
     }
     const path = new URL(request.url()).searchParams.get("path");
-    const patches = [patch, configPatch];
+    if (request.method() === "GET") gitReads.push(path ?? "");
+    const patches = [patch, configPatch, extraPatch];
     await route.fulfill({
       json: {
         files: committed
@@ -576,6 +579,7 @@ test("the command palette opens the diff review and sends one batch of line feed
         ],
         truncated: false,
         diff: patches.find((file) => file.path === path) ?? null,
+        diffs: !path && !committed ? [patch, configPatch] : [],
       },
     });
   });
@@ -606,7 +610,10 @@ test("the command palette opens the diff review and sends one batch of line feed
   await search.press("Enter");
   const review = page.getByRole("dialog", { name: "Änderungen" });
   const files = review.getByRole("listbox", { name: "Dateien" });
-  await expect(files.getByRole("option")).toHaveCount(2);
+  await expect(files.getByRole("option")).toHaveCount(3);
+  await expect(
+    review.getByRole("button", { name: "Neue Zeile 1" }),
+  ).toBeVisible();
   await files.getByRole("option", { name: "src/config.ts" }).click();
   await expect(
     review.getByRole("heading", { name: "src/config.ts" }),
@@ -614,6 +621,17 @@ test("the command palette opens the diff review and sends one batch of line feed
   await expect(
     review.getByRole("button", { name: "Neue Zeile 5" }),
   ).toBeVisible();
+  expect(gitReads).toEqual([""]);
+  const extra = files.getByRole("option", { name: "src/extra.ts" });
+  await extra.click();
+  const extraDiff = review.getByRole("region", {
+    name: "Dateiänderungen: src/extra.ts",
+  });
+  await expect(extraDiff).toBeVisible();
+  await files.getByRole("option", { name: "settings.txt" }).click();
+  await extra.click();
+  await expect(extraDiff).toBeVisible();
+  expect(gitReads).toEqual(["", "src/extra.ts"]);
   await files.getByRole("option", { name: "settings.txt" }).click();
   for (const [line, text] of [
     ["Alte Zeile 1", "Warum entfällt der alte Wert?"],

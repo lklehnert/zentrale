@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from workspace_changes import changes
 
@@ -44,8 +45,20 @@ class WorkspaceChangesTest(unittest.TestCase):
         diff = changes(self.repo, {".": False}, {"path": "settings.txt"})["diff"]
         self.assertIn("-original\n+current", diff["patch"])
         self.assertNotIn("+staged", diff["patch"])
+        preferred = changes(self.repo, {".": False}, {"selected": "settings.txt"})
+        self.assertEqual(preferred["diffs"][0], diff)
         self.assertEqual(changes(self.repo, {".": False}, {"path": added})["diff"]["added"], 1)
         self.assertIsNone(changes(self.repo, {".": False}, {"path": ":(glob)*"})["diff"])
+
+    def test_initial_diff_batch_keeps_the_file_list_and_prioritizes_selection(self):
+        for index in range(12):
+            (self.repo / f"notes-{index:02}.txt").write_text(f"note {index}\n")
+        with patch("workspace_changes.time.monotonic", return_value=0):
+            listing = changes(self.repo, {".": False}, {"selected": "notes-11.txt"})
+        self.assertEqual(len(listing["files"]), 12)
+        self.assertEqual(len(listing["diffs"]), 8)
+        self.assertEqual(listing["diffs"][0]["path"], "notes-11.txt")
+        self.assertFalse(listing["truncated"])
 
     def test_git_uses_no_repo_configured_fsmonitor_or_external_diff(self):
         hook = self.repo / "hook"
