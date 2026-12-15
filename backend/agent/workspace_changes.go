@@ -136,6 +136,8 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 		remote.Quote(root) + " " + remote.Quote(JSON(repositories)) + " " + remote.Quote(JSON(request))
 	guest := "exec " + harness
 	if request.Action == "" {
+		// The Fedora guest launcher supports user namespaces. The tooling
+		// chroot cannot start the read-only Bubblewrap sandbox.
 		guest = sideExecutorCommand(remote.ManagedGuestWorkspace, harness)
 	}
 	if request.Action == "commit" {
@@ -146,7 +148,7 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 		guest = remote.WithCommitIdentity(guest, identity)
 	}
 	command, _, err := engine.sandboxWithRecovery(ctx, connection, machine, remote.Execution{
-		AgentID: agentID, ProjectID: project.ID, Workspace: directory, Tooling: true,
+		AgentID: agentID, ProjectID: project.ID, Workspace: directory,
 		VMCommand: guest, Network: request.Action == "push",
 	}, false)
 	if err != nil {

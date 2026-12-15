@@ -637,7 +637,13 @@ test("the command palette opens the diff review and sends one batch of line feed
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]).toEqual(sent[0]);
 
-  await page.getByRole("button", { name: "Änderungen", exact: true }).click();
+  const reviewShortcut = page.getByRole("button", {
+    name: "Änderungen",
+    exact: true,
+  });
+  await expect(reviewShortcut).toHaveText("");
+  await expect(reviewShortcut.locator("svg")).toHaveCount(1);
+  await reviewShortcut.click();
   await review
     .getByRole("textbox", { name: "Commit-Nachricht" })
     .fill("Save reviewed changes");

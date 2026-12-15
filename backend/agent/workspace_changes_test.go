@@ -19,6 +19,7 @@ func TestWorkspaceChangesReadsExistingTaskWorktreeInsideVM(t *testing.T) {
 				Execution struct {
 					Command string
 					Network bool
+					Tooling bool
 				}
 			}
 			if err := json.NewDecoder(input).Decode(&data); err != nil {
@@ -26,10 +27,12 @@ func TestWorkspaceChangesReadsExistingTaskWorktreeInsideVM(t *testing.T) {
 				return 1
 			}
 			guest := data.Execution
-			if !strings.Contains(guest.Command, "Inspect and update the selected Git working tree") ||
+			if guest.Tooling || guest.Network ||
+				!strings.Contains(guest.Command, "--ro-bind /home/zentrale/project /home/zentrale/project") ||
+				!strings.Contains(guest.Command, "Inspect and update the selected Git working tree") ||
 				!strings.Contains(guest.Command, remote.TaskWorktreePath("my-task")) ||
-				strings.Contains(guest.Command, "worktree add") || guest.Network {
-				t.Error("workspace inspection did not target the existing isolated task")
+				strings.Contains(guest.Command, "worktree add") {
+				t.Error("workspace inspection must use the existing task with read-only mounts in the Fedora guest")
 				return 1
 			}
 			fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")

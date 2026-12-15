@@ -38,6 +38,7 @@ import { ActionsMenu } from "./actions-menu";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
 import { ChangeReview } from "./change-review";
+import { FullscreenDialogAction } from "./fullscreen-dialog";
 import { usePaletteCommands, type PaletteCommand } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
@@ -194,14 +195,11 @@ export function AgentView({
     </Button>
   );
   const reviewShortcut = canReview ? (
-    <Button
-      size="sm"
-      variant="secondary"
-      className="min-h-11 shrink-0"
+    <FullscreenDialogAction
+      icon="git"
+      label={t("Änderungen")}
       onPress={() => setReview(true)}
-    >
-      {t("Änderungen")}
-    </Button>
+    />
   ) : null;
   if (canReview)
     conversationActions.push({
