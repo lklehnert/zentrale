@@ -150,11 +150,40 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(replay["data"]), b"firstsecond")
 
     async def test_output_overflow_terminates_without_wait_deadlock(self):
-        with patch.object(daemon, "OUTPUT_LIMIT", 32):
-            await self.request("create", kind="process", command="python3 -c 'print(\"x\" * 100000)'", merge=True)
-            _, result = await asyncio.wait_for(self.output(), 5)
-        self.assertIn("output limit exceeded", result["error"])
-        self.assertEqual(result["state"], "exited")
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming), patch.object(daemon, "OUTPUT_LIMIT", 32):
+                identity = f"overflow_{streaming}"
+                await self.request("create", identity, kind="process",
+                                   command="python3 -c 'print(\"x\" * 100000)'", merge=True, streamOutput=streaming)
+                _, result = await asyncio.wait_for(self.output(identity), 5)
+                self.assertIn("output limit exceeded", result["error"])
+                self.assertEqual(result["state"], "exited")
+
+    async def test_streaming_output_releases_acknowledged_bytes_and_retains_lost_replies(self):
+        async def read(offset):
+            return await asyncio.wait_for(self.request("read", offset=offset), 5)
+
+        with patch.object(daemon, "OUTPUT_LIMIT", 64), patch.object(daemon, "TOTAL_OUTPUT_LIMIT", 64):
+            await self.request("create", kind="process", command="cat", streamOutput=True)
+            offset = 0
+            for byte in (b"a", b"b", b"c", b"d"):
+                chunk = byte * 24
+                await self.request("write", offset=offset, data=base64.b64encode(chunk).decode())
+                received = bytearray()
+                while len(received) < len(chunk):
+                    result = await read(offset)
+                    self.assertFalse(result["eof"], result)
+                    self.assertEqual(await read(offset), result)
+                    received.extend(base64.b64decode(result["data"]))
+                    offset = result["offset"]
+                self.assertEqual(received, chunk)
+            self.assertGreater(offset, daemon.OUTPUT_LIMIT)
+            with self.assertRaisesRegex(ValueError, "before acknowledged output"):
+                await read(0)
+            await self.request("write", offset=offset, eof=True)
+            result = await read(offset)
+            self.assertEqual(result["code"], 0)
+            self.assertEqual(self.server.output_bytes, 0)
 
     async def test_stop_before_start_cannot_launch_late_work(self):
         resource = daemon.Resource(self.server, "job", "fingerprint", "process")
