@@ -40,7 +40,7 @@ test("the command palette ranks results and supports keyboard navigation", async
   await trigger.click();
   const palette = page.getByRole("dialog", { name: "Befehlspalette" });
   const search = palette.getByRole("textbox", {
-    name: "Aktion, Projekt oder Agent suchen",
+    name: "Aktionen, Projekte und Unterhaltungen suchen",
   });
   const results = palette.getByRole("listbox", { name: "Befehle" });
   await expect(search).toBeFocused();
@@ -74,6 +74,112 @@ test("the command palette ranks results and supports keyboard navigation", async
   await search.press("Enter");
   await expect(page).toHaveURL(/#\/projects\/alpha$/);
   await expect(palette).toBeHidden();
+});
+
+test("the palette finds older chats across projects and opens the two creation flows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const secondProject = { ...project, id: "documentation", name: "Technik" };
+  const shortChat = {
+    id: "older-chat",
+    name: "Spesenabrechnung Dezember",
+    projectId: "",
+    projectName: "",
+  };
+  const projectChat = {
+    id: "migration-agent",
+    name: "Übergabe vorbereiten",
+    projectId: secondProject.id,
+    projectName: secondProject.name,
+  };
+  const conversationDirectory = [
+    projectChat,
+    ...Array.from({ length: 10 }, (_, index) => ({
+      ...shortChat,
+      id: `recent-${index}`,
+      name: `Unterhaltung ${index}`,
+    })),
+    shortChat,
+  ];
+  const resolve = (query: string, variables: Record<string, unknown> = {}) => {
+    if (query.includes("status{")) return { status: adminStatus };
+    const current =
+      selectedAgentId(variables) === shortChat.id ? shortChat : projectChat;
+    return bootstrapData(
+      query,
+      {
+        ...config,
+        ...transcript,
+        agent: { ...agent, ...current },
+        projects: [project, secondProject],
+        conversationDirectory,
+        shortChat,
+      },
+      { project: secondProject, agents: [{ ...agent, ...projectChat }] },
+    );
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    return route.fulfill({ json: { data: resolve(query, variables) } });
+  });
+  await page.goto("/#/chats");
+  const palette = page.getByRole("dialog", { name: "Befehlspalette" });
+  const search = palette.getByRole("textbox");
+  const openPalette = async () => {
+    await page.keyboard.press("Control+k");
+    await expect(search).toBeFocused();
+  };
+
+  await page.getByRole("button", { name: "Befehlspalette" }).click();
+  await expect(
+    palette.getByRole("option", { name: /Neuer Agent/ }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: /Neue Unterhaltung/ }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("group", { name: "Unterhaltungen" }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: /Spesenabrechnung/ }),
+  ).toHaveCount(0);
+  await search.fill("Spesenabrechnung");
+  const shortResult = palette.getByRole("option", { name: /Spesenabrechnung/ });
+  await expect(shortResult).toContainText("Kurzchat");
+  await shortResult.click();
+  await expect(page).toHaveURL(/#\/chats\/older-chat$/);
+
+  await openPalette();
+  await search.fill("technik ubergabe");
+  const projectResult = palette.getByRole("option", {
+    name: /Übergabe vorbereiten/,
+  });
+  await expect(projectResult).toContainText("Technik");
+  await projectResult.click();
+  await expect(page).toHaveURL(
+    /#\/projects\/documentation\?agent=migration-agent$/,
+  );
+
+  await openPalette();
+  await search.fill("neuer agent");
+  await search.press("Enter");
+  const creation = page.getByRole("dialog", { name: "Neuer Agent" });
+  await expect(creation.getByRole("button", { name: /Projekt/ })).toContainText(
+    "Technik",
+  );
+  await page.keyboard.press("Escape");
+  await expect(creation).toBeHidden();
+
+  await openPalette();
+  await search.fill("neue unterhaltung");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/chats$/);
+  await expect(
+    page.getByRole("textbox", { name: "Nachricht", exact: true }),
+  ).toBeFocused();
 });
 
 test("the app opens a blank short chat without replacing a saved draft", async ({
@@ -272,13 +378,13 @@ for (const mobile of [false, true]) {
     await openNavigation();
     await page
       .getByRole("button", {
-        name: "Neue Unterhaltung",
+        name: "Neuer Agent",
         exact: true,
       })
       .click();
 
     await page
-      .getByRole("dialog", { name: "Neue Unterhaltung" })
+      .getByRole("dialog", { name: "Neuer Agent" })
       .getByRole("button", { name: "Unterhaltung starten", exact: true })
       .click();
     await expect(page).toHaveURL(/agent=conversation-new/);
@@ -462,10 +568,8 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
     }
   });
   await page.goto(`/#/projects/${secondProject.id}`);
-  await page
-    .getByRole("button", { name: "Neue Unterhaltung", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Neue Unterhaltung" });
+  await page.getByRole("button", { name: "Neuer Agent", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Neuer Agent" });
   const input = dialog.getByRole("textbox", { name: "GitHub-Link (optional)" });
   await input.fill(source.url);
   expect(attempts).toBe(0);
@@ -604,7 +708,7 @@ test("the command palette opens the diff review and sends one batch of line feed
 
   await page.keyboard.press("Control+k");
   const search = page.getByRole("textbox", {
-    name: "Aktion, Projekt oder Agent suchen",
+    name: "Aktionen, Projekte und Unterhaltungen suchen",
   });
   await search.fill("Änderungen");
   await search.press("Enter");

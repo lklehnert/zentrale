@@ -16,6 +16,7 @@ import {
 import type { ComponentProps } from "react";
 
 import { useQuery } from "./api";
+import type { ConversationDirectoryEntry } from "./generated";
 import { Icon } from "./icons";
 import { conversationHref, navigate, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
@@ -29,7 +30,11 @@ export type PaletteCommand = {
   icon?: ComponentProps<typeof Icon>["name"];
 };
 
-type Entry = PaletteCommand & { emoji?: string | null; kind: string };
+type Entry = PaletteCommand & {
+  emoji?: string | null;
+  kind: string;
+  projectName?: string;
+};
 
 export const PaletteContext = createContext<{
   open: () => void;
@@ -55,7 +60,9 @@ function matchRank(entry: Entry, query: string, terms: string[]) {
   if (label === query) return 0;
   if (label.startsWith(query)) return 1;
   if (label.includes(query)) return 2;
-  const searchable = `${searchText(entry.kind)} ${label}`;
+  const searchable = searchText(
+    `${entry.kind} ${entry.projectName ?? ""} ${label}`,
+  );
   if (terms.every((term) => searchable.includes(term))) return 3;
   if (terms.length === 1) {
     let position = 0;
@@ -81,14 +88,27 @@ export function CommandPalette({
   const { t } = useI18n();
   const { page, projectId } = useRoute();
   const projects = useSidebarProjects();
-  const projectAgentsEnabled = page === "projects" && Boolean(projectId);
-  const agents = useQuery<{ agents: { id: string; name: string }[] }>(
-    "query($id:String!){agents(projectId:$id,limit:500){id name}}",
-    { id: projectId },
-    { enabled: projectAgentsEnabled },
-  );
+  const conversations = useQuery<{
+    conversationDirectory: ConversationDirectoryEntry[];
+  }>("query { conversationDirectory { id name projectId projectName } }");
   const [query, setQuery] = useState("");
-  const loading = projects.loading || (projectAgentsEnabled && agents.loading);
+  const search = searchText(query);
+  const loading = projects.loading || conversations.loading;
+  const directory = conversations.data?.conversationDirectory ?? [];
+  function conversationEntry(chat: ConversationDirectoryEntry): Entry {
+    return {
+      id: `conversation:${chat.id}`,
+      label: chat.name,
+      kind: t(chat.projectId ? "Agent" : "Kurzchat"),
+      projectName: chat.projectName,
+      icon: "chat",
+      run: () => {
+        if (chat.projectId)
+          location.hash = conversationHref(chat.projectId, chat.id);
+        else navigate("chats", chat.id);
+      },
+    };
+  }
   const groups: { id: string; label: string; items: Entry[] }[] = [
     {
       id: "actions",
@@ -113,20 +133,23 @@ export function CommandPalette({
     {
       id: "agents",
       label: t("Agenten"),
-      items: (projectAgentsEnabled ? (agents.data?.agents ?? []) : []).map(
-        (agent) => ({
-          id: `agent:${agent.id}`,
-          label: agent.name,
-          kind: t("Agent"),
-          icon: "chat",
-          run: () => {
-            location.hash = conversationHref(projectId, agent.id);
-          },
-        }),
-      ),
+      items: directory
+        .filter(
+          (chat) =>
+            chat.projectId &&
+            (search || (page === "projects" && chat.projectId === projectId)),
+        )
+        .map(conversationEntry),
+    },
+    {
+      id: "chats",
+      label: t("Unterhaltungen"),
+      items: directory
+        .filter((chat) => !chat.projectId)
+        .slice(0, search ? undefined : 8)
+        .map(conversationEntry),
     },
   ];
-  const search = searchText(query);
   const all = groups.flatMap((group) => group.items);
   const terms = search.split(" ");
   const entries = search
@@ -141,7 +164,9 @@ export function CommandPalette({
     return (
       <ListBoxItem
         id={entry.id}
-        textValue={`${entry.label} · ${entry.kind}`}
+        textValue={[entry.label, entry.kind, entry.projectName]
+          .filter(Boolean)
+          .join(" · ")}
         className="group flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-sm outline-none data-[focused]:bg-accent/12 data-[hovered]:bg-default/65 data-[focused]:data-[hovered]:bg-accent/12 sm:min-h-9"
       >
         <span className="flex size-6 shrink-0 items-center justify-center text-muted group-data-[focused]:text-accent">
@@ -157,8 +182,8 @@ export function CommandPalette({
           {entry.label}
         </span>
         {search && (
-          <span className="hidden shrink-0 text-xs text-muted sm:inline">
-            {entry.kind}
+          <span className="hidden max-w-[40%] shrink-0 truncate text-xs text-muted sm:inline">
+            {entry.projectName || entry.kind}
           </span>
         )}
         <Icon
@@ -199,12 +224,14 @@ export function CommandPalette({
               <div className="flex shrink-0 items-center gap-3 border-b border-separator px-3 focus-within:border-accent/35 sm:px-4">
                 <Icon name="search" className="size-5 text-muted" />
                 <TextField
-                  aria-label={t("Aktion, Projekt oder Agent suchen")}
+                  aria-label={t("Aktionen, Projekte und Unterhaltungen suchen")}
                   className="min-w-0 flex-1"
                 >
                   <Input
                     autoFocus
-                    placeholder={t("Aktionen und Projekte suchen …")}
+                    placeholder={t(
+                      "Aktionen, Projekte und Unterhaltungen suchen",
+                    )}
                     className="h-13 w-full border-0 bg-transparent text-base text-foreground outline-none placeholder:text-muted sm:h-14"
                   />
                 </TextField>
@@ -260,12 +287,7 @@ export function CommandPalette({
                       ))
                   )}
                 </ListBox>
-                <Failure
-                  message={
-                    projects.error ||
-                    (projectAgentsEnabled ? agents.error : undefined)
-                  }
-                />
+                <Failure message={projects.error || conversations.error} />
               </div>
             </form>
           </Autocomplete>

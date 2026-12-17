@@ -371,10 +371,10 @@ test("setup, project creation, Codex short chat and responsive navigation", asyn
 
   await page
     .getByRole("navigation", { name: "Hauptnavigation", exact: true })
-    .getByRole("button", { name: "Neue Unterhaltung", exact: true })
+    .getByRole("button", { name: "Neuer Agent", exact: true })
     .click();
   await page
-    .getByRole("dialog", { name: "Neue Unterhaltung" })
+    .getByRole("dialog", { name: "Neuer Agent" })
     .getByRole("button", { name: "Unterhaltung starten", exact: true })
     .click();
 

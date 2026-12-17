@@ -96,6 +96,12 @@ export type ConversationBootstrap = {
   sandboxMode: string;
   sandboxStatus: SandboxStatus | null;
 };
+export type ConversationDirectoryEntry = {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+};
 export type EditorSession = {
   agentId: string;
   directory: string;
@@ -701,6 +707,7 @@ export type Query = {
   commitIdentity: CommitIdentity | null;
   conversationBootstrap: ConversationBootstrap | null;
   conversationBranches: Array<Agent>;
+  conversationDirectory: Array<ConversationDirectoryEntry>;
   conversationModelPresets: Array<ModelChoice | null> | null;
   conversationModels: ModelDefaults | null;
   editorSession: EditorSession | null;

@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -53,6 +54,23 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	reject(admin, `query($id:String!){agent(id:$id){id}}`, variables)
 	reject(&bob, `query($id:String!){agent(id:$id){id}}`, map[string]any{"id": chat["approverId"]})
 	reject(admin, chatQuery, map[string]any{"id": "private-agent"})
+
+	checkDirectory := func(fixture *apiFixture, want map[string]string) {
+		t.Helper()
+		const query = `{conversationDirectory{id name projectId projectName}}`
+		entries := requireData(t, fixture.query(t, query, nil))["conversationDirectory"].([]any)
+		got := make(map[string]string, len(entries))
+		for _, raw := range entries {
+			entry := raw.(map[string]any)
+			got[entry["id"].(string)] = entry["projectId"].(string)
+		}
+		if len(entries) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("unexpected conversations in directory: %v, want %v", entries, want)
+		}
+	}
+	chatID := chat["id"].(string)
+	checkDirectory(admin, map[string]string{"private-agent": "private-project"})
+	checkDirectory(&bob, map[string]string{chatID: ""})
 
 	const pinMutation = `mutation($id:String!){setShortChatPinned(id:$id,pinned:true)}`
 	reject(admin, pinMutation, variables)
@@ -127,6 +145,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	const membership = `mutation($member:Boolean!){setProjectMember(projectId:"private-project",username:"bob",add:$member)}`
 	requireData(t, admin.query(t, membership, map[string]any{"member": true}))
 	requireData(t, bob.query(t, `{project(id:"private-project"){id}}`, nil))
+	checkDirectory(&bob, map[string]string{chatID: "", "private-agent": "private-project"})
 	question := domain.Question{ID: "codex-question-owner-only", AgentID: "private-agent",
 		ApproverUserID: domain.InitialUserID, Title: "Approve a dataset publication?", Status: "open"}
 	if err := admin.engine.Store.Save("question", question.ID, question.AgentID, question); err != nil {
@@ -139,6 +158,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	reject(&bob, `mutation {archiveProject(projectId:"private-project")}`, nil)
 	requireData(t, admin.query(t, membership, map[string]any{"member": false}))
 	reject(&bob, `{agent(id:"private-agent"){id}}`, nil)
+	checkDirectory(&bob, map[string]string{chatID: ""})
 }
 
 func seedAccessibleProject(t *testing.T, store *datastore.Instance, projectID string, agentIDs ...string) {

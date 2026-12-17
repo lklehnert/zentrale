@@ -159,8 +159,8 @@ export const english: Record<string, string> = {
   Befehlspalette: "Command palette",
   Aktionen: "Actions",
   Aktion: "Action",
-  "Aktion, Projekt oder Agent suchen": "Search actions, projects, or agents",
-  "Aktionen und Projekte suchen …": "Find commands and projects…",
+  "Aktionen, Projekte und Unterhaltungen suchen":
+    "Search actions, projects, and conversations",
   "Keine Treffer": "No results",
   Navigieren: "Navigate",
   "Anweisung des Hauptagenten": "Instruction from main agent",

@@ -98,11 +98,7 @@ export function NewConversation({
   };
 
   return (
-    <Inspect
-      title={t("Neue Unterhaltung")}
-      onClose={onClose}
-      isBusy={action.busy}
-    >
+    <Inspect title={t("Neuer Agent")} onClose={onClose} isBusy={action.busy}>
       <div className="space-y-5">
         <Failure
           message={error || catalog.error || action.error}
