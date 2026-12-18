@@ -107,7 +107,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true, DisableGoals: mailTurn,
 	}
-	stopTools, err := engine.codexMCP(ctx, record, &session)
+	stopTools, err := engine.codexMCP(ctx, record, &session, workspace.sshTunnel)
 	if err != nil {
 		return err
 	}

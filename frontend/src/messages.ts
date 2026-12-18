@@ -966,6 +966,12 @@ Object.assign(english, {
 });
 
 export const germanErrors: Record<string, string> = {
+  "enter an SSH destination as user@host or user@host:port":
+    "Gib ein SSH-Ziel als nutzer@host oder nutzer@host:port ein.",
+  "enter the server's public SSH host key as one OpenSSH line":
+    "Gib den öffentlichen Hostschlüssel des Zielservers als einzelne OpenSSH-Zeile ein.",
+  "agent SSH access unavailable":
+    "Der SSH-Zugriff des Agenten ist gerade nicht verfügbar.",
   "Enter an HTTPS URL for a GitHub issue or pull request":
     "Eine HTTPS-URL zu einem GitHub-Issue oder Pull Request eingeben.",
   "Could not reach GitHub to load the task source":
@@ -1257,6 +1263,25 @@ Object.assign(english, {
   "Host-Schlüssel prüfen": "Review host key",
   "Git-Host-Schlüssel prüfen": "Review Git host key",
   "Git-Verbindung prüfen": "Check Git connection",
+  "SSH-Zugriff": "SSH access",
+  "SSH-Zugriff des Agenten": "Agent SSH access",
+  "SSH-Befehl ausführen": "Run SSH command",
+  "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519":
+    "Public key · ML-DSA-44 / Ed25519",
+  "Kompatibilitätsschlüssel · ECDSA P-521": "Compatibility key · ECDSA P-521",
+  "Kompatibilitätsschlüssel erstellen": "Create compatibility key",
+  "Kompatibilitätsschlüssel für dieses Ziel verwenden":
+    "Use the compatibility key for this destination",
+  "Hinterlege den öffentlichen Schlüssel in authorized_keys des Zielkontos.":
+    "Add the public key to the destination account’s authorized_keys file.",
+  "Freigegebene SSH-Ziele": "Authorized SSH destinations",
+  "Keine SSH-Ziele freigegeben.": "No SSH destinations authorized.",
+  "SSH-Ziel": "SSH destination",
+  "SSH-Ziel speichern": "Save SSH destination",
+  "Öffentlicher Hostschlüssel des Zielservers":
+    "Destination server’s public host key",
+  "Projektmitglieder mit Schreibzugriff können den Agenten auf freigegebenen Zielen arbeiten lassen.":
+    "Project members with write access can ask the agent to work on authorized destinations.",
   "Repository-Verbindung vorbereitet.": "Repository connection prepared.",
   "Bisheriger Fingerprint": "Previous fingerprint",
   "Der Git-Host bietet einen anderen Schlüssel an. Vergleiche den Fingerprint mit einer vertrauenswürdigen Quelle, bevor du ihn bestätigst.":

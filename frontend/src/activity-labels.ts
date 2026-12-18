@@ -77,6 +77,7 @@ const toolLabels: Record<string, string> = {
   github: "GitHub-Anfrage",
   read_repository: "GitHub-Repository lesen",
   write_repository: "GitHub-Repository ändern",
+  ssh_exec: "SSH-Befehl ausführen",
   clone_source: "Quelle klonen",
   source_git: "Git ausführen",
   machine_list: "Maschinen auflisten",
@@ -152,7 +153,10 @@ const toolLabels: Record<string, string> = {
 export function knownToolLabel(name: string, input?: unknown) {
   const tool = name
     .replace(/^(?:functions|multi_agent_v[12])\.(?=\w)/, "")
-    .replace(/^mcp__(?:fileshares|github|huggingface|workspace)(?:__|\.)/, "");
+    .replace(
+      /^mcp__(?:fileshares|github|huggingface|ssh|workspace)(?:__|\.)/,
+      "",
+    );
   if (tool === "write_stdin" && input !== undefined) {
     const args = record(structured(input));
     if (!args.chars && !args.eof) return "Prozessausgabe abrufen";

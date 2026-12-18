@@ -62,6 +62,20 @@ func TestCodexExecutorNetworkFollowsProjectGitSource(t *testing.T) {
 		if network := <-staged; network != wantNetwork || workspace.network != wantNetwork {
 			t.Fatalf("read-only=%t: staged network=%t, Codex network=%t, want %t", readOnly, network, workspace.network, wantNetwork)
 		}
+		if readOnly {
+			if workspace.sshTunnel != nil {
+				t.Fatal("the read-only side workspace can open an outbound SSH stream")
+			}
+			return
+		}
+		stream, err := workspace.sshTunnel(ctx, "true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if network := <-staged; !network {
+			t.Fatal("the guest SSH stream was staged with networking disabled")
+		}
 	}
 	check(false, false)
 	source := domain.Source{ID: "git-source", ProjectID: project.ID, URL: "git@github.com:fixture/repo.git"}

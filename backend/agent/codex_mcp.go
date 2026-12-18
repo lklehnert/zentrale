@@ -18,13 +18,20 @@ import (
 
 // Codex loads MCP tools from the current configuration when starting or
 // resuming a thread. Only this turn's App Server can reach the loopback endpoint.
-func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session *codexproxy.Session) (func(), error) {
+func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session *codexproxy.Session, tunnel sshTunnel) (func(), error) {
 	owner, err := engine.conversationOwner(record)
 	if err != nil {
 		return nil, err
 	}
 	turn := &codexTurnProjection{engine: engine, record: record}
 	servers := make(map[string]*mcp.Server)
+	if record.ProjectID != "" && record.ChatOwnerID == "" && tunnel != nil {
+		servers["ssh"] = codexMCPServer(turn, "ssh", agentSSHTools,
+			func(ctx context.Context, _ string, args map[string]any) (any, error) {
+				return engine.runAgentSSH(ctx, record, tunnel, args)
+			})
+		session.MCPServers = append(session.MCPServers, "ssh")
+	}
 	if connection, err := engine.HubFor(owner).Status(); err == nil && connection.Connected {
 		servers["huggingface"] = codexMCPServer(turn, "huggingface", datasetTools(record.ChatOwnerID != ""), turn.datasetTool)
 		session.MCPServers = append(session.MCPServers, "huggingface")

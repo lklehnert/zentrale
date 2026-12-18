@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/cookiejar"
@@ -71,6 +72,31 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	chatID := chat["id"].(string)
 	checkDirectory(admin, map[string]string{"private-agent": "private-project"})
 	checkDirectory(&bob, map[string]string{chatID: ""})
+
+	sshPath := admin.server.URL + "/agent-ssh/private-agent"
+	checkSSHAccess := func(client *http.Client, url string, status int) map[string]any {
+		t.Helper()
+		response, err := client.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status {
+			t.Fatalf("SSH access returned HTTP %d; want %d", response.StatusCode, status)
+		}
+		var data map[string]any
+		if err := json.NewDecoder(response.Body).Decode(&data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	checkSSHAccess(bob.client, sshPath, http.StatusNotFound)
+	checkSSHAccess(bob.client, admin.server.URL+"/agent-ssh/"+chatID, http.StatusNotFound)
+	sshAccess := checkSSHAccess(admin.client, sshPath, http.StatusOK)
+	key, _ := sshAccess["publicKey"].(string)
+	if !strings.HasPrefix(key, "ssh-mldsa44-ed25519 ") || sshAccess["canEdit"] != true {
+		t.Fatal("expected a public hybrid key and owner access")
+	}
 
 	const pinMutation = `mutation($id:String!){setShortChatPinned(id:$id,pinned:true)}`
 	reject(admin, pinMutation, variables)
@@ -146,6 +172,18 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	requireData(t, admin.query(t, membership, map[string]any{"member": true}))
 	requireData(t, bob.query(t, `{project(id:"private-project"){id}}`, nil))
 	checkDirectory(&bob, map[string]string{chatID: "", "private-agent": "private-project"})
+	memberAccess := checkSSHAccess(bob.client, sshPath, http.StatusOK)
+	if memberAccess["canEdit"] != false || memberAccess["publicKey"] != key {
+		t.Fatal("project member did not receive read-only access to the agent's public key")
+	}
+	response, err := bob.client.Post(sshPath, "application/json", strings.NewReader(`{"action":"compatible"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("project member could change SSH access: HTTP %d", response.StatusCode)
+	}
 	question := domain.Question{ID: "codex-question-owner-only", AgentID: "private-agent",
 		ApproverUserID: domain.InitialUserID, Title: "Approve a dataset publication?", Status: "open"}
 	if err := admin.engine.Store.Save("question", question.ID, question.AgentID, question); err != nil {

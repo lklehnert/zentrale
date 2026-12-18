@@ -34,6 +34,14 @@ func (i *Instance) GenerateSSHKeyFor(ownerID string) (*SSHPrivKey, error) {
 // GenerateCompatibleSSHKeyFor serves SSH implementations that do not accept
 // hybrid authentication keys, including hosted forge deploy-key APIs.
 func (i *Instance) GenerateCompatibleSSHKeyFor(ownerID string) (*SSHPrivKey, error) {
+	data, err := generateCompatibleSSHKeyData()
+	if err != nil {
+		return nil, err
+	}
+	return i.saveSSHKey(ownerID, data)
+}
+
+func generateCompatibleSSHKeyData() ([]byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate compatible SSH key: %w", err)
@@ -42,7 +50,7 @@ func (i *Instance) GenerateCompatibleSSHKeyFor(ownerID string) (*SSHPrivKey, err
 	if err != nil {
 		return nil, fmt.Errorf("encode compatible SSH key: %w", err)
 	}
-	return i.saveSSHKey(ownerID, pem.EncodeToMemory(block))
+	return pem.EncodeToMemory(block), nil
 }
 
 func (i *Instance) saveSSHKey(ownerID string, data []byte) (*SSHPrivKey, error) {

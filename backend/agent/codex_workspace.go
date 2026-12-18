@@ -17,6 +17,7 @@ type codexWorkspace struct {
 	cwd, relay string
 	network    bool
 	executor   *remote.Process
+	sshTunnel  sshTunnel
 	close      func()
 }
 
@@ -128,10 +129,24 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		_ = process.Close()
 		return fail(err)
 	}
-	return codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, executor: process, close: func() {
+	workspace := codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, executor: process, close: func() {
 		closeRelay()
 		cleanup()
-	}}, nil
+	}}
+	if !readOnly {
+		workspace.sshTunnel = func(ctx context.Context, relayCommand string) (*remote.Process, error) {
+			relay := remote.Execution{
+				AgentID: record.ID, ProjectID: project.ID, Workspace: project.Directory,
+				VMCommand: relayCommand, Network: true, ProtocolIO: true,
+			}
+			command, _, err := engine.sandboxWithRecovery(ctx, connection, machine, relay, false)
+			if err != nil {
+				return nil, err
+			}
+			return remote.StartStreamingProcess(ctx, connection, command)
+		}
+	}
+	return workspace, nil
 }
 
 func sideExecutorCommand(cwd, executor string) string {

@@ -25,7 +25,7 @@ func TestGitHubToolsAreScopedToPrivateProjectSources(t *testing.T) {
 		t.Fatalf("unexpected alert sources: %v, %v", sources, err)
 	}
 	session := codexproxy.Session{}
-	stop, err := engine.codexMCP(t.Context(), record, &session)
+	stop, err := engine.codexMCP(t.Context(), record, &session, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
