@@ -6,7 +6,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
-	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -35,23 +34,13 @@ func (server *Server) agentSSHAccess(c echo.Context) error {
 			return echo.ErrForbidden
 		}
 		var request struct {
-			datastore.AgentSSHTarget
 			Action string `json:"action"`
 		}
 		body := http.MaxBytesReader(c.Response().Writer, r.Body, 16<<10)
-		if err := json.NewDecoder(body).Decode(&request); err != nil {
+		if err := json.NewDecoder(body).Decode(&request); err != nil || request.Action != "compatible" {
 			return echo.ErrBadRequest
 		}
-		switch request.Action {
-		case "compatible":
-			compatible = true
-		case "save", "remove":
-			if err := server.Engine.SetAgentSSHTarget(id, request.AgentSSHTarget, request.Action == "remove"); err != nil {
-				return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-			}
-		default:
-			return echo.ErrBadRequest
-		}
+		compatible = true
 	}
 	access, err := server.Engine.AgentSSHAccess(id, compatible)
 	if err != nil {

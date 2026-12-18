@@ -47,12 +47,21 @@ func TestAgentSSHKeysAreStableAndScoped(t *testing.T) {
 	if _, err := store.AgentSSHKey("agent-a", true, false); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("agent got a compatibility key without requesting one", err)
 	}
-	target := AgentSSHTarget{Address: "worker@benchmark.example"}
-	if err := store.SaveAgentSSHTarget("agent-a", target); err != nil {
+	if err := store.Save("agent_ssh_target", "agent-a/old@legacy.example", "agent-a", map[string]string{"hostKey": "manual-key"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AgentSSHTarget("agent-b", target.Address); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("SSH destination leaked to a sibling agent", err)
+	if pin, err := store.AgentSSHHostKey("agent-a", "legacy.example"); err != nil || pin != "manual-key" {
+		t.Fatal("previously trusted host key was lost", err)
+	}
+	const host = "benchmark.example"
+	if pin, err := store.RememberAgentSSHHostKey("agent-a", host, "first-key"); err != nil || pin != "first-key" {
+		t.Fatal("agent SSH host key was not saved", err)
+	}
+	if pin, err := store.RememberAgentSSHHostKey("agent-a", host, "changed-key"); err != nil || pin != "first-key" {
+		t.Fatal("automatic host key tracking overwrote an existing pin", err)
+	}
+	if _, err := store.AgentSSHHostKey("agent-b", host); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("SSH host key leaked to a sibling agent", err)
 	}
 	if err := store.BeginAgentDeletion([]string{"agent-a"}, nil); err != nil {
 		t.Fatal(err)
@@ -63,7 +72,7 @@ func TestAgentSSHKeysAreStableAndScoped(t *testing.T) {
 	if _, err := store.AgentSSHKey("agent-a", false, true); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("removed agent retained its identity", err)
 	}
-	if _, err := store.AgentSSHTarget("agent-a", target.Address); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("removed agent retained its SSH destination", err)
+	if _, err := store.AgentSSHHostKey("agent-a", host); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("removed agent retained its SSH host key", err)
 	}
 }

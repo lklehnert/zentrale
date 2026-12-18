@@ -12,12 +12,6 @@ const activeProjectAgent = `EXISTS(SELECT 1 FROM resources a JOIN resources p
 	ON p.kind='project' AND p.id=json_extract(a.data,'$.projectId')
 	WHERE a.kind='agent' AND a.id=? AND coalesce(json_extract(a.data,'$.chatOwnerId'),'')='')`
 
-type AgentSSHTarget struct {
-	Address       string `json:"address"`
-	HostKey       string `json:"hostKey"`
-	Compatibility bool   `json:"compatibility"`
-}
-
 func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]byte, error) {
 	name := agentSSHKeyPrefix + agentID + "/hybrid"
 	if compatibility {
@@ -48,52 +42,45 @@ func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]by
 	return i.Credential(name)
 }
 
-func (i *Instance) AgentSSHTargets(agentID string) ([]AgentSSHTarget, error) {
-	rows, err := i.readDB().Query(`SELECT data FROM resources
-		WHERE kind='agent_ssh_target' AND parent_id=? ORDER BY id`, agentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	targets := []AgentSSHTarget{}
-	for rows.Next() {
-		var data []byte
-		var target AgentSSHTarget
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(data, &target); err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
-	}
-	return targets, rows.Err()
+// Keep any host keys supplied before automatic host-key tracking was added.
+func (i *Instance) AgentSSHHostKey(agentID, host string) (string, error) {
+	var key string
+	err := i.readDB().QueryRow(`SELECT json_extract(data,'$.hostKey') FROM resources
+		WHERE (kind='agent_ssh_host' AND id=?)
+		   OR (kind='agent_ssh_target' AND parent_id=? AND substr(id,instr(id,'@')+1)=?)
+		ORDER BY kind,id LIMIT 1`, agentID+"/"+host, agentID, host).Scan(&key)
+	return key, err
 }
 
-func (i *Instance) AgentSSHTarget(agentID, address string) (AgentSSHTarget, error) {
-	var target AgentSSHTarget
-	err := i.Load("agent_ssh_target", agentID+"/"+address, &target)
-	return target, err
+func (i *Instance) RememberAgentSSHHostKey(agentID, host, key string) (string, error) {
+	if err := i.saveAgentSSHHostKey(agentID, host, key, false); err != nil {
+		return "", err
+	}
+	return i.AgentSSHHostKey(agentID, host)
 }
 
-func (i *Instance) SaveAgentSSHTarget(agentID string, target AgentSSHTarget) error {
-	data, err := json.Marshal(target)
+func (i *Instance) SetAgentSSHHostKey(agentID, host, key string) error {
+	if key == "" {
+		_, err := i.db.Exec(`DELETE FROM resources
+			WHERE (kind='agent_ssh_host' AND id=?)
+			   OR (kind='agent_ssh_target' AND parent_id=? AND substr(id,instr(id,'@')+1)=?)`,
+			agentID+"/"+host, agentID, host)
+		return err
+	}
+	return i.saveAgentSSHHostKey(agentID, host, key, true)
+}
+
+func (i *Instance) saveAgentSSHHostKey(agentID, host, key string, replace bool) error {
+	data, err := json.Marshal(map[string]string{"hostKey": key})
 	if err != nil {
 		return err
 	}
-	result, err := i.db.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at)
-		SELECT 'agent_ssh_target',?,?,?,? WHERE `+activeProjectAgent+`
-		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
-		agentID+"/"+target.Address, agentID, string(data), resourceCreatedAt(), agentID)
-	if err != nil {
-		return err
+	conflict := "DO NOTHING"
+	if replace {
+		conflict = "DO UPDATE SET data=excluded.data"
 	}
-	if count, err := result.RowsAffected(); err != nil || count == 0 {
-		return errors.Join(sql.ErrNoRows, err)
-	}
-	return nil
-}
-
-func (i *Instance) RemoveAgentSSHTarget(agentID, address string) error {
-	return i.Remove("agent_ssh_target", agentID+"/"+address)
+	_, err = i.db.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at)
+		SELECT 'agent_ssh_host',?,?,?,? WHERE `+activeProjectAgent+`
+		ON CONFLICT(kind,id) `+conflict, agentID+"/"+host, agentID, string(data), resourceCreatedAt(), agentID)
+	return err
 }

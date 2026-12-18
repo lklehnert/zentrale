@@ -65,7 +65,7 @@ func TestAgentSSHCommandThroughGuestRelay(t *testing.T) {
 		stream := sshTestRelay{Reader: stdout, WriteCloser: stdin}
 		return RunSSHCommand(ctx, stream, net.JoinHostPort(peer.Host, port), &ssh.ClientConfig{
 			User: "worker", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(hostKey),
-		}, "./benchmark")
+		}, nil, "./benchmark")
 	}
 	result, err := run(hostKey)
 	if err != nil || result.ExitCode != 7 || !strings.Contains(result.Output, "./benchmark\n") || !strings.Contains(result.Output, "benchmark report\n") {

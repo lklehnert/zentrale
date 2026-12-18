@@ -43,7 +43,7 @@ type SSHCommandResult struct {
 	ExitCode int    `json:"exitCode"`
 }
 
-func RunSSHCommand(ctx context.Context, stream io.ReadWriteCloser, address string, config *ssh.ClientConfig, command string) (SSHCommandResult, error) {
+func RunSSHCommand(ctx context.Context, stream io.ReadWriteCloser, address string, config *ssh.ClientConfig, confirmHost func() error, command string) (SSHCommandResult, error) {
 	defer stream.Close()
 	socket, peer := net.Pipe()
 	defer socket.Close()
@@ -72,6 +72,11 @@ func RunSSHCommand(ctx context.Context, stream io.ReadWriteCloser, address strin
 	_ = socket.SetDeadline(time.Time{})
 	client := ssh.NewClient(connection, channels, requests)
 	defer client.Close()
+	if confirmHost != nil {
+		if err := confirmHost(); err != nil {
+			return SSHCommandResult{}, err
+		}
+	}
 	session, err := client.NewSession()
 	if err != nil {
 		return SSHCommandResult{}, err

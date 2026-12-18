@@ -14,6 +14,7 @@ import { SideConversation } from "./side-conversation";
 import { composerCommand } from "./composer-commands";
 import { ComposerCommandMenu } from "./composer-command-menu";
 import { useComposerHistory } from "./composer-history";
+import { useSessionUser } from "./session";
 
 // Keystrokes stay in this small subtree, never in the transcript owner.
 export const AgentComposer = memo(function AgentComposer({
@@ -45,10 +46,10 @@ export const AgentComposer = memo(function AgentComposer({
 }) {
   const { t } = useI18n();
   const api = useAPI();
+  const user = useSessionUser();
   const action = useAction();
-  const [prompt, setPrompt] = useDraft(
-    persistDraft ? `prompt:${agentId}` : null,
-  );
+  const draftKey = persistDraft ? `prompt:${agentId}` : null;
+  const [prompt, setPrompt] = useDraft(draftKey);
   const history = useComposerHistory({
     agentId,
     inputs,
@@ -60,7 +61,10 @@ export const AgentComposer = memo(function AgentComposer({
     history.cancelPending();
     setPrompt(text);
   };
-  const attachments = useComposerAttachments(agentId);
+  const attachments = useComposerAttachments(
+    agentId,
+    draftKey ? `zentrale:draft-files:${user?.id ?? ""}:${draftKey}` : null,
+  );
   const picker = useRef<HTMLInputElement>(null);
   const sending = useRef(false);
   const createdChatId = useRef("");
@@ -82,6 +86,7 @@ export const AgentComposer = memo(function AgentComposer({
   const send = async (mode: "steer" | "queue" = "steer", text = prompt) => {
     if (
       (!text.trim() && !attachments.items.length) ||
+      attachments.restoring ||
       attachments.uploading ||
       sending.current ||
       action.busy
@@ -218,6 +223,15 @@ export const AgentComposer = memo(function AgentComposer({
         <div className="relative mx-auto max-w-5xl">
           <Failure message={action.error} />
           <Failure message={t(attachments.error)} />
+          {(attachments.restoring || attachments.saving) && (
+            <p role="status" className="mb-2 text-sm text-muted">
+              {t(
+                attachments.restoring
+                  ? "Anhänge werden geladen …"
+                  : "Anhänge werden gespeichert …",
+              )}
+            </p>
+          )}
           {attachments.dragging && (
             <p
               role="status"
@@ -231,49 +245,49 @@ export const AgentComposer = memo(function AgentComposer({
               aria-label={t("Anhänge")}
               className="mb-3 flex max-h-32 flex-wrap gap-2 overflow-y-auto"
             >
-              {attachments.items.map((item) => (
-                <li
-                  key={item.id}
-                  className="relative flex min-w-0 max-w-56 items-center gap-2 rounded-lg border border-border bg-surface-secondary py-2 pr-9 pl-2"
-                >
-                  {item.preview ? (
-                    <img
-                      src={item.preview}
-                      alt={item.file.name}
-                      className="size-14 shrink-0 rounded object-cover"
-                    />
-                  ) : (
-                    <Icon name="file" className="size-7" />
-                  )}
-                  <span className="min-w-0">
-                    <span
-                      className="block truncate text-xs"
-                      title={item.file.name}
-                    >
-                      {item.file.name}
-                    </span>
-                    <span className="text-[11px] text-muted">
-                      {Math.ceil(
-                        (item.uploaded?.size ?? item.file.size) / 1024,
-                      )}{" "}
-                      KiB
-                    </span>
-                  </span>
-                  <Button
-                    isIconOnly
-                    size="sm"
-                    variant="ghost"
-                    className="absolute top-0 right-0 min-h-8 min-w-8"
-                    aria-label={t("Anhang entfernen: {name}", {
-                      name: item.file.name,
-                    })}
-                    isDisabled={attachments.uploading}
-                    onPress={() => attachments.remove(item.id)}
+              {attachments.items.map((item) => {
+                const name = item.file ? item.file.name : item.uploaded.name;
+                const size = item.file ? item.file.size : item.uploaded.size;
+                return (
+                  <li
+                    key={item.id}
+                    className="relative flex min-w-0 max-w-56 items-center gap-2 rounded-lg border border-border bg-surface-secondary py-2 pr-9 pl-2"
                   >
-                    <Icon name="error" className="size-3.5" />
-                  </Button>
-                </li>
-              ))}
+                    {item.preview ? (
+                      <img
+                        src={item.preview}
+                        alt={name}
+                        className="size-14 shrink-0 rounded object-cover"
+                      />
+                    ) : (
+                      <Icon name="file" className="size-7" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs" title={name}>
+                        {name}
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        {Math.ceil(size / 1024)} KiB
+                      </span>
+                    </span>
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="ghost"
+                      className="absolute top-0 right-0 min-h-8 min-w-8"
+                      aria-label={t("Anhang entfernen: {name}", {
+                        name,
+                      })}
+                      isDisabled={
+                        attachments.restoring || attachments.uploading
+                      }
+                      onPress={() => attachments.remove(item.id)}
+                    >
+                      <Icon name="error" className="size-3.5" />
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {attachments.uploading && (
@@ -326,7 +340,9 @@ export const AgentComposer = memo(function AgentComposer({
               variant="ghost"
               className="min-h-11 min-w-11 shrink-0"
               aria-label={t("Dateien anhängen")}
-              isDisabled={attachments.uploading || action.busy}
+              isDisabled={
+                attachments.restoring || attachments.uploading || action.busy
+              }
               onPress={() => picker.current?.click()}
             >
               <Icon name="attachment" />
@@ -346,7 +362,9 @@ export const AgentComposer = memo(function AgentComposer({
               isIconOnly
               type="submit"
               aria-label={t("Nachricht senden")}
-              isDisabled={!hasMessage || attachments.uploading}
+              isDisabled={
+                !hasMessage || attachments.restoring || attachments.uploading
+              }
               isPending={action.busy}
               className="min-h-11 min-w-11 shrink-0 rounded-xl"
             >
