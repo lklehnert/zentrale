@@ -98,10 +98,14 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 }
 
 func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, disclosure map[string]any) error {
-	return turn.confirmExternal(ctx, "Send the following text to the configured external Humanizer?", disclosure, "")
+	if turn.humanizerPromptApproved {
+		turn.humanizerPromptApproved = false
+		return ctx.Err()
+	}
+	return turn.confirmExternal(ctx, "Send the following text to the configured external Humanizer?", disclosure, "", approvesHumanizerAnswer)
 }
 
-func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title string, disclosure map[string]any, owner string) error {
+func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title string, disclosure map[string]any, owner string, alternativeApproval func(string) bool) error {
 	text, err := json.MarshalIndent(disclosure, "", "  ")
 	if err != nil {
 		return err
@@ -118,7 +122,8 @@ func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title stri
 	if err != nil {
 		return err
 	}
-	if answered[0].Status != "answered" || answered[0].Answer != approve {
+	answer := answered[0]
+	if answer.Status != "answered" || (answer.Answer != approve && (alternativeApproval == nil || !alternativeApproval(answer.Answer))) {
 		return errors.New("the user did not approve the external action")
 	}
 	return nil

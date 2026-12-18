@@ -26,9 +26,11 @@ offline and uses the conversation's checkout. See
 [technical sandbox boundaries](sandbox-and-editor.md) and the
 [Codex App Server integration](development.md#codex-app-server).
 
-The Humanizer asks for confirmation before sending text to the configured
-service. Short chats can read text attachments, search curated references and
-use the chat owner's authorized file shares. See [Short chats](multiuser.md#short-chats).
+A direct instruction such as “Use the Humanizer for this paragraph” authorizes one
+call to the configured service in that turn. Otherwise the Humanizer asks for
+confirmation before sending the text. Short chats can read text attachments,
+search curated references and use the chat owner's authorized file shares.
+See [Short chats](multiuser.md#short-chats).
 
 ### Reviewing and resuming project tasks
 

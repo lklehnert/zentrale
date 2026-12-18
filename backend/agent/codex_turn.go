@@ -189,6 +189,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 	projection := &codexTurnProjection{
 		engine: engine, client: client, record: record, threadID: thread.ThreadID,
 		tools: tools, configuration: config, inputIDs: inputIDs, inputRevision: inputRevision, running: true,
+		humanizerPromptApproved: approvesHumanizerPrompt(inputs[len(inputs)-1]),
 	}
 	wake := make(chan struct{}, 1)
 	engine.codexSteerWake.Store(record.ID, wake)
@@ -256,6 +257,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 	for follow() && !engine.deliverableInput(record.ID) {
 		started, err := client.FollowGoalTurn(ctx, thread.ThreadID, follow, func() {
 			projection.running = true
+			projection.humanizerPromptApproved = false
 			engine.setRunState(record.ID, "model", nil)
 		}, projection.handle)
 		if err != nil || !started {
@@ -343,6 +345,8 @@ type codexTurnProjection struct {
 	finalSaved    bool
 	goal          codexGoal
 	activeTools   map[string]domain.Message
+
+	humanizerPromptApproved bool
 }
 
 func (turn *codexTurnProjection) messageID(turnID, itemID string) string {

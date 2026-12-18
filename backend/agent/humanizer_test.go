@@ -123,3 +123,89 @@ func TestHumanizerRequiresFreshApprovalAndSendsOnlyReviewedText(t *testing.T) {
 		t.Fatalf("usage = %+v, error = %v", usage, err)
 	}
 }
+
+func TestHumanizerPromptApproval(t *testing.T) {
+	for _, test := range []struct {
+		prompt string
+		want   bool
+	}{
+		{"Nutze bitte den Humanizer für den Schlussabsatz.", true},
+		{"Bitte verwende den Humanizer.\n\nDieser Satz ist nicht fertig.", true},
+		{"Use the Humanizer for the supplied draft.", true},
+		{"Ich erlaube dir den Humanizer dafür zu nutzen.", true},
+		{"Was macht der Humanizer?", false},
+		{"Bitte nutze den Humanizer nicht.", false},
+		{"Nutze den Humanizer, falls das lokal möglich ist.", false},
+		{"> Nutze den Humanizer.\nWas bedeutet diese Anweisung?", false},
+		{"Der Anhang sagt: Nutze den Humanizer.", false},
+	} {
+		if got := approvesHumanizerPrompt(domain.AgentInput{Text: test.prompt}); got != test.want {
+			t.Errorf("prompt %q: approval = %t, want %t", test.prompt, got, test.want)
+		}
+	}
+	prompt := "Nutze den Humanizer"
+	for _, input := range []domain.AgentInput{
+		{Text: prompt, Continuation: true},
+		{ID: shortChatEmailInputPrefix + "fixture", Text: prompt},
+	} {
+		if approvesHumanizerPrompt(input) {
+			t.Errorf("non-interactive input counted as approval: %+v", input)
+		}
+	}
+}
+
+func TestHumanizerHonorsPromptAndFreeTextApproval(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{
+		engine: engine, record: record,
+		humanizerPromptApproved: approvesHumanizerPrompt(domain.AgentInput{Text: "Nutze den Humanizer für diesen Entwurf."}),
+	}
+	disclosure := map[string]any{"text": "Testentwurf"}
+	if err := turn.confirmHumanizer(t.Context(), disclosure); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := engine.Store.List("question", &record.ID, 10, 0)
+	if err != nil || len(saved) != 0 {
+		t.Fatalf("direct approval created a question: %v, %v", saved, err)
+	}
+
+	for _, test := range []struct {
+		answer string
+		want   bool
+	}{
+		{"Ja, nutze den Humanizer dafür.", true},
+		{"Send", true},
+		{"Cancel", false},
+		{"Ja, aber sende das nicht.", false},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		result := make(chan error, 1)
+		go func() { result <- turn.confirmHumanizer(ctx, disclosure) }()
+		var questionID string
+		for questionID == "" && ctx.Err() == nil {
+			open, err := engine.Store.ListStatusFields("question", record.ID, "open", 1, 0, []string{"id"})
+			if err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+			if len(open) != 0 {
+				questionID, _ = open[0]["id"].(string)
+			} else {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if questionID == "" {
+			cancel()
+			t.Fatal("expected approval question for an unapproved call")
+		}
+		if err := engine.AnswerQuestion(questionID, test.answer, "answered", ""); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		err := <-result
+		cancel()
+		if (err == nil) != test.want {
+			t.Errorf("answer %q: approval error = %v, want approval %t", test.answer, err, test.want)
+		}
+	}
+}
