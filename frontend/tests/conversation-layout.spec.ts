@@ -267,7 +267,7 @@ test("a read-only project shows the current thread and its running jobs without 
     page.getByRole("button", { name: "Stoppen", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Neue Unterhaltung", exact: true }),
+    page.getByRole("button", { name: "Neuer Agent", exact: true }),
   ).toBeDisabled();
   await expect(
     page.getByRole("button", {

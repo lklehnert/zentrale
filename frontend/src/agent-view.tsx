@@ -37,8 +37,9 @@ import { record } from "./activity-values";
 import { ActionsMenu } from "./actions-menu";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
-import { ChangeReview, reviewFiles } from "./change-review";
-import { usePaletteCommands } from "./command-palette";
+import { ChangeReview } from "./change-review";
+import { FullscreenDialogAction } from "./fullscreen-dialog";
+import { usePaletteCommands, type PaletteCommand } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
 import { TaskSources } from "./task-sources";
@@ -193,21 +194,13 @@ export function AgentView({
       </span>
     </Button>
   );
-  const hasChanges = useMemo(
-    () => reviewFiles(visibleMessages).size > 0,
-    [visibleMessages],
-  );
-  const reviewShortcut =
-    canReview && hasChanges ? (
-      <Button
-        size="sm"
-        variant="secondary"
-        className="min-h-11 shrink-0"
-        onPress={() => setReview(true)}
-      >
-        {t("Änderungen")}
-      </Button>
-    ) : null;
+  const reviewShortcut = canReview ? (
+    <FullscreenDialogAction
+      icon="git"
+      label={t("Änderungen")}
+      onPress={() => setReview(true)}
+    />
+  ) : null;
   if (canReview)
     conversationActions.push({
       id: "changes",
@@ -245,23 +238,26 @@ export function AgentView({
     });
   }
   const commands = useMemo(() => {
-    const entries = [];
+    const entries: PaletteCommand[] = [];
     if (canReview)
       entries.push({
         id: "changes",
         label: t("Änderungen"),
+        icon: "git",
         run: () => setReview(true),
       });
     if (questionId)
       entries.push({
         id: "question",
         label: t("Offene Rückfrage"),
+        icon: "chat",
         run: () => jumpToTaskItem(`task-question-${questionId}`),
       });
     if (project && onProjectDialog && !readOnly)
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
+        icon: "terminal",
         run: () => setTerminalOpen(true),
       });
     return entries;
@@ -462,20 +458,21 @@ export function AgentView({
           />
         )}
       {canReview && review && (
-        <Inspect title={t("Änderungen")} onClose={() => setReview(false)}>
-          <ChangeReview
-            messages={visibleMessages}
-            onSend={
-              !readOnly && current?.role === "main"
-                ? (text) => {
-                    // The shared outbox owns delivery and retry under the same ID.
-                    api.inputs.submit(agentId, text, "queue");
-                    setReview(false);
-                  }
-                : undefined
-            }
-          />
-        </Inspect>
+        <ChangeReview
+          key={`review:${agentId}`}
+          agentId={agentId}
+          readOnly={readOnly}
+          onClose={() => setReview(false)}
+          onSend={
+            !readOnly && current?.role === "main"
+              ? (text) => {
+                  // The shared outbox owns delivery and retry under the same ID.
+                  api.inputs.submit(agentId, text, "queue");
+                  setReview(false);
+                }
+              : undefined
+          }
+        />
       )}
       {recapJob && (
         <Inspect

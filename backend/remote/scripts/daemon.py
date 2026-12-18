@@ -75,6 +75,8 @@ class Resource:
         self.start_lock = asyncio.Lock()
         self.changed = asyncio.Event()
         self.lengths = {"stdout": 0, "stderr": 0}
+        self.retained_bytes = 0
+        self.buffers = None
         self.finished_at = None
         self.last_contact = time.monotonic()
         self.idle_timeout = LEASE_SECONDS
@@ -95,28 +97,34 @@ class Resource:
         output = None
         failed = False
         try:
-            try:
-                output = open(path, "ab", buffering=0)
-                os.chmod(path, 0o600)
-            except OSError as error:
-                self.error = "daemon output storage failed: " + str(error)
-                failed = True
-                asyncio.create_task(self.stop())
+            if self.buffers is None:
+                try:
+                    output = open(path, "ab", buffering=0)
+                    os.chmod(path, 0o600)
+                except OSError as error:
+                    self.error = "daemon output storage failed: " + str(error)
+                    failed = True
+                    asyncio.create_task(self.stop())
             while True:
                 chunk = await reader.read(CHUNK)
                 if not chunk:
                     return
                 if failed:
                     continue  # Keep draining so process.wait() cannot deadlock.
-                if (sum(self.lengths.values()) + len(chunk) > OUTPUT_LIMIT
+                if (self.retained_bytes + len(chunk) > OUTPUT_LIMIT
                         or self.daemon.output_bytes + len(chunk) > TOTAL_OUTPUT_LIMIT):
                     self.error = "daemon output limit exceeded; process stopped and output after the limit was discarded"
                     failed = True
                     asyncio.create_task(self.stop())
                     continue
                 try:
-                    written = output.write(chunk)
+                    if self.buffers is None:
+                        written = output.write(chunk)
+                    else:
+                        self.buffers[stream].extend(chunk)
+                        written = len(chunk)
                     self.lengths[stream] += written
+                    self.retained_bytes += written
                     self.daemon.output_bytes += written
                     self.changed.set()
                     if written != len(chunk):
@@ -135,6 +143,8 @@ class Resource:
                 return self.info()
             try:
                 if self.kind == "process":
+                    if request.get("streamOutput"):
+                        self.buffers = {stream: bytearray() for stream in self.lengths}
                     self.process = await asyncio.create_subprocess_exec(
                         "/bin/sh", "-c", request["command"],
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -263,6 +273,17 @@ class Resource:
             raise ValueError("invalid output cursor")
         if offset > self.lengths[stream]:
             raise ValueError("output cursor is beyond available output")
+        if self.buffers is not None:
+            buffer = self.buffers[stream]
+            consumed = offset - (self.lengths[stream] - len(buffer))
+            if consumed < 0:
+                raise ValueError("output cursor is before acknowledged output")
+            # A request acknowledges only bytes before its cursor. Keep the
+            # returned bytes available until the next read so a lost relay
+            # reply can be retried at the same offset.
+            del buffer[:consumed]
+            self.retained_bytes -= consumed
+            self.daemon.output_bytes -= consumed
         if offset == self.lengths[stream] and self.state in ("admitted", "running"):
             self.changed.clear()
             # Recheck after clear to avoid a lost notification.
@@ -271,9 +292,15 @@ class Resource:
                     await asyncio.wait_for(self.changed.wait(), 20)
         data = b""
         if offset < self.lengths[stream]:
-            with open(self.daemon.storage / (self.id + "." + stream), "rb") as source:
-                source.seek(offset)
-                data = source.read(CHUNK)
+            if self.buffers is not None:
+                start = offset - (self.lengths[stream] - len(buffer))
+                if start < 0:
+                    raise ValueError("output cursor is before acknowledged output")
+                data = buffer[start:start + CHUNK]
+            else:
+                with open(self.daemon.storage / (self.id + "." + stream), "rb") as source:
+                    source.seek(offset)
+                    data = source.read(CHUNK)
         return {**self.info(), "data": base64.b64encode(data).decode(), "offset": offset + len(data),
                 "eof": self.state not in ("admitted", "running") and offset + len(data) == self.lengths[stream]}
 
@@ -308,7 +335,7 @@ class Daemon:
         resource = self.resources.get(identity)
         if operation == "create":
             fingerprint = hashlib.sha256(json.dumps(
-                {key: request.get(key) for key in ("kind", "command", "merge", "network", "address", "host", "port", "timeout", "idleTimeout")},
+                {key: request.get(key) for key in ("kind", "command", "merge", "network", "address", "host", "port", "timeout", "idleTimeout", "streamOutput")},
                 sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if resource is not None and resource.fingerprint != fingerprint:
                 raise ValueError("resource ID already belongs to another operation")
@@ -403,10 +430,8 @@ class Daemon:
                     asyncio.create_task(resource.stop())
                 if resource.finished_at and time.monotonic() - resource.finished_at > LEASE_SECONDS:
                     for suffix in (".stdout", ".stderr"):
-                        path = self.storage / (identity + suffix)
-                        if path.exists():
-                            self.output_bytes -= path.stat().st_size
-                            path.unlink()
+                        (self.storage / (identity + suffix)).unlink(missing_ok=True)
+                    self.output_bytes -= resource.retained_bytes
                     del self.resources[identity]
                     # The small admission tombstone is deliberately retained.
         await asyncio.gather(*(resource.stop() for resource in self.resources.values()), return_exceptions=True)

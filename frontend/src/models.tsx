@@ -7,7 +7,8 @@ import {
   Select,
   TextField,
 } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Autocomplete } from "react-aria-components";
 
 import { useAPI, useQuery } from "./api";
 import type { LanguageModel, Provider } from "./generated";
@@ -86,6 +87,7 @@ type ModelChoiceFormProps = {
   role?: "main" | "approver" | "humanizer" | "policy_handover";
   showReasoning?: boolean;
   projectId?: string;
+  secondaryAction?: ReactNode;
   onApply: (choice: ModelChoice, model?: LanguageModel) => void | Promise<void>;
 };
 
@@ -118,6 +120,7 @@ export function ModelChoiceForm({
   role = "main",
   showReasoning = true,
   projectId,
+  secondaryAction,
   onApply,
 }: ModelChoiceFormProps) {
   const { t } = useI18n();
@@ -130,36 +133,41 @@ export function ModelChoiceForm({
       : providers[0]?.id || "",
   );
 
+  const providerPicker =
+    providers.length > 1 ? (
+      <Select
+        value={providerId || null}
+        onChange={(id) => setProviderId(String(id ?? ""))}
+        className="min-w-0 flex-1 sm:max-w-52"
+      >
+        <Label className="sr-only">{t("Provider")}</Label>
+        <Select.Trigger className="h-10 min-w-0">
+          <Select.Value className="truncate" />
+          <Select.Indicator className="shrink-0" />
+        </Select.Trigger>
+        <Select.Popover>
+          <ListBox>
+            {providers.map((provider) => (
+              <ListBox.Item
+                key={provider.id}
+                id={provider.id}
+                textValue={provider.name}
+              >
+                <Label>{provider.name}</Label>
+                <ListBox.ItemIndicator />
+              </ListBox.Item>
+            ))}
+          </ListBox>
+        </Select.Popover>
+      </Select>
+    ) : null;
+
   return (
-    <div className="space-y-5">
-      {providers.length > 1 ? (
-        <Select
-          value={providerId || null}
-          onChange={(id) => setProviderId(String(id ?? ""))}
-          className="gap-2"
-        >
-          <Label>{t("Provider")}</Label>
-          <Select.Trigger className="min-h-11">
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {providers.map((provider) => (
-                <ListBox.Item
-                  key={provider.id}
-                  id={provider.id}
-                  textValue={provider.name}
-                >
-                  <Label>{provider.name}</Label>
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
-      ) : (
-        <p className="text-sm text-muted">{providers[0]?.name}</p>
+    <div className="space-y-3">
+      {providers.length === 1 && (
+        <p className="truncate text-xs font-medium text-muted">
+          {providers[0].name}
+        </p>
       )}
       {providerId && (
         <ModelChoiceList
@@ -167,6 +175,7 @@ export function ModelChoiceForm({
           providerId={providerId}
           projectId={projectId}
           value={draft}
+          providerPicker={providerPicker}
           onChoose={(model) => {
             setCatalogModel(model);
             setDraft((previous) =>
@@ -178,36 +187,61 @@ export function ModelChoiceForm({
           }}
         />
       )}
-      {showReasoning &&
-        role !== "humanizer" &&
-        role !== "policy_handover" &&
-        draft.modelId &&
-        draft.providerId === providerId && (
-          <ReasoningSelect
-            choice={draft}
-            onChange={setDraft}
-            role={role}
-            projectId={projectId}
-          />
-        )}
       <Failure message={action.error} />
-      <Button
-        className="min-h-11"
-        isPending={action.busy}
-        isDisabled={!draft.modelId || draft.providerId !== providerId}
-        onPress={() =>
-          action.run(
-            async () => {
-              await onApply(draft, catalogModel);
-            },
-            "default",
-            { announce: false },
-          )
-        }
-      >
-        {t("Auswahl übernehmen")}
-      </Button>
+      <div className="flex flex-wrap items-end gap-3">
+        {showReasoning &&
+          role !== "humanizer" &&
+          role !== "policy_handover" &&
+          draft.modelId &&
+          draft.providerId === providerId && (
+            <div className="min-w-0 flex-1 basis-36">
+              <ReasoningSelect
+                choice={draft}
+                onChange={setDraft}
+                role={role}
+                projectId={projectId}
+              />
+            </div>
+          )}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {secondaryAction}
+          <Button
+            className="min-h-11"
+            isPending={action.busy}
+            isDisabled={!draft.modelId || draft.providerId !== providerId}
+            onPress={() =>
+              action.run(
+                async () => {
+                  await onApply(draft, catalogModel);
+                },
+                "default",
+                { announce: false },
+              )
+            }
+          >
+            {t("Auswahl übernehmen")}
+          </Button>
+        </div>
+      </div>
     </div>
+  );
+}
+
+export function ModelSearch() {
+  const { t } = useI18n();
+  return (
+    <TextField aria-label={t("Modelle suchen")} className="min-w-0 flex-1">
+      <div className="relative">
+        <Icon
+          name="search"
+          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
+        />
+        <Input
+          className="h-10 w-full pl-9"
+          placeholder={t("Name oder Modell-ID")}
+        />
+      </div>
+    </TextField>
   );
 }
 
@@ -215,11 +249,13 @@ function ModelChoiceList({
   providerId,
   projectId,
   value,
+  providerPicker,
   onChoose,
 }: {
   providerId: string;
   projectId?: string;
   value: ModelChoice;
+  providerPicker: ReactNode;
   onChoose: (model: LanguageModel) => void;
 }) {
   const { t, numberLocale } = useI18n();
@@ -232,80 +268,88 @@ function ModelChoiceList({
   }
 
   return (
-    <div className="space-y-4">
-      <TextField
-        value={models.search}
-        onChange={models.setSearch}
-        className="gap-2"
-      >
-        <Label>{t("Modelle suchen")}</Label>
-        <Input
-          autoFocus
-          type="search"
-          className="min-h-11"
-          placeholder={t("Name oder Modell-ID")}
-        />
-      </TextField>
-      <Failure message={models.error} onRetry={() => api.refresh()} />
-      {models.loading ? (
-        <Loading />
-      ) : models.error && !models.data ? null : !models.data?.models.length ? (
-        <Empty>{t("Keine passenden Modelle")}</Empty>
-      ) : (
-        <ListBox
-          aria-label={t("Sprachmodelle")}
-          selectionMode="single"
-          selectedKeys={
-            new Set(
-              value.providerId === providerId && value.modelId
-                ? [value.modelId]
-                : [],
-            )
-          }
-          onSelectionChange={(keys) => {
-            if (keys === "all") {
-              return;
-            }
+    <Autocomplete inputValue={models.search} onInputChange={models.setSearch}>
+      <div className="space-y-2.5">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          {providerPicker}
+          <ModelSearch />
+        </div>
+        <div className="h-[min(36dvh,17rem)] min-h-28 overflow-y-auto overscroll-contain rounded-xl border border-separator p-1 [scrollbar-width:thin]">
+          <Failure message={models.error} onRetry={() => api.refresh()} />
+          {models.loading ? (
+            <div className="flex h-full items-center justify-center">
+              <Loading />
+            </div>
+          ) : models.error && !models.data ? null : !models.data?.models
+              .length ? (
+            <Empty>{t("Keine passenden Modelle")}</Empty>
+          ) : (
+            <ListBox
+              aria-label={t("Sprachmodelle")}
+              selectionMode="single"
+              selectedKeys={
+                new Set(
+                  value.providerId === providerId && value.modelId
+                    ? [value.modelId]
+                    : [],
+                )
+              }
+              onSelectionChange={(keys) => {
+                if (keys === "all") {
+                  return;
+                }
 
-            const [key] = keys;
-            if (key !== undefined) choose(String(key));
-          }}
-          onAction={(key) => choose(String(key))}
-          className="max-h-none"
-        >
-          {models.data.models.map((model) => (
-            <ListBox.Item
-              key={model.id}
-              id={model.id}
-              textValue={`${model.name} ${model.id}`}
-              className="min-h-16 py-3"
+                const [key] = keys;
+                if (key !== undefined) choose(String(key));
+              }}
+              onAction={(key) => choose(String(key))}
+              className="max-h-none"
             >
-              <div className="min-w-0 space-y-1">
-                <Label className="break-words">{model.name}</Label>
-                <p className="break-all font-mono text-xs text-muted">
-                  {model.id}
-                </p>
-                <p className="text-xs text-muted">
-                  {model.contextWindow.toLocaleString(numberLocale)}{" "}
-                  {t("Tokens Kontext")}
-                </p>
-              </div>
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-          ))}
-        </ListBox>
-      )}
-      {models.hasMore && (
-        <Button
-          variant="secondary"
-          className="min-h-11"
-          isDisabled={models.fetching}
-          onPress={models.more}
-        >
-          {t("Mehr anzeigen")}
-        </Button>
-      )}
-    </div>
+              {models.data.models.map((model) => (
+                <ListBox.Item
+                  key={model.id}
+                  id={model.id}
+                  textValue={`${model.name} ${model.id}`}
+                  className="min-h-11 gap-2 rounded-lg py-1.5 ps-2.5 pe-8 data-[selected]:bg-accent/10"
+                >
+                  <div className="min-w-0 flex-1">
+                    <Label className="block truncate text-sm font-medium">
+                      {model.name || model.id}
+                    </Label>
+                    {model.name &&
+                      model.name.toLowerCase() !== model.id.toLowerCase() && (
+                        <p className="truncate font-mono text-xs text-muted">
+                          {model.id}
+                        </p>
+                      )}
+                  </div>
+                  {model.contextWindow > 0 && (
+                    <span
+                      title={t("Tokens Kontext")}
+                      className="shrink-0 text-xs tabular-nums text-muted"
+                    >
+                      {model.contextWindow.toLocaleString(numberLocale)}{" "}
+                      {t("Tokens")}
+                    </span>
+                  )}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          )}
+          {models.hasMore && (
+            <Button
+              variant="secondary"
+              className="mt-1 min-h-10 w-full"
+              isDisabled={models.fetching}
+              onPress={models.more}
+            >
+              {t("Mehr anzeigen")}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Autocomplete>
   );
 }
 

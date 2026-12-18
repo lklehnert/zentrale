@@ -140,6 +140,10 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 }
 
 func (i *Instance) purgeAgentRows(ctx context.Context, agentID string) error {
+	if _, err := i.db.ExecContext(ctx, `DELETE FROM credential_records WHERE name IN (?,?)`,
+		agentSSHKeyPrefix+agentID+"/hybrid", agentSSHKeyPrefix+agentID+"/compatible"); err != nil {
+		return err
+	}
 	for {
 		count, err := detachUsage(ctx, i.db, "(?)", deletionRows, []any{agentID})
 		if err != nil {

@@ -3,7 +3,8 @@ import { useMemo } from "react";
 
 import { useAPI, useQuery } from "./api";
 import { parseJSON, toolSummary } from "./agent-activity";
-import { ActivityRequest, toolLabel } from "./activity-details";
+import { ActivityRequest } from "./activity-details";
+import { toolLabel } from "./activity-labels";
 import { record, structured } from "./activity-values";
 import { AgentConversation } from "./agent-conversation";
 import type { Approval, Message, GoalReview } from "./generated";
@@ -270,7 +271,7 @@ export function ApproverLog({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-sm font-medium">
                   {action
-                    ? t(toolLabel(action))
+                    ? toolLabel(t, action, args)
                     : t("Anfrage aus älterem Verlauf")}
                 </h3>
                 <div className="flex items-center gap-3">

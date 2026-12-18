@@ -109,6 +109,7 @@ func (server *Server) Schema() (graphql.Schema, error) {
 	queries, mutations := builder.queries(), builder.mutations()
 	queries["usageReport"] = builder.usageReportField()
 	queries["activeProjectIds"] = builder.activeProjectIDsField()
+	queries["conversationDirectory"] = builder.conversationDirectoryField()
 	builder.shortChatFields(queries, mutations)
 	builder.conversationBranchFields(queries, mutations)
 	builder.accountFields(queries, mutations)

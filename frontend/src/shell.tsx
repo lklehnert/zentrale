@@ -170,7 +170,7 @@ function Navigation({
             <Button
               isIconOnly
               variant="ghost"
-              aria-label={t("Neue Unterhaltung")}
+              aria-label={t("Neuer Agent")}
               className="size-11"
               isDisabled={!canComposeInProject}
               onPress={() => {
@@ -566,7 +566,28 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
       </SidebarContext.Provider>
       {paletteOpen && (
         <CommandPalette
-          commands={activeCommands.current}
+          commands={[
+            ...activeCommands.current,
+            {
+              id: "new-agent",
+              label: t("Neuer Agent"),
+              icon: "plus",
+              run: () => {
+                setMenuOpen(false);
+                setCreatingIn(page === "projects" ? projectId : "");
+              },
+            },
+            {
+              id: "new-chat",
+              label: t("Neue Unterhaltung"),
+              icon: "compose",
+              run: () => {
+                location.hash = newChatHref;
+                setMenuOpen(false);
+                setFocusDraft(true);
+              },
+            },
+          ]}
           onClose={() => setPaletteOpen(false)}
         />
       )}

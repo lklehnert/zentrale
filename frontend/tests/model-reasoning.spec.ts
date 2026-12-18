@@ -120,6 +120,14 @@ test("a shared project's private model is selectable alongside released presets"
     providerId: "private-provider",
     reasoningLevels: ["low", "high"],
   };
+  const catalog = [
+    privateModel,
+    ...Array.from({ length: 28 }, (_, index) => ({
+      ...privateModel,
+      id: `catalog-${index}`,
+      name: `Catalog model ${index}`,
+    })),
+  ];
   const modelProviders = [
     { id: globalChoice.providerId, name: "Global", personal: false },
     { id: privateModel.providerId, name: "Private account", personal: true },
@@ -147,7 +155,14 @@ test("a shared project's private model is selectable alongside released presets"
     ) {
       expect(variables.projectId).toBe(project.id);
       expect(variables.providerId).toBe(privateModel.providerId);
-      return { models: [privateModel], model: privateModel };
+      return {
+        models: catalog.filter((model) =>
+          model.name
+            .toLowerCase()
+            .includes(String(variables.search ?? "").toLowerCase()),
+        ),
+        model: privateModel,
+      };
     }
     if (query.includes("setConversationModel(")) {
       main = variables.choice;
@@ -168,6 +183,7 @@ test("a shared project's private model is selectable alongside released presets"
     await route.fulfill({ json: { data: resolve(query, variables) } });
     if (query.includes("setConversationModel(")) await push.push();
   });
+  await page.setViewportSize({ width: 390, height: 720 });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
   await page
     .getByRole("button", { name: "Projektaktionen", exact: true })
@@ -179,16 +195,26 @@ test("a shared project's private model is selectable alongside released presets"
     name: "Modelle der Unterhaltung",
     exact: true,
   });
-  await dialog.getByText("Persönliches Modell", { exact: true }).click();
-  await dialog.getByRole("option", { name: /Private project model/ }).click();
-  await dialog
-    .getByRole("button", { name: "Auswahl übernehmen", exact: true })
-    .click();
+  await dialog.getByRole("tab", { name: "Persönlich", exact: true }).click();
+  const list = dialog.getByRole("listbox", { name: "Sprachmodelle" });
+  await expect(list.getByRole("option")).toHaveCount(catalog.length);
+  const apply = dialog.getByRole("button", {
+    name: "Auswahl übernehmen",
+    exact: true,
+  });
+  await expect(apply).toBeInViewport();
+  await list.getByRole("option").last().scrollIntoViewIfNeeded();
+  await expect(apply).toBeInViewport();
+  const search = dialog.getByRole("textbox", { name: "Modelle suchen" });
+  await search.fill("Private project");
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await list.getByRole("option", { name: /Private project model/ }).click();
+  await expect(apply).toBeInViewport();
+  await apply.click();
   await expect.poll(() => main.modelId).toBe(privateModel.id);
 
-  await dialog
-    .getByRole("combobox", { name: "Modell", exact: true })
-    .selectOption({ label: "Global · global-model · high" });
+  await dialog.getByRole("tab", { name: "Freigegeben", exact: true }).click();
+  await dialog.getByRole("option", { name: /Global model/ }).click();
   await expect.poll(() => main).toEqual(globalChoice);
 });
 
@@ -283,10 +309,12 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
     .click();
   await expect.poll(() => submitted.length).toBe(1);
-  const reviewer = dialog
-    .locator("details")
-    .filter({ hasText: "Codex-Prüfmodell" });
-  await reviewer.getByText(/^Codex-Prüfmodell/).click();
+  const reviewerTab = dialog.getByRole("tab", { name: "Codex-Prüfmodell" });
+  await reviewerTab.click();
+  const reviewer = dialog.getByRole("tabpanel", { name: "Codex-Prüfmodell" });
+  await expect(reviewer.getByRole("option", { name: /original/ })).toHaveCount(
+    0,
+  );
   await reviewer.getByRole("option", { name: /new-reviewer/ }).click();
   await reviewer
     .getByRole("button", { name: "Auswahl übernehmen", exact: true })
@@ -312,9 +340,21 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
   await expect(
     dialog.getByRole("button", { name: /Denkintensität/ }),
   ).toContainText("high");
-  await expect(
-    dialog.getByText(/^Codex-Prüfmodell.*new-reviewer/),
-  ).toBeVisible();
+  await reviewerTab.click();
+  const activeReview = dialog.getByRole("group", {
+    name: "Aktives Prüfmodell",
+  });
+  await expect(activeReview).toContainText("new-reviewer");
+  await reviewer
+    .getByRole("button", { name: "Codex-Standard verwenden" })
+    .click();
+  await expect(activeReview).toContainText("Codex-Standard");
+  expect(submitted.at(-1)).toEqual({
+    role: "approver",
+    providerId: "",
+    modelId: "",
+    reasoningLevel: "",
+  });
 });
 
 for (const known of [true, false]) {

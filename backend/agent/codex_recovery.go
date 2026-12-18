@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
+	"github.com/lklehnert/zentrale/remote"
 )
 
 type codexExecutorExit struct{ cause error }
@@ -17,13 +20,23 @@ func (failure *codexExecutorExit) Error() string {
 	return "Codex workspace stream ended unexpectedly"
 }
 
-func (failure *codexExecutorExit) recoverable() bool {
-	var exit interface{ ExitStatus() int }
-	if errors.As(failure.cause, &exit) {
-		// A missing or non-executable binary needs an administrator.
-		return exit.ExitStatus() != 126 && exit.ExitStatus() != 127
+func (failure *codexExecutorExit) Unwrap() error { return failure.cause }
+
+func recoverableCodexFailure(err error) bool {
+	var trust *remote.HostKeyError
+	if providers.IsCyberPolicyError(err) || errors.As(err, &trust) {
+		return false
 	}
-	return true
+	var workspaceExit *codexExecutorExit
+	var exit interface{ ExitStatus() int }
+	if errors.As(err, &workspaceExit) {
+		// A missing or non-executable binary needs an administrator.
+		return !errors.As(workspaceExit.cause, &exit) || exit.ExitStatus() != 126 && exit.ExitStatus() != 127
+	}
+	var interrupted *remote.VMInvocationInterrupted
+	var daemon *remote.DaemonError
+	return errors.Is(err, codexproxy.ErrAppServerClosed) || errors.As(err, &interrupted) ||
+		errors.As(err, &daemon) && daemon.Message == "daemon generation changed; previous work must not be replayed"
 }
 
 // Called with configMu held. Close the receipts that may have reached Codex and
@@ -31,6 +44,7 @@ func (failure *codexExecutorExit) recoverable() bool {
 // sent as originally entered. Commands are never replayed by the harness.
 func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool) (bool, error) {
 	var record domain.Agent
+	activeGoal := false
 	if recover {
 		if err := engine.Store.Load("agent", agentID, &record); err != nil {
 			return false, err
@@ -39,7 +53,8 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool)
 		if err != nil {
 			return false, err
 		}
-		recover = (goal == nil || goal.Status != "paused" && goal.Status != "blocked") &&
+		activeGoal = goal != nil && goal.Status == "active"
+		recover = record.ProjectID != "" && (goal == nil || goal.Status != "paused" && goal.Status != "blocked") &&
 			engine.projectEnvironmentAvailable(record.ProjectID) == nil
 	}
 	inputs, err := engine.Store.AgentInputs(agentID)
@@ -47,7 +62,7 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool)
 		return false, err
 	}
 	var writes []datastore.ResourceWrite
-	awaitingDispatch := false
+	awaitingDispatch, interrupted := false, false
 	for _, input := range inputs {
 		if input.Status != "active" {
 			continue
@@ -57,8 +72,10 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool)
 			continue
 		}
 		input.Status = "cancelled"
+		interrupted = true
 		writes = append(writes, agentInputWrite(agentID, input))
 	}
+	recover = recover && (awaitingDispatch || interrupted || activeGoal)
 	if recover && !awaitingDispatch {
 		writes = append(writes, continuationInputWrite(record))
 	}

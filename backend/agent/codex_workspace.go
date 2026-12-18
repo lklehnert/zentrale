@@ -17,6 +17,7 @@ type codexWorkspace struct {
 	cwd, relay string
 	network    bool
 	executor   *remote.Process
+	sshTunnel  sshTunnel
 	close      func()
 }
 
@@ -119,7 +120,7 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 	if level != remote.SandboxMicroVM {
 		return fail(errors.New("the Codex executor did not resolve to a managed MicroVM"))
 	}
-	process, err := remote.StartProcess(lifetime, connection, command)
+	process, err := remote.StartStreamingProcess(lifetime, connection, command)
 	if err != nil {
 		return fail(err)
 	}
@@ -128,10 +129,24 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		_ = process.Close()
 		return fail(err)
 	}
-	return codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, executor: process, close: func() {
+	workspace := codexWorkspace{cwd: cwd, relay: relay, network: execution.Network, executor: process, close: func() {
 		closeRelay()
 		cleanup()
-	}}, nil
+	}}
+	if !readOnly {
+		workspace.sshTunnel = func(ctx context.Context, relayCommand string) (*remote.Process, error) {
+			relay := remote.Execution{
+				AgentID: record.ID, ProjectID: project.ID, Workspace: project.Directory,
+				VMCommand: relayCommand, Network: true, ProtocolIO: true,
+			}
+			command, _, err := engine.sandboxWithRecovery(ctx, connection, machine, relay, false)
+			if err != nil {
+				return nil, err
+			}
+			return remote.StartStreamingProcess(ctx, connection, command)
+		}
+	}
+	return workspace, nil
 }
 
 func sideExecutorCommand(cwd, executor string) string {
@@ -162,6 +177,9 @@ func (engine *Engine) codexGuestBinary(ctx context.Context, connection *remote.C
 	}
 	result, err := remote.RunPipe(ctx, connection, command, nil)
 	if err != nil {
+		if interrupted := remote.ParseVMInvocationFailure(result, err); interrupted != nil {
+			return "", interrupted
+		}
 		return "", err
 	}
 	if strings.TrimSpace(result) == "ready" {
@@ -191,7 +209,10 @@ mv -f -- "$temporary" ` + remote.Quote(binary)
 	if err != nil {
 		return "", err
 	}
-	if _, err := remote.RunPipe(ctx, connection, command, source); err != nil {
+	if output, err := remote.RunPipe(ctx, connection, command, source); err != nil {
+		if interrupted := remote.ParseVMInvocationFailure(output, err); interrupted != nil {
+			return "", interrupted
+		}
 		return "", fmt.Errorf("install Codex inside project MicroVM: %w", err)
 	}
 	return binary, nil

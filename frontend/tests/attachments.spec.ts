@@ -9,6 +9,9 @@ import {
 } from "./fixtures/visual-data";
 import { largeTextPaste, MAX_ATTACHMENT_BYTES } from "../src/attachments";
 
+const onePixelPNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=";
+
 test("large text threshold keeps ordinary pastes inline", () => {
   expect(largeTextPaste("a".repeat(12000))).toBe(false);
   expect(largeTextPaste("a".repeat(12001))).toBe(true);
@@ -74,13 +77,12 @@ async function paste(page: Page, value: string, image = false) {
             ),
           );
         else data.setData("text/plain", value);
-        element.dispatchEvent(
-          new ClipboardEvent("paste", {
-            bubbles: true,
-            cancelable: true,
-            clipboardData: data,
-          }),
-        );
+        const event = new ClipboardEvent("paste", {
+          bubbles: true,
+          cancelable: true,
+        });
+        Object.defineProperty(event, "clipboardData", { value: data });
+        element.dispatchEvent(event);
       },
       { value, image },
     );
@@ -110,11 +112,7 @@ for (const mobile of [false, true]) {
         },
       });
     });
-    await paste(
-      page,
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=",
-      true,
-    );
+    await paste(page, onePixelPNG, true);
     const preview = form.getByRole("img", { name: "clipboard.png" });
     await expect(preview).toHaveAttribute("src", /^blob:/);
     await expect
@@ -129,13 +127,9 @@ for (const mobile of [false, true]) {
           type: "application/octet-stream",
         }),
       );
-      element.dispatchEvent(
-        new DragEvent("drop", {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: data,
-        }),
-      );
+      const event = new DragEvent("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: data });
+      element.dispatchEvent(event);
     });
     await expect(form.getByText("binary.dat", { exact: true })).toBeVisible();
     await expect(input).toHaveValue("");
@@ -155,6 +149,98 @@ for (const mobile of [false, true]) {
     ).toHaveCount(0);
   });
 }
+
+test("draft files survive navigation and reload without uploading until send", async ({
+  page,
+}) => {
+  const { form, input, submissions } = await setup(page);
+  const uploads: Record<string, Buffer> = {};
+  await page.route("**/attachments/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const name = url.searchParams.get("name")!;
+    const bytes = request.postDataBuffer()!;
+    uploads[name] = bytes;
+    return route.fulfill({
+      json: {
+        id: url.pathname.split("/").at(-1),
+        name,
+        mimeType: request.headers()["content-type"],
+        size: bytes.length,
+        path: "",
+        machineId: "",
+      },
+    });
+  });
+
+  await input.fill("Projektentwurf mit Bild");
+  await form.locator('input[type="file"]').setInputFiles([
+    {
+      name: "clipboard.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(onePixelPNG, "base64"),
+    },
+    {
+      name: "entfernen.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("remove this file"),
+    },
+  ]);
+  await form
+    .getByRole("button", { name: "Anhang entfernen: entfernen.txt" })
+    .click();
+  await expect(form.getByText("Anhänge werden gespeichert …")).toBeHidden();
+
+  const projectURL = page.url();
+  await page.goto("/#/chats");
+  const shortInput = page.getByRole("textbox", {
+    name: "Nachricht",
+    exact: true,
+  });
+  const shortForm = shortInput.locator("xpath=ancestor::form");
+  await expect(
+    shortForm.getByRole("img", { name: "clipboard.png" }),
+  ).toHaveCount(0);
+  await shortInput.fill("Kurzchatentwurf");
+  await shortForm.locator('input[type="file"]').setInputFiles({
+    name: "kurzchat.bin",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.alloc(6 * 1024 * 1024, 17),
+  });
+  await expect(
+    shortForm.getByText("kurzchat.bin", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    shortForm.getByText("Anhänge werden gespeichert …"),
+  ).toBeHidden();
+  await page.reload();
+  await expect(shortInput).toHaveValue("Kurzchatentwurf");
+  await expect(
+    shortForm.getByText("kurzchat.bin", { exact: true }),
+  ).toBeVisible();
+
+  await expect(shortForm.getByText("6144 KiB", { exact: true })).toBeVisible();
+  await page.goto(projectURL);
+  await expect(input).toHaveValue("Projektentwurf mit Bild");
+  await expect(
+    form.getByRole("img", { name: "clipboard.png" }),
+  ).toHaveAttribute("src", /^blob:/);
+  await expect(form.getByText("entfernen.txt", { exact: true })).toHaveCount(0);
+  await expect(form.getByText("kurzchat.bin", { exact: true })).toHaveCount(0);
+  expect(uploads).toEqual({});
+
+  await input.press("Enter");
+  await expect.poll(() => submissions.length).toBe(1);
+  expect(uploads).toEqual({
+    "clipboard.png": Buffer.from(onePixelPNG, "base64"),
+  });
+  expect(submissions[0].text).toBe("Projektentwurf mit Bild");
+  await expect(input).toHaveValue("");
+  await page.reload();
+  await expect(
+    form.getByRole("list", { name: "Anhänge", exact: true }),
+  ).toHaveCount(0);
+});
 
 test("large paste becomes removable text attachment; oversized files never upload", async ({
   page,
@@ -219,6 +305,9 @@ test("failed upload preserves draft and retries with the same stable attachment 
   ).toBeVisible();
   await expect(input).toHaveValue("Retain me");
   expect(submissions).toHaveLength(0);
+  await page.reload();
+  await expect(input).toHaveValue("Retain me");
+  await expect(form.getByText("empty.txt", { exact: true })).toBeVisible();
   await input.press("Enter");
   await expect.poll(() => submissions.length).toBe(1);
   expect(ids).toHaveLength(2);

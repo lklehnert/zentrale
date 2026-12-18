@@ -30,12 +30,22 @@ type Process struct {
 }
 
 func StartProcess(ctx context.Context, connection *Connection, command string) (*Process, error) {
+	return startProcess(ctx, connection, command, false)
+}
+
+// StartStreamingProcess retains only unread output. Use it for protocols whose
+// owner can reconnect to the daemon but never reattach an earlier invocation.
+func StartStreamingProcess(ctx context.Context, connection *Connection, command string) (*Process, error) {
+	return startProcess(ctx, connection, command, true)
+}
+
+func startProcess(ctx context.Context, connection *Connection, command string, streamOutput bool) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	if connection.daemon != nil {
-		return startDaemonProcess(ctx, connection, command)
+		return startDaemonProcess(ctx, connection, command, streamOutput)
 	}
 	if err := connection.requireWorkTarget(); err != nil {
 		return nil, err

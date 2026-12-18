@@ -2,6 +2,7 @@ import { Link } from "@heroui/react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { ActionsMenu, type MenuAction } from "./actions-menu";
+import { AgentSSHDialog } from "./agent-ssh";
 import { useAPI } from "./api";
 import { AgentSwitcher } from "./agent-switcher";
 import { ChatHeader } from "./chat-header";
@@ -47,9 +48,9 @@ export function AgentControls({
   const { t } = useI18n();
   const api = useAPI();
   const projectActions = useRef<HTMLButtonElement>(null);
-  const [dialog, setDialog] = useState<"workspace" | "models" | "git" | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<
+    "workspace" | "models" | "git" | "ssh" | null
+  >(null);
   const workspaceAgentId =
     current?.role === "approver" ? current.parentId : current?.id;
   const hasRepository = Boolean(
@@ -79,6 +80,12 @@ export function AgentControls({
       id: "git",
       label: t("Git-Verbindung prüfen"),
       onAction: () => setDialog("git"),
+    });
+  if (current && current.role !== "approver")
+    menu.push({
+      id: "ssh",
+      label: t("SSH-Zugriff"),
+      onAction: () => setDialog("ssh"),
     });
   menu.push(
     {
@@ -186,6 +193,13 @@ export function AgentControls({
       {dialog === "git" && workspaceAgentId && (
         <RepositoryConnection
           agentId={workspaceAgentId}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "ssh" && current && (
+        <AgentSSHDialog
+          key={current.id}
+          agentId={current.id}
           onClose={() => setDialog(null)}
         />
       )}

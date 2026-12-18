@@ -200,8 +200,12 @@ func runDaemonCommand(ctx context.Context, connection *Connection, command strin
 	}
 }
 
-func startDaemonProcess(ctx context.Context, connection *Connection, command string) (*Process, error) {
-	resource, err := newDaemonResource(ctx, connection, map[string]any{"kind": "process", "command": command, "merge": false})
+func startDaemonProcess(ctx context.Context, connection *Connection, command string, streamOutput bool) (*Process, error) {
+	request := map[string]any{"kind": "process", "command": command, "merge": false}
+	if streamOutput {
+		request["streamOutput"] = true
+	}
+	resource, err := newDaemonResource(ctx, connection, request)
 	if err != nil {
 		return nil, err
 	}

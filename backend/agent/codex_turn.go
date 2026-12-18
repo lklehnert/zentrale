@@ -17,9 +17,12 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, error) {
+func (engine *Engine) codexLoop(ctx context.Context, agentID string, completedTurn func()) (uint64, error) {
 	engine.configMu.Lock()
-	_, err := engine.deliverInputs(agentID)
+	err := ctx.Err()
+	if err == nil {
+		_, err = engine.deliverInputs(agentID)
+	}
 	engine.mu.Lock()
 	revision := engine.inputRevisions[agentID]
 	engine.mu.Unlock()
@@ -60,10 +63,10 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string) (uint64, er
 	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
 		return revision, errOpaqueUsage
 	}
-	return revision, engine.runCodexTurn(ctx, record, configuration, inputs, revision)
+	return revision, engine.runCodexTurn(ctx, record, configuration, inputs, revision, completedTurn)
 }
 
-func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64) (failure error) {
+func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64, completedTurn func()) (failure error) {
 	sessionContext := ctx
 	engine.setRunState(record.ID, "preparing_environment", nil)
 	workspace, err := engine.codexWorkspace(ctx, record)
@@ -83,7 +86,8 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ctx = workspaceContext
 		defer func() {
 			var stopped *codexExecutorExit
-			if errors.Is(failure, context.Canceled) && errors.As(context.Cause(ctx), &stopped) {
+			if (errors.Is(failure, context.Canceled) || errors.Is(failure, codexproxy.ErrAppServerClosed)) &&
+				errors.As(context.Cause(ctx), &stopped) {
 				failure = stopped
 			}
 		}()
@@ -103,7 +107,7 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true, DisableGoals: mailTurn,
 	}
-	stopTools, err := engine.codexMCP(ctx, record, &session)
+	stopTools, err := engine.codexMCP(ctx, record, &session, workspace.sshTunnel)
 	if err != nil {
 		return err
 	}
@@ -134,6 +138,10 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 Use private file shares and curated references only when the user asks you to use them or the task clearly depends on specific internal material likely to be there.
 When a lookup is needed, use known paths or focused search terms. Once you have enough information, use it to complete the request.
 When asked to do work, use commentary for progress updates and keep working while useful, authorized steps remain. Finish when you have delivered the requested result or can name the concrete blocker. After context compaction, check the latest request and pick up the remaining work before finishing.`
+		// Codex resumes existing threads with their saved dynamic tool descriptions.
+		if slices.ContainsFunc(tools, func(tool providers.Tool) bool { return tool.Name == shareSearchToolName }) {
+			instructions += "\n" + domainShareSearchHelp
+		}
 		if mailTurn {
 			instructions += "\nKeep the final answer concise and use the user's language. If clarification is needed, include the question in your final answer."
 		}
@@ -238,6 +246,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 	if err := projection.completeResponse(true); err != nil {
 		return err
 	}
+	completedTurn()
 
 	follow := func() bool {
 		engine.mu.Lock()
@@ -258,6 +267,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 		if err := projection.completeResponse(false); err != nil {
 			return err
 		}
+		completedTurn()
 	}
 	return nil
 }

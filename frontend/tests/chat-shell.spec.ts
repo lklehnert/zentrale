@@ -16,6 +16,172 @@ import {
   transcript,
 } from "./fixtures/visual-data";
 
+test("the command palette ranks results and supports keyboard navigation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const projects = [
+    { ...project, id: "alpha", name: "Alpha Beta" },
+    { ...project, id: "beta", name: "Beta Übergabe" },
+  ];
+  const resolve = (query: string) =>
+    query.includes("status{")
+      ? { status: adminStatus }
+      : bootstrapData(query, { ...config, projects });
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", (route) =>
+    route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    }),
+  );
+  await page.goto("/#/chats");
+  const trigger = page.getByRole("button", { name: "Befehlspalette" });
+  await trigger.click();
+  const palette = page.getByRole("dialog", { name: "Befehlspalette" });
+  const search = palette.getByRole("textbox", {
+    name: "Aktionen, Projekte und Unterhaltungen suchen",
+  });
+  const results = palette.getByRole("listbox", { name: "Befehle" });
+  await expect(search).toBeFocused();
+  await expect(results.getByRole("group", { name: "Aktionen" })).toBeVisible();
+  await expect(results.getByRole("group", { name: "Projekte" })).toBeVisible();
+
+  await search.fill("beta");
+  await expect(results.getByRole("option")).toHaveText([
+    /Beta Übergabe/,
+    /Alpha Beta/,
+  ]);
+  await search.fill("beta ubergabe");
+  await expect(results.getByRole("option")).toHaveCount(1);
+  await search.fill("zzzzzz");
+  await expect(palette.getByText("Keine Treffer")).toBeVisible();
+  await search.press("Escape");
+  await expect(palette).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await page.keyboard.press("Control+k");
+  await search.pressSequentially("beta");
+  await expect(results.getByRole("option").first()).toHaveAttribute(
+    "data-focused",
+    "true",
+  );
+  await search.press("ArrowDown");
+  await expect(results.getByRole("option").last()).toHaveAttribute(
+    "data-focused",
+    "true",
+  );
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/projects\/alpha$/);
+  await expect(palette).toBeHidden();
+});
+
+test("the palette finds older chats across projects and opens the two creation flows", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const secondProject = { ...project, id: "documentation", name: "Technik" };
+  const shortChat = {
+    id: "older-chat",
+    name: "Spesenabrechnung Dezember",
+    projectId: "",
+    projectName: "",
+  };
+  const projectChat = {
+    id: "migration-agent",
+    name: "Übergabe vorbereiten",
+    projectId: secondProject.id,
+    projectName: secondProject.name,
+  };
+  const conversationDirectory = [
+    projectChat,
+    ...Array.from({ length: 10 }, (_, index) => ({
+      ...shortChat,
+      id: `recent-${index}`,
+      name: `Unterhaltung ${index}`,
+    })),
+    shortChat,
+  ];
+  const resolve = (query: string, variables: Record<string, unknown> = {}) => {
+    if (query.includes("status{")) return { status: adminStatus };
+    const current =
+      selectedAgentId(variables) === shortChat.id ? shortChat : projectChat;
+    return bootstrapData(
+      query,
+      {
+        ...config,
+        ...transcript,
+        agent: { ...agent, ...current },
+        projects: [project, secondProject],
+        conversationDirectory,
+        shortChat,
+      },
+      { project: secondProject, agents: [{ ...agent, ...projectChat }] },
+    );
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    return route.fulfill({ json: { data: resolve(query, variables) } });
+  });
+  await page.goto("/#/chats");
+  const palette = page.getByRole("dialog", { name: "Befehlspalette" });
+  const search = palette.getByRole("textbox");
+  const openPalette = async () => {
+    await page.keyboard.press("Control+k");
+    await expect(search).toBeFocused();
+  };
+
+  await page.getByRole("button", { name: "Befehlspalette" }).click();
+  await expect(
+    palette.getByRole("option", { name: /Neuer Agent/ }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: /Neue Unterhaltung/ }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("group", { name: "Unterhaltungen" }),
+  ).toBeVisible();
+  await expect(
+    palette.getByRole("option", { name: /Spesenabrechnung/ }),
+  ).toHaveCount(0);
+  await search.fill("Spesenabrechnung");
+  const shortResult = palette.getByRole("option", { name: /Spesenabrechnung/ });
+  await expect(shortResult).toContainText("Kurzchat");
+  await shortResult.click();
+  await expect(page).toHaveURL(/#\/chats\/older-chat$/);
+
+  await openPalette();
+  await search.fill("technik ubergabe");
+  const projectResult = palette.getByRole("option", {
+    name: /Übergabe vorbereiten/,
+  });
+  await expect(projectResult).toContainText("Technik");
+  await projectResult.click();
+  await expect(page).toHaveURL(
+    /#\/projects\/documentation\?agent=migration-agent$/,
+  );
+
+  await openPalette();
+  await search.fill("neuer agent");
+  await search.press("Enter");
+  const creation = page.getByRole("dialog", { name: "Neuer Agent" });
+  await expect(creation.getByRole("button", { name: /Projekt/ })).toContainText(
+    "Technik",
+  );
+  await page.keyboard.press("Escape");
+  await expect(creation).toBeHidden();
+
+  await openPalette();
+  await search.fill("neue unterhaltung");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/chats$/);
+  await expect(
+    page.getByRole("textbox", { name: "Nachricht", exact: true }),
+  ).toBeFocused();
+});
+
 test("the app opens a blank short chat without replacing a saved draft", async ({
   page,
 }) => {
@@ -212,13 +378,13 @@ for (const mobile of [false, true]) {
     await openNavigation();
     await page
       .getByRole("button", {
-        name: "Neue Unterhaltung",
+        name: "Neuer Agent",
         exact: true,
       })
       .click();
 
     await page
-      .getByRole("dialog", { name: "Neue Unterhaltung" })
+      .getByRole("dialog", { name: "Neuer Agent" })
       .getByRole("button", { name: "Unterhaltung starten", exact: true })
       .click();
     await expect(page).toHaveURL(/agent=conversation-new/);
@@ -402,10 +568,8 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
     }
   });
   await page.goto(`/#/projects/${secondProject.id}`);
-  await page
-    .getByRole("button", { name: "Neue Unterhaltung", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Neue Unterhaltung" });
+  await page.getByRole("button", { name: "Neuer Agent", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Neuer Agent" });
   const input = dialog.getByRole("textbox", { name: "GitHub-Link (optional)" });
   await input.fill(source.url);
   expect(attempts).toBe(0);
@@ -464,7 +628,17 @@ test("the command palette opens the diff review and sends one batch of line feed
     kind: "modified",
     truncated: false,
   };
+  const configPatch = {
+    ...patch,
+    id: "patch-2",
+    path: "src/config.ts",
+    patch: "@@ -5 +5 @@\n-const enabled = false;\n+const enabled = true;\n",
+  };
+  const extraPatch = { ...patch, id: "patch-3", path: "src/extra.ts" };
+  const gitReads: string[] = [];
   const sent: Array<{ id: string; text: string }> = [];
+  const gitActions: Array<Record<string, string>> = [];
+  let committed = false;
   let rejectReview = true;
   const resolve = (query: string, variables: Record<string, string> = {}) => {
     if (query.includes("status{")) return { status: adminStatus };
@@ -474,16 +648,45 @@ test("the command palette opens the diff review and sends one batch of line feed
       return { submitInput: { ...variables, status: "queued" } };
     }
     if (isTranscriptQuery(query)) {
-      return bootstrapData(query, {
-        ...transcript,
-        messages: transcript.messages.map((message) =>
-          message.id === "m3" ? { ...message, changes: [patch] } : message,
-        ),
-      });
+      return bootstrapData(query, transcript);
     }
     return bootstrapData(query, config);
   };
   await installPushFixture(page, resolve);
+  await page.route(`**/workspace-changes/${agent.id}*`, async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      gitActions.push(body);
+      if (body.action === "commit") committed = true;
+    }
+    const path = new URL(request.url()).searchParams.get("path");
+    if (request.method() === "GET") gitReads.push(path ?? "");
+    const patches = [patch, configPatch, extraPatch];
+    await route.fulfill({
+      json: {
+        files: committed
+          ? []
+          : patches.map(({ path }) => ({
+              path,
+              status: " M",
+              repository: ".",
+            })),
+        repositories: [
+          {
+            path: ".",
+            branch: "main",
+            revision: committed ? "new-tree" : "old-tree",
+            pushTarget: "origin/main",
+            canPush: true,
+          },
+        ],
+        truncated: false,
+        diff: patches.find((file) => file.path === path) ?? null,
+        diffs: !path && !committed ? [patch, configPatch] : [],
+      },
+    });
+  });
   await page.route("**/graphql", async (route) => {
     const { query, variables } = route.request().postDataJSON();
     const data = resolve(query, variables);
@@ -505,17 +708,41 @@ test("the command palette opens the diff review and sends one batch of line feed
 
   await page.keyboard.press("Control+k");
   const search = page.getByRole("textbox", {
-    name: "Aktion, Projekt oder Agent suchen",
+    name: "Aktionen, Projekte und Unterhaltungen suchen",
   });
   await search.fill("Änderungen");
   await search.press("Enter");
   const review = page.getByRole("dialog", { name: "Änderungen" });
+  const files = review.getByRole("listbox", { name: "Dateien" });
+  await expect(files.getByRole("option")).toHaveCount(3);
+  await expect(
+    review.getByRole("button", { name: "Neue Zeile 1" }),
+  ).toBeVisible();
+  await files.getByRole("option", { name: "src/config.ts" }).click();
+  await expect(
+    review.getByRole("heading", { name: "src/config.ts" }),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Neue Zeile 5" }),
+  ).toBeVisible();
+  expect(gitReads).toEqual([""]);
+  const extra = files.getByRole("option", { name: "src/extra.ts" });
+  await extra.click();
+  const extraDiff = review.getByRole("region", {
+    name: "Dateiänderungen: src/extra.ts",
+  });
+  await expect(extraDiff).toBeVisible();
+  await files.getByRole("option", { name: "settings.txt" }).click();
+  await extra.click();
+  await expect(extraDiff).toBeVisible();
+  expect(gitReads).toEqual(["", "src/extra.ts"]);
+  await files.getByRole("option", { name: "settings.txt" }).click();
   for (const [line, text] of [
     ["Alte Zeile 1", "Warum entfällt der alte Wert?"],
     ["Neue Zeile 1", "Bitte einen Test ergänzen."],
   ]) {
     await review.getByRole("button", { name: line }).click();
-    await review.getByRole("textbox").fill(text);
+    await review.getByPlaceholder("Zeile kommentieren …").fill(text);
     await review.getByRole("button", { name: "Kommentar hinzufügen" }).click();
   }
   await review
@@ -531,4 +758,32 @@ test("the command palette opens the diff review and sends one batch of line feed
   await retry.click();
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]).toEqual(sent[0]);
+
+  const reviewShortcut = page.getByRole("button", {
+    name: "Änderungen",
+    exact: true,
+  });
+  await expect(reviewShortcut).toHaveText("");
+  await expect(reviewShortcut.locator("svg")).toHaveCount(1);
+  await reviewShortcut.click();
+  await review
+    .getByRole("textbox", { name: "Commit-Nachricht" })
+    .fill("Save reviewed changes");
+  await review
+    .getByRole("button", { name: "Alle Änderungen committen" })
+    .click();
+  await expect(
+    review.getByText("Keine Git-Änderungen im Arbeitsbaum."),
+  ).toBeVisible();
+  await review.getByRole("button", { name: "origin/main pushen" }).click();
+  await expect(review.getByText("Push abgeschlossen.")).toBeVisible();
+  expect(gitActions).toEqual([
+    {
+      action: "commit",
+      repository: ".",
+      revision: "old-tree",
+      message: "Save reviewed changes",
+    },
+    { action: "push", repository: ".", revision: "new-tree", message: "" },
+  ]);
 });

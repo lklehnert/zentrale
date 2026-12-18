@@ -7,6 +7,11 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+const projectMembership = `(
+	coalesce(nullif(json_extract(data, '$.ownerId'), ''), ?) = ?
+	OR EXISTS(SELECT 1 FROM json_each(resources.data, '$.memberIds') WHERE value=?)
+)`
+
 // UserProjects pages only projects visible to this account. Filtering before
 // pagination keeps other users' projects out of both the rows and their count.
 func (i *Instance) UserProjects(userID string, limit, offset int, fields []string) ([]map[string]any, error) {
@@ -20,12 +25,35 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 
 	projection, args := resourceProjection(fields)
 	query := `SELECT ` + projection + ` FROM resources
-		WHERE kind IN ('project','project_deletion') AND (
-			coalesce(nullif(json_extract(data, '$.ownerId'), ''), ?) = ?
-			OR EXISTS(SELECT 1 FROM json_each(resources.data, '$.memberIds') WHERE value=?)
-		) ORDER BY created_at,id LIMIT ? OFFSET ?`
+		WHERE kind IN ('project','project_deletion') AND ` + projectMembership + `
+		ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, domain.InitialUserID, userID, userID, limit, offset)
 	return i.queryResources(query, args...)
+}
+
+// ConversationDirectory returns only navigation metadata. The palette searches
+// the whole accessible directory, independent of sidebar history pages.
+func (i *Instance) ConversationDirectory(userID string) ([]map[string]any, error) {
+	if userID == "" {
+		return nil, errors.New("invalid conversation listing")
+	}
+
+	const query = `WITH visible_projects AS (
+		SELECT id, coalesce(data->>'name', '') AS name FROM resources
+		WHERE kind='project' AND ` + projectMembership + `
+	), conversations AS (
+		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at
+		FROM visible_projects AS p JOIN resources AS a ON a.kind='agent' AND a.parent_id=p.id
+		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
+		UNION ALL
+		SELECT a.id, a.data->>'name', '', '', a.created_at FROM resources AS a
+		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
+			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
+			AND coalesce(a.data->>'projectId', '')=''
+	)
+	SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name)
+	FROM conversations ORDER BY created_at DESC, id DESC`
+	return i.queryResources(query, domain.InitialUserID, userID, userID, userID)
 }
 
 func (i *Instance) ProjectHasModel(projectID, providerID, modelID string) (bool, error) {

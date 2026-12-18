@@ -15,26 +15,44 @@ import {
   type Attachment,
 } from "./attachments";
 import { useAPI } from "./api";
+import {
+  readDraftFiles,
+  saveDraftFiles,
+  savedDraftFileId,
+  type DraftFile,
+} from "./draft-attachments";
 import { newResourceId } from "./resource-id";
 
 const attachmentCountError = `Höchstens ${MAX_ATTACHMENTS} Anhänge pro Nachricht.`;
 
-type DraftAttachment = {
-  id: string;
-  file: File;
-  preview: string;
-  uploaded?: Attachment;
-};
+type DraftAttachment = DraftFile & { preview: string };
+
+function withPreview(agentId: string, item: DraftFile): DraftAttachment {
+  const mimeType = item.file ? item.file.type : item.uploaded.mimeType;
+  const preview = !isPreviewImage(mimeType)
+    ? ""
+    : item.file
+      ? URL.createObjectURL(item.file)
+      : attachmentPath(agentId, item.id);
+  return { ...item, preview };
+}
 
 function releasePreview(item: DraftAttachment) {
   if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
 }
 
-export function useComposerAttachments(agentId: string) {
+export function useComposerAttachments(
+  agentId: string,
+  storageKey: string | null,
+) {
   const api = useAPI();
   const [items, setItems] = useState<DraftAttachment[]>([]);
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  const [restoring, setRestoring] = useState(() =>
+    Boolean(storageKey && savedDraftFileId(storageKey)),
+  );
+  const [storageError, setStorageError] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -42,6 +60,41 @@ export function useComposerAttachments(agentId: string) {
   const dragDepth = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const alive = useRef(true);
+  const saveVersion = useRef(0);
+  const pendingSave = useRef(Promise.resolve());
+
+  const persist = (key: string, current: DraftAttachment[]) => {
+    const version = ++saveVersion.current;
+    // Files selected locally can be uploaded again with the same IDs after a
+    // reload, even when a new short chat has a different destination ID.
+    const saved = current.map(({ id, file, uploaded }): DraftFile =>
+      file ? { id, file } : { id, uploaded },
+    );
+    setSaving(true);
+    pendingSave.current = saveDraftFiles(key, saved).then(
+      () => {
+        if (alive.current && version === saveVersion.current) {
+          setStorageError("");
+          setSaving(false);
+        }
+      },
+      () => {
+        if (alive.current && version === saveVersion.current) {
+          setStorageError(
+            "Anhänge konnten im Browser nicht gespeichert werden.",
+          );
+          setSaving(false);
+        }
+      },
+    );
+  };
+
+  const replaceItems = (next: DraftAttachment[]) => {
+    itemsRef.current = next;
+    setItems(next);
+    if (storageKey && !restoring) persist(storageKey, next);
+  };
+
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -50,8 +103,41 @@ export function useComposerAttachments(agentId: string) {
       itemsRef.current.forEach(releasePreview);
     };
   }, []);
+  useEffect(() => {
+    const savedId = storageKey && savedDraftFileId(storageKey);
+    if (!savedId) return;
+
+    let active = true;
+    void readDraftFiles(savedId).then(
+      (saved) => {
+        if (!active) return;
+        // A message edited from the queue can contribute files while the
+        // browser is loading the saved draft.
+        const added = itemsRef.current;
+        const ids = new Set(added.map((item) => item.id));
+        const merged = [
+          ...saved
+            .filter((item) => !ids.has(item.id))
+            .map((item) => withPreview(agentId, item)),
+          ...added,
+        ];
+        itemsRef.current = merged;
+        setItems(merged);
+        setRestoring(false);
+        if (added.length && storageKey) persist(storageKey, merged);
+      },
+      () => {
+        if (!active) return;
+        setStorageError("Gespeicherte Anhänge konnten nicht geladen werden.");
+        setRestoring(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [agentId, storageKey]);
   const add = (files: File[]) => {
-    if (controller.current || !files.length) return;
+    if (controller.current || restoring || !files.length) return;
     if (itemsRef.current.length + files.length > MAX_ATTACHMENTS) {
       setError(attachmentCountError);
       return;
@@ -62,7 +148,8 @@ export function useComposerAttachments(agentId: string) {
     }
     if (
       itemsRef.current.reduce(
-        (size, item) => size + (item.uploaded?.size ?? item.file.size),
+        (size, item) =>
+          size + (item.file ? item.file.size : item.uploaded.size),
         0,
       ) +
         files.reduce((size, file) => size + file.size, 0) >
@@ -71,31 +158,26 @@ export function useComposerAttachments(agentId: string) {
       setError("Anhänge dürfen zusammen höchstens 100 MiB groß sein.");
       return;
     }
-    const next = files.map((file) => ({
-      id: newResourceId(),
-      file,
-      preview: isPreviewImage(file.type) ? URL.createObjectURL(file) : "",
-    }));
-    itemsRef.current = [...itemsRef.current, ...next];
-    setItems(itemsRef.current);
+    const next = files.map((file) =>
+      withPreview(agentId, { id: newResourceId(), file }),
+    );
+    replaceItems([...itemsRef.current, ...next]);
     setError("");
   };
   const remove = (id: string) => {
     if (controller.current) return;
     const item = itemsRef.current.find((item) => item.id === id);
     if (item) releasePreview(item);
-    itemsRef.current = itemsRef.current.filter((item) => item.id !== id);
-    setItems(itemsRef.current);
+    replaceItems(itemsRef.current.filter((item) => item.id !== id));
     setError("");
   };
   const clear = () => {
     itemsRef.current.forEach(releasePreview);
-    itemsRef.current = [];
-    setItems([]);
+    replaceItems([]);
     setError("");
   };
   const upload = async (targetId = agentId): Promise<Attachment[] | null> => {
-    if (controller.current) return null;
+    if (controller.current || restoring) return null;
     if (!itemsRef.current.length) return [];
     if (itemsRef.current.length > MAX_ATTACHMENTS) {
       setError(attachmentCountError);
@@ -103,7 +185,8 @@ export function useComposerAttachments(agentId: string) {
     }
     if (
       itemsRef.current.reduce(
-        (size, item) => size + (item.uploaded?.size ?? item.file.size),
+        (size, item) =>
+          size + (item.file ? item.file.size : item.uploaded.size),
         0,
       ) > MAX_ATTACHMENT_TOTAL
     ) {
@@ -119,16 +202,19 @@ export function useComposerAttachments(agentId: string) {
     // still reaches the upload and provisioner, and retries keep the same IDs.
     const timeout = setTimeout(() => abort.abort(), 180000);
     try {
+      await pendingSave.current;
+      abort.signal.throwIfAborted();
       const results: Attachment[] = [];
       for (const item of itemsRef.current) {
-        const uploaded =
-          item.uploaded ??
-          (await api.uploadAttachment(
-            targetId,
-            item.id,
-            item.file,
-            abort.signal,
-          ));
+        const uploaded = item.file
+          ? (item.uploaded ??
+            (await api.uploadAttachment(
+              targetId,
+              item.id,
+              item.file,
+              abort.signal,
+            )))
+          : item.uploaded;
         if (abort.signal.aborted || !alive.current) return null;
         results.push(uploaded);
         itemsRef.current = itemsRef.current.map((entry) =>
@@ -153,6 +239,7 @@ export function useComposerAttachments(agentId: string) {
     }
   };
   const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (restoring) return;
     const files = Array.from(event.clipboardData.files);
     if (files.length) {
       event.preventDefault();
@@ -173,18 +260,10 @@ export function useComposerAttachments(agentId: string) {
     const existing = new Set(itemsRef.current.map((item) => item.id));
     const restored = attachments
       .filter((attachment) => !existing.has(attachment.id))
-      .map((uploaded) => ({
-        id: uploaded.id,
-        file: new File([], uploaded.name, { type: uploaded.mimeType }),
-        preview: isPreviewImage(uploaded.mimeType)
-          ? attachmentPath(agentId, uploaded.id)
-          : "",
-        uploaded,
-      }));
+      .map((uploaded) => withPreview(agentId, { id: uploaded.id, uploaded }));
     // Retain all queued attachments on edit; let the user resolve an oversized
     // merged draft rather than silently dropping files from the canceled input.
-    itemsRef.current = [...itemsRef.current, ...restored];
-    setItems(itemsRef.current);
+    replaceItems([...itemsRef.current, ...restored]);
     if (itemsRef.current.length > MAX_ATTACHMENTS) {
       setError(attachmentCountError);
     }
@@ -224,7 +303,9 @@ export function useComposerAttachments(agentId: string) {
   };
   return {
     items,
-    error,
+    error: error || storageError,
+    saving,
+    restoring,
     uploading,
     progress,
     dragging,

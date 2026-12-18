@@ -184,6 +184,13 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 		if err := detachAgentUsage(transaction, in, args); err != nil {
 			return err
 		}
+		keys := make([]any, 0, len(batch)*2)
+		for _, id := range batch {
+			keys = append(keys, agentSSHKeyPrefix+id+"/hybrid", agentSSHKeyPrefix+id+"/compatible")
+		}
+		if _, err := transaction.Exec("DELETE FROM credential_records WHERE name IN ("+strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")+")", keys...); err != nil {
+			return err
+		}
 
 		all := append(append(append([]any{}, args...), args...), args...)
 		if _, err := transaction.Exec("DELETE FROM resources WHERE kind<>'usage' AND ((kind='agent' AND id IN "+in+") OR parent_id IN "+in+" OR json_extract(data,'$.agentId') IN "+in+")", all...); err != nil {

@@ -207,7 +207,7 @@ for (const mobile of [false, true]) {
         .getByRole("button", { name: "Menü öffnen", exact: true })
         .click();
     await expect(
-      page.getByRole("button", { name: "Neue Unterhaltung", exact: true }),
+      page.getByRole("button", { name: "Neuer Agent", exact: true }),
     ).toBeVisible();
     await chats.click();
     await expect(history).toBeVisible();

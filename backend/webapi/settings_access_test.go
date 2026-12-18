@@ -3,6 +3,7 @@ package webapi
 import (
 	"net/http"
 	"net/http/cookiejar"
+	"strings"
 	"testing"
 
 	"github.com/lklehnert/zentrale/agent"
@@ -204,6 +205,22 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("read-only user could open a side session: %d", response.StatusCode)
+	}
+	for _, action := range []string{"commit", "push"} {
+		request, err := http.NewRequest(http.MethodPost, bob.server.URL+"/workspace-changes/readonly-agent",
+			strings.NewReader(`{"action":"`+action+`","repository":"."}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := bob.client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("read-only user reached Git %s: %d", action, response.StatusCode)
+		}
 	}
 	requireData(t, admin.query(t, membership, map[string]any{"readOnly": false}))
 	requireData(t, bob.query(t, `mutation{renameAgent(agentId:"readonly-agent",name:"Now writable")}`, nil))

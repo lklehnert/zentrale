@@ -214,6 +214,21 @@ for (const variant of [
         },
       },
     );
+    add("tool", JSON.stringify({ result: "Attachment contents" }), {
+      toolName: "attachment_read",
+    });
+    action("mcp__github__write_repository", {}, { result: {} });
+    action("wait_agent", {}, { result: {} });
+    action(
+      "tool_search",
+      { query: "reference tools" },
+      {
+        result: [
+          "functions.knowledge_read {}",
+          "mcp__github.read_repository {}",
+        ],
+      },
+    );
     action(
       "exec",
       { command: "rm protected.txt" },
@@ -491,10 +506,37 @@ for (const variant of [
     ).toBeVisible();
 
     await output
-      .getByRole("button", { name: /extension inspect/ })
+      .getByRole("button", {
+        name: new RegExp(label("Werkzeug ·", "Tool ·") + " extension inspect"),
+      })
       .press("Enter");
 
     await expect(output.getByText("Training", { exact: true })).toBeVisible();
+    for (const [de, en] of [
+      ["Anhang lesen", "Read attachment"],
+      ["GitHub-Repository ändern", "Modify GitHub repository"],
+      ["Auf Unteragent warten", "Wait for subagent"],
+    ]) {
+      await expect(
+        output.getByRole("button", { name: new RegExp(label(de, en)) }),
+      ).toBeVisible();
+    }
+    await output
+      .getByRole("button", { name: /reference tools/ })
+      .press("Enter");
+    const tools = output.getByRole("list", {
+      name: label("Gefundene Werkzeuge", "Discovered tools"),
+    });
+    await expect(
+      tools.getByText(
+        label("Wissensdokument lesen", "Read reference document"),
+      ),
+    ).toBeVisible();
+    await expect(
+      tools.getByText(
+        label("GitHub-Repository lesen", "Read GitHub repository"),
+      ),
+    ).toBeVisible();
     await expect(output).not.toContainText('"counters"');
     await expect(
       output.getByText("Die Datei wird weiterhin benötigt.", { exact: true }),

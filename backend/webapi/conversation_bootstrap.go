@@ -8,6 +8,24 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
+	entry := graphql.NewObject(graphql.ObjectConfig{
+		Name: "ConversationDirectoryEntry",
+		Fields: graphql.Fields{
+			"id":          {Type: graphql.NewNonNull(graphql.String)},
+			"name":        {Type: graphql.NewNonNull(graphql.String)},
+			"projectId":   {Type: graphql.NewNonNull(graphql.String)},
+			"projectName": {Type: graphql.NewNonNull(graphql.String)},
+		},
+	})
+	return &graphql.Field{
+		Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(entry))),
+		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
+			return builder.server.Store.ConversationDirectory(state(params.Context).user.ID)
+		}),
+	}
+}
+
 // conversationBootstrapField combines project selection and compact transcript
 // loading into one authenticated request. Explicit agent selections must belong
 // to the requested project before any nested transcript resolver is invoked.

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,6 +19,8 @@ import (
 var version string
 
 func Version() string { return strings.TrimSpace(version) }
+
+var ErrAppServerClosed = fmt.Errorf("Codex App Server stream ended: %w", io.ErrUnexpectedEOF)
 
 type Message struct {
 	ID     json.RawMessage `json:"id,omitempty"`
@@ -96,7 +100,7 @@ func Start(ctx context.Context, binary, workdir string, environment []string, ex
 		client.Close()
 		return nil, err
 	}
-	if err := client.input.Encode(Message{Method: "initialized"}); err != nil {
+	if err := client.send(Message{Method: "initialized"}); err != nil {
 		client.Close()
 		return nil, err
 	}
@@ -134,6 +138,9 @@ func (client *Client) read(ctx context.Context, stdout io.Reader) {
 		}
 	}
 	if err := reader.Err(); err != nil {
+		if errors.Is(err, os.ErrClosed) {
+			err = ErrAppServerClosed
+		}
 		deliver(readResult{err: err})
 	}
 }
@@ -144,7 +151,7 @@ func (client *Client) Next(ctx context.Context) (Message, error) {
 		return Message{}, ctx.Err()
 	case result, ok := <-client.receive:
 		if !ok {
-			return Message{}, io.ErrUnexpectedEOF
+			return Message{}, ErrAppServerClosed
 		}
 		return result.message, result.err
 	}
@@ -156,7 +163,7 @@ func (client *Client) Call(ctx context.Context, method string, params, result an
 	}
 	client.nextID++
 	id := client.nextID
-	if err := client.input.Encode(struct {
+	if err := client.send(struct {
 		ID     uint64 `json:"id"`
 		Method string `json:"method"`
 		Params any    `json:"params,omitempty"`
@@ -187,6 +194,14 @@ func (client *Client) Call(ctx context.Context, method string, params, result an
 		}
 		return json.Unmarshal(message.Result, result)
 	}
+}
+
+func (client *Client) send(message any) error {
+	err := client.input.Encode(message)
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+		return ErrAppServerClosed
+	}
+	return err
 }
 
 func (client *Client) Dispatch(ctx context.Context, message Message) error {
@@ -306,7 +321,7 @@ func (client *Client) drainTurn(ctx context.Context, turnID string, result *turn
 			}
 		case incoming, ok := <-client.receive:
 			if !ok {
-				return io.ErrUnexpectedEOF
+				return ErrAppServerClosed
 			}
 			if incoming.err != nil {
 				return incoming.err
@@ -361,7 +376,7 @@ func (client *Client) Reply(id json.RawMessage, result any) error {
 }
 
 func (client *Client) reply(id json.RawMessage, result any, failure *RPCError) error {
-	return client.input.Encode(struct {
+	return client.send(struct {
 		ID     json.RawMessage `json:"id"`
 		Result any             `json:"result,omitempty"`
 		Error  *RPCError       `json:"error,omitempty"`
