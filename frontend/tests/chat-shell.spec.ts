@@ -635,10 +635,12 @@ test("the command palette opens the diff review and sends one batch of line feed
     patch: "@@ -5 +5 @@\n-const enabled = false;\n+const enabled = true;\n",
   };
   const extraPatch = { ...patch, id: "patch-3", path: "src/extra.ts" };
+  const stalePath = "temporary.py";
   const gitReads: string[] = [];
   const sent: Array<{ id: string; text: string }> = [];
   const gitActions: Array<Record<string, string>> = [];
   let committed = false;
+  let stalePresent = true;
   let rejectReview = true;
   const resolve = (query: string, variables: Record<string, string> = {}) => {
     if (query.includes("status{")) return { status: adminStatus };
@@ -662,15 +664,20 @@ test("the command palette opens the diff review and sends one batch of line feed
     }
     const path = new URL(request.url()).searchParams.get("path");
     if (request.method() === "GET") gitReads.push(path ?? "");
+    if (path === stalePath) stalePresent = false;
     const patches = [patch, configPatch, extraPatch];
+    const changedFiles = stalePresent
+      ? [...patches, { path: stalePath, added: 5, removed: 0 }]
+      : patches;
     await route.fulfill({
       json: {
         files: committed
           ? []
-          : patches.map(({ path }) => ({
+          : changedFiles.map(({ path, added, removed }) => ({
               path,
               status: " M",
               repository: ".",
+              stats: { added, removed },
             })),
         repositories: [
           {
@@ -714,7 +721,15 @@ test("the command palette opens the diff review and sends one batch of line feed
   await search.press("Enter");
   const review = page.getByRole("dialog", { name: "Änderungen" });
   const files = review.getByRole("listbox", { name: "Dateien" });
-  await expect(files.getByRole("option")).toHaveCount(3);
+  await expect(files.getByRole("option")).toHaveCount(4);
+  const viewport = page.viewportSize()!;
+  const modal = (await review.locator("..").boundingBox())!;
+  expect([
+    modal.x,
+    modal.y,
+    viewport.width - modal.x - modal.width,
+    viewport.height - modal.y - modal.height,
+  ]).toEqual([8, 8, 8, 8]);
   await expect(
     review.getByRole("button", { name: "Neue Zeile 1" }),
   ).toBeVisible();
@@ -727,6 +742,8 @@ test("the command palette opens the diff review and sends one batch of line feed
   ).toBeVisible();
   expect(gitReads).toEqual([""]);
   const extra = files.getByRole("option", { name: "src/extra.ts" });
+  await expect(extra.getByText("TS", { exact: true })).toBeVisible();
+  await expect(extra).toContainText(/\+1\s*−1/);
   await extra.click();
   const extraDiff = review.getByRole("region", {
     name: "Dateiänderungen: src/extra.ts",
@@ -736,6 +753,15 @@ test("the command palette opens the diff review and sends one batch of line feed
   await extra.click();
   await expect(extraDiff).toBeVisible();
   expect(gitReads).toEqual(["", "src/extra.ts"]);
+  const stale = files.getByRole("option", { name: stalePath });
+  await expect(stale.getByText("Py", { exact: true })).toBeVisible();
+  await expect(stale).toContainText(/\+5\s*−0/);
+  await stale.click();
+  await expect(stale).toHaveCount(0);
+  await expect(
+    review.getByRole("heading", { name: "settings.txt" }),
+  ).toBeVisible();
+  expect(gitReads).toEqual(["", "src/extra.ts", stalePath, ""]);
   await files.getByRole("option", { name: "settings.txt" }).click();
   for (const [line, text] of [
     ["Alte Zeile 1", "Warum entfällt der alte Wert?"],

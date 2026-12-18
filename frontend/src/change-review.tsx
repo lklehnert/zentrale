@@ -9,6 +9,7 @@ import {
 } from "react-aria-components";
 
 import { type API, useAPI } from "./api";
+import { ChangeFileIcon } from "./change-file-icon";
 import { DiffStats } from "./diff-presentation";
 import { FileDiffContent, type DiffLine } from "./file-diff";
 import { FullscreenDialogHeader } from "./fullscreen-dialog";
@@ -18,9 +19,15 @@ import { useI18n } from "./preferences";
 import { Failure, Loading, useAction } from "./ui";
 
 type Comment = { change: FileChange; line: DiffLine; text: string };
+type LineCounts = { added: number; removed: number; binary?: boolean };
 
 type WorkspaceChanges = {
-  files: { path: string; status: string; repository: string }[];
+  files: {
+    path: string;
+    status: string;
+    repository: string;
+    stats?: LineCounts;
+  }[];
   repositories: {
     path: string;
     branch: string;
@@ -32,7 +39,7 @@ type WorkspaceChanges = {
   diff: FileChange | null;
   diffs?: FileChange[];
 };
-type PatchResult = { change?: FileChange | null; error?: string };
+type PatchResult = { change?: FileChange; error?: string };
 type ReviewSnapshot = {
   workspace: WorkspaceChanges;
   patches: Map<string, PatchResult>;
@@ -63,6 +70,33 @@ function location(line: DiffLine) {
   return line.newLine === undefined
     ? `old:${line.oldLine}`
     : `new:${line.newLine}`;
+}
+
+function ReviewStats({
+  counts,
+  change,
+  status,
+}: {
+  counts?: LineCounts;
+  change?: FileChange;
+  status?: string;
+}) {
+  const { t } = useI18n();
+  if (counts?.binary || change?.notice === "binary") {
+    return (
+      <span className="shrink-0 text-[11px] text-muted">{t("Binärdatei")}</span>
+    );
+  }
+  const stats =
+    counts ??
+    (change && !change.notice && !change.truncated ? change : undefined);
+  return stats ? (
+    <DiffStats added={stats.added} removed={stats.removed} compact />
+  ) : (
+    <span className="shrink-0 font-mono text-[11px] text-muted">
+      {status?.trim()}
+    </span>
+  );
 }
 
 export function ChangeReview({
@@ -150,27 +184,43 @@ export function ChangeReview({
   useEffect(() => {
     if (!selectedPath || !workspace || selectedPatch || loading) return;
     const controller = new AbortController();
-    const cache = (result: PatchResult) => {
+    const updateSnapshot = (
+      update: (current: ReviewSnapshot) => ReviewSnapshot,
+    ) => {
       if (!controller.signal.aborted)
         setSnapshot((current) =>
-          current?.workspace === workspace
-            ? {
-                workspace,
-                patches: new Map(current.patches).set(selectedPath, result),
-              }
-            : current,
+          current?.workspace === workspace ? update(current) : current,
         );
     };
-    void loadChanges(
-      api,
-      url + "?" + new URLSearchParams({ path: selectedPath }),
-      {
+    const cache = (result: PatchResult) =>
+      updateSnapshot((current) => ({
+        workspace,
+        patches: new Map(current.patches).set(selectedPath, result),
+      }));
+    const fetchReview = (params: Record<string, string>) =>
+      loadChanges(api, url + "?" + new URLSearchParams(params), {
         signal: controller.signal,
-      },
-    ).then(
-      ({ diff }) => cache({ change: diff }),
-      (error: Error) => cache({ error: error.message }),
-    );
+      });
+    void fetchReview({ path: selectedPath })
+      .then(async ({ diff }) => {
+        if (diff) {
+          cache({ change: diff });
+          return;
+        }
+        const current = reviewSnapshot(
+          await fetchReview({ selected: selectedPath }),
+        );
+        if (
+          current.workspace.files.some((file) => file.path === selectedPath) &&
+          !current.patches.has(selectedPath)
+        ) {
+          current.patches.set(selectedPath, {
+            error: "Der Git-Diff konnte nicht geladen werden.",
+          });
+        }
+        updateSnapshot(() => current);
+      })
+      .catch((error: Error) => cache({ error: error.message }));
     return () => controller.abort();
   }, [api, url, selectedPath, selectedPatch, workspace, loading]);
 
@@ -323,7 +373,6 @@ export function ChangeReview({
     </section>
   );
 
-  const expanded = Boolean(selected || (loading && !workspace));
   return (
     <ModalOverlay
       isOpen
@@ -331,11 +380,9 @@ export function ChangeReview({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      className={`fixed inset-0 z-(--z-index-overlay) flex h-(--visual-viewport-height) items-start justify-center bg-black/35 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 motion-safe:data-[entering]:animate-[heroui-overlay-fade-in_120ms_ease-out] sm:px-6 dark:bg-black/55 ${expanded ? "sm:pt-[clamp(1rem,6dvh,4rem)]" : "sm:pt-[clamp(2rem,14dvh,8rem)]"}`}
+      className="fixed inset-0 z-(--z-index-overlay) flex h-(--visual-viewport-height) bg-black/35 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] motion-safe:data-[entering]:animate-[heroui-overlay-fade-in_120ms_ease-out] dark:bg-black/55"
     >
-      <Modal
-        className={`flex max-h-full w-full overflow-hidden rounded-2xl border border-separator bg-surface shadow-[0_16px_64px_-16px_rgba(0,0,0,0.5)] ${expanded ? "h-full max-w-[72rem] md:h-auto md:max-h-[min(49rem,100%)] md:min-h-[min(26rem,100%)]" : "max-w-md"}`}
-      >
+      <Modal className="flex min-w-0 flex-1 overflow-hidden rounded-2xl border border-separator bg-surface shadow-[0_16px_64px_-16px_rgba(0,0,0,0.5)]">
         <Dialog
           aria-labelledby={titleId}
           className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
@@ -472,7 +519,6 @@ export function ChangeReview({
                   {(file) => {
                     const relative = file.path;
                     const slash = relative.lastIndexOf("/");
-                    const counts = snapshot?.patches.get(file.path)?.change;
                     return (
                       <ListBoxItem
                         id={file.path}
@@ -480,10 +526,7 @@ export function ChangeReview({
                         textValue={relative}
                         className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none data-[focus-visible]:outline-2 data-[focus-visible]:-outline-offset-2 data-[focus-visible]:outline-focus data-[hovered]:bg-default/65 data-[selected]:bg-accent/12"
                       >
-                        <Icon
-                          name="file"
-                          className={`size-4 ${file.path === selected.path ? "text-accent" : "text-muted"}`}
-                        />
+                        <ChangeFileIcon path={relative} />
                         <span className="min-w-0 flex-1" title={relative}>
                           <span className="block truncate font-medium">
                             {relative.slice(slash + 1)}
@@ -494,17 +537,11 @@ export function ChangeReview({
                             </span>
                           )}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                          {counts && (counts.added || counts.removed) ? (
-                            <DiffStats
-                              added={counts.added}
-                              removed={counts.removed}
-                              compact
-                            />
-                          ) : (
-                            file.status.trim()
-                          )}
-                        </span>
+                        <ReviewStats
+                          counts={file.stats}
+                          change={snapshot?.patches.get(relative)?.change}
+                          status={file.status}
+                        />
                       </ListBoxItem>
                     );
                   }}
@@ -512,7 +549,7 @@ export function ChangeReview({
               </aside>
               <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
                 <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-separator bg-surface px-3 text-xs">
-                  <Icon name="file" className="size-4 text-muted" />
+                  <ChangeFileIcon path={selected.path} />
                   <h3
                     ref={fileTitle}
                     tabIndex={-1}
@@ -521,13 +558,7 @@ export function ChangeReview({
                   >
                     {selected.path}
                   </h3>
-                  {change && (
-                    <DiffStats
-                      added={change.added}
-                      removed={change.removed}
-                      compact
-                    />
-                  )}
+                  <ReviewStats counts={selected.stats} change={change} />
                 </div>
                 <div
                   key={selected.path + (change?.id ?? "")}
@@ -547,10 +578,6 @@ export function ChangeReview({
                     />
                   ) : selectedPatch?.error ? (
                     <Failure message={selectedPatch.error} onRetry={reload} />
-                  ) : selectedPatch ? (
-                    <p className="p-3 text-sm text-muted">
-                      {t("Diese Datei hat keinen aktuellen Diff.")}
-                    </p>
                   ) : (
                     <div className="grid min-h-full place-content-center">
                       <Loading />
@@ -561,7 +588,7 @@ export function ChangeReview({
               </section>
             </div>
           ) : loadError ? (
-            <div className="p-3">
+            <div className="flex-1 p-3">
               <Failure message={loadError} onRetry={reload} />
             </div>
           ) : !workspace ? (
@@ -570,7 +597,7 @@ export function ChangeReview({
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 p-4 text-sm text-muted">
+              <div className="flex flex-1 items-center justify-center gap-3 p-4 text-sm text-muted">
                 <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-default/55">
                   <Icon name="file" />
                 </span>

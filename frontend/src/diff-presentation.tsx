@@ -17,13 +17,15 @@ export function DiffStats({
 }) {
   if (compact) {
     return (
-      <span className="inline-flex shrink-0 gap-1.5 font-mono tabular-nums">
-        {added > 0 && (
-          <span className="text-success-soft-foreground">+{added}</span>
-        )}
-        {removed > 0 && (
-          <span className="text-danger-soft-foreground">−{removed}</span>
-        )}
+      <span className="inline-flex shrink-0 gap-1.5 font-mono text-[11px] tabular-nums">
+        <span className={added ? "text-success-soft-foreground" : "text-muted"}>
+          +{added}
+        </span>
+        <span
+          className={removed ? "text-danger-soft-foreground" : "text-muted"}
+        >
+          −{removed}
+        </span>
       </span>
     );
   }

@@ -5,9 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
+
+
+DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
 
 
 def git(repo, args, limit, write=False):
@@ -41,27 +45,79 @@ def git(repo, args, limit, write=False):
         return value[:limit], process.wait(), truncated
 
 
-def patch(repo, filename, status, head):
+def line_counts(added, removed):
+    if added == b"-" and removed == b"-":
+        return {"added": 0, "removed": 0, "binary": True}
+    return {"added": int(added), "removed": int(removed)}
+
+
+def new_file_args(repo, filename):
+    file = repo / filename
+    if not file.parent.resolve().is_relative_to(repo):
+        return None
+    try:
+        mode = file.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+        # A literal filename of "-" must not read Git's standard input.
+        return ["--no-index", "--", "/dev/null", "./" + filename]
+    return None
+
+
+def diff_stats(repo, files, head):
+    tracked = [filename for state, filename in files if head and state != "??"]
+    stats = {}
+    if tracked:
+        data, code, truncated = git(repo, [
+            *DIFF, "--numstat", "-z", "--ignore-submodules=dirty", head, "--", *tracked,
+        ], 64 * 1024)
+        if code == 0 and not truncated:
+            stats = dict.fromkeys(tracked, line_counts(b"0", b"0"))
+            for entry in data.split(b"\0")[:-1]:
+                added, removed, filename = entry.split(b"\t", 2)
+                stats[os.fsdecode(filename)] = line_counts(added, removed)
+    for state, filename in files:
+        if head and state != "??":
+            continue
+        args = new_file_args(repo, filename)
+        if args is None:
+            continue
+        data, code, truncated = git(repo, [*DIFF, "--numstat", "-z", *args], 16 * 1024)
+        if code in (0, 1) and not truncated:
+            if not data:
+                stats[filename] = line_counts(b"0", b"0")
+            else:
+                added, removed, _ = data.split(b"\t", 2)
+                stats[filename] = line_counts(added, removed)
+    return stats
+
+
+def patch(repo, filename, status, head, stats=None):
     kind = "created" if status == "??" or "A" in status else (
         "deleted" if "D" in status else "modified"
     )
     file = repo / filename
+    counts = {key: stats[key] for key in ("added", "removed")} if stats else {}
     if not file.parent.resolve().is_relative_to(repo):
-        return {"kind": kind, "notice": "unavailable"}
+        return {"kind": kind, "notice": "unavailable", **counts}
+    if stats and stats.get("binary"):
+        return {"kind": kind, "notice": "binary", **counts}
     try:
         oversized = file.lstat().st_size > 8 * 1024 * 1024
     except FileNotFoundError:
         oversized = False
     if oversized:
-        return {"kind": kind, "notice": "too_large"}
-    diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
+        return {"kind": kind, "notice": "too_large", **counts}
     if status == "??" or not head:
-        args = [*diff, "--no-index", "--", "/dev/null", filename]
+        args = new_file_args(repo, filename)
+        if args is None:
+            return {"kind": kind, "notice": "unavailable", **counts}
         success = (0, 1)
     else:
-        args = [*diff, "--ignore-submodules=dirty", head, "--", filename]
+        args = ["--ignore-submodules=dirty", head, "--", filename]
         success = (0,)
-    data, exit_code, truncated = git(repo, args, 48 * 1024)
+    data, exit_code, truncated = git(repo, [*DIFF, *args], 48 * 1024)
     lines = data.decode("utf-8", errors="replace")
     notice = ""
     if truncated:
@@ -72,13 +128,17 @@ def patch(repo, filename, status, head):
     elif any(line.startswith("Binary files ") for line in lines.splitlines()):
         lines, notice = "", "binary"
 
-    body = lines.partition("\n@@ ")[2].splitlines()
+    if not counts:
+        body = lines.partition("\n@@ ")[2].split("\n")
+        counts = {
+            "added": sum(line.startswith("+") for line in body),
+            "removed": sum(line.startswith("-") for line in body),
+        }
     if not lines and not notice:
         kind = "unchanged"
     return {
         "kind": kind, "patch": lines, "truncated": truncated, "notice": notice,
-        "added": sum(line.startswith("+") for line in body),
-        "removed": sum(line.startswith("-") for line in body),
+        **counts,
     }
 
 
@@ -148,7 +208,9 @@ def initial_diffs(files, repositories, heads, selected):
     for file in ordered[:8]:
         name, path = file["repository"], file["path"]
         filename = path if name == "." else path.removeprefix(name + "/")
-        diff = {"path": path, **patch(repositories[name], filename, file["status"], heads[name])}
+        diff = {"path": path, **patch(
+            repositories[name], filename, file["status"], heads[name], file.get("stats")
+        )}
         remaining -= len(json.dumps(diff, ensure_ascii=True))
         if remaining < 0 and diffs:
             break
@@ -211,6 +273,7 @@ def changes(workspace, names, request):
             state, heads[name], _, _ = repo_state(repo, name, names[name], files)
             result["repositories"].append(state)
         result["truncated"] |= cut
+        visible = []
         for state, file in files:
             path = prefix + file
             if path.rstrip("/") in repositories:
@@ -218,14 +281,22 @@ def changes(workspace, names, request):
             if requested:
                 if path == requested:
                     head = read_git(repo, "rev-parse", "--verify", "HEAD")
-                    result["diff"] = {"path": path, **patch(repo, file, state, head)}
+                    stats = diff_stats(repo, [(state, file)], head)
+                    result["diff"] = {"path": path, **patch(repo, file, state, head, stats.get(file))}
                     return result
                 continue
             path_bytes += len(os.fsencode(path))
             if len(result["files"]) == 200 or path_bytes > 48 * 1024:
                 result["truncated"] = True
                 break
-            result["files"].append({"path": path, "status": state, "repository": name})
+            entry = {"path": path, "status": state, "repository": name}
+            result["files"].append(entry)
+            visible.append((file, entry))
+        if visible:
+            stats = diff_stats(repo, [(entry["status"], file) for file, entry in visible], heads[name])
+            for file, entry in visible:
+                if file in stats:
+                    entry["stats"] = stats[file]
     if not requested:
         result["diffs"] = initial_diffs(result["files"], repositories, heads, request.get("selected"))
     return result

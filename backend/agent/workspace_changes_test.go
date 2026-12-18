@@ -37,7 +37,7 @@ func TestWorkspaceChangesReadsExistingTaskWorktreeInsideVM(t *testing.T) {
 			}
 			fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")
 		case strings.Contains(command, " 'run'"):
-			fmt.Fprint(stdout, `{"files":[{"path":"notes.txt","status":"??"}],"truncated":false}`)
+			fmt.Fprint(stdout, `{"files":[{"path":"notes.txt","status":"??","stats":{"added":4,"removed":0}}],"truncated":false}`)
 		case strings.Contains(command, " 'stop'"):
 			_, _ = io.Copy(io.Discard, input)
 			fmt.Fprint(stdout, `{}`)
@@ -53,5 +53,8 @@ func TestWorkspaceChangesReadsExistingTaskWorktreeInsideVM(t *testing.T) {
 	result, err := engine.WorkspaceChanges(t.Context(), record.ID, WorkspaceGitRequest{})
 	if err != nil || len(result.Files) != 1 || result.Files[0].Path != "notes.txt" || result.Truncated {
 		t.Fatalf("worktree inspection: %+v, %v", result, err)
+	}
+	if stats := result.Files[0].Stats; stats == nil || stats.Added != 4 || stats.Removed != 0 || stats.Binary {
+		t.Fatalf("worktree line counts: %+v", stats)
 	}
 }

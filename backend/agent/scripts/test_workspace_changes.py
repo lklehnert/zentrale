@@ -38,9 +38,12 @@ class WorkspaceChangesTest(unittest.TestCase):
 
         listing = changes(self.repo, {".": False}, {})
         self.assertEqual(listing["files"], [
-            {"path": "removed.txt", "status": " D", "repository": "."},
-            {"path": "settings.txt", "status": "MM", "repository": "."},
-            {"path": added, "status": "??", "repository": "."},
+            {"path": "removed.txt", "status": " D", "repository": ".",
+             "stats": {"added": 0, "removed": 1}},
+            {"path": "settings.txt", "status": "MM", "repository": ".",
+             "stats": {"added": 1, "removed": 1}},
+            {"path": added, "status": "??", "repository": ".",
+             "stats": {"added": 1, "removed": 0}},
         ])
         diff = changes(self.repo, {".": False}, {"path": "settings.txt"})["diff"]
         self.assertIn("-original\n+current", diff["patch"])
@@ -56,9 +59,36 @@ class WorkspaceChangesTest(unittest.TestCase):
         with patch("workspace_changes.time.monotonic", return_value=0):
             listing = changes(self.repo, {".": False}, {"selected": "notes-11.txt"})
         self.assertEqual(len(listing["files"]), 12)
+        self.assertTrue(all(file["stats"] == {"added": 1, "removed": 0}
+                            for file in listing["files"]))
         self.assertEqual(len(listing["diffs"]), 8)
         self.assertEqual(listing["diffs"][0]["path"], "notes-11.txt")
         self.assertFalse(listing["truncated"])
+
+    def test_numstat_covers_large_patches_binary_and_metadata_changes(self):
+        self.git("update-index", "--chmod=+x", "settings.txt")
+        filename = "new\tlines.txt"
+        (self.repo / filename).write_text("a long line of text\n" * 5000)
+        (self.repo / "binary.dat").write_bytes(b"\0binary")
+        listing = changes(self.repo, {".": False}, {"selected": filename})
+        stats = {file["path"]: file["stats"] for file in listing["files"]}
+        self.assertEqual(stats["settings.txt"], {"added": 0, "removed": 0})
+        self.assertEqual(stats["binary.dat"], {"added": 0, "removed": 0, "binary": True})
+        self.assertEqual(stats[filename], {"added": 5000, "removed": 0})
+        diff = changes(self.repo, {".": False}, {"path": filename})["diff"]
+        self.assertEqual(diff, listing["diffs"][0])
+        self.assertEqual(diff["notice"], "worktree_truncated")
+        self.assertEqual(diff["added"], 5000)
+
+    def test_file_added_to_a_repository_without_commits(self):
+        self.git("checkout", "--orphan", "new")
+        filename = "-"
+        (self.repo / filename).write_text("text with no ending newline")
+        self.git("add", "--", filename)
+        listing = changes(self.repo, {".": False}, {"selected": filename})
+        entry = next(file for file in listing["files"] if file["path"] == filename)
+        self.assertEqual(entry["stats"], {"added": 1, "removed": 0})
+        self.assertIn("+text with no ending newline", listing["diffs"][0]["patch"])
 
     def test_git_uses_no_repo_configured_fsmonitor_or_external_diff(self):
         hook = self.repo / "hook"

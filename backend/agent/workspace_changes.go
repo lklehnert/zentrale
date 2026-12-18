@@ -19,9 +19,16 @@ import (
 var workspaceChangesScript string
 
 type WorkspaceChangedFile struct {
-	Path       string `json:"path"`
-	Status     string `json:"status"`
-	Repository string `json:"repository"`
+	Path       string              `json:"path"`
+	Status     string              `json:"status"`
+	Repository string              `json:"repository"`
+	Stats      *WorkspaceDiffStats `json:"stats,omitempty"`
+}
+
+type WorkspaceDiffStats struct {
+	Added   int  `json:"added"`
+	Removed int  `json:"removed"`
+	Binary  bool `json:"binary,omitempty"`
 }
 
 type WorkspaceRepository struct {
