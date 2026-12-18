@@ -314,6 +314,13 @@ class StreamingTests(unittest.TestCase):
             patch.object(runner.os, "write", side_effect=write),
         ):
             self.assertEqual(runner.run_invocation(self.job), 125)
+            # The input pump can finish after the status has been returned.
+            # Let it publish EOF before restoring stdin and removing the mailbox.
+            deadline = time.monotonic() + 3
+            while not (self.job / "stdin.eof").exists():
+                if time.monotonic() >= deadline:
+                    self.fail("stdin pump did not finish")
+                time.sleep(0.001)
         self.assertIn(b"missing guest runtime", diagnostic)
 
     def test_old_client_exits_when_recovery_replaces_its_supervisor(self):

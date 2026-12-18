@@ -517,7 +517,12 @@ for (const variant of [
 
     await expect(dialog).toHaveCount(1);
 
-    await dialog.getByRole("searchbox").fill(models[0].id);
+    await dialog
+      .getByRole("textbox", {
+        name: label("Modelle suchen", "Search models"),
+        exact: true,
+      })
+      .fill(models[0].id);
 
     await expect(dialog.getByRole("option")).toHaveCount(1);
 
