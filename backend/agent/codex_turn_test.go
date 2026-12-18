@@ -277,6 +277,14 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		}
 		step := requests.Add(1)
 		input := string(request.Input)
+		const shareRule = "DomainShare combines all search terms with AND"
+		if step == 1 && (!strings.Contains(string(request.Tools), `"share_search"`) ||
+			!strings.Contains(string(request.Tools), shareRule)) {
+			t.Error("the DomainShare tool did not explain how it combines search terms")
+		}
+		if step == 3 && !strings.Contains(input, shareRule) {
+			t.Error("resuming the short chat did not explain how DomainShare combines search terms")
+		}
 		if !strings.Contains(input, "Use private file shares and curated references only when the user asks you to use them or the task clearly depends") {
 			t.Errorf("short chat missed the file-share policy at step %d", step)
 		}
@@ -333,6 +341,12 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 	engine, _ := testEngine(t, providers.New())
 	owner := addTestChatUser(t, engine, "codex-migration")
 	chat := createTestShortChat(t, engine, owner)
+	token := "domainshare-fixture-token"
+	if _, err := engine.SaveFileShare(FileShareConfig{
+		Name: "Fixture documents", Protocol: "domainshare", Endpoint: "https://files.example.org",
+	}, &token); err != nil {
+		t.Fatal(err)
+	}
 	if err := engine.Store.Patch("provider", "main-provider", map[string]any{
 		"kind": "openrouter", "baseUrl": server.URL + "/v1", "credential": "fixture",
 	}); err != nil {

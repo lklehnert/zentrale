@@ -138,6 +138,10 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 Use private file shares and curated references only when the user asks you to use them or the task clearly depends on specific internal material likely to be there.
 When a lookup is needed, use known paths or focused search terms. Once you have enough information, use it to complete the request.
 When asked to do work, use commentary for progress updates and keep working while useful, authorized steps remain. Finish when you have delivered the requested result or can name the concrete blocker. After context compaction, check the latest request and pick up the remaining work before finishing.`
+		// Codex resumes existing threads with their saved dynamic tool descriptions.
+		if slices.ContainsFunc(tools, func(tool providers.Tool) bool { return tool.Name == shareSearchToolName }) {
+			instructions += "\n" + domainShareSearchHelp
+		}
 		if mailTurn {
 			instructions += "\nKeep the final answer concise and use the user's language. If clarification is needed, include the question in your final answer."
 		}

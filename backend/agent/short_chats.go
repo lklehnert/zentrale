@@ -15,6 +15,8 @@ import (
 
 const maxChatTextBytes = 64 << 10
 const defaultShortChatName = "New chat"
+const shareSearchToolName = "share_search"
+const domainShareSearchHelp = "DomainShare combines all search terms with AND. Each term must match a word prefix in the name, path, or indexed content of the same file. Run separate queries for alternatives."
 
 func (engine *Engine) CreateShortChat(ownerID, name string) (domain.Agent, error) {
 	return engine.CreateShortChatWithModel(ownerID, name, domain.ModelChoice{})
@@ -145,10 +147,12 @@ func (engine *Engine) shortChatTools(chatID string) []providers.Tool {
 				shareIDHelp = "Use " + indexed[0] + " for the available indexed share"
 			}
 			tools = append(tools, providers.Tool{
-				Name: "share_search", Description: "Search DomainShare by filename and content for a specific internal source needed for the request. Returns original paths and textPath for indexed formats.",
+				Name: shareSearchToolName,
+				Description: "Search DomainShare for a specific internal source needed for the request. " +
+					domainShareSearchHelp + " Returns original paths and textPath for indexed formats.",
 				Schema: objectSchema(map[string]any{
 					"shareId": textProperty(shareIDHelp),
-					"query":   textProperty("Search terms"),
+					"query":   textProperty("Space-separated search terms"),
 					"cursor":  textProperty("Optional nextCursor from a previous search with the same query"),
 				}, "shareId", "query"),
 			})
@@ -195,7 +199,7 @@ func (engine *Engine) shortChatTool(ctx context.Context, chat domain.Agent, call
 			return nil, chatShareActionError(err, "could not list this share path")
 		}
 		return entries, nil
-	case "share_search":
+	case shareSearchToolName:
 		reportPhase("searching_shares")
 		results, err := engine.SearchChatFiles(ctx, chat.ID, shareID, stringArg(call.Arguments, "query"), stringArg(call.Arguments, "cursor"))
 		if err != nil {
