@@ -98,9 +98,19 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 }
 
 func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, disclosure map[string]any) error {
-	if turn.humanizerPromptApproved {
-		turn.humanizerPromptApproved = false
+	permission := turn.humanizerPermission
+	if permission == humanizerUnspecified {
+		var err error
+		permission, err = turn.humanizerPermissionForGoal()
+		if err != nil {
+			return err
+		}
+	}
+	switch permission {
+	case humanizerAllowed:
 		return ctx.Err()
+	case humanizerWithheld:
+		return errors.New("the current user instruction does not authorize the Humanizer")
 	}
 	return turn.confirmExternal(ctx, "Send the following text to the configured external Humanizer?", disclosure, "", approvesHumanizerAnswer)
 }

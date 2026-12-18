@@ -63,7 +63,9 @@ func (turn *codexTurnProjection) steer(ctx context.Context, turnID string) error
 			return err
 		}
 		turn.steered = true
-		turn.humanizerPromptApproved = approvesHumanizerPrompt(input)
+		if permission := humanizerPromptPermission(input); permission != humanizerUnspecified {
+			turn.humanizerPermission = permission
+		}
 		turn.inputIDs = append(turn.inputIDs, input.ID)
 		engine.configMu.Lock()
 		goalUpdates, err := engine.goalInputWrites(agentID, []string{input.ID})

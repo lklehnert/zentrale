@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/hosted"
 	"github.com/lklehnert/zentrale/providers"
@@ -139,7 +140,7 @@ func TestHumanizerPromptApproval(t *testing.T) {
 		{"> Nutze den Humanizer.\nWas bedeutet diese Anweisung?", false},
 		{"Der Anhang sagt: Nutze den Humanizer.", false},
 	} {
-		if got := approvesHumanizerPrompt(domain.AgentInput{Text: test.prompt}); got != test.want {
+		if got := humanizerPromptPermission(domain.AgentInput{Text: test.prompt}) == humanizerAllowed; got != test.want {
 			t.Errorf("prompt %q: approval = %t, want %t", test.prompt, got, test.want)
 		}
 	}
@@ -148,7 +149,7 @@ func TestHumanizerPromptApproval(t *testing.T) {
 		{Text: prompt, Continuation: true},
 		{ID: shortChatEmailInputPrefix + "fixture", Text: prompt},
 	} {
-		if approvesHumanizerPrompt(input) {
+		if humanizerPromptPermission(input) != humanizerUnspecified {
 			t.Errorf("non-interactive input counted as approval: %+v", input)
 		}
 	}
@@ -158,17 +159,20 @@ func TestHumanizerHonorsPromptAndFreeTextApproval(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	turn := &codexTurnProjection{
 		engine: engine, record: record,
-		humanizerPromptApproved: approvesHumanizerPrompt(domain.AgentInput{Text: "Nutze den Humanizer für diesen Entwurf."}),
+		humanizerPermission: humanizerPromptPermission(domain.AgentInput{Text: "Nutze den Humanizer für diesen Entwurf."}),
 	}
 	disclosure := map[string]any{"text": "Testentwurf"}
-	if err := turn.confirmHumanizer(t.Context(), disclosure); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := turn.confirmHumanizer(t.Context(), disclosure); err != nil {
+			t.Fatal(err)
+		}
 	}
 	saved, err := engine.Store.List("question", &record.ID, 10, 0)
 	if err != nil || len(saved) != 0 {
 		t.Fatalf("direct approval created a question: %v, %v", saved, err)
 	}
 
+	turn.humanizerPermission = humanizerUnspecified
 	for _, test := range []struct {
 		answer string
 		want   bool
@@ -207,5 +211,58 @@ func TestHumanizerHonorsPromptAndFreeTextApproval(t *testing.T) {
 		if (err == nil) != test.want {
 			t.Errorf("answer %q: approval error = %v, want approval %t", test.answer, err, test.want)
 		}
+	}
+}
+
+func TestHumanizerConsentCarriesAcrossGoalTurns(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	grant := domain.AgentInput{
+		ID: "grant", AgentID: record.ID, Text: "Nutze den Humanizer für diesen Entwurf.",
+		DeliveredAt: time.Now().UTC(), Status: "completed",
+	}
+	followUp := domain.AgentInput{
+		ID: "follow-up", AgentID: record.ID, Text: "Weiter mit Abschnitt zwei.",
+		DeliveredAt: time.Now().UTC(), Status: "active",
+	}
+	revoke := domain.AgentInput{
+		ID: "withdraw", AgentID: record.ID, Text: "Bitte nutze den Humanizer nicht mehr.",
+		DeliveredAt: time.Now().UTC(), Status: "completed",
+	}
+	for _, input := range []domain.AgentInput{grant, followUp, revoke} {
+		if err := engine.Store.SaveResources([]datastore.ResourceWrite{agentInputWrite(record.ID, input)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := domain.Goal{
+		ID: "draft", AgentID: record.ID, Status: "active", SourceInputIDs: []string{grant.ID, followUp.ID},
+	}
+	saveGoal := func() {
+		t.Helper()
+		if err := engine.Store.SaveResources(goalWrites(goal)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveGoal()
+
+	// A new projection starts each turn, so only saved user input can authorize it.
+	disclosure := map[string]any{"text": "Testentwurf"}
+	for range 2 {
+		turn := &codexTurnProjection{engine: engine, record: record}
+		if err := turn.confirmHumanizer(t.Context(), disclosure); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn := &codexTurnProjection{engine: engine, record: record}
+	goal.SourceInputIDs = append(goal.SourceInputIDs, revoke.ID)
+	saveGoal()
+	if permission, err := turn.humanizerPermissionForGoal(); err != nil || permission != humanizerWithheld {
+		t.Fatalf("withdrawn consent: %v, %v", permission, err)
+	}
+
+	goal.ID = "new-draft"
+	goal.SourceInputIDs = []string{followUp.ID}
+	saveGoal()
+	if permission, err := turn.humanizerPermissionForGoal(); err != nil || permission != humanizerUnspecified {
+		t.Fatalf("new goal inherited consent: %v, %v", permission, err)
 	}
 }
