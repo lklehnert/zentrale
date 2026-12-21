@@ -251,7 +251,6 @@ export const english: Record<string, string> = {
   "Nebenunterhaltung wird geöffnet …": "Opening side conversation …",
   "Nebenunterhaltung beendet. Für weitere Fragen den Drawer neu öffnen.":
     "Side conversation ended. Reopen the drawer for more questions.",
-  "Nur lesender Zugriff · temporär": "Read-only access · temporary",
   "Die Nebenfrage darf höchstens 16000 Bytes lang sein.":
     "The side question must not exceed 16000 bytes.",
   "Ungültige Antwort der Nebenunterhaltung.":

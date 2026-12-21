@@ -7,7 +7,7 @@ import type { ModelSelection } from "./model-selection";
 import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
 import { AgentInbox } from "./agent-inbox";
-import { ChatInput } from "./chat-input";
+import { ChatInput, ChatInputBar } from "./chat-input";
 import { Icon } from "./icons";
 import { useComposerAttachments } from "./composer-attachments";
 import { SideConversation } from "./side-conversation";
@@ -169,11 +169,9 @@ export const AgentComposer = memo(function AgentComposer({
       value={prompt}
       onChange={editPrompt}
       autoFocus={autoFocus}
-      compact
       isDisabled={attachments.uploading || (shortChat && action.busy)}
       isReadOnly={!shortChat && action.busy}
       label={t(shortChat ? "Nachricht" : "Aufgabe oder neue Instruktion")}
-      placeholder={t("Schreib eine Nachricht …")}
       onPaste={attachments.paste}
       onKeyDown={(event) => {
         if (
@@ -334,7 +332,13 @@ export const AgentComposer = memo(function AgentComposer({
               <Icon name="down" className="size-3.5" />
             </Button>
           )}
-          <div className="flex items-end gap-1 rounded-2xl border border-border bg-surface-secondary p-1.5 focus-within:border-accent">
+          <ChatInputBar
+            sendLabel={t("Nachricht senden")}
+            isSendDisabled={
+              !hasMessage || attachments.restoring || attachments.uploading
+            }
+            isSending={action.busy}
+          >
             <Button
               isIconOnly
               variant="ghost"
@@ -358,19 +362,7 @@ export const AgentComposer = memo(function AgentComposer({
                 {renderInput}
               </ComposerCommandMenu>
             )}
-            <Button
-              isIconOnly
-              type="submit"
-              aria-label={t("Nachricht senden")}
-              isDisabled={
-                !hasMessage || attachments.restoring || attachments.uploading
-              }
-              isPending={action.busy}
-              className="min-h-11 min-w-11 shrink-0 rounded-xl"
-            >
-              <Icon name="send" />
-            </Button>
-          </div>
+          </ChatInputBar>
         </div>
       </form>
       {!shortChat && sideQuestion !== null && (

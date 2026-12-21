@@ -12,7 +12,8 @@ import { createPortal } from "react-dom";
 
 import { AgentConversation } from "./agent-conversation";
 import { useAPI } from "./api";
-import { ChatInput } from "./chat-input";
+import { ChatInput, ChatInputBar } from "./chat-input";
+import { FullscreenDialogHeader } from "./fullscreen-dialog";
 import type { Message } from "./generated";
 import { Icon } from "./icons";
 import { useI18n } from "./preferences";
@@ -265,21 +266,11 @@ export function SideConversation({
         }
       }}
     >
-      <header className="shrink-0 border-b border-border px-4 py-3">
-        <div className="mx-auto flex w-full max-w-[96rem] items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id={heading} className="font-semibold">
-              {t("Nebenfrage (/side)")}
-            </h2>
-            <p className="text-xs text-muted">
-              {t("Nur lesender Zugriff · temporär")}
-            </p>
-          </div>
-          <Button variant="ghost" className="min-h-11" onPress={onClose}>
-            {t("Schließen")}
-          </Button>
-        </div>
-      </header>
+      <FullscreenDialogHeader
+        title={t("Nebenfrage (/side)")}
+        titleId={heading}
+        onClose={onClose}
+      />
       <div
         ref={scroll}
         role="region"
@@ -335,7 +326,7 @@ export function SideConversation({
           event.stopPropagation();
           submit(question);
         }}
-        className="shrink-0 bg-surface px-4 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        className="shrink-0 bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       >
         <div className="relative mx-auto max-w-[96rem]">
           {!following && (
@@ -351,11 +342,13 @@ export function SideConversation({
             </Button>
           )}
           <Failure message={error} />
-          <div className="flex items-end gap-3">
+          <ChatInputBar
+            sendLabel={t("Nebenfrage senden")}
+            isSendDisabled={state !== "ready" || busy || !question.trim()}
+          >
             <ChatInput
               autoFocus
               label={t("Frage zum Hauptthread")}
-              placeholder={t("Was möchtest du wissen?")}
               value={question}
               onChange={setQuestion}
               isDisabled={state === "closed"}
@@ -370,16 +363,7 @@ export function SideConversation({
                 }
               }}
             />
-            <Button
-              isIconOnly
-              type="submit"
-              className="min-h-11 min-w-11 shrink-0"
-              aria-label={t("Nebenfrage senden")}
-              isDisabled={state !== "ready" || busy || !question.trim()}
-            >
-              <Icon name="arrow" />
-            </Button>
-          </div>
+          </ChatInputBar>
         </div>
       </form>
     </section>,

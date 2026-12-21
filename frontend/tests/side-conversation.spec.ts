@@ -130,14 +130,28 @@ test("/side answers in a temporary drawer without steering the main agent", asyn
     "Was meldet der Prüfagent?",
   );
 
-  await drawer
-    .getByRole("textbox", { name: "Frage zum Hauptthread" })
-    .fill("Und welcher Test?");
-  await drawer.getByRole("button", { name: "Nebenfrage senden" }).click();
+  const sideComposer = drawer.getByRole("textbox", {
+    name: "Frage zum Hauptthread",
+  });
+  await expect(sideComposer).toHaveAttribute("rows", "1");
+  await expect(sideComposer).toHaveAttribute(
+    "placeholder",
+    "Schreib eine Nachricht …",
+  );
+  await sideComposer.fill("Und welcher Test?");
+  const sideSend = drawer.getByRole("button", { name: "Nebenfrage senden" });
+  await expect(sideSend).toHaveCSS(
+    "border-radius",
+    await send.evaluate((button) => getComputedStyle(button).borderRadius),
+  );
+  await sideSend.click();
   await expect.poll(() => fixture.questions.length).toBe(2);
   expect(fixture.connections).toHaveLength(1);
 
-  await drawer.getByRole("button", { name: "Schließen", exact: true }).click();
+  const close = drawer.getByRole("button", { name: "Schließen", exact: true });
+  await expect(close).toHaveText("");
+  await expect(close.locator("svg")).toBeVisible();
+  await close.click();
   await expect(drawer).toHaveCount(0);
   await expect.poll(fixture.closed).toBe(1);
 
@@ -165,7 +179,7 @@ test("side conversation controls follow the selected UI language", async ({
       width: 390,
       height: 844,
     });
-  await expect(drawer).toContainText("Read-only access · temporary");
+  await expect(drawer).not.toContainText("Read-only access · temporary");
   await expect(
     drawer.getByRole("textbox", {
       name: "Question about the main thread",
