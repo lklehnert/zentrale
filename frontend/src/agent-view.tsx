@@ -38,11 +38,24 @@ import { ActionsMenu } from "./actions-menu";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
 import { ChangeReview } from "./change-review";
-import { FullscreenDialogAction } from "./fullscreen-dialog";
+import {
+  FullscreenDialogAction,
+  fullscreenActionClass,
+} from "./fullscreen-dialog";
 import { usePaletteCommands, type PaletteCommand } from "./command-palette";
 import { jumpToTaskItem, TaskRecap } from "./task-recap";
 import { useSessionUser } from "./session";
 import { TaskSources } from "./task-sources";
+
+const goalStatusColors: Record<string, string> = {
+  active: "text-accent",
+  reviewing: "text-violet-700 dark:text-violet-300",
+  paused: "text-amber-700 dark:text-amber-300",
+  blocked: "text-danger",
+  budgetLimited: "text-orange-700 dark:text-orange-300",
+  usageLimited: "text-orange-700 dark:text-orange-300",
+  complete: "text-green-700 dark:text-green-300",
+};
 
 export function AgentView({
   agentId,
@@ -180,18 +193,20 @@ export function AgentView({
   const goalLabel = goalStatus
     ? t(goalStatusLabels[goalStatus] ?? goalStatus)
     : t("Kein Codex-Ziel");
+  const goalShortcutLabel = `${t("Zielstatus")} · ${goalLabel}`;
   const goalShortcut = project && data && current?.role === "main" && (
     <Button
-      size="sm"
+      isIconOnly
       variant="ghost"
-      className="min-h-11 max-w-[34%] shrink-0 gap-1 px-2 text-xs text-muted"
-      aria-label={`${t("Zielstatus")} · ${goalLabel}`}
+      className={fullscreenActionClass}
+      aria-label={goalShortcutLabel}
+      render={(props) => <button {...props} title={goalShortcutLabel} />}
       onPress={() => setChatDialog("recap")}
     >
-      <Icon name="goal" className="size-4" />
-      <span className="truncate" title={codexGoal?.objective ?? goalLabel}>
-        {goalLabel}
-      </span>
+      <Icon
+        name="goal"
+        className={`size-4 ${goalStatusColors[goalStatus] ?? "text-muted"}`}
+      />
     </Button>
   );
   const reviewShortcut = canReview ? (

@@ -261,11 +261,17 @@ for (const english of [false, true])
         .getByRole("button", {
           name: new RegExp("^" + label("Zielstatus", "Goal status") + " · "),
         });
-      await expect(goalShortcut).toHaveAccessibleName(
-        label(
-          "Zielstatus · Abschluss wird geprüft",
-          "Goal status · Completion under review",
-        ),
+      const reviewingLabel = label(
+        "Zielstatus · Abschluss wird geprüft",
+        "Goal status · Completion under review",
+      );
+      await expect(goalShortcut).toHaveAccessibleName(reviewingLabel);
+      await expect(goalShortcut).toHaveAttribute("title", reviewingLabel);
+      await expect(goalShortcut).toHaveText("");
+      const goalIcon = goalShortcut.locator("svg");
+      await expect(goalIcon).toBeVisible();
+      const reviewingColor = await goalIcon.evaluate(
+        (icon) => getComputedStyle(icon).color,
       );
       const openRecap = async () => {
         await page
@@ -340,6 +346,9 @@ for (const english of [false, true])
       await expect(goalShortcut).toHaveAccessibleName(
         label("Zielstatus · Aktiv", "Goal status · Active"),
       );
+      await expect
+        .poll(() => goalIcon.evaluate((icon) => getComputedStyle(icon).color))
+        .not.toBe(reviewingColor);
       await expect(
         page.getByText(
           label(
