@@ -68,13 +68,15 @@ func TestCodexExecutorNetworkFollowsProjectGitSource(t *testing.T) {
 			}
 			return
 		}
-		stream, err := workspace.sshTunnel(ctx, "true")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer stream.Close()
-		if network := <-staged; !network {
-			t.Fatal("the guest SSH stream was staged with networking disabled")
+		for _, network := range []bool{false, true} {
+			stream, err := workspace.sshTunnel(ctx, "true", network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			if actual := <-staged; actual != network {
+				t.Fatalf("guest process network=%t, want %t", actual, network)
+			}
 		}
 	}
 	check(false, false)

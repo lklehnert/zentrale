@@ -28,10 +28,14 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 	if record.ProjectID != "" && record.ChatOwnerID == "" && tunnel != nil {
 		servers["ssh"] = codexMCPServer(turn, "ssh", agentSSHTools,
 			func(ctx context.Context, name string, args map[string]any) (any, error) {
-				if name == agentSSHKnownHosts {
+				switch name {
+				case agentSSHKnownHosts:
 					return engine.editAgentSSHKnownHosts(record.ID, args)
+				case agentGitToolName:
+					return engine.runAgentGit(ctx, record, tunnel, args)
+				default:
+					return engine.runAgentSSH(ctx, record, tunnel, args)
 				}
-				return engine.runAgentSSH(ctx, record, tunnel, args)
 			})
 		session.MCPServers = append(session.MCPServers, "ssh")
 	}

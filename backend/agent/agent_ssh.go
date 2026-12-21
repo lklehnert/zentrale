@@ -26,13 +26,14 @@ var agentSSHTools = []providers.Tool{{
 	Name: "ssh_exec",
 	Description: "Run a non-interactive command on an SSH destination the user asks you to use. " +
 		"Connects via the project VM with this agent's own SSH identity and returns combined output and an exit code. " +
-		"The destination account must authorize the agent's public key, shown under SSH access in its menu.",
+		"The destination account must authorize the agent's public key, shown under SSH access in its menu. " +
+		"For Git packet transfers with this identity, use ssh_git.",
 	Schema: objectSchema(map[string]any{
 		"target":         textProperty("SSH destination, user@host or user@host:port"),
 		"command":        textProperty("Command to run on the SSH destination"),
 		"timeoutSeconds": integerProperty(1, 1700),
 	}, "target", "command"),
-}, {
+}, agentGitTool, {
 	Name: agentSSHKnownHosts,
 	Description: "Read, replace, or remove one entry in this agent's own SSH known_hosts. " +
 		"Use read to inspect the stored key after a mismatch. After a trusted rebuild, use set with the verified host key or remove the stale entry to learn the host key on the next successful sign-in.",
@@ -117,51 +118,59 @@ func parseAgentSSHAddress(value string) (agentSSHAddress, error) {
 	return agentSSHAddress{user: user, host: host, port: strconv.FormatUint(number, 10)}, nil
 }
 
-type sshTunnel func(context.Context, string) (*remote.Process, error)
+type sshTunnel func(ctx context.Context, command string, network bool) (*remote.Process, error)
 
 func (engine *Engine) runAgentSSH(ctx context.Context, record domain.Agent, tunnel sshTunnel, args map[string]any) (any, error) {
 	address, err := parseAgentSSHAddress(stringArg(args, "target"))
 	if err != nil {
 		return nil, err
 	}
-	var project domain.Project
-	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
-		return nil, err
-	}
-	if project.Archived {
-		return nil, errors.New("the project is archived")
-	}
 	command := stringArg(args, "command")
 	if strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) {
 		return nil, errors.New("an SSH command is required")
 	}
+	ctx, cancel := agentSSHTimeout(ctx, args)
+	defer cancel()
+	config, confirmHost, err := engine.prepareAgentSSH(record, address)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := tunnel(ctx, remote.SSHStreamCommand(address.host, address.port), true)
+	if err != nil {
+		return nil, err
+	}
+	return remote.RunSSHCommand(ctx, stream, net.JoinHostPort(address.host, address.port), config, confirmHost, command)
+}
+
+func agentSSHTimeout(ctx context.Context, args map[string]any) (context.Context, context.CancelFunc) {
 	timeout := 300.0
 	if seconds, ok := args["timeoutSeconds"].(float64); ok {
 		timeout = min(max(seconds, 1), 1700)
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout*float64(time.Second)))
-	defer cancel()
+	return context.WithTimeout(ctx, time.Duration(timeout*float64(time.Second)))
+}
+
+func (engine *Engine) prepareAgentSSH(record domain.Agent, address agentSSHAddress) (*ssh.ClientConfig, func() error, error) {
+	var project domain.Project
+	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
+		return nil, nil, err
+	}
+	if project.Archived {
+		return nil, nil, errors.New("the project is archived")
+	}
 	signer, err := engine.agentSSHSigner(record.ID, false, true)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	signers := []ssh.Signer{signer}
 	if compatible, err := engine.agentSSHSigner(record.ID, true, false); err == nil {
 		signers = append(signers, compatible)
 	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return nil, nil, err
 	}
 	config := &ssh.ClientConfig{User: address.user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signers...)}}
 	confirmHost, err := engine.agentSSHHostTrust(record.ID, address.hostKeyID(), config)
-	if err != nil {
-		return nil, err
-	}
-
-	stream, err := tunnel(ctx, remote.SSHStreamCommand(address.host, address.port))
-	if err != nil {
-		return nil, err
-	}
-	return remote.RunSSHCommand(ctx, stream, net.JoinHostPort(address.host, address.port), config, confirmHost, command)
+	return config, confirmHost, err
 }
 
 func (engine *Engine) agentSSHHostTrust(agentID, host string, config *ssh.ClientConfig) (func() error, error) {

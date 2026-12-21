@@ -78,6 +78,7 @@ const toolLabels: Record<string, string> = {
   read_repository: "GitHub-Repository lesen",
   write_repository: "GitHub-Repository ändern",
   ssh_exec: "SSH-Befehl ausführen",
+  ssh_git: "Git über SSH ausführen",
   ssh_known_hosts: "SSH-Hostschlüssel verwalten",
   clone_source: "Quelle klonen",
   source_git: "Git ausführen",

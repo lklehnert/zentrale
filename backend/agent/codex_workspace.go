@@ -134,10 +134,13 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		cleanup()
 	}}
 	if !readOnly {
-		workspace.sshTunnel = func(ctx context.Context, relayCommand string) (*remote.Process, error) {
+		workspace.sshTunnel = func(ctx context.Context, relayCommand string, network bool) (*remote.Process, error) {
 			relay := remote.Execution{
 				AgentID: record.ID, ProjectID: project.ID, Workspace: project.Directory,
-				VMCommand: relayCommand, Network: true, ProtocolIO: true,
+				VMCommand: relayCommand, Network: network, ProtocolIO: true,
+			}
+			if !network {
+				relay.TaskWorktreeID, relay.TaskCheckoutPath = record.TaskWorktreeID, taskCheckoutPath(project)
 			}
 			command, _, err := engine.sandboxWithRecovery(ctx, connection, machine, relay, false)
 			if err != nil {

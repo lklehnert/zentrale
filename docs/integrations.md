@@ -250,6 +250,13 @@ host-wide SSH-to-HTTPS rewrites for that repository. Agent commands and VS Code
 therefore use the same deploy key for pushes. SSH transport alone does not remove
 GitHub's restrictions on a key registered through an OAuth application.
 
+For a Git SSH destination authorized to accept the public key shown under the
+agent's **SSH access**, the agent can use `ssh_git` for `ls-remote`, `fetch`, and
+`push`. Specify the SSH repository URL and, if needed, a checkout or bare Git
+directory in the workspace. Zentrale uses the agent's existing identity and
+host-key entries. Git runs in the project VM while Zentrale handles SSH
+authentication and keeps the private key in its credential store.
+
 Older GitHub connections need one new device authorization to grant `workflow`:
 open **Settings → Git connections → GitHub → Sign in again**, and approve workflow
 access. Zentrale marks these connections in Settings. On the next project

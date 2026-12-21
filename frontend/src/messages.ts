@@ -1270,6 +1270,7 @@ Object.assign(english, {
   "SSH-Zugriff": "SSH access",
   "SSH-Zugriff des Agenten": "Agent SSH access",
   "SSH-Befehl ausführen": "Run SSH command",
+  "Git über SSH ausführen": "Run Git over SSH",
   "SSH-Hostschlüssel verwalten": "Manage SSH host keys",
   "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519":
     "Public key · ML-DSA-44 / Ed25519",

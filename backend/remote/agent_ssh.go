@@ -44,6 +44,21 @@ type SSHCommandResult struct {
 }
 
 func RunSSHCommand(ctx context.Context, stream io.ReadWriteCloser, address string, config *ssh.ClientConfig, confirmHost func() error, command string) (SSHCommandResult, error) {
+	var output limitedOutput
+	err := withSSHSession(ctx, stream, address, config, confirmHost, func(session *ssh.Session) error {
+		session.Stdout, session.Stderr = &output, &output
+		return session.Run(command)
+	})
+	result := SSHCommandResult{Output: output.String()}
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		result.ExitCode = exit.ExitStatus()
+		return result, nil
+	}
+	return result, err
+}
+
+func withSSHSession(ctx context.Context, stream io.ReadWriteCloser, address string, config *ssh.ClientConfig, confirmHost func() error, run func(*ssh.Session) error) error {
 	defer stream.Close()
 	socket, peer := net.Pipe()
 	defer socket.Close()
@@ -67,32 +82,23 @@ func RunSSHCommand(ctx context.Context, stream io.ReadWriteCloser, address strin
 			err = errors.Join(err, diagnostic)
 		default:
 		}
-		return SSHCommandResult{}, fmt.Errorf("SSH handshake with %s: %w", address, err)
+		return fmt.Errorf("SSH handshake with %s: %w", address, err)
 	}
 	_ = socket.SetDeadline(time.Time{})
 	client := ssh.NewClient(connection, channels, requests)
 	defer client.Close()
 	if confirmHost != nil {
 		if err := confirmHost(); err != nil {
-			return SSHCommandResult{}, err
+			return err
 		}
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		return SSHCommandResult{}, err
+		return err
 	}
-
-	var output limitedOutput
-	session.Stdout, session.Stderr = &output, &output
-	err = session.Run(command)
+	err = run(session)
 	if ctx.Err() != nil {
-		return SSHCommandResult{}, ctx.Err()
+		return ctx.Err()
 	}
-	result := SSHCommandResult{Output: output.String()}
-	var exit *ssh.ExitError
-	if errors.As(err, &exit) {
-		result.ExitCode = exit.ExitStatus()
-		return result, nil
-	}
-	return result, err
+	return err
 }
