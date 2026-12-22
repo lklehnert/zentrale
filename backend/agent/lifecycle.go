@@ -210,11 +210,9 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 	defer engine.workers.Done()
 	defer cancel()
 
-	const maxRecoveryAttempts = 3
-	recoveryAttempts := 0
-	completedTurn := func() { recoveryAttempts = 0 }
+	var recovery codexRecovery
 	for {
-		processedRevision, runError := engine.codexLoop(ctx, agentID, completedTurn)
+		processedRevision, runError := engine.codexLoop(ctx, agentID, recovery.reset)
 
 		engine.configMu.Lock()
 
@@ -227,7 +225,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		engine.mu.Unlock()
 
 		if runError == nil {
-			recoveryAttempts = 0
+			recovery.reset()
 		} else {
 			recover := ctx.Err() == nil && !engine.agentRemoving(agentID) &&
 				recoverableCodexFailure(runError)
@@ -235,19 +233,19 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 			if err != nil {
 				runError = errors.Join(runError, err)
 			}
-			if ready && recoveryAttempts < maxRecoveryAttempts {
-				delay := time.Duration(recoveryAttempts) * time.Second
-				recoveryAttempts++
-				engine.setRunState(agentID, "recovering_sandbox", nil)
-				engine.configMu.Unlock()
-				engine.releaseConnection(agentID)
-				timer := time.NewTimer(delay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-				case <-timer.C:
+			if ready {
+				if delay, retry := recovery.next(runError); retry {
+					engine.setRunState(agentID, "recovering_sandbox", nil)
+					engine.configMu.Unlock()
+					engine.releaseConnection(agentID)
+					timer := time.NewTimer(delay)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+					case <-timer.C:
+					}
+					continue
 				}
-				continue
 			}
 		}
 

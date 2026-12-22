@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
@@ -11,7 +12,10 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-type codexExecutorExit struct{ cause error }
+type codexExecutorExit struct {
+	cause  error
+	uptime time.Duration
+}
 
 func (failure *codexExecutorExit) Error() string {
 	if failure.cause != nil {
@@ -21,6 +25,17 @@ func (failure *codexExecutorExit) Error() string {
 }
 
 func (failure *codexExecutorExit) Unwrap() error { return failure.cause }
+
+// Only the managed executor's exit receipt can identify a lost VM. An
+// ordinary tool command may print the same text or exit with the same code.
+func (failure *codexExecutorExit) interruptedVM() bool {
+	var command *remote.CommandError
+	if errors.As(failure.cause, &command) && remote.ParseVMInvocationFailure(command.Output, command) != nil {
+		return true
+	}
+	var daemon *remote.DaemonExitError
+	return errors.As(failure.cause, &daemon) && remote.ParseVMInvocationFailure(daemon.Diagnostic, daemon) != nil
+}
 
 func recoverableCodexFailure(err error) bool {
 	var trust *remote.HostKeyError
@@ -37,6 +52,33 @@ func recoverableCodexFailure(err error) bool {
 	var daemon *remote.DaemonError
 	return errors.Is(err, codexproxy.ErrAppServerClosed) || errors.As(err, &interrupted) ||
 		errors.As(err, &daemon) && daemon.Message == "daemon generation changed; previous work must not be replayed"
+}
+
+type codexRecovery struct{ attempts int }
+
+func (r *codexRecovery) reset() { r.attempts = 0 }
+
+// Keep the three quick retries for session failures. A confirmed VM loss
+// gets a longer, bounded backoff so the supervisor can come back online.
+// Count all failures against one budget, even if the failure type changes.
+func (r *codexRecovery) next(err error) (time.Duration, bool) {
+	delays := []time.Duration{0, time.Second, 2 * time.Second}
+	var exit *codexExecutorExit
+	var interrupted *remote.VMInvocationInterrupted
+	if (errors.As(err, &exit) && exit.interruptedVM()) || errors.As(err, &interrupted) {
+		// A long tool-heavy turn can outlive several independent outages.
+		// Time waiting for a replacement workspace does not count as uptime.
+		if exit != nil && exit.uptime >= 5*time.Minute {
+			r.reset()
+		}
+		delays = []time.Duration{0, 5 * time.Second, 10 * time.Second, 30 * time.Second, 90 * time.Second, 5 * time.Minute}
+	}
+	if r.attempts >= len(delays) {
+		return 0, false
+	}
+	delay := delays[r.attempts]
+	r.attempts++
+	return delay, true
 }
 
 // Called with configMu held. Close the receipts that may have reached Codex and

@@ -75,12 +75,13 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 	}
 	defer workspace.close()
 	if workspace.executor != nil {
+		started := time.Now()
 		workspaceContext, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)
 		go func() {
 			err := workspace.executor.Wait(workspaceContext)
 			if workspaceContext.Err() == nil {
-				cancel(&codexExecutorExit{cause: err})
+				cancel(&codexExecutorExit{cause: err, uptime: time.Since(started)})
 			}
 		}()
 		ctx = workspaceContext

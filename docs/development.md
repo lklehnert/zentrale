@@ -131,10 +131,22 @@ authentication, permission and ordinary command errors remain explicit failures,
 not reasons to guess from error text or bypass approval.
 
 The native runner reports an interrupted invocation with exit 77 and a structured
-marker. This is evidence that the supervisor or VM generation was lost, **not**
-that the command never ran. Only trusted preparation consumes it for retry;
-user commands, mutations and terminal input are never automatically replayed.
+marker. This identifies a lost supervisor or VM generation. The command may
+already have run. Only idempotent preparation can replay an invocation.
 Recovery retains the VM disk and invalidates stale connection/readiness receipts.
+
+When the Codex workspace stream ends, Zentrale can reconnect and resume the
+same project thread. A private continuation asks Codex to check saved progress
+and the effects of interrupted commands. Zentrale never automatically replays
+user commands, mutations or terminal input. Unexpected executor and App Server
+exits normally allow three retries with delays of 0, 1 and 2 seconds. A
+confirmed VM interruption allows six retries with delays of 0, 5, 10, 30,
+90 and 300 seconds. Both schedules share the same attempt counter. A completed
+turn resets the count, as does a new VM interruption after at least five
+minutes of continuous executor uptime. Stopping cancels the wait. After the
+last attempt the continuation stays available for a manual retry.
+Policy rejections, host key challenges and missing or non-executable binaries
+require intervention.
 
 Codex asks the user through the conversation UI. The App Server receives the
 answer after Zentrale saves it. Legacy question answers retain their durable

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/providers"
@@ -29,30 +31,113 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestCodexRecoveryBackoff(t *testing.T) {
+	const stopped = "the Fedora MicroVM connection was interrupted; its disk is retained\n" +
+		`ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason": "supervisor_stopped"}`
+	const replaced = `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"generation_replaced"}`
+	command := func(code int, stderr string) error {
+		return &remote.CommandError{Cause: &remote.DaemonExitError{Code: code}, Output: stderr}
+	}
+	quick := []time.Duration{0, time.Second, 2 * time.Second}
+	extended := []time.Duration{0, 5 * time.Second, 10 * time.Second, 30 * time.Second, 90 * time.Second, 300 * time.Second}
+	for _, test := range []struct {
+		name   string
+		err    error
+		delays []time.Duration
+	}{
+		{"supervisor stopped", &codexExecutorExit{cause: command(77, stopped)}, extended},
+		{"generation replaced", &codexExecutorExit{cause: command(77, replaced)}, extended},
+		{"daemon diagnostic", &codexExecutorExit{cause: &remote.DaemonExitError{Code: 77, Diagnostic: stopped}}, extended},
+		{"typed interruption", &remote.VMInvocationInterrupted{Reason: "generation_replaced"}, extended},
+		{"no marker", &codexExecutorExit{cause: command(77, "connection interrupted")}, quick},
+		{"wrong exit code", &codexExecutorExit{cause: command(1, stopped)}, quick},
+		{"unknown reason", &codexExecutorExit{cause: command(77, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"unknown"}`)}, quick},
+		{"app server closed", codexproxy.ErrAppServerClosed, quick},
+		{"ordinary command", command(77, stopped), nil},
+		{"missing executor", &codexExecutorExit{cause: command(127, stopped)}, nil},
+		{"permission denied", &codexExecutorExit{cause: command(126, stopped)}, nil},
+		{"policy rejection", errors.Join(codexproxy.ErrAppServerClosed, &providers.ResponseError{Code: "cyber_policy"}), nil},
+		{"untrusted host", &codexExecutorExit{cause: &remote.HostKeyError{}}, nil},
+		{"cancelled", context.Canceled, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if recoverableCodexFailure(test.err) != (test.delays != nil) {
+				t.Fatalf("incorrect recovery decision for %v", test.err)
+			}
+			if test.delays == nil {
+				return
+			}
+			var recovery codexRecovery
+			for i, want := range test.delays {
+				if delay, ok := recovery.next(test.err); !ok || delay != want {
+					t.Fatalf("retry %d: got (%v, %v), want %v", i+1, delay, ok, want)
+				}
+			}
+			if _, retry := recovery.next(test.err); retry {
+				t.Fatal("retry limit exceeded")
+			}
+		})
+	}
+}
+
+func TestCodexRecoverySharesBudgetUntilWorkspaceIsStable(t *testing.T) {
+	var recovery codexRecovery
+	for range 3 {
+		recovery.next(codexproxy.ErrAppServerClosed)
+	}
+	exit := &codexExecutorExit{cause: &remote.VMInvocationInterrupted{Reason: "supervisor_stopped"}}
+	exit.uptime = 5*time.Minute - time.Second
+	if delay, ok := recovery.next(exit); !ok || delay != 30*time.Second {
+		t.Fatalf("switching errors reset the backoff: %v, %v", delay, ok)
+	}
+	if _, ok := recovery.next(codexproxy.ErrAppServerClosed); ok {
+		t.Fatal("an ordinary exit used an extra VM retry")
+	}
+	exit.uptime = 5 * time.Minute
+	if delay, ok := recovery.next(exit); !ok || delay != 0 {
+		t.Fatalf("a new outage inherited previous failures: %v, %v", delay, ok)
+	}
+}
+
 func TestCodexResumesProjectAfterExecutorExit(t *testing.T) {
 	t.Run("recovers after one interruption", func(t *testing.T) {
-		testCodexExecutorRecovery(t, 1, false, false)
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, vmInterrupted: true})
+	})
+	t.Run("recovers after four confirmed VM interruptions", func(t *testing.T) {
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 4, vmInterrupted: true})
+	})
+	t.Run("stop cancels the retry wait", func(t *testing.T) {
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 2, vmInterrupted: true, stopDuringWait: true})
 	})
 	t.Run("recovers after the App Server exits", func(t *testing.T) {
-		testCodexExecutorRecovery(t, 1, false, true)
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, dropAppServer: true})
 	})
-	t.Run("pauses after exhausting recovery", func(t *testing.T) {
-		testCodexExecutorRecovery(t, 4, false, false)
+	t.Run("exit 77 alone exhausts the ordinary retry limit", func(t *testing.T) {
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 4})
 	})
 	t.Run("recovers again after a completed goal turn", func(t *testing.T) {
-		testCodexExecutorRecovery(t, 3, true, false)
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 3, followGoal: true})
 	})
 }
 
-func testCodexExecutorRecovery(t *testing.T, initialInterruptions int32, followGoal, dropAppServer bool) {
+type executorRecoveryCase struct {
+	interruptions  int32
+	vmInterrupted  bool
+	stopDuringWait bool
+	followGoal     bool
+	dropAppServer  bool
+}
+
+func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 	t.Helper()
+	initialInterruptions := test.interruptions
 	binary, err := exec.LookPath("codex")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ZENTRALE_CODEX_GUEST_BINARY", binary)
 	pidFile := ""
-	if dropAppServer {
+	if test.dropAppServer {
 		dir := t.TempDir()
 		pidFile = filepath.Join(dir, "app-server.pid")
 		wrapper := filepath.Join(dir, "codex")
@@ -126,7 +211,10 @@ func testCodexExecutorRecovery(t *testing.T, initialInterruptions int32, followG
 			}()
 			if err := executor.Wait(); err != nil {
 				if ctx.Err() != nil {
-					fmt.Fprintln(stderr, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"supervisor_stopped"}`)
+					if test.vmInterrupted {
+						fmt.Fprintln(stderr, "the Fedora MicroVM connection was interrupted; its disk is retained")
+						fmt.Fprintln(stderr, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"supervisor_stopped"}`)
+					}
 					return 77
 				}
 				t.Error(err)
@@ -159,15 +247,15 @@ func testCodexExecutorRecovery(t *testing.T, initialInterruptions int32, followG
 		} else if thread.ThreadID != firstThread.Load() {
 			t.Error("recovery created a new Codex thread")
 		}
-		interrupt := step <= initialInterruptions || followGoal && step >= initialInterruptions+3
-		if step > 1 && (!followGoal || step == initialInterruptions+1) {
+		interrupt := step <= initialInterruptions || test.followGoal && step >= initialInterruptions+3
+		if step > 1 && (!test.followGoal || step == initialInterruptions+1) {
 			last := request.Messages[len(request.Messages)-1].Content
 			if !strings.Contains(last, "[Zentrale continuation]") || !strings.Contains(last, prompt) {
 				t.Errorf("request %d lost the interrupted work's context", step)
 			}
 		}
 		if interrupt {
-			if dropAppServer {
+			if test.dropAppServer {
 				if err := killCodexTestAppServer(pidFile); err != nil {
 					t.Error(err)
 					return providers.Result{}, err
@@ -181,7 +269,7 @@ func testCodexExecutorRecovery(t *testing.T, initialInterruptions int32, followG
 			<-ctx.Done()
 			return providers.Result{}, ctx.Err()
 		}
-		if followGoal {
+		if test.followGoal {
 			if step == initialInterruptions+1 {
 				return responseCalls(providers.Call{
 					ID: "start-fixture-goal", Name: "create_goal", Arguments: map[string]any{"objective": "Finish the fixture."},
@@ -191,20 +279,54 @@ func testCodexExecutorRecovery(t *testing.T, initialInterruptions int32, followG
 		}
 		return providers.Result{Text: answer}, nil
 	}))
+	events, unsubscribe := engine.Subscribe()
+	defer unsubscribe()
 	if err := engine.Prompt(record.ID, prompt); err != nil {
 		t.Fatal(err)
 	}
-	wantStatus, wantExecutions, wantRequests := "idle", int32(2), int32(2)
+	wantStatus, wantExecutions, wantRequests := "idle", initialInterruptions+1, initialInterruptions+1
 	wantMessages := []string{prompt, answer}
-	exhausted := initialInterruptions == 4 || followGoal
+	exhausted := (initialInterruptions == 4 && !test.vmInterrupted) || test.followGoal
 	if exhausted {
 		wantStatus = "error"
 		wantExecutions, wantRequests = 4, 4
 		wantMessages = []string{prompt}
 	}
-	if followGoal {
+	if test.followGoal {
 		wantExecutions, wantRequests = initialInterruptions+4, initialInterruptions+6
 		wantMessages = append(wantMessages, progress)
+	}
+	// Each restart launches a real App Server. Wait for the retry delay to
+	// finish before starting waitForAgent's separate 30-second hang guard.
+	waitForPhase := func(phase string) {
+		t.Helper()
+		timeout := time.NewTimer(time.Minute)
+		defer timeout.Stop()
+		for {
+			select {
+			case event, open := <-events:
+				if !open {
+					t.Fatal("event stream closed before recovery")
+				}
+				if event.AgentID == record.ID && event.Type == "agent_run" && strings.Contains(event.Data, `"phase":"`+phase+`"`) {
+					return
+				}
+			case <-timeout.C:
+				t.Fatalf("missing phase %s, last state: %+v", phase, engine.RunState(record.ID))
+			}
+		}
+	}
+	for range wantExecutions - 1 {
+		waitForPhase("recovering_sandbox")
+	}
+	if test.stopDuringWait {
+		if err := engine.Stop(record.ID); err != nil {
+			t.Fatal(err)
+		}
+		wantStatus, wantExecutions, wantRequests = "stopped", initialInterruptions, initialInterruptions
+		wantMessages = []string{prompt}
+	} else {
+		waitForPhase("preparing_environment")
 	}
 	if final := waitForAgent(t, engine, record.ID); final.Status != wantStatus || executions.Load() != wantExecutions || requests.Load() != wantRequests {
 		t.Fatalf("unexpected recovery result: %+v, executors=%d, requests=%d", final, executions.Load(), requests.Load())
