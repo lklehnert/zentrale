@@ -150,6 +150,56 @@ for (const mobile of [false, true]) {
   });
 }
 
+test("local code previews are read-only and fit a dark mobile dialog", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const { form, submissions } = await setup(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(attachments|workspace-file)\//.test(request.url()))
+      requests.push(request.url());
+  });
+  await form.locator('input[type="file"]').setInputFiles([
+    {
+      name: "farben.ts",
+      mimeType: "",
+      buffer: Buffer.from(
+        'export const farben = ["Rot", "Grün", "Blau"] as const;',
+      ),
+    },
+    {
+      name: "tabelle.tex",
+      mimeType: "text/plain",
+      buffer: Buffer.from("\\section{Farben}"),
+    },
+  ]);
+  await form.getByRole("button", { name: "farben.ts", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "farben.ts" });
+  const editor = dialog.locator(".monaco-editor");
+  await expect(dialog.locator('[data-mode-id="typescript"]')).toBeVisible();
+  await expect(editor).toHaveClass(/vs-dark/);
+  await expect(editor.locator("textarea").first()).toHaveJSProperty(
+    "readOnly",
+    true,
+  );
+  await expect(editor.locator(".view-lines")).toContainText("Blau");
+  expect((await editor.boundingBox())!.width).toBe(360);
+  expect(await dialog.evaluate((element) => element.scrollWidth)).toBe(360);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // TeX has no bundled Monaco tokenizer, but still gets a source viewer.
+  await form.getByRole("button", { name: "tabelle.tex", exact: true }).click();
+  const tex = page.getByRole("dialog", { name: "tabelle.tex" });
+  await expect(
+    tex.locator('[data-mode-id="plaintext"] .view-lines'),
+  ).toHaveText("\\section{Farben}");
+  await page.keyboard.press("Escape");
+  await expect(tex).toHaveCount(0);
+  expect(submissions).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
 test("the mobile draft row scrolls independently and previews Markdown without reading project files", async ({
   page,
 }) => {

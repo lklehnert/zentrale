@@ -39,6 +39,14 @@ once before `make run` (downloads the pinned CryptPad browser bundle). An HTML
 chat export includes referenced attachments; Office files in an offline export
 are downloadable rather than rendered by the Office bundle.
 
+Open GAEB 90, GAEB 2000 and GAEB DA XML files (for example `.d81`, `.p83`
+or `.x86`) directly from drafts, messages and project links. The read-only
+preview runs in the browser for files up to 20 MiB. It shows addresses,
+quantities and prices as supplied in the file. You can search by item number
+or description and download the unchanged original. The reader adapts parts
+of [Sortsys GAEB](https://github.com/stuck-lehnert/sortsys/tree/916c90de73c3fc8438720a6af8b88246efc26206/sortsys-gaeb)
+under AGPL-3.0-only.
+
 Open **[localhost:8080](http://localhost:8080)**. Set up your login, connect a model
 provider and an SSH machine, then create a project and start a conversation.
 

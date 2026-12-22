@@ -19,7 +19,8 @@ import {
 } from "./fullscreen-dialog";
 import { fileError, useFileDownload } from "./file-download";
 import { ImagePreviewContent } from "./image-preview";
-import { previewType } from "./file-preview-type";
+import { CodePreview } from "./code-preview";
+import { hasGaebRoot, previewType, sourceLanguage } from "./file-preview-type";
 import {
   AttachmentLinks,
   OpenAttachmentPreview,
@@ -138,43 +139,66 @@ function FilePreviewDialog({
   nested: boolean;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, theme } = useI18n();
   const format = attachment?.format ?? previewType(path);
   const name = attachment?.name ?? path.split("/").at(-1) ?? path;
   const [preview, setPreview] = useState<{
+    gaeb?: ReactNode;
     text?: string;
     image?: string;
     error?: string;
   }>({});
-  const content = useRef<HTMLDivElement>(null);
   const { download, downloading, downloadError } = useFileDownload(url, name);
-  useLayoutEffect(() => {
-    if (line !== undefined) {
-      content.current?.querySelector("[data-line]")?.scrollIntoView({
-        block: "center",
-      });
-    }
-  }, [line, preview.text]);
 
   useEffect(() => {
     if (!format || format === "pdf" || attachment?.image) return;
     const request = new AbortController();
     let image: string | undefined;
+    const limit = format === "gaeb" ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
+    async function readDocument(file: Blob) {
+      if (request.signal.aborted) return;
+      if (file.size > limit) {
+        setPreview({ error: fileError(413, true) });
+        return;
+      }
+      if (format !== "gaeb") {
+        const text = await file.text();
+        if (request.signal.aborted) return;
+        // Some exporters use a generic XML extension. Only opt in if the
+        // document root is GAEB, keeping ordinary XML in the source viewer.
+        if (!/\.xml$/i.test(name) || !hasGaebRoot(text)) {
+          setPreview({ text });
+          return;
+        }
+      }
+      const [{ GaebPreview, readGaeb }, bytes] = await Promise.all([
+        import("./gaeb/preview"),
+        file.arrayBuffer(),
+      ]);
+      if (request.signal.aborted) return;
+      try {
+        const document = readGaeb(new Uint8Array(bytes));
+        setPreview({ gaeb: <GaebPreview document={document} name={name} /> });
+      } catch {
+        setPreview({
+          error: "Diese GAEB-Datei ist ungültig oder wird nicht unterstützt.",
+        });
+      }
+    }
     void (async () => {
       try {
-        if (attachment && attachment.size > 2 * 1024 * 1024) {
+        if (attachment && attachment.size > limit) {
           setPreview({ error: fileError(413, true) });
           return;
         }
         if (attachment?.local) {
-          const text = await attachment.local.text();
-          if (!request.signal.aborted) setPreview({ text });
+          await readDocument(attachment.local);
           return;
         }
         const response = await fetch(
           attachment
             ? url
-            : `${url}&preview=${format === "image" ? "image" : "text"}`,
+            : `${url}&preview=${format === "image" || format === "gaeb" ? format : "text"}`,
           {
             signal: request.signal,
             redirect: "error",
@@ -195,8 +219,7 @@ function FilePreviewDialog({
           }
           return;
         }
-        const text = await response.text();
-        if (!request.signal.aborted) setPreview({ text });
+        await readDocument(await response.blob());
       } catch {
         if (!request.signal.aborted)
           setPreview({ error: "Die Datei konnte nicht geladen werden." });
@@ -206,11 +229,18 @@ function FilePreviewDialog({
       request.abort();
       if (image) URL.revokeObjectURL(image);
     };
-  }, [format, url, attachment]);
+  }, [format, url, attachment, name]);
 
   const image = attachment?.image ?? preview.image;
+  const language =
+    preview.text && format !== "markdown"
+      ? sourceLanguage(name, preview.text, attachment?.mimeType)
+      : undefined;
   return (
-    <FullscreenDialog onClose={onClose}>
+    <FullscreenDialog
+      onClose={onClose}
+      className={theme === "light" ? "[--background:var(--surface)]" : ""}
+    >
       <FullscreenDialogHeader
         title={name}
         subtitle={line ? `${path}:${line}` : path !== name ? path : undefined}
@@ -235,7 +265,7 @@ function FilePreviewDialog({
           {t(downloadError)}
         </p>
       )}
-      <div ref={content} className="relative min-h-0 flex-1 overflow-auto">
+      <div className="relative min-h-0 flex-1 overflow-auto">
         {format === "pdf" ? (
           <PDFViewer
             name={name}
@@ -252,25 +282,67 @@ function FilePreviewDialog({
           </p>
         ) : image ? (
           <ImagePreviewContent name={name} src={image} />
+        ) : preview.gaeb ? (
+          preview.gaeb
         ) : preview.text === "" ? (
           <p className="p-4 text-sm text-muted">{t("Leere Datei.")}</p>
         ) : preview.text !== undefined ? (
-          <div className="mx-auto max-w-5xl p-4 sm:p-8">
-            {format === "markdown" ? (
-              <MessageMarkdown
-                content={preview.text}
-                documentPath={attachment ? undefined : path}
-                line={line}
-              />
-            ) : (
-              <WorkspaceTextPreview text={preview.text} line={line} />
-            )}
-          </div>
+          format === "code" || language ? (
+            <CodePreview
+              name={name}
+              text={preview.text}
+              language={language}
+              line={line}
+            >
+              <DocumentPreview text={preview.text} line={line} />
+            </CodePreview>
+          ) : (
+            <DocumentPreview
+              text={preview.text}
+              line={line}
+              markdown={format === "markdown"}
+              documentPath={attachment ? undefined : path}
+            />
+          )
         ) : (
           <FullscreenLoading label={t("Datei wird geladen …")} />
         )}
       </div>
     </FullscreenDialog>
+  );
+}
+
+function DocumentPreview({
+  text,
+  line,
+  markdown,
+  documentPath,
+}: {
+  text: string;
+  line?: number;
+  markdown?: boolean;
+  documentPath?: string;
+}) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (line !== undefined) {
+      content.current?.querySelector("[data-line]")?.scrollIntoView({
+        block: "center",
+      });
+    }
+  }, [line, text]);
+  return (
+    <div ref={content} className="mx-auto max-w-5xl p-4 sm:p-8">
+      {markdown ? (
+        <MessageMarkdown
+          content={text}
+          documentPath={documentPath}
+          line={line}
+        />
+      ) : (
+        <WorkspaceTextPreview text={text} line={line} />
+      )}
+    </div>
   );
 }
 

@@ -114,6 +114,61 @@ async function openChat(
   await page.goto(`/#/chats/${chat.id}`);
 }
 
+test("delivered JSON uses Monaco and keeps the original download", async ({
+  page,
+}) => {
+  const body = '{"name": "Zentrale", "version": 1}\n';
+  const file = attachment(
+    "settings",
+    "config.json",
+    "application/json",
+    body.length,
+  );
+  const url = `/attachments/${chat.id}/${file.id}?download=1`;
+  await page.route(`**${url}`, (route) =>
+    route.fulfill({ contentType: "application/octet-stream", body }),
+  );
+  await openChat(page, [], file, {
+    content: `[Konfiguration](${url})`,
+    attachments: [],
+  });
+  await page.getByRole("link", { name: "Konfiguration", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: file.name });
+  const editor = dialog.locator('[data-mode-id="json"]');
+  await expect(editor.locator(".view-line").first()).toContainText("Zentrale");
+  await expect
+    .poll(() =>
+      editor
+        .locator(".view-line span[class^=mtk]")
+        .evaluateAll(
+          (tokens) =>
+            new Set(tokens.map((token) => getComputedStyle(token).color)).size,
+        ),
+    )
+    .toBeGreaterThan(1);
+  const download = dialog.getByRole("link", { name: "Herunterladen" });
+  await expect(download).toHaveAttribute("href", url);
+  await expect(download).toHaveAttribute("download", file.name);
+});
+
+test("source attachments stay readable if the editor cannot load", async ({
+  page,
+}) => {
+  const body = "const answer = 42;";
+  const file = attachment("code", "index.js", "text/plain", body.length);
+  await page.route("**/assets/monaco-runtime-*.js", (route) => route.abort());
+  await page.route(`**/attachments/${chat.id}/${file.id}?download=1`, (route) =>
+    route.fulfill({ body }),
+  );
+  await openChat(page, [file]);
+  await page.getByRole("button", { name: file.name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: file.name });
+  await expect(dialog.locator("pre")).toHaveText(body);
+  await expect(
+    dialog.getByRole("link", { name: "Herunterladen" }),
+  ).toBeVisible();
+});
+
 test("delivered files open from model links and cards without navigating away", async ({
   page,
 }) => {

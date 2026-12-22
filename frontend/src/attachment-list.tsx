@@ -34,6 +34,7 @@ export type AttachmentPreview = {
   name: string;
   size: number;
   format: PreviewType;
+  mimeType: string;
   url: string;
   image?: string;
   local?: File;
@@ -75,7 +76,7 @@ function useAttachment(agentId: string, item: Item) {
   let open: (() => void) | undefined;
   if (url && editor) open = () => editor.open({ name, url, local });
   else if (url && preview && format && (!archive || image)) {
-    open = () => preview({ name, size, format, url, image, local });
+    open = () => preview({ name, size, format, mimeType, url, image, local });
   }
   const warm = editor ? () => editor.warm(name) : undefined;
   return {

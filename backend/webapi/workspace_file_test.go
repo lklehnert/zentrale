@@ -44,6 +44,7 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 		"workspace/Exposé #1.pdf": pdf,
 		"workspace/diagram.svg":   svg,
 		"workspace/large.txt":     make([]byte, (2<<20)+1),
+		"workspace/large.x83":     make([]byte, (20<<20)+1),
 		"secret":                  []byte("private"),
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), data, 0o600); err != nil {
@@ -118,6 +119,8 @@ func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 	get(project.ID, "../secret", "", http.StatusNotFound)
 	get(project.ID, "outside/secret", "", http.StatusNotFound)
 	get(project.ID, "large.txt", "text", http.StatusRequestEntityTooLarge)
+	get(project.ID, "large.txt", "gaeb", http.StatusOK)
+	get(project.ID, "large.x83", "gaeb", http.StatusRequestEntityTooLarge)
 	imageHeaders, image := get(project.ID, "diagram.svg", "image", http.StatusOK)
 	if !bytes.Equal(image, svg) || imageHeaders.Get("Content-Type") != "image/svg+xml" ||
 		!strings.HasPrefix(imageHeaders.Get("Content-Disposition"), "attachment;") ||

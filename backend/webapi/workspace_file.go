@@ -55,6 +55,8 @@ func (server *Server) workspaceFile(c echo.Context) error {
 	switch preview {
 	case "text":
 		limit = 2 << 20
+	case "gaeb":
+		limit = 20 << 20
 	case "pdf":
 		limit = 32 << 20
 	case "office", "image":

@@ -10,12 +10,14 @@ import {
   FileSpreadsheet,
   FileText,
   FileType,
+  ClipboardList,
   NotebookText,
   Presentation,
   Terminal,
 } from "lucide-react";
 
 import { languageFor } from "./syntax-language";
+import { isGaebFile } from "./file-preview-type";
 
 const languageMarks: Record<string, [string, string]> = {
   python: ["Py", "text-blue-700 dark:text-blue-300"],
@@ -59,7 +61,10 @@ export function FileIcon({
 
   let Glyph = File;
   let tone = "text-muted";
-  if (extension === "pdf") {
+  if (isGaebFile(filename)) {
+    Glyph = ClipboardList;
+    tone = "text-teal-700 dark:text-teal-300";
+  } else if (extension === "pdf") {
     Glyph = FileText;
     tone = "text-rose-700 dark:text-rose-300";
   } else if (/\.(docx?|odt|rtf)$/.test(filename)) {

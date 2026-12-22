@@ -3,7 +3,9 @@ import { I18nProvider } from "react-aria-components";
 import ReactDOM from "react-dom/client";
 
 import App from "./App";
+import { PreviewEditorLoader } from "./code-preview";
 import { ConfirmationProvider } from "./confirmation";
+import { loadMonaco } from "./load-monaco";
 import { Notifications } from "./notifications";
 import { PreferencesProvider, useI18n } from "./preferences";
 
@@ -19,7 +21,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <ConfirmationProvider api={api}>
           <Services api={api}>
             <Notifications />
-            <App />
+            <PreviewEditorLoader.Provider value={loadMonaco}>
+              <App />
+            </PreviewEditorLoader.Provider>
           </Services>
         </ConfirmationProvider>
       </ApplicationProviders>

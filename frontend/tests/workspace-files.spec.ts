@@ -16,6 +16,7 @@ test("workspace line references keep Markdown images and scroll to the requested
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 600 });
+  await page.emulateMedia({ colorScheme: "light" });
   const resolve = (query: string) => {
     if (query.includes("status{"))
       return { status: { authenticated: true, needsSetup: false } };
@@ -51,16 +52,25 @@ test("workspace line references keep Markdown images and scroll to the requested
     "![Relatives Bauteil](images/teil.svg)",
     "",
     "[Notizen](/home/zentrale/project/docs/notes.txt#L45)",
+    "",
+    "[Berechnung](src/preise.py#L75)",
   ].join("\r\n");
   const notes = Array.from(
     { length: 60 },
     (_, index) => `Notiz ${index + 1}`,
   ).join("\n");
+  const source = Array.from({ length: 100 }, (_, index) =>
+    index === 74 ? "def preis(menge: int) -> float:" : `# Zeile ${index + 1}`,
+  ).join("\r\n");
   await page.route("**/workspace-file/**", (route) => {
     const query = new URL(route.request().url()).searchParams;
     const path = query.get("path");
     if (path === "README.md") return route.fulfill({ body: readme });
     if (path === "docs/notes.txt") return route.fulfill({ body: notes });
+    if (path === "src/preise.py") {
+      expect(query.get("preview")).toBe("text");
+      return route.fulfill({ body: source });
+    }
     if (path === "images/teil.svg") {
       expect(query.get("preview")).toBe("image");
       return route.fulfill({
@@ -95,6 +105,7 @@ test("workspace line references keep Markdown images and scroll to the requested
     line.getByRole("heading", { name: "Ziel in Zeile 11" }),
   ).toBeVisible();
   await expect(line).toBeInViewport();
+  await expect(guide).toHaveCSS("background-color", "oklch(1 0 0)");
   for (const name of ["Bauteil", "Relatives Bauteil"]) {
     const image = guide.locator(`img[alt="${name}"]`);
     await expect(image).toHaveJSProperty("naturalWidth", 80);
@@ -111,6 +122,51 @@ test("workspace line references keep Markdown images and scroll to the requested
     .locator('mark[data-line="45"]');
   await expect(notesLine).toHaveText("Notiz 45");
   await expect(notesLine).toBeInViewport();
+  await expect(page.getByRole("dialog", { name: "notes.txt" })).toHaveCSS(
+    "background-color",
+    "oklch(1 0 0)",
+  );
+  await page.keyboard.press("Escape");
+  expect(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .some((entry) => entry.name.includes("monaco-runtime")),
+    ),
+  ).toBe(false);
+
+  await guide.getByRole("link", { name: "Berechnung" }).click();
+  const code = page.getByRole("dialog", { name: "preise.py" });
+  const editor = code.locator(".monaco-editor");
+  await expect(code.locator('[data-mode-id="python"]')).toBeVisible();
+  const target = editor.locator(".view-line").filter({ hasText: "preis" });
+  await expect(target).toBeInViewport();
+  await expect(
+    editor.locator(".view-overlays .bg-accent-soft"),
+  ).toBeInViewport();
+  await expect
+    .poll(() =>
+      target
+        .locator("span[class^=mtk]")
+        .evaluateAll(
+          (tokens) =>
+            new Set(tokens.map((token) => getComputedStyle(token).color)).size,
+        ),
+    )
+    .toBeGreaterThan(1);
+  const input = editor.locator("textarea").first();
+  await expect(input).toHaveJSProperty("readOnly", true);
+  await target.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect(target).toBeInViewport();
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(
+    code.getByRole("textbox", { name: "Suchen", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await code.getByRole("button", { name: "Zurück" }).click();
+  await expect(guide).toBeVisible();
 });
 
 test("absolute guest scratch Markdown and its relative links open in the preview", async ({
