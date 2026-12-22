@@ -6,6 +6,7 @@ import type { AgentInput, Message } from "./generated";
 import type { ModelSelection } from "./model-selection";
 import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
+import { AttachmentList } from "./attachment-list";
 import { AgentInbox } from "./agent-inbox";
 import { ChatInput, ChatInputBar } from "./chat-input";
 import { Icon } from "./icons";
@@ -238,56 +239,17 @@ export const AgentComposer = memo(function AgentComposer({
               {t("Dateien hier ablegen")}
             </p>
           )}
-          {attachments.items.length > 0 && (
-            <ul
-              aria-label={t("Anhänge")}
-              className="mb-3 flex max-h-32 flex-wrap gap-2 overflow-y-auto"
-            >
-              {attachments.items.map((item) => {
-                const name = item.file ? item.file.name : item.uploaded.name;
-                const size = item.file ? item.file.size : item.uploaded.size;
-                return (
-                  <li
-                    key={item.id}
-                    className="relative flex min-w-0 max-w-56 items-center gap-2 rounded-lg border border-border bg-surface-secondary py-2 pr-9 pl-2"
-                  >
-                    {item.preview ? (
-                      <img
-                        src={item.preview}
-                        alt={name}
-                        className="size-14 shrink-0 rounded object-cover"
-                      />
-                    ) : (
-                      <Icon name="file" className="size-7" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block truncate text-xs" title={name}>
-                        {name}
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        {Math.ceil(size / 1024)} KiB
-                      </span>
-                    </span>
-                    <Button
-                      isIconOnly
-                      size="sm"
-                      variant="ghost"
-                      className="absolute top-0 right-0 min-h-8 min-w-8"
-                      aria-label={t("Anhang entfernen: {name}", {
-                        name,
-                      })}
-                      isDisabled={
-                        attachments.restoring || attachments.uploading
-                      }
-                      onPress={() => attachments.remove(item.id)}
-                    >
-                      <Icon name="error" className="size-3.5" />
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <AttachmentList
+            agentId={agentId}
+            attachments={attachments.items}
+            draft={{
+              disabled: attachments.restoring || attachments.uploading,
+              onRemove: attachments.remove,
+              progress: attachments.uploading
+                ? attachments.progress
+                : undefined,
+            }}
+          />
           {attachments.uploading && (
             <div className="mb-2 flex items-center justify-between gap-3 text-xs">
               <p role="status">

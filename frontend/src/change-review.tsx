@@ -9,7 +9,7 @@ import {
 } from "react-aria-components";
 
 import { type API, useAPI } from "./api";
-import { ChangeFileIcon } from "./change-file-icon";
+import { FileIcon } from "./file-icon";
 import { DiffStats } from "./diff-presentation";
 import { FileDiffContent, type DiffLine } from "./file-diff";
 import { FullscreenDialogHeader } from "./fullscreen-dialog";
@@ -526,7 +526,7 @@ export function ChangeReview({
                         textValue={relative}
                         className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm outline-none data-[focus-visible]:outline-2 data-[focus-visible]:-outline-offset-2 data-[focus-visible]:outline-focus data-[hovered]:bg-default/65 data-[selected]:bg-accent/12"
                       >
-                        <ChangeFileIcon path={relative} />
+                        <FileIcon path={relative} />
                         <span className="min-w-0 flex-1" title={relative}>
                           <span className="block truncate font-medium">
                             {relative.slice(slash + 1)}
@@ -549,7 +549,7 @@ export function ChangeReview({
               </aside>
               <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
                 <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-separator bg-surface px-3 text-xs">
-                  <ChangeFileIcon path={selected.path} />
+                  <FileIcon path={selected.path} />
                   <h3
                     ref={fileTitle}
                     tabIndex={-1}

@@ -1,6 +1,7 @@
 import { Link, buttonVariants } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 import { ActionsMenu, type MenuAction } from "./actions-menu";
+import { ConversationFiles } from "./workspace-files";
 import { AgentComposer } from "./agent-composer";
 import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
@@ -157,20 +158,22 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
           {t("Neue Unterhaltung")}
         </h1>
       </div>
-      <AgentComposer
-        agentId="draft-short-chat"
-        persistDraft={persistDraft}
-        inputs={[]}
-        following
-        latest={() => {}}
-        autoFocus
-        shortChat
-        initialChatModel={selected ? choice : undefined}
-        onShortChatStarted={(id) => {
-          if (location.href === draftURL)
-            location.replace(`${chatHref(id)}?compose=1`);
-        }}
-      />
+      <ConversationFiles>
+        <AgentComposer
+          agentId="draft-short-chat"
+          persistDraft={persistDraft}
+          inputs={[]}
+          following
+          latest={() => {}}
+          autoFocus
+          shortChat
+          initialChatModel={selected ? choice : undefined}
+          onShortChatStarted={(id) => {
+            if (location.href === draftURL)
+              location.replace(`${chatHref(id)}?compose=1`);
+          }}
+        />
+      </ConversationFiles>
     </section>
   );
 }

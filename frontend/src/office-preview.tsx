@@ -1,4 +1,3 @@
-import { buttonVariants } from "@heroui/react";
 import {
   createContext,
   useCallback,
@@ -16,11 +15,10 @@ import { createPortal } from "react-dom";
 import { MAX_ATTACHMENT_BYTES } from "./attachments";
 import {
   FullscreenDialogHeader,
+  FullscreenDownload,
   FullscreenLoading,
-  fullscreenActionClass,
   fullscreenDialogClass,
 } from "./fullscreen-dialog";
-import { Icon } from "./icons";
 import { officeConverter, officeFontData } from "./office-wasm";
 import { useI18n } from "./preferences";
 
@@ -46,8 +44,9 @@ type ConvertedDocument = {
   images: [name: string, type: string, data: ArrayBuffer][];
 };
 
-async function documentBytes(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { signal, redirect: "error" });
+async function documentBytes(source: string | File, signal: AbortSignal) {
+  if (source instanceof File) return source.arrayBuffer();
+  const response = await fetch(source, { signal, redirect: "error" });
   if (!response.ok || !response.body) throw new Error("Office download failed");
 
   const chunks = [];
@@ -71,6 +70,7 @@ async function documentBytes(url: string, signal: AbortSignal) {
 type OfficeFile = {
   name: string;
   url: string;
+  local?: File;
   workspace?: { path: string; download: string; nested: boolean };
 };
 
@@ -118,7 +118,7 @@ function OfficeDocument({
   const [status, setStatus] = useState<
     "starting" | "loading" | "ready" | "error"
   >("starting");
-  const url = file?.url;
+  const source = file?.local ?? file?.url;
   const name = file?.name;
   const finish = useEffectEvent((result: "ready" | "error") => {
     if (active.current?.signal.aborted) return;
@@ -216,7 +216,7 @@ function OfficeDocument({
   useEffect(() => {
     const child = frame.current;
     const started = runtime.current;
-    if (!url || !name || !child || !started) return;
+    if (!source || !name || !child || !started) return;
     const request = new AbortController();
     active.current = request;
     const timer = window.setTimeout(() => finish("error"), 60_000);
@@ -225,7 +225,7 @@ function OfficeDocument({
     });
 
     void Promise.all([
-      convertOfficeFile(url, extensionOf(name), request),
+      convertOfficeFile(source, extensionOf(name), request),
       started,
     ])
       .then(([document]) => {
@@ -237,7 +237,7 @@ function OfficeDocument({
       });
 
     return () => request.abort();
-  }, [name, url, locale]);
+  }, [name, source, locale]);
 
   return (
     <div className="relative h-full min-h-0">
@@ -269,7 +269,7 @@ function OfficeDocument({
 }
 
 async function convertOfficeFile(
-  url: string,
+  source: string | File,
   extension: string,
   request: AbortController,
 ): Promise<ConvertedDocument> {
@@ -292,7 +292,7 @@ async function convertOfficeFile(
         };
         return { converter, module: await officeConverter(root) };
       });
-      void Promise.all([runtime, documentBytes(url, request.signal)])
+      void Promise.all([runtime, documentBytes(source, request.signal)])
         .then(async ([{ converter, module }, bytes]) => {
           if (extension === "xlsx") {
             const { prepareXlsxPreview } = await import("./xlsx-preview");
@@ -438,7 +438,8 @@ export function OfficePreviews({
               slot.file?.scope === scope &&
               slot.file.url !== file.url &&
               !slot.failed &&
-              !slot.file.workspace,
+              !slot.file.workspace &&
+              !slot.file.local,
           )
           .sort((a, b) => b.used - a.used)[0];
         // Keep the previous attachment. Preserve DOM order so moving an
@@ -461,7 +462,7 @@ export function OfficePreviews({
 
   const close = useCallback(() => {
     setSessions(({ slots }) => ({
-      slots: slots.filter((slot) => !slot.file?.workspace),
+      slots: slots.filter((slot) => !slot.file?.workspace && !slot.file?.local),
     }));
   }, []);
   const fail = useCallback((id: number) => {
@@ -510,7 +511,6 @@ function OfficePreview({
   onReady: () => void;
   onError: () => void;
 }) {
-  const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   useEffect(() => {
@@ -536,7 +536,6 @@ function OfficePreview({
     dialog.current?.close();
     onClose();
   };
-  const downloadLabel = t("Herunterladen");
   // Firefox needs a laid-out frame to resolve the warm editor's theme colors.
   return (
     <dialog
@@ -568,19 +567,10 @@ function OfficePreview({
         onClose={dismiss}
         actions={
           file && (
-            <a
+            <FullscreenDownload
               href={file.workspace?.download ?? file.url}
-              download={file.name}
-              aria-label={downloadLabel}
-              title={downloadLabel}
-              className={buttonVariants({
-                variant: "ghost",
-                isIconOnly: true,
-                className: fullscreenActionClass,
-              })}
-            >
-              <Icon name="download" />
-            </a>
+              name={file.name}
+            />
           )
         }
       />

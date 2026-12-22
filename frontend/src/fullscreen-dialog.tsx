@@ -1,4 +1,10 @@
-import { Button, Modal, Spinner, type ButtonProps } from "@heroui/react";
+import {
+  Button,
+  Modal,
+  Spinner,
+  buttonVariants,
+  type ButtonProps,
+} from "@heroui/react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 
 import { Icon } from "./icons";
@@ -118,6 +124,32 @@ export function FullscreenDialogAction({
         <Icon name={icon} />
       )}
     </Button>
+  );
+}
+
+export function FullscreenDownload({
+  href,
+  name,
+}: {
+  href: string;
+  name: string;
+}) {
+  const { t } = useI18n();
+  const label = t("Herunterladen");
+  return (
+    <a
+      href={href}
+      download={name}
+      aria-label={label}
+      title={label}
+      className={buttonVariants({
+        variant: "ghost",
+        isIconOnly: true,
+        className: fullscreenActionClass,
+      })}
+    >
+      <Icon name="download" />
+    </a>
   );
 }
 

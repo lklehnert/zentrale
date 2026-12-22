@@ -24,11 +24,41 @@ export function attachedFiles(value: {
   return Array.isArray(value.attachments) ? value.attachments : [];
 }
 
+function attachmentRoute(agentId: string, id: string) {
+  return `/attachments/${encodeURIComponent(agentId)}/${encodeURIComponent(id)}`;
+}
+
 export function attachmentPath(agentId: string, id: string) {
   const preview =
     (globalThis as typeof globalThis & { __ZENTRALE_PREVIEW_BASE__?: string })
       .__ZENTRALE_PREVIEW_BASE__ ?? "/";
-  return `${preview.replace(/\/?$/, "/")}attachments/${encodeURIComponent(agentId)}/${encodeURIComponent(id)}`;
+  return preview.replace(/\/$/, "") + attachmentRoute(agentId, id);
+}
+
+export type AttachmentReference = { agentId: string; attachment: Attachment };
+
+// Resolve only files that belong to this conversation. The model sees the
+// canonical delivery URL, even when the UI is running under a preview prefix.
+export function attachmentReferences(
+  messages: { id: string; agentId: string; attachments?: Attachment[] }[],
+) {
+  const links = new Map<string, AttachmentReference>();
+  for (const message of messages) {
+    const { agentId } = message;
+    for (const attachment of attachedFiles(message)) {
+      const target = { agentId, attachment };
+      links.set(attachmentRoute(agentId, attachment.id), target);
+      links.set(attachmentPath(agentId, attachment.id), target);
+      if (
+        attachment.path?.startsWith(
+          `/tmp/zentrale/attachments/${attachment.id}/`,
+        )
+      ) {
+        links.set(attachment.path, target);
+      }
+    }
+  }
+  return links.size ? links : null;
 }
 
 export function largeTextPaste(text: string) {

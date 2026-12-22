@@ -9,8 +9,6 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_TOTAL,
-  attachmentPath,
-  isPreviewImage,
   largeTextPaste,
   type Attachment,
 } from "./attachments";
@@ -25,20 +23,16 @@ import { newResourceId } from "./resource-id";
 
 const attachmentCountError = `Höchstens ${MAX_ATTACHMENTS} Anhänge pro Nachricht.`;
 
-type DraftAttachment = DraftFile & { preview: string };
+export type DraftAttachment = DraftFile & { localURL?: string };
 
-function withPreview(agentId: string, item: DraftFile): DraftAttachment {
-  const mimeType = item.file ? item.file.type : item.uploaded.mimeType;
-  const preview = !isPreviewImage(mimeType)
-    ? ""
-    : item.file
-      ? URL.createObjectURL(item.file)
-      : attachmentPath(agentId, item.id);
-  return { ...item, preview };
+function withPreview(item: DraftFile): DraftAttachment {
+  return item.file
+    ? { ...item, localURL: URL.createObjectURL(item.file) }
+    : item;
 }
 
 function releasePreview(item: DraftAttachment) {
-  if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
+  if (item.localURL) URL.revokeObjectURL(item.localURL);
 }
 
 export function useComposerAttachments(
@@ -116,9 +110,7 @@ export function useComposerAttachments(
         const added = itemsRef.current;
         const ids = new Set(added.map((item) => item.id));
         const merged = [
-          ...saved
-            .filter((item) => !ids.has(item.id))
-            .map((item) => withPreview(agentId, item)),
+          ...saved.filter((item) => !ids.has(item.id)).map(withPreview),
           ...added,
         ];
         itemsRef.current = merged;
@@ -159,7 +151,7 @@ export function useComposerAttachments(
       return;
     }
     const next = files.map((file) =>
-      withPreview(agentId, { id: newResourceId(), file }),
+      withPreview({ id: newResourceId(), file }),
     );
     replaceItems([...itemsRef.current, ...next]);
     setError("");
@@ -260,7 +252,7 @@ export function useComposerAttachments(
     const existing = new Set(itemsRef.current.map((item) => item.id));
     const restored = attachments
       .filter((attachment) => !existing.has(attachment.id))
-      .map((uploaded) => withPreview(agentId, { id: uploaded.id, uploaded }));
+      .map((uploaded) => ({ id: uploaded.id, uploaded }));
     // Retain all queued attachments on edit; let the user resolve an oversized
     // merged draft rather than silently dropping files from the canceled input.
     replaceItems([...itemsRef.current, ...restored]);

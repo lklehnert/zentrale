@@ -1,28 +1,7 @@
 import { useState } from "react";
 
-import {
-  FullscreenDialog,
-  FullscreenDialogHeader,
-  FullscreenLoading,
-} from "./fullscreen-dialog";
+import { FullscreenLoading } from "./fullscreen-dialog";
 import { useI18n } from "./preferences";
-
-export function ImagePreview({
-  name,
-  src,
-  onClose,
-}: {
-  name: string;
-  src: string;
-  onClose: () => void;
-}) {
-  return (
-    <FullscreenDialog onClose={onClose}>
-      <FullscreenDialogHeader title={name} onClose={onClose} />
-      <ImagePreviewContent key={src} name={name} src={src} />
-    </FullscreenDialog>
-  );
-}
 
 export function ImagePreviewContent({
   name,

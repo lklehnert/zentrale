@@ -274,6 +274,8 @@ export const english: Record<string, string> = {
   "Dateien auswählen": "Choose files",
   "Dateien anhängen": "Attach files",
   "Anhang entfernen: {name}": "Remove attachment: {name}",
+  "Herunterladen: {name}": "Download: {name}",
+  "Vorschau: {name}": "Preview: {name}",
   "Bild öffnen: {name}": "Open image: {name}",
   "Hugging-Face-Dataset ansehen": "Browse Hugging Face dataset",
   "Hugging-Face-Dataset herunterladen": "Download Hugging Face dataset",

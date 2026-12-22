@@ -73,6 +73,7 @@ for (const short of [false, true]) {
       "assistant",
       "**Offline gerendert**\n\n```js\nconsole.log('Test');\n```",
     );
+    answer.content += `\n\n[Notizen](/attachments/${current.id}/notes?download=1)`;
     const call = message("web-call", current.id, "assistant", "");
     call.wire = JSON.stringify([
       {
@@ -208,6 +209,12 @@ for (const short of [false, true]) {
       await expect(
         viewer.getByRole("link", { name: "notes.txt" }),
       ).toHaveAttribute("download", "notes.txt");
+      await expect(
+        viewer.getByRole("link", { name: "Notizen" }),
+      ).toHaveAttribute(
+        "href",
+        "data:application/octet-stream;base64,bm90ZXM=",
+      );
       const disclosure = viewer.getByRole("button", {
         name: /Webseite abrufen/,
       });

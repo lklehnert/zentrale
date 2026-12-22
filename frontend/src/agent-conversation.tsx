@@ -329,19 +329,14 @@ const MessageContent = memo(function MessageContent({
     if (feedback.kind === "user_question_answer") {
       return <QuestionExchange value={feedback} />;
     }
-    return (
-      <>
-        <p className="whitespace-pre-wrap break-words leading-7 [overflow-wrap:anywhere]">
-          {message.content}
-        </p>
-        <AttachmentList
-          attachments={attachedFiles(message)}
-          agentId={message.agentId}
-        />
-      </>
-    );
+    return message.content ? (
+      <p className="whitespace-pre-wrap break-words leading-7 [overflow-wrap:anywhere]">
+        {message.content}
+      </p>
+    ) : null;
   }
 
+  if (!message.content) return null;
   const value = parseJSON(message.content);
   if (
     value &&
@@ -612,6 +607,12 @@ export const AgentConversation = memo(function AgentConversation({
                   feedback?.kind === "subagent_question" ||
                   feedback?.kind === "parent_question_answer";
 
+                const attachments = message.attachments?.length ? (
+                  <AttachmentList
+                    attachments={attachedFiles(message)}
+                    agentId={message.agentId}
+                  />
+                ) : null;
                 const renderBubble = (
                   content: ReactNode = <MessageContent message={message} />,
                 ) => (
@@ -620,6 +621,7 @@ export const AgentConversation = memo(function AgentConversation({
                     className="ml-auto w-fit max-w-full rounded-3xl bg-surface-secondary px-5 py-3"
                   >
                     {content}
+                    {attachments}
                   </div>
                 );
 
@@ -650,7 +652,10 @@ export const AgentConversation = memo(function AgentConversation({
                         renderBubble()
                       )
                     ) : (
-                      <MessageContent message={message} feedback={feedback} />
+                      <>
+                        <MessageContent message={message} feedback={feedback} />
+                        {attachments}
+                      </>
                     )}
                     {showDiagnostics && onInspect && !user && message.wire && (
                       <Button

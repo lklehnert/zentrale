@@ -7,6 +7,7 @@ import type { OutgoingInput } from "./input-delivery";
 import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
 import { Icon } from "./icons";
+import { AttachmentLink } from "./attachment-list";
 import { attachedFiles, type Attachment } from "./attachments";
 
 export function AgentInbox({
@@ -48,18 +49,24 @@ export function AgentInbox({
       </p>
       <ol>
         {entries.map((input) => (
-          <li key={input.id} className="flex min-w-0 items-center gap-2 py-1">
+          <li key={input.id} className="flex min-w-0 items-start gap-2 py-1">
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm" title={input.text}>
                 {input.text}
-                {attachedFiles(input).length > 0 && (
-                  <span className="ml-2 text-xs text-muted">
-                    {attachedFiles(input)
-                      .map((file) => file.name)
-                      .join(", ")}
-                  </span>
-                )}
               </p>
+              {attachedFiles(input).length > 0 && (
+                <div className="my-1 flex flex-wrap gap-1 text-sm">
+                  {attachedFiles(input).map((file) => (
+                    <AttachmentLink
+                      key={file.id}
+                      agentId={agentId}
+                      attachment={file}
+                    >
+                      {file.name}
+                    </AttachmentLink>
+                  ))}
+                </div>
+              )}
               <p role="status" className="text-xs text-muted">
                 {t(
                   input.status === "sending"

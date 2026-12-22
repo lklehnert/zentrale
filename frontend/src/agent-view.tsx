@@ -15,6 +15,7 @@ import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 import { JobsPanel } from "./jobs-panel";
 import { AgentControls } from "./agent-controls";
+import { ConversationFiles } from "./workspace-files";
 import { AgentConversation } from "./agent-conversation";
 import { ConversationModelDialog } from "./conversation-models";
 import { ApproverLog } from "./approver-log";
@@ -338,7 +339,7 @@ export function AgentView({
     </Inspect>
   );
 
-  return (
+  const view = (
     <section
       ref={viewport.root}
       className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-17"
@@ -656,5 +657,10 @@ export function AgentView({
       )}
       {inspectionDialog}
     </section>
+  );
+  return (
+    <ConversationFiles key={agentId} messages={visibleMessages}>
+      {view}
+    </ConversationFiles>
   );
 }

@@ -81,6 +81,13 @@ test("workspace line references keep Markdown images and scroll to the requested
     "href",
     `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
   );
+  // Only the document link has a download action. Line references stay compact.
+  const saving = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Herunterladen: README.md" }).click();
+  const file = await saving;
+  expect(file.suggestedFilename()).toBe("README.md");
+  expect(await readFile(await file.path(), "utf8")).toBe(readme);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await link.click();
   const guide = page.getByRole("dialog", { name: "README.md" });
   const line = guide.locator('[data-line="11"]');
@@ -165,11 +172,13 @@ test("absolute guest scratch Markdown and its relative links open in the preview
     "innerText",
     "Two trailing spaces.\nA backslash.\nA third line.",
   );
-  await expect(preview.getByRole("link", { name: "Readme" })).toHaveAttribute(
+  await expect(
+    preview.getByRole("link", { name: "Readme", exact: true }),
+  ).toHaveAttribute(
     "href",
     `/workspace-file/${project.id}?agent=${agent.id}&path=README.md`,
   );
-  await preview.getByRole("link", { name: "Notes" }).click();
+  await preview.getByRole("link", { name: "Notes", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "local notes.txt" }),
   ).toContainText("Same guest scratch directory.");
@@ -264,6 +273,47 @@ function twoPagePDF() {
   pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf, "ascii");
 }
+
+test("local PDFs open before upload and keep their original download name", async ({
+  page,
+}) => {
+  const resolve = (query: string) => {
+    if (query.includes("status{"))
+      return { status: { authenticated: true, needsSetup: false } };
+    if (isTranscriptQuery(query)) return bootstrapData(query, transcript);
+    if (query.includes("agents(projectId:")) return { project, agents };
+    return config;
+  };
+  await installPushFixture(page, resolve);
+  await page.route("**/graphql", async (route) => {
+    await route.fulfill({
+      json: { data: resolve(route.request().postDataJSON().query) },
+    });
+  });
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/attachments/")) requests.push(request.url());
+  });
+  await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);
+  const name = "Mein Bericht.pdf";
+  await page.locator('input[type="file"]').setInputFiles({
+    name,
+    mimeType: "application/pdf",
+    buffer: twoPagePDF(),
+  });
+  await page.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name });
+  const viewer = dialog.frameLocator("iframe");
+  await expect(
+    viewer.locator('.page[data-page-number="1"] canvas').first(),
+  ).toBeVisible();
+  const saving = page.waitForEvent("download");
+  await viewer.locator("#downloadButton").click();
+  expect((await saving).suggestedFilename()).toBe(name);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
 
 test("workspace documents open in a stack and use the conversation's file route", async ({
   page,

@@ -1,6 +1,7 @@
 import { gunzipSync, strToU8 } from "fflate";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ConversationFiles } from "./workspace-files";
 import { AgentConversation } from "./agent-conversation";
 import { AgentGoal } from "./agent-goal";
 import { ArchivedAttachments } from "./attachment-list";
@@ -76,14 +77,15 @@ function TranscriptViewer({ archive }: { archive: ExportDocument }) {
         {thread.messages.length === 0 ? (
           <Empty>{t("Noch keine Nachrichten.")}</Empty>
         ) : (
-          <AgentConversation
-            key={thread.id}
-            messages={thread.messages}
-            projectId={archive.projectId}
-            projectDirectory={archive.projectDirectory}
-            working={false}
-            onInspect={setInspection}
-          />
+          <ConversationFiles key={thread.id} messages={thread.messages}>
+            <AgentConversation
+              messages={thread.messages}
+              projectId={archive.projectId}
+              projectDirectory={archive.projectDirectory}
+              working={false}
+              onInspect={setInspection}
+            />
+          </ConversationFiles>
         )}
       </main>
       {inspection !== null && (

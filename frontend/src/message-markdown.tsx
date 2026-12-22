@@ -11,6 +11,8 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useI18n } from "./preferences";
+import { AttachmentLink, AttachmentLinks } from "./attachment-list";
+import { FileLink } from "./file-link";
 import { CodeSnippet } from "./code-snippet";
 import { MessageMath } from "./message-math";
 import { mathClass, remarkMessageMath } from "./message-math-syntax";
@@ -72,24 +74,6 @@ const components: Components = {
       {children}
     </code>
   ),
-  a: ({ href, children }) => (
-    <Link
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline break-all text-sm underline underline-offset-4"
-    >
-      {children}
-    </Link>
-  ),
-  img: function MarkdownImage({ alt, src }) {
-    const { t } = useI18n();
-    return (
-      <Link href={src} target="_blank" rel="noopener noreferrer">
-        {alt || t("Bild öffnen")}
-      </Link>
-    );
-  },
   table: function MarkdownTable({ children }) {
     const { t } = useI18n();
     return (
@@ -112,6 +96,56 @@ const components: Components = {
     <td className="border-b border-border px-3 py-2 align-top">{children}</td>
   ),
 };
+
+function MessageLink({
+  href,
+  documentPath,
+  children,
+}: {
+  href?: string;
+  documentPath?: string;
+  children: ReactNode;
+}) {
+  const links = useContext(AttachmentLinks);
+  const files = useContext(WorkspaceFileContext);
+  if (links && href) {
+    const path = href.startsWith(window.location.origin + "/")
+      ? href.slice(window.location.origin.length)
+      : href;
+    const target = links.get(path.replace(/\?download=1$/, ""));
+    if (target)
+      return (
+        <AttachmentLink {...target}>
+          {!children || children === href ? target.attachment.name : children}
+        </AttachmentLink>
+      );
+  }
+
+  const location = files && workspaceLink(href, files, documentPath);
+  if (location) {
+    return (
+      <FileLink
+        path={location.path}
+        line={location.line}
+        href={workspaceFileURL(files.projectId, files.agentId, location.path)}
+        onOpen={() => files.open(location)}
+        onWarm={() => files.warm?.(location.path)}
+      >
+        {children || location.path}
+      </FileLink>
+    );
+  }
+  return (
+    <Link
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline break-all text-sm underline underline-offset-4"
+    >
+      {children}
+    </Link>
+  );
+}
 
 function markSourceLine(line: number) {
   return (tree: Root) => {
@@ -144,43 +178,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   const files = useContext(WorkspaceFileContext);
   const renderers = useMemo<Components>(() => {
-    if (!files) return components;
-    const anchor: Components["a"] = ({ href, children }) => {
-      const location = workspaceLink(href, files, documentPath);
-      return (
-        <Link
-          href={
-            location
-              ? workspaceFileURL(files.projectId, files.agentId, location.path)
-              : href
-          }
-          target={location ? undefined : "_blank"}
-          rel={location ? undefined : "noopener noreferrer"}
-          className="inline break-all text-sm underline underline-offset-4"
-          onFocus={location ? () => files.warm?.(location.path) : undefined}
-          onPointerEnter={
-            location ? () => files.warm?.(location.path) : undefined
-          }
-          onClick={
-            location
-              ? (event) => {
-                  event.preventDefault();
-                  files.open(location);
-                }
-              : undefined
-          }
-        >
-          {children}
-        </Link>
-      );
-    };
     return {
       ...components,
-      a: anchor,
+      a: ({ href, children }) => (
+        <MessageLink href={href} documentPath={documentPath}>
+          {children}
+        </MessageLink>
+      ),
       img: function ImageLink({ alt, src }) {
         const { t } = useI18n();
         const location =
-          documentPath && workspaceLink(src, files, documentPath);
+          files && documentPath && workspaceLink(src, files, documentPath);
         if (location) {
           const url = workspaceFileURL(
             files.projectId,
@@ -197,7 +205,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             />
           );
         }
-        return anchor({ href: src, children: alt || t("Bild öffnen") });
+        return (
+          <MessageLink href={src} documentPath={documentPath}>
+            {alt || t("Bild öffnen")}
+          </MessageLink>
+        );
       },
     };
   }, [files, documentPath]);

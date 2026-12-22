@@ -14,9 +14,19 @@ import {
   FullscreenDialog,
   FullscreenDialogAction,
   FullscreenDialogHeader,
+  FullscreenDownload,
   FullscreenLoading,
 } from "./fullscreen-dialog";
+import { fileError, useFileDownload } from "./file-download";
 import { ImagePreviewContent } from "./image-preview";
+import { previewType } from "./file-preview-type";
+import {
+  AttachmentLinks,
+  OpenAttachmentPreview,
+  type AttachmentPreview,
+} from "./attachment-list";
+import { attachmentReferences } from "./attachments";
+import type { Message } from "./generated";
 import { MessageMarkdown } from "./message-markdown";
 import { isOfficeFile, OpenOfficePreview } from "./office-preview";
 import { useI18n } from "./preferences";
@@ -70,7 +80,7 @@ export function WorkspaceFiles({
     <WorkspaceFileContext.Provider value={links}>
       {children}
       {stack.map(({ id, path, line }, index) => (
-        <WorkspaceFileDialog
+        <FilePreviewDialog
           key={id}
           path={path}
           line={line}
@@ -83,48 +93,61 @@ export function WorkspaceFiles({
   );
 }
 
-type Preview = "pdf" | "markdown" | "text" | "image";
-
-function previewType(path: string): Preview | undefined {
-  const name = path.split("/").at(-1)?.toLowerCase() ?? "";
-  if (/\.(?:png|jpe?g|gif|webp)$/.test(name)) return "image";
-  if (name.endsWith(".pdf")) return "pdf";
-  if (/\.(?:md|markdown|mdown)$/.test(name)) return "markdown";
-  if (
-    /\.(?:txt|log|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|tex|rst|py|sh|go|rs|js|tsx?|css|html?|sql)$/.test(
-      name,
-    ) ||
-    /^(?:readme|license|makefile|dockerfile)$/.test(name)
-  )
-    return "text";
+export function ConversationFiles({
+  messages,
+  children,
+}: {
+  messages?: Message[];
+  children: ReactNode;
+}) {
+  const links = useMemo(() => attachmentReferences(messages ?? []), [messages]);
+  const [file, setFile] = useState<AttachmentPreview>();
+  return (
+    <OpenAttachmentPreview.Provider value={setFile}>
+      <AttachmentLinks.Provider value={links}>
+        {children}
+      </AttachmentLinks.Provider>
+      {file && (
+        // Uploaded Markdown has no directory in the project's file system.
+        <WorkspaceFileContext.Provider value={null}>
+          <FilePreviewDialog
+            path={file.name}
+            url={file.url}
+            attachment={file}
+            nested={false}
+            onClose={() => setFile(undefined)}
+          />
+        </WorkspaceFileContext.Provider>
+      )}
+    </OpenAttachmentPreview.Provider>
+  );
 }
 
-function WorkspaceFileDialog({
+function FilePreviewDialog({
   path,
   line,
   url,
+  attachment,
   nested,
   onClose,
 }: {
   path: string;
   line?: number;
   url: string;
+  attachment?: AttachmentPreview;
   nested: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const format = previewType(path);
-  const name = path.split("/").at(-1) ?? path;
+  const format = attachment?.format ?? previewType(path);
+  const name = attachment?.name ?? path.split("/").at(-1) ?? path;
   const [preview, setPreview] = useState<{
     text?: string;
     image?: string;
     error?: string;
   }>({});
-  const activeDownload = useRef<AbortController | null>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState("");
-  useEffect(() => () => activeDownload.current?.abort(), []);
+  const { download, downloading, downloadError } = useFileDownload(url, name);
   useLayoutEffect(() => {
     if (line !== undefined) {
       content.current?.querySelector("[data-line]")?.scrollIntoView({
@@ -133,49 +156,35 @@ function WorkspaceFileDialog({
     }
   }, [line, preview.text]);
 
-  const download = async () => {
-    if (activeDownload.current) return;
-    const request = new AbortController();
-    activeDownload.current = request;
-    setDownloading(true);
-    setDownloadError("");
-    try {
-      const response = await fetch(url, { signal: request.signal });
-      if (!response.ok) {
-        setDownloadError(fileError(response.status, false));
-        return;
-      }
-      const blob = await response.blob();
-      if (request.signal.aborted) return;
-      const href = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = href;
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
-    } catch {
-      if (!request.signal.aborted) setDownloadError(fileError(0, false));
-    } finally {
-      activeDownload.current = null;
-      if (!request.signal.aborted) setDownloading(false);
-    }
-  };
-
   useEffect(() => {
-    if (!format || format === "pdf") return;
+    if (!format || format === "pdf" || attachment?.image) return;
     const request = new AbortController();
     let image: string | undefined;
     void (async () => {
       try {
+        if (attachment && attachment.size > 2 * 1024 * 1024) {
+          setPreview({ error: fileError(413, true) });
+          return;
+        }
+        if (attachment?.local) {
+          const text = await attachment.local.text();
+          if (!request.signal.aborted) setPreview({ text });
+          return;
+        }
         const response = await fetch(
-          `${url}&preview=${format === "image" ? "image" : "text"}`,
+          attachment
+            ? url
+            : `${url}&preview=${format === "image" ? "image" : "text"}`,
           {
             signal: request.signal,
+            redirect: "error",
           },
         );
         if (!response.ok) {
           if (!request.signal.aborted)
-            setPreview({ error: fileError(response.status, true) });
+            setPreview({
+              error: fileError(response.status, true, !!attachment),
+            });
           return;
         }
         if (format === "image") {
@@ -197,8 +206,9 @@ function WorkspaceFileDialog({
       request.abort();
       if (image) URL.revokeObjectURL(image);
     };
-  }, [format, url]);
+  }, [format, url, attachment]);
 
+  const image = attachment?.image ?? preview.image;
   return (
     <FullscreenDialog onClose={onClose}>
       <FullscreenDialogHeader
@@ -207,14 +217,17 @@ function WorkspaceFileDialog({
         nested={nested}
         onClose={onClose}
         actions={
-          format !== "pdf" && (
+          format !== "pdf" &&
+          (attachment ? (
+            <FullscreenDownload href={url} name={name} />
+          ) : (
             <FullscreenDialogAction
               icon="download"
               label={t("Herunterladen")}
               isPending={downloading}
               onPress={download}
             />
-          )
+          ))
         }
       />
       {downloadError && (
@@ -224,7 +237,11 @@ function WorkspaceFileDialog({
       )}
       <div ref={content} className="relative min-h-0 flex-1 overflow-auto">
         {format === "pdf" ? (
-          <PDFViewer name={name} url={url} onClose={onClose} />
+          <PDFViewer
+            name={name}
+            url={attachment?.local ? `${url}#${encodeURIComponent(name)}` : url}
+            onClose={onClose}
+          />
         ) : !format ? (
           <p className="p-4 text-sm text-muted">
             {t("Für diesen Dateityp gibt es keine Vorschau.")}
@@ -233,14 +250,16 @@ function WorkspaceFileDialog({
           <p role="alert" className="p-4 text-sm text-danger">
             {t(preview.error)}
           </p>
-        ) : preview.image ? (
-          <ImagePreviewContent name={name} src={preview.image} />
+        ) : image ? (
+          <ImagePreviewContent name={name} src={image} />
+        ) : preview.text === "" ? (
+          <p className="p-4 text-sm text-muted">{t("Leere Datei.")}</p>
         ) : preview.text !== undefined ? (
           <div className="mx-auto max-w-5xl p-4 sm:p-8">
             {format === "markdown" ? (
               <MessageMarkdown
                 content={preview.text}
-                documentPath={path}
+                documentPath={attachment ? undefined : path}
                 line={line}
               />
             ) : (
@@ -382,13 +401,4 @@ function PDFViewer({
       {loading && <FullscreenLoading label={t("Datei wird geladen …")} />}
     </>
   );
-}
-
-function fileError(status: number, preview: boolean) {
-  if (status === 413)
-    return preview
-      ? "Die Datei ist zu groß für die Vorschau."
-      : "Die Datei ist zu groß für den Download.";
-  if (status === 404) return "Die Datei wurde im Projekt nicht gefunden.";
-  return "Die Datei konnte nicht geladen werden.";
 }

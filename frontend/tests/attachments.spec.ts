@@ -150,6 +150,50 @@ for (const mobile of [false, true]) {
   });
 }
 
+test("the mobile draft row scrolls independently and previews Markdown without reading project files", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const { form, input, submissions } = await setup(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (/\/(attachments|workspace-file)\//.test(request.url()))
+      requests.push(request.url());
+  });
+  await input.fill("Entwurf");
+  await form.locator('input[type="file"]').setInputFiles([
+    { name: "Daten.csv", mimeType: "text/csv", buffer: Buffer.alloc(1024) },
+    {
+      name: "Text.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Test\n\n![Bild](privat.png)"),
+    },
+  ]);
+  const list = form.getByRole("list", { name: "Anhänge" });
+  await expect(form.getByText("2 Anhänge · 1 KiB")).toBeVisible();
+  expect(
+    await list.evaluate((element) => element.scrollWidth > element.clientWidth),
+  ).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  const button = list.getByRole("button", { name: "Text.md", exact: true });
+  await button.scrollIntoViewIfNeeded();
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Text.md" });
+  await expect(
+    dialog.getByRole("heading", { name: "Test", exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("img")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await list.getByRole("button", { name: "Anhang entfernen: Text.md" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(input).toHaveValue("Entwurf");
+  expect(requests).toEqual([]);
+  expect(submissions).toEqual([]);
+});
+
 test("draft files survive navigation and reload without uploading until send", async ({
   page,
 }) => {
@@ -219,7 +263,9 @@ test("draft files survive navigation and reload without uploading until send", a
     shortForm.getByText("kurzchat.bin", { exact: true }),
   ).toBeVisible();
 
-  await expect(shortForm.getByText("6144 KiB", { exact: true })).toBeVisible();
+  await expect(
+    shortForm.getByText("BIN · 6 MiB", { exact: true }),
+  ).toBeVisible();
   await page.goto(projectURL);
   await expect(input).toHaveValue("Projektentwurf mit Bild");
   await expect(
@@ -252,6 +298,13 @@ test("large paste becomes removable text attachment; oversized files never uploa
     form.getByText("eingefuegter-text.txt", { exact: true }),
   ).toBeVisible();
   await expect(input).toHaveValue("Keep my draft");
+  await form
+    .getByRole("button", { name: "eingefuegter-text.txt", exact: true })
+    .click();
+  const preview = page.getByRole("dialog", { name: "eingefuegter-text.txt" });
+  await expect(preview.locator("pre")).toHaveText("pasted code\n".repeat(220));
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
   await form
     .getByRole("button", { name: "Anhang entfernen: eingefuegter-text.txt" })
     .click();

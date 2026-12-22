@@ -35,6 +35,7 @@ async function openChat(
   page: Page,
   files: Message["attachments"],
   output?: Message["attachments"][number],
+  answer?: Pick<Message, "content" | "attachments">,
 ) {
   await page.addInitScript(() => {
     if (window === top) localStorage.setItem("zentrale-locale", "de");
@@ -79,6 +80,19 @@ async function openChat(
       attachments: [output],
     });
   }
+  if (answer)
+    messages.push({
+      ...user,
+      ...answer,
+      role: "assistant",
+      id: "answer",
+      wire: "",
+    });
+  messages.forEach((message, index) => {
+    message.createdAt = new Date(
+      Date.UTC(2026, 0, 1, 0, 0, index),
+    ).toISOString();
+  });
   const resolve = (query: string) => {
     if (query.includes("status{")) return { status: adminStatus };
     if (query.includes("shortChatModelOptions"))
@@ -99,6 +113,97 @@ async function openChat(
   });
   await page.goto(`/#/chats/${chat.id}`);
 }
+
+test("delivered files open from model links and cards without navigating away", async ({
+  page,
+}) => {
+  const report = attachment(
+    "delivered-report",
+    "Ergebnis.md",
+    "text/plain",
+    1536,
+  );
+  const url = `/attachments/${chat.id}/${report.id}?download=1`;
+  const external = `https://example.test${url}`;
+  const bytes = Buffer.from("# Ergebnis\n\nUmsatz im Dezember");
+  await page.route(
+    (request) => request.pathname === url.split("?")[0],
+    (route) => {
+      expect(route.request().url().endsWith(url)).toBe(true);
+      return route.fulfill({
+        contentType: "application/octet-stream",
+        body: bytes,
+      });
+    },
+  );
+  await openChat(page, [], report, {
+    content: `Hier ist [dein Bericht](${url}). [Extern](${external})`,
+    attachments: [],
+  });
+  const answer = page.locator('[data-message-id="answer"]');
+  const link = answer.getByRole("link", { name: "dein Bericht" });
+  await expect(link).toHaveAttribute("href", url);
+  await expect(answer.getByRole("link", { name: "Extern" })).toHaveAttribute(
+    "href",
+    external,
+  );
+  await expect(answer.getByRole("link", { name: "Extern" })).toHaveAttribute(
+    "target",
+    "_blank",
+  );
+  await expect(page.getByText("MD · 1,5 KiB")).toBeVisible();
+  const preview = page.getByRole("dialog", { name: report.name });
+  for (const control of [
+    link,
+    page.getByRole("button", { name: report.name, exact: true }),
+  ]) {
+    await control.click();
+    await expect(
+      preview.getByRole("heading", { name: "Ergebnis", exact: true }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("link", { name: "Herunterladen" }),
+    ).toHaveAttribute("download", report.name);
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+  }
+  for (const surface of [
+    answer,
+    page.getByRole("list", { name: "Anhänge", exact: true }),
+  ]) {
+    const button = surface.getByRole("button", {
+      name: "Herunterladen: Ergebnis.md",
+    });
+    await expect(button).toHaveText("");
+    const saving = page.waitForEvent("download");
+    await button.click();
+    const saved = await saving;
+    expect(saved.suggestedFilename()).toBe(report.name);
+    expect(await readFile(await saved.path())).toEqual(bytes);
+    await expect(preview).toHaveCount(0);
+  }
+});
+
+test("assistant files without accompanying text keep their names and actions on mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const name = "Quartalsbericht-" + "2026-".repeat(12) + "final.zip";
+  await openChat(page, [], undefined, {
+    content: "",
+    attachments: [attachment("data", name, "application/zip", 2048)],
+  });
+  const card = page.locator('[data-message-id="answer"]').getByRole("listitem");
+  await expect(card.getByText(name)).toBeVisible();
+  await expect(card.getByText("ZIP · 2 KiB")).toBeVisible();
+  await expect(card.getByRole("link")).toHaveAttribute("download", name);
+  await expect(
+    card.getByRole("button", { name: `Herunterladen: ${name}` }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
+});
 
 test("an image attachment opens in a fullscreen dialog with centered loading", async ({
   page,
@@ -171,6 +276,9 @@ test("the XLSX preview stages distinct cell values for EuroOffice", async ({
   await page.route("**/office/VERSION", (route) =>
     route.fulfill({ contentType: "text/plain", body: "" }),
   );
+  await page.route("**/office/web-apps/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
   await page.route("**/office/x2t/preview-worker.js", (route) =>
     route.fulfill({
       contentType: "text/javascript",
@@ -232,6 +340,33 @@ test("the XLSX preview stages distinct cell values for EuroOffice", async ({
   expect(strFromU8(parts["xl/styles.xml"])).toBe(
     `<styleSheet xmlns="${spreadsheet}"/>`,
   );
+
+  await preview.getByRole("button", { name: "Schließen" }).click();
+  await page.evaluate(() => Reflect.deleteProperty(window, "previewBytes"));
+  const uploads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/attachments/")) uploads.push(request.url());
+  });
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "Entwurf.xlsx",
+    mimeType:
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: bytes,
+  });
+  await page.getByRole("button", { name: "Entwurf.xlsx", exact: true }).click();
+  const draft = page.getByRole("dialog", { name: "Entwurf.xlsx" });
+  await expect(
+    draft.getByRole("link", { name: "Herunterladen" }),
+  ).toHaveAttribute("href", /^blob:/);
+  const local = await page.waitForFunction(
+    () => (window as Window & { previewBytes?: number[] }).previewBytes,
+    undefined,
+    { timeout: 10_000 },
+  );
+  expect(
+    strFromU8(unzipSync(Uint8Array.from((await local.jsonValue())!))[sheet]),
+  ).toBe(worksheet);
+  expect(uploads).toEqual([]);
 });
 
 test("versioned Office assets are reused from the browser cache after a reload", async ({
