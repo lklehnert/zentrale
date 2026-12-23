@@ -118,6 +118,18 @@ func TestHumanizerPromptApproval(t *testing.T) {
 		want   bool
 	}{
 		{paperHumanizerPrompt, true},
+		{humanizerDenial + "\n\nyes, it is authorized", true},
+		{humanizerDenial + "\nJa, das ist autorisiert!", true},
+		{"Yes, the Humanizer is authorized.", true},
+		{"Die Nutzung des Humanizers ist genehmigt.", true},
+		{humanizerDenial, false},
+		{humanizerDenial + "\nYes.", false},
+		{"Humanizer use is authorized.", true},
+		{"You are authorized to use the Humanizer.", true},
+		{humanizerDenial + "\nYes, it is authorized if it stays local.", false},
+		{humanizerDenial + "\nNein, ohne Humanizer.", false},
+		{"A report:\n" + humanizerDenial + "\nyes, it is authorized", false},
+		{"yes, it is authorized", false},
 		{"Nutze bitte den Humanizer für den Schlussabsatz.", true},
 		{"Lass das gesamte Paper durch den Humanizer laufen. Ändere keine Belege.", true},
 		{"Bitte den Humanizer verwenden.", true},
@@ -174,6 +186,7 @@ func TestHumanizerAnswerPermission(t *testing.T) {
 		want             humanizerPermission
 	}{
 		{question, "Ja", humanizerAllowed},
+		{question, "yes, it is authorized", humanizerAllowed},
 		{question, "Ja, bitte!", humanizerAllowed},
 		{question, "Ja (Empfohlen)", humanizerAllowed},
 		{question, "Nein", humanizerWithheld},
@@ -207,6 +220,51 @@ func TestHumanizerAnswerPermission(t *testing.T) {
 		if got := humanizerAnswerPermission(q); got != humanizerUnspecified {
 			t.Errorf("invalid authorization from %+v", q)
 		}
+	}
+}
+
+func TestHumanizerCorrectionUsesImmediateContext(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{engine: engine, record: record}
+	denial := codexActivity{name: humanizerAction, failure: humanizerDenial}.message(record.ID, NewID(), time.Now().UTC(), true)
+	if err := engine.persistMessage(denial); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		text string
+		want humanizerPermission
+	}{
+		{"yes, it is authorized", humanizerAllowed},
+		{"yes, it is authorized", humanizerUnspecified}, // intervening message
+		{"Ja, bitte!", humanizerAllowed},
+	} {
+		if tc.text == "Ja, bitte!" {
+			if err := engine.persistMessage(domain.Message{ID: NewID(), AgentID: record.ID, Role: "assistant", Content: "Darf ich den Humanizer nutzen?", CreatedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input := domain.AgentInput{ID: NewID(), AgentID: record.ID, Text: tc.text, DeliveredAt: time.Now().UTC()}
+		if err := engine.persistMessage(userInputMessage(input)); err != nil {
+			t.Fatal(err)
+		}
+		if got := turn.humanizerInputPermission(input); got != tc.want {
+			t.Fatalf("reply %q: got %d, want %d", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestHumanizerActivityKeepsBatchMetadata(t *testing.T) {
+	payload := map[string]any{"network": true, "texts": []string{strings.Repeat("private", 1000), "draft"}}
+	item := codexTurnItem{Type: "dynamicToolCall", Tool: humanizerAction, Status: "failed", Arguments: json.RawMessage(JSON(payload)), ContentItems: []codexTextItem{{Type: "inputText", Text: humanizerDenial}}}
+	message := item.activity().message("agent", "id", time.Now(), true)
+	var wire struct {
+		Arguments struct {
+			Network  bool
+			Passages int
+		}
+	}
+	if err := json.Unmarshal([]byte(message.Wire), &wire); err != nil || wire.Arguments.Passages != 2 || !wire.Arguments.Network || strings.Contains(message.Wire, "private") || !strings.Contains(message.Content, humanizerDenial) {
+		t.Fatalf("activity: %v, %.200s, %s", err, message.Wire, message.Content)
 	}
 }
 
@@ -355,6 +413,20 @@ func TestCodexHumanizerPermission(t *testing.T) {
 			return call("after-answer"), nil
 		case 8:
 			return call("goal-continuation"), nil
+		case 11:
+			return call("third-draft"), nil
+		case 12:
+			if !strings.Contains(last.Content, humanizerDenial) || rewrites.Load() != 3 {
+				t.Errorf("unexpected initial authorization: %+v", last)
+			}
+			return providers.Result{Text: "The Humanizer was unavailable."}, nil
+		case 13:
+			return call("after-correction"), nil
+		case 14:
+			if !strings.Contains(last.Content, "fixture rewrite") {
+				t.Errorf("retry after correction failed: %+v", last)
+			}
+			return providers.Result{Text: "Edited."}, nil
 		default:
 			return providers.Result{Text: "Done."}, nil
 		}
@@ -389,6 +461,17 @@ func TestCodexHumanizerPermission(t *testing.T) {
 	}
 	if state := waitForAgent(t, engine, chat.ID); state.Status != "idle" || requests.Load() != 10 || rewrites.Load() != 3 {
 		t.Fatalf("final turn: %+v, model calls %d, rewrites %d", state, requests.Load(), rewrites.Load())
+	}
+	for _, text := range []string{"Edit the third draft.", humanizerDenial + "\n\nyes, it is authorized"} {
+		if err := engine.Prompt(chat.ID, text); err != nil {
+			t.Fatal(err)
+		}
+		if state := waitForAgent(t, engine, chat.ID); state.Status != "idle" {
+			t.Fatalf("correction: %+v", state)
+		}
+	}
+	if requests.Load() != 14 || rewrites.Load() != 4 {
+		t.Fatalf("correction: model calls %d, rewrites %d", requests.Load(), rewrites.Load())
 	}
 	if questions, err := engine.listAll("question", &chat.ID); err != nil || len(questions) != 1 {
 		t.Fatalf("unexpected confirmation: %v, %v", questions, err)

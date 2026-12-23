@@ -33,6 +33,8 @@ all batches for that request, including later turns of the same active goal.
 A simple “yes” also works when the question specifically asks whether to use
 the Humanizer. You can withdraw permission at any time for subsequent calls.
 Without permission the tool returns an error to the agent before sending text.
+If a call was denied, you can reply “Humanizer use is authorized” or paste the
+error and add “yes, it is authorized” to permit a new attempt.
 There is no separate send dialog. The configured service may charge for use.
 
 Short chats can read text attachments,

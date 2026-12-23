@@ -217,6 +217,21 @@ for (const variant of [
     add("tool", JSON.stringify({ result: "Attachment contents" }), {
       toolName: "attachment_read",
     });
+    for (const [id, args, error] of [
+      ["batch", { passages: 2, network: true }, "No text was sent."],
+      [
+        "legacy",
+        '{"texts":["private draft…',
+        "Humanizer use is not authorized for this request.",
+      ],
+    ] as const) {
+      const name = "humanize_text";
+      add("tool", JSON.stringify({ result: null, error }), {
+        toolName: name,
+        callId: id,
+        wire: JSON.stringify({ name, id, arguments: args }),
+      });
+    }
     action("mcp__github__write_repository", {}, { result: {} });
     action("wait_agent", {}, { result: {} });
     action(
@@ -537,6 +552,26 @@ for (const variant of [
         label("GitHub-Repository lesen", "Read GitHub repository"),
       ),
     ).toBeVisible();
+    const rewrites = output.getByRole("button", {
+      name: new RegExp(label("Text umformulieren", "Rewrite text")),
+    });
+    await expect(rewrites).toHaveCount(2);
+    await rewrites.first().press("Enter");
+    await expect(
+      output.getByText(label("2 Textabschnitte", "2 passages")),
+    ).toBeVisible();
+    await expect(output.getByText("No text was sent.")).toBeVisible();
+    await rewrites.last().press("Enter");
+    await expect(
+      output.getByText("Humanizer use is not authorized for this request."),
+    ).toBeVisible();
+    await expect(output).not.toContainText(
+      label(
+        "Die Parameter konnten nicht gelesen werden.",
+        "The parameters could not be read.",
+      ),
+    );
+    await expect(output).not.toContainText("private draft");
     await expect(output).not.toContainText('"counters"');
     await expect(
       output.getByText("Die Datei wird weiterhin benötigt.", { exact: true }),

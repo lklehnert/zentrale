@@ -14,6 +14,8 @@ import (
 
 const humanizerInstructions = `Use humanize_text only when the user explicitly requests or permits the external Humanizer in a message or an answer to a clarification. That permission covers the requested passages and batches for this turn or active goal until withdrawn. Do not ask again or display a send preview. Without permission, work without the Humanizer. If clarification is necessary, ask a normal, brief question about using the Humanizer, without including the text.`
 
+const humanizerDenial = "Humanizer use is not authorized for this request. No text was sent. Continue without it and respect any refusal"
+
 type humanizerPermission uint8
 
 const (
@@ -32,7 +34,7 @@ func (turn *codexTurnProjection) authorizeHumanizer(ctx context.Context) error {
 		}
 	}
 	if permission != humanizerAllowed {
-		return errors.New("Humanizer use is not authorized for this request. No text was sent. Continue without it and respect any refusal")
+		return errors.New(humanizerDenial)
 	}
 	return ctx.Err()
 }
@@ -55,7 +57,7 @@ func (turn *codexTurnProjection) humanizerPermissionForGoal() (humanizerPermissi
 		if input.AgentID != turn.record.ID || input.DeliveredAt.IsZero() || input.Status == "cancelled" {
 			continue
 		}
-		if permission := humanizerPromptPermission(input); permission != humanizerUnspecified {
+		if permission := turn.humanizerInputPermission(input); permission != humanizerUnspecified {
 			return permission, nil
 		}
 	}
@@ -90,7 +92,7 @@ func (turn *codexTurnProjection) applyHumanizerAnswers(answers []domain.Question
 // Match an action and the named tool in the same instruction. A mention in
 // surrounding prose or an affirmative answer to another question isn't enough.
 const (
-	humanizerToolName = `(?:humanizer|humanize_text)\b`
+	humanizerToolName = `(?:humanizers?|humanize_text)\b`
 	humanizerObject   = `(?:(?:den|dem|das|the) )?(?:(?:konfigurierten|configured) )?(?:(?:externen|external) )?` + humanizerToolName
 	humanizerUseVerb  = `(?:nutzen|verwenden|benutzen|einsetzen)`
 	humanizerVia      = `(?:durch|mit|an|via|through|using|with|to) ` + humanizerObject
@@ -113,8 +115,8 @@ var (
 		// Explicit permission, including German verb-final constructions.
 		regexp.MustCompile(`^(?:du (?:darfst|kannst|sollst)|ich (?:erlaube|gestatte) (?:es )?dir) [^:,]*\b` + humanizerToolName + `[^:]*\b` + humanizerUseVerb + `\b`),
 		regexp.MustCompile(`^du (?:darfst|kannst|sollst) [^:,]*\b` + humanizerVia + `[^:]*\b` + humanizerPassVerb),
-		regexp.MustCompile(`^(?:ich (?:erlaube|genehmige) (?:dir )?(?:die (?:nutzung|verwendung) (?:des |von )?)?|you (?:can|may) use |i (?:allow|authorize|approve) (?:the use of |you to use )?)` + humanizerObject),
-		regexp.MustCompile(`^(?:der )?` + humanizerObject + ` (?:ist |is )?(?:erlaubt|genehmigt|freigegeben|approved|allowed)\b`),
+		regexp.MustCompile(`^(?:ich (?:erlaube|genehmige|autorisiere) (?:dir )?(?:die (?:nutzung|verwendung) (?:des |von )?)?|you (?:can|may|are authori[sz]ed to) use |i (?:allow|authori[sz]e|approve) (?:the use of |you to use )?)` + humanizerObject),
+		regexp.MustCompile(`^(?:der |die (?:nutzung|verwendung) (?:des |von )?|(?:the )?use of )?` + humanizerObject + ` (?:use )?(?:ist |is )?(?:erlaubt|genehmigt|freigegeben|autorisiert|approved|allowed|authori[sz]ed)\b`),
 		regexp.MustCompile(`^` + humanizerObject + ` (?:darfst|kannst|sollst) du (?:[^:]* )?` + humanizerUseVerb + `\b`),
 	}
 )
@@ -139,7 +141,83 @@ func humanizerPromptPermission(input domain.AgentInput) humanizerPermission {
 	return humanizerInstruction(input.Text)
 }
 
+// A standalone reply needs an unambiguous antecedent. Use the message directly
+// before this particular user receipt, even when replaying an active goal.
+func (turn *codexTurnProjection) humanizerInputPermission(input domain.AgentInput) humanizerPermission {
+	permission := humanizerPromptPermission(input)
+	if permission != humanizerUnspecified || input.Continuation || shortChatEmailInput(input) ||
+		strings.HasPrefix(input.ID, questionAnswerPrefix) || input.ID == "" || input.AgentID != turn.record.ID ||
+		!humanizerConfirmation(input.Text) && !humanizerRefusal(input.Text) {
+		return permission
+	}
+	messages, err := turn.engine.Store.MessagesBefore(input.AgentID, 1, input.ID)
+	if err != nil || len(messages) == 0 {
+		return humanizerUnspecified
+	}
+	previous := messages[0]
+	content, _ := previous["content"].(string)
+	if previous["role"] == "assistant" && asksToUseHumanizer(content) {
+		if humanizerRefusal(input.Text) {
+			return humanizerWithheld
+		}
+		return humanizerAllowed
+	}
+	var result struct{ Error string }
+	if previous["role"] == "tool" && previous["toolName"] == humanizerAction &&
+		json.Unmarshal([]byte(content), &result) == nil && result.Error == humanizerDenial {
+		return humanizerCorrection(input.Text)
+	}
+	return humanizerUnspecified
+}
+
+func humanizerReply(text string) string {
+	answer := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	return strings.ReplaceAll(strings.TrimRight(answer, ".!"), ", ", " ")
+}
+
+func humanizerRefusal(text string) bool {
+	switch humanizerReply(text) {
+	case "nein", "nein danke", "doch nicht", "nicht senden", "no", "no thanks", "don't send":
+		return true
+	}
+	return false
+}
+
+func humanizerConfirmation(text string) bool {
+	switch humanizerReply(text) {
+	case "ja", "ja bitte", "ja gerne", "gerne", "ja mach das", "ja darfst du", "darfst du",
+		"yes", "yes please", "ok", "okay", "humanizer", "den humanizer", "ja humanizer",
+		"senden", "bitte senden", "send", "please send", "go ahead":
+		return true
+	}
+	return humanizerCorrection(text) == humanizerAllowed
+}
+
+// A bare yes after a negative diagnostic could also agree with the refusal.
+// Require the correction itself to contain explicit permission.
+func humanizerCorrection(text string) humanizerPermission {
+	switch humanizerReply(text) {
+	case "freigeben", "genehmigt", "freigegeben", "approve", "i approve",
+		"yes it is authorized", "yes it is authorised", "it is authorized", "it is authorised", "authorized", "authorised",
+		"yes i authorize it", "i authorize it", "ja das ist autorisiert", "ja ist autorisiert", "ist autorisiert", "autorisiert",
+		"ja das ist genehmigt", "ja das ist erlaubt", "ja ist erlaubt", "ja ist freigegeben":
+		return humanizerAllowed
+	}
+	if humanizerRefusal(text) {
+		return humanizerWithheld
+	}
+	return humanizerUnspecified
+}
+
 func humanizerInstruction(text string) humanizerPermission {
+	// Users sometimes copy the server's rejection above their correction. Only
+	// strip that exact diagnostic, never an arbitrary negative instruction.
+	if reply, ok := strings.CutPrefix(strings.TrimSpace(text), humanizerDenial); ok {
+		text = strings.TrimSpace(strings.TrimPrefix(reply, "."))
+		if permission := humanizerCorrection(text); permission != humanizerUnspecified {
+			return permission
+		}
+	}
 	// Keep quoted material, code and pasted text following an introduction out
 	// of the decision. A constraint on a separate sentence (e.g. "Do not change
 	// citations") need not negate the instruction to rewrite.
@@ -228,10 +306,7 @@ func humanizerAnswerPermission(q domain.Question) humanizerPermission {
 	if !asksToUseHumanizer(q.Title) {
 		return humanizerUnspecified
 	}
-	switch answer {
-	case "ja", "ja bitte", "ja, bitte", "ja gerne", "ja, gerne", "gerne", "ja, mach das", "ja, darfst du", "darfst du",
-		"yes", "yes please", "yes, please", "ok", "okay", "humanizer", "den humanizer", "ja, humanizer",
-		"senden", "bitte senden", "freigeben", "genehmigt", "freigegeben", "send", "please send", "approve", "i approve", "go ahead":
+	if humanizerConfirmation(answer) {
 		return humanizerAllowed
 	}
 	return humanizerWithheld

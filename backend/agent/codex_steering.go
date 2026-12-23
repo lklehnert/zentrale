@@ -63,7 +63,7 @@ func (turn *codexTurnProjection) steer(ctx context.Context, turnID string) error
 			return err
 		}
 		turn.steered = true
-		if permission := humanizerPromptPermission(input); permission != humanizerUnspecified {
+		if permission := turn.humanizerInputPermission(input); permission != humanizerUnspecified {
 			turn.humanizerPermission = permission
 		}
 		turn.inputIDs = append(turn.inputIDs, input.ID)

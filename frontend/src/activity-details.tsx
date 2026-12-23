@@ -34,6 +34,26 @@ export function ActivityRequest({
   const projectPath = useProjectPath();
   const decoded = structured(input);
   const args = record(decoded);
+  if (name === "humanize_text") {
+    // Older activities may hold a truncated preview rather than JSON. The
+    // actual tool error is shown separately, even without request metadata.
+    const count =
+      typeof args.passages === "number"
+        ? args.passages
+        : Array.isArray(args.texts)
+          ? args.texts.length
+          : typeof args.text === "string"
+            ? 1
+            : 0;
+    if (!count) return null;
+    return (
+      <p className="text-sm text-muted">
+        {count === 1
+          ? t("Ein Textabschnitt")
+          : t("{count} Textabschnitte", { count })}
+      </p>
+    );
+  }
   if (name === "tool_search" || name === "job_stop") {
     return (
       <div className="min-w-0 space-y-2 text-sm">

@@ -176,6 +176,8 @@ export const english: Record<string, string> = {
   "Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden":
     "Use the connected Hugging Face account and its ZeroGPU quota",
   "Text umformulieren": "Rewrite text",
+  "Ein Textabschnitt": "One passage",
+  "{count} Textabschnitte": "{count} passages",
   "Checkout-Verzeichnisse (optional)": "Checkout directories (optional)",
   "Ein Verzeichnis pro Zeile. Beim ersten Checkout werden diese Verzeichnisse und die Dateien auf oberster Ebene angelegt. Leer lassen für einen vollständigen Checkout.":
     "Enter one directory per line. The initial checkout includes these directories and top-level files. Leave blank for a full checkout.",

@@ -201,7 +201,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 		tools: tools, web: web, configuration: config, inputIDs: inputIDs, inputRevision: inputRevision, running: true,
 	}
 	for _, input := range slices.Backward(inputs) {
-		if permission := humanizerPromptPermission(input); permission != humanizerUnspecified {
+		if permission := projection.humanizerInputPermission(input); permission != humanizerUnspecified {
 			projection.humanizerPermission = permission
 			break
 		}

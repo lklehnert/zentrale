@@ -156,6 +156,22 @@ func (item codexTurnItem) activity() codexActivity {
 			break
 		}
 		name, arguments = item.Tool, item.Arguments
+		if name == humanizerAction {
+			// A batch easily exceeds the activity preview limit. Keep the
+			// metadata as valid JSON without copying private drafts into it.
+			var request struct {
+				Text    string
+				Texts   []string
+				Network bool
+			}
+			if json.Unmarshal(item.Arguments, &request) == nil {
+				count := len(request.Texts)
+				if request.Text != "" {
+					count++
+				}
+				arguments = map[string]any{"network": request.Network, "passages": count}
+			}
+		}
 		output := codexToolOutput(item.ContentItems)
 		if item.Status == "failed" || item.Success != nil && !*item.Success {
 			failure, _ = outputPreview(output, 1024)
