@@ -338,6 +338,9 @@ func TestHumanizerConsentCarriesAcrossGoalTurns(t *testing.T) {
 
 func TestHumanizerGoalAfterInterruptedDelivery(t *testing.T) {
 	engine, record := testEngine(t, nil)
+	if err := engine.Store.SetSetting("humanizer", JSON(domain.HumanizerSettings{SpaceURL: "https://example.test"})); err != nil {
+		t.Fatal(err)
+	}
 	goal := domain.Goal{ID: "draft", AgentID: record.ID, Status: "active"}
 	turn := &codexTurnProjection{engine: engine, record: record}
 	add := func(text string, delivered bool) {
@@ -369,11 +372,20 @@ func TestHumanizerGoalAfterInterruptedDelivery(t *testing.T) {
 		if got, err := turn.humanizerPermissionForGoal(); err != nil || got != want {
 			t.Fatalf("got permission %v, want %v, err %v", got, want, err)
 		}
+		inputs := []domain.AgentInput{{Continuation: true}}
+		content, err := engine.codexInput(t.Context(), record, inputs)
+		if err != nil || strings.Contains(JSON(content), humanizerResumeHint) != (want == humanizerAllowed) {
+			t.Fatalf("wrong continuation for %v: %v, %v", want, content, err)
+		}
 	}
 	add("Verwende den Humanizer.", false)
 	check(humanizerUnspecified)
 	add(paperHumanizerPrompt, true)
 	check(humanizerAllowed)
+	mixed := []domain.AgentInput{{Continuation: true}, {Text: "Ohne Humanizer."}}
+	if content, err := engine.codexInput(t.Context(), record, mixed); err != nil || strings.Contains(JSON(content), humanizerResumeHint) {
+		t.Fatal("stale authorization hint alongside a new instruction", content, err)
+	}
 	add("Weiter mit dem nächsten Abschnitt.", true)
 	check(humanizerAllowed)
 	add("Nicht mehr humanizen.", true)

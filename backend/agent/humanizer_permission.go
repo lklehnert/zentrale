@@ -16,6 +16,8 @@ const humanizerInstructions = `Use humanize_text only when the user explicitly r
 
 const humanizerDenial = "Humanizer use is not authorized for this request. No text was sent. Continue without it and respect any refusal"
 
+const humanizerResumeHint = "[Zentrale] The user's messages for this active goal currently authorize humanize_text within their requested scope. If requested rewrites are still pending after an earlier permission denial, call humanize_text with network=true on the next unfinished batch now. Do not infer a current outage from an old denial, repeat successful batches or override later user instructions."
+
 type humanizerPermission uint8
 
 const (

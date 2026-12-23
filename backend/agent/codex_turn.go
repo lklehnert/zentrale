@@ -321,6 +321,18 @@ func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, input
 			text = "[Zentrale continuation] Resume the unfinished work in this conversation within the existing instructions and authorization. Inspect saved progress and the workspace before repeating actions. Verify the effects of any interrupted command before deciding whether to rerun it. Ask again if you still need an answer or approval."
 		}
 		if input.Continuation && !hasUserInput {
+			// A past denial in native history describes that call, not the
+			// current decision. Use the same receipts as the tool itself.
+			if record.ProjectID != "" && engine.humanizerEnabled() {
+				turn := codexTurnProjection{engine: engine, record: record}
+				permission, err := turn.humanizerPermissionForGoal()
+				if err != nil {
+					return nil, err
+				}
+				if permission == humanizerAllowed {
+					text += "\n" + humanizerResumeHint
+				}
+			}
 			last, err := engine.Store.LatestCodexUserMessage(ctx, record.ID)
 			if err != nil {
 				return nil, err
