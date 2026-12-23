@@ -27,11 +27,15 @@ checkout and its configured network permissions. See
 [technical sandbox boundaries](sandbox-and-editor.md) and the
 [Codex App Server integration](development.md#codex-app-server).
 
-A direct instruction such as “Use the Humanizer for this draft” authorizes
-the calls needed for that request. In a conversation with an active goal,
-the approval carries over to its later turns and batches. A later instruction
-to stop using the Humanizer withdraws approval. Without approval, the tool
-asks for confirmation before sending text to the configured service. Short chats can read text attachments,
+Request or allow the external Humanizer in your message or in an answer to a
+clarifying question. For example, “Run this draft through the Humanizer” covers
+all batches for that request, including later turns of the same active goal.
+A simple “yes” also works when the question specifically asks whether to use
+the Humanizer. You can withdraw permission at any time for subsequent calls.
+Without permission the tool returns an error to the agent before sending text.
+There is no separate send dialog. The configured service may charge for use.
+
+Short chats can read text attachments,
 search curated references and use the chat owner's authorized file shares.
 See [Short chats](multiuser.md#short-chats).
 

@@ -70,7 +70,7 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 		turn.engine.setRunState(turn.record.ID, request.Tool, nil)
 		result, failure = turn.web.call(ctx, request.Tool, request.Arguments)
 	} else if request.Tool == humanizerAction {
-		result, failure = turn.engine.humanizeWithReview(ctx, turn.record, request.Arguments, turn.confirmHumanizer)
+		result, failure = turn.humanize(ctx, request.Arguments)
 	} else if request.Tool == "attachment_restore" {
 		attachment, _, err := turn.engine.Store.Attachment(turn.record.ID, stringArg(request.Arguments, "id"))
 		if err != nil {
@@ -99,33 +99,12 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	})
 }
 
-func (turn *codexTurnProjection) confirmHumanizer(ctx context.Context, disclosure map[string]any) error {
-	permission := turn.humanizerPermission
-	if permission == humanizerUnspecified {
-		var err error
-		permission, err = turn.humanizerPermissionForGoal()
-		if err != nil {
-			return err
-		}
-	}
-	switch permission {
-	case humanizerAllowed:
-		return ctx.Err()
-	case humanizerWithheld:
-		return errors.New("the current user instruction does not authorize the Humanizer")
-	}
-	return turn.confirmExternal(ctx, "Send the following text to the configured external Humanizer?", disclosure, "", approvesHumanizerAnswer)
-}
-
-func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title string, disclosure map[string]any, owner string, alternativeApproval func(string) bool) error {
+func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title string, disclosure map[string]any, owner string) error {
 	text, err := json.MarshalIndent(disclosure, "", "  ")
 	if err != nil {
 		return err
 	}
-	approve := "Approve"
-	if owner == "" {
-		approve = "Send"
-	}
+	const approve = "Approve"
 	question := domain.Question{
 		Title: title + "\n\n" + string(text), ApproverUserID: owner,
 		Options: []string{approve, "Cancel"},
@@ -135,7 +114,7 @@ func (turn *codexTurnProjection) confirmExternal(ctx context.Context, title stri
 		return err
 	}
 	answer := answered[0]
-	if answer.Status != "answered" || (answer.Answer != approve && (alternativeApproval == nil || !alternativeApproval(answer.Answer))) {
+	if answer.Status != "answered" || answer.Answer != approve {
 		return errors.New("the user did not approve the external action")
 	}
 	return nil
@@ -172,6 +151,9 @@ func (turn *codexTurnProjection) ask(ctx context.Context, message codexproxy.Mes
 	}
 	answered, err := turn.waitForAnswers(ctx, questions)
 	if err != nil {
+		return err
+	}
+	if err := turn.applyHumanizerAnswers(answered); err != nil {
 		return err
 	}
 	answers := make(map[string]map[string][]string, len(answered))

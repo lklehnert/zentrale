@@ -119,8 +119,8 @@ export const english: Record<string, string> = {
   "Weiteren Umzug planen": "Plan another move",
   "Zentrale überträgt den Arbeitsbereich samt Git-Daten und verwaltetem Projektspeicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe vorher die Editoren und Terminals des Projekts.":
     "Zentrale transfers the workspace, Git data, and managed project storage. After verifying the transfer, Zentrale cleans up the old setup. A fresh VM starts on demand at the destination. Zentrale stops active conversations and jobs. Close the project's editors and terminals before starting.",
-  "Der Auto-Approver prüft jede angeforderte Textumformulierung, bevor der Text gesendet wird. Aufrufe können Kosten verursachen.":
-    "The Auto-Approver reviews each requested rewrite before the text is sent. Calls can incur charges.",
+  "Wer den Humanizer im Auftrag oder in einer Antwort ausdrücklich erlaubt, gibt die angeforderten Texte für die externe Verarbeitung frei. Dafür können Kosten anfallen.":
+    "Explicitly requesting or allowing the Humanizer in a message or reply authorizes external processing of the requested text. Charges may apply.",
   Ausgeschaltet: "Off",
   "Katalogmodell auswählen": "Choose a catalog model",
   "ZeroGPU-Space einrichten": "Configure a ZeroGPU Space",

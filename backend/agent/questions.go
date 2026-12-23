@@ -9,6 +9,8 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+const questionAnswerPrefix = "question_answer:"
+
 func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 	engine.questionMu.Lock()
 	defer engine.questionMu.Unlock()
@@ -52,7 +54,7 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 		if record.Role != "main" || record.ParentID != "" {
 			return errors.New("human answers must target a main agent")
 		}
-		if !strings.HasPrefix(q.ID, codexQuestionPrefix) {
+		if !strings.HasPrefix(q.ID, codexQuestionPrefix) || humanizerAnswerPermission(q) != humanizerUnspecified {
 			return engine.recordQuestionAnswer(record, q)
 		}
 	}
@@ -60,15 +62,18 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 	if err := engine.Store.Save("question", q.ID, q.AgentID, q); err != nil {
 		return err
 	}
-	if wake, ok := engine.codexQuestionWake.Load(q.AgentID); ok {
+	engine.wakeCodexQuestion(q.AgentID)
+	engine.Emit("question", q.AgentID, q)
+	return nil
+}
+
+func (engine *Engine) wakeCodexQuestion(agentID string) {
+	if wake, ok := engine.codexQuestionWake.Load(agentID); ok {
 		select {
 		case wake.(chan struct{}) <- struct{}{}:
 		default:
 		}
 	}
-
-	engine.Emit("question", q.AgentID, q)
-	return nil
 }
 
 // Caller holds questionMu and configMu. The answer, already-delivered context
@@ -77,17 +82,25 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.Question) error {
 	now := time.Now().UTC()
 	message := domain.Message{
-		ID: "question_answer:" + question.ID, AgentID: record.ID, Role: "user", CreatedAt: now,
+		ID: questionAnswerPrefix + question.ID, AgentID: record.ID, Role: "user", CreatedAt: now,
 		Content: JSON(map[string]any{"kind": "user_question_answer", "question": question}),
 	}
 	input := domain.AgentInput{
 		ID: message.ID, AgentID: record.ID, ProjectID: record.ProjectID,
 		Text: message.Content, Mode: "steer", Status: "active", CreatedAt: now, DeliveredAt: now,
 	}
+	// Codex delivers its own answers. Keep a completed receipt for goal authorization
+	// without enqueueing the text or duplicating it in the transcript.
+	native := strings.HasPrefix(question.ID, codexQuestionPrefix)
+	if native {
+		input.Status = "completed"
+	}
 	writes := []datastore.ResourceWrite{
 		{Kind: "question", ID: question.ID, Parent: record.ID, Value: question},
 		agentInputWrite(record.ID, input),
-		{Kind: "message", ID: message.ID, Parent: record.ID, Value: message},
+	}
+	if !native {
+		writes = append(writes, datastore.ResourceWrite{Kind: "message", ID: message.ID, Parent: record.ID, Value: message})
 	}
 	goalUpdates, err := engine.goalInputWrites(record.ID, []string{input.ID})
 	if err != nil {
@@ -99,10 +112,14 @@ func (engine *Engine) recordQuestionAnswer(record domain.Agent, question domain.
 	}
 
 	engine.Emit("question", record.ID, question)
-	engine.Emit("message", record.ID, message)
-	engine.Emit("input", record.ID, input)
 	if len(goalUpdates) != 0 {
 		engine.Emit("goal", record.ID, nil)
 	}
+	if native {
+		engine.wakeCodexQuestion(record.ID)
+		return nil
+	}
+	engine.Emit("message", record.ID, message)
+	engine.Emit("input", record.ID, input)
 	return engine.wakeNotPaused(record)
 }

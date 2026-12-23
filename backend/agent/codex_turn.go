@@ -158,6 +158,10 @@ When asked to do work, use commentary for progress updates and keep working whil
 			tools = append(tools, shortChatMemoryTool())
 		}
 	}
+	// Resumed threads can retain an older tool description mentioning a separate confirmation.
+	if slices.ContainsFunc(tools, func(tool providers.Tool) bool { return tool.Name == humanizerAction }) {
+		instructions += "\n" + humanizerInstructions
+	}
 	if !session.DisableGoals {
 		instructions += "\nWhen a persistent goal would help carry substantial work across turns, such as a multi-step implementation, file-processing task, training run, or validation, use the native create_goal tool early if there is no unfinished native goal. Describe the requested outcome and how you will verify it. Keep goal work within the user's scope and mark it complete after verification and delivery. Handle straightforward questions and quick changes directly."
 	}

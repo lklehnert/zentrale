@@ -33,7 +33,7 @@ func (engine *Engine) callHostedModel(ctx context.Context, reviewed domain.Provi
 	}
 	if current.Kind != reviewed.Kind || current.BaseURL != reviewed.BaseURL || current.Credential != reviewed.Credential ||
 		current.BillingMode != reviewed.BillingMode || current.AuthMode != reviewed.AuthMode {
-		return nil, errors.New("inference provider changed during review; request approval again")
+		return nil, errors.New("inference provider changed before sending the request")
 	}
 	return engine.hosted.Run(ctx, current, target, input, timeout)
 }

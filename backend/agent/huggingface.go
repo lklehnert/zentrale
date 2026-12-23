@@ -89,7 +89,7 @@ func (turn *codexTurnProjection) datasetTool(ctx context.Context, name string, a
 	}
 	details := map[string]any{"hugging_face_account": account.UserName, "dataset": ref.Dataset, "revision": ref.Revision}
 	confirm := func(title string) error {
-		if err := turn.confirmExternal(ctx, title, details, owner, nil); err != nil {
+		if err := turn.confirmExternal(ctx, title, details, owner); err != nil {
 			return err
 		}
 		current, err := engine.conversationOwner(record)

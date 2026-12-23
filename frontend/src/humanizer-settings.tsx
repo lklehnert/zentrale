@@ -72,7 +72,7 @@ export function HumanizerSettings() {
         </h2>
         <p className="text-sm leading-6 text-muted">
           {t(
-            "Der Auto-Approver prüft jede angeforderte Textumformulierung, bevor der Text gesendet wird. Aufrufe können Kosten verursachen.",
+            "Wer den Humanizer im Auftrag oder in einer Antwort ausdrücklich erlaubt, gibt die angeforderten Texte für die externe Verarbeitung frei. Dafür können Kosten anfallen.",
           )}
         </p>
       </div>
