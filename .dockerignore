@@ -7,6 +7,8 @@
 !frontend/
 !frontend/**
 !deploy/
+!deploy/inference/
+!deploy/inference/**
 !deploy/humanizer/
 !deploy/humanizer/modal_app.py
 !deploy/humanizer/batch_runtime.py
@@ -29,6 +31,7 @@
 **/__pycache__
 **/*.pyc
 **/node_modules
+deploy/inference/venv
 **/*.tsbuildinfo
 backend/zentrale
 frontend/dist

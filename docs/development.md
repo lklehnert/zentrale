@@ -23,6 +23,30 @@ Vite proxies GraphQL, events, and editor routes to the backend. `make generate`
 regenerates the frontend schema and TypeScript types from Go. Edit the source
 types rather than generated files.
 
+## Encrypted inference SDKs
+
+The application image includes the SDKs for [confidential inference](integrations.md#confidential-inference-and-billing).
+Run `docker build --target inference-test .` to test their verification paths
+offline after dependency installation. For local backend development with
+these providers, use Node 26 and uv from the repository root.
+
+```sh
+export ZENTRALE_INFERENCE_DIR="$PWD/deploy/inference"
+(
+  cd "$ZENTRALE_INFERENCE_DIR"
+  npm ci --omit=dev --ignore-scripts
+  uv python install --no-bin 3.13.18
+  uv venv --managed-python --python 3.13.18 venv
+  uv pip install --python venv/bin/python --only-binary=:all: -r requirements.txt
+  npm test
+  venv/bin/python -B -m unittest
+)
+```
+
+Only point the backend at a trusted SDK directory. It executes the workers
+there and sends each request and its provider key through a private pipe.
+No provider credentials are needed for the tests.
+
 ## Find your way around
 
 | Directory            | Responsibility                                            |
@@ -163,8 +187,8 @@ integrity/ownership fingerprints retain their separate generators and lengths.
 
 ## Context and usage
 
-Codex owns the context window, compaction, provider routing and cache behavior
-for project chats, short chats and side chats. Zentrale imports a bounded window
+Codex manages the context window, compaction and cache behavior. Zentrale
+routes provider requests for project chats, short chats and side chats. Zentrale imports a bounded window
 of older conversation history when it opens a legacy chat for its first Codex
 turn. Earlier audit records remain in SQLite. The project `/side` drawer
 forks the saved Codex thread into one ephemeral child per open drawer and
@@ -272,14 +296,34 @@ CPU VM tests do not demonstrate working physical GPU passthrough.
 
 ### Codex App Server
 
-Zentrale starts the Codex App Server on its own host. It passes the selected
-provider credential in that process's environment. For project chats, Zentrale
-starts `codex exec-server --listen stdio` inside the managed MicroVM and connects
-the two processes over a private Unix socket and the VM's existing protocol
-stream. The relay's provider-key variable is empty, the guest receives only
-executor protocol traffic, and Codex's local environment is disabled. The
-project executor uses an offline VM invocation. Codex handles tool rounds,
-reviews via `auto_review`, and subagent coordination.
+The [worker](../backend/cmd/codex-worker/main.go) runs the pinned Codex
+App Server in a separate container with `network_mode: none`, a read-only
+root filesystem and a writable private `/tmp`. The worker mounts just the
+Codex state directory. It checks for a single loopback interface at startup
+and before accepting work. The server requires `ZENTRALE_CODEX_SOCKET`,
+a Unix socket under that directory. A missing worker or incompatible
+version stops the request. This includes history reads.
+
+The backend sends a typed launch request, then speaks the App Server's
+stdio protocol over the same Unix connection. The worker starts one
+loopback listener for a live session. It forwards bytes exclusively to
+the session's Unix socket in the backend. Model and MCP requests use
+separate random bearer tokens. Zentrale selects the configured provider,
+inserts its credentials and handles the outbound HTTP, WebSocket or
+verified SDK connection. The bridge rejects redirects and arbitrary paths.
+With ChatGPT web search enabled, Zentrale forwards the search commands
+to the same provider and strips the extra copy of chat history that Codex
+adds to standalone search requests. Queries themselves can contain user data.
+The worker creates temporary side-chat homes and removes them on exit.
+Analytics, feedback, telemetry exporters and plugin synchronization are
+disabled. The container has no route to an external telemetry service.
+
+For projects the separate `codex exec-server --listen stdio` runs in the
+managed MicroVM. It receives executor protocol traffic over a private Unix
+relay. The guest has no provider credentials. Git-enabled checkouts can
+use the VM network. Tool calls, web search, SSH and external integrations
+are separate authorized data flows. Local Codex transcripts and the Zentrale
+database can contain chat content. Protect both in backups.
 
 The project chat's Codex reviewer model can use a separate model ID on the
 same provider connection. Zentrale writes `auto_review_model_override` in the
@@ -289,14 +333,12 @@ model is newer than the bundle, Codex can use its native model fallback with
 short chats, and old reviewer selections on a different connection, Zentrale
 leaves reviewer selection to Codex.
 
-The image packages the App Server, its sibling `codex-code-mode-host`, and the
-guest executor from [`backend/codexproxy/version`](../backend/codexproxy/version).
-When upgrading, change that pin and run the integration checks below. The image
-installs the guest binary from its bundled archive on first use. A manual
-installation can set `ZENTRALE_CODEX_BINARY` to the Codex executable with its
-matching sibling and point `ZENTRALE_CODEX_GUEST_ASSET` to the gzip-compressed
-executable for the guest architecture. Analytics, feedback and OTEL exports are
-disabled in both processes.
+Build the `codex-worker` and `runtime` targets from the same commit.
+The worker ships the App Server and `codex-code-mode-host`. The backend
+ships only the compressed guest executor. All three use
+[`backend/codexproxy/version`](../backend/codexproxy/version). For a native
+backend, follow the [isolated worker setup](getting-started.md#build-and-run)
+and set `ZENTRALE_CODEX_GUEST_ASSET` to the compressed guest executable.
 
 The existing database retains chat IDs, transcripts, attachment bytes and
 access rules. On the first new turn, Zentrale seeds a Codex thread with a
@@ -311,8 +353,7 @@ the original conversation. Explicitly paused or stopped work stays paused.
 The Go relay and bundled binary installation have been checked in a disposable
 managed VM. CI runs the pinned App Server with synthetic Responses providers and exercises
 chat continuation, questions, and side conversations. The runtime uses
-Responses-compatible providers. MOAT needs a compatible endpoint. Project
-execution runs offline, and short chats expose read-only file shares, uploaded
+Responses-compatible providers. MOAT needs a compatible endpoint. Short chats expose read-only file shares, uploaded
 files and curated references. Short chats run shell commands in an isolated
 MicroVM through the workspace MCP tool. Per-account inference limit enforcement
 still needs support in the Codex path.
@@ -324,7 +365,11 @@ cd backend
 ZENTRALE_CODEX_INTEGRATION=1 go test ./codexproxy ./agent -run '^TestCodex'
 ```
 
-The tests use a loopback Responses fixture and a synthetic provider key. They
+Only Go tests and the `native_test_ssh` browser fixture build can run
+a local test worker when no socket is configured. The container CI job
+also runs [cross-container tests](../.github/scripts/test-codex-worker.sh)
+using the actual isolated image. The tests use a loopback Responses fixture
+and a synthetic provider key. They
 exercise history import, restart, the human question round trip, the
 separate executor transport and Codex's native reviewer model selection.
 The disposable managed-VM smoke driver

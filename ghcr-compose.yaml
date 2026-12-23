@@ -1,9 +1,48 @@
 services:
+  codex-init:
+    image: ghcr.io/lklehnert/zentrale:latest
+    pull_policy: always
+    network_mode: none
+    entrypoint: ["/bin/mkdir", "-p", "-m", "0700", "/data/zentrale.sqlite.codex"]
+    volumes:
+      - zentrale-data:/data
+
+  codex:
+    image: ghcr.io/lklehnert/zentrale:codex-latest
+    pull_policy: always
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    depends_on:
+      codex-init:
+        condition: service_completed_successfully
+    volumes:
+      - type: volume
+        source: zentrale-data
+        target: /data/zentrale.sqlite.codex
+        volume:
+          subpath: zentrale.sqlite.codex
+          nocopy: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/codex-worker", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   zentrale:
     image: ghcr.io/lklehnert/zentrale:latest
     pull_policy: always
     init: true
     restart: unless-stopped
+
+    depends_on:
+      codex:
+        condition: service_healthy
 
     environment:
       SERVICE_URL_ZENTRALE_8080: /

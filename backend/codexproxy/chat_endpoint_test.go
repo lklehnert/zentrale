@@ -1,0 +1,157 @@
+package codexproxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
+)
+
+func TestChatBridgeRejectsUnscopedRequestsAndUnverifiedOutput(t *testing.T) {
+	session := Session{Provider: domain.Provider{Kind: "redpill", Credential: "real-key"}, Model: domain.LanguageModel{ID: "one"}}
+	calls := 0
+	handle := chatHandler(session, "local", func(_ context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
+		calls++
+		if provider.Credential != "real-key" || body["provider"] != nil || body["stream"] != false {
+			t.Fatal("untrusted request changed the transport")
+		}
+		return wireObject{"choices": []any{wireObject{"message": wireObject{"content": "untrusted"}}}}, errors.New("real-key")
+	})
+	for _, test := range []struct {
+		path, token, body string
+		status            int
+	}{
+		{"/responses", "bad", `{}`, 401},
+		{"/chat/completions", "local", `{}`, 404},
+		{"/responses", "local", `{"model":"other","input":"data"}`, 403},
+		{"/responses", "local", `{"model":"one","input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.com/image"}]}]}`, 400},
+		{"/responses", "local", `{"model":"one","input":"data","stream":true,"provider":{"zdr":false}}`, 502},
+	} {
+		r := httptest.NewRequest("POST", test.path, strings.NewReader(test.body))
+		r.Header.Set("Authorization", "Bearer "+test.token)
+		w := httptest.NewRecorder()
+		handle.ServeHTTP(w, r)
+		if w.Code != test.status || strings.Contains(w.Body.String(), "real-key") || strings.Contains(w.Body.String(), "untrusted") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+}
+
+func TestChatToolRoundTrip(t *testing.T) {
+	var request wireObject
+	if err := json.Unmarshal([]byte(`{"model":"one","instructions":"rules","input":[
+ {"type":"message","role":"developer","content":[{"type":"input_text","text":"dev"}]},
+ {"type":"message","role":"user","content":[{"type":"input_text","text":"pic"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]},
+ {"type":"additional_tools","tools":[{"type":"custom","name":"apply_patch"}]},
+ {"type":"function_call","namespace":"files","name":"read","arguments":"{}","call_id":"read"},
+ {"type":"function_call_output","call_id":"read","output":[{"type":"input_text","text":"content"}]}],
+ "tools":[{"type":"namespace","name":"files","tools":[{"type":"function","name":"read","parameters":{"type":"object"}}]}],
+ "text":{"format":{"type":"json_schema","name":"review","schema":{"type":"object"}}},"reasoning":{"effort":"high"}
+ }`), &request); err != nil {
+		t.Fatal(err)
+	}
+	body, tools, err := translateRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := body["messages"].([]wireObject)
+	if len(tools) != 2 || messages[1]["role"] != "system" || messages[4]["content"] != "content" || body["reasoning_effort"] != "high" || wireMap(body["response_format"])["json_schema"] == nil {
+		t.Fatal(body)
+	}
+	var result wireObject
+	if err := json.Unmarshal([]byte(`{"choices":[{"message":{"tool_calls":[
+ {"id":"p","function":{"name":"apply_patch","arguments":"{\"input\":\"patch\"}"}},
+ {"id":"r","function":{"name":"files__read","arguments":"{}"}}]}}],
+ "usage":{"prompt_tokens":12,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":7}}}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	response, err := translateResponse("one", result, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := response["output"].([]wireObject)
+	if items[0]["input"] != "patch" || items[0]["type"] != "custom_tool_call" || items[1]["namespace"] != "files" || items[1]["name"] != "read" || wireMap(response["usage"])["total_tokens"] != float64(21) {
+		t.Fatal(response)
+	}
+	if _, err := translateResponse("one", result, nil); err == nil {
+		t.Error("accepted a tool outside the session")
+	}
+}
+
+// The real App Server calls the loopback bridge and receives a tool result.
+// Only the paid provider SDK is replaced, at its stdin/stdout boundary.
+func TestChatProviderCodexToolTurn(t *testing.T) {
+	codextest.Require(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(dir, "venv/bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(python, filepath.Join(dir, "venv/bin/python")); err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, "lebrel.py"), []byte(`
+import json, os, sys
+data = json.load(sys.stdin)
+assert data["apiKey"] == "fixture-only-key" and data["kind"] == "lebrel"
+assert "fixture-only-key" not in repr(os.environ) + repr(sys.argv) + repr(data["body"])
+body = data["body"]
+assert body["stream"] is False
+assert any(tool["function"]["name"] == "read_fixture" for tool in body["tools"])
+if any("fixture-result" in str(m["content"]) for m in body["messages"] if m["role"] == "tool"):
+    message = {"role":"assistant","content":"fixture-finished"}
+else:
+    message = {"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"read_fixture","arguments":"{}"}}]}
+print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage":{"prompt_tokens":11,"completion_tokens":3}}}))
+`), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := testChatHome(t)
+	client, err := StartSession(ctx, Session{Directory: home, Provider: domain.Provider{Kind: "lebrel", Credential: "fixture-only-key", OwnerID: "user"}, Model: domain.LanguageModel{ID: "lebrel/deepseek-v4.1-flash-uncensored"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil || strings.Contains(string(data), "fixture-only-key") || strings.Contains(string(data), "api.lebrel.ai") {
+		t.Fatal("invalid local configuration", err)
+	}
+	var thread struct{ Thread struct{ ID string } }
+	err = client.Call(ctx, "thread/start", wireObject{"environments": []string{}, "dynamicTools": []wireObject{{"name": "read_fixture", "description": "Read fixture", "inputSchema": wireObject{"type": "object", "properties": wireObject{}}}}}, &thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, finished := 0, false
+	err = client.Turn(ctx, thread.Thread.ID, wireObject{"input": []wireObject{{"type": "text", "text": "Use read_fixture."}}}, func(_ context.Context, m Message) error {
+		if m.Method == "item/tool/call" {
+			calls++
+			return client.Reply(m.ID, wireObject{"success": true, "contentItems": []wireObject{{"type": "inputText", "text": "fixture-result"}}})
+		}
+		if m.Method == "item/completed" && strings.Contains(string(m.Params), "fixture-finished") {
+			finished = true
+		}
+		return client.Reject(m)
+	})
+	if err != nil || calls != 1 || !finished {
+		t.Fatalf("calls=%d finished=%v err=%v", calls, finished, err)
+	}
+}

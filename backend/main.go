@@ -17,7 +17,6 @@ import (
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/auth/oidc"
-	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/webapi"
@@ -147,13 +146,6 @@ func run() error {
 }
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "codex-exec-relay" {
-		if err := codexproxy.ConnectRelay(os.Args[2], os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,8 +24,7 @@ type Session struct {
 	HistoryDirectory string
 	Side             bool
 	DisableGoals     bool
-	MCPURL           string
-	MCPKey           string
+	MCPHandler       http.Handler
 	MCPServers       []string
 	Provider         domain.Provider
 	Model            domain.LanguageModel
@@ -42,10 +42,60 @@ func codexBinary() string {
 	return binary
 }
 
+// A worker only gets a local capability, never a Provider, its upstream
+// address, its credentials or an arbitrary executable/environment.
+type launch struct {
+	Version                            string
+	Directory, HistoryDirectory, Relay string
+	ModelID, ReviewerModelID           string
+	Side, DisableGoals, HistoryOnly    bool
+	Web                                webProvider
+	Websocket, Buffered                bool
+	Token, MCPKey                      string
+	MCPServers                         []string
+	Bridge                             string
+}
+
+func (session Session) websocket() bool {
+	p := session.Provider
+	endpoint, err := url.Parse(p.BaseURL)
+	return err == nil && p.Kind == "openai" && (p.ResponsesTransport == "websocket" ||
+		p.ResponsesTransport != "http" && endpoint.Scheme == "https" &&
+			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
+}
+
 func StartSession(ctx context.Context, session Session) (*Client, error) {
-	binary := codexBinary()
-	if err := checkVersion(ctx, binary); err != nil {
+	if err := providers.Validate(&session.Provider); err != nil {
 		return nil, err
+	}
+	spec := launch{
+		Version: Version(), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
+		Relay: session.Relay, ModelID: session.Model.ID, ReviewerModelID: session.ReviewerModelID,
+		Web: session.webProvider(), Websocket: session.websocket(), Buffered: providers.UsesChatBridge(session.Provider.Kind),
+		Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
+	}
+	stop, err := serveSession(ctx, session, &spec)
+	if err != nil {
+		return nil, err
+	}
+	client, err := start(ctx, spec)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	client.closeEndpoint = stop
+	return client, nil
+}
+
+// History is read in the same isolated worker, without a model or tool capability.
+func StartHistory(ctx context.Context, directory string) (*Client, error) {
+	return start(ctx, launch{Version: Version(), Directory: directory, HistoryOnly: true})
+}
+
+func (session launch) prepare(ctx context.Context, binary, endpoint string) ([]string, error) {
+	if session.HistoryOnly {
+		return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + session.Directory, "CODEX_HOME=" + session.Directory,
+			"LANG=C.UTF-8", "CODEX_EXEC_SERVER_URL=none"}, nil
 	}
 	if err := os.MkdirAll(session.Directory, 0700); err != nil {
 		return nil, err
@@ -64,20 +114,6 @@ func StartSession(ctx context.Context, session Session) (*Client, error) {
 				return nil, err
 			}
 		}
-	}
-	var endpoint string
-	var closeEndpoint func()
-	if session.webProvider() == webOpenRouter {
-		var err error
-		endpoint, closeEndpoint, err = startOpenRouterWebEndpoint(session.Provider.Credential)
-		if err != nil {
-			return nil, err
-		}
-		defer func() {
-			if closeEndpoint != nil {
-				closeEndpoint()
-			}
-		}()
 	}
 	env, config, err := session.configuration(ctx, binary, endpoint)
 	if err != nil {
@@ -111,25 +147,7 @@ ZENTRALE_CODEX_MCP_KEY = ""
 	if session.HistoryDirectory != "" {
 		env = append(env, "CODEX_SQLITE_HOME="+session.HistoryDirectory)
 	}
-	client, err := Start(ctx, binary, session.Directory, env, true)
-	if err != nil {
-		return nil, err
-	}
-	client.closeEndpoint, closeEndpoint = closeEndpoint, nil
-	return client, nil
-}
-
-// StartHistory starts a client for reading a saved thread without a provider
-// credential or a local executor. Its caller never resumes the thread.
-func StartHistory(ctx context.Context, directory string) (*Client, error) {
-	binary := codexBinary()
-	if err := checkVersion(ctx, binary); err != nil {
-		return nil, err
-	}
-	return Start(ctx, binary, directory, []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + directory, "CODEX_HOME=" + directory,
-		"LANG=C.UTF-8", "CODEX_EXEC_SERVER_URL=none",
-	}, true)
+	return env, nil
 }
 
 var checkedBinaries sync.Map
@@ -152,58 +170,31 @@ func checkVersion(ctx context.Context, binary string) error {
 	return nil
 }
 
-func (session Session) configuration(ctx context.Context, binary, endpointOverride string) ([]string, string, error) {
-	provider := session.Provider
-	if err := providers.Validate(&provider); err != nil {
-		return nil, "", err
-	}
-	endpoint, err := url.Parse(provider.BaseURL)
-	if err != nil {
-		return nil, "", err
-	}
-	switch provider.Kind {
-	case "openai", "openrouter", "litellm", "opencode":
-	default:
-		return nil, "", fmt.Errorf("provider %s requires a Codex Responses API endpoint", provider.Kind)
-	}
-	// Personal URLs previously used netguard. Direct App Server requests are
-	// limited to the exact official endpoints until a guarded proxy is present.
-	if provider.OwnerID != "" && provider.BaseURL != "https://api.openai.com/v1" &&
-		provider.BaseURL != "https://chatgpt.com/backend-api/codex" &&
-		provider.BaseURL != "https://openrouter.ai/api/v1" {
-		return nil, "", errors.New("custom personal provider URLs require a guarded Responses proxy")
-	}
-	key := provider.Credential
-	headers := fmt.Sprintf(`http_headers = { "x-session-id" = %s }`, quote(session.CacheKey))
-	if provider.AuthMode == "device" && provider.OAuth != nil {
-		key = provider.OAuth.AccessToken
-		headers = fmt.Sprintf(`http_headers = { "ChatGPT-Account-Id" = %s }`, quote(provider.OAuth.AccountID))
+func (session launch) configuration(ctx context.Context, binary, baseURL string) ([]string, string, error) {
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" || endpoint.Port() == "" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" || session.Token == "" {
+		return nil, "", errors.New("Codex requires a private loopback endpoint")
 	}
 	env := []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + session.Directory, "CODEX_HOME=" + session.Directory,
-		"LANG=C.UTF-8", "ZENTRALE_CODEX_PROVIDER_KEY=" + key,
+		"LANG=C.UTF-8", "ZENTRALE_CODEX_PROVIDER_KEY=" + session.Token,
 	}
 	catalog, err := session.modelCatalog(ctx, binary, env)
 	if err != nil {
 		return nil, "", err
 	}
-	auth := ""
-	if key != "" {
-		auth = "env_key = \"ZENTRALE_CODEX_PROVIDER_KEY\""
+	auth := `env_key = "ZENTRALE_CODEX_PROVIDER_KEY"`
+	if session.Buffered {
+		// The SDK buffers until verification, and a failed request may have
+		// been billed already. No automatic replay by the App Server.
+		auth += "\nrequest_max_retries = 0\nstream_max_retries = 0\nstream_idle_timeout_ms = 330000"
 	}
 	webMode := "disabled"
-	web := session.webProvider()
+	web := session.Web
 	standaloneSupported := web == webOpenAIResponses || web == webCodexSearch
 	if standaloneSupported {
 		webMode = "live"
 	}
-	baseURL := endpoint.String()
-	if endpointOverride != "" {
-		baseURL = endpointOverride
-	}
-	websocket := provider.Kind == "openai" && (provider.ResponsesTransport == "websocket" ||
-		provider.ResponsesTransport != "http" && endpoint.Scheme == "https" &&
-			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
 	chatFeatures := ""
 	if session.Side {
 		chatFeatures = fmt.Sprintf("goals = false\nmulti_agent_v2 = false\nview_image = %t\n[agents]\nenabled = false\n", session.Relay != "")
@@ -223,11 +214,14 @@ base_url = %s
 supports_websockets = %t
 supports_standalone_web_search = %t
 %s
-%s
 [shell_environment_policy]
 exclude = ["ZENTRALE_CODEX_PROVIDER_KEY", "ZENTRALE_CODEX_MCP_KEY"]
 [features]
 apps = false
+plugins = false
+remote_plugin = false
+plugin_sharing = false
+skill_mcp_dependency_install = false
 code_mode = false
 shell_tool = %t
 standalone_web_search = %t
@@ -237,14 +231,15 @@ enabled = false
 [feedback]
 enabled = false
 [otel]
+log_user_prompt = false
 exporter = "none"
 trace_exporter = "none"
 metrics_exporter = "none"
-`, catalog, quote(session.Model.ID), quote(webMode), quote(baseURL), websocket, standaloneSupported, auth, headers, session.Relay != "", web == webCodexSearch, !session.Side, chatFeatures)
+`, catalog, quote(session.ModelID), quote(webMode), quote(baseURL), session.Websocket, standaloneSupported, auth, session.Relay != "", web == webCodexSearch, !session.Side, chatFeatures)
 	if session.Relay == "" {
 		env = append(env, "CODEX_EXEC_SERVER_URL=none")
 	}
-	if session.MCPURL != "" {
+	if session.MCPKey != "" {
 		env = append(env, "ZENTRALE_CODEX_MCP_KEY="+session.MCPKey)
 	}
 	for _, name := range []string{"huggingface", "workspace", "github", "fileshares", "ssh"} {
@@ -260,7 +255,7 @@ url = %s
 bearer_token_env_var = "ZENTRALE_CODEX_MCP_KEY"
 tool_timeout_sec = 1800
 default_tools_approval_mode = %s
-`, name, quote(session.MCPURL+"/"+name), quote(approval))
+`, name, quote(baseURL+"/mcp/"+name), quote(approval))
 		if name == "github" {
 			config += `[mcp_servers.github.tools.read_repository]
 approval_mode = "approve"
@@ -279,8 +274,8 @@ func quote(value string) string {
 
 var catalogs sync.Map
 
-func (session Session) modelCatalog(ctx context.Context, binary string, env []string) (string, error) {
-	if !strings.HasPrefix(session.Model.ID, "openai/") && session.ReviewerModelID == "" {
+func (session launch) modelCatalog(ctx context.Context, binary string, env []string) (string, error) {
+	if !strings.HasPrefix(session.ModelID, "openai/") && session.ReviewerModelID == "" {
 		return "", nil
 	}
 	type modelCatalog struct {
@@ -316,12 +311,12 @@ func (session Session) modelCatalog(ctx context.Context, binary string, env []st
 		}
 		return nil
 	}
-	main := aliasOf(session.Model.ID)
+	main := aliasOf(session.ModelID)
 	reviewerID := session.ReviewerModelID
 	if main == nil && reviewerID != "codex-auto-review" {
 		if reviewerID != "" {
 			slog.Warn("Using Codex default reviewer for model outside bundled catalog",
-				"model", session.Model.ID, "configured_reviewer", reviewerID)
+				"model", session.ModelID, "configured_reviewer", reviewerID)
 		}
 		return "", nil
 	}
@@ -335,7 +330,7 @@ func (session Session) modelCatalog(ctx context.Context, binary string, env []st
 			main["auto_review_model_override"], _ = json.Marshal(reviewerID)
 		}
 	}
-	if reviewerID != "" && reviewerID != session.Model.ID {
+	if reviewerID != "" && reviewerID != session.ModelID {
 		if reviewer := aliasOf(reviewerID); reviewer != nil {
 			catalog.Models = append(catalog.Models, reviewer)
 		}

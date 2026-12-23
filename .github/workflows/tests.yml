@@ -21,6 +21,16 @@ env:
   GSETTINGS_BACKEND: memory
 
 jobs:
+  inference:
+    name: Encrypted inference SDKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target inference-test .
+
   backend:
     name: Backend and Python
     runs-on: ubuntu-24.04
@@ -228,6 +238,20 @@ jobs:
           load: true
           push: false
           tags: zentrale:ci
+      - name: Build isolated Codex worker
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: codex-worker
+          load: true
+          push: false
+          tags: zentrale:codex-ci
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Exercise worker isolation and provider routing
+        run: bash .github/scripts/test-codex-worker.sh
       - name: Smoke-test the non-root runtime image
         shell: bash
         run: |
@@ -235,7 +259,7 @@ jobs:
           trap 'docker logs zentrale-ci || true; docker rm -f zentrale-ci >/dev/null 2>&1 || true' EXIT
           docker run --detach --name zentrale-ci \
             --publish 127.0.0.1:18082:8080 zentrale:ci -db :memory:
-          docker exec zentrale-ci sh -ec 'command -v file && command -v strings && codex-code-mode-host --help >/dev/null'
+          docker exec zentrale-ci sh -ec 'command -v file && command -v strings && ! command -v codex && ! command -v codex-code-mode-host'
           ready=0
           for attempt in $(seq 1 60); do
             if curl --fail --silent --max-time 2 http://127.0.0.1:18082/ >/dev/null; then

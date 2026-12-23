@@ -25,6 +25,11 @@ an explicit override these models continue to use the provider's defaults.
 | --------------- | -------------------------------------------------- |
 | OpenAI          | API key or ChatGPT device login with token renewal |
 | OpenRouter      | API key or browser login with PKCE                 |
+| RedPill         | Balance or subscription key, verified Phala models |
+| Lebrel          | API key, own Uncensored edition                    |
+| Compute Cheap   | Prepaid API key, HTTPS                            |
+| NEAR AI         | Cloud API key, model-attested deployments         |
+| Privatemode     | API key, encrypted SDK                            |
 | Anthropic       | API key                                            |
 | Google / Gemini | API key or own-app Google API OAuth with renewal   |
 | Mistral         | API key                                            |
@@ -37,6 +42,65 @@ account or workspace. Zentrale uses native
 [OpenAI login](https://developers.openai.com/codex/auth) and
 [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), without
 importing local CLI sessions.
+
+### Confidential inference and billing
+
+Create a separate connection for each key. **Fixed price / subscription**
+affects Zentrale's cost display. It cannot change a provider's billing rules.
+For [RedPill subscriptions](https://docs.redpill.ai/get-started/subscriptions)
+choose **Subscription** when creating the key. Disable **Use balance beyond the
+plan** there to prevent overages. [Lebrel](https://lebrel.ai/pricing) applies
+eligible plan credits to API calls and may charge excess usage to your balance.
+Search for **Uncensored** to find available editions, including
+[NEAR's Abliterated models](https://near.ai/uncensored-llm-api). Selecting one
+uses its own model ID. Zentrale never switches editions or keys on failure.
+
+The [isolated App Server](development.md#codex-app-server) and Zentrale
+process the conversation in cleartext. Only Zentrale connects to the provider.
+The encrypted channel starts at the backend. Model discovery uses HTTPS and
+sends no prompts. External tools, web searches, local history and billing
+metadata have separate privacy boundaries. Chat responses are buffered until
+verification succeeds, including tool calls. Failed verification stops the
+request. There is no plain HTTP API fallback.
+
+* **RedPill** uses attested TLS and [E2EE v2.1](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md)
+  to the [gateway TEE](https://docs.redpill.ai/confidential-ai/trust-boundary).
+  The gateway sees plaintext inside the TEE. Zentrale requires verified Phala
+  serving, disables routing fallback and checks the signed receipt, upstream
+  evidence and both body hashes. Before a gateway upgrade, review the
+  [pinned release](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-19)
+  and its successor independently. Update the accepted compose hash in
+  `deploy/inference/clients.mjs` only after verifying the release artifacts.
+* **Lebrel** uses [lebrel-encrypted](https://pypi.org/project/lebrel-encrypted/)
+  with node attestation, a pinned deployment and a verified receipt. Only the
+  SDK's own edition is eligible. Routed third-party models are excluded.
+* **NEAR AI** uses the [Node SDK](https://docs.near.ai/cloud/inference-sdk/index)
+  with gateway TLS pinning, model attestation, E2EE v4 and the model's signature.
+  Gateway-only verification is insufficient.
+* **Privatemode** uses the [attesting SDK](https://docs.privatemode.ai/getting-started/api/)
+  and its [hybrid X25519MLKEM768 key exchange](https://docs.privatemode.ai/security/pqc/).
+  The proxyless API is excluded.
+* **[Compute Cheap](https://compute.cheap/docs)** uses standard HTTPS.
+  Its API has no documented client-verifiable TEE transport.
+
+The bundled Go, Node and Python TLS stacks prefer hybrid key exchange where
+supported. A hybrid TLS connection alone does not establish post-quantum
+confidentiality for the full inference path.
+
+### Retention controls
+
+Zentrale requests [RedPill ZDR](https://docs.redpill.ai/guides/zero-data-retention)
+for catalog discovery and routing, [OpenRouter ZDR](https://openrouter.ai/docs/guides/routing/provider-selection)
+for model requests, and [Command Code ZDR](https://commandcode.ai/docs/resources/zdr)
+through the `x-cmd-zdr` header. Set OpenRouter's privacy settings to **ZDR only**
+to exclude Safety Retention endpoints. External tool backends are separate.
+Attestation cannot prove the provider's retention policy.
+
+[LiteLLM log suppression](https://docs.litellm.ai/docs/proxy/logging),
+[OpenAI's `store: false`](https://developers.openai.com/api/docs/guides/your-data)
+and [fal request-history controls](https://fal.ai/docs/documentation/model-apis/media-expiration)
+limit specific kinds of storage. Check account-level retention, CDN files
+and upstream provider agreements separately.
 
 ### Google API browser sign-in
 

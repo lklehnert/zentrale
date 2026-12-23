@@ -23,14 +23,9 @@ _Example workspace with demo data._
 You'll need **Go 1.27.3+**, a **C/C++ toolchain**, **Node.js 22.12+**, and **Make**.
 Have an SSH machine and a supported model account ready for your first task.
 
-From a checkout:
-
-```sh
-npm ci --prefix frontend
-make run
-```
-
-Prefer containers? Follow the [Docker setup](docs/getting-started.md#docker).
+Follow the [Docker setup](docs/getting-started.md#docker) or the
+[native development guide](docs/getting-started.md#build-and-run).
+Both use an isolated Codex worker. Only the backend connects to model providers.
 
 The container includes a read-only Euro-Office preview for Word, Excel and
 PowerPoint files. Conversion and viewing happen in the browser, not on a

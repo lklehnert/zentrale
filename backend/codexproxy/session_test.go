@@ -22,7 +22,8 @@ func TestCodexOwnsResponsesTransport(t *testing.T) {
 			Provider: domain.Provider{Kind: "openai", BaseURL: test.endpoint, ResponsesTransport: test.setting},
 			Model:    domain.LanguageModel{ID: "test"},
 		}
-		_, config, err := session.configuration(t.Context(), "", "")
+		spec := launch{Token: "temporary", Websocket: session.websocket()}
+		_, config, err := spec.configuration(t.Context(), "", "http://127.0.0.1:12345")
 		if err != nil || !strings.Contains(config, fmt.Sprintf("supports_websockets = %t\n", test.websocket)) {
 			t.Errorf("%s (%s): expected websocket=%t, error=%v", test.endpoint, test.setting, test.websocket, err)
 		}

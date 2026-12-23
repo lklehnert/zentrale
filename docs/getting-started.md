@@ -4,28 +4,43 @@
 
 ## Docker
 
-Pushes to `deploy` publish `ghcr.io/lklehnert/zentrale` with the `latest` tag and a
-tag containing the first 10 characters of the commit SHA. Pull `latest` for the
-current release, or replace it with the commit tag to pin a specific build:
+Run the backend and its **network-isolated Codex worker** together. Pushes
+to `deploy` publish `ghcr.io/lklehnert/zentrale:latest` and
+`ghcr.io/lklehnert/zentrale:codex-latest`. To pin a release, replace
+`latest` in both tags with the same ten-character commit ID. Use a Docker
+Engine and Compose version that support [mounting a volume subdirectory](https://docs.docker.com/engine/storage/volumes/#mount-a-volume-subdirectory).
+An upgrade keeps the existing data volume and native conversation paths.
+The old single-container command cannot run model turns on its own.
+
+For a local build without KVM, run these commands from the repository root.
+Use the matching published images instead of both build steps if preferred.
 
 ```sh
-docker pull ghcr.io/lklehnert/zentrale:latest
+docker build --target codex-worker -t zentrale:codex-local .
+docker build -t zentrale:local .
+docker run --rm --network none -v zentrale-data:/data --entrypoint /bin/mkdir \
+  zentrale:local -p -m 0700 /data/zentrale.sqlite.codex
+docker run -d --name zentrale-codex --restart unless-stopped --init \
+  --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
+  --mount type=volume,src=zentrale-data,dst=/data/zentrale.sqlite.codex,volume-subpath=zentrale.sqlite.codex,volume-nocopy \
+  zentrale:codex-local
+docker run -d --name zentrale --restart unless-stopped --init \
+  -p 127.0.0.1:8080:8080 -v zentrale-data:/data zentrale:local
 ```
 
-Build and start from the repository root:
-
-```sh
-docker build -t zentrale .
-docker run -d --name zentrale --restart unless-stopped \
-  -p 127.0.0.1:8080:8080 \
-  -v zentrale-data:/data \
-  zentrale
-```
+The worker must have [only loopback networking](https://docs.docker.com/engine/network/drivers/none/).
+It checks the interfaces at startup and before each session. Verify readiness
+with `docker exec zentrale-codex /usr/local/bin/codex-worker health`.
+Only the worker gets the Codex App Server executable. Mount just the
+`zentrale.sqlite.codex` subdirectory in it. Keep the database, provider keys,
+SSH credentials, Docker socket and KVM device out of this container.
+If the worker is unavailable, the backend rejects new Codex sessions.
 
 Open [localhost:8080](http://localhost:8080). The image builds both frontend and
 backend; you do not need Go or Node installed on the host.
 
-The container runs as UID/GID `10001`. Its database, WAL, and downloaded browser
+Both images run as UID/GID `10001`. The backend database, WAL, and downloaded browser
 editor cache live under `/data`; the named volume preserves them when the
 container is replaced. For a bind mount, make the directory writable by that UID.
 Treat the volume as private: it contains account credentials and SSH keys.
@@ -63,9 +78,12 @@ from an expired session and a missing route. Do not disable origin checks.
 
 ### Coolify with GHCR and local KVM
 
-Use [`ghcr-compose.yaml`](../ghcr-compose.yaml) as the Compose definition. It
-pulls `ghcr.io/lklehnert/zentrale:latest`, keeps `/data` in a named volume, and
-exposes the service through Coolify's proxy rather than publishing a host port.
+Replace the full Compose definition with [`ghcr-compose.yaml`](../ghcr-compose.yaml)
+when upgrading. The one-shot `codex-init` service creates the state directory
+before Docker mounts that subdirectory in `codex`. Keep `network_mode: none`
+on both services and configure a public route only for `zentrale`. The backend
+waits for the worker health check. Keep the existing volume name and back up
+the entire volume before upgrading.
 
 1. The Coolify deployment host needs Linux x86-64 and a working `/dev/kvm`.
    On that host, run `stat -c %g /dev/kvm`. Set `KVM_GID` to the returned
@@ -87,9 +105,19 @@ entries or use the `docker run` example above.
 ## Build and run
 
 Install Go 1.27.3 or newer with CGO and a C/C++ toolchain, Node.js 22.12 or newer,
-and Make. From the repository root:
+and Make. For native development, run the worker in Docker and bind just
+the state directory at the same absolute path. Use a short checkout path
+to stay within the Linux Unix socket path limit. Run from the repository root.
 
 ```sh
+state="$PWD/zentrale.sqlite.codex"
+mkdir -p -m 0700 "$state"
+export ZENTRALE_CODEX_SOCKET="$state/.worker.sock"
+docker build --target codex-worker -t zentrale:codex-local .
+docker run -d --name zentrale-codex-dev --init --network none --read-only \
+  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
+  -v "$state:$state" -e ZENTRALE_CODEX_SOCKET zentrale:codex-local
 npm ci --prefix frontend
 make run
 ```

@@ -21,8 +21,9 @@ available in the transcript or recap.
 ## Execution
 
 Project commands run inside the project's managed MicroVM. The Codex App Server
-and provider credentials stay on the Zentrale host. The remote executor runs
-offline and uses the conversation's checkout. See
+runs in a network-isolated container. Zentrale holds the provider credentials
+and connects to the selected provider. The remote executor uses the project's
+checkout and its configured network permissions. See
 [technical sandbox boundaries](sandbox-and-editor.md) and the
 [Codex App Server integration](development.md#codex-app-server).
 

@@ -67,7 +67,7 @@ func (engine *Engine) SaveProvider(configuration domain.Provider) (domain.Provid
 		return configuration, errors.New("Google web OAuth client secret is required")
 	}
 	isHosted := hosted.Kind(configuration.Kind)
-	if configuration.Kind == "featherless" || configuration.Kind == "commandcode" || isHosted {
+	if configuration.Kind == "featherless" || configuration.Kind == "commandcode" || providers.UsesChatBridge(configuration.Kind) || isHosted {
 		configuration.Credential = strings.TrimSpace(configuration.Credential)
 		if configuration.Credential == "" {
 			return configuration, errors.New("an API key is required for this provider")

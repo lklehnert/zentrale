@@ -2,57 +2,62 @@ package codexproxy
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"time"
 
 	"github.com/lklehnert/zentrale/netguard"
+	"github.com/lklehnert/zentrale/providers"
 )
 
-var openRouterWebTransport = func() *http.Transport {
+const codexSearchPath = "/alpha/search"
+
+var guardedResponsesTransport = func() *http.Transport {
 	transport := netguard.HTTPClient(false).Transport.(*http.Transport)
-	transport.ResponseHeaderTimeout = 0 // The Codex request controls the streaming deadline.
+	transport.ResponseHeaderTimeout = 0
 	return transport
 }()
 
-// Codex's Responses tool schema cannot express OpenRouter's web_fetch tool.
-// Add the provider's tools to the existing request and stream the reply back.
-func startOpenRouterWebEndpoint(key string) (string, func(), error) {
-	target, err := url.Parse(openRouterURL)
-	if err != nil {
-		return "", nil, err
-	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", nil, err
-	}
-	server := &http.Server{
-		Handler:           openRouterWebHandler(target, key, openRouterWebTransport),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() { _ = server.Serve(listener) }()
-	return "http://" + listener.Addr().String(), func() { _ = server.Close() }, nil
-}
-
-func openRouterWebHandler(target *url.URL, key string, transport http.RoundTripper) http.Handler {
-	authorization := []byte("Bearer " + key)
+// Codex cannot set per-request routing preferences, or express OpenRouter's
+// web_fetch tool. Apply privacy settings even when web tools are disabled.
+func responsesHandler(target *url.URL, session Session, token string, transport http.RoundTripper) http.Handler {
+	provider := session.Provider
+	mode := session.webProvider()
 	proxy := &httputil.ReverseProxy{
-		Rewrite:   func(request *httputil.ProxyRequest) { request.SetURL(target) },
+		Rewrite: func(request *httputil.ProxyRequest) {
+			request.SetURL(target)
+			request.Out.Header.Del("Authorization")
+			request.Out.Header.Del("ChatGPT-Account-Id")
+			request.Out.Header.Del("X-Session-Id")
+			request.Out.Header.Del("Cookie")
+			key := provider.Credential
+			if provider.AuthMode == "device" && provider.OAuth != nil {
+				key = provider.OAuth.AccessToken
+				request.Out.Header.Set("ChatGPT-Account-Id", provider.OAuth.AccountID)
+			} else if session.CacheKey != "" {
+				request.Out.Header.Set("X-Session-Id", session.CacheKey)
+			}
+			if key != "" {
+				request.Out.Header.Set("Authorization", "Bearer "+key)
+			}
+			providers.ApplyPrivacyHeaders(provider.Kind, request.Out.Header)
+		},
+		ModifyResponse: func(response *http.Response) error {
+			if response.StatusCode >= 300 && response.StatusCode < 400 {
+				return errors.New("refusing provider redirect")
+			}
+			return nil
+		},
 		Transport: transport,
 	}
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if key == "" || subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), authorization) != 1 {
-			http.Error(writer, "Unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if request.Method == http.MethodPost && request.URL.Path == "/responses" {
-			request.Body = http.MaxBytesReader(writer, request.Body, 128<<20)
-			if err := addOpenRouterWebTools(request); err != nil {
+	return localResponses(token, session.websocket(), mode == webCodexSearch, func(writer http.ResponseWriter, request *http.Request) {
+		// OpenAI and OpenCode pass through unchanged, including WebSocket
+		// upgrades, compressed bodies and streamed events.
+		if request.URL.Path == codexSearchPath || provider.Kind == "openrouter" || provider.Kind == "litellm" {
+			if err := prepareResponsesRequest(request, provider.Kind, mode == webOpenRouter); err != nil {
 				http.Error(writer, "Invalid Responses request", http.StatusBadRequest)
 				return
 			}
@@ -61,36 +66,40 @@ func openRouterWebHandler(target *url.URL, key string, transport http.RoundTripp
 	})
 }
 
-func addOpenRouterWebTools(request *http.Request) error {
-	original, err := io.ReadAll(request.Body)
-	_ = request.Body.Close()
+func prepareResponsesRequest(request *http.Request, kind string, web bool) error {
+	defer request.Body.Close()
+	decoder := json.NewDecoder(request.Body)
+	decoder.UseNumber()
+	var fields wireObject
+	if decoder.Decode(&fields) != nil || fields == nil || decoder.Decode(new(any)) != io.EOF {
+		return errors.New("invalid request")
+	}
+	if request.URL.Path == codexSearchPath {
+		// Codex includes the user's messages alongside the web commands.
+		// Keep the request ID for search references, never forward that history.
+		if commands := wireMap(fields["commands"]); len(commands) == 0 {
+			return errors.New("missing search commands")
+		}
+		search := wireObject{"input": []any{}}
+		for _, key := range []string{"id", "model", "commands", "settings", "max_output_tokens"} {
+			if value, ok := fields[key]; ok {
+				search[key] = value
+			}
+		}
+		fields = search
+	} else {
+		providers.ApplyRetentionPolicy(kind, fields)
+		// Guardian requests omit tools and should retain their review scope.
+		if tools := wireArray(fields["tools"]); web && len(tools) > 0 {
+			fields["tools"] = append(tools, wireObject{"type": "openrouter:web_search"}, wireObject{"type": "openrouter:web_fetch"})
+		}
+	}
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(original, &fields); err != nil {
-		return err
-	}
-	// Guardian requests omit tools and should retain their review scope.
-	if raw := fields["tools"]; len(raw) != 0 {
-		var tools []json.RawMessage
-		if err := json.Unmarshal(raw, &tools); err != nil {
-			return err
-		}
-		if len(tools) > 0 {
-			tools = append(tools, json.RawMessage(`{"type":"openrouter:web_search"}`), json.RawMessage(`{"type":"openrouter:web_fetch"}`))
-			fields["tools"], err = json.Marshal(tools)
-			if err != nil {
-				return err
-			}
-			original, err = json.Marshal(fields)
-			if err != nil {
-				return err
-			}
-			request.Header.Del("Content-Length")
-		}
-	}
-	request.Body = io.NopCloser(bytes.NewReader(original))
-	request.ContentLength = int64(len(original))
+	request.Header.Del("Content-Length")
+	request.Body = io.NopCloser(bytes.NewReader(data))
+	request.ContentLength = int64(len(data))
 	return nil
 }

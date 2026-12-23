@@ -173,7 +173,7 @@ func testCodexRelay(t *testing.T, model string, codeMode, side bool) {
 	defer server.Close()
 
 	config := Session{
-		Directory: t.TempDir(), CacheKey: "test", Model: domain.LanguageModel{ID: model},
+		Directory: testChatHome(t), CacheKey: "test", Model: domain.LanguageModel{ID: model},
 		Provider: domain.Provider{Kind: "openai", BaseURL: server.URL + "/v1", Credential: key},
 	}
 	var parentID string
@@ -193,7 +193,7 @@ func testCodexRelay(t *testing.T, model string, codeMode, side bool) {
 		}, func(_ context.Context, message Message) error { return parent.Reject(message) }); err != nil {
 			t.Fatal(err)
 		}
-		config.HistoryDirectory, config.Directory = config.Directory, t.TempDir()
+		config.HistoryDirectory, config.Directory = config.Directory, ""
 	}
 	config.Relay, config.Side = address, side
 	client, err := StartSession(ctx, config)

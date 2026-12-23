@@ -16,6 +16,7 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/netguard"
+	"github.com/lklehnert/zentrale/providers"
 )
 
 const maximumCatalogBytes = 16 * 1024 * 1024
@@ -31,9 +32,17 @@ func New() *Client {
 var personalCatalogHTTP = netguard.HTTPClient(false)
 
 func (client *Client) List(ctx context.Context, provider domain.Provider) ([]domain.LanguageModel, error) {
+	if providers.UsesChatBridge(provider.Kind) {
+		if err := providers.Validate(&provider); err != nil {
+			return nil, err
+		}
+	}
 	models := make(map[string]domain.LanguageModel)
 	endpoint := "/models"
 
+	if provider.Kind == "redpill" {
+		endpoint += "?zdr=true"
+	}
 	if provider.Kind == "anthropic" {
 		endpoint += "?limit=1000"
 	}
@@ -140,6 +149,11 @@ func (client *Client) get(
 	httpClient := client.HTTP
 	if provider.OwnerID != "" {
 		httpClient = personalCatalogHTTP
+	}
+	if providers.UsesChatBridge(provider.Kind) {
+		direct := *httpClient
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &direct
 	}
 	response, err := httpClient.Do(request)
 	if err != nil {

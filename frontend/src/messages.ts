@@ -968,6 +968,21 @@ Object.assign(english, {
   "{count} Maschinen · maximal {max} gleichzeitig":
     "{count} machines · up to {max} at a time",
   "API-Schlüssel": "API key",
+  "Die Zentrale fordert bei OpenRouter Zero Data Retention (ZDR) an. Wähle dort „ZDR only“, um auch die Speicherung für Sicherheitsprüfungen auszuschließen.":
+    "Zentrale requests Zero Data Retention (ZDR) from OpenRouter. Select “ZDR only” there to exclude Safety Retention as well.",
+  "RedPill verschlüsselt bis zum attestierten Gateway. Nur verifizierte Phala-Modelle mit Zero Data Retention (ZDR) sind zugelassen. Wähle bei RedPill einen Schlüssel für Guthaben oder Abo und prüfe dort die Einstellung für Mehrverbrauch.":
+    "RedPill encrypts to the attested gateway. Only verified Phala models with Zero Data Retention (ZDR) are allowed. Choose a balance or subscription key at RedPill and check the overage setting there.",
+  "Direkt zum attestierten Lebrel-Modell verschlüsselt. Der API-Schlüssel nutzt auch das Uncensored-Kontingent deines Abos. Mehrverbrauch kann Guthaben kosten.":
+    "Encrypted directly to the attested Lebrel model. The API key also uses your subscription’s Uncensored allowance. Overage may consume credit.",
+  "Compute Cheap rechnet per API-Guthaben ab. Verfügbare Uncensored-Modelle sind einzeln wählbar. Der Anbieter erhält Inhalte über HTTPS ohne zusätzliche Ende-zu-Ende-Verschlüsselung.":
+    "Compute Cheap bills against API credit. Available Uncensored models can be selected individually. The provider receives content over HTTPS without additional end-to-end encryption.",
+  "Verschlüsselt bis zum attestierten NEAR-Modell. Varianten mit „Abliterated“ findest du auch unter „Uncensored“.":
+    "Encrypted to the attested NEAR model. You can also find Abliterated variants by searching for Uncensored.",
+  "Das Privatemode-SDK prüft die Attestierung und verschlüsselt Anfragen mit einem hybriden Post-Quantum-Schlüsselaustausch.":
+    "The Privatemode SDK verifies attestation and encrypts requests using hybrid post-quantum key exchange.",
+  "Diese Auswahl betrifft die Kostenanzeige. Über die Abrechnung entscheidet dein Konto beim Anbieter.":
+    "This setting affects cost display. Your provider account determines how you are billed.",
+
   "Mit ChatGPT anmelden (Device-Login)": "Sign in with ChatGPT (device login)",
   "Mit OpenRouter anmelden (Browser)": "Sign in with OpenRouter (browser)",
   Zugang: "Sign-in method",

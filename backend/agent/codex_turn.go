@@ -108,11 +108,9 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true, DisableGoals: mailTurn,
 	}
-	stopTools, err := engine.codexMCP(ctx, record, &session, workspace.sshTunnel)
-	if err != nil {
+	if err := engine.codexMCP(record, &session, workspace.sshTunnel); err != nil {
 		return err
 	}
-	defer stopTools()
 	client, err := codexproxy.StartSession(sessionContext, session)
 	if err != nil {
 		return err

@@ -33,6 +33,29 @@ export function isHostedProvider(kind: unknown) {
   return kind === "modal" || kind === "replicate" || kind === "fal";
 }
 
+const providerNotes = new Map([
+  [
+    "redpill",
+    "RedPill verschlüsselt bis zum attestierten Gateway. Nur verifizierte Phala-Modelle mit Zero Data Retention (ZDR) sind zugelassen. Wähle bei RedPill einen Schlüssel für Guthaben oder Abo und prüfe dort die Einstellung für Mehrverbrauch.",
+  ],
+  [
+    "lebrel",
+    "Direkt zum attestierten Lebrel-Modell verschlüsselt. Der API-Schlüssel nutzt auch das Uncensored-Kontingent deines Abos. Mehrverbrauch kann Guthaben kosten.",
+  ],
+  [
+    "computecheap",
+    "Compute Cheap rechnet per API-Guthaben ab. Verfügbare Uncensored-Modelle sind einzeln wählbar. Der Anbieter erhält Inhalte über HTTPS ohne zusätzliche Ende-zu-Ende-Verschlüsselung.",
+  ],
+  [
+    "nearai",
+    "Verschlüsselt bis zum attestierten NEAR-Modell. Varianten mit „Abliterated“ findest du auch unter „Uncensored“.",
+  ],
+  [
+    "privatemode",
+    "Das Privatemode-SDK prüft die Attestierung und verschlüsselt Anfragen mit einem hybriden Post-Quantum-Schlüsselaustausch.",
+  ],
+]);
+
 const modalPresets = ["jialinyyzz/humanizer", "abacusai/Smaug-Humanizer"];
 
 export function ProviderEditor({
@@ -86,9 +109,42 @@ export function ProviderEditor({
   const managedModal = isModal && value.modalMode === "managed";
   const nativeModal = isModal && value.modalMode === "native";
   const apiModal = nativeModal || managedModal;
+  const providerNote = providerNotes.get(String(value.kind));
   const requiresEndpoint = value.kind === "litellm" || (isModal && !apiModal);
   const update = (key: string, next: unknown) =>
     setValue((previous) => ({ ...previous, [key]: next }));
+
+  const billingField = (
+    <Select
+      value={String(value.billingMode ?? "metered")}
+      onChange={(billing) => update("billingMode", String(billing))}
+      isDisabled={busy}
+      className="gap-2"
+    >
+      <Label>{t("Kostenmodell")}</Label>
+      <Select.Trigger className="min-h-11">
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Select.Popover>
+        <ListBox>
+          {[
+            { id: "metered", label: t("Nach Verbrauch") },
+            { id: "fixed", label: t("Festpreis / Abo") },
+          ].map((choice) => (
+            <ListBox.Item
+              key={choice.id}
+              id={choice.id}
+              textValue={choice.label}
+            >
+              <Label>{choice.label}</Label>
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  );
 
   // Focus after the error, enabled controls and expanded panel are committed.
   useLayoutEffect(() => {
@@ -113,6 +169,14 @@ export function ProviderEditor({
 
     let endpoint = String(value.baseUrl ?? "").trim();
     let credential = value.credential ?? "";
+    if (
+      providerNote &&
+      !String(credential).trim() &&
+      (!initial.id || initial.kind !== value.kind || !initial.connected)
+    ) {
+      setInvalid({ credential: t("Dieses Feld ist erforderlich.") });
+      return;
+    }
     const tokenID = String(value.modalTokenID ?? "").trim();
     const tokenSecret = String(value.modalTokenSecret ?? "").trim();
     if (requiresEndpoint && !endpoint) {
@@ -365,6 +429,13 @@ export function ProviderEditor({
               ))}
             </RadioGroup>
           )}
+          {value.kind === "openrouter" && (
+            <p className="text-sm leading-6 text-muted">
+              {t(
+                "Die Zentrale fordert bei OpenRouter Zero Data Retention (ZDR) an. Wähle dort „ZDR only“, um auch die Speicherung für Sicherheitsprüfungen auszuschließen.",
+              )}
+            </p>
+          )}
           {value.authMode === "api" ? (
             <>
               {value.kind === "anthropic" && (
@@ -547,12 +618,14 @@ export function ProviderEditor({
                   autoComplete="off"
                   isDisabled={busy}
                   className="gap-2"
+                  isInvalid={Boolean(invalid.credential)}
                   data-field="credential"
                 >
                   <Label>{t("API-Schlüssel")}</Label>
                   <Input className="min-h-11" />
+                  <FieldError>{invalid.credential}</FieldError>
                   <Description>
-                    {initial.id
+                    {initial.id && initial.kind === value.kind
                       ? t(
                           "Leer lassen, um den vorhandenen Schlüssel zu behalten.",
                         )
@@ -572,7 +645,20 @@ export function ProviderEditor({
                   disabled={busy}
                 />
               )}
-              {!managedModal && (
+              {providerNote && (
+                <div className="space-y-3">
+                  <p className="text-sm leading-6 text-muted">
+                    {t(providerNote)}
+                  </p>
+                  {billingField}
+                  <p className="text-sm leading-6 text-muted">
+                    {t(
+                      "Diese Auswahl betrifft die Kostenanzeige. Über die Abrechnung entscheidet dein Konto beim Anbieter.",
+                    )}
+                  </p>
+                </div>
+              )}
+              {!managedModal && !providerNote && (
                 <Accordion
                   hideSeparator
                   expandedKeys={new Set(advanced ? ["advanced"] : [])}
@@ -597,37 +683,7 @@ export function ProviderEditor({
                             disabled={busy}
                           />
                         )}
-                        <Select
-                          value={String(value.billingMode ?? "metered")}
-                          onChange={(billing) =>
-                            update("billingMode", String(billing))
-                          }
-                          isDisabled={busy}
-                          className="gap-2"
-                        >
-                          <Label>{t("Kostenmodell")}</Label>
-                          <Select.Trigger className="min-h-11">
-                            <Select.Value />
-                            <Select.Indicator />
-                          </Select.Trigger>
-                          <Select.Popover>
-                            <ListBox>
-                              {[
-                                { id: "metered", label: t("Nach Verbrauch") },
-                                { id: "fixed", label: t("Festpreis / Abo") },
-                              ].map((choice) => (
-                                <ListBox.Item
-                                  key={choice.id}
-                                  id={choice.id}
-                                  textValue={choice.label}
-                                >
-                                  <Label>{choice.label}</Label>
-                                  <ListBox.ItemIndicator />
-                                </ListBox.Item>
-                              ))}
-                            </ListBox>
-                          </Select.Popover>
-                        </Select>
+                        {billingField}
                       </Accordion.Body>
                     </Accordion.Panel>
                   </Accordion.Item>

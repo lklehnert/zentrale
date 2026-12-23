@@ -109,16 +109,21 @@ func (client *HTTPClient) httpForProvider(provider domain.Provider) *http.Client
 }
 
 var defaults = map[string]string{
-	"openai":      "https://api.openai.com/v1",
-	"anthropic":   "https://api.anthropic.com/v1",
-	"openrouter":  "https://openrouter.ai/api/v1",
-	"commandcode": "https://api.commandcode.ai/inference/v1",
-	"featherless": "https://api.featherless.ai/v1",
-	"opencode":    "https://opencode.ai/zen/v1",
-	"mistral":     "https://api.mistral.ai/v1",
-	"replicate":   hosted.ReplicateURL,
-	"fal":         hosted.FalURL,
-	"gemini":      "https://generativelanguage.googleapis.com/v1beta",
+	"redpill":      "https://api.redpill.ai/v1",
+	"lebrel":       "https://api.lebrel.ai/v1",
+	"computecheap": "https://inference.compute.cheap/v1",
+	"nearai":       "https://cloud-api.near.ai/v1",
+	"privatemode":  "https://api.privatemode.ai/v1",
+	"openai":       "https://api.openai.com/v1",
+	"anthropic":    "https://api.anthropic.com/v1",
+	"openrouter":   "https://openrouter.ai/api/v1",
+	"commandcode":  "https://api.commandcode.ai/inference/v1",
+	"featherless":  "https://api.featherless.ai/v1",
+	"opencode":     "https://opencode.ai/zen/v1",
+	"mistral":      "https://api.mistral.ai/v1",
+	"replicate":    hosted.ReplicateURL,
+	"fal":          hosted.FalURL,
+	"gemini":       "https://generativelanguage.googleapis.com/v1beta",
 }
 
 func Validate(configuration *domain.Provider) error {
@@ -128,7 +133,9 @@ func Validate(configuration *domain.Provider) error {
 	switch configuration.Kind {
 	case "openai", "anthropic", "openrouter", "commandcode", "opencode", "mistral", "litellm", "gemini", "featherless", "modal", "replicate", "fal":
 	default:
-		return errors.New("unsupported provider")
+		if !UsesChatBridge(configuration.Kind) {
+			return errors.New("unsupported provider")
+		}
 	}
 
 	if configuration.AuthMode == "" {
@@ -153,6 +160,10 @@ func Validate(configuration *domain.Provider) error {
 		if configuration.BaseURL == "" {
 			configuration.BaseURL = defaults[configuration.Kind]
 		}
+	}
+
+	if UsesChatBridge(configuration.Kind) && (configuration.BaseURL != defaults[configuration.Kind] || configuration.ResponsesTransport == "websocket" || configuration.OAuth != nil) {
+		return errors.New("this provider requires its official endpoint and API key")
 	}
 
 	if configuration.BillingMode == "" {
@@ -196,6 +207,12 @@ func Validate(configuration *domain.Provider) error {
 		return errors.New("invalid provider URL")
 	}
 
+	// Do not accidentally configure a plain OpenAI-compatible connection to a
+	// service that needs application-layer encryption.
+	if !encryptedProvider(configuration.Kind) && confidentialHost(u.Hostname()) {
+		return errors.New("select the matching encrypted provider for this endpoint")
+	}
+
 	if u.Scheme == "http" &&
 		u.Hostname() != "localhost" &&
 		u.Hostname() != "127.0.0.1" &&
@@ -216,6 +233,9 @@ func (client *HTTPClient) post(
 	body any,
 	protocol inferenceProtocol,
 ) (map[string]any, error) {
+	if fields, ok := body.(map[string]any); ok {
+		ApplyRetentionPolicy(configuration.Kind, fields)
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -227,6 +247,19 @@ func (client *HTTPClient) post(
 	started := time.Now()
 	requestContext, activity := watchProviderActivity(ctx, client.idleTimeout)
 	defer activity.close()
+	if encryptedProvider(configuration.Kind) {
+		if endpoint != "/chat/completions" || protocol != protocolChatCompletions {
+			return nil, errors.New("unsupported encrypted inference protocol")
+		}
+		result, status, failure := encryptedChat(requestContext, configuration, encoded)
+		if ctx.Err() != nil {
+			failure = ctx.Err()
+		} else if errors.Is(context.Cause(requestContext), errProviderIdle) {
+			failure = errProviderIdle
+		}
+		observeAttempt(ctx, protocol, started, len(encoded), status, result, failure)
+		return result, failure
+	}
 	req, err := http.NewRequestWithContext(
 		requestContext,
 		"POST",
@@ -239,6 +272,7 @@ func (client *HTTPClient) post(
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	ApplyPrivacyHeaders(configuration.Kind, req.Header)
 	object, _ := body.(map[string]any)
 	if object["stream"] == true || strings.HasSuffix(endpoint, "?alt=sse") {
 		req.Header.Set("Accept", "text/event-stream")

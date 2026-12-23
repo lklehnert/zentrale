@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,38 @@ func decodeModel(provider domain.Provider, record map[string]any) (domain.Langua
 	}
 	id := text(record["id"])
 	name := text(record["name"])
+
+	// Model discovery is a usability filter. Inference still requires fresh
+	// evidence from the SDK, even for cached or manually selected IDs.
+	switch provider.Kind {
+	case "redpill":
+		if record["is_tee"] != true || !slices.Contains(array(record["providers"]), any("phala")) ||
+			!slices.Contains(array(record["supported_endpoints"]), any("/v1/chat/completions")) ||
+			!slices.Contains(array(record["output_modalities"]), any("text")) {
+			return domain.LanguageModel{}, false
+		}
+	case "nearai":
+		if record["owned_by"] != "nearai" || record["is_ready"] == false ||
+			!slices.Contains(array(record["output_modalities"]), any("text")) || len(array(record["supported_features"])) == 0 {
+			return domain.LanguageModel{}, false
+		}
+	case "lebrel":
+		// Only this edition has a pinned node release in lebrel-encrypted.
+		if id != "lebrel/deepseek-v4.1-flash-uncensored" {
+			return domain.LanguageModel{}, false
+		}
+		if label := text(object(record["lebrel"])["display_name"]); label != "" {
+			name = label
+		}
+	case "privatemode":
+		if !slices.Contains(array(record["tasks"]), any("generate")) {
+			return domain.LanguageModel{}, false
+		}
+	case "computecheap":
+		if !isTextModel(id) || record["available"] == false {
+			return domain.LanguageModel{}, false
+		}
+	}
 
 	if provider.Kind == "gemini" {
 		id = strings.TrimPrefix(name, "models/")
@@ -72,6 +105,14 @@ func decodeModel(provider domain.Provider, record map[string]any) (domain.Langua
 		name = id
 	}
 
+	switch provider.Kind {
+	case "redpill", "nearai", "computecheap", "lebrel", "privatemode":
+		variant := strings.ToLower(id + " " + name)
+		if (record["uncensored"] == true || strings.Contains(variant, "abliterated") || strings.Contains(variant, "uncensored")) && !strings.Contains(strings.ToLower(name), "uncensored") {
+			name += " · Uncensored"
+		}
+	}
+
 	if record["lifecycle"] == "retired" {
 		return domain.LanguageModel{}, false
 	}
@@ -112,6 +153,17 @@ func decodeModel(provider domain.Provider, record map[string]any) (domain.Langua
 		}
 	}
 
+	if provider.Kind == "lebrel" && model.ContextWindow == 0 {
+		model.ContextWindow = 1048544
+	}
+	if provider.Kind == "privatemode" {
+		effort := object(capabilities["effort"])
+		for _, level := range []string{"low", "medium", "high"} {
+			if object(effort[level])["supported"] == true && !slices.Contains(model.ReasoningLevels, level) {
+				model.ReasoningLevels = append(model.ReasoningLevels, level)
+			}
+		}
+	}
 	if model.ContextWindow == 0 {
 		model.ContextWindow = 32000
 		model.MetadataEstimated = true

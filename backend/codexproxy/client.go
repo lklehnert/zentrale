@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"syscall"
 	"time"
@@ -54,47 +54,34 @@ type TurnSteering struct {
 // Client is owned by one chat worker. That worker can answer server requests
 // from its event handler while waiting for an RPC reply or turn to complete.
 type Client struct {
-	command       *exec.Cmd
+	connection    *net.UnixConn
 	cancel        context.CancelFunc
 	closeEndpoint func()
-	stdin         io.WriteCloser
-	input         *json.Encoder
-	receive       chan readResult
-	nextID        uint64
-	Handle        func(context.Context, Message) error
-	Steering      *TurnSteering
+
+	input    *json.Encoder
+	receive  chan readResult
+	nextID   uint64
+	Handle   func(context.Context, Message) error
+	Steering *TurnSteering
 }
 
-func Start(ctx context.Context, binary, workdir string, environment []string, experimental bool) (*Client, error) {
+func start(ctx context.Context, spec launch) (*Client, error) {
+	conn, err := dialWorker(ctx)
+	if err != nil {
+		return nil, err
+	}
 	lifetime, cancel := context.WithCancel(ctx)
-	command := exec.CommandContext(lifetime, binary, "app-server")
-	command.Dir = workdir
-	command.Env = environment
-	stdin, err := command.StdinPipe()
-	if err != nil {
+	context.AfterFunc(lifetime, func() { _ = conn.Close() })
+	input := json.NewEncoder(conn)
+	if err := input.Encode(spec); err != nil {
 		cancel()
-		return nil, err
+		return nil, fmt.Errorf("launch isolated Codex session: %w", err)
 	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		cancel()
-		stdin.Close()
-		return nil, err
-	}
-	if err := command.Start(); err != nil {
-		cancel()
-		stdin.Close()
-		stdout.Close()
-		return nil, fmt.Errorf("start Codex App Server: %w", err)
-	}
-	client := &Client{
-		command: command, cancel: cancel, stdin: stdin, input: json.NewEncoder(stdin),
-		receive: make(chan readResult),
-	}
-	go client.read(lifetime, stdout)
+	client := &Client{connection: conn, cancel: cancel, input: input, receive: make(chan readResult)}
+	go client.read(lifetime, conn)
 	initialize := map[string]any{
 		"clientInfo":   map[string]string{"name": "zentrale", "version": "1"},
-		"capabilities": map[string]bool{"experimentalApi": experimental},
+		"capabilities": map[string]bool{"experimentalApi": true},
 	}
 	if err := client.Call(ctx, "initialize", initialize, nil); err != nil {
 		client.Close()
@@ -111,11 +98,13 @@ func (client *Client) Close() {
 	if client.closeEndpoint != nil {
 		defer client.closeEndpoint()
 	}
-	_ = client.stdin.Close()
+	_ = client.connection.CloseWrite()
 	stop := time.AfterFunc(5*time.Second, client.cancel)
-	_ = client.command.Wait()
+	for range client.receive {
+	}
 	stop.Stop()
 	client.cancel()
+	_ = client.connection.Close()
 }
 
 func (client *Client) read(ctx context.Context, stdout io.Reader) {

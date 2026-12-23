@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,11 +39,10 @@ func TestGitHubWriteUsesCodexApproval(t *testing.T) {
 				writes.Add(1)
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "updated fixture"}}}, nil
 			})
-			mcpHTTP := httptest.NewServer(mcp.NewStreamableHTTPHandler(
+			mcpHTTP := mcp.NewStreamableHTTPHandler(
 				func(*http.Request) *mcp.Server { return server },
 				&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-			))
-			defer mcpHTTP.Close()
+			)
 
 			baseURL := codextest.Responses(t, githubReviewModel(func(_ context.Context, request providers.Request) (providers.Result, error) {
 				if strings.Contains(request.System, "user_authorization") {
@@ -60,9 +58,9 @@ func TestGitHubWriteUsesCodexApproval(t *testing.T) {
 				}}}, nil
 			}))
 			client, err := StartSession(ctx, Session{
-				Directory: t.TempDir(), CacheKey: "github-review", Model: domain.LanguageModel{ID: "test"},
-				Provider: domain.Provider{Kind: "openai", BaseURL: baseURL},
-				MCPURL:   mcpHTTP.URL, MCPKey: "fixture-mcp-key", MCPServers: []string{"github"},
+				Directory: testChatHome(t), CacheKey: "github-review", Model: domain.LanguageModel{ID: "test"},
+				Provider:   domain.Provider{Kind: "openai", BaseURL: baseURL},
+				MCPHandler: mcpHTTP, MCPServers: []string{"github"},
 			})
 			if err != nil {
 				t.Fatal(err)

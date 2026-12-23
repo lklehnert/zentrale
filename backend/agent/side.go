@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +27,6 @@ type SideSession struct {
 	client   *codexproxy.Client
 	closeVM  func()
 	cwd      string
-	dir      string
 	threadID string
 	config   inferenceConfig
 }
@@ -95,10 +93,6 @@ func (session *SideSession) closeClient() {
 		session.closeVM()
 		session.closeVM = nil
 	}
-	if session.dir != "" {
-		_ = os.RemoveAll(session.dir)
-		session.dir = ""
-	}
 }
 
 func (session *SideSession) start(ctx context.Context, focus domain.Agent) error {
@@ -121,11 +115,6 @@ func (session *SideSession) start(ctx context.Context, focus domain.Agent) error
 	default:
 		return err
 	}
-	directory, err := os.MkdirTemp("", "zentrale-codex-side-")
-	if err != nil {
-		return err
-	}
-	session.dir = directory
 	workspace, err := engine.sideWorkspace(ctx, session.ctx, focus)
 	if err != nil {
 		session.closeClient()
@@ -134,7 +123,7 @@ func (session *SideSession) start(ctx context.Context, focus domain.Agent) error
 	cwd := workspace.cwd
 	session.cwd, session.closeVM = cwd, workspace.close
 	client, err := codexproxy.StartSession(session.ctx, codexproxy.Session{
-		Directory: directory, HistoryDirectory: historyDirectory, Provider: config.Provider, Model: config.Model,
+		HistoryDirectory: historyDirectory, Provider: config.Provider, Model: config.Model,
 		CacheKey: "side:" + session.focusID, Side: true, Relay: workspace.relay,
 	})
 	if err != nil {

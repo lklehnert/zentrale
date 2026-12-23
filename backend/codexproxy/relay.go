@@ -17,7 +17,7 @@ type executorStream interface {
 // Relay exposes one already isolated VM protocol stream to Codex through a
 // private Unix socket. It does not expose a TCP endpoint or start a shell.
 func Relay(ctx context.Context, stream executorStream) (string, func(), error) {
-	directory, err := os.MkdirTemp("", "zentrale-executor-")
+	directory, err := os.MkdirTemp(socketDirectory(), ".vm-")
 	if err != nil {
 		return "", nil, err
 	}

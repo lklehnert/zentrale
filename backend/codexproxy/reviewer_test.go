@@ -86,7 +86,7 @@ func testCodexReviewerModel(t *testing.T, model, reviewer, wantReviewer string, 
 	}))
 	defer server.Close()
 
-	directory := t.TempDir()
+	directory := testChatHome(t)
 	binary, err := exec.LookPath("codex")
 	if err != nil {
 		t.Fatal(err)

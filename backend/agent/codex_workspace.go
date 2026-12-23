@@ -88,7 +88,7 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 	if err != nil {
 		return fail(err)
 	}
-	executor := remote.Quote(binary) + ` --disable code_mode --disable apps \
+	executor := remote.Quote(binary) + ` --disable code_mode --disable apps --disable plugins --disable remote_plugin \
  -c analytics.enabled=false -c feedback.enabled=false -c 'otel.exporter="none"' \
  -c 'otel.trace_exporter="none"' -c 'otel.metrics_exporter="none"' exec-server --listen stdio`
 	cwd := remote.ManagedGuestWorkspace

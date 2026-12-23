@@ -23,3 +23,6 @@ __pycache__/
 !/ghcr-compose.yaml
 !deploy/humanizer/cog.yaml
 .env*
+
+deploy/inference/node_modules/
+deploy/inference/venv/

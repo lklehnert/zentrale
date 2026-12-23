@@ -3,6 +3,8 @@ package providers
 import (
 	"context"
 	"errors"
+
+	"github.com/lklehnert/zentrale/domain"
 )
 
 func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, error) {
@@ -24,7 +26,7 @@ func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, er
 	}
 
 	applyReasoning(body, request, protocolChatCompletions)
-	data, err := client.post(ctx, request.Config, "/chat/completions", body, protocolChatCompletions)
+	data, err := client.ChatCompletion(ctx, request.Config, body)
 	if err != nil {
 		return Result{}, err
 	}
@@ -47,4 +49,23 @@ func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, er
 	readUsage(&result, data, protocolChatCompletions)
 
 	return result, nil
+}
+
+// ChatCompletion is shared by the local Responses bridge and auxiliary inference.
+func (client *HTTPClient) ChatCompletion(ctx context.Context, config domain.Provider, body map[string]any) (map[string]any, error) {
+	if err := Validate(&config); err != nil {
+		return nil, err
+	}
+	if UsesChatBridge(config.Kind) {
+		if config.Credential == "" || asString(body["model"]) == "" {
+			return nil, errors.New("an API key and a model are required")
+		}
+		body["stream"] = false
+		if config.Kind == "lebrel" && body["reasoning_effort"] != nil {
+			delete(body, "reasoning_effort")
+			body["thinking"] = true
+		}
+	}
+	data, err := client.post(ctx, config, "/chat/completions", body, protocolChatCompletions)
+	return data, sanitizeResponseFailure(err, config)
 }

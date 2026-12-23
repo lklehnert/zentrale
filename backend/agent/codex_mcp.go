@@ -2,13 +2,9 @@ package agent
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"encoding/json"
-	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/domain"
@@ -17,11 +13,11 @@ import (
 )
 
 // Codex loads MCP tools from the current configuration when starting or
-// resuming a thread. Only this turn's App Server can reach the loopback endpoint.
-func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session *codexproxy.Session, tunnel sshTunnel) (func(), error) {
+// resuming a thread. The session bridge authenticates the MCP routes for this turn.
+func (engine *Engine) codexMCP(record domain.Agent, session *codexproxy.Session, tunnel sshTunnel) error {
 	owner, err := engine.conversationOwner(record)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	turn := &codexTurnProjection{engine: engine, record: record}
 	servers := make(map[string]*mcp.Server)
@@ -67,7 +63,7 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 		}
 		settings, err := engine.shortChatExecutionSettings()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if settings.enabled() {
 			workspace := &shortChatShellTurn{}
@@ -82,36 +78,12 @@ func (engine *Engine) codexMCP(ctx context.Context, record domain.Agent, session
 		}
 	}
 	if len(servers) == 0 {
-		return func() {}, nil
+		return nil
 	}
-	handler := mcp.NewStreamableHTTPHandler(func(request *http.Request) *mcp.Server {
+	session.MCPHandler = mcp.NewStreamableHTTPHandler(func(request *http.Request) *mcp.Server {
 		return servers[strings.TrimPrefix(request.URL.Path, "/")]
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	key := rand.Text()
-	httpServer := &http.Server{
-		ReadHeaderTimeout: 5 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-		Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-			if subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+key)) != 1 {
-				http.Error(writer, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			request.Body = http.MaxBytesReader(writer, request.Body, 64*1024)
-			handler.ServeHTTP(writer, request)
-		}),
-	}
-	go func() { _ = httpServer.Serve(listener) }()
-	session.MCPURL, session.MCPKey = "http://"+listener.Addr().String(), key
-	return func() {
-		cancel()
-		_ = listener.Close()
-		_ = httpServer.Close()
-	}, nil
+	return nil
 }
 
 func codexMCPServer(turn *codexTurnProjection, name string, specs []providers.Tool, run func(context.Context, string, map[string]any) (any, error)) *mcp.Server {
