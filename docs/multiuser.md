@@ -76,7 +76,9 @@ Use the pencil at the top of the sidebar to start a chat. The **Conversations** 
 
 Codex manages the context window. The transcript and uploaded attachments remain available in Zentrale.
 
-Project chats and short chats prefer web tools offered by the configured provider endpoint. ChatGPT Codex uses `web.run`. The official OpenAI API uses Codex's native search and page opening. On the official OpenRouter endpoint, OpenRouter runs both `openrouter:web_search` and `openrouter:web_fetch` in the model request.
+Admins can select [Parallel or Tinfoil for web search and page retrieval](integrations.md#web-search-and-page-retrieval) under **Admin settings → Chat**. A dedicated service handles both tools exclusively from the next turn.
+
+In the default **Automatic** mode, project chats and short chats prefer web tools offered by the configured provider endpoint. ChatGPT Codex uses `web.run`. The official OpenAI API uses Codex's native search and page opening. On the official OpenRouter endpoint, OpenRouter runs both `openrouter:web_search` and `openrouter:web_fetch` in the model request.
 
 OpenCode, LiteLLM and other custom Responses endpoints use Zentrale's public web tools by default. LiteLLM support depends on its proxy and upstream configuration. Command Code's own web tools belong to its client, and the current Codex integration requires a Responses-compatible model endpoint.
 

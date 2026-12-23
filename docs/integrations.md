@@ -102,6 +102,39 @@ and [fal request-history controls](https://fal.ai/docs/documentation/model-apis/
 limit specific kinds of storage. Check account-level retention, CDN files
 and upstream provider agreements separately.
 
+### Web search and page retrieval
+
+Choose **Admin settings → Chat → Web search and page retrieval**. The setting
+applies to project agents and short chats from their next turn, including
+existing conversations. Each service has its own encrypted API key. Leave a
+saved key blank to keep it. Select another option to remove an inactive key.
+
+* **Automatic** keeps the [model provider's web tools and existing search
+  defaults](multiuser.md#short-chats).
+* **Parallel · EU** uses [Parallel's EU endpoint](https://docs.parallel.ai/resources/eu-data-residency)
+  over HTTPS with zero data retention (ZDR). Search uses the basic mode and
+  Extract uses fast mode. URLs submitted for extraction can leave the EU.
+* **Tinfoil · TEE** uses the [Tinfoil SDK](https://docs.tinfoil.sh/sdk/javascript-sdk)
+  to verify the web search enclave against signed releases of
+  `tinfoilsh/confidential-websearch`. The backend connects to the enclave over
+  pinned TLS 1.3 with hybrid ML-KEM key exchange. A failed verification or
+  handshake stops the request. Zentrale requires the personal data filter for
+  queries and the prompt injection check for search results and fetched pages.
+  The [web search enclave](https://docs.tinfoil.sh/guides/mcp-websearch)
+  forwards filtered queries to Exa and full URLs to Context.dev over TLS.
+  Tinfoil documents ZDR for both services. The personal data filter can miss
+  sensitive text and does not apply to URLs.
+
+Selecting a dedicated service replaces the model's built-in search and page
+tools. An error never triggers a switch to another search service or a direct
+page fetch. Zentrale sends the tool's search terms or URL without attaching
+the conversation history. Use public terms and URLs only. Query parameters
+can contain secrets. Results are returned to the chat model and may be saved
+in the conversation. Each search returns up to ten results. Use up to 512
+UTF-8 bytes per query, with a further limit of 400 characters for Tinfoil.
+Reading a page requires a separate request. Provider charges can include
+safety checks.
+
 ### Google API browser sign-in
 
 Select **Google / Gemini → Google API account**. This is a login to the Gemini

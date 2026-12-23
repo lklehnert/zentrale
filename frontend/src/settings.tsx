@@ -5,6 +5,7 @@ import { CommitIdentitySettings } from "./commit-identity";
 import { GitConnections } from "./git-connections";
 import { HuggingFaceSettings } from "./huggingface-connection";
 import { ModelPresetSettings } from "./model-presets";
+import { WebSettings } from "./web-settings";
 import { HumanizerSettings } from "./humanizer-settings";
 import { useI18n } from "./preferences";
 import { useRoute } from "./navigation";
@@ -124,6 +125,7 @@ export function AdminSettings({ oidc }: { oidc: boolean }) {
         <>
           <ShortChatSettings />
           <ShortChatEmailSettings />
+          <WebSettings />
           <HumanizerSettings />
         </>
       ),

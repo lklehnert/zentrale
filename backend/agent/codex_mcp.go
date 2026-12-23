@@ -14,13 +14,23 @@ import (
 
 // Codex loads MCP tools from the current configuration when starting or
 // resuming a thread. The session bridge authenticates the MCP routes for this turn.
-func (engine *Engine) codexMCP(record domain.Agent, session *codexproxy.Session, tunnel sshTunnel) error {
+func (engine *Engine) codexMCP(record domain.Agent, session *codexproxy.Session, tunnel sshTunnel, web webConfig) error {
 	owner, err := engine.conversationOwner(record)
 	if err != nil {
 		return err
 	}
 	turn := &codexTurnProjection{engine: engine, record: record}
 	servers := make(map[string]*mcp.Server)
+	if web.Provider != "auto" {
+		// Resumed threads keep their original dynamic tools. Threads with
+		// hosted web tools therefore need a per-session MCP replacement.
+		hosted, _ := session.ProviderWebTools()
+		session.EnableWeb = false
+		if hosted {
+			servers["research"] = codexMCPServer(turn, "research", webTools(false, false), web.call)
+			session.MCPServers = append(session.MCPServers, "research")
+		}
+	}
 	if record.ProjectID != "" && record.ChatOwnerID == "" && tunnel != nil {
 		servers["ssh"] = codexMCPServer(turn, "ssh", agentSSHTools,
 			func(ctx context.Context, name string, args map[string]any) (any, error) {

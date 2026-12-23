@@ -521,6 +521,7 @@ export type Mutation = {
   saveShortChatSystemPrompt: boolean | null;
   saveSource: Source | null;
   saveUser: User | null;
+  saveWebSettings: WebSettings | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
   setHumanizer: boolean | null;
@@ -764,6 +765,7 @@ export type Query = {
   usageReport: Array<UsageReportRow>;
   usageSummary: UsageSummary | null;
   users: Array<User | null> | null;
+  webSettings: WebSettings | null;
 };
 export type Question = {
   agentId: string;
@@ -1002,4 +1004,9 @@ export type UserInput = {
   name?: string | null;
   role?: string | null;
   username?: string | null;
+};
+export type WebSettings = {
+  parallelKeySet: boolean;
+  provider: string;
+  tinfoilKeySet: boolean;
 };

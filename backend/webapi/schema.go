@@ -111,6 +111,7 @@ func (server *Server) Schema() (graphql.Schema, error) {
 	queries["activeProjectIds"] = builder.activeProjectIDsField()
 	queries["conversationDirectory"] = builder.conversationDirectoryField()
 	builder.shortChatFields(queries, mutations)
+	builder.webSettingsFields(queries, mutations)
 	builder.conversationBranchFields(queries, mutations)
 	builder.accountFields(queries, mutations)
 	builder.modelPresetFields(queries, mutations)

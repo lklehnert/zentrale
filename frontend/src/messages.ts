@@ -1,6 +1,21 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
+  "Websuche und Seitenabruf": "Web search and page retrieval",
+  "Websuche konfigurieren": "Configure web search",
+  Suchanbieter: "Search provider",
+  "Gilt für Kurzchats und Projektagenten ab der nächsten Nachricht. Ein fest gewählter Dienst ersetzt die Websuche des Modells. Bei Fehlern findet kein Anbieterwechsel statt.":
+    "Applies to short chats and project agents from the next message. Selecting a service replaces the model’s web search. Errors never switch providers.",
+  "Nutzt die Websuche des Modellanbieters, falls verfügbar. Andernfalls sucht die Zentrale mit den eingerichteten Suchdiensten und ruft Webseiten direkt ab.":
+    "Use the model provider’s web search when available. Otherwise, Zentrale uses the configured search services and retrieves pages directly.",
+  "Parallel verarbeitet Suchanfragen und Seitenabrufe am EU-Endpunkt ohne Speicherung der Inhalte (ZDR). Beim Abruf können URLs die EU verlassen.":
+    "Parallel processes searches and page requests at its EU endpoint with zero data retention (ZDR). Page URLs may leave the EU during retrieval.",
+  "Verschlüsselt bis zur geprüften TEE. Exa erhält gefilterte Suchbegriffe, Context.dev die vollständigen URLs. Der Filter für persönliche Daten gilt nur für Suchbegriffe.":
+    "Encrypted to the verified TEE. Exa receives filtered search terms and Context.dev receives full URLs. Only search terms are screened for personal data.",
+  "Parallel-API-Schlüssel": "Parallel API key",
+  "Tinfoil-API-Schlüssel": "Tinfoil API key",
+  "Gespeicherten Parallel-Schlüssel löschen": "Delete stored Parallel key",
+  "Gespeicherten Tinfoil-Schlüssel löschen": "Delete stored Tinfoil key",
   "Kurzchats per E-Mail": "Short chats by email",
   Deaktiviert: "Disabled",
   "E-Mails von zugelassenen Absendern starten einen privaten Kurzchat. Die Antwort und bereitgestellte Dateien gehen an die Absenderadresse.":

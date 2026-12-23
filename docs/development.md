@@ -25,10 +25,13 @@ types rather than generated files.
 
 ## Encrypted inference SDKs
 
-The application image includes the SDKs for [confidential inference](integrations.md#confidential-inference-and-billing).
+The application image includes the SDKs for [confidential inference](integrations.md#confidential-inference-and-billing)
+and [Tinfoil web search](integrations.md#web-search-and-page-retrieval).
 Run `docker build --target inference-test .` to test their verification paths
 offline after dependency installation. For local backend development with
-these providers, use Node 26 and uv from the repository root.
+these providers, use Node 26.12.1 or later in the 26.x series and uv from the
+repository root. For Tinfoil alone, run the Node setup and tests below with
+an OpenSSL 3.5 or newer build that supports the hybrid TLS groups.
 
 ```sh
 export ZENTRALE_INFERENCE_DIR="$PWD/deploy/inference"

@@ -21,10 +21,10 @@ RUN uv python install --no-bin 3.13.18 \
     && uv venv --managed-python --python 3.13.18 venv \
     && uv pip install --python venv/bin/python --only-binary=:all: -r requirements.txt \
     && venv/bin/python -I -c 'import ssl; assert ssl.OPENSSL_VERSION_INFO >= (3, 5); from lebrel_encrypted import Lebrel, MODEL_ID'
-COPY deploy/inference/clients.mjs deploy/inference/worker.mjs deploy/inference/lebrel.py ./
+COPY deploy/inference/clients.mjs deploy/inference/tinfoil-web.mjs deploy/inference/worker.mjs deploy/inference/lebrel.py ./
 
 FROM inference AS inference-test
-COPY deploy/inference/clients.test.mjs deploy/inference/test_lebrel.py ./
+COPY deploy/inference/clients.test.mjs deploy/inference/tinfoil-web.test.mjs deploy/inference/test_lebrel.py ./
 RUN --network=none node --test && venv/bin/python -B -m unittest
 
 FROM node:26-bookworm-slim AS frontend

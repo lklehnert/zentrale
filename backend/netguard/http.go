@@ -131,3 +131,7 @@ var nonServiceNetworks = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 	netip.MustParsePrefix("2002::/16"),
 }
+
+// PublicAddress applies the public-only dial policy to a literal IP without
+// resolving a target hostname on behalf of an external web research service.
+func PublicAddress(address netip.Addr) bool { return allowedAddress(address, false) }

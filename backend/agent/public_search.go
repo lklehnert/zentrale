@@ -39,6 +39,10 @@ type searchSource struct {
 }
 
 func searchPublicWeb(ctx context.Context, client *http.Client, query string, exact bool) (webSearchResponse, error) {
+	return searchWeb(ctx, client, query, exact, webConfig{Provider: "auto"})
+}
+
+func searchWeb(ctx context.Context, client *http.Client, query string, exact bool, cfg webConfig) (webSearchResponse, error) {
 	query = strings.TrimSpace(searchQuoteReplacer.Replace(query))
 	if len(query) == 0 || len(query) > 512 {
 		return webSearchResponse{}, errors.New("search requires 1–512 bytes of search terms")
@@ -56,6 +60,24 @@ func searchPublicWeb(ctx context.Context, client *http.Client, query string, exa
 	}
 
 	var sources []searchSource
+	switch cfg.Provider {
+	case "parallel":
+		sources = []searchSource{{"Parallel", parallelSearch(cfg.ParallelKey)}}
+	case "tinfoil":
+		sources = []searchSource{{"Tinfoil", tinfoilSearch(cfg.TinfoilKey)}}
+	case "auto":
+		sources = defaultSearchSources(query)
+	default:
+		return webSearchResponse{}, errors.New("unknown web provider")
+	}
+	if len(sources) == 0 {
+		return webSearchResponse{}, errors.New("public web search is not configured; set ZENTRALE_DDGS_PYTHON or ZENTRALE_BRAVE_SEARCH_API_KEY")
+	}
+	return searchFromSources(ctx, client, query, preferred, sources, cfg.Provider != "auto")
+}
+
+func defaultSearchSources(query string) []searchSource {
+	var sources []searchSource
 	braveKey := strings.TrimSpace(os.Getenv("ZENTRALE_BRAVE_SEARCH_API_KEY"))
 	site := siteNavigationDomain(query)
 	if python := strings.TrimSpace(os.Getenv("ZENTRALE_DDGS_PYTHON")); python != "" {
@@ -66,19 +88,22 @@ func searchPublicWeb(ctx context.Context, client *http.Client, query string, exa
 	} else if site != "" {
 		sources = append(sources, searchSource{site + " (site links)", siteNavigationSearch(site)})
 	}
-	if len(sources) == 0 {
-		return webSearchResponse{}, errors.New("public web search is not configured; set ZENTRALE_DDGS_PYTHON or ZENTRALE_BRAVE_SEARCH_API_KEY")
-	}
-
-	return searchFromSources(ctx, client, query, preferred, sources)
+	return sources
 }
 
-func searchFromSources(ctx context.Context, client *http.Client, query string, preferred func(webSearchResult) bool, sources []searchSource) (webSearchResponse, error) {
+func searchFromSources(ctx context.Context, client *http.Client, query string, preferred func(webSearchResult) bool, sources []searchSource, dedicated bool) (webSearchResponse, error) {
+	timeout := 12 * time.Second
 	matches := searchMatcher(query)
+	if dedicated {
+		// The provider ranks semantic matches, which may share no words
+		// with the query. Keep explicit phrase and site constraints.
+		timeout = 75 * time.Second
+		matches = semanticMatcher(query)
+	}
 	var failures, checked []string
 
 	for _, source := range sources {
-		searchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		searchCtx, cancel := context.WithTimeout(ctx, timeout)
 		items, err := source.find(searchCtx, client, query)
 		cancel()
 
@@ -90,6 +115,21 @@ func searchFromSources(ctx context.Context, client *http.Client, query string, p
 			continue
 		}
 
+		if dedicated {
+			for i := range items {
+				link, err := researchURL(items[i].URL)
+				if err != nil {
+					items[i].URL = ""
+					continue
+				}
+				items[i].URL = link
+				items[i].Title = webText(items[i].Title, 512)
+				if items[i].Title == "" {
+					items[i].Title = link
+				}
+				items[i].Description = webText(items[i].Description, 3000)
+			}
+		}
 		checked = append(checked, source.name)
 		if results := relevantResults(items, matches); len(results) > 0 {
 			if preferred != nil {
@@ -131,6 +171,14 @@ func searchWord(word string) string {
 var searchQuoteReplacer = strings.NewReplacer("“", `"`, "”", `"`, "„", `"`, "«", `"`, "»", `"`)
 
 func searchMatcher(query string) func(webSearchResult) bool {
+	return resultMatcher(query, true)
+}
+
+func semanticMatcher(query string) func(webSearchResult) bool {
+	return resultMatcher(query, false)
+}
+
+func resultMatcher(query string, requireWords bool) func(webSearchResult) bool {
 	parts := strings.Split(searchQuoteReplacer.Replace(query), `"`)
 	var phrases [][]string
 	terms := make(map[string]bool)
@@ -202,6 +250,9 @@ func searchMatcher(query string) func(webSearchResult) bool {
 			return true
 		}
 
+		if !requireWords {
+			return true
+		}
 		if len(terms) == 0 {
 			return len(sites) != 0
 		}

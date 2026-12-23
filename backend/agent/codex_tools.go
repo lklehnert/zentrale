@@ -30,6 +30,11 @@ func (engine *Engine) codexTools(record domain.Agent, providerSearch, providerFe
 	} else {
 		tools = engine.shortChatTools(record.ID)
 	}
+	return append(tools, webTools(providerSearch, providerFetch)...)
+}
+
+func webTools(providerSearch, providerFetch bool) []providers.Tool {
+	var tools []providers.Tool
 	if !providerSearch {
 		tools = append(tools, providers.Tool{Name: "web_search", Description: "Search the public web for current information.",
 			Schema: objectSchema(map[string]any{
@@ -39,7 +44,7 @@ func (engine *Engine) codexTools(record domain.Agent, providerSearch, providerFe
 	}
 	if !providerFetch {
 		tools = append(tools, providers.Tool{Name: "web_read", Description: "Read text and links from a public web page.",
-			Schema: objectSchema(map[string]any{"url": textProperty("Public HTTP(S) URL")}, "url")})
+			Schema: objectSchema(map[string]any{"url": textProperty("Public HTTP(S) URL without passwords, access tokens or private data")}, "url")})
 	}
 	return tools
 }
@@ -61,12 +66,9 @@ func (turn *codexTurnProjection) callTool(ctx context.Context, message codexprox
 	var failure error
 	if !turn.hasCodexTool(request.Tool) {
 		failure = errors.New("that tool is unavailable in this chat")
-	} else if request.Tool == "web_search" {
-		turn.engine.setRunState(turn.record.ID, "web_search", nil)
-		result, failure = searchPublicWeb(ctx, chatWebClient, stringArg(request.Arguments, "query"), boolArg(request.Arguments, "exact"))
-	} else if request.Tool == "web_read" {
-		turn.engine.setRunState(turn.record.ID, "web_read", nil)
-		result, failure = fetchChatWeb(ctx, stringArg(request.Arguments, "url"))
+	} else if request.Tool == "web_search" || request.Tool == "web_read" {
+		turn.engine.setRunState(turn.record.ID, request.Tool, nil)
+		result, failure = turn.web.call(ctx, request.Tool, request.Arguments)
 	} else if request.Tool == humanizerAction {
 		result, failure = turn.engine.humanizeWithReview(ctx, turn.record, request.Arguments, turn.confirmHumanizer)
 	} else if request.Tool == "attachment_restore" {

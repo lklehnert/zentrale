@@ -5144,6 +5144,14 @@
             }
           },
           {
+            "name": "saveWebSettings",
+            "type": {
+              "kind": "OBJECT",
+              "name": "WebSettings",
+              "ofType": null
+            }
+          },
+          {
             "name": "setCommitIdentity",
             "type": {
               "kind": "SCALAR",
@@ -7617,6 +7625,14 @@
                 "ofType": null
               }
             }
+          },
+          {
+            "name": "webSettings",
+            "type": {
+              "kind": "OBJECT",
+              "name": "WebSettings",
+              "ofType": null
+            }
           }
         ],
         "inputFields": null,
@@ -9894,6 +9910,49 @@
         ],
         "kind": "INPUT_OBJECT",
         "name": "UserInput"
+      },
+      {
+        "fields": [
+          {
+            "name": "parallelKeySet",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "provider",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "tinfoilKeySet",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          }
+        ],
+        "inputFields": null,
+        "kind": "OBJECT",
+        "name": "WebSettings"
       },
       {
         "fields": [

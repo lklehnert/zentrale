@@ -36,49 +36,82 @@ func confidentialHost(host string) bool {
 // Each request has its own SDK state. Keys and messages only cross anonymous
 // pipes, never argv, the environment, a log, or a network-accessible sidecar.
 func encryptedChat(ctx context.Context, config domain.Provider, body json.RawMessage) (map[string]any, int, error) {
+	var result map[string]any
+	status, err := runInferenceSDK(ctx, config.Kind, config.Credential, body, 32<<20, &result)
+	if err != nil {
+		return nil, status, err
+	}
+	if result["error"] != nil || len(asArray(result["choices"])) == 0 {
+		return nil, 0, errors.New("invalid encrypted inference response")
+	}
+	return result, status, nil
+}
+
+type TinfoilWebResult struct {
+	URL, Title, Content string
+	Truncated           bool
+}
+
+// TinfoilWeb uses the same private SDK pipe, pinned to the web-search enclave.
+// The model provider and conversation history are never part of this call.
+func TinfoilWeb(ctx context.Context, key, tool string, args map[string]any) ([]TinfoilWebResult, error) {
+	if key == "" || (tool != "search" && tool != "fetch") {
+		return nil, errors.New("invalid Tinfoil web request")
+	}
+	var result struct {
+		Results []TinfoilWebResult
+		Error   any
+	}
+	_, err := runInferenceSDK(ctx, "tinfoil-web", key, map[string]any{"name": tool, "arguments": args}, 2<<20, &result)
+	if err != nil || result.Error != nil || result.Results == nil {
+		return nil, errors.New("Tinfoil web request failed. Check the API key, attestation and safety filters.")
+	}
+	return result.Results, nil
+}
+
+func runInferenceSDK(ctx context.Context, kind, apiKey string, body any, limit int64, destination any) (int, error) {
 	dir := os.Getenv("ZENTRALE_INFERENCE_DIR")
 	if dir == "" {
 		dir = "/opt/zentrale-inference"
 	}
 	if !filepath.IsAbs(dir) {
-		return nil, 0, errors.New("encrypted inference requires an absolute SDK directory")
+		return 0, errors.New("encrypted inference requires an absolute SDK directory")
 	}
 	cmd := exec.CommandContext(ctx, "node", filepath.Join(dir, "worker.mjs"))
-	if config.Kind == "lebrel" {
+	if kind == "lebrel" {
 		cmd = exec.CommandContext(ctx, filepath.Join(dir, "venv/bin/python"), "-I", filepath.Join(dir, "lebrel.py"))
 	}
 	cmd.Env = []string{"LANG=C.UTF-8", "HOME=/nonexistent"}
 	cmd.WaitDelay = 2 * time.Second
-	input, err := json.Marshal(map[string]any{"kind": config.Kind, "apiKey": config.Credential, "body": body})
+	input, err := json.Marshal(map[string]any{"kind": kind, "apiKey": apiKey, "body": body})
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
 	if err = cmd.Start(); err != nil {
-		return nil, 0, errors.New("encrypted inference SDK unavailable")
+		return 0, errors.New("encrypted inference SDK unavailable")
 	}
-	const limit = 32 << 20
 	data, err := io.ReadAll(io.LimitReader(out, limit+1))
-	if err != nil || len(data) > limit {
+	if err != nil || int64(len(data)) > limit {
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
-	var reply struct {
-		Result map[string]any
+	reply := struct {
+		Result any
 		Status int
-	}
-	if err != nil || waitErr != nil || len(data) > limit || json.Unmarshal(data, &reply) != nil {
-		return nil, 0, errors.New("invalid encrypted inference SDK response")
+	}{Result: destination}
+	if err != nil || waitErr != nil || int64(len(data)) > limit || json.Unmarshal(data, &reply) != nil {
+		return 0, errors.New("invalid encrypted inference SDK response")
 	}
 	if reply.Status >= 400 && reply.Status <= 599 {
-		return nil, reply.Status, &HTTPError{Status: reply.Status}
+		return reply.Status, &HTTPError{Status: reply.Status}
 	}
-	if reply.Status != 200 || reply.Result["error"] != nil || len(asArray(reply.Result["choices"])) == 0 {
-		return nil, 0, errors.New("encrypted inference or attestation failed")
+	if reply.Status != 200 || reply.Result == nil {
+		return 0, errors.New("encrypted inference or attestation failed")
 	}
-	return reply.Result, 200, nil
+	return 200, nil
 }
