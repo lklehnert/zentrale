@@ -21,7 +21,7 @@
     "@wterm/dom": "0.6.1",
     "katex": "^0.19.1",
     "lowlight": "^3.3.0",
-    "lucide-react": "^1.90.0",
+    "lucide-react": "^1.94.0",
     "micromark-util-character": "^2.1.1",
     "micromark-util-symbol": "^2.0.1",
     "monaco-editor": "0.58.0",
