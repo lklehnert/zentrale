@@ -641,7 +641,7 @@ export const CONFIG = `query {
     id name host port user keyId jumps jumpHostOnly properties sandbox singleUser containers microVMCommand workspaceRoot gpuDevices storage { id path shared description } quotaCommand
   }
   pools(limit:500) {
-    id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
+    id name keyId maxMachines vmCpuMinutes sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500) {
     id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId
@@ -660,7 +660,7 @@ export const PERSONAL_RESOURCES = `query {
     id name host port user keyId jumps jumpHostOnly properties sandbox singleUser containers microVMCommand workspaceRoot gpuDevices storage { id path shared description } quotaCommand
   }
   pools(limit:500,personal:true) {
-    id name keyId maxMachines sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
+    id name keyId maxMachines vmCpuMinutes sharedHome workspaceRoot singleUser sandbox storage { id path shared description } quotaCommand machines { id name host user gpuDevices }
   }
   providers(limit:500,personal:true) {
     id name kind baseUrl authMode billingMode responsesTransport oauthClientId oauthProjectId connected accountLabel catalogStatus catalogError modelCount modalModelId

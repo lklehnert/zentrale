@@ -7,6 +7,7 @@ import { adminStatus, config } from "./fixtures/visual-data";
 const yaml = `id: training
 name: Training
 max_machines: 1
+vm_cpu_minutes: 720
 shared_home: false
 workspace_root: /srv/projects
 machines:
@@ -98,6 +99,7 @@ for (const { english, personal } of [
                   ...config.pools[0],
                   id: "training",
                   name: poolName,
+                  vmCpuMinutes: 720,
                   keyId: poolKey.id,
                 },
               ],
@@ -236,6 +238,14 @@ for (const { english, personal } of [
     await expect(trigger).toBeFocused();
     expect(saved).toBe(yaml);
     expect(attempts).toBe(2);
+    await expect(
+      page.getByText(
+        label(
+          "VM-Limit pro Start · 720 CPU-Minuten",
+          "VM limit per boot · 720 CPU minutes",
+        ),
+      ),
+    ).toBeVisible();
 
     const copy = page.getByRole("button", {
       name: label("Öffentlichen Schlüssel kopieren", "Copy public key"),

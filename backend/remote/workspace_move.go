@@ -30,7 +30,7 @@ type MoveDirectory struct {
 }
 
 func workspaceMoveCommand(operation, projectID, path, token, id string) string {
-	return "python3 -I -c " + Quote(projectScratchScript+"\n"+workspaceMoveScript) + " " + Quote(operation) + " " + Quote("project-"+projectID) + " " + Quote(path) + " " + Quote(token) + " " + Quote(id)
+	return PythonCommand(pythonArgs(projectScratchScript+"\n"+workspaceMoveScript, operation, "project-"+projectID, path, token, id))
 }
 
 func MoveDirectoryState(ctx context.Context, conn *Connection, operation, projectID, path, token, id string) (string, error) {
@@ -117,8 +117,7 @@ func transferMoveStream(ctx context.Context, source, destination *Connection, se
 // socket carries binary data over an extra channel on the already trusted SSH
 // connection, so archives do not enter the daemon's bounded replay log.
 func startMoveStream(ctx context.Context, connection *Connection, mode, command string) (*Process, *Process, error) {
-	helper := "python3 -I -u -c " + Quote(workspaceMoveStreamScript)
-	endpoint, err := StartProcess(ctx, connection, helper+" serve "+Quote(mode)+" "+Quote(command))
+	endpoint, err := StartProcess(ctx, connection, PythonCommand(pythonArgs(workspaceMoveStreamScript, "serve", mode, command)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -148,7 +147,8 @@ func startMoveStream(ctx context.Context, connection *Connection, mode, command 
 			}
 			client = wire.connection.Client
 		}
-		return startSSHProcess(ctx, client, helper+" relay "+Quote(mode)+" "+Quote(path))
+		bootstrap, program := sshProgram(pythonArgs(workspaceMoveStreamScript, "relay", mode, path), strings.Contains(connection.machineID, "/"))
+		return startSSHProcess(ctx, client, bootstrap, program)
 	}
 	relay, err := connect()
 	if err != nil {
@@ -267,7 +267,7 @@ func (manager *Manager) ArchiveDirectories(projectID string) ([]MoveDirectory, e
 var workspaceArchiveScript string
 
 func ArchiveGitCommand() string {
-	return "python3 -I -c " + Quote(workspaceArchiveScript)
+	return PythonCommand(workspaceArchiveScript)
 }
 
 func RemoveProjectMoveScratch(ctx context.Context, connection *Connection, projectID string) error {
@@ -282,7 +282,7 @@ func RemoveProjectMoveScratch(ctx context.Context, connection *Connection, proje
 var vmMoveCleanupScript string
 
 func RetireMovedVM(ctx context.Context, connection *Connection, execution Execution) error {
-	command := "python3 -I -c " + Quote(vmMoveCleanupScript) + " " + Quote(connection.InstallationID()) + " " + Quote(execution.ProjectID) + " " + Quote(execution.AgentID)
+	command := PythonCommand(vmMoveCleanupScript, connection.InstallationID(), execution.ProjectID, execution.AgentID)
 	_, err := Run(ctx, connection, command)
 	return err
 }

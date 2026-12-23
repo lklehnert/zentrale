@@ -195,9 +195,9 @@ func (terminal *Terminal) Exit(ctx context.Context) *int {
 }
 
 func terminalCommandWithProtocol(command string, protocol bool) string {
-	result := "python3 -I -u -c " + Quote(terminalRelay) + " " + Quote(base64.StdEncoding.EncodeToString([]byte(command)))
+	args := []string{base64.StdEncoding.EncodeToString([]byte(command))}
 	if protocol {
-		result += " --protocol"
+		args = append(args, "--protocol")
 	}
-	return result
+	return PythonCommand(pythonArgs(terminalRelay, args...))
 }

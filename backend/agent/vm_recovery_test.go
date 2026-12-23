@@ -224,7 +224,7 @@ func TestStagingRecoversBeforeStartingTheRequestedCommand(t *testing.T) {
 	}
 	defer connection.Close()
 	command, level, err := engine.sandbox(context.Background(), connection, machine, remote.Execution{AgentID: main.ID, ProjectID: project.ID, Workspace: project.Directory, Command: "printf ready"})
-	if err != nil || level != remote.SandboxMicroVM || !strings.HasPrefix(command, "exec ") || stages.Load() != 2 || stops.Load() != 1 {
+	if err != nil || level != remote.SandboxMicroVM || !strings.HasPrefix(command, "{ exec python3 -I -u - ") || stages.Load() != 2 || stops.Load() != 1 {
 		t.Fatalf("stage recovery: stages=%d stops=%d level=%s error=%v", stages.Load(), stops.Load(), level, err)
 	}
 }

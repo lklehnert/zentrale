@@ -29,7 +29,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		case root == "" || !strings.Contains(command, root):
 			t.Error("access outside the pinned owner workspace")
 			return 1
-		case strings.HasPrefix(command, "exec /bin/sh -c 'exec python3 -I -u -c "):
+		case strings.Contains(command, "def open_workspace_file("):
 			reads.Add(1)
 		case strings.Contains(command, "--reflink=auto"):
 			copies.Add(1)

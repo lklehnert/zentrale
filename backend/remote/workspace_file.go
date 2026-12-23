@@ -18,10 +18,10 @@ func WorkspaceFileCommand(root, filename string, limit int64) string {
 func (connection *Connection) ProjectScratchFileCommand(projectID, filename string, limit int64) string {
 	// Resolve only the alias managed by the MicroVM's scratch offload code.
 	return workspaceFileCommand(projectScratchScript+"\n"+workspaceFileScript,
-		connection.ProjectTemporaryDirectory(projectID), filename, limit) + " scratch"
+		connection.ProjectTemporaryDirectory(projectID), filename, limit, "scratch")
 }
 
-func workspaceFileCommand(script, root, filename string, limit int64) string {
-	return "exec python3 -I -u -c " + Quote(script) + " " +
-		Quote(root) + " " + Quote(strings.TrimPrefix(filename, "./")) + " " + strconv.FormatInt(limit, 10)
+func workspaceFileCommand(script, root, filename string, limit int64, extra ...string) string {
+	args := []string{root, strings.TrimPrefix(filename, "./"), strconv.FormatInt(limit, 10)}
+	return ExecPythonCommand(script, append(args, extra...)...)
 }

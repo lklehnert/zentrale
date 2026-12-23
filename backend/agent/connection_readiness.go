@@ -147,10 +147,7 @@ func (engine *Engine) probeReadyGeneration(ctx context.Context, record domain.Ag
 	if strings.HasPrefix(owner.ID, "project-") {
 		identity["installationId"] = connection.InstallationID()
 	}
-	command := "python3 -I -c " + remote.Quote(connectionReadinessProbe)
-	if len(expectedBootID) > 0 {
-		command += " " + remote.Quote(expectedBootID[0])
-	}
+	command := remote.PythonCommand(connectionReadinessProbe, expectedBootID...)
 	output, err := remote.RunPipe(probeContext, connection, command, strings.NewReader(JSON(identity)))
 	if err != nil {
 		return "", err

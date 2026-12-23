@@ -564,6 +564,7 @@ export type Pool = {
   sharedHome: boolean;
   singleUser: boolean;
   storage: Array<StorageVolume>;
+  vmCpuMinutes: number;
   workspaceRoot: string;
 };
 export type PoolConnectionCheck = {

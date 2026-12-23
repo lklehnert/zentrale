@@ -154,8 +154,11 @@ def run_terminal(child, namespace_init=False, protocol=False):
 
 
 if __name__ == "__main__":
-    import base64
+    def launch_shell():
+        fd = os.memfd_create("zentrale-terminal", 0)
+        with os.fdopen(fd, "wb", closefd=False) as script:
+            script.write(base64.b64decode(sys.argv[1]))
+            script.seek(0)
+        os.execv("/bin/sh", ["/bin/sh", f"/proc/self/fd/{fd}"])
 
-    command = base64.b64decode(sys.argv[1]).decode()
-    sys.exit(run_terminal(lambda: os.execv("/bin/sh", ["/bin/sh", "-c", command]),
-                          protocol="--protocol" in sys.argv[2:]))
+    sys.exit(run_terminal(launch_shell, protocol="--protocol" in sys.argv[2:]))

@@ -178,6 +178,8 @@ export const english: Record<string, string> = {
   "Text umformulieren": "Rewrite text",
   "Ein Textabschnitt": "One passage",
   "{count} Textabschnitte": "{count} passages",
+  "VM-Limit pro Start · {minutes} CPU-Minuten":
+    "VM limit per boot · {minutes} CPU minutes",
   "Checkout-Verzeichnisse (optional)": "Checkout directories (optional)",
   "Ein Verzeichnis pro Zeile. Beim ersten Checkout werden diese Verzeichnisse und die Dateien auf oberster Ebene angelegt. Leer lassen für einen vollständigen Checkout.":
     "Enter one directory per line. The initial checkout includes these directories and top-level files. Leave blank for a full checkout.",

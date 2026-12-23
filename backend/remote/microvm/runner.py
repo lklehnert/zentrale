@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import resource
 import runpy
 import secrets
 import shutil
@@ -46,6 +47,8 @@ RECOVERY_REQUIRED = 75
 STARTUP_FAILED = 76
 INVOCATION_INTERRUPTED = 77
 STORAGE_FULL = 79
+CPU_LIMIT = 80
+CPU_LIMIT_MESSAGE = "MicroVM stopped before the pool CPU time limit. The project disk was retained. Check the pool policy before starting new work."
 STARTUP_TIMEOUT = 1080
 KERNEL_BOOT_TIMEOUT = 75
 RETRY_BOOT_CPUS = 2
@@ -62,6 +65,59 @@ BALLOON_DEVICE = "virtio-balloon-device"
 RUNTIME_REQUIRED_FILES = {
     "busybox", "virtme/__init__.py", "virtme/resources.py", "virtme/commands/run.py",
 }
+
+
+class CPUTimeLimit(RuntimeError):
+    def __init__(self):
+        super().__init__(CPU_LIMIT_MESSAGE)
+
+
+def pool_cpu_limit(configuration):
+    if not configuration.get("pool"):
+        return None
+    # Site monitors can impose a per-process CPU budget outside RLIMIT_CPU.
+    # Never infer one site's limit from its hostname or elapsed wall time.
+    soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
+    limits = [limit for limit in (soft, hard) if limit != resource.RLIM_INFINITY]
+    if minutes := configuration.get("vmCpuMinutes"):
+        limits.append(minutes * 60)
+    return min(limits, default=None)
+
+
+class QemuCPUTime:
+    def __init__(self, control, group, request):
+        self.control, self.group = control, group
+        self.limit = request.get("cpuLimitSeconds")
+        self.next_sample = 0
+        self.ticks = os.sysconf("SC_CLK_TCK")
+        if self.limit is not None:
+            # Include the 8 second cooperative shutdown window, sampling delay
+            # and QEMU's I/O thread. Bound the reserve for very short limits.
+            reserve = min(self.limit / 5, 10 * (request.get("vcpus", 2) + 1))
+            self.threshold = self.limit - reserve
+
+    def exhausted(self):
+        if self.limit is None or time.monotonic() < self.next_sample:
+            return False
+        self.next_sample = time.monotonic() + 1
+        try:
+            pid_text = (self.control / "qemu.pid").read_text().strip()
+            if not pid_text:  # QEMU opens the file before writing its PID.
+                return False
+            pid = int(pid_text)
+            fields = (Path("/proc") / str(pid) / "stat").read_text().rsplit(") ", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError):
+            return False  # QEMU has not yet started or is already exiting.
+        if fields[0] == "Z" or int(fields[2]) != self.group:
+            return False
+        # /proc/PID/stat utime + stime covers all vCPU threads. Guest time
+        # is already included in utime and must not be added a second time.
+        return int(fields[11]) + int(fields[12]) >= self.threshold * self.ticks
+
+
+def check_cpu_stop(control):
+    if (control / "cpu-limit").exists():
+        raise CPUTimeLimit()
 
 
 class UnavailableError(RuntimeError):
@@ -927,10 +983,9 @@ def virtme_arguments(runtime, kernel, invocation, request):
     if free_page_reporting:
         arguments.extend(["-device", "virtio-balloon-" + transport + ",free-page-reporting=on"])
     if request.get("memorySocket"):
-        arguments.extend([
-            "-qmp", "unix:" + request["memorySocket"] + ",server=on,wait=off",
-            "-pidfile", str(invocation / "qemu.pid"),
-        ])
+        arguments.extend(["-qmp", "unix:" + request["memorySocket"] + ",server=on,wait=off"])
+    if request.get("memorySocket") or request.get("cpuLimitSeconds") is not None:
+        arguments.extend(["-pidfile", str(invocation / "qemu.pid")])
     return arguments
 
 
@@ -1033,6 +1088,8 @@ def install_fedora(cache, artifact):
 
 def prepare_control(directory, configuration, runtime, request):
     private_directory(directory)
+    if (limit := pool_cpu_limit(configuration)) is not None:
+        request["cpuLimitSeconds"] = limit
     atomic_json(directory / "request.json", request)
     (directory / "guest.py").write_text(configuration["guest"], encoding="utf-8")
     (directory / "streams.py").write_text(configuration["streams"], encoding="utf-8")
@@ -1172,6 +1229,7 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                 sys.stdout.flush()
                 sys.stderr.flush()
                 os._exit(status)
+            cpu = QemuCPUTime(control, child, request)
             deadline = time.monotonic() + (300 if prepare_tools else 90)
             try:
                 while time.monotonic() < deadline:
@@ -1193,6 +1251,8 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                             missing_ok=True
                         )
                         return base
+                    if cpu.exhausted():
+                        raise CPUTimeLimit()
                     time.sleep(0.1)
                 raise bootstrap_failure(
                     cache, control, "Fedora initialization timed out"
@@ -1442,6 +1502,7 @@ def supervise(runtime, kernel, control, gpu_leases=()):
     (control / "supervisor.pid").write_text(json.dumps(process_reference()))
     request = json.loads((control / "request.json").read_text())
     child = launch_vm(runtime, kernel, control)
+    cpu = QemuCPUTime(control, child, request)
     memory = None
     if request.get("memorySocket"):
         monitor_socket = Path(request["memorySocket"])
@@ -1464,6 +1525,12 @@ def supervise(runtime, kernel, control, gpu_leases=()):
                         "error": "MicroVM stopped unexpectedly",
                         "exit": os.waitstatus_to_exitcode(status),
                     })
+                return
+            if cpu.exhausted():
+                # Refuse further stages until ordinary idle cleanup retires
+                # this session. A CPU stop is never a VM recovery request.
+                (control / "cpu-limit").touch()
+                record_session_failure(control, {"error": CPU_LIMIT_MESSAGE, "reason": "cpu_limit"})
                 return
             supervise_invocations(control)
             if (control / "stop").exists():
@@ -1692,6 +1759,7 @@ def ensure_session(scope, configuration, kernel, execution):
     vcpus = available_vcpus()
     identity = session_identity(configuration, execution, vcpus)
     if control.is_dir():
+        check_cpu_stop(control)
         compatible = compatible_session(control, configuration, execution)
         check_workspace = execution.get("checkWorkspace") is True
         try:
@@ -1710,6 +1778,7 @@ def ensure_session(scope, configuration, kernel, execution):
                 # stopping the old guest. Its next session can use the disk.
                 raise RecoveryRequired("storage_full") from error
             raise
+        check_cpu_stop(control)
         alive_supervisor = supervisor_running(control)
         active = active_invocations(control)
         same_version = (control / "version").exists() and (
@@ -1906,6 +1975,7 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
             break
         time.sleep(0.1)
 
+    check_cpu_stop(control)
     failure = startup_failure(scope, control)
     stop_session(scope)
     raise failure
@@ -2068,8 +2138,11 @@ def run_invocation(invocation):
     atomic_json(invocation / "client.pid", process_reference())
     if request.get("terminalStream"):
         try:
-            return run_terminal_invocation(invocation, streams)
+            result = run_terminal_invocation(invocation, streams)
+            check_cpu_stop(control)
+            return result
         except EOFError:
+            check_cpu_stop(control)
             raise InvocationInterrupted("terminal_stream_closed") from None
         finally:
             acknowledge_invocation(invocation)
@@ -2119,6 +2192,7 @@ def run_invocation(invocation):
         while True:
             copy_output()
             if (invocation / "status").exists():
+                check_cpu_stop(control)
                 copy_output()
                 # PID 1 can fail before it has created output streams.
                 return invocation_status(invocation)
@@ -2132,6 +2206,7 @@ def run_invocation(invocation):
                 or current_supervisor != supervisor
                 or not alive(supervisor)
             ):
+                check_cpu_stop(control)
                 raise InvocationInterrupted(
                     "generation_replaced"
                     if current_supervisor != supervisor
@@ -2174,6 +2249,10 @@ def main():
     action = sys.argv[1]
     configuration = json.loads(sys.argv[2])
     guard_parent(os.getppid())
+    if configuration.get("pool") and os.getpriority(os.PRIO_PROCESS, 0) < 10:
+        # Also cover provisioning, standalone runner starts and all future
+        # vCPU threads. Never raise an already lower scheduling priority.
+        os.setpriority(os.PRIO_PROCESS, 0, 10)
     # Resolve once so preflight, session identity and QEMU use the same devices.
     # Cleanup/info must remain possible even if the GPU inventory is unavailable.
     if action in ("select", "ensure", "stage", "prepare"):
@@ -2314,6 +2393,9 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except CPUTimeLimit as error:
+        print("ZENTRALE_VM_CPU_LIMIT " + str(error), file=sys.stderr, flush=True)
+        sys.exit(CPU_LIMIT)
     except RecoveryRequired as error:
         print(
             "ZENTRALE_VM_RECOVERY_REQUIRED " + json.dumps({"reason": error.reason}),

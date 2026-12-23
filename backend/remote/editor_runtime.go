@@ -96,9 +96,7 @@ func prepareEditorRuntimeOnce(
 		}
 		directory += "/" + TaskWorktreePath(target.TaskWorktreeID)
 	}
-	command := "python3 -u -I -c " + Quote(editorSupervisor) +
-		" " + Quote(prefix) + " " + Quote(directory) +
-		" " + Quote(vscode.RemoteManifest())
+	command := PythonCommand(editorSupervisor, prefix, directory, vscode.RemoteManifest())
 
 	if level != SandboxMicroVM {
 		return editorRuntime{

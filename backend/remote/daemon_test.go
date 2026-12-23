@@ -257,11 +257,15 @@ func TestDaemonStartsMicroVMTerminalWhileAgentCommandRuns(t *testing.T) {
 	// transport, daemon, and terminal relay are the production implementations.
 	dir := t.TempDir()
 	runner := `#!/bin/sh
-case "$1:$2:$4" in
-    -I:-c:ensure) exit 0 ;;
-    -I:-c:stage) cat >/dev/null && printf '%s\n' /vm/session/requests/0123456789abcdef0123456789abcdef ;;
-    -I:-c:run) exec ` + terminalCommandWithProtocol("exec /bin/sh -i", true) + ` ;;
+# The Python runner would read the program first, then restore protocol stdin.
+case "$1:$2:$3:$4" in
+    -I:-u:-:ensure|-I:-u:-:stage|-I:-u:-:run) cat >/dev/null; exec 0<&3 3<&- ;;
     *) exec ` + Quote(python) + ` "$@" ;;
+esac
+case "$4" in
+    ensure) exit 0 ;;
+    stage) cat >/dev/null && printf '%s\n' /vm/session/requests/0123456789abcdef0123456789abcdef ;;
+    run) ` + terminalCommandWithProtocol("exec /bin/sh -i", true) + ` ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte(runner), 0o700); err != nil {

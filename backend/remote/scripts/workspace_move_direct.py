@@ -33,11 +33,15 @@ def archive_transfer(peer, settings):
     # Bound inactivity, not the duration of a healthy transfer.
     peer.settimeout(120)
     sending = settings["mode"] == "send"
-    child = subprocess.Popen(
-        ["/bin/sh", "-c", settings["command"]],
-        stdin=subprocess.DEVNULL if sending else subprocess.PIPE,
-        stdout=subprocess.PIPE if sending else subprocess.DEVNULL,
-    )
+    with tempfile.TemporaryFile(dir="/tmp") as script:
+        script.write(settings["command"].encode())
+        script.seek(0)
+        fd = script.fileno()
+        child = subprocess.Popen(
+            ["/bin/sh", f"/proc/self/fd/{fd}"], pass_fds=(fd,),
+            stdin=subprocess.DEVNULL if sending else subprocess.PIPE,
+            stdout=subprocess.PIPE if sending else subprocess.DEVNULL,
+        )
     try:
         if sending:
             while chunk := child.stdout.read(CHUNK):

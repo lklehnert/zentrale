@@ -18,16 +18,15 @@ import (
 	"github.com/ulikunitz/xz"
 )
 
-func TestManagedVMSSHCommandFitsShellArgumentAndPreservesConfiguration(t *testing.T) {
+func TestManagedVMProgramKeepsBundleCompactAndPreservesConfiguration(t *testing.T) {
 	machine := domain.Machine{
 		GPUDevices: []string{"0000:65:00.0"},
 		Storage:    []domain.StorageVolume{{ID: "quoted", Path: "/srv/project's files", Description: "project storage"}},
 	}
 	command := microVMCommand("run", machine)
-	// Include nested shell quoting and leave room below Linux's 128 KiB
-	// per-argument limit for the invocation path and bounded volume IDs.
-	if size := len(shellCommand(command)); size >= 72*1024 {
-		t.Fatalf("runner command is too large for nested SSH shell quoting: %d bytes", size)
+	// Keep the bundle small since each invocation transfers it to the daemon.
+	if size := len(command); size >= 72*1024 {
+		t.Fatalf("unexpectedly large runner program: %d bytes", size)
 	}
 	match := regexp.MustCompile(`base64.b85decode\('([^']+)'\)`).FindStringSubmatch(strings.ReplaceAll(command, `'"'"'`, `'`))
 	if len(match) != 2 {
@@ -55,8 +54,8 @@ func TestManagedVMSSHCommandFitsShellArgumentAndPreservesConfiguration(t *testin
 	}
 	// Run the actual bootstrap and inspect the runtime configuration before
 	// executing the runner. The per-machine options must survive shell quoting.
-	runner := Quote(`exec(compile(runner,'<zentrale-microvm>','exec'))`)
-	inspect := strings.Replace(command, runner[1:len(runner)-1], "print(sys.argv[2])", 1)
+	runner := `exec(compile(runner,'<zentrale-microvm>','exec'))`
+	inspect := strings.Replace(command, runner, "print(sys.argv[2])", 1)
 	if inspect == command {
 		t.Fatal("runner bootstrap was not found")
 	}

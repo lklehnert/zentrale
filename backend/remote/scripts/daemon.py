@@ -18,6 +18,7 @@ import stat
 import struct
 import sys
 import time
+import tempfile
 import uuid
 
 VERSION = 1
@@ -145,13 +146,25 @@ class Resource:
                 if self.kind == "process":
                     if request.get("streamOutput"):
                         self.buffers = {stream: bytearray() for stream in self.lengths}
-                    self.process = await asyncio.create_subprocess_exec(
-                        "/bin/sh", "-c", request["command"],
-                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                        stderr=(asyncio.subprocess.STDOUT if request.get("merge") else asyncio.subprocess.PIPE),
-                        start_new_session=True,
-                        env={**os.environ, "ZENTRALE_DAEMON_LEASE": str(self.daemon.directory / "lease")},
-                    )
+                    # A private, anonymous file survives exec without leaving
+                    # names or scripts behind on cancellation or daemon death.
+                    with tempfile.TemporaryFile(dir=self.daemon.directory) as script:
+                        script.write(request["command"].encode())
+                        script.seek(0)
+                        fd = script.fileno()
+                        argv = ["/bin/sh", f"/proc/self/fd/{fd}"]
+                        if request.get("pool"):
+                            # A direct alias may already own the shared daemon.
+                            adjustment = 10 - os.getpriority(os.PRIO_PROCESS, 0)
+                            if adjustment > 0:
+                                argv = ["nice", "-n", str(adjustment), *argv]
+                        self.process = await asyncio.create_subprocess_exec(
+                            *argv, pass_fds=(fd,),
+                            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                            stderr=(asyncio.subprocess.STDOUT if request.get("merge") else asyncio.subprocess.PIPE),
+                            start_new_session=True,
+                            env={**os.environ, "ZENTRALE_DAEMON_LEASE": str(self.daemon.directory / "lease")},
+                        )
                     self.writer = self.process.stdin
                     self.idle_timeout = min(float(request.get("idleTimeout") or LEASE_SECONDS), LEASE_SECONDS)
                     self.state = "running"
@@ -323,7 +336,7 @@ class Daemon:
     async def dispatch(self, request):
         operation = request["op"]
         if operation in ("hello", "ping"):
-            return {"version": VERSION, "generation": self.generation, "leaseSeconds": self.lease_seconds}
+            return {"version": VERSION, "generation": self.generation, "leaseSeconds": self.lease_seconds, "fileCommands": True}
         if operation == "shutdown":
             self.stopping.set()
             return {"stopping": True}
@@ -335,7 +348,7 @@ class Daemon:
         resource = self.resources.get(identity)
         if operation == "create":
             fingerprint = hashlib.sha256(json.dumps(
-                {key: request.get(key) for key in ("kind", "command", "merge", "network", "address", "host", "port", "timeout", "idleTimeout", "streamOutput")},
+                {key: request.get(key) for key in ("kind", "command", "pool", "merge", "network", "address", "host", "port", "timeout", "idleTimeout", "streamOutput")},
                 sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             if resource is not None and resource.fingerprint != fingerprint:
                 raise ValueError("resource ID already belongs to another operation")

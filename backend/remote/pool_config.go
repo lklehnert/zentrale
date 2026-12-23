@@ -125,6 +125,10 @@ func validatePoolSettings(pool domain.Pool) error {
 		return errors.New("max_machines must be between one and the number of pool machines")
 	}
 
+	if pool.VMCPUMinutes < 0 {
+		return errors.New("vm_cpu_minutes cannot be negative")
+	}
+
 	if pool.Sandbox != "" &&
 		pool.Sandbox != SandboxAutomatic &&
 		pool.Sandbox != SandboxMicroVM &&

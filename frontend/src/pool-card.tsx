@@ -108,6 +108,13 @@ export function PoolCard({
                 max: pool.maxMachines,
               })}
             </p>
+            {pool.vmCpuMinutes > 0 && (
+              <p className="text-sm text-muted">
+                {t("VM-Limit pro Start · {minutes} CPU-Minuten", {
+                  minutes: pool.vmCpuMinutes,
+                })}
+              </p>
+            )}
             <p className="break-all text-sm text-muted">
               {pool.workspaceRoot || "~/.local/share/zentrale/projects"}
             </p>

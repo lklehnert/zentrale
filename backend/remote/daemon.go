@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,16 +38,17 @@ type daemonReply struct {
 }
 
 type daemonWire struct {
-	connection *Connection
-	session    *ssh.Session
-	input      io.WriteCloser
-	output     io.Reader
-	generation string
-	writeMu    sync.Mutex
-	mu         sync.Mutex
-	pending    map[uint64]chan daemonReply
-	closed     chan struct{}
-	once       sync.Once
+	connection   *Connection
+	session      *ssh.Session
+	input        io.WriteCloser
+	output       io.Reader
+	generation   string
+	fileCommands bool
+	writeMu      sync.Mutex
+	mu           sync.Mutex
+	pending      map[uint64]chan daemonReply
+	closed       chan struct{}
+	once         sync.Once
 }
 
 func (wire *daemonWire) close() {
@@ -176,13 +178,13 @@ func (client *daemonClient) connect(ctx context.Context) (*daemonWire, error) {
 	stop := context.AfterFunc(ctx, wire.close)
 	defer stop()
 	program := daemonBridge + "\nbridge(" + strconv.Quote(daemonProgram) + "," + strconv.Quote(client.installationID) + ")\n"
-	command := "python3 -u -c " + Quote(program)
-	if err := session.Start(shellCommand(command)); err != nil {
+	command, program := sshProgram(program, false)
+	if err := session.Start(command); err != nil {
 		wire.close()
 		return nil, err
 	}
-	credentials, _ := json.Marshal(map[string]string{"token": client.token})
-	if _, err := input.Write(append(credentials, '\n')); err != nil {
+	credentials, _ := json.Marshal(map[string]any{"token": client.token, "pool": strings.Contains(client.machineID, "/")})
+	if _, err := io.WriteString(input, program+string(credentials)+"\n"); err != nil {
 		wire.close()
 		return nil, err
 	}
@@ -196,8 +198,9 @@ func (client *daemonClient) connect(ctx context.Context) (*daemonWire, error) {
 		return nil, fmt.Errorf("attach remote daemon: %w", err)
 	}
 	var hello struct {
-		Version    int    `json:"version"`
-		Generation string `json:"generation"`
+		Version      int    `json:"version"`
+		Generation   string `json:"generation"`
+		FileCommands bool   `json:"fileCommands"`
 	}
 	if reply.Error != "" {
 		wire.close()
@@ -208,6 +211,7 @@ func (client *daemonClient) connect(ctx context.Context) (*daemonWire, error) {
 		return nil, errors.New("incompatible remote daemon")
 	}
 	wire.generation = hello.Generation
+	wire.fileCommands = hello.FileCommands
 	client.mu.Lock()
 	client.wire = wire
 	client.mu.Unlock()

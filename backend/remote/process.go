@@ -50,10 +50,10 @@ func startProcess(ctx context.Context, connection *Connection, command string, s
 	if err := connection.requireWorkTarget(); err != nil {
 		return nil, err
 	}
-	return startSSHProcess(ctx, connection.Client, command)
+	return startSSHProcess(ctx, connection.Client, shellCommand(command), "")
 }
 
-func startSSHProcess(ctx context.Context, client *ssh.Client, command string) (*Process, error) {
+func startSSHProcess(ctx context.Context, client *ssh.Client, command, program string) (*Process, error) {
 	session, err := commandSession(ctx, client)
 	if err != nil {
 		return nil, err
@@ -77,7 +77,10 @@ func startSSHProcess(ctx context.Context, client *ssh.Client, command string) (*
 	stopCancellation := context.AfterFunc(ctx, func() { _ = process.Close() })
 	process.OnClose(func() { stopCancellation() })
 	session.Stderr = &process.stderr
-	err = session.Start(shellCommand(command))
+	err = session.Start(command)
+	if err == nil && program != "" {
+		_, err = io.WriteString(stdin, program)
+	}
 	if err != nil {
 		_ = process.Close()
 		return nil, err

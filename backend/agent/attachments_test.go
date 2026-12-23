@@ -182,7 +182,7 @@ func TestAttachmentRestoresOnCurrentMachineAfterProjectMove(t *testing.T) {
 				t.Errorf("decode staged attachment operation: %v", err)
 				return 1
 			}
-			if !strings.HasPrefix(request.Execution.Command, "exec python3 -I -c ") {
+			if !strings.HasPrefix(request.Execution.Command, "{ exec python3 -I -u - ") {
 				t.Error("attachment helper must replace the guest shell without forking")
 			}
 			fmt.Fprintf(stdout, "/tmp/test-vm/session/requests/%032x\n", stages.Add(1))

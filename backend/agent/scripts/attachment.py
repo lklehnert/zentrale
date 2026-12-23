@@ -137,7 +137,10 @@ def cancelled(signum, frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, cancelled)
     signal.signal(signal.SIGHUP, cancelled)
-    if len(sys.argv) > 6 and sys.argv[6] == "check":
-        print("present" if present(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5], sys.argv[7] if len(sys.argv) > 7 else None) else "missing")
+    receipt, name, size, digest = sys.argv[1:5]
+    root = os.environ["TMPDIR"]
+    display_name = sys.argv[6] if len(sys.argv) > 6 else None
+    if len(sys.argv) > 5 and sys.argv[5] == "check":
+        print("present" if present(root, receipt, name, int(size), digest, display_name) else "missing")
     else:
-        upload(sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5], sys.stdin.buffer, sys.argv[7] if len(sys.argv) > 7 else None)
+        upload(root, receipt, name, int(size), digest, sys.stdin.buffer, display_name)

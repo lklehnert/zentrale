@@ -112,10 +112,10 @@ func Sandbox(
 			return "", "", errors.New("guestRoot requires the managed Fedora MicroVM runner")
 		}
 
-		wrapped := Quote(machine.MicroVMCommand) +
-			" --root " + Quote(execution.Workspace) +
-			" --temporary-directory " + Quote(execution.TemporaryDirectory) +
-			fmt.Sprintf(" --network=%t -- /bin/sh -c ", execution.Network) + Quote(commandWithWorkspace(execution))
+		// Custom runners already map the scratch directory at its host path.
+		// Only the guest shell opens the command file for execution.
+		wrapped := PythonCommand(pythonArgs(customVMProgram, machine.MicroVMCommand, execution.Workspace,
+			execution.TemporaryDirectory, fmt.Sprintf("--network=%t", execution.Network), commandWithWorkspace(execution)))
 
 		return wrapped, level, nil
 	case "bwrap":
@@ -128,6 +128,15 @@ func Sandbox(
 		return "", "", errors.New("invalid sandbox level")
 	}
 }
+
+const customVMProgram = `import os, shlex, subprocess, tempfile
+runner, workspace, scratch, network, command = sys.argv[1:]
+with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=scratch or workspace, prefix=".zentrale-", suffix=".sh") as script:
+    script.write(command)
+    script.flush()
+    status = subprocess.call([runner, "--root", workspace, "--temporary-directory", scratch, network,
+                              "--", "/bin/sh", "-c", "exec /bin/sh " + shlex.quote(script.name)])
+sys.exit(status if status >= 0 else 128 - status)`
 
 func sandboxLevel(ctx context.Context, connection *Connection, machine domain.Machine) (string, error) {
 	// Probes must not consume the durable resource ID of the process being prepared.
@@ -246,8 +255,8 @@ func bubblewrapCommand(execution Execution) string {
 		"--proc /proc --dev /dev",
 		"--chdir "+Quote(execution.Workspace),
 		"--setenv TMPDIR "+Quote(execution.TemporaryDirectory),
-		"/bin/sh -c "+Quote(execution.Command),
+		"--ro-bind-data 3 /tmp/zentrale-command -- /bin/sh /tmp/zentrale-command",
 	)
 
-	return strings.Join(arguments, " ")
+	return withScriptInput(strings.Join(arguments, " "), "3", execution.Command)
 }

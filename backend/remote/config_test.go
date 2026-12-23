@@ -84,6 +84,28 @@ func TestPoolConfigurationInheritanceAndStrictValidation(t *testing.T) {
 	}
 }
 
+func TestPoolVMCPUTimeSetting(t *testing.T) {
+	pool, err := ParsePool(validPool + "vm_cpu_minutes: 720\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := FormatPoolYAML(pool)
+	if err != nil || !strings.Contains(text, "vm_cpu_minutes: 720") {
+		t.Fatalf("export: %q, %v", text, err)
+	}
+	machine := poolMachine(pool, pool.ID+"/"+pool.Machines[0].ID, pool.Machines[0])
+	options := microVMOptions(machine)
+	if options["pool"] != true || options["vmCpuMinutes"] != 720 {
+		t.Fatalf("pool options: %v", options)
+	}
+	if _, ok := microVMOptions(pool.Machines[0])["pool"]; ok {
+		t.Fatal("standalone machine inherited pool policy")
+	}
+	if _, err := ParsePool(validPool + "vm_cpu_minutes: -1\n"); err == nil {
+		t.Fatal("negative CPU budget accepted")
+	}
+}
+
 func TestPoolLimitIsSharedAcrossAgentsAndBackgroundJobs(t *testing.T) {
 	manager := NewManager(nil)
 	pool := domain.Pool{ID: "pool", MaxMachines: 1}

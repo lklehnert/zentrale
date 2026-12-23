@@ -139,6 +139,9 @@ The platform choice does not eliminate the cost of a full Fedora guest. See the
 
 Administrators can supply a custom `microvm_command` runner using the contract
 `runner --root PROJECT --temporary-directory AGENT_TMP --network=false -- /bin/sh -c COMMAND`.
+`COMMAND` launches a private shell script in `AGENT_TMP`. The runner must make
+that directory available to the guest at the same path for the duration of the
+command. When no scratch directory is supplied, the script lives in `PROJECT`.
 It must implement VM isolation, mounts, networking, I/O, and cleanup itself.
 Browser editor sessions require the integrated runner.
 

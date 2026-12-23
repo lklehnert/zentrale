@@ -354,7 +354,8 @@ print(json.dumps({'status': status, 'devices': count.value}), flush=True)
 sys.exit(0 if status == 0 and count.value > 0 else 1)
 """
     result = subprocess.run(
-        ["/usr/sbin/chroot", str(root), "/usr/bin/python3", "-I", "-c", script],
+        ["/usr/sbin/chroot", str(root), "/usr/bin/python3", "-I", "-"],
+        input=script,
         check=False,
         capture_output=True,
         text=True,

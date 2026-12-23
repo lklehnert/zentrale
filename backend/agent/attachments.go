@@ -213,14 +213,9 @@ func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, 
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	// Replace the guest shell so active jobs using the same UID cannot block
 	// attachment staging by filling its process limit.
-	baseCommand := strings.Join([]string{
-		"exec python3", "-I", "-c", remote.Quote(attachmentScript),
-		`"$TMPDIR"`,
-		remote.Quote(attachment.ID),
-		remote.Quote(filename),
-		fmt.Sprint(len(data)),
-		remote.Quote(digest),
-	}, " ")
+	command := func(operation string) string {
+		return remote.ExecPythonCommand(attachmentScript, attachment.ID, filename, fmt.Sprint(len(data)), digest, operation, attachment.Name)
+	}
 
 	execution := remote.Execution{
 		AgentID:            record.ID,
@@ -231,13 +226,13 @@ func (engine *Engine) stageAttachment(ctx context.Context, record domain.Agent, 
 	}
 	var level string
 	for attempt := 0; ; attempt++ {
-		execution.Command = baseCommand + " check " + remote.Quote(attachment.Name)
+		execution.Command = command("check")
 		var state string
 		state, level, err = engine.runAttachmentOperation(ctx, connection, machine, execution, nil)
 		if err != nil {
 			err = fmt.Errorf("check attachment: %w", err)
 		} else if strings.TrimSpace(state) != "present" {
-			execution.Command = baseCommand + " upload " + remote.Quote(attachment.Name)
+			execution.Command = command("upload")
 			_, level, err = engine.runAttachmentOperation(ctx, connection, machine, execution, bytes.NewReader(data))
 			if err != nil {
 				err = fmt.Errorf("stage attachment: %w", err)

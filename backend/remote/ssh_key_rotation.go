@@ -54,7 +54,7 @@ func (connector *Connector) editSSHAuthorization(ctx context.Context, id, route,
 	if err := connector.checkRotationRoute(id, route); err != nil {
 		return err
 	}
-	output, err := RunPipe(ctx, connection, "python3 -c "+Quote(editAuthorizedKeys), bytes.NewReader(input))
+	output, err := RunPipe(ctx, connection, PythonCommand(editAuthorizedKeys), bytes.NewReader(input))
 	if err != nil {
 		return err
 	}

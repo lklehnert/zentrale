@@ -60,7 +60,7 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 	if connection.localShortChatRoot != "" {
 		output, err = runLocalMicroVM(commandCtx, connection, machine, "run", attachments, invocation)
 	} else {
-		command := "exec " + microVMCommand("run", machine) + " " + Quote(invocation)
+		command := runMicroVMCommand(machine, invocation)
 		output, err = RunPipe(commandCtx, connection, command, attachments)
 	}
 	if err != nil {
@@ -103,7 +103,7 @@ if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE
 		command.Env = localVMEnvironment(connection)
 		return command.Run()
 	}
-	prepare := "python3 -I -c " + Quote(createPrivateWorkspace) + " " + Quote(workspace) +
+	prepare := PythonCommand(createPrivateWorkspace, workspace) +
 		" && " + PrepareProjectScratchCommand(temporary)
 	_, err := Run(ctx, connection, prepare)
 	return err

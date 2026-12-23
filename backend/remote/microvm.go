@@ -117,6 +117,10 @@ func microVMOptions(machines ...domain.Machine) map[string]any {
 		"gpuDevices": machine.GPUDevices,
 		"storage":    machine.Storage,
 	}
+	if strings.Contains(machine.ID, "/") {
+		configuration["pool"] = true
+		configuration["vmCpuMinutes"] = machine.PoolVMCPUMinutes
+	}
 	options, _ := json.Marshal(configuration)
 
 	hashInput := strings.Join([]string{
@@ -166,7 +170,7 @@ func microVMConfiguration(machines ...domain.Machine) string {
 }
 
 // Compress the embedded program once. Per-machine options travel separately so
-// interactive commands do not repeat the compression or exceed the SSH limit.
+// interactive commands do not repeat the compression.
 var compressedMicroVMBundle = sync.OnceValue(func() string {
 	// The trusted text files contain no NUL. Keeping their original bytes
 	// avoids JSON escaping the embedded Python sources before compression.
@@ -186,7 +190,11 @@ var compressedMicroVMBundle = sync.OnceValue(func() string {
 })
 
 func microVMCommand(action string, machines ...domain.Machine) string {
-	return "python3 -I -c " + Quote(microVMBootstrap(machines...)) + " " + Quote(action)
+	return PythonCommand(microVMBootstrap(machines...), action)
+}
+
+func runMicroVMCommand(machine domain.Machine, invocation string) string {
+	return ExecPythonCommand(microVMBootstrap(machine), "run", invocation)
 }
 
 func microVMBootstrap(machines ...domain.Machine) string {
@@ -215,14 +223,14 @@ exec(compile(runner,'<zentrale-microvm>','exec'))`
 
 func PrepareProjectScratchCommand(directory string) string {
 	script := projectScratchScript + "\nimport sys\nprepare_project_scratch(Path(sys.argv[1]))"
-	return "python3 -I -c " + Quote(script) + " " + Quote(directory)
+	return PythonCommand(script, directory)
 }
 
 func PrepareProjectWorkspaceCommand(directory, temporaryDirectory string) string {
 	return "mkdir -p -- " + Quote(directory) + " && " + PrepareProjectScratchCommand(temporaryDirectory)
 }
 
-// RFC 1924's alphabet carries more bytes per SSH shell argument than Base64,
+// RFC 1924's alphabet keeps the embedded runner smaller than Base64,
 // while avoiding quotes and backslashes. Python's stdlib decodes it directly.
 func pythonBase85(data []byte) string {
 	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
@@ -251,7 +259,7 @@ func managedMicroVMCommand(
 	if err != nil {
 		return "", err
 	}
-	return "exec " + microVMCommand("run", machine) + " " + Quote(invocation), nil
+	return runMicroVMCommand(machine, invocation), nil
 }
 
 func stageMicroVM(ctx context.Context, connection *Connection, machine domain.Machine, execution Execution) (string, error) {

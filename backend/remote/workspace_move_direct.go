@@ -149,7 +149,7 @@ func waitMovePeers(ctx context.Context, first, second *Process) (error, error) {
 }
 
 func startMovePeer(ctx context.Context, connection *Connection, settings movePeerSettings) (*Process, error) {
-	process, err := StartProcess(ctx, connection, "python3 -I -u -c "+Quote(workspaceMoveDirectScript))
+	process, err := StartProcess(ctx, connection, PythonCommand(workspaceMoveDirectScript))
 	if err != nil {
 		return nil, err
 	}

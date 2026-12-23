@@ -478,8 +478,8 @@ func CheckAvailability(ctx context.Context, connection *Connection, machine doma
 		return nil
 	}
 
-	command := "if command -v python3 >/dev/null 2>&1; then exec python3 -I -c " +
-		Quote(availabilityScript) + " " + Quote(machine.User) + "; fi\n" +
+	command := "if command -v python3 >/dev/null 2>&1; then " +
+		ExecPythonCommand(availabilityScript, machine.User) + "; fi\n" +
 		"sessions=$(who) || exit $?\n" +
 		"printf '\\nZENTRALE_OCCUPANCY:'; printf '%s\\n' \"$sessions\" | awk 'NF { printf \" %s\", $1 } END { print \"\" }'"
 	output, err := Run(ctx, connection, command)

@@ -54,6 +54,8 @@ func TestCodexRecoveryBackoff(t *testing.T) {
 		{"unknown reason", &codexExecutorExit{cause: command(77, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"unknown"}`)}, quick},
 		{"app server closed", codexproxy.ErrAppServerClosed, quick},
 		{"ordinary command", command(77, stopped), nil},
+		{"CPU budget", &codexExecutorExit{cause: command(80, "ZENTRALE_VM_CPU_LIMIT stopped before CPU limit")}, nil},
+		{"ordinary exit 80", &codexExecutorExit{cause: command(80, "other error")}, quick},
 		{"missing executor", &codexExecutorExit{cause: command(127, stopped)}, nil},
 		{"permission denied", &codexExecutorExit{cause: command(126, stopped)}, nil},
 		{"policy rejection", errors.Join(codexproxy.ErrAppServerClosed, &providers.ResponseError{Code: "cyber_policy"}), nil},

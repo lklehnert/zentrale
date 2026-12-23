@@ -20,6 +20,13 @@ Closing a connection releases its reference; it does not terminate remote work.
 Trust checks still apply on reconnect. Changing the configured SSH route never
 migrates an existing process to a different machine.
 
+SSH transfers the bridge program over standard input into a private file.
+The bridge removes that file on startup and installs the daemon under its
+private directory. The daemon executes jobs from anonymous files. This keeps
+program text out of host process arguments and leaves standard input available
+for binary data. A shared daemon keeps its inherited priority and applies the
+[pool scheduling policy](machines.md#import-a-pool) to each job independently.
+
 ## Transport and service restarts
 
 The daemon remains alive for 15 minutes without authenticated contact from its

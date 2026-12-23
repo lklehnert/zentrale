@@ -172,7 +172,7 @@ func TestArchiveChecksEachReceiptInAnIndependentMicroVM(t *testing.T) {
 				return 1
 			}
 			io.WriteString(output, invocation)
-		case command == shellCommand("exec "+microVMCommand("run", inspectionMachine)+" "+Quote(invocation)):
+		case command == shellCommand(runMicroVMCommand(inspectionMachine, invocation)):
 			steps = append(steps, "check")
 			if len(scopes) == 2 {
 				io.WriteString(diagnostic, "Push local commits in nested before archiving")
@@ -186,7 +186,7 @@ func TestArchiveChecksEachReceiptInAnIndependentMicroVM(t *testing.T) {
 			io.WriteString(output, `{"action":"remove","projectFilesPreserved":true}`)
 		case strings.Contains(command, "The old VM has not been removed"):
 			steps = append(steps, "retire")
-		case strings.Contains(command, "'remove-scratch'"):
+		case strings.Contains(command, `sys.argv[1:] = ["remove-scratch",`):
 			steps = append(steps, "scratch")
 		default:
 			t.Error("unexpected archive command")

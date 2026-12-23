@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import time
+import tempfile
 
 
 def bridge(source, instance):
@@ -45,8 +46,16 @@ def bridge(source, instance):
             client.connect(str(directory / "socket"))
         except (FileNotFoundError, ConnectionRefusedError):
             client.close()
+            program = directory / "daemon.py"
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as target:
+                try:
+                    target.write(source.encode())
+                    target.flush()
+                    os.replace(target.name, program)
+                finally:
+                    Path(target.name).unlink(missing_ok=True)
             with open(directory / "daemon.log", "ab", buffering=0) as log:
-                subprocess.Popen([sys.executable, "-c", source, str(directory)], stdin=subprocess.DEVNULL,
+                subprocess.Popen([sys.executable, "-I", "-u", str(program), str(directory)], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=log, start_new_session=True, close_fds=True)
             deadline = time.monotonic() + 10
             while True:
@@ -59,6 +68,10 @@ def bridge(source, instance):
                     if time.monotonic() >= deadline:
                         raise RuntimeError("daemon startup timed out; inspect " + str(directory / "daemon.log"))
                     time.sleep(0.05)
+    # The control daemon may also serve a standalone alias. Keep its inherited
+    # priority neutral and apply pool policy to this relay and each pool job.
+    if config.get("pool") and os.getpriority(os.PRIO_PROCESS, 0) < 10:
+        os.setpriority(os.PRIO_PROCESS, 0, 10)
     # Credential input is unbuffered, so it cannot consume a protocol frame.
     while True:
         readable, _, _ = select.select([0, client], [], [])

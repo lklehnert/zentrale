@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
@@ -45,6 +46,10 @@ func recoverableCodexFailure(err error) bool {
 	var workspaceExit *codexExecutorExit
 	var exit interface{ ExitStatus() int }
 	if errors.As(err, &workspaceExit) {
+		// A deliberate CPU stop must never cycle the guest through recovery.
+		if errors.As(workspaceExit.cause, &exit) && exit.ExitStatus() == 80 && strings.Contains(workspaceExit.Error(), "ZENTRALE_VM_CPU_LIMIT ") {
+			return false
+		}
 		// A missing or non-executable binary needs an administrator.
 		return !errors.As(workspaceExit.cause, &exit) || exit.ExitStatus() != 126 && exit.ExitStatus() != 127
 	}

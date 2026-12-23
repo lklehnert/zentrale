@@ -218,7 +218,7 @@ func (engine *Engine) prepareProjectSourcesForConnection(
 			ProjectID:          project.ID,
 			Workspace:          project.Directory,
 			TemporaryDirectory: temporary,
-			Command:            "python3 -I -c " + remote.Quote(gitScript),
+			Command:            remote.PythonCommand(gitScript),
 			Network:            network,
 			CheckWorkspace:     checkout != nil && checkout.checkWorkspace,
 		})

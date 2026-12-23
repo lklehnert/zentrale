@@ -88,6 +88,19 @@ func newDaemonResource(ctx context.Context, connection *Connection, values map[s
 	if invocation.AttachOnly {
 		err = resource.call(ctx, "status", nil, &state)
 	} else {
+		if values["kind"] == "process" {
+			pool := strings.Contains(client.machineID, "/")
+			values["pool"] = pool
+			if !wire.fileCommands {
+				// An older daemon can still own active jobs during a rollout.
+				// It accepts only shell strings, so stage the file over SSH first.
+				command, err := stageLegacyCommand(ctx, wire, values["command"].(string), pool)
+				if err != nil {
+					return nil, err
+				}
+				values["command"] = command
+			}
+		}
 		if invocation.IdleTimeout > 0 {
 			values["idleTimeout"] = invocation.IdleTimeout.Seconds()
 		}

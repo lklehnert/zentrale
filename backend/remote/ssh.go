@@ -176,6 +176,7 @@ func poolMachine(pool domain.Pool, id string, machine domain.Machine) domain.Mac
 	pool = WithPoolDefaults(pool)
 	machine.ID, machine.WorkspaceRoot = id, pool.WorkspaceRoot
 	machine.OwnerID = pool.OwnerID
+	machine.PoolVMCPUMinutes = pool.VMCPUMinutes
 
 	if len(machine.Storage) == 0 {
 		machine.Storage = pool.Storage

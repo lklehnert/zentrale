@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os/exec"
-	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -69,10 +68,6 @@ func runShortChatStorage(ctx context.Context, connection *Connection, script str
 		command.Env = localVMEnvironment(connection)
 		return command.Run()
 	}
-	args := []string{"exec python3 -I -c", Quote(script)}
-	for _, path := range paths {
-		args = append(args, Quote(path))
-	}
-	_, err := Run(ctx, connection, strings.Join(args, " "))
+	_, err := Run(ctx, connection, ExecPythonCommand(script, paths...))
 	return err
 }

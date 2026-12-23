@@ -105,7 +105,7 @@ class AttachmentTests(unittest.TestCase):
             attachment.present(str(self.root), "receipt", "a_b.txt", len(data), digest, "a?b.txt")
 
     def test_cancelled_process_removes_staging_files(self):
-        process = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("attachment.py")), str(self.root), "cancelled", "binary.dat", "20", "0" * 64], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("attachment.py")), "cancelled", "binary.dat", "20", "0" * 64], env={**os.environ, "TMPDIR": str(self.root)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(lambda: process.kill() if process.poll() is None else None)
         deadline = time.monotonic() + 3
         while not list(self.root.glob("attachments/*/.upload-*")) and time.monotonic() < deadline:

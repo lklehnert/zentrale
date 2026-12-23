@@ -39,9 +39,10 @@ type Machine struct {
 	Sandbox    string   `json:"sandbox" yaml:"sandbox,omitempty"`
 	GPUDevices []string `json:"gpuDevices" yaml:"gpu_devices,omitempty"`
 
-	Storage       []StorageVolume `json:"storage" yaml:"storage,omitempty"`
-	QuotaCommand  []string        `json:"quotaCommand" yaml:"quota_command,omitempty"`
-	StorageMounts []StorageMount  `json:"-" yaml:"-"`
+	Storage          []StorageVolume `json:"storage" yaml:"storage,omitempty"`
+	QuotaCommand     []string        `json:"quotaCommand" yaml:"quota_command,omitempty"`
+	StorageMounts    []StorageMount  `json:"-" yaml:"-"`
+	PoolVMCPUMinutes int             `json:"-" yaml:"-"`
 
 	SingleUser bool `json:"singleUser" yaml:"single_user,omitempty"`
 	Containers bool `json:"containers" yaml:"containers,omitempty"`
@@ -62,9 +63,10 @@ type Pool struct {
 	ID   string `json:"id" yaml:"id"`
 	Name string `json:"name" yaml:"name"`
 
-	MaxMachines int  `json:"maxMachines" yaml:"max_machines"`
-	SharedHome  bool `json:"sharedHome" yaml:"shared_home"`
-	SingleUser  bool `json:"singleUser" yaml:"single_user,omitempty"`
+	MaxMachines  int  `json:"maxMachines" yaml:"max_machines"`
+	VMCPUMinutes int  `json:"vmCpuMinutes" yaml:"vm_cpu_minutes,omitempty"`
+	SharedHome   bool `json:"sharedHome" yaml:"shared_home"`
+	SingleUser   bool `json:"singleUser" yaml:"single_user,omitempty"`
 
 	Sandbox string `json:"sandbox" yaml:"sandbox,omitempty"`
 

@@ -166,7 +166,7 @@ func (manager *Manager) resolveManagedDirectory(
 	output, err := RunPipe(
 		prepare,
 		connection,
-		"python3 -I -c "+Quote(workspaceScript),
+		PythonCommand(workspaceScript),
 		strings.NewReader(string(configuration)),
 	)
 	if err != nil {

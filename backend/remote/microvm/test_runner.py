@@ -32,6 +32,90 @@ class MicroVMRunnerTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.cache = runner.private_directory(self.root / "cache")
 
+    def test_pool_runner_and_children_keep_lower_priority(self):
+        inherited = os.getpriority(os.PRIO_PROCESS, 0)
+        for pool, initial in ((False, inherited), (True, inherited), (True, max(inherited, 15))):
+            with self.subTest(pool=pool, initial=initial):
+                child = os.fork()
+                if child == 0:
+                    try:
+                        os.setpriority(os.PRIO_PROCESS, 0, initial)
+                        with (patch.object(runner.sys, "argv", ["runner", "ensure", json.dumps({"pool": pool})]),
+                              patch.object(runner, "resolve_gpu_configuration"),
+                              patch.object(runner, "prerequisites"), patch.object(runner.sys, "stdout", io.StringIO())):
+                            self.assertEqual(runner.main(), 0)
+                        expected = max(initial, 10) if pool else initial
+                        self.assertEqual(os.getpriority(os.PRIO_PROCESS, 0), expected)
+                        self.assertEqual(int(subprocess.check_output(["nice"])), expected)
+                        os._exit(0)
+                    except BaseException:
+                        os._exit(1)
+                self.assertEqual(os.waitpid(child, 0)[1], 0)
+
+    def test_pool_cpu_limit_uses_stricter_host_or_site_limit(self):
+        pool = {"pool": True, "vmCpuMinutes": 90}
+        with patch.object(runner.resource, "getrlimit", return_value=(3600, 7200)):
+            self.assertIsNone(runner.pool_cpu_limit({}))
+            self.assertEqual(runner.pool_cpu_limit(pool), 3600)
+            self.assertEqual(runner.pool_cpu_limit({**pool, "vmCpuMinutes": 20}), 1200)
+        unlimited = runner.resource.RLIM_INFINITY
+        with patch.object(runner.resource, "getrlimit", return_value=(unlimited, unlimited)):
+            self.assertIsNone(runner.pool_cpu_limit({"pool": True}))
+            self.assertEqual(runner.pool_cpu_limit(pool), 5400)
+
+    def test_qemu_cpu_accounting_checks_group_and_includes_system_threads(self):
+        (self.root / "qemu.pid").touch()
+        self.assertFalse(runner.QemuCPUTime(self.root, 101, {"cpuLimitSeconds": 60}).exhausted())
+        (self.root / "qemu.pid").write_text("321")
+        original = Path.read_text
+        fields = ["S", "101", "101"] + ["0"] * 50
+        def read_text(path):
+            if str(path) == "/proc/321/stat":
+                return "321 (qemu ) guest) " + " ".join(fields)
+            return original(path)
+        with patch.object(Path, "read_text", read_text), patch.object(runner.time, "monotonic") as clock:
+            request = {"cpuLimitSeconds": 86400, "vcpus": 8}
+            cpu = runner.QemuCPUTime(self.root, 101, request)
+            clock.return_value = 1000000
+            fields[11] = str(86300 * cpu.ticks)
+            fields[40] = str(80000 * cpu.ticks)  # guest time already included
+            self.assertFalse(cpu.exhausted())
+            fields[12] = str(11 * cpu.ticks)
+            clock.return_value += 1
+            self.assertTrue(cpu.exhausted())
+            self.assertFalse(runner.QemuCPUTime(self.root, 999, request).exhausted())
+            self.assertFalse(runner.QemuCPUTime(self.root, 101, {}).exhausted())
+
+    def test_cpu_limit_stops_vm_and_refuses_automatic_recovery(self):
+        control = self.root / "session"
+        control.mkdir()
+        (control / "request.json").write_text('{"cpuLimitSeconds":60}')
+        (control / "ready.json").touch()
+        disk = self.root / "root.qcow2"
+        disk.write_text("retained")
+        # The real supervisor closes inherited descriptors. Run it in its own
+        # process with a fake QEMU launcher and exercise the shutdown path.
+        child = os.fork()
+        if child == 0:
+            try:
+                with (patch.object(runner, "launch_vm", return_value=123),
+                      patch.object(runner.os, "waitpid", return_value=(0, 0)),
+                      patch.object(runner.QemuCPUTime, "exhausted", return_value=True),
+                      patch.object(runner, "terminate_vm") as terminate):
+                    runner.supervise(None, None, control)
+                    terminate.assert_called_once_with(123, control)
+                os._exit(0)
+            except BaseException:
+                os._exit(1)
+        self.assertEqual(os.waitpid(child, 0)[1], 0)
+        self.assertTrue((control / "stopped").is_file())
+        self.assertEqual(json.loads((control / "failure.json").read_text())["reason"], "cpu_limit")
+        with (patch.object(runner, "session_scope", return_value=self.root),
+              patch.object(runner, "boot_session") as boot, self.assertRaises(runner.CPUTimeLimit)):
+            runner.ensure_session(self.root, {"runnerHash": "test"}, None, {})
+        boot.assert_not_called()
+        self.assertEqual(disk.read_text(), "retained")
+
     def test_daemon_lease_uses_observed_contact_and_monotonic_time(self):
         path = self.root / "lease"
         path.touch()

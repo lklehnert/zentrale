@@ -63,6 +63,25 @@ dedicated SSH identity for a new pool; key IDs cannot be supplied. Copy its publ
 key from the pool card into the members' `authorized_keys`. Updating the same
 pool keeps its identity.
 
+Zentrale starts pool jobs and their child processes with a Linux nice value
+of at least +10. An inherited value above +10 is preserved. Standalone
+machines keep their usual scheduling priority, even when the same host also
+belongs to a pool. Changes take effect when new processes start.
+
+For integrated MicroVMs, set `vm_cpu_minutes` next to `max_machines` if the
+site specifies a per-process CPU time budget. For example, `vm_cpu_minutes: 1440`
+means 1,440 CPU minutes per QEMU process. Eight busy vCPUs can consume this in
+roughly three hours. Idle time contributes only the CPU time actually used.
+Omitting the field or setting it to `0` leaves only the host's inherited
+`RLIMIT_CPU` in effect. Zentrale uses the smallest applicable limit. Check with
+the site administrator for limits enforced by a separate monitoring service.
+
+The supervisor reserves time for shutdown and stops the guest before it
+reaches the budget. The project disk is retained, but unsaved work can be
+lost. Save checkpoints during long jobs. A CPU stop is reported to the caller
+and does not trigger an automatic retry. The stopped session remains blocked
+until cleanup. Existing guests keep their original settings until they stop.
+
 New machine and pool keys use the hybrid SSH signature algorithm
 `ssh-mldsa44-ed25519` (ML-DSA-44 + Ed25519). The SSH server on each target and
 jump host that uses one of these keys needs OpenSSH 10.6 or another implementation

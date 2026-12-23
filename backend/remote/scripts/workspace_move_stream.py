@@ -22,8 +22,10 @@ def serve(mode, command):
             peer, _ = listener.accept()
             with peer:
                 send = mode == "send"
+                script = Path(directory) / "archive.sh"
+                script.write_text(command, encoding="utf-8")
                 return subprocess.run(
-                    ["/bin/sh", "-c", command],
+                    ["/bin/sh", str(script)],
                     stdin=subprocess.DEVNULL if send else peer,
                     stdout=peer if send else subprocess.DEVNULL,
                 ).returncode
