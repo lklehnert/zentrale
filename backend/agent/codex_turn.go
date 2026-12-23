@@ -63,10 +63,17 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string, completedTu
 	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
 		return revision, errOpaqueUsage
 	}
-	return revision, engine.runCodexTurn(ctx, record, configuration, inputs, revision, completedTurn)
+	turn := &codexTurnProjection{engine: engine, record: record, configuration: configuration, inputRevision: revision}
+	err = turn.run(ctx, inputs, completedTurn)
+	// A steer acknowledged during this turn is already consumed, even when
+	// the turn fails. Returning the initial revision would wake an empty
+	// worker and replace the failure with an idle state.
+	return turn.inputRevision, err
 }
 
-func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, config inferenceConfig, inputs []domain.AgentInput, inputRevision uint64, completedTurn func()) (failure error) {
+func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.AgentInput, completedTurn func()) (failure error) {
+	engine, record, config := projection.engine, projection.record, projection.configuration
+	inputRevision := projection.inputRevision
 	sessionContext := ctx
 	engine.setRunState(record.ID, "preparing_environment", nil)
 	workspace, err := engine.codexWorkspace(ctx, record)
@@ -111,6 +118,9 @@ func (engine *Engine) runCodexTurn(ctx context.Context, record domain.Agent, con
 		Directory: directory, Provider: config.Provider, Model: config.Model,
 		ReviewerModelID: reviewer.ModelID, Relay: workspace.relay, CacheKey: filepath.Base(directory),
 		EnableWeb: true, DisableGoals: mailTurn,
+		RejectedToolUsage: func(usage providers.Result) error {
+			return engine.recordCodexUsage(record, config, usage)
+		},
 	}
 	providerSearch, providerFetch := session.ProviderWebTools()
 	if err := engine.codexMCP(record, &session, workspace.sshTunnel, web); err != nil {
@@ -197,10 +207,9 @@ When asked to do work, use commentary for progress updates and keep working whil
 		return err
 	}
 
-	projection := &codexTurnProjection{
-		engine: engine, client: client, record: record, threadID: thread.ThreadID,
-		tools: tools, web: web, configuration: config, inputIDs: inputIDs, inputRevision: inputRevision, running: true,
-	}
+	projection.client, projection.threadID = client, thread.ThreadID
+	projection.tools, projection.web, projection.inputIDs = tools, web, inputIDs
+	projection.running = true
 	for _, input := range slices.Backward(inputs) {
 		if permission := projection.humanizerInputPermission(input); permission != humanizerUnspecified {
 			projection.humanizerPermission = permission
@@ -211,6 +220,9 @@ When asked to do work, use commentary for progress updates and keep working whil
 	engine.codexSteerWake.Store(record.ID, wake)
 	defer engine.codexSteerWake.Delete(record.ID)
 	client.Steering = &codexproxy.TurnSteering{Wake: wake, Deliver: projection.steer}
+	if !session.DisableGoals {
+		client.Steering.AfterStart = projection.restoreThreadGoal
+	}
 	engine.mu.Lock()
 	inputArrived := engine.inputRevisions[record.ID] != inputRevision
 	engine.mu.Unlock()

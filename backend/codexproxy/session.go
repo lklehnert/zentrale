@@ -33,6 +33,9 @@ type Session struct {
 	Relay            string
 	CacheKey         string
 	EnableWeb        bool
+
+	// Verified but discarded generations never reach Codex's usage events.
+	RejectedToolUsage func(providers.Result) error
 }
 
 func codexBinary() string {

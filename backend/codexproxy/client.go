@@ -49,6 +49,9 @@ type readResult struct {
 type TurnSteering struct {
 	Wake    <-chan struct{}
 	Deliver func(ctx context.Context, turnID string) error
+	// AfterStart runs once the explicit turn has been admitted. Activating
+	// goals before that point can race turn/start with an automatic turn.
+	AfterStart func(context.Context) error
 }
 
 // Client is owned by one chat worker. That worker can answer server requests
@@ -343,6 +346,11 @@ func (client *Client) turn(ctx, session context.Context, threadID string, params
 	if result.Turn.ID != started.Turn.ID {
 		result = turnResult{}
 		result.Turn.ID = started.Turn.ID
+	}
+	if result.Turn.Status == "" && client.Steering != nil && client.Steering.AfterStart != nil {
+		if err := client.Steering.AfterStart(ctx); err != nil {
+			return false, err
+		}
 	}
 	if err := client.drainTurn(ctx, started.Turn.ID, &result); err != nil {
 		if session == nil || ctx.Err() == nil || started.Turn.ID == "" {

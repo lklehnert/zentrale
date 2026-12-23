@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -137,20 +138,14 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		result, err := complete(r.Context(), session.Provider, chat)
+		response, err := complete.response(r.Context(), session, chat, tools)
 		if err != nil {
-			// Do not reflect upstream errors or partial/unverified output into a turn.
 			var failure *providers.HTTPError
-			if errors.As(err, &failure) && failure.Status >= 400 && failure.Status <= 599 {
+			if errors.As(err, &failure) {
 				http.Error(w, http.StatusText(failure.Status), failure.Status)
 			} else {
-				http.Error(w, "Provider request failed. Check the API key, model access and any required attestation.", http.StatusBadGateway)
+				http.Error(w, err.Error(), http.StatusBadGateway)
 			}
-			return
-		}
-		response, err := translateResponse(model, result, tools)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		if request["stream"] != true {
@@ -160,6 +155,52 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 		}
 		writeChatEvents(w, response)
 	})
+}
+
+// Request one correction only for a verified reply rejected before any item
+// reached Codex. Never retry transport, authentication or verification errors.
+func (complete chatCompletion) response(ctx context.Context, session Session, chat wireObject, tools chatTools) (wireObject, error) {
+	model := wireText(chat["model"])
+	if chat["tool_choice"] == "none" {
+		tools = nil
+	}
+	for attempt := 1; ; attempt++ {
+		result, err := complete(ctx, session.Provider, chat)
+		if err != nil {
+			var failure *providers.HTTPError
+			if errors.As(err, &failure) && failure.Status >= 400 && failure.Status <= 599 {
+				return nil, failure
+			}
+			return nil, errors.New("Provider request failed. Check the API key, model access and any required attestation.")
+		}
+		response, err := translateResponse(model, result, tools)
+		var invalid *toolCallError
+		if !errors.As(err, &invalid) {
+			return response, err
+		}
+		if !session.Temporary {
+			slog.Warn("Rejected provider tool call", "provider", session.Provider.Kind, "model", model,
+				"tool", invalid.tool, "reason", invalid.reason, "attempt", attempt)
+		}
+		// Record a discarded generation separately. Adding its tokens to the
+		// corrected reply would inflate Codex's context window estimate.
+		if session.RejectedToolUsage != nil && model == session.Model.ID && result["usage"] != nil {
+			if err := session.RejectedToolUsage(providers.ChatUsage(result)); err != nil {
+				return nil, errors.New("could not record provider usage")
+			}
+		}
+		if attempt == 2 || ctx.Err() != nil || len(tools) == 0 {
+			return nil, invalid
+		}
+		// Use a fixed diagnostic, never raw model text or arguments as instructions.
+		chat["messages"] = append(chat["messages"].([]wireObject), wireObject{
+			"role": "system",
+			"content": "The last reply was discarded before execution (" + invalid.reason + "). " +
+				"Provide a corrected reply. Use only the exact function names listed for this request. " +
+				"Give each call a unique nonempty ID and one JSON object matching its parameters. " +
+				"Escape quotes, backslashes and newlines in strings. Split long commands into smaller steps.",
+		})
+	}
 }
 
 // Emit no text or executable tool call until the complete reply has passed

@@ -442,3 +442,59 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 		t.Fatalf("unexpected transcript: %v %v", messages, err)
 	}
 }
+
+func TestCodexRestoresActiveGoalOnReplacementThread(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "goal-replacement"))
+	old := domain.Goal{
+		ID: codexGoalPrefix("previous") + "1:old", AgentID: chat.ID, Objective: "Finish the fixture",
+		Status: "active", Origin: "agent", CodexResumeRequested: true, SourceInputIDs: []string{"original"},
+	}
+	if err := engine.Store.SaveResources(goalWrites(old)); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	useCodexTestProvider(t, engine, providerFunction(func(ctx context.Context, request providers.Request) (providers.Result, error) {
+		switch requests.Add(1) {
+		case 1:
+			if !strings.Contains(JSON(request.Messages), "Continue the fixture") {
+				t.Error("goal displaced the explicit user turn")
+			}
+			deadline := time.Now().Add(4 * time.Second)
+			for {
+				goal, err := engine.CurrentGoal(chat.ID)
+				if err != nil || goal == nil || time.Now().After(deadline) {
+					t.Errorf("missing migrated goal: %+v, %v", goal, err)
+					break
+				}
+				if goal.ID != old.ID && goal.Objective == old.Objective && !goal.CodexResumeRequested {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return providers.Result{}, ctx.Err()
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			return providers.Result{Text: "Working."}, nil
+		case 2:
+			return responseCalls(providers.Call{ID: "finish", Name: "update_goal", Arguments: map[string]any{"status": "complete"}}), nil
+		case 3:
+			return providers.Result{Text: "Done."}, nil
+		}
+		return providers.Result{}, fmt.Errorf("extra turn after completing the restored goal")
+	}))
+	if err := engine.Prompt(chat.ID, "Continue the fixture"); err != nil {
+		t.Fatal(err)
+	}
+	final := waitForAgent(t, engine, chat.ID)
+	thread, err := engine.Store.CodexThread(chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goal, err := engine.CurrentGoal(chat.ID)
+	if err != nil || final.Status != "idle" || requests.Load() != 3 || goal == nil || goal.Status != "complete" ||
+		!strings.HasPrefix(goal.ID, codexGoalPrefix(thread.ThreadID)) || len(goal.SourceInputIDs) != 2 || goal.SourceInputIDs[0] != "original" {
+		t.Fatalf("replacement goal=%+v requests=%d error=%v %s", goal, requests.Load(), err, final.Error)
+	}
+}

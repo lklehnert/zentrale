@@ -27,6 +27,39 @@ func (tool chatTool) alias() string {
 
 type chatTools map[string]chatTool
 
+// Only report names from the request's tool list. Provider output (including
+// an invented function name) may contain private content.
+type toolCallError struct {
+	reason, tool string
+}
+
+func (e *toolCallError) Error() string { return "invalid provider tool call: " + e.reason }
+
+// Some Chat Completions servers return a JSON object or encode it twice.
+// Never repair fragments of a command or infer missing argument values.
+func toolArguments(value any) (string, wireObject) {
+	if obj := wireMap(value); obj != nil {
+		encoded, err := json.Marshal(obj)
+		if err == nil {
+			return string(encoded), obj
+		}
+		return "", nil
+	}
+	args := strings.TrimSpace(wireText(value))
+	if strings.HasPrefix(args, `"`) {
+		var decoded string
+		if json.Unmarshal([]byte(args), &decoded) != nil {
+			return "", nil
+		}
+		args = decoded
+	}
+	var parsed wireObject
+	if json.Unmarshal([]byte(args), &parsed) != nil {
+		return "", nil
+	}
+	return args, parsed
+}
+
 func (tools chatTools) add(specs []any, namespace string, definitions *[]wireObject) error {
 	for _, raw := range specs {
 		spec := wireMap(raw)
@@ -176,6 +209,11 @@ func translateRequest(request wireObject) (wireObject, chatTools, error) {
 
 	chat["messages"] = messages
 	if len(definitions) > 0 {
+		if messages[0]["role"] == "system" {
+			if instructions, ok := messages[0]["content"].(string); ok {
+				messages[0]["content"] = instructions + "\nFor tool calls, use only the exact function names supplied here, with unique call IDs. Use one JSON object per call and escape newlines, quotes and backslashes in code strings."
+			}
+		}
 		chat["tools"] = definitions
 		switch request["tool_choice"] {
 		case "auto", "none", "required":
@@ -239,16 +277,28 @@ func translateResponse(model string, result wireObject, tools chatTools) (wireOb
 	}
 
 	// Only return tool calls that the App Server actually advertised.
+	calls := wireArray(message["tool_calls"])
+	if (message["tool_calls"] != nil && calls == nil) || (choice["finish_reason"] == "tool_calls" && len(calls) == 0) {
+		return nil, &toolCallError{reason: "expected a tool_calls array with calls"}
+	}
 	seen := map[string]bool{}
-	for _, raw := range wireArray(message["tool_calls"]) {
+	for _, raw := range calls {
 		call := wireMap(raw)
 		fn := wireMap(call["function"])
 		tool, ok := tools[wireText(fn["name"])]
+		if !ok {
+			return nil, &toolCallError{reason: "tool is not in the supplied list"}
+		}
 		callID := wireText(call["id"])
-		args := wireText(fn["arguments"])
-		var parsed wireObject
-		if !ok || seen[callID] || callID == "" || json.Unmarshal([]byte(args), &parsed) != nil || parsed == nil {
-			return nil, errors.New("invalid or undeclared provider tool call")
+		if strings.TrimSpace(callID) == "" {
+			return nil, &toolCallError{reason: "missing call ID", tool: tool.alias()}
+		}
+		if seen[callID] {
+			return nil, &toolCallError{reason: "duplicate call ID", tool: tool.alias()}
+		}
+		args, parsed := toolArguments(fn["arguments"])
+		if parsed == nil {
+			return nil, &toolCallError{reason: "arguments must be a JSON object", tool: tool.alias()}
 		}
 		seen[callID] = true
 		item := wireObject{"status": "completed", "id": "fc_" + rand.Text(), "call_id": callID, "name": tool.name}
@@ -258,7 +308,7 @@ func translateResponse(model string, result wireObject, tools chatTools) (wireOb
 		if tool.custom {
 			input, ok := parsed["input"].(string)
 			if !ok {
-				return nil, errors.New("invalid custom tool input")
+				return nil, &toolCallError{reason: "custom tool requires a string input field", tool: tool.alias()}
 			}
 			item["type"], item["input"] = "custom_tool_call", input
 		} else {

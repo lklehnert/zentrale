@@ -1,5 +1,12 @@
 package providers
 
+// ChatUsage extracts only billing metadata from a Chat Completions response.
+func ChatUsage(data map[string]any) Result {
+	var usage Result
+	readUsage(&usage, data, protocolChatCompletions)
+	return usage
+}
+
 // Attempt traces, billing and conversation estimates all use the same token
 // accounting. A missing cache count remains distinct from an explicit zero.
 func readUsage(result *Result, data map[string]any, protocol inferenceProtocol) {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -16,11 +17,16 @@ import (
 
 func TestCodexSteersAnActiveTurnAndLeavesQueuedInputForLater(t *testing.T) {
 	codextest.Require(t)
-	t.Run("user turn", func(t *testing.T) { testCodexSteering(t, false) })
-	t.Run("automatic goal turn", func(t *testing.T) { testCodexSteering(t, true) })
+	t.Run("user turn", func(t *testing.T) { testCodexSteering(t, false, false) })
+	t.Run("automatic goal turn", func(t *testing.T) { testCodexSteering(t, true, false) })
 }
 
-func testCodexSteering(t *testing.T, nativeGoal bool) {
+func TestCodexSteeredFailureStaysVisible(t *testing.T) {
+	codextest.Require(t)
+	testCodexSteering(t, false, true)
+}
+
+func testCodexSteering(t *testing.T, nativeGoal, fail bool) {
 	t.Helper()
 	engine, _ := testEngine(t, nil)
 	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "codex-steering"))
@@ -49,6 +55,9 @@ func testCodexSteering(t *testing.T, nativeGoal bool) {
 			return providers.Result{Text: queueAnswer}, nil
 		}
 		if count := strings.Count(user, steerPrompt); count != 0 {
+			if fail {
+				return providers.Result{}, errors.New("fixture failure after steering")
+			}
 			if count != 1 {
 				t.Error("steering reached the model multiple times")
 			}
@@ -95,8 +104,10 @@ func testCodexSteering(t *testing.T, nativeGoal bool) {
 	case <-ctx.Done():
 		t.Fatal("the initial turn did not reach the model")
 	}
-	if _, err := engine.SubmitInput(chat.ID, "queued-input", queuePrompt, "queue"); err != nil {
-		t.Fatal(err)
+	if !fail {
+		if _, err := engine.SubmitInput(chat.ID, "queued-input", queuePrompt, "queue"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := engine.SubmitInput(chat.ID, "steering-input", steerPrompt, "steer"); err != nil {
 		t.Fatal(err)
@@ -111,9 +122,11 @@ func testCodexSteering(t *testing.T, nativeGoal bool) {
 			var message domain.Message
 			if event.AgentID == chat.ID && event.Type == "message" &&
 				decode(event.Data, &message) == nil && message.ID == "steering-input" {
-				var queued domain.AgentInput
-				if err := engine.Store.Load("agent_input", "queued-input", &queued); err != nil || queued.Status != "queued" {
-					t.Fatalf("queued input was delivered with steering: %+v, %v", queued, err)
+				if !fail {
+					var queued domain.AgentInput
+					if err := engine.Store.Load("agent_input", "queued-input", &queued); err != nil || queued.Status != "queued" {
+						t.Fatalf("queued input was delivered with steering: %+v, %v", queued, err)
+					}
 				}
 				delivered = true
 			}
@@ -122,6 +135,18 @@ func testCodexSteering(t *testing.T, nativeGoal bool) {
 		}
 	}
 	releaseSample()
+	if fail {
+		waitForAgent(t, engine, chat.ID)
+		// finishAgent and the restart decision share this lock. A transient
+		// error event before an empty restart must not satisfy the test.
+		engine.configMu.Lock()
+		defer engine.configMu.Unlock()
+		state := engine.RunState(chat.ID)
+		if state.Phase != "error" || state.Error == "" || engine.AgentWorkerActive(chat.ID) {
+			t.Fatalf("lost the steered turn failure: %+v", state)
+		}
+		return
+	}
 	if final := waitForAgent(t, engine, chat.ID); final.Status != "idle" {
 		t.Fatal(final.Error)
 	}

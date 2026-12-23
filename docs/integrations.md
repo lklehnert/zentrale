@@ -63,6 +63,13 @@ metadata have separate privacy boundaries. Chat responses are buffered until
 verification succeeds, including tool calls. Failed verification stops the
 request. There is no plain HTTP API fallback.
 
+If a verified response contains an invalid tool call, Zentrale discards the
+entire response before executing any calls. When tools are enabled it asks
+the same model for one corrected reply. The provider may bill both requests.
+For main chats, Zentrale records the discarded reply's reported usage
+separately. A second invalid reply stops the turn with the validation reason.
+This correction does not retry transport or verification failures.
+
 * **RedPill** uses attested TLS and [E2EE v2.1](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md)
   to the [gateway TEE](https://docs.redpill.ai/confidential-ai/trust-boundary).
   The gateway sees plaintext inside the TEE. Zentrale requires verified Phala

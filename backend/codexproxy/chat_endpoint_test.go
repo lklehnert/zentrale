@@ -14,6 +14,7 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/codextest"
+	"github.com/lklehnert/zentrale/providers"
 )
 
 func TestChatBridgeRejectsUnscopedRequestsAndUnverifiedOutput(t *testing.T) {
@@ -118,8 +119,10 @@ assert body["stream"] is False
 assert any(tool["function"]["name"] == "read_fixture" for tool in body["tools"])
 if any("fixture-result" in str(m["content"]) for m in body["messages"] if m["role"] == "tool"):
     message = {"role":"assistant","content":"fixture-finished"}
-else:
+elif body["messages"][-1]["role"] == "system" and "discarded before execution" in body["messages"][-1]["content"]:
     message = {"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"read_fixture","arguments":"{}"}}]}
+else:
+    message = {"role":"assistant","tool_calls":[{"id":"bad","type":"function","function":{"name":"read_fixture","arguments":"{"}}]}
 print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage":{"prompt_tokens":11,"completion_tokens":3}}}))
 `), 0600)
 	if err != nil {
@@ -143,6 +146,9 @@ print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage"
 	calls, finished := 0, false
 	err = client.Turn(ctx, thread.Thread.ID, wireObject{"input": []wireObject{{"type": "text", "text": "Use read_fixture."}}}, func(_ context.Context, m Message) error {
 		if m.Method == "item/tool/call" {
+			if strings.Contains(string(m.Params), `"bad"`) {
+				t.Error("rejected tool reached Codex")
+			}
 			calls++
 			return client.Reply(m.ID, wireObject{"success": true, "contentItems": []wireObject{{"type": "inputText", "text": "fixture-result"}}})
 		}
@@ -153,5 +159,75 @@ print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage"
 	})
 	if err != nil || calls != 1 || !finished {
 		t.Fatalf("calls=%d finished=%v err=%v", calls, finished, err)
+	}
+}
+
+func TestChatToolArgumentEncodings(t *testing.T) {
+	for _, args := range []any{`{"input":"a\\b"}`, `"{\"input\":\"a\\\\b\"}"`, wireObject{"input": `a\b`}} {
+		text, parsed := toolArguments(args)
+		if !json.Valid([]byte(text)) || parsed["input"] != `a\b` {
+			t.Fatalf("argument conversion lost data: %q %+v", text, parsed)
+		}
+	}
+}
+
+func TestChatToolCorrection(t *testing.T) {
+	call := func(id, name string, args any) wireObject {
+		return wireObject{"id": id, "type": "function", "function": wireObject{"name": name, "arguments": args}}
+	}
+	good := call("correct", "read", `{"file":"ok"}`)
+	for _, test := range []struct {
+		name      string
+		bad       []any
+		failAgain bool
+	}{
+		{"undeclared", []any{call("1", "private-name", "{}")}, false},
+		{"missing id", []any{call("", "read", "{}")}, false},
+		{"duplicate id", []any{good, good}, false},
+		{"invalid JSON", []any{good, call("2", "read", "{private-arguments")}, false},
+		{"null", []any{call("1", "read", "null")}, false},
+		{"custom input", []any{call("1", "patch", "{}")}, false},
+		{"still invalid", []any{call("1", "private-name", "private-arguments")}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			attempts, billed := 0, 0
+			session := Session{Model: domain.LanguageModel{ID: "one"}, Provider: domain.Provider{Kind: "redpill"}}
+			session.RejectedToolUsage = func(usage providers.Result) error {
+				billed += usage.InputTokens + usage.OutputTokens
+				return nil
+			}
+			handler := chatHandler(session, "token", func(_ context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
+				attempts++
+				calls, text := test.bad, "private-content"
+				if attempts > 1 {
+					data, _ := json.Marshal(body)
+					messages := body["messages"].([]wireObject)
+					if attempts > 2 || provider.Kind != "redpill" || body["model"] != "one" || body["stream"] != false || len(body["tools"].([]wireObject)) != 2 ||
+						strings.Contains(string(data), "private-") || messages[len(messages)-1]["role"] != "system" {
+						t.Fatal("unsafe or unbounded correction")
+					}
+					if !test.failAgain {
+						calls, text = []any{good}, ""
+					}
+				}
+				return wireObject{"choices": []any{wireObject{"message": wireObject{"content": text, "tool_calls": calls}}},
+					"usage": wireObject{"prompt_tokens": float64(20), "completion_tokens": float64(5)}}, nil
+			})
+			r := httptest.NewRequest("POST", "/responses", strings.NewReader(`{"input":"test","model":"one","stream":true,"tools":[{"type":"function","name":"read"},{"type":"custom","name":"patch"}]}`))
+			r.Header.Set("Authorization", "Bearer token")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			body := w.Body.String()
+			if attempts != 2 || strings.Contains(body, "private-") {
+				t.Fatal(attempts, body)
+			}
+			if test.failAgain {
+				if w.Code != 502 || billed != 50 || strings.Contains(body, "data:") || !strings.Contains(body, "not in the supplied list") {
+					t.Fatal(w.Code, billed, body)
+				}
+			} else if w.Code != 200 || billed != 25 || strings.Count(body, "response.output_item.done") != 1 || !strings.Contains(body, `"call_id":"correct"`) || !strings.Contains(body, `"total_tokens":25`) {
+				t.Fatal(w.Code, billed, body)
+			}
+		})
 	}
 }
