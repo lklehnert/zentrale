@@ -8,7 +8,7 @@ COPY frontend/scripts/prepare-office.py frontend/scripts/office-* /src/
 RUN --mount=type=cache,target=/var/cache/office \
     python3 /src/prepare-office.py /out/office /var/cache/office --compact
 
-FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 FROM node:26-bookworm-slim AS inference
 WORKDIR /opt/zentrale-inference
 COPY deploy/inference/package*.json ./
