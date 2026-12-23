@@ -51,7 +51,7 @@ def editor_asset(path):
     )
 
 
-def install(output, cache):
+def install(output, cache, compact=False):
     cache.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     fingerprint = hashlib.sha256()
@@ -101,6 +101,18 @@ def install(output, cache):
         compress_asset(root / "x2t/x2t.js")
         compress_asset(root / "x2t/x2t.wasm")
 
+        if compact:
+            # Keep only one representation of large text and WASM assets in
+            # the image. Zentrale can stream the original to identity clients.
+            for asset in root.rglob("*"):
+                if asset.suffix not in {".js", ".css", ".html", ".json", ".svg", ".wasm", ".ttf", ".bin"} or not asset.is_file():
+                    continue
+                encoded = asset.with_name(asset.name + ".gz")
+                if not encoded.exists() and asset.stat().st_size >= 4096:
+                    compress_asset(asset)
+                if encoded.exists():
+                    asset.unlink()
+
         (staging / "VERSION").write_text(version)
         if output.exists():
             shutil.rmtree(output)
@@ -116,7 +128,7 @@ def compress_asset(path):
 if __name__ == "__main__":
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "public/office"
     if len(sys.argv) > 2:
-        install(output.resolve(), Path(sys.argv[2]).resolve())
+        install(output.resolve(), Path(sys.argv[2]).resolve(), compact="--compact" in sys.argv[3:])
     else:
         with tempfile.TemporaryDirectory() as cache:
             install(output.resolve(), Path(cache))

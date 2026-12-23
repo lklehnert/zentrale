@@ -4844,6 +4844,14 @@
             }
           },
           {
+            "name": "configureVpn",
+            "type": {
+              "kind": "OBJECT",
+              "name": "VPNSettings",
+              "ofType": null
+            }
+          },
+          {
             "name": "connectHuggingFace",
             "type": {
               "kind": "OBJECT",
@@ -7729,6 +7737,14 @@
             }
           },
           {
+            "name": "vpnSettings",
+            "type": {
+              "kind": "OBJECT",
+              "name": "VPNSettings",
+              "ofType": null
+            }
+          },
+          {
             "name": "webSettings",
             "type": {
               "kind": "OBJECT",
@@ -10012,6 +10028,109 @@
         ],
         "kind": "INPUT_OBJECT",
         "name": "UserInput"
+      },
+      {
+        "fields": [
+          {
+            "name": "addresses",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "available",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "configured",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "dns",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "enabled",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "endpoint",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "lastHandshake",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "state",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          }
+        ],
+        "inputFields": null,
+        "kind": "OBJECT",
+        "name": "VPNSettings"
       },
       {
         "fields": [

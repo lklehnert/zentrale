@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"compress/gzip"
 	"mime"
 	"net/url"
 	"os"
@@ -33,7 +34,11 @@ func (server *Server) officeAsset(c echo.Context) error {
 			filename = filepath.Join(server.Frontend, "office", string(current), filepath.FromSlash(asset))
 		}
 	}
-	if info, err := os.Stat(filename); err != nil || !info.Mode().IsRegular() {
+	plain, plainErr := os.Stat(filename)
+	compressed, compressedErr := os.Stat(filename + ".gz")
+	hasPlain := plainErr == nil && plain.Mode().IsRegular()
+	hasGzip := compressedErr == nil && compressed.Mode().IsRegular()
+	if !hasPlain && !hasGzip {
 		return echo.ErrNotFound
 	}
 
@@ -71,12 +76,27 @@ func (server *Server) officeAsset(c echo.Context) error {
 	headers.Set("Content-Security-Policy", policy)
 	headers.Set("Access-Control-Allow-Origin", "*")
 	headers.Set("Referrer-Policy", "no-referrer")
-	if info, err := os.Stat(filename + ".gz"); err == nil && info.Mode().IsRegular() {
+	if hasGzip {
 		headers.Add("Vary", "Accept-Encoding")
 		if c.Request().Header.Get("Range") == "" && acceptsOfficeGzip(c.Request().Header.Get("Accept-Encoding")) {
 			headers.Set("Content-Encoding", "gzip")
 			headers.Set("Content-Type", mime.TypeByExtension(filepath.Ext(filename)))
 			return c.File(filename + ".gz")
+		}
+		if !hasPlain {
+			// Compact releases keep a single copy. Stream a full identity
+			// response without buffering large WASM files or writing to disk.
+			file, err := os.Open(filename + ".gz")
+			if err != nil {
+				return echo.ErrNotFound
+			}
+			defer file.Close()
+			decoder, err := gzip.NewReader(file)
+			if err != nil {
+				return err
+			}
+			defer decoder.Close()
+			return c.Stream(200, mime.TypeByExtension(filepath.Ext(filename)), decoder)
 		}
 	}
 	return c.File(filename)

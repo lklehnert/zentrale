@@ -404,3 +404,14 @@ func TestScopedModelSettings(t *testing.T) {
 	}
 	rejectSettings(t, bob, choose, map[string]any{"id": chat, "choice": high})
 }
+
+func TestVPNSettingsAreAdminOnly(t *testing.T) {
+	admin, bob, _ := settingsAccounts(t)
+	const query = `{vpnSettings{available configured state endpoint dns}}`
+	rejectSettings(t, bob, query, nil)
+	rejectSettings(t, bob, `mutation{configureVpn(action:"enable",profile:"private"){state}}`, nil)
+	rejectSettings(t, admin, `{vpnSettings{profile privateKey}}`, nil)
+	if s := requireData(t, admin.query(t, query, nil))["vpnSettings"].(map[string]any); s["available"] != false || s["state"] != "unavailable" {
+		t.Fatal(s)
+	}
+}

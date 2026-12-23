@@ -21,7 +21,6 @@ __pycache__/
 *.pdf
 *.yaml
 !/ghcr-compose.yaml
-!/ghcr-compose-vpn.yaml
 !deploy/humanizer/cog.yaml
 .env*
 

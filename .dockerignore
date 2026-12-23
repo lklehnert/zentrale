@@ -7,8 +7,10 @@
 !frontend/
 !frontend/**
 !deploy/
+!deploy/import-duckdb.sh
 !deploy/wireguard/
 !deploy/wireguard/start.py
+!deploy/wireguard/runtime.py
 !deploy/inference/
 !deploy/inference/**
 !deploy/humanizer/

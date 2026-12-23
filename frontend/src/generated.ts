@@ -483,6 +483,7 @@ export type Mutation = {
   completeBrowserLogin: boolean | null;
   configureGitConnection: GitConnection | null;
   configureHuggingFaceOAuth: HuggingFaceConnection | null;
+  configureVpn: VPNSettings | null;
   connectHuggingFace: HuggingFaceConnection | null;
   connectRepository: Source | null;
   createAgent: Agent | null;
@@ -778,6 +779,7 @@ export type Query = {
   usageReport: Array<UsageReportRow>;
   usageSummary: UsageSummary | null;
   users: Array<User | null> | null;
+  vpnSettings: VPNSettings | null;
   webSettings: WebSettings | null;
 };
 export type Question = {
@@ -1017,6 +1019,16 @@ export type UserInput = {
   name?: string | null;
   role?: string | null;
   username?: string | null;
+};
+export type VPNSettings = {
+  addresses: string;
+  available: boolean;
+  configured: boolean;
+  dns: string;
+  enabled: boolean;
+  endpoint: string;
+  lastHandshake: string;
+  state: string;
 };
 export type WebSettings = {
   parallelKeySet: boolean;

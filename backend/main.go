@@ -19,6 +19,7 @@ import (
 	"github.com/lklehnert/zentrale/auth/oidc"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/providers"
+	"github.com/lklehnert/zentrale/vpn"
 	"github.com/lklehnert/zentrale/webapi"
 )
 
@@ -45,6 +46,11 @@ func run() error {
 	}
 	defer store.Close()
 	dbReady := time.Now()
+	tunnel, err := vpn.Open(store)
+	if err != nil {
+		return err
+	}
+	defer tunnel.Close()
 
 	config, oidcEnabled, err := oidc.ConfigFromEnv()
 	if err != nil {
@@ -87,6 +93,7 @@ func run() error {
 	configureSyntheticSSHFixtures(engine)
 
 	api := &webapi.Server{
+		VPN:          tunnel,
 		Store:        store,
 		Auth:         authentication,
 		OIDC:         oidcClient,

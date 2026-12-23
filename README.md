@@ -25,7 +25,7 @@ Have an SSH machine and a supported model account ready for your first task.
 
 Follow the [Docker setup](docs/getting-started.md#docker) or the
 [native development guide](docs/getting-started.md#build-and-run).
-Both use an isolated Codex worker. Only the backend connects to model providers.
+The release runs in one `zentrale` container. The Codex worker has its own loopback-only network. Only the backend connects to model providers.
 See [WireGuard and private short chats](docs/vpn-and-private-chats.md) for deployment, VM routing and retention limits.
 
 The container includes a read-only Euro-Office preview for Word, Excel and

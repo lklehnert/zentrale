@@ -1,6 +1,51 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
+  "Tunnel aktiv": "Tunnel active",
+  "Verkehr gesperrt. Bitte Tunnel erneut aktivieren oder VPN deaktivieren.":
+    "Traffic blocked. Reactivate the tunnel or disable the VPN.",
+  "VPN aus · direkte Verbindung": "VPN off · direct connection",
+  "Extern eingebundenes VPN-Profil aktiv. Entferne den Profil-Mount für die Verwaltung in der Zentrale.":
+    "A mounted VPN profile is active. Remove the profile mount to manage it in Zentrale.",
+  "Die VPN-Steuerung ist nicht verfügbar.": "VPN controls are unavailable.",
+  "Ungültiges WireGuard-Profil. Prüfe Schlüssel, Adressen, DNS und Endpunkt.":
+    "Invalid WireGuard profile. Check keys, addresses, DNS and endpoint.",
+  "Der VPN-Server hat nicht rechtzeitig geantwortet. Prüfe Endpunkt und Schlüssel.":
+    "The VPN server did not respond in time. Check the endpoint and keys.",
+  "Netzwerkkonfiguration fehlgeschlagen. Prüfe WireGuard, nftables und Container-Rechte.":
+    "Network configuration failed. Check WireGuard, nftables and container permissions.",
+  "Das Profil darf höchstens 16 KiB groß sein.":
+    "The profile must be 16 KiB or smaller.",
+  "Handshake erfolgreich": "Handshake successful",
+  "WireGuard wird geprüft …": "Checking WireGuard …",
+  "Nach der Aktivierung müssen auch OIDC und SSH über das VPN erreichbar sein. Bei einem Ausfall sperrt die Zentrale den ausgehenden Verkehr.":
+    "Once enabled, OIDC and SSH must also be reachable through the VPN. Zentrale blocks outbound traffic if the tunnel fails.",
+  "Ausgehendes VPN": "Outgoing VPN",
+  "Gilt für die gesamte Zentrale und lokale Kurzchat-VMs. Entfernte VMs nutzen ihr eigenes Netzwerk. Direkte Verbindungen für einzelne Freigaben lassen sich unter Freigaben und Richtlinien erlauben.":
+    "Covers all of Zentrale and local short-chat VMs. Remote VMs use their own network. Allow direct connections for individual shares under Shares and policies.",
+  "Status aktualisieren": "Refresh status",
+  Endpunkt: "Endpoint",
+  Tunneladressen: "Tunnel addresses",
+  "Letzter Handshake": "Last handshake",
+  "Noch kein Handshake": "No handshake yet",
+  "VPN aktivieren": "Enable VPN",
+  "Profil wechseln": "Replace profile",
+  "Profil importieren": "Import profile",
+  "Verbindung testen": "Test connection",
+  "VPN deaktivieren": "Disable VPN",
+  "Profil löschen": "Delete profile",
+  "WireGuard-Profil importieren": "Import WireGuard profile",
+  "Wähle eine .conf-Datei oder füge den Profiltext ein. Erforderlich sind ein Peer mit numerischem Endpunkt, DNS und eine Standardroute. Die Zentrale speichert das Profil verschlüsselt.":
+    "Choose a .conf file or paste the profile. Include one peer with a numeric endpoint, DNS and a default route. Zentrale encrypts the stored profile.",
+  "WireGuard-Datei": "WireGuard file",
+  "Profiltext einfügen": "Paste profile text",
+  "Profil eingelesen · Schlüssel verborgen": "Profile loaded · keys hidden",
+  "Nur speichern": "Save only",
+  "VPN wechseln": "Switch VPN",
+  "Die Zentrale und lokale VMs verbinden sich danach direkt. Der Schutz bei Tunnelausfall endet sofort.":
+    "Zentrale and local VMs will connect directly. The kill switch will turn off immediately.",
+  "Das gespeicherte WireGuard-Profil einschließlich der Schlüssel wird gelöscht.":
+    "The stored WireGuard profile and its keys will be deleted.",
   "Privater Kurzchat": "Private short chat",
   "Private Chats konfigurieren": "Configure private chats",
   "Privates Standardmodell": "Default private model",

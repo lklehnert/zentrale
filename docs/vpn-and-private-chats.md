@@ -1,44 +1,61 @@
 # Outgoing VPN and private short chats
 
-## Deploy a full tunnel
+## Configure WireGuard
 
-Use [ghcr-compose-vpn.yaml](../ghcr-compose-vpn.yaml) in place of the ordinary
-[Compose file](../ghcr-compose.yaml). Both files expect matching backend and
-worker images, a Linux host with `/dev/kvm`, and `KVM_GID` set to the device's
-numeric group. Keep the same Compose project name and data volume on upgrades.
-Carry over your origin, OIDC, CA mounts and other site settings. The examples
-expect a reverse proxy forwarding HTTP and WebSocket upgrades to port 8080.
+Use the [single-container deployment](getting-started.md#docker) and the
+[standard Compose file](../ghcr-compose.yaml). The Docker host must support
+Linux network namespaces, WireGuard, nftables and policy routing. The container
+needs its own network namespace. The host's routes stay unchanged. Local KVM
+needs `/dev/kvm` and its numeric group in `KVM_GID`.
 
-1. Enable kernel WireGuard and nftables on the Docker host. Keep the host's
-   default route unchanged. Only the backend container needs `NET_ADMIN`
-   during bootstrap. The launcher drops capabilities and switches to UID 10001
-   before starting Zentrale.
-2. Put a WireGuard profile outside the repository on the Docker host, owned by
-   root with mode `0600`. Set `WIREGUARD_CONFIG` to the absolute file path.
-   Supply one `[Interface]` with `PrivateKey`, `Address` and `DNS`, and one
-   `[Peer]` with `PublicKey`, a numeric `Endpoint` including port, and
-   `AllowedIPs = 0.0.0.0/0` for IPv4. For dual stack include an IPv6 interface
-   address, `::/0` and enable IPv6 on the Docker network. Use comma-separated
-   lists and a DNS server reachable through the tunnel. A provider-supplied
-   `PresharedKey` is supported. Hostname endpoints, split routes, scripts and
-   DNS search domains are rejected. No OpenVPN client is included.
-3. Run `docker compose -f ghcr-compose-vpn.yaml up -d`. A malformed profile or
-   failed firewall setup prevents the backend from starting. Verify the route
-   with `docker compose -f ghcr-compose-vpn.yaml exec zentrale ip route get 192.0.2.1`.
-   Expect `wg0`. Check `wg show wg0 latest-handshakes` inside the container
-   after a request. A working UI alone does not demonstrate a working tunnel.
+1. Open **Admin settings → VPN → Import profile** over HTTPS. Upload a `.conf`
+   file or paste its text (up to 16 KiB). Supply one `[Interface]` with
+   `PrivateKey`, `Address` and `DNS`, and one `[Peer]` with `PublicKey`, a
+   numeric `Endpoint` including port, and `AllowedIPs = 0.0.0.0/0` for IPv4.
+   For dual stack include an IPv6 address and `::/0`. Use comma-separated
+   lists and reachable tunnel DNS servers. Provider-supplied `PresharedKey`,
+   `ListenPort`, `MTU` and `PersistentKeepalive` are supported. Hostname
+   endpoints, scripts, split routes and DNS search domains are rejected.
+2. **Test connection** checks for an authenticated handshake. It leaves the
+   existing routes and DNS in place. A handshake cannot establish whether
+   private OIDC, SSH, DNS or provider endpoints will be reachable. Verify
+   this before enabling the tunnel, especially for OIDC-only deployments.
+   **Save only** stores an inactive profile. Outbound traffic stays direct
+   until you explicitly enable the VPN.
+3. **Enable VPN** verifies the peer and installs a kill switch before switching
+   routes and DNS. **Replace profile** tests a new profile before cutover. A
+   failed handshake preserves the existing settings. If setup fails after
+   cutover starts, Zentrale tries to restore the previous tunnel and keeps the
+   firewall in place. **Refresh status** shows the last observed handshake.
+   A configured interface alone does not demonstrate current connectivity.
+4. **Disable VPN** explicitly restores normal routes and DNS, then removes the
+   kill switch. You can delete the stored profile once disabled.
 
-The firewall allows loopback, the tunnel, marked WireGuard packets, IPv6
-neighbor discovery and replies to incoming web connections. It blocks Docker's
-embedded DNS and drops other outbound traffic if the tunnel fails. Routes cover
-LAN destinations too, including SSH targets, internal OIDC and provider endpoints.
-Ensure these are reachable from the VPN. To access a LAN share directly, select
-**Connect to this share directly without the VPN** in that share's settings.
-The separate `share-dialer` container resolves and opens only the requested TCP
-connection over its normal Docker network. DomainShare, WebDAV, SFTP and SMB
-use this option. An unavailable dialer fails the request. The socket grants
-outbound TCP access, so keep it private to the two services. The regular Compose
-file has no tunnel and no dialer.
+The backend encrypts the saved profile using the credential store. Protect the
+entire data volume including its adjacent key file. The API returns endpoint,
+addresses, DNS and status only. The controller receives configuration on an
+inherited Unix socket, passes keys to `wg` on stdin and accepts no hooks.
+On restart Zentrale applies an enabled policy before OIDC discovery or agent
+recovery. Failure to restore that policy stops startup. A down peer can block
+OIDC startup. Recover by restoring the peer or a known-good volume backup.
+
+**Upgrading an existing VPN deployment.** Keep the original root-owned mode
+`0600` profile mounted read-only at `/run/secrets/wg.conf` if the old policy
+must apply from the first packet. Use the new image entrypoint and remove old
+sidecars. A mounted profile takes precedence and locks the UI. Removing that
+mount without an active stored profile permits direct egress on restart.
+Migrate during a maintenance window with an upstream egress restriction if
+continuous protection is required. Fresh installs need no profile mount.
+
+The firewall accepts loopback, the tunnel, marked WireGuard packets, IPv6
+neighbor discovery, replies to inbound web connections and the dedicated share
+dialer's sockets. It blocks Docker's embedded DNS for ordinary processes and
+drops other outbound traffic if the tunnel fails. Routes cover LAN destinations.
+Select **Connect to this share directly without the VPN** on an individual
+DomainShare, WebDAV, SFTP or SMB share to opt out. The dialer runs as UID 10002
+in its own filesystem with the original Docker resolver. It opens TCP sockets
+for those requests through the main routing table. An unavailable dialer fails
+the request. Keep the dialer socket private to Zentrale.
 
 The Codex App Server has only loopback in its worker. Zentrale connects to the
 configured model and search providers. VM commands can use the network for
@@ -66,10 +83,10 @@ discards the session. Model output and heartbeats do not renew it. Interrupted
 regular chats and project conversations can resume. Private chats have no
 recovery record, saved draft, transcript, usage history or persistent attachments.
 
-Both containers require disabled swap or a cgroup v2 `memory.swap.max` of zero.
-On swap-enabled Docker hosts, set equal `mem_limit` and `memswap_limit` values
-for each service, sized for your workload. Keep core dumps disabled. The Compose
-files mount shared `/private-ipc` and worker `/tmp` on tmpfs. Code runs on demand
+Private chats require disabled swap or a cgroup v2 `memory.swap.max` of zero.
+Compose sets equal memory and swap limits (`ZENTRALE_RAM_LIMIT`, default 12 GiB
+for the whole container) and disables core dumps. Size this for your workload.
+The IPC directory and the worker's private `/tmp` use tmpfs. Code runs on demand
 when short-chat execution is enabled. Each private session uses a fresh **local**
 KVM guest, even when regular chats use a pool. Its workspace, scratch directory,
 mailboxes and overlay live on `/zentrale-private` (4 GiB shared tmpfs ceiling).

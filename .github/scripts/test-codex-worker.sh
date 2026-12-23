@@ -1,47 +1,61 @@
 #!/bin/bash
 set -euo pipefail
 
-# Exercise the release Compose volume layout on Docker. Use only locally built
-# images and a disposable project. The CI runner has no KVM device.
+# Run the actual single-service Compose layout without KVM on the CI runner.
 export KVM_GID=0
 export COMPOSE_PROJECT_NAME="zentrale-ci-$$"
 override="$RUNNER_TEMP/compose-ci.yaml"
 cat > "$override" <<'YAML'
 services:
-  codex-init:
-    image: zentrale:ci
-    pull_policy: never
-  codex:
-    image: zentrale:codex-ci
-    pull_policy: never
   zentrale:
     image: zentrale:ci
     pull_policy: never
     devices: !reset []
     group_add: !reset []
+    environment:
+      ZENTRALE_SECURE_COOKIE: "false"
+      ISOLATION_MARKER: backend-only
 YAML
 compose=(docker compose -f ghcr-compose.yaml -f "$override")
 cleanup() {
-  "${compose[@]}" logs codex || true
+  "${compose[@]}" logs || true
   "${compose[@]}" down --volumes
 }
 trap cleanup EXIT
-"${compose[@]}" up --wait --wait-timeout 60 codex
-worker=$("${compose[@]}" ps -q codex)
-test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$worker")" = none
-test "$(docker inspect -f '{{.Config.User}}' "$worker")" = 10001:10001
-docker exec "$worker" /usr/local/bin/codex-worker health
-
-# A misconfigured deployment must refuse to start before launching Codex.
-if timeout 10 docker run --rm --network bridge zentrale:codex-ci >"$RUNNER_TEMP/rejected.log" 2>&1; then
+test "$("${compose[@]}" config --services)" = zentrale
+(cd backend && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/codexproxy.test" ./codexproxy)
+"${compose[@]}" up -d
+app=$("${compose[@]}" ps -q zentrale)
+docker exec -i --user 10001:10001 "$app" python3 -I - <<'PY'
+import os, time, urllib.request
+from pathlib import Path
+for _ in range(60):
+    try:
+        urllib.request.urlopen('http://127.0.0.1:8080/', timeout=1).close()
+        break
+    except OSError:
+        time.sleep(1)
+else:
+    raise SystemExit('server not ready')
+procs = {p.read_text().strip(): p.parent for p in Path('/proc').glob('[0-9]*/comm')}
+worker = procs['codex-worker']
+for name in ('zentrale', 'codex-worker', 'share-dialer'):
+    status = (procs[name] / 'status').read_text()
+    assert 'CapEff:\t0000000000000000' in status and 'NoNewPrivs:\t1' in status, name
+    assert 'Uid:\t' + ('10002' if name == 'share-dialer' else '10001') + '\t' in status
+assert os.readlink(worker / 'ns/net') != os.readlink(procs['zentrale'] / 'ns/net')
+assert [l.split(':')[0].strip() for l in (worker / 'net/dev').read_text().splitlines()[2:]] == ['lo']
+assert b'ISOLATION_MARKER=' not in (worker / 'environ').read_bytes()
+assert b'ISOLATION_MARKER=backend-only' in (procs['zentrale'] / 'environ').read_bytes()
+assert (worker / 'root/data/zentrale.sqlite.codex/.worker.sock').is_socket()
+for path in ('data/zentrale.sqlite', 'dev/kvm', 'etc/resolv.conf', 'bin/sh', 'opt/zentrale/direct', 'run/secrets'):
+    assert not (worker / 'root' / path).exists(), path
+PY
+# A launch in the application's ordinary network must be rejected.
+if docker exec --user 10001:10001 "$app" /opt/zentrale/worker/codex-worker >"$RUNNER_TEMP/rejected.log" 2>&1; then
   exit 1
 fi
 grep -q 'only loopback' "$RUNNER_TEMP/rejected.log"
-
-(cd backend && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/codexproxy.test" ./codexproxy)
-"${compose[@]}" run --rm --no-deps --entrypoint /bin/sh zentrale \
-  -ec 'test "$ZENTRALE_CODEX_SOCKET" = /data/zentrale.sqlite.codex/.worker.sock && test -S "$ZENTRALE_CODEX_SOCKET"'
-"${compose[@]}" run --rm --no-deps --entrypoint /codexproxy.test \
-  -e ZENTRALE_CODEX_INTEGRATION=1 \
-  -v "$RUNNER_TEMP/codexproxy.test:/codexproxy.test:ro" zentrale \
+docker cp "$RUNNER_TEMP/codexproxy.test" "$app:/tmp/codexproxy.test"
+docker exec --user 10001:10001 -e ZENTRALE_CODEX_INTEGRATION=1 "$app" /tmp/codexproxy.test \
   -test.v -test.timeout=90s -test.run '^(TestWorker.*|TestChatProviderCodexToolTurn|TestGitHubWriteUsesCodexApproval)$'

@@ -45,12 +45,12 @@ func checkNetwork() error {
 		return err
 	}
 	if len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 || interfaces[0].Flags&net.FlagUp == 0 {
-		return errors.New("Codex worker requires a network namespace with only loopback (network_mode: none)")
+		return errors.New("Codex worker requires a network namespace with only loopback")
 	}
 	return nil
 }
 
-// RunWorker owns the control socket for the lifetime of the isolated container.
+// RunWorker owns the control socket for the lifetime of the isolated process.
 // A nonblocking lock prevents a second worker from unlinking a live socket.
 func RunWorker(ctx context.Context) error {
 	socket := os.Getenv(WorkerSocketEnv)

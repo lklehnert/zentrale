@@ -5,6 +5,7 @@ import { CommitIdentitySettings } from "./commit-identity";
 import { GitConnections } from "./git-connections";
 import { HuggingFaceSettings } from "./huggingface-connection";
 import { ModelPresetSettings } from "./model-presets";
+import { VPNSettings } from "./vpn-settings";
 import { WebSettings } from "./web-settings";
 import { HumanizerSettings } from "./humanizer-settings";
 import { useI18n } from "./preferences";
@@ -130,6 +131,7 @@ export function AdminSettings({ oidc }: { oidc: boolean }) {
         </>
       ),
     },
+    { id: "vpn", label: "VPN", content: <VPNSettings /> },
     {
       id: "sharing",
       label: "Freigaben und Richtlinien",

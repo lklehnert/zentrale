@@ -300,9 +300,11 @@ CPU VM tests do not demonstrate working physical GPU passthrough.
 ### Codex App Server
 
 The [worker](../backend/cmd/codex-worker/main.go) runs the pinned Codex
-App Server in a separate container with `network_mode: none`, a read-only
-root filesystem and a writable private `/tmp`. The worker mounts just the
-Codex state directory. It checks for a single loopback interface at startup
+App Server in the same container as the backend. The [launcher](../deploy/wireguard/runtime.py)
+creates private PID, mount and network namespaces and a minimal chroot with
+static binaries, private procfs and a tmpfs `/tmp`. Only Codex state and the
+private IPC directory are shared with the backend. The worker has no provider
+credentials, KVM group, share socket or access to the application database. It checks for a single loopback interface at startup
 and before accepting work. The server requires `ZENTRALE_CODEX_SOCKET`,
 a Unix socket under that directory. A missing worker or incompatible
 version stops the request. This includes history reads.
@@ -319,7 +321,7 @@ to the same provider and strips the extra copy of chat history that Codex
 adds to standalone search requests. Queries themselves can contain user data.
 The worker creates temporary side-chat homes and removes them on exit.
 Analytics, feedback, telemetry exporters and plugin synchronization are
-disabled. The container has no route to an external telemetry service.
+disabled. The worker has no route to an external telemetry service.
 
 For projects the separate `codex exec-server --listen stdio` runs in the
 managed MicroVM. It receives executor protocol traffic over a private Unix
@@ -337,9 +339,10 @@ model is newer than the bundle, Codex can use its native model fallback with
 short chats, and old reviewer selections on a different connection, Zentrale
 leaves reviewer selection to Codex.
 
-Build the `codex-worker` and `runtime` targets from the same commit.
-The worker ships the App Server and `codex-code-mode-host`. The backend
-ships only the compressed guest executor. All three use
+Build the `runtime` target to ship the App Server, `codex-code-mode-host` and
+the compressed guest executor together. On amd64 the worker and guest use the
+same archive. The worker unpacks its binaries into a private, read-only tmpfs
+at startup (roughly 335 MiB for the current amd64 release). All three use
 [`backend/codexproxy/version`](../backend/codexproxy/version). For a native
 backend, follow the [isolated worker setup](getting-started.md#build-and-run)
 and set `ZENTRALE_CODEX_GUEST_ASSET` to the compressed guest executable.
@@ -371,7 +374,7 @@ ZENTRALE_CODEX_INTEGRATION=1 go test ./codexproxy ./agent -run '^TestCodex'
 
 Only Go tests and the `native_test_ssh` browser fixture build can run
 a local test worker when no socket is configured. The container CI job
-also runs [cross-container tests](../.github/scripts/test-codex-worker.sh)
+also runs [worker isolation tests](../.github/scripts/test-codex-worker.sh)
 using the actual isolated image. The tests use a loopback Responses fixture
 and a synthetic provider key. They
 exercise history import, restart, the human question round trip, the

@@ -112,6 +112,7 @@ func (server *Server) Schema() (graphql.Schema, error) {
 	queries["conversationDirectory"] = builder.conversationDirectoryField()
 	builder.shortChatFields(queries, mutations)
 	builder.webSettingsFields(queries, mutations)
+	builder.vpnFields(queries, mutations)
 	builder.conversationBranchFields(queries, mutations)
 	builder.accountFields(queries, mutations)
 	builder.modelPresetFields(queries, mutations)

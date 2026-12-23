@@ -4,46 +4,47 @@
 
 ## Docker
 
-For VPN routing or RAM-only sessions, follow [WireGuard and private chats](vpn-and-private-chats.md). The minimal commands below omit the private tmpfs mounts.
+Run the [single-service Compose file](../ghcr-compose.yaml) on a Linux Docker
+host with KVM. The `deploy` branch publishes `ghcr.io/lklehnert/zentrale:latest`.
+You can pin a release by replacing `latest` with the ten-character commit ID.
+The same image includes the web server, isolated Codex worker, WireGuard
+controller and direct share connections. See [WireGuard and private chats](vpn-and-private-chats.md)
+for setup, host requirements and the migration of an existing VPN.
 
-Run the backend and its **network-isolated Codex worker** together. Pushes
-to `deploy` publish `ghcr.io/lklehnert/zentrale:latest` and
-`ghcr.io/lklehnert/zentrale:codex-latest`. To pin a release, replace
-`latest` in both tags with the same ten-character commit ID. Use a Docker
-Engine and Compose version that support [mounting a volume subdirectory](https://docs.docker.com/engine/storage/volumes/#mount-a-volume-subdirectory).
-An upgrade keeps the existing data volume and native conversation paths.
-The old single-container command cannot run model turns on its own.
-
-For a local build without KVM, run these commands from the repository root.
-Use the matching published images instead of both build steps if preferred.
+For a local build without KVM or private sessions, run these commands from the
+repository root. The release image also works in place of `zentrale:local`.
 
 ```sh
-docker build --target codex-worker -t zentrale:codex-local .
 docker build -t zentrale:local .
-docker run --rm --network none -v zentrale-data:/data --entrypoint /bin/mkdir \
-  zentrale:local -p -m 0700 /data/zentrale.sqlite.codex
-docker run -d --name zentrale-codex --restart unless-stopped --init \
-  --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
-  --mount type=volume,src=zentrale-data,dst=/data/zentrale.sqlite.codex,volume-subpath=zentrale.sqlite.codex,volume-nocopy \
-  zentrale:codex-local
-docker run -d --name zentrale --restart unless-stopped --init \
+docker run -d --name zentrale --restart unless-stopped \
+  --cap-drop ALL --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add SYS_CHROOT \
+  --cap-add SETPCAP --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
+  --security-opt no-new-privileges --security-opt apparmor:unconfined \
+  --sysctl net.ipv4.conf.all.rp_filter=2 --ulimit core=0 \
   -p 127.0.0.1:8080:8080 -v zentrale-data:/data zentrale:local
 ```
 
-The worker must have [only loopback networking](https://docs.docker.com/engine/network/drivers/none/).
-It checks the interfaces at startup and before each session. Verify readiness
-with `docker exec zentrale-codex /usr/local/bin/codex-worker health`.
-Only the worker gets the Codex App Server executable. Mount just the
-`zentrale.sqlite.codex` subdirectory in it. Keep the database, provider keys,
-SSH credentials, Docker socket and KVM device out of this container.
-If the worker is unavailable, the backend rejects new Codex sessions.
+The launcher uses `SYS_ADMIN` for the worker's private Linux namespaces and
+mounts. Docker's default AppArmor profile denies these mounts. The example
+removes that profile for this container. A site-specific profile permitting
+the required mounts can replace `apparmor:unconfined`. Keep Docker's seccomp
+profile and use an isolated container network. **Never use host networking**
+with the VPN helper. The backend, supervisor, Codex worker and share dialer drop
+all capabilities. Only the private routing helper retains `NET_ADMIN`. Protect
+Docker access since `docker exec` defaults to the image's root account.
+
+The worker unpacks its two binaries into a private tmpfs during startup, then
+mounts it read-only. Allow about 335 MiB of RAM for these files on amd64.
+The worker and local VMs reuse a single Codex archive on this architecture.
+Office assets are stored compressed, and the optional DuckDB importer unpacks
+only while a migration is running. Container CI reports the image size in its
+job summary.
 
 Open [localhost:8080](http://localhost:8080). The image builds both frontend and
 backend; you do not need Go or Node installed on the host.
 
-Both images run as UID/GID `10001`. The backend database, WAL, and downloaded browser
-editor cache live under `/data`; the named volume preserves them when the
+The backend runs as UID/GID `10001`. Its database, WAL and downloaded browser
+editor cache live under `/data`. The named volume preserves them when the
 container is replaced. For a bind mount, make the directory writable by that UID.
 Treat the volume as private: it contains account credentials and SSH keys.
 
@@ -81,11 +82,11 @@ from an expired session and a missing route. Do not disable origin checks.
 ### Coolify with GHCR and local KVM
 
 Replace the full Compose definition with [`ghcr-compose.yaml`](../ghcr-compose.yaml)
-when upgrading. The one-shot `codex-init` service creates the state directory
-before Docker mounts that subdirectory in `codex`. Keep `network_mode: none`
-on both services and configure a public route only for `zentrale`. The backend
-waits for the worker health check. Keep the existing volume name and back up
-the entire volume before upgrading.
+when upgrading. Back up the entire volume and stop the old services, including
+any previous standalone Codex worker. Keep the existing Compose project and
+`zentrale-data` volume. The launcher creates the existing Codex subdirectory
+if needed and waits for the worker before starting the backend. Remove old
+entrypoint and user overrides. Expose only `zentrale` on port 8080.
 
 1. The Coolify deployment host needs Linux x86-64 and a working `/dev/kvm`.
    On that host, run `stat -c %g /dev/kvm`. Set `KVM_GID` to the returned
@@ -115,11 +116,19 @@ to stay within the Linux Unix socket path limit. Run from the repository root.
 state="$PWD/zentrale.sqlite.codex"
 mkdir -p -m 0700 "$state"
 export ZENTRALE_CODEX_SOCKET="$state/.worker.sock"
-docker build --target codex-worker -t zentrale:codex-local .
+docker build -t zentrale:local .
 docker run -d --name zentrale-codex-dev --init --network none --read-only \
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
-  -v "$state:$state" -e ZENTRALE_CODEX_SOCKET zentrale:codex-local
+  -v "$state:$state" -e ZENTRALE_CODEX_SOCKET \
+  --tmpfs /worker-bin:rw,nosuid,nodev,exec,mode=1777,size=512m \
+  --entrypoint /bin/sh zentrale:local -ec '
+    for name in codex codex-code-mode-host; do
+      gzip -dc "/opt/zentrale/$name.gz" > "/worker-bin/$name"
+      chmod 0500 "/worker-bin/$name"
+    done
+    PATH=/worker-bin exec /opt/zentrale/worker/codex-worker'
+
 npm ci --prefix frontend
 make run
 ```
@@ -202,8 +211,8 @@ import tool against the same volume:
 
 ```sh
 docker stop zentrale
-docker run --rm -v zentrale-data:/data \
-  --entrypoint /usr/local/bin/import-duckdb zentrale \
+docker run --rm --user 10001:10001 -v zentrale-data:/data \
+  --entrypoint /usr/local/bin/import-duckdb zentrale:local \
   -source /data/zentrale.duckdb -target /data/zentrale.sqlite
 ```
 

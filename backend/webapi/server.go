@@ -21,11 +21,13 @@ import (
 	"github.com/lklehnert/zentrale/auth/oidc"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/vpn"
 	"github.com/lklehnert/zentrale/vscode"
 	"golang.org/x/crypto/ssh"
 )
 
 type Server struct {
+	VPN    *vpn.Controller
 	Store  *datastore.Instance
 	Auth   *auth.Service
 	OIDC   *oidc.Client

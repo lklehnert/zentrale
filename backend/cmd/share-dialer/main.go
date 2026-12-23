@@ -1,4 +1,4 @@
-// share-dialer is the only service with a direct route. It has no application
+// share-dialer is the only UID exempted from VPN routing. It has no application
 // data, credentials, published ports or access to the Codex worker.
 package main
 
@@ -22,7 +22,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer listener.Close()
-	if err := os.Chmod(socket, 0600); err != nil {
+	if err := os.Chmod(socket, 0660); err != nil {
 		log.Fatal(err)
 	}
 	slots := make(chan struct{}, 64)
