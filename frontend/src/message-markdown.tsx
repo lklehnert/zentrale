@@ -22,7 +22,13 @@ import {
   workspaceLink,
 } from "./workspace-file-links";
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+function CodeBlock({
+  children,
+  copyDisabled,
+}: {
+  children?: ReactNode;
+  copyDisabled?: boolean;
+}) {
   const { t } = useI18n();
   const code = isValidElement<{ children?: ReactNode; className?: string }>(
     children,
@@ -32,7 +38,9 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const text = String(code?.children ?? "").replace(/\n$/, "");
   const language = code?.className?.replace("language-", "") || t("Code");
 
-  return <CodeSnippet text={text} label={language} />;
+  return (
+    <CodeSnippet text={text} label={language} copyDisabled={copyDisabled} />
+  );
 }
 
 const markdownPlugins = [remarkGfm];
@@ -97,6 +105,20 @@ const components: Components = {
   ),
 };
 
+const linkStyle = "inline break-all text-sm underline underline-offset-4";
+
+// Keep the normal layout without exposing navigation, file requests or
+// clipboard actions before the final receipt has been checked.
+const previewComponents: Components = {
+  ...components,
+  a: ({ children }) => <span className={linkStyle}>{children}</span>,
+  img: function PreviewImage({ alt }) {
+    const { t } = useI18n();
+    return <span className={linkStyle}>{alt || t("Bild öffnen")}</span>;
+  },
+  pre: ({ children }) => <CodeBlock copyDisabled>{children}</CodeBlock>,
+};
+
 function MessageLink({
   href,
   documentPath,
@@ -140,7 +162,7 @@ function MessageLink({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="inline break-all text-sm underline underline-offset-4"
+      className={linkStyle}
     >
       {children}
     </Link>
@@ -170,11 +192,13 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   documentPath,
   line,
   renderMath = false,
+  preview = false,
 }: {
   content: string;
   documentPath?: string;
   line?: number;
   renderMath?: boolean;
+  preview?: boolean;
 }) {
   const files = useContext(WorkspaceFileContext);
   const renderers = useMemo<Components>(() => {
@@ -218,7 +242,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       <Markdown
         remarkPlugins={renderMath ? responsePlugins : markdownPlugins}
         rehypePlugins={line ? [[markSourceLine, line]] : undefined}
-        components={renderers}
+        components={preview ? previewComponents : renderers}
         urlTransform={(href) =>
           defaultUrlTransform(href) ||
           (files && workspaceLink(href, files, documentPath) ? `./${href}` : "")

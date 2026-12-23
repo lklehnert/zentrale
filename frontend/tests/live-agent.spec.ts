@@ -67,22 +67,37 @@ test("short chats show tool and VM phases and transient reasoning", async ({
   };
   const preview = { id: "redpill-preview", preview: true };
   const article = page.getByRole("article", { name: "Live-Antwort" });
-  send({ ...preview, text: "Erster Teil" });
-  await expect(article).toContainText("Live-Vorschau");
-  await expect(article).toContainText("Erster Teil");
+  const first = "**Erster Teil**";
+  send({ ...preview, text: first });
+  await expect(article).toHaveText("Erster Teil");
+  await expect(article.locator("strong")).toHaveText("Erster Teil");
+  await expect(status).toHaveText("Schreibt …");
+  const rest =
+    " [Link](https://example.test/) ![Bild](https://example.test/p)\n\n- $x^2$\n\n```js\nconst x = 1;\n```";
   send({
     ...preview,
     snapshot: false,
     revision: 1,
-    delta: " [Link](https://example.test/) ![Bild](https://example.test/p)",
+    delta: rest,
   });
-  await expect(article).toContainText("Erster Teil [Link]");
+  await expect(article).toContainText("Erster Teil Link Bild");
+  await expect(article.locator("li .katex")).toHaveCount(1);
   await expect(article.locator("a,img")).toHaveCount(0);
+  const copy = article.getByRole("button", { name: "Kopieren" });
+  await expect(copy).toBeDisabled();
   send({ ...preview, status: "failed", revision: 2 });
   await expect(article).toHaveCount(0);
   send({ ...preview, id: "retry", text: "Noch nicht bestätigt" });
   await expect(article).toContainText("Noch nicht bestätigt");
   send({ ...preview, id: "retry", status: "discarded", revision: 1 });
+  await expect(article).toHaveCount(0);
+  send({ id: "verified", text: first + rest });
+  await expect(article.getByRole("link", { name: "Link" })).toHaveAttribute(
+    "href",
+    "https://example.test/",
+  );
+  await expect(copy).toBeEnabled();
+  send({ id: "verified", status: "completed", revision: 1 });
   await expect(article).toHaveCount(0);
   send({ id: "thinking", reasoning: "text", text: "Erster Gedanke" });
   const thinking = page.getByRole("complementary", { name: "Denkt nach …" });

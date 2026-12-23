@@ -40,6 +40,7 @@ function describePatch(text: string) {
 export function CodeSnippet({
   text,
   label,
+  copyDisabled = false,
   startLine,
   wrap = false,
   formatJavaScript = false,
@@ -47,6 +48,7 @@ export function CodeSnippet({
 }: {
   text: string;
   label: string;
+  copyDisabled?: boolean;
   startLine?: number;
   wrap?: boolean;
   formatJavaScript?: boolean;
@@ -89,6 +91,7 @@ export function CodeSnippet({
         <span className="min-w-0 flex-1 break-all">{label}</span>
         {patch && <DiffStats added={patch.added} removed={patch.removed} />}
         <Button
+          isDisabled={copyDisabled}
           size="sm"
           variant="ghost"
           className="min-h-11 shrink-0 font-sans"

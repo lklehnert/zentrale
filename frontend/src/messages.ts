@@ -591,8 +591,6 @@ export const english: Record<string, string> = {
   "Datei wird bereitgestellt …": "Delivering file …",
   "Text wird umformuliert …": "Rewriting text …",
   "Schreibt …": "Writing …",
-  "Live-Vorschau · Abschlussprüfung ausstehend":
-    "Live preview · Final verification pending",
   "Denkt nach …": "Thinking …",
   "Arbeitet …": "Working …",
   "Ausgabe öffnen: {command}": "Open output: {command}",

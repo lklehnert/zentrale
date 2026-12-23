@@ -133,16 +133,11 @@ export function LiveAssistantResponse({
           aria-busy={generating}
           className="min-w-0 py-5"
         >
-          {response.preview ? (
-            <>
-              <p className="mb-2 text-xs text-muted">
-                {t("Live-Vorschau · Abschlussprüfung ausstehend")}
-              </p>
-              <div className="whitespace-pre-wrap break-words">{text}</div>
-            </>
-          ) : (
-            <MessageMarkdown content={text} renderMath />
-          )}
+          <MessageMarkdown
+            content={text}
+            renderMath
+            preview={response.preview}
+          />
           {["failed", "interrupted"].includes(response.status) && (
             <p className="mt-2 text-xs text-muted">
               {t("Antwort unterbrochen")}
