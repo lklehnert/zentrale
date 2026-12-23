@@ -12,7 +12,7 @@ docker run -d --name zentrale-peer --network zentrale-wg-ci --ip 172.29.231.254 
   --cap-add NET_ADMIN --entrypoint sleep zentrale:ci infinity
 docker run -d --name zentrale-wg --network zentrale-wg-ci --cap-add NET_ADMIN --cap-add SYS_ADMIN \
   --security-opt apparmor:unconfined --sysctl net.ipv4.conf.all.rp_filter=2 \
-  -p 127.0.0.1:18083:8080 centrale:ci
+  -p 127.0.0.1:18083:8080 zentrale:ci
 url=http://127.0.0.1:18083/
 curl --retry 30 --retry-connrefused --retry-delay 1 --max-time 3 -fsS "$url" >/dev/null
 python3 - <<'PY'
