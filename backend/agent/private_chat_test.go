@@ -1,0 +1,114 @@
+package agent
+
+import (
+	"archive/tar"
+	"context"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
+)
+
+func TestPrivatePolicyAndIsolation(t *testing.T) {
+	engine, _ := testEngine(t, providers.New())
+	user := addTestChatUser(t, engine, "private-chat")
+	if _, err := engine.OpenPrivateChat(t.Context(), user); err != ErrPrivateModelMissing {
+		t.Fatalf("normal model inherited: %v", err)
+	}
+	settings := PrivateChatSettings{Model: domain.ModelChoice{ProviderID: "approver-provider", ModelID: "test"}, SearchProvider: "tinfoil"}
+	if _, err := engine.SavePrivateChatSettings(settings, "private-search"); err != nil {
+		t.Fatal(err)
+	}
+	settings.SearchProvider = "parallel"
+	if _, err := engine.SavePrivateChatSettings(settings, ""); err == nil {
+		t.Fatal("wrong provider key reused")
+	}
+	settings.SearchProvider = "auto"
+	if _, err := engine.SavePrivateChatSettings(settings, "bad"); err == nil {
+		t.Fatal("automatic search allowed")
+	}
+	chat, err := engine.OpenPrivateChat(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chat.Close()
+	if chat.cfg.Model.ProviderID != "approver-provider" || len(chat.tools()) != 2 || chat.web.TinfoilKey != "private-search" || chat.web.ParallelKey != "" {
+		t.Fatal("wrong private policy")
+	}
+	if _, err := chat.tool(t.Context(), "share_search", nil, nil); err == nil {
+		t.Fatal("persistent tool available")
+	}
+	chat.inputs["id"] = PrivateFile{Name: "data.txt", Data: []byte("only here")}
+	r, err := chat.attachments([]any{"id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(r)
+	header, err := tr.Next()
+	if err != nil || header.Name != "id/data.txt" {
+		t.Fatal(header, err)
+	}
+	if data, err := io.ReadAll(tr); err != nil || string(data) != "only here" {
+		t.Fatal(err)
+	}
+	settings.SearchProvider = "off"
+	if _, err := engine.SavePrivateChatSettings(settings, ""); err != nil {
+		t.Fatal(err)
+	}
+	other, err := engine.OpenPrivateChat(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.attachments([]any{"id"}); err == nil || other.scope == chat.scope || other.directory == chat.directory || len(other.tools()) != 0 {
+		t.Fatal("sessions shared data or inherited tools")
+	}
+	if _, err := chat.Ask(t.Context(), "secret", nil, nil); err == nil {
+		t.Fatal("stale session permitted")
+	}
+	chat.Close()
+	if len(chat.inputs) != 0 {
+		t.Fatal("input not released")
+	}
+}
+
+func TestPrivateNativeCodex(t *testing.T) {
+	t.Setenv("TMPDIR", "/dev/shm")
+	engine, _ := testEngine(t, providers.New())
+	user := addTestChatUser(t, engine, "private-native")
+	useCodexTestProvider(t, engine, providerFunction(func(_ context.Context, req providers.Request) (providers.Result, error) {
+		for _, tool := range req.Tools {
+			if strings.Contains(tool.Name, "web_") || tool.Name == "run_code" {
+				t.Errorf("unexpected tool %s", tool.Name)
+			}
+		}
+		if strings.Contains(JSON(req.Messages), "second question") {
+			if !strings.Contains(JSON(req.Messages), "first private marker") {
+				t.Error("lost private history")
+			}
+			return providers.Result{Text: "second answer"}, nil
+		}
+		return providers.Result{Text: "first answer"}, nil
+	}))
+	if _, err := engine.SavePrivateChatSettings(PrivateChatSettings{Model: domain.ModelChoice{ProviderID: "main-provider", ModelID: "test"}, SearchProvider: "off"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := engine.OpenPrivateChat(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chat.Close()
+	for _, pair := range [][2]string{{"first private marker", "first answer"}, {"second question", "second answer"}} {
+		answer, err := chat.Ask(t.Context(), pair[0], nil, func(PrivateUpdate) {})
+		if err != nil || answer != pair[1] {
+			t.Fatalf("private answer %q: %v", answer, err)
+		}
+	}
+	chat.Close()
+	rows, err := engine.Store.ShortChats(user, 10, 0, []string{"id"}, nil)
+	if err != nil || len(rows) != 0 {
+		t.Fatal("private chat persisted", rows, err)
+	}
+}

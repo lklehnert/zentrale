@@ -17,19 +17,33 @@ const (
 	davPropfindBody     = `<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>`
 )
 
-var shareHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		// Do not send configured credentials through environment proxies.
-		DialContext:            (&net.Dialer{Timeout: dialTimeout}).DialContext,
-		TLSHandshakeTimeout:    dialTimeout,
-		ResponseHeaderTimeout:  10 * time.Second,
-		IdleConnTimeout:        30 * time.Second,
-		MaxIdleConns:           16,
-		MaxResponseHeaderBytes: 32 << 10,
-		DisableCompression:     true,
-		ForceAttemptHTTP2:      true,
-	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+var shareHTTPClient = newShareClient((&net.Dialer{Timeout: dialTimeout}).DialContext)
+var directHTTPClient = newShareClient(dialDirect)
+
+func (s *Share) httpClient() *http.Client {
+	if s.directRoute() {
+		return directHTTPClient
+	}
+	return shareHTTPClient
+}
+
+// The two routes must never reuse one another's pooled connections.
+func newShareClient(dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			// Do not send configured credentials through environment proxies.
+			DialContext:            dial,
+			TLSHandshakeTimeout:    dialTimeout,
+			ResponseHeaderTimeout:  10 * time.Second,
+			IdleConnTimeout:        30 * time.Second,
+			MaxIdleConns:           16,
+			MaxResponseHeaderBytes: 32 << 10,
+			DisableCompression:     true,
+			ForceAttemptHTTP2:      true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+
 }
 
 type davMultistatus struct {
@@ -196,7 +210,7 @@ func (s *Share) davRequest(ctx context.Context, method string, path []string, is
 		}
 	}
 
-	response, err := shareHTTPClient.Do(request)
+	response, err := s.httpClient().Do(request)
 	if err != nil {
 		return nil, operationError(ctx)
 	}

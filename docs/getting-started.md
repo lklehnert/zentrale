@@ -4,6 +4,8 @@
 
 ## Docker
 
+For VPN routing or RAM-only sessions, follow [WireGuard and private chats](vpn-and-private-chats.md). The minimal commands below omit the private tmpfs mounts.
+
 Run the backend and its **network-isolated Codex worker** together. Pushes
 to `deploy` publish `ghcr.io/lklehnert/zentrale:latest` and
 `ghcr.io/lklehnert/zentrale:codex-latest`. To pin a release, replace

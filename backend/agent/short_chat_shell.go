@@ -29,7 +29,7 @@ type shortChatShellTurn struct {
 func shortChatShellTools() []providers.Tool {
 	return []providers.Tool{{
 		Name: shortChatShellTool,
-		Description: "Run a shell script offline in this short chat's isolated MicroVM when execution is needed. The first call starts the VM. " +
+		Description: "Run a shell script in this short chat's isolated MicroVM when execution is needed. The first call starts the VM. Use its network when needed for downloads and package installs. Keep secrets and private data out of requests. " +
 			"The working directory persists across calls. Save files for the user there and use deliver_file to attach them. " +
 			"Selected attachments are available for this call under /tmp/attachments/<id>/<filename>.",
 		Schema: objectSchema(map[string]any{

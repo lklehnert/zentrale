@@ -349,3 +349,21 @@ func TestWorkerBridgeLimitsDestinationsAndCredentials(t *testing.T) {
 		t.Fatal("unexpected requests", models.Load(), tools.Load())
 	}
 }
+
+func TestWorkerTemporaryCapabilities(t *testing.T) {
+	root := "/data/zentrale.sqlite.codex"
+	t.Setenv(WorkerSocketEnv, root+"/.worker.sock")
+	valid := launch{Version: launchVersion(true), Temporary: true, Side: true, Token: "temporary", Bridge: "/private-ipc/.api-test", Web: webFallback}
+	if err := valid.validate(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*launch){
+		func(s *launch) { s.Version = Version() }, func(s *launch) { s.Side = false }, func(s *launch) { s.HistoryDirectory = filepath.Join(root, strings.Repeat("a", 64)) }, func(s *launch) { s.Bridge = root + "/.api-test" }, func(s *launch) { s.Relay = root + "/.vm-test/stdio" },
+	} {
+		other := valid
+		change(&other)
+		if other.validate(root) == nil {
+			t.Fatalf("accepted %+v", other)
+		}
+	}
+}

@@ -53,6 +53,7 @@ func TestCodexRecoveryBackoff(t *testing.T) {
 		{"wrong exit code", &codexExecutorExit{cause: command(1, stopped)}, quick},
 		{"unknown reason", &codexExecutorExit{cause: command(77, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"unknown"}`)}, quick},
 		{"app server closed", codexproxy.ErrAppServerClosed, quick},
+		{"worker restarting", codexproxy.ErrWorkerUnavailable, extended},
 		{"ordinary command", command(77, stopped), nil},
 		{"CPU budget", &codexExecutorExit{cause: command(80, "ZENTRALE_VM_CPU_LIMIT stopped before CPU limit")}, nil},
 		{"ordinary exit 80", &codexExecutorExit{cause: command(80, "other error")}, quick},
@@ -122,7 +123,12 @@ func TestCodexResumesProjectAfterExecutorExit(t *testing.T) {
 	})
 }
 
+func TestCodexResumesShortChatAfterAppServerExit(t *testing.T) {
+	testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, dropAppServer: true, shortChat: true})
+}
+
 type executorRecoveryCase struct {
+	shortChat      bool
 	interruptions  int32
 	vmInterrupted  bool
 	stopDuringWait bool
@@ -230,6 +236,9 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 		}
 		return 0
 	})
+	if test.shortChat {
+		record = createTestShortChat(t, engine, addTestChatUser(t, engine, "recover-short-chat"))
+	}
 	const prompt = "Continue the fixture project."
 	const answer = "Recovered and finished the fixture."
 	const progress = "The first stage is done."
@@ -320,6 +329,9 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 	}
 	for range wantExecutions - 1 {
 		waitForPhase("recovering_sandbox")
+	}
+	if test.shortChat {
+		wantExecutions = 0
 	}
 	if test.stopDuringWait {
 		if err := engine.Stop(record.ID); err != nil {

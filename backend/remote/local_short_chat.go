@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/ramdir"
 )
 
 // LocalShortChatMachineID never refers to an SSH machine or a project target.
@@ -32,12 +33,36 @@ func LocalShortChatConnection(installationID string) (*Connection, domain.Machin
 	return connection, machine, nil
 }
 
+// DisposableShortChatConnection never borrows a user's regular VM or SSH target.
+// Only the installer cache (kernel, runtime and clean backing image) is shared.
+func DisposableShortChatConnection(installationID string) (*Connection, domain.Machine, func(), error) {
+	conn, machine, err := LocalShortChatConnection(installationID)
+	if err != nil {
+		return nil, machine, nil, err
+	}
+	return disposableConnection(conn, machine, "/zentrale-private")
+}
+
+func disposableConnection(conn *Connection, machine domain.Machine, base string) (*Connection, domain.Machine, func(), error) {
+	root, err := ramdir.New(base)
+	if err != nil {
+		return nil, machine, nil, err
+	}
+	conn.privateBaseCache = filepath.Join(conn.localShortChatRoot, "runtime")
+	conn.localShortChatRoot = root
+	return conn, machine, func() { conn.Close(); _ = os.RemoveAll(root) }, nil
+}
+
 func localVMEnvironment(connection *Connection) []string {
-	return []string{
+	env := []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=" + connection.localShortChatRoot,
 		"ZENTRALE_LOCAL_VM_ROOT=" + connection.localShortChatRoot,
 	}
+	if connection.privateBaseCache != "" {
+		env = append(env, "TMPDIR="+connection.localShortChatRoot, "ZENTRALE_PRIVATE_BASE_CACHE="+connection.privateBaseCache)
+	}
+	return env
 }
 
 // No local shell transport: the host only runs the embedded trusted VM runner.

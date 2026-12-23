@@ -6,7 +6,7 @@ import { useI18n } from "./preferences";
 import { Failure, Inspect, useAction } from "./ui";
 
 const fields =
-  "id name protocol endpoint root username hostKeySha256 restricted userIds excludedUserIds";
+  "id name protocol endpoint root username hostKeySha256 bypassVpn restricted userIds excludedUserIds";
 type ShareUser = Pick<User, "id" | "name" | "username" | "disabled">;
 const defaultShare: FileShareConfig = {
   id: "",
@@ -16,6 +16,7 @@ const defaultShare: FileShareConfig = {
   root: "",
   username: "",
   hostKeySha256: "",
+  bypassVpn: false,
   restricted: false,
   userIds: [],
   excludedUserIds: [],
@@ -290,6 +291,14 @@ function ShareEditor({
               />
             </label>
           )}
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.bypassVpn}
+              onChange={(e) => change("bypassVpn", e.target.checked)}
+            />
+            {t("Diese Freigabe direkt ohne VPN erreichen (inklusive DNS)")}
+          </label>
           <label className="grid gap-1">
             {t("Verfügbar für")}
             <select

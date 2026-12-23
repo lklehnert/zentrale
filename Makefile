@@ -11,6 +11,7 @@ dev:
 	cd backend && go run . -frontend ../frontend/dist
 
 test:
+	python3 -m unittest discover -s deploy/wireguard -p 'test_*.py'
 	cd backend && go test ./...
 	cd backend && python3 -m unittest discover -s agent/scripts -p 'test_*.py'
 	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_*.py'

@@ -1,0 +1,98 @@
+services:
+  codex-init:
+    image: ghcr.io/lklehnert/zentrale:latest
+    pull_policy: always
+    network_mode: none
+    entrypoint: ["/bin/mkdir", "-p", "-m", "0700", "/data/zentrale.sqlite.codex"]
+    volumes:
+      - zentrale-data:/data
+
+  codex:
+    image: ghcr.io/lklehnert/zentrale:codex-latest
+    pull_policy: always
+    init: true
+    restart: unless-stopped
+    ulimits:
+      core: 0
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    depends_on:
+      codex-init:
+        condition: service_completed_successfully
+    volumes:
+      - private-ipc:/private-ipc
+      - type: volume
+        source: zentrale-data
+        target: /data/zentrale.sqlite.codex
+        volume:
+          subpath: zentrale.sqlite.codex
+          nocopy: true
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/codex-worker", "health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  share-dialer:
+    image: ghcr.io/lklehnert/zentrale:latest
+    pull_policy: always
+    entrypoint: ["/usr/local/bin/share-dialer"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - share-socket:/run/share-dialer
+
+  zentrale:
+    user: "0:10001"
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.conf.all.rp_filter: "2"
+    entrypoint: ["python3", "-I", "/opt/zentrale/wireguard.py", "-addr", ":8080", "-db", "/data/zentrale.sqlite", "-frontend", "/app/frontend"]
+    image: ghcr.io/lklehnert/zentrale:latest
+    pull_policy: always
+    init: true
+    restart: unless-stopped
+    ulimits:
+      core: 0
+
+    depends_on:
+      share-dialer:
+        condition: service_started
+      codex:
+        condition: service_healthy
+
+    environment:
+      ZENTRALE_SHARE_SOCKET: /run/share-dialer/direct.sock
+      SERVICE_URL_ZENTRALE_8080: /
+      ZENTRALE_ORIGIN: "${SERVICE_URL_ZENTRALE_8080:-}"
+      ZENTRALE_SECURE_COOKIE: "${ZENTRALE_SECURE_COOKIE:-true}"
+      KVM_GID: "${KVM_GID:?}"
+
+    tmpfs:
+      - /zentrale-private:rw,exec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=4g
+    devices:
+      - /dev/kvm:/dev/kvm
+    group_add:
+      - "${KVM_GID}"
+
+    volumes:
+      - zentrale-data:/data
+      - private-ipc:/private-ipc
+      - share-socket:/run/share-dialer:ro
+      - ${WIREGUARD_CONFIG:?}:/run/secrets/wg.conf:ro
+
+volumes:
+  share-socket:
+  zentrale-data:
+  private-ipc:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=10001,gid=10001,mode=0700,nosuid,nodev,noexec

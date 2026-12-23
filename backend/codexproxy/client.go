@@ -127,7 +127,7 @@ func (client *Client) read(ctx context.Context, stdout io.Reader) {
 		}
 	}
 	if err := reader.Err(); err != nil {
-		if errors.Is(err, os.ErrClosed) {
+		if errors.Is(err, os.ErrClosed) || errors.Is(err, syscall.ECONNRESET) {
 			err = ErrAppServerClosed
 		}
 		deliver(readResult{err: err})
@@ -187,7 +187,7 @@ func (client *Client) Call(ctx context.Context, method string, params, result an
 
 func (client *Client) send(message any) error {
 	err := client.input.Encode(message)
-	if errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 		return ErrAppServerClosed
 	}
 	return err

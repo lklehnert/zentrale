@@ -134,6 +134,7 @@ export type FileShareCheck = {
   entries: number;
 };
 export type FileShareConfig = {
+  bypassVpn: boolean;
   endpoint: string;
   excludedUserIds: Array<string>;
   hostKeySha256: string;
@@ -146,6 +147,7 @@ export type FileShareConfig = {
   username: string;
 };
 export type FileShareConfigInput = {
+  bypassVpn?: boolean | null;
   endpoint?: string | null;
   excludedUserIds?: Array<string> | null;
   hostKeySha256?: string | null;
@@ -514,6 +516,7 @@ export type Mutation = {
   saveModelMetadata: boolean | null;
   saveModelPolicy: ModelPolicy | null;
   savePool: Pool | null;
+  savePrivateChatSettings: PrivateChatSettings | null;
   saveProject: Project | null;
   saveProvider: Provider | null;
   saveShortChatEmailSettings: ShortChatEmailSettings | null;
@@ -581,6 +584,14 @@ export type PoolMachineConnectionCheck = {
   name: string;
   port: number;
   sandbox: SandboxStatus;
+};
+export type PrivateChatSettings = {
+  model: ModelChoice;
+  searchProvider: string;
+};
+export type PrivateChatSettingsInput = {
+  model?: ModelChoiceInput | null;
+  searchProvider?: string | null;
 };
 export type Project = {
   archived: boolean;
@@ -738,6 +749,7 @@ export type Query = {
   personalModelDefaults: ModelDefaults | null;
   poolConfiguration: string;
   pools: Array<Pool | null> | null;
+  privateChatSettings: PrivateChatSettings | null;
   project: Project | null;
   projectMembers: Array<ProjectMember | null> | null;
   projectMove: ProjectMove | null;

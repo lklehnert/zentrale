@@ -19,7 +19,7 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func TestCodexExecutorNetworkFollowsProjectGitSource(t *testing.T) {
+func TestCodexExecutorNetworkIndependentOfProjectGitSource(t *testing.T) {
 	t.Setenv("ZENTRALE_CODEX_GUEST_BINARY", "/usr/local/bin/codex-fixture")
 	staged := make(chan bool, 1)
 	shell := shellPeerHandler("/bin/sh", os.Environ())
@@ -79,13 +79,13 @@ func TestCodexExecutorNetworkFollowsProjectGitSource(t *testing.T) {
 			}
 		}
 	}
-	check(false, false)
+	check(false, true)
 	source := domain.Source{ID: "git-source", ProjectID: project.ID, URL: "git@github.com:fixture/repo.git"}
 	if err := engine.Store.Save("source", source.ID, project.ID, source); err != nil {
 		t.Fatal(err)
 	}
 	check(false, true)
-	check(true, false)
+	check(true, true)
 }
 
 func TestCodexProjectsNativeToolSteps(t *testing.T) {

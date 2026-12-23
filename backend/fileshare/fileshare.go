@@ -55,6 +55,7 @@ var (
 // is the HTTPS instance URL and Password is the agent token. DomainShare
 // determines the root and access rights from appUsername on every request.
 type Config struct {
+	BypassVPN     bool
 	Protocol      string
 	Endpoint      string
 	Root          string
@@ -75,6 +76,7 @@ type Entry struct {
 
 // Share keeps its connection details private. It is safe to use concurrently.
 type Share struct {
+	bypassVPN   bool
 	protocol    string
 	endpoint    url.URL
 	address     string
@@ -159,6 +161,7 @@ func New(config Config) (*Share, error) {
 	}
 
 	return &Share{
+		bypassVPN:   config.BypassVPN,
 		protocol:    protocol,
 		endpoint:    *endpoint,
 		address:     net.JoinHostPort(endpoint.Hostname(), port),

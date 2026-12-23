@@ -993,7 +993,8 @@ def execute_vm(runtime, kernel, invocation):
     request = json.loads((invocation / "request.json").read_text(encoding="utf-8"))
     sys.path.insert(0, str(runtime))
     os.environ["PATH"] = SYSTEM_PATH
-    os.environ["HOME"] = str(private_directory(runtime.parent / "tool-home"))
+    home_root = invocation if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") else runtime.parent
+    os.environ["HOME"] = str(private_directory(home_root / "tool-home"))
     os.environ.pop("PYTHONPATH", None)
     # A host login shell must not disable the forwarding helper's safeguards.
     for name in list(os.environ):
@@ -1099,7 +1100,11 @@ def prepare_control(directory, configuration, runtime, request):
     entry = directory / "virtme-init"
     entry.write_text(configuration["init"], encoding="utf-8")
     entry.chmod(0o700)
-    os.link(runtime / "busybox", directory / "busybox")
+    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE"):
+        # The clean installer cache and the private control tmpfs are separate mounts.
+        shutil.copy2(runtime / "busybox", directory / "busybox")
+    else:
+        os.link(runtime / "busybox", directory / "busybox")
     for name, source in [
         ("workspace", request["workspace"]),
         ("temporary", request["temporaryDirectory"]),
@@ -1532,6 +1537,11 @@ def supervise(runtime, kernel, control, gpu_leases=()):
                 (control / "cpu-limit").touch()
                 record_session_failure(control, {"error": CPU_LIMIT_MESSAGE, "reason": "cpu_limit"})
                 return
+            # A private guest must also stop if its owning session directory
+            # disappeared during a cancelled boot or an interrupted stop.
+            owner = os.environ.get("ZENTRALE_PRIVATE_OWNER")
+            if owner and (not control.is_dir() or not alive(owner)):
+                break
             supervise_invocations(control)
             if (control / "stop").exists():
                 return
@@ -1804,7 +1814,11 @@ def ensure_session(scope, configuration, kernel, execution):
     offload_project_scratch(Path(execution["temporaryDirectory"]))
     runtime_scope = session_scope(scope, create=True)
     runtime_cache = runtime_scope.parent.parent
-    runtime, base, kernel = ensure_ready(runtime_cache, configuration, kernel)
+    # Only the installer may use the common cache. Keep boot hints, session
+    # state, the writable overlay and all command mailboxes in private tmpfs.
+    base_cache = os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE")
+    installer = private_directory(Path(base_cache)) if base_cache else runtime_cache
+    runtime, base, kernel = ensure_ready(installer, configuration, kernel)
     disk = prepare_scope_disk(scope, base)
     boot_profile = hashlib.sha256(
         json.dumps([configuration["runnerHash"], str(kernel), vcpus]).encode()
@@ -2249,6 +2263,8 @@ def main():
     action = sys.argv[1]
     configuration = json.loads(sys.argv[2])
     guard_parent(os.getppid())
+    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE"):
+        os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(process_reference(os.getppid()))
     if configuration.get("pool") and os.getpriority(os.PRIO_PROCESS, 0) < 10:
         # Also cover provisioning, standalone runner starts and all future
         # vCPU threads. Never raise an already lower scheduling priority.

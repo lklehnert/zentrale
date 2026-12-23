@@ -32,6 +32,17 @@ class MicroVMRunnerTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.cache = runner.private_directory(self.root / "cache")
 
+    def test_private_runtime_does_not_offload_to_disk(self):
+        root = self.root / "session"
+        with patch.dict(os.environ, {"ZENTRALE_LOCAL_VM_ROOT": str(root),
+                                     "ZENTRALE_PRIVATE_BASE_CACHE": str(self.cache)}):
+            self.assertEqual(runner.runtime_caches(), (root / "runtime",))
+            self.assertEqual(runner.disk_cache_directory(), root / "disks")
+            scope = root / "runtime" / "scopes" / "guest"
+            self.assertEqual(runner.session_scope(scope, create=True), scope)
+            self.assertTrue(runner.offloaded_disk(scope).is_relative_to(root))
+            self.assertFalse(any(self.cache.iterdir()))
+
     def test_pool_runner_and_children_keep_lower_priority(self):
         inherited = os.getpriority(os.PRIO_PROCESS, 0)
         for pool, initial in ((False, inherited), (True, inherited), (True, max(inherited, 15))):

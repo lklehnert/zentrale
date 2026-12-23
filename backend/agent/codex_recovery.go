@@ -55,7 +55,7 @@ func recoverableCodexFailure(err error) bool {
 	}
 	var interrupted *remote.VMInvocationInterrupted
 	var daemon *remote.DaemonError
-	return errors.Is(err, codexproxy.ErrAppServerClosed) || errors.As(err, &interrupted) ||
+	return errors.Is(err, codexproxy.ErrAppServerClosed) || errors.Is(err, codexproxy.ErrWorkerUnavailable) || errors.As(err, &interrupted) ||
 		errors.As(err, &daemon) && daemon.Message == "daemon generation changed; previous work must not be replayed"
 }
 
@@ -70,7 +70,7 @@ func (r *codexRecovery) next(err error) (time.Duration, bool) {
 	delays := []time.Duration{0, time.Second, 2 * time.Second}
 	var exit *codexExecutorExit
 	var interrupted *remote.VMInvocationInterrupted
-	if (errors.As(err, &exit) && exit.interruptedVM()) || errors.As(err, &interrupted) {
+	if (errors.As(err, &exit) && exit.interruptedVM()) || errors.As(err, &interrupted) || errors.Is(err, codexproxy.ErrWorkerUnavailable) {
 		// A long tool-heavy turn can outlive several independent outages.
 		// Time waiting for a replacement workspace does not count as uptime.
 		if exit != nil && exit.uptime >= 5*time.Minute {
@@ -101,8 +101,14 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool)
 			return false, err
 		}
 		activeGoal = goal != nil && goal.Status == "active"
-		recover = record.ProjectID != "" && (goal == nil || goal.Status != "paused" && goal.Status != "blocked") &&
-			engine.projectEnvironmentAvailable(record.ProjectID) == nil
+		// Use the same runnable conversations as startup recovery. Temporary
+		// sockets never enter the agent lifecycle or create recovery inputs.
+		recover = record.Role == "main" && record.ParentID == "" && (goal == nil || goal.Status != "paused" && goal.Status != "blocked")
+		if record.ChatOwnerID != "" {
+			recover = recover && engine.activeChatOwner(record) == nil
+		} else {
+			recover = recover && record.ProjectID != "" && engine.projectEnvironmentAvailable(record.ProjectID) == nil
+		}
 	}
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {

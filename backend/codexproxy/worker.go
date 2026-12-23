@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lklehnert/zentrale/ramdir"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,6 +30,13 @@ func socketDirectory() string {
 		return filepath.Dir(socket)
 	}
 	return os.TempDir() // native integration tests
+}
+
+func bridgeDirectory(root string, temporary bool) string {
+	if temporary && os.Getenv(WorkerSocketEnv) != "" {
+		return "/private-ipc"
+	}
+	return root
 }
 
 func checkNetwork() error {
@@ -99,13 +107,16 @@ func RunWorker(ctx context.Context) error {
 // Directory names come from datastore.CodexChatDirectory. No arbitrary
 // working directory, binary, command line or provider URL crosses this API.
 func (s launch) validate(root string) error {
-	if s.Version != Version() {
+	if s.Version != launchVersion(s.Temporary) {
 		return errors.New("mismatched Codex worker version")
 	}
 	chat := func(path string) bool {
 		name := filepath.Base(path)
 		_, err := hex.DecodeString(name)
 		return len(name) == 64 && err == nil && filepath.Join(root, name) == path
+	}
+	if s.Temporary && (!s.Side || s.HistoryDirectory != "" || s.Relay != "" || s.Web != webFallback || len(s.MCPServers) > 0) {
+		return errors.New("invalid private chat capabilities")
 	}
 	if s.Side {
 		if s.Directory != "" || s.HistoryOnly || s.HistoryDirectory != "" && !chat(s.HistoryDirectory) {
@@ -120,7 +131,7 @@ func (s launch) validate(root string) error {
 		}
 		return nil
 	}
-	if s.Token == "" || filepath.Dir(s.Bridge) != root || filepath.Clean(s.Bridge) != s.Bridge || !strings.HasPrefix(filepath.Base(s.Bridge), ".api-") {
+	if s.Token == "" || filepath.Dir(s.Bridge) != bridgeDirectory(root, s.Temporary) || filepath.Clean(s.Bridge) != s.Bridge || !strings.HasPrefix(filepath.Base(s.Bridge), ".api-") {
 		return errors.New("invalid model bridge")
 	}
 	if s.Relay != "" && (filepath.Dir(filepath.Dir(s.Relay)) != root || !strings.HasPrefix(filepath.Base(filepath.Dir(s.Relay)), ".vm-") || filepath.Base(s.Relay) != "stdio" || filepath.Clean(s.Relay) != s.Relay) {
@@ -151,7 +162,12 @@ func handleLaunch(ctx context.Context, c *net.UnixConn, root string) error {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	if spec.Side && spec.Directory == "" {
-		tmp, err := os.MkdirTemp("", "zentrale-codex-side-")
+		var tmp string
+		if spec.Temporary {
+			tmp, err = ramdir.New(os.TempDir())
+		} else {
+			tmp, err = os.MkdirTemp("", "zentrale-codex-side-")
+		}
 		if err != nil {
 			return err
 		}
@@ -194,6 +210,10 @@ func handleLaunch(ctx context.Context, c *net.UnixConn, root string) error {
 	go func() {
 		_, _ = io.Copy(stdin, reader)
 		_ = stdin.Close()
+		if spec.Temporary {
+			cancel()
+			return
+		}
 		// CloseWrite allows Codex to flush its thread store. A vanished backend
 		// must not leave the App Server running indefinitely.
 		select {
@@ -202,7 +222,11 @@ func handleLaunch(ctx context.Context, c *net.UnixConn, root string) error {
 			cancel()
 		}
 	}()
-	return cmd.Wait()
+	err = cmd.Wait()
+	if spec.Temporary && ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // Only this listener exists in Codex's network namespace. The destination
@@ -240,6 +264,8 @@ var browserFixture bool // set only by the native_test_ssh build
 
 // Only the test harness can use an in-process worker. Deployed binaries
 // always require the configured Unix socket, even for history operations.
+var ErrWorkerUnavailable = errors.New("isolated Codex worker unavailable")
+
 func dialWorker(ctx context.Context) (*net.UnixConn, error) {
 	socket := os.Getenv(WorkerSocketEnv)
 	if socket != "" {
@@ -248,6 +274,9 @@ func dialWorker(ctx context.Context) (*net.UnixConn, error) {
 		}
 		c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
 		if err != nil {
+			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
+				return nil, fmt.Errorf("%w: %w", ErrWorkerUnavailable, err)
+			}
 			return nil, fmt.Errorf("isolated Codex worker unavailable: %w", err)
 		}
 		return c.(*net.UnixConn), nil

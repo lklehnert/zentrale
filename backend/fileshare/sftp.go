@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Share) connectSFTP(ctx context.Context) (*sftp.Client, func(), error) {
-	conn, closeSocket, err := dialTCP(ctx, s.address)
+	conn, closeSocket, err := s.dialTCP(ctx, s.address)
 	if err != nil {
 		return nil, nil, err
 	}

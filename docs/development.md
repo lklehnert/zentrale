@@ -323,8 +323,9 @@ disabled. The container has no route to an external telemetry service.
 
 For projects the separate `codex exec-server --listen stdio` runs in the
 managed MicroVM. It receives executor protocol traffic over a private Unix
-relay. The guest has no provider credentials. Git-enabled checkouts can
-use the VM network. Tool calls, web search, SSH and external integrations
+relay. The guest has no provider credentials. Project commands can use the VM network with or without a Git source.
+Read-only side sessions keep their read-only mounts. Short chat commands
+share the guest network while retaining per-chat filesystem isolation. Tool calls, web search, SSH and external integrations
 are separate authorized data flows. Local Codex transcripts and the Zentrale
 database can contain chat content. Protect both in backups.
 

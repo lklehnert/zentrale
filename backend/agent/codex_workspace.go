@@ -95,6 +95,8 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 	if record.TaskWorktreeID != "" {
 		cwd = path.Join(cwd, remote.TaskWorktreePath(record.TaskWorktreeID))
 	}
+	// The guest executes user commands. The App Server stays in its isolated worker.
+	execution.Network = true
 	if readOnly {
 		execution.VMCommand = sideExecutorCommand(cwd, executor)
 	} else {
@@ -102,12 +104,6 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 		if err != nil {
 			return fail(err)
 		}
-		sources, err := engine.Store.ListFields("source", &project.ID, 1, 0, []string{"id"})
-		if err != nil {
-			return fail(err)
-		}
-		// Native Git commands use the configured checkout's SSH transport.
-		execution.Network = len(sources) != 0
 		execution.VMCommand = remote.WithCommitIdentity("exec "+executor, identity)
 	}
 	execution.ProtocolIO = true
@@ -155,7 +151,7 @@ func (engine *Engine) startCodexExecutor(ctx, lifetime context.Context, record d
 func sideExecutorCommand(cwd, executor string) string {
 	// The native shell and file tools share the same mount and network policy.
 	// Only the side executor's private temporary files may be written.
-	return `exec /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session --clearenv \
+	return `exec /usr/bin/bwrap --unshare-all --share-net --unshare-user --disable-userns --die-with-parent --new-session --clearenv \
  --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt/zentrale /opt/zentrale \
  --symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
  --dev /dev --proc /proc --tmpfs /tmp \

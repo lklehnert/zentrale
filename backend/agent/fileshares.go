@@ -25,6 +25,7 @@ type FileShareConfig struct {
 	Root            string   `json:"root"`
 	Username        string   `json:"username"`
 	HostKeySHA256   string   `json:"hostKeySha256"`
+	BypassVPN       bool     `json:"bypassVpn"`
 	Restricted      bool     `json:"restricted"`
 	UserIDs         []string `json:"userIds"`
 	ExcludedUserIDs []string `json:"excludedUserIds"`
@@ -54,7 +55,7 @@ type fileShareDefinition struct {
 
 func (definition fileShareDefinition) connection() (*fileshare.Share, error) {
 	return fileshare.New(fileshare.Config{
-		Protocol: definition.Protocol, Endpoint: definition.Endpoint, Root: definition.Root,
+		BypassVPN: definition.BypassVPN, Protocol: definition.Protocol, Endpoint: definition.Endpoint, Root: definition.Root,
 		Username: definition.Username, Password: definition.Password, HostKeySHA256: definition.HostKeySHA256,
 	})
 }

@@ -1,6 +1,32 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
+  "Privater Kurzchat": "Private short chat",
+  "Private Chats konfigurieren": "Configure private chats",
+  "Privates Standardmodell": "Default private model",
+  "Privater Suchanbieter": "Private search provider",
+  "Jetzt löschen": "Delete now",
+  "Datei anhängen": "Attach file",
+  "Private Nachricht": "Private message",
+  Suche: "Search",
+  Deaktivieren: "Disable",
+  "Für private Chats muss die Administration zuerst ein Standardmodell auswählen.":
+    "An administrator must select a default model for private chats first.",
+  "Der private Chat ist derzeit nicht verfügbar.":
+    "Private chat is currently unavailable.",
+  "Maximal 64.000 Byte Text und 25 MiB pro Datei.":
+    "Maximum 64,000 bytes of text and 25 MiB per file.",
+  "Die Nachricht konnte nicht gesendet werden.": "Could not send this message.",
+  "Code läuft in einer eigenen temporären lokalen VM.":
+    "Code runs in a dedicated temporary local VM.",
+  "Antwort abgebrochen oder nicht verfügbar.":
+    "Response cancelled or unavailable.",
+  "Diese Freigabe direkt ohne VPN erreichen (inklusive DNS)":
+    "Connect to this share directly without the VPN (including DNS)",
+  "Verlauf nur im RAM. Beim Schließen, bei Verbindungsverlust oder nach 30 Minuten ohne Aktivität wird alles verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.":
+    "History stays in RAM. Closing the chat, losing the connection or 30 minutes of inactivity discards the session. Model and search providers may process the data you send.",
+  "Dieses Modell wird für private Chats aller Benutzer freigegeben. Ohne Auswahl bleiben private Chats deaktiviert. Es gibt keinen automatischen Anbieterwechsel.":
+    "This model is available for private chats for all users. Private chats stay disabled until a model is selected. Providers never switch automatically.",
   "Websuche und Seitenabruf": "Web search and page retrieval",
   "Websuche konfigurieren": "Configure web search",
   Suchanbieter: "Search provider",

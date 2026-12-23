@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,6 +102,12 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 		return result
+	}
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("reachable")) }))
+	defer endpoint.Close()
+	probe := run(chat, `python3 -c 'import urllib.request; print(urllib.request.urlopen("`+endpoint.URL+`",timeout=3).read().decode())'`, false)
+	if probe.ExitCode != 0 || strings.TrimSpace(probe.Output) != "reachable" {
+		t.Fatalf("guest network unavailable: %+v", probe)
 	}
 	first := run(chat, "cat /tmp/attachments/test/source.txt > result.txt", true)
 	if first.ExitCode != 0 {

@@ -1,6 +1,7 @@
 import { Button } from "@heroui/react";
 import { useRef, useState } from "react";
 
+import { PrivateChatConfiguration } from "./private-chat-settings";
 import { useAPI, useQuery } from "./api";
 import type {
   ShortChatDocument,
@@ -49,6 +50,7 @@ export function ShortChatSettings() {
         >
           {t("Systemprompt ergänzen")}
         </Button>
+        <PrivateChatConfiguration />
         <Button variant="secondary" onPress={() => setKnowledgeOpen(true)}>
           {t("Wissensbasis verwalten")}
         </Button>

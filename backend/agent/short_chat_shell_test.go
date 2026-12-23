@@ -45,9 +45,9 @@ func TestCodexStartsShortChatVMOnlyForAnActualCommand(t *testing.T) {
 			}
 			execution := request.Execution
 			if execution.ShortChatScript != script || !strings.HasPrefix(execution.ProjectID, "shortchat-") ||
-				!strings.Contains(execution.Command, "/usr/bin/bwrap --unshare-all") ||
+				!strings.Contains(execution.Command, "/usr/bin/bwrap --unshare-all --share-net") ||
 				!strings.Contains(execution.Command, "--bind . /home/zentrale/project") ||
-				execution.GuestRoot || execution.Network || !execution.ProtocolIO {
+				execution.GuestRoot || !execution.Network || !execution.ProtocolIO {
 				t.Errorf("unsafe or unexpected VM invocation: %+v", execution)
 				return 1
 			}

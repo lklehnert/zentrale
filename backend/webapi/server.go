@@ -214,6 +214,7 @@ func (server *Server) Handler() (*echo.Echo, error) {
 	e.GET("/office/*", server.officeAsset)
 	e.GET("/terminal/:project", server.terminal)
 	e.GET("/side/:agent", server.side)
+	e.GET("/private-chat", server.privateChat)
 	e.HEAD("/side/:agent", server.sideStatus)
 	e.POST("/terminal/:project", server.terminal)
 	e.Any("/ide/:project/:session/*", server.ide, server.projectURL("project", false, true))

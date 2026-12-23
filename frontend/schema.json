@@ -1393,6 +1393,18 @@
       {
         "fields": [
           {
+            "name": "bypassVpn",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "endpoint",
             "type": {
               "kind": "NON_NULL",
@@ -1534,6 +1546,14 @@
       {
         "fields": null,
         "inputFields": [
+          {
+            "name": "bypassVpn",
+            "type": {
+              "kind": "SCALAR",
+              "name": "Boolean",
+              "ofType": null
+            }
+          },
           {
             "name": "endpoint",
             "type": {
@@ -5088,6 +5108,14 @@
             }
           },
           {
+            "name": "savePrivateChatSettings",
+            "type": {
+              "kind": "OBJECT",
+              "name": "PrivateChatSettings",
+              "ofType": null
+            }
+          },
+          {
             "name": "saveProject",
             "type": {
               "kind": "OBJECT",
@@ -5735,6 +5763,60 @@
         "inputFields": null,
         "kind": "OBJECT",
         "name": "PoolMachineConnectionCheck"
+      },
+      {
+        "fields": [
+          {
+            "name": "model",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "ModelChoice",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "searchProvider",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          }
+        ],
+        "inputFields": null,
+        "kind": "OBJECT",
+        "name": "PrivateChatSettings"
+      },
+      {
+        "fields": null,
+        "inputFields": [
+          {
+            "name": "model",
+            "type": {
+              "kind": "INPUT_OBJECT",
+              "name": "ModelChoiceInput",
+              "ofType": null
+            }
+          },
+          {
+            "name": "searchProvider",
+            "type": {
+              "kind": "SCALAR",
+              "name": "String",
+              "ofType": null
+            }
+          }
+        ],
+        "kind": "INPUT_OBJECT",
+        "name": "PrivateChatSettingsInput"
       },
       {
         "fields": [
@@ -7333,6 +7415,14 @@
                 "name": "Pool",
                 "ofType": null
               }
+            }
+          },
+          {
+            "name": "privateChatSettings",
+            "type": {
+              "kind": "OBJECT",
+              "name": "PrivateChatSettings",
+              "ofType": null
             }
           },
           {

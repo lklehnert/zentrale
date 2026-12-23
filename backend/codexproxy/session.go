@@ -23,6 +23,7 @@ type Session struct {
 	Directory        string
 	HistoryDirectory string
 	Side             bool
+	Temporary        bool
 	DisableGoals     bool
 	MCPHandler       http.Handler
 	MCPServers       []string
@@ -45,15 +46,15 @@ func codexBinary() string {
 // A worker only gets a local capability, never a Provider, its upstream
 // address, its credentials or an arbitrary executable/environment.
 type launch struct {
-	Version                            string
-	Directory, HistoryDirectory, Relay string
-	ModelID, ReviewerModelID           string
-	Side, DisableGoals, HistoryOnly    bool
-	Web                                webProvider
-	Websocket, Buffered                bool
-	Token, MCPKey                      string
-	MCPServers                         []string
-	Bridge                             string
+	Version                                    string
+	Directory, HistoryDirectory, Relay         string
+	ModelID, ReviewerModelID                   string
+	Side, DisableGoals, HistoryOnly, Temporary bool
+	Web                                        webProvider
+	Websocket, Buffered                        bool
+	Token, MCPKey                              string
+	MCPServers                                 []string
+	Bridge                                     string
 }
 
 func (session Session) websocket() bool {
@@ -64,15 +65,24 @@ func (session Session) websocket() bool {
 			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
 }
 
+// Fail closed during rolling upgrades. A legacy worker would ignore the
+// Temporary field and could put a private session on a disk-backed /tmp.
+func launchVersion(temporary bool) string {
+	if temporary {
+		return Version() + "-tmpfs-v1"
+	}
+	return Version()
+}
+
 func StartSession(ctx context.Context, session Session) (*Client, error) {
 	if err := providers.Validate(&session.Provider); err != nil {
 		return nil, err
 	}
 	spec := launch{
-		Version: Version(), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
+		Version: launchVersion(session.Temporary), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
 		Relay: session.Relay, ModelID: session.Model.ID, ReviewerModelID: session.ReviewerModelID,
 		Web: session.webProvider(), Websocket: session.websocket(), Buffered: providers.UsesChatBridge(session.Provider.Kind),
-		Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
+		Temporary: session.Temporary, Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
 	}
 	stop, err := serveSession(ctx, session, &spec)
 	if err != nil {
@@ -178,6 +188,9 @@ func (session launch) configuration(ctx context.Context, binary, baseURL string)
 	env := []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + session.Directory, "CODEX_HOME=" + session.Directory,
 		"LANG=C.UTF-8", "ZENTRALE_CODEX_PROVIDER_KEY=" + session.Token,
+	}
+	if session.Temporary {
+		env = append(env, "TMPDIR="+session.Directory)
 	}
 	catalog, err := session.modelCatalog(ctx, binary, env)
 	if err != nil {

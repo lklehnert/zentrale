@@ -18,6 +18,7 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
+	"github.com/lklehnert/zentrale/ramdir"
 )
 
 type chatCompletion func(context.Context, domain.Provider, map[string]any) (map[string]any, error)
@@ -73,7 +74,13 @@ func serveSession(ctx context.Context, session Session, spec *launch) (func(), e
 }
 
 func serveSessionSocket(ctx context.Context, spec *launch, handler http.Handler) (func(), error) {
-	spec.Bridge = filepath.Join(socketDirectory(), ".api-"+rand.Text())
+	root := bridgeDirectory(socketDirectory(), spec.Temporary)
+	if spec.Temporary {
+		if err := ramdir.Check(root); err != nil {
+			return nil, err
+		}
+	}
+	spec.Bridge = filepath.Join(root, ".api-"+rand.Text())
 	listener, err := net.Listen("unix", spec.Bridge)
 	if err != nil {
 		return nil, fmt.Errorf("create Codex session socket: %w", err)

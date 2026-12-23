@@ -185,8 +185,8 @@ func (session *SideSession) AskContext(caller context.Context, question string, 
 	if session.cwd != "" {
 		params["cwd"] = session.cwd
 		params["environments"] = codexproxy.VMEnvironments(session.cwd)
-		// The guest executor has already applied read-only mounts and a private network namespace.
-		params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "restricted"}
+		// The guest executor has already applied read-only mounts with guest networking.
+		params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "enabled"}
 	}
 	reusable, err := client.InterruptibleTurn(ctx, session.ctx, session.threadID, params, func(ctx context.Context, message codexproxy.Message) error {
 		if len(message.Params) == 0 {

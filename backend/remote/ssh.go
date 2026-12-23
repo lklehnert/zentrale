@@ -40,6 +40,7 @@ type Connection struct {
 	store              *datastore.Instance
 	installationID     string
 	localShortChatRoot string
+	privateBaseCache   string
 	chain              []*ssh.Client
 	shared             *sharedConnection
 	closed             sync.Once
@@ -49,6 +50,9 @@ type Connection struct {
 func (connection *Connection) InstallationID() string { return connection.installationID }
 
 func (connection *Connection) ProjectTemporaryDirectory(projectID string) string {
+	if connection.privateBaseCache != "" {
+		return connection.localShortChatRoot + "/scratch"
+	}
 	return "/tmp/zentrale-" + connection.installationID + "-" + EditorScopeID(projectID, "")
 }
 

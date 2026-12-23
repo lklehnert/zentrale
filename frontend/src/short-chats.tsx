@@ -1,4 +1,5 @@
-import { Link, buttonVariants } from "@heroui/react";
+import { PrivateChat } from "./private-chat";
+import { Button, Link, buttonVariants } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { ConversationFiles } from "./workspace-files";
@@ -45,6 +46,8 @@ export function ShortChats({
 
 function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
   const { t } = useI18n();
+  const [temporary, setTemporary] = useState(false);
+  const closePrivate = useCallback(() => setTemporary(false), []);
   const draftURL = location.href;
   const [choice, setChoice] = useState<ModelSelection>();
   const [catalogModel, setCatalogModel] = useState<LanguageModel>();
@@ -107,6 +110,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
     });
   }
 
+  if (temporary) return <PrivateChat close={closePrivate} />;
   return (
     <section data-short-chat-draft>
       <ChatHeader
@@ -126,6 +130,9 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
           )
         }
       >
+        <Button variant="secondary" onPress={() => setTemporary(true)}>
+          {t("Privater Kurzchat")}
+        </Button>
         {actions.length > 0 && (
           <ActionsMenu label={t("Unterhaltungsaktionen")} actions={actions} />
         )}

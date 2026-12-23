@@ -86,17 +86,18 @@ FROM backend-source AS backend
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/zentrale . \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/share-dialer ./cmd/share-dialer \
     && CGO_ENABLED=1 go build -tags duckdb_import -trimpath -ldflags="-s -w" -o /out/import-duckdb ./cmd/import-duckdb
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libatomic1 python3-venv \
-        qemu-system-x86 qemu-utils e2fsprogs kmod mount file binutils poppler-utils \
+        wireguard-tools iproute2 nftables util-linux qemu-system-x86 qemu-utils e2fsprogs kmod mount file binutils poppler-utils \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 zentrale \
     && useradd --uid 10001 --gid zentrale --home-dir /data \
         --no-create-home --shell /usr/sbin/nologin zentrale \
-    && install -d -o zentrale -g zentrale -m 0700 /data
+    && install -d -o zentrale -g zentrale -m 0700 /data /run/share-dialer
 WORKDIR /app
 COPY --from=inference /usr/local/bin/node /usr/local/bin/node
 COPY --from=inference /opt/zentrale-inference /opt/zentrale-inference
@@ -111,6 +112,8 @@ RUN python3 -m venv /opt/zentrale-huggingface \
     && /opt/zentrale-huggingface/bin/pip install --no-cache-dir 'huggingface_hub==1.27.0' \
     && /opt/zentrale-huggingface/bin/python -I -c 'from huggingface_hub import HfApi'
 COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentrale-modal-app/
+COPY deploy/wireguard/start.py /opt/zentrale/wireguard.py
+COPY --from=backend /out/share-dialer /usr/local/bin/share-dialer
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb /usr/local/bin/import-duckdb
 COPY --from=codex /out/codex-guest.gz /opt/zentrale/codex-guest.gz

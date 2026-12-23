@@ -23,7 +23,7 @@ type ShortChatShellResult struct {
 	ExitCode int    `json:"exitCode"`
 }
 
-// RunShortChatShell stages one offline command inside the user's MicroVM.
+// RunShortChatShell stages one command inside the user's MicroVM.
 // The inner sandbox sees only this chat's workspace and its selected inputs.
 func RunShortChatShell(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, script string, attachments io.Reader) (ShortChatShellResult, error) {
 	var result ShortChatShellResult
@@ -45,7 +45,7 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 		ProjectID: scope, Workspace: workspace, TemporaryDirectory: temporary,
 		Command: shortChatShellCommand(chat, attachments != nil), shortChatScript: script,
 		// Selected chat attachments can exceed the normal stdin mailbox.
-		ProtocolIO: attachments != nil,
+		ProtocolIO: attachments != nil, Network: true,
 	}
 	ReportStartupPhase(ctx, "sandbox")
 	invocation, err := stageMicroVM(ctx, connection, machine, execution)
@@ -122,11 +122,11 @@ func shortChatShellCommand(chat string, attachments bool) string {
 		"[ \"$(pwd -P)\" = " + directory + " ] || exit 78\n" +
 		"[ ! -L .zentrale-tmp ] && mkdir -p -- .zentrale-tmp || exit 78\n" +
 		"[ ! -L .zentrale-tmp/attachments ] || exit 78\n" +
-		"exec /usr/bin/bwrap --unshare-all --die-with-parent --new-session --clearenv " +
+		"exec /usr/bin/bwrap --unshare-all --share-net --die-with-parent --new-session --clearenv " +
 		"--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt/zentrale /opt/zentrale " +
 		"--symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 " +
 		"--dev /dev --proc /proc " +
-		"--setenv HOME /home/zentrale/project --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv TMPDIR /tmp " +
+		"--setenv HOME /home/zentrale/project --setenv PATH /usr/local/bin:/opt/zentrale/bin:/home/zentrale/project/.local/bin:/home/zentrale/project/.cargo/bin:/usr/bin:/bin --setenv TMPDIR /tmp " +
 		"--bind . /home/zentrale/project --bind .zentrale-tmp /tmp --tmpfs /tmp/attachments " +
 		"--tmpfs /home/zentrale/project/.zentrale-tmp --chdir /home/zentrale/project " +
 		"--ro-bind-data \"$ZENTRALE_SHORT_CHAT_SCRIPT_FD\" /run/zentrale-command -- /bin/sh -c " + Quote(body)

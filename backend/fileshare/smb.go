@@ -27,7 +27,7 @@ func (s smbSocket) DialContext(ctx context.Context, _, _ string) (net.Conn, erro
 }
 
 func (s *Share) connectSMB(ctx context.Context) (*smb.Connection, func(), error) {
-	conn, closeSocket, err := dialTCP(ctx, s.address)
+	conn, closeSocket, err := s.dialTCP(ctx, s.address)
 	if err != nil {
 		return nil, nil, err
 	}

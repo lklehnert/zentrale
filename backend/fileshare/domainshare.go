@@ -38,7 +38,7 @@ func (s *Share) domainShareGet(ctx context.Context, username, operation string, 
 		return nil, ErrUnavailable
 	}
 	request.Header.Set("Authorization", "Bearer "+s.password)
-	response, err := shareHTTPClient.Do(request)
+	response, err := s.httpClient().Do(request)
 	if err != nil {
 		return nil, operationError(ctx)
 	}

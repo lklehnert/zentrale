@@ -92,7 +92,7 @@ Under **Admin settings → Short chats**, choose how long chats and existing VM 
 
 Choose a local or global MicroVM target under **Admin settings → Short chats**.
 Codex starts the MicroVM when it first calls `run_code`. Text replies, web
-lookup and file-share tools run on Zentrale. Commands run offline in an isolated
+lookup and file-share tools run on Zentrale. Commands can access the VM network and run in an isolated
 workspace for the chat. The working directory persists across calls, and
 `deliver_file` turns generated files into chat attachments. Existing workspaces
 stay pinned to their configured target until their VM lifetime expires.
@@ -102,6 +102,8 @@ Editing a message or branching from it copies the short chat's current working
 files into a separate directory before the new chat starts. This includes files
 created after the selected message. Changes in either chat leave the other
 copy intact. Both copies follow the original VM's expiry date.
+
+For temporary conversations, see [private chat setup and limits](vpn-and-private-chats.md#enable-private-chats).
 
 ## File shares
 

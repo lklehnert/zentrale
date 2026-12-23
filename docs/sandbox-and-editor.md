@@ -99,6 +99,8 @@ queues cleanup of its VMs on their recorded hosts.
 
 ## Permissions and lifecycle
 
+Project and short-chat commands have guest network access. See [VM routing and the isolated worker](vpn-and-private-chats.md#deploy-a-full-tunnel).
+
 Environmental actions receive independent model review. Technical isolation
 still depends on the selected sandbox. Network permission is per action;
 network-free guest jobs get their own namespace with loopback only, including
