@@ -25,6 +25,11 @@ type shortChatVMPlacement struct {
 
 const shortChatVMIdleTime = 3 * time.Minute
 
+func (engine *Engine) shortChatOperation(scope string) *vmOperation {
+	entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
+	return entry.(*vmOperation)
+}
+
 func (engine *Engine) reconcileShortChatVMs(ctx context.Context) {
 	settings, err := engine.ShortChatSettings()
 	if err != nil {
@@ -37,8 +42,7 @@ func (engine *Engine) reconcileShortChatVMs(ctx context.Context) {
 
 	for _, ownerID := range owners {
 		scope, _ := engine.shortChatWorkspace(domain.Agent{ChatOwnerID: ownerID})
-		entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
-		operation := entry.(*vmOperation)
+		operation := engine.shortChatOperation(scope)
 		select {
 		case operation.gate <- struct{}{}:
 			if err := engine.expireShortChatVM(ctx, ownerID, scope, settings.VMLifetimeDays); err == nil {

@@ -48,8 +48,8 @@ func (engine *Engine) pruneShortChats(ctx context.Context, now time.Time) {
 	}
 }
 
-// Use the host recorded at deletion, even if the user's current placement
-// later changes. A deleted chat's ID and derived directory are never reused.
+// Use the recorded host even if the user's current placement later changes.
+// This also retires workspace copies whose branch was never published.
 func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
 	rows, err := engine.Store.PendingShortChatCleanup()
 	if err != nil {
@@ -62,10 +62,15 @@ func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
 		}
 		chatID, ownerID := stringArg(row, "id"), stringArg(row, "ownerId")
 		scope, directory := engine.shortChatWorkspace(domain.Agent{ID: chatID, ChatOwnerID: ownerID})
-		entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
-		operation := entry.(*vmOperation)
+		operation := engine.shortChatOperation(scope)
 		select {
 		case operation.gate <- struct{}{}:
+			// A branch may have committed since we read the queue. Never
+			// remove a workspace based only on the earlier snapshot.
+			if engine.Store.Load("short_chat_cleanup", chatID, &row) != nil {
+				operation.Unlock()
+				continue
+			}
 			err := engine.removeShortChatDirectory(ctx, stringArg(row, "memberId"), scope, directory)
 			operation.Unlock()
 			if err == nil {
@@ -76,8 +81,9 @@ func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
 		default:
 			// A code invocation is still using this workspace.
 		}
-		row["retryAt"] = time.Now().UTC().Add(time.Minute)
-		_ = engine.Store.Save("short_chat_cleanup", chatID, "", row)
+		// A completed branch can cancel cleanup while the owner is busy.
+		// Patch only an existing entry, never recreate one from the snapshot.
+		_ = engine.Store.Patch("short_chat_cleanup", chatID, map[string]any{"retryAt": time.Now().UTC().Add(time.Minute)})
 	}
 }
 

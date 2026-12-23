@@ -42,13 +42,8 @@ func (engine *Engine) ConversationBranches(ctx context.Context, userID, agentID 
 	return engine.Store.ConversationBranches(ctx, source)
 }
 
-// BranchConversation forks a settled transcript without changing the source or
-// inheriting its runtime resources. When editing, only the replacement becomes
-// a new input, committed atomically with the branch before waking its worker.
-func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, messageID string, text *string) (domain.Agent, error) {
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-
+// The caller holds configMu. Repeat these checks after any host I/O.
+func (engine *Engine) branchSource(userID, agentID string) (domain.Agent, error) {
 	source, err := engine.accessibleConversation(userID, agentID)
 	if err != nil {
 		return domain.Agent{}, err
@@ -86,8 +81,46 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 		}
 	}
 
+	return source, nil
+}
+
+// BranchConversation publishes the transcript and any replacement input only
+// after the short chat's private workspace has been copied.
+func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, messageID string, text *string) (domain.Agent, error) {
+	if text != nil && (len(*text) > 100000 || strings.ContainsRune(*text, 0)) {
+		return domain.Agent{}, errors.New("edited instruction must contain at most 100000 bytes without NUL")
+	}
+
+	branchID := NewID()
+	engine.configMu.Lock()
+	source, err := engine.branchSource(userID, agentID)
+	if err == nil && source.ChatOwnerID != "" {
+		// Waiting for another chat or copying a large tree must not stall
+		// unrelated users. Keep the owner's VM locked through publication.
+		engine.configMu.Unlock()
+		copyCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		stop := context.AfterFunc(engine.ctx, cancel)
+		defer stop()
+		scope, _ := engine.shortChatWorkspace(source)
+		operation := engine.shortChatOperation(scope)
+		if err := operation.Lock(copyCtx); err != nil {
+			return domain.Agent{}, err
+		}
+		defer operation.Unlock()
+		if err := engine.copyShortChatWorkspace(copyCtx, source, branchID, messageID); err != nil {
+			return domain.Agent{}, err
+		}
+		engine.configMu.Lock()
+		source, err = engine.branchSource(userID, agentID)
+	}
+	defer engine.configMu.Unlock()
+	if err != nil {
+		return domain.Agent{}, err
+	}
+
 	branch := domain.Agent{
-		ID: NewID(), ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID,
+		ID: branchID, ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID,
 		Name: source.Name, ChatNamed: source.ChatNamed, Role: "main", Status: "idle",
 		ProviderID: source.ProviderID, ModelID: source.ModelID, ReasoningLevel: source.ReasoningLevel,
 		BranchParentID: source.ID, BranchRootID: source.BranchRootID,
@@ -99,9 +132,6 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 
 	var edit *domain.AgentInput
 	if text != nil {
-		if len(*text) > 100000 || strings.ContainsRune(*text, 0) {
-			return domain.Agent{}, errors.New("edited instruction must contain at most 100000 bytes without NUL")
-		}
 		edit = &domain.AgentInput{
 			ID: NewID(), AgentID: branch.ID, ProjectID: branch.ProjectID, Text: *text,
 			Mode: "steer", Status: "pending", CreatedAt: time.Now().UTC(),

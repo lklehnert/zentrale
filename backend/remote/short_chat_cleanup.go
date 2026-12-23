@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -59,14 +60,19 @@ func removeShortChatFiles(ctx context.Context, connection *Connection, scope, ch
 	if err != nil {
 		return err
 	}
-	scratch := connection.ProjectTemporaryDirectory(scope)
+	return runShortChatStorage(ctx, connection, shortChatCleanupScript, workspace, chat, connection.ProjectTemporaryDirectory(scope))
+}
 
+func runShortChatStorage(ctx context.Context, connection *Connection, script string, paths ...string) error {
 	if connection.localShortChatRoot != "" {
-		command := exec.CommandContext(ctx, "python3", "-I", "-c", shortChatCleanupScript, workspace, chat, scratch)
+		command := exec.CommandContext(ctx, "python3", append([]string{"-I", "-c", script}, paths...)...)
 		command.Env = localVMEnvironment(connection)
 		return command.Run()
 	}
-	command := "exec python3 -I -c " + Quote(shortChatCleanupScript) + " " + Quote(workspace) + " " + Quote(chat) + " " + Quote(scratch)
-	_, err = Run(ctx, connection, command)
+	args := []string{"exec python3 -I -c", Quote(script)}
+	for _, path := range paths {
+		args = append(args, Quote(path))
+	}
+	_, err := Run(ctx, connection, strings.Join(args, " "))
 	return err
 }

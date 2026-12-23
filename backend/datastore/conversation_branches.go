@@ -157,6 +157,12 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 			return domain.Agent{}, err
 		}
 	}
+	if branch.ChatOwnerID != "" {
+		// A workspace copy is disposable until the branch is visible.
+		if _, err := tx.Exec(`DELETE FROM resources WHERE kind='short_chat_cleanup' AND id=?`, branch.ID); err != nil {
+			return domain.Agent{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return domain.Agent{}, err
 	}

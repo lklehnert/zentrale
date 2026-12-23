@@ -67,8 +67,7 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 		_ = engine.setToolRunPhase(ctx, chat.ID, phase)
 	})
 	scope, directory := engine.shortChatWorkspace(chat)
-	entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
-	operation := entry.(*vmOperation)
+	operation := engine.shortChatOperation(scope)
 	remote.ReportStartupPhase(ctx, "waiting_runtime")
 	if err := operation.Lock(ctx); err != nil {
 		return result, err

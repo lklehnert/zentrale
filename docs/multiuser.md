@@ -98,6 +98,11 @@ workspace for the chat. The working directory persists across calls, and
 stay pinned to their configured target until their VM lifetime expires.
 Files already attached to a chat remain available until the chat is deleted.
 
+Editing a message or branching from it copies the short chat's current working
+files into a separate directory before the new chat starts. This includes files
+created after the selected message. Changes in either chat leave the other
+copy intact. Both copies follow the original VM's expiry date.
+
 ## File shares
 
 Administrators can configure read-only SMB, SFTP, and WebDAV shares for short chats. Endpoints take the form `smb://host/share`, `sftp://host:22`, or `https://host/dav`; SFTP configuration also requires the expected SHA-256 host key fingerprint. Prefer HTTPS for WebDAV; HTTP sends credentials and data without transport encryption. Use a dedicated service account with the smallest useful permissions.

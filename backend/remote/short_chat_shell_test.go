@@ -39,10 +39,19 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 	if err != nil {
 		t.Skip("Bubblewrap is unavailable")
 	}
-	workspace := t.TempDir()
+	t.Setenv("ZENTRALE_SHORT_CHAT_VM_DIR", t.TempDir())
+	connection, _, err := LocalShortChatConnection(strings.Repeat("d", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := "shortchat-" + strings.Repeat("e", 56)
+	workspace, err := ShortChatWorkspacePath(connection, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
 	chat := "chat-" + strings.Repeat("a", 64)
 	sibling := "chat-" + strings.Repeat("b", 64)
-	if err := os.Mkdir(filepath.Join(workspace, sibling), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(workspace, sibling), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(workspace, sibling, "private.txt"), []byte("other chat"), 0600); err != nil {
@@ -61,7 +70,7 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := func(script string, withAttachment bool) ShortChatShellResult {
+	run := func(chat, script string, withAttachment bool) ShortChatShellResult {
 		t.Helper()
 		source := filepath.Join(t.TempDir(), "script")
 		if err := os.WriteFile(source, []byte(script), 0600); err != nil {
@@ -92,12 +101,21 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 		}
 		return result
 	}
-	first := run("cat /tmp/attachments/test/source.txt > result.txt", true)
+	first := run(chat, "cat /tmp/attachments/test/source.txt > result.txt", true)
 	if first.ExitCode != 0 {
 		t.Fatalf("attachment was not restored: %+v", first)
 	}
-	second := run("test ! -e ../"+sibling+"/private.txt && test ! -e /tmp/attachments/test/source.txt && cat result.txt", false)
+	second := run(chat, "test ! -e ../"+sibling+"/private.txt && test ! -e /tmp/attachments/test/source.txt && cat result.txt", false)
 	if second.ExitCode != 0 || second.Output != contents {
 		t.Fatalf("unexpected view of the persistent workspace: %+v", second)
+	}
+	branch := "chat-" + strings.Repeat("c", 64)
+	if err := CopyShortChatDirectory(t.Context(), connection, scope, chat, branch); err != nil {
+		t.Fatal(err)
+	}
+	changed := run(branch, "cat result.txt && echo changed > result.txt", false)
+	original := run(chat, "cat result.txt", false)
+	if changed.ExitCode != 0 || changed.Output != contents || original.ExitCode != 0 || original.Output != contents {
+		t.Fatalf("fork did not isolate the working files: branch=%+v original=%+v", changed, original)
 	}
 }

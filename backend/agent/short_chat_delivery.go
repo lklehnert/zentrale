@@ -53,8 +53,7 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 	defer stop()
 
 	scope, chatDirectory := engine.shortChatWorkspace(chat)
-	entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
-	operation := entry.(*vmOperation)
+	operation := engine.shortChatOperation(scope)
 	if err := operation.Lock(ctx); err != nil {
 		return delivery, err
 	}

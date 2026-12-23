@@ -17,19 +17,27 @@ import (
 
 func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	hostWorkspace := t.TempDir()
+	if err := os.Chmod(hostWorkspace, 0700); err != nil {
+		t.Fatal(err)
+	}
 	shell := shellPeerHandler("/bin/sh", os.Environ())
 	var ownerRoot atomic.Value
-	var reads atomic.Int32
+	var reads, copies atomic.Int32
 	engine, projectAgent, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
 		root, _ := ownerRoot.Load().(string)
-		if root == "" || !strings.HasPrefix(command, "exec /bin/sh -c 'exec python3 -I -u -c ") || !strings.Contains(command, root) {
-			t.Error("delivery attempted an operation other than the bounded reader on the pinned owner workspace")
+		switch {
+		case root == "" || !strings.Contains(command, root):
+			t.Error("access outside the pinned owner workspace")
+			return 1
+		case strings.HasPrefix(command, "exec /bin/sh -c 'exec python3 -I -u -c "):
+			reads.Add(1)
+		case strings.Contains(command, "--reflink=auto"):
+			copies.Add(1)
+		default:
+			t.Error("unexpected operation on the pinned owner workspace")
 			return 1
 		}
-
-		reads.Add(1)
-		// Substitute the fixture workspace without altering the remote shell
-		// wrapper or the helper's descriptor-relative file operation.
+		// Execute the actual host helper against the fixture workspace.
 		return shell(strings.Replace(command, root, hostWorkspace, 1), input, stdout, stderr)
 	})
 	owner := addTestChatUser(t, engine, "delivery-owner")
@@ -134,6 +142,10 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	branch, err := engine.BranchConversation(ctx, owner, chat.ID, "after-delivery", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	_, branchDirectory := engine.shortChatWorkspace(branch)
+	if data, err := os.ReadFile(filepath.Join(hostWorkspace, branchDirectory, "files", filename)); err != nil || string(data) != content || copies.Load() != 1 {
+		t.Fatalf("fork did not copy the pinned remote workspace: %q, %v, copies=%d", data, err, copies.Load())
 	}
 	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
