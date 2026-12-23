@@ -57,6 +57,43 @@ function dFile(phase: string) {
   );
 }
 
+test("D86 permits a T0 preamble and an empty tenth-of-cent field", () => {
+  const lines = [
+    record("T0", {}, 1),
+    record("70", { 2: "Export" }, 2),
+    record("T1", { 2: "Hinweis" }, 3),
+    record("T9", {}, 4),
+    record("00", { 10: "86L", 62: "1122PPP0090" }, 5),
+    record("21", { 2: "0202001", 23: "00000950000", 34: "m\xfc" }, 6),
+    record("23", { 2: "0202001", 12: "0000000900", 24: "000000855000" }, 7),
+    record("25", { 2: "Aushub" }, 8),
+    record("26", { 5: "Aushub f\x81r Baugrube" }, 9),
+    record("99", { 2: "000000855000", 21: "1900", 25: "000001017450" }, 10),
+  ];
+  const parse = (rows: string[]) =>
+    readGaeb(Buffer.from(rows.join("\r\n"), "latin1"));
+  expect(previewType("Beispiel.D86")).toBe("gaeb");
+  expect(parse(lines)).toMatchObject({
+    phase: "86",
+    net: "0000008550.00",
+    vat: "19.00",
+    gross: "0000010174.50",
+    entries: [
+      {
+        oz: "02.02.001",
+        title: "Aushub",
+        description: "Aushub für Baugrube",
+        unit: "m³",
+        price: "00000009.00",
+        amount: "0000008550.00",
+      },
+    ],
+  });
+  expect(() => parse(lines.filter((row) => !row.startsWith("T9")))).toThrow();
+  expect(() => parse(["70bad", ...lines.slice(4)])).toThrow();
+  expect(() => parse([lines[0], "70bad", ...lines.slice(2)])).toThrow();
+});
+
 function pFile(phase: string) {
   return Buffer.from(`#begin[GAEB]1
     #begin[PrjInfo]2[Bez]Schulhof[end]#end[PrjInfo]

@@ -29,8 +29,18 @@ export function gaeb90(text: string): GaebDocument {
     .replace(/\u001a+$/, "")
     .split(/\r\n|\n|\r/)
     .filter((line) => line.trim());
-  const header = lines[0];
-  if (!header?.startsWith("00") || lines.length > 250000) return fail();
+  if (lines.length > 250000) return fail();
+  // GAEB 90 permits a preamble before the first exchange record. Validate
+  // its framing and fixed-width records without treating it as LV content.
+  let start = 0;
+  if (lines[0]?.startsWith("T0")) {
+    start = 1;
+    while (/^(?:T1|7[0-9])/.test(lines[start] ?? "")) start++;
+    if (!lines[start]?.startsWith("T9")) return fail();
+    start++;
+  }
+  const header = lines[start];
+  if (!header?.startsWith("00")) return fail();
   const phase = phaseOf(header.slice(10, 12));
   const mask = header.slice(62, 71).trim().replace(/0+$/, "");
   if (!/^1*2*3*4*P+I?$/.test(mask)) return fail();
@@ -61,13 +71,14 @@ export function gaeb90(text: string): GaebDocument {
       (!group && mask.endsWith("I") ? raw.slice(offset).trim() : "")
     );
   }
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (
       line.length !== 80 ||
       !/^(?:\d{2}|T[019])/.test(line) ||
       !/^\d{6}$/.test(line.slice(74))
     )
       return fail();
+    if (index < start) continue;
     const type = line.slice(0, 2);
     const raw = line.slice(2, 11);
     const label = line.slice(2, 72).trim();
@@ -102,7 +113,9 @@ export function gaeb90(text: string): GaebDocument {
         current.unit = line.slice(34, 38).trim();
         current.provisional = /[EM]/.test(line[12]);
       } else {
-        current.price = fixed(line.slice(12, 23), 3);
+        // EP stores cents in columns 13–22. Column 23 (EPZPF) is an
+        // optional tenth of a cent. A space there must not shift the price.
+        current.price = fixed(line.slice(12, 23), line[22] === " " ? 2 : 3);
         current.amount = fixed(line.slice(24, 36), 2);
       }
     } else if ((type === "12" || type === "25") && current) {
@@ -112,7 +125,13 @@ export function gaeb90(text: string): GaebDocument {
         (current.description ? current.description + "\n" : "") +
         line.slice(5, 60).trimEnd();
     } else if (type === "31" || type === "33") current = undefined;
-    else if (type === "99") doc.net = fixed(line.slice(2, 14), 2);
+    else if (type === "99") {
+      doc.net = fixed(line.slice(2, 14), 2);
+      if (/^\d{4}\d{12}$/.test(line.slice(21, 37))) {
+        doc.vat = fixed(line.slice(21, 25), 2);
+        doc.gross = fixed(line.slice(25, 37), 2);
+      }
+    }
   }
   if (!doc.entries.length && !doc.title) return fail();
   return doc;
