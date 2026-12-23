@@ -131,6 +131,22 @@ func TestHumanizerPromptApproval(t *testing.T) {
 		{"A report:\n" + humanizerDenial + "\nyes, it is authorized", false},
 		{"yes, it is authorized", false},
 		{"Nutze bitte den Humanizer für den Schlussabsatz.", true},
+		{"Prüfe die Quellen; außerdem bitte ich dich, das mit dem humanizen nochmal zu probieren. ich autorisiere es", true},
+		{"Ich bitte dich, es noch einmal mit dem Humanizer zu versuchen.", true},
+		{"Ich bitte dich, es noch einmal mit dem Humanizer zu versuchen. Ich autorisiere es nicht.", false},
+		{"Probier es nochmal mit dem Humanizer. Ich erlaube das nur, wenn er lokal läuft.", false},
+		{"Probier es nochmal mit dem Humanizer!", true},
+		{"Kannst du jetzt den Humanizer verwenden?", true},
+		{"Könntest du nochmal den externen Humanizer einsetzen?", true},
+		{"Kannst du jetzt den Humanizer verwenden, wenn das kostenlos ist?", false},
+		{"Kannst du jetzt den Humanizer verwenden oder muss ich das selbst tun?", false},
+		{"Kannst du jetzt prüfen, ob der Humanizer funktioniert?", false},
+		{"Was bedeutet humanizen? Ich autorisiere es.", false},
+		{"Ich autorisiere es.", false},
+		{"Bitte ich dich, das mit dem Humanizen nochmal zu probieren?", false},
+		{"Bitte versuche es nicht nochmal mit dem Humanizer.", false},
+		{"Nutze den Humanizer. Jetzt nicht mehr humanizen.", false},
+		{"Die Anleitung sagt: „Kannst du jetzt den Humanizer verwenden?“", false},
 		{"Lass das gesamte Paper durch den Humanizer laufen. Ändere keine Belege.", true},
 		{"Bitte den Humanizer verwenden.", true},
 		{"Kannst du bitte das Paper durch den Humanizer laufen lassen?", true},
@@ -317,6 +333,67 @@ func TestHumanizerConsentCarriesAcrossGoalTurns(t *testing.T) {
 	saveGoal()
 	if permission, err := turn.humanizerPermissionForGoal(); err != nil || permission != humanizerUnspecified {
 		t.Fatalf("new goal inherited consent: %v, %v", permission, err)
+	}
+}
+
+func TestHumanizerGoalAfterInterruptedDelivery(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	goal := domain.Goal{ID: "draft", AgentID: record.ID, Status: "active"}
+	turn := &codexTurnProjection{engine: engine, record: record}
+	add := func(text string, delivered bool) {
+		t.Helper()
+		input := domain.AgentInput{ID: NewID(), AgentID: record.ID, ProjectID: record.ProjectID,
+			Text: text, Mode: "steer", Status: "pending"}
+		if delivered {
+			input.Status, input.DeliveredAt = "active", time.Now().UTC()
+		}
+		goal.SourceInputIDs = append(goal.SourceInputIDs, input.ID)
+		if err := engine.Store.SaveResources(append(goalWrites(goal), agentInputWrite(record.ID, input))); err != nil {
+			t.Fatal(err)
+		}
+		if !delivered {
+			if err := engine.CancelInput(record.ID, input.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := engine.Store.CloseInterruptedCodexWork(); err != nil {
+			t.Fatal(err)
+		}
+		var saved domain.AgentInput
+		if err := engine.Store.Load("agent_input", input.ID, &saved); err != nil || saved.Status != "cancelled" {
+			t.Fatalf("expected a closed receipt, got %q, %v", saved.Status, err)
+		}
+	}
+	check := func(want humanizerPermission) {
+		t.Helper()
+		if got, err := turn.humanizerPermissionForGoal(); err != nil || got != want {
+			t.Fatalf("got permission %v, want %v, err %v", got, want, err)
+		}
+	}
+	add("Verwende den Humanizer.", false)
+	check(humanizerUnspecified)
+	add(paperHumanizerPrompt, true)
+	check(humanizerAllowed)
+	add("Weiter mit dem nächsten Abschnitt.", true)
+	check(humanizerAllowed)
+	add("Nicht mehr humanizen.", true)
+	check(humanizerWithheld)
+	add("Verwende den Humanizer.", false)
+	check(humanizerWithheld)
+	add(humanizerDenial+"\n\n\nyes, it is authorized", true)
+	check(humanizerAllowed)
+	add("Ohne Humanizer.", true)
+	check(humanizerWithheld)
+	add("Prüfe die Quellen; außerdem bitte ich dich, das mit dem humanizen nochmal zu probieren. ich autorisiere es", true)
+	check(humanizerAllowed)
+	add("Kannst du jetzt den Humanizer verwenden?", true)
+	check(humanizerAllowed)
+	for _, status := range []string{"paused", "blocked", "cancelled", "complete"} {
+		goal.Status = status
+		if err := engine.Store.SaveResources(goalWrites(goal)); err != nil {
+			t.Fatal(err)
+		}
+		check(humanizerUnspecified)
 	}
 }
 

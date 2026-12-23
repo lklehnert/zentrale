@@ -54,7 +54,10 @@ func (turn *codexTurnProjection) humanizerPermissionForGoal() (humanizerPermissi
 			}
 			return humanizerUnspecified, err
 		}
-		if input.AgentID != turn.record.ID || input.DeliveredAt.IsZero() || input.Status == "cancelled" {
+		// CancelInput only cancels undelivered prompts. Recovery also closes
+		// delivered receipts as "cancelled" to prevent replay. Their user
+		// instructions, including withdrawals, still apply to this active goal.
+		if input.AgentID != turn.record.ID || input.DeliveredAt.IsZero() {
 			continue
 		}
 		if permission := turn.humanizerInputPermission(input); permission != humanizerUnspecified {
@@ -92,11 +95,12 @@ func (turn *codexTurnProjection) applyHumanizerAnswers(answers []domain.Question
 // Match an action and the named tool in the same instruction. A mention in
 // surrounding prose or an affirmative answer to another question isn't enough.
 const (
-	humanizerToolName = `(?:humanizers?|humanize_text)\b`
+	humanizerToolName = `(?:humanizers?|humanizen|humanize_text)\b`
 	humanizerObject   = `(?:(?:den|dem|das|the) )?(?:(?:konfigurierten|configured) )?(?:(?:externen|external) )?` + humanizerToolName
 	humanizerUseVerb  = `(?:nutzen|verwenden|benutzen|einsetzen)`
 	humanizerVia      = `(?:durch|mit|an|via|through|using|with|to) ` + humanizerObject
 	humanizerPassVerb = `(?:jagen|schicken|senden|laufen lassen|überarbeiten|umschreiben)\b`
+	humanizerAgainDE  = `(?:noch ?mals?|noch einmal|erneut|wieder)`
 )
 
 var (
@@ -106,9 +110,17 @@ var (
 	humanizerLimit    = regexp.MustCompile(`\b(?:nein|nicht|kein(?:e|en|er|es|em)?|nie|niemals|ohne|stopp?|abbrechen|widerrufe|verboten|wenn|falls|sofern|außer|aber|no|not|never|don't|without|cancel|revoke|if|unless|but|instead|oder|or)\b`)
 	humanizerPleaseDE = regexp.MustCompile(`^(?:kannst|könntest|würdest) du bitte `)
 	humanizerPleaseEN = regexp.MustCompile(`^(?:can|could|would) you please `)
-	humanizerCommands = []*regexp.Regexp{
+	// Require a concrete action. A general question about availability or
+	// an unrelated "ich autorisiere es" cannot authorize a transfer.
+	humanizerTimedRequestDE = regexp.MustCompile(`^(?:kannst|könntest|würdest) du (?:jetzt|nun|` + humanizerAgainDE +
+		`) (?:bitte )?` + humanizerObject + ` ` + humanizerUseVerb + `\??$`)
+	humanizerRetryDE = regexp.MustCompile(`^(?:(?:außerdem|ausserdem|zusätzlich|auch|dann) )?(?:ich bitte dich|bitte ich dich),? ` +
+		`(?:das |es )?(?:` + humanizerAgainDE + ` )?mit ` + humanizerObject + ` (?:` + humanizerAgainDE + ` )?zu (?:probieren|versuchen)$`)
+	humanizerPermissionDE = regexp.MustCompile(`^(?:ich (?:autorisiere|erlaube|genehmige) (?:es|das)|(?:das|es) ist (?:nicht )?(?:autorisiert|erlaubt|genehmigt))\b`)
+	humanizerCommands     = []*regexp.Regexp{
 		// Use the tool directly or pass text through it.
 		regexp.MustCompile(`^(?:nutze?|verwende|benutze?|use|run|invoke|call) (?:(?:bitte|nochmal|nochmals|dafür|dazu|jetzt|auch|gerne|ruhig|please) )*` + humanizerObject),
+		regexp.MustCompile(`^(?:probiere?|versuche?) (?:es |das )?(?:` + humanizerAgainDE + ` )?mit ` + humanizerObject + `(?: ` + humanizerAgainDE + `)?$`),
 		regexp.MustCompile(`^(?:haue?|jage?|schicke?|sende|lasse?|ziehe?|gib|bearbeite|überarbeite|formuliere|run|put|pass|send|feed|rewrite|process) (?:[^:]* )?` + humanizerVia),
 		regexp.MustCompile(`^(?:den|das|die|diesen|diese|dieses|alles) [^:,]*\b` + humanizerVia + ` ` + humanizerPassVerb + `$`),
 		regexp.MustCompile(`^` + humanizerObject + ` (?:bitte )?` + humanizerUseVerb + `$`),
@@ -233,6 +245,10 @@ func humanizerInstruction(text string) humanizerPermission {
 		}
 		for _, sentence := range humanizerBoundary.Split(line, -1) {
 			if !humanizerName.MatchString(sentence) {
+				// A qualification can follow a request in a separate sentence.
+				if permission == humanizerAllowed && humanizerPermissionDE.MatchString(sentence) && humanizerLimit.MatchString(sentence) {
+					return humanizerWithheld
+				}
 				continue
 			}
 			if humanizerLimit.MatchString(sentence) {
@@ -250,6 +266,9 @@ func humanizerInstruction(text string) humanizerPermission {
 }
 
 func humanizerCommand(sentence string) bool {
+	if humanizerRetryDE.MatchString(sentence) || humanizerTimedRequestDE.MatchString(sentence) {
+		return true
+	}
 	command := humanizerLead.ReplaceAllString(sentence, "")
 	if prefix := humanizerPleaseDE.FindString(command); prefix != "" {
 		command = "du darfst " + strings.TrimSuffix(strings.TrimPrefix(command, prefix), "?")

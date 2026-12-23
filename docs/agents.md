@@ -30,6 +30,10 @@ checkout and its configured network permissions. See
 Request or allow the external Humanizer in your message or in an answer to a
 clarifying question. For example, “Run this draft through the Humanizer” covers
 all batches for that request, including later turns of the same active goal.
+Zentrale keeps the latest applicable instruction from delivered user messages
+when the same goal resumes after an interruption. This includes withdrawals.
+Cancelling a queued message before delivery leaves permission unchanged.
+An unrelated goal needs its own request.
 A simple “yes” also works when the question specifically asks whether to use
 the Humanizer. You can withdraw permission at any time for subsequent calls.
 Without permission the tool returns an error to the agent before sending text.
