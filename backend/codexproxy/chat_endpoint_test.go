@@ -91,31 +91,27 @@ func TestChatToolRoundTrip(t *testing.T) {
 	}
 }
 
-// The real App Server calls the loopback bridge and receives a tool result.
-// Only the paid provider SDK is replaced, at its stdin/stdout boundary.
-func TestChatProviderCodexToolTurn(t *testing.T) {
-	codextest.Require(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
-	defer cancel()
-	dir := t.TempDir()
-	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
-	python, err := exec.LookPath("python3")
+func TestChatGoalHistory(t *testing.T) {
+	goal := wireObject{"type": "function_call_output", "namespace": "agent", "name": "goal_objective", "output": "Saved objective"}
+	request := wireObject{"input": []any{goal, wireObject{"role": "user", "content": "Continue"}}}
+	body, _, err := translateRequest(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.MkdirAll(filepath.Join(dir, "venv/bin"), 0700); err != nil {
-		t.Fatal(err)
+	messages := body["messages"].([]wireObject)
+	if len(messages) != 2 || messages[0]["role"] != "user" || messages[0]["content"] != "Saved objective" || messages[1]["content"] != "Continue" {
+		t.Fatal(messages)
 	}
-	if err = os.Symlink(python, filepath.Join(dir, "venv/bin/python")); err != nil {
-		t.Fatal(err)
+	goal["namespace"] = "other"
+	if _, _, err := translateRequest(request); err == nil {
+		t.Fatal("accepted an unrelated tool result without a call ID")
 	}
-	err = os.WriteFile(filepath.Join(dir, "lebrel.py"), []byte(`
-import json, os, sys
-data = json.load(sys.stdin)
-assert data["apiKey"] == "fixture-only-key" and data["kind"] == "lebrel"
-assert "fixture-only-key" not in repr(os.environ) + repr(sys.argv) + repr(data["body"])
-body = data["body"]
-assert body["stream"] is False
+}
+
+// The real App Server calls the loopback bridge and receives a tool result.
+// Only the paid provider SDK is replaced, at its stdin/stdout boundary.
+func TestChatProviderCodexToolTurn(t *testing.T) {
+	ctx, client := startFixtureChat(t, `
 assert any(tool["function"]["name"] == "read_fixture" for tool in body["tools"])
 if any("fixture-result" in str(m["content"]) for m in body["messages"] if m["role"] == "tool"):
     message = {"role":"assistant","content":"fixture-finished"}
@@ -123,23 +119,9 @@ elif body["messages"][-1]["role"] == "system" and "discarded before execution" i
     message = {"role":"assistant","tool_calls":[{"id":"call1","type":"function","function":{"name":"read_fixture","arguments":"{}"}}]}
 else:
     message = {"role":"assistant","tool_calls":[{"id":"bad","type":"function","function":{"name":"read_fixture","arguments":"{"}}]}
-print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage":{"prompt_tokens":11,"completion_tokens":3}}}))
-`), 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := testChatHome(t)
-	client, err := StartSession(ctx, Session{Directory: home, Provider: domain.Provider{Kind: "lebrel", Credential: "fixture-only-key", OwnerID: "user"}, Model: domain.LanguageModel{ID: "lebrel/deepseek-v4.1-flash-uncensored"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
-	if err != nil || strings.Contains(string(data), "fixture-only-key") || strings.Contains(string(data), "api.lebrel.ai") {
-		t.Fatal("invalid local configuration", err)
-	}
+`)
 	var thread struct{ Thread struct{ ID string } }
-	err = client.Call(ctx, "thread/start", wireObject{"environments": []string{}, "dynamicTools": []wireObject{{"name": "read_fixture", "description": "Read fixture", "inputSchema": wireObject{"type": "object", "properties": wireObject{}}}}}, &thread)
+	err := client.Call(ctx, "thread/start", wireObject{"environments": []string{}, "dynamicTools": []wireObject{{"name": "read_fixture", "description": "Read fixture", "inputSchema": wireObject{"type": "object", "properties": wireObject{}}}}}, &thread)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +141,82 @@ print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage"
 	})
 	if err != nil || calls != 1 || !finished {
 		t.Fatalf("calls=%d finished=%v err=%v", calls, finished, err)
+	}
+}
+
+func startFixtureChat(t *testing.T, model string) (context.Context, *Client) {
+	t.Helper()
+	codextest.Require(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	t.Cleanup(cancel)
+	dir := t.TempDir()
+	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Join(dir, "venv/bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(python, filepath.Join(dir, "venv/bin/python")); err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, "lebrel.py"), []byte(`
+import json, os, sys
+data = json.load(sys.stdin)
+assert data["apiKey"] == "fixture-only-key" and data["kind"] == "lebrel"
+assert "fixture-only-key" not in repr(os.environ) + repr(sys.argv) + repr(data["body"])
+body = data["body"]
+assert body["stream"] is False
+`+model+`
+print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage":{"prompt_tokens":11,"completion_tokens":3}}}))
+`), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := testChatHome(t)
+	client, err := StartSession(ctx, Session{Directory: home, Provider: domain.Provider{Kind: "lebrel", Credential: "fixture-only-key", OwnerID: "user"}, Model: domain.LanguageModel{ID: "lebrel/deepseek-v4.1-flash-uncensored"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil || strings.Contains(string(data), "fixture-only-key") || strings.Contains(string(data), "api.lebrel.ai") {
+		t.Fatal("invalid local configuration", err)
+	}
+	return ctx, client
+}
+
+func TestChatProviderNativeGoalContext(t *testing.T) {
+	ctx, client := startFixtureChat(t, `
+for m in body["messages"]:
+    if m["role"]=="tool" and not m.get("tool_call_id"):
+        print(json.dumps({"status":400}))
+        sys.exit()
+seen = any("fixture-objective" in str(m["content"]) for m in body["messages"])
+message = {"role":"assistant","content":"goal-carried" if seen else "stage-one"}
+`)
+	var thread struct{ Thread struct{ ID string } }
+	err := client.Call(ctx, "thread/start", wireObject{"environments": []string{}}, &thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Steering = &TurnSteering{AfterStart: func(ctx context.Context) error {
+		return client.Call(ctx, "thread/goal/set", wireObject{"threadId": thread.Thread.ID, "objective": "fixture-objective", "status": "active", "origin": "automatic"}, nil)
+	}}
+	finished := false
+	handle := func(_ context.Context, m Message) error {
+		if m.Method == "item/completed" && strings.Contains(string(m.Params), "goal-carried") {
+			finished = true
+		}
+		return client.Reject(m)
+	}
+	if err := client.Turn(ctx, thread.Thread.ID, wireObject{"input": []wireObject{{"type": "text", "text": "Work on a fixture."}}}, handle); err != nil {
+		t.Fatal(err)
+	}
+	followed, err := client.FollowGoalTurn(ctx, thread.Thread.ID, func() bool { return true }, func() {}, handle)
+	if err != nil || !followed || !finished {
+		t.Fatalf("followed=%v finished=%v err=%v", followed, finished, err)
 	}
 }
 

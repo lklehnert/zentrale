@@ -192,6 +192,16 @@ func translateRequest(request wireObject) (wireObject, chatTools, error) {
 			if err != nil {
 				return nil, nil, err
 			}
+			// Codex injects the active goal into resumed turns as a named
+			// context item. It has no preceding tool call. Chat Completions
+			// requires a matching call ID for every message with role tool.
+			if strings.TrimSpace(wireText(item["call_id"])) == "" {
+				if item["type"] != "function_call_output" || item["namespace"] != "agent" || item["name"] != "goal_objective" {
+					return nil, nil, errors.New("tool output without a call ID")
+				}
+				messages = append(messages, wireObject{"role": "user", "content": content})
+				continue
+			}
 			messages = append(messages, wireObject{"role": "tool", "tool_call_id": item["call_id"], "content": content})
 		case "additional_tools":
 			if err := tools.add(wireArray(item["tools"]), "", &definitions); err != nil {
