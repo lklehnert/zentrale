@@ -6,6 +6,7 @@ import (
 )
 
 func TestConfigFromEnv(t *testing.T) {
+	t.Setenv("ZENTRALE_OIDC_DIRECT", "false")
 	settings := map[string]string{
 		"ZENTRALE_OIDC_ISSUER":        "https://idp.test/tenant",
 		"ZENTRALE_OIDC_CLIENT_ID":     testClientID,
@@ -35,6 +36,19 @@ func TestConfigFromEnv(t *testing.T) {
 				t.Fatalf("partial configuration returned enabled=%t, err=%v", enabled, err)
 			}
 		})
+	}
+	t.Setenv("ZENTRALE_OIDC_DIRECT", "true")
+	if config, enabled, err := ConfigFromEnv(); err != nil || !enabled || !config.Direct {
+		t.Fatal("direct OIDC was not enabled", err)
+	}
+	t.Setenv("ZENTRALE_OIDC_ISSUER", "http://localhost:9000")
+	if _, _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("accepted a cleartext issuer on the direct route")
+	}
+	t.Setenv("ZENTRALE_OIDC_ISSUER", settings["ZENTRALE_OIDC_ISSUER"])
+	t.Setenv("ZENTRALE_OIDC_DIRECT", "maybe")
+	if _, _, err := ConfigFromEnv(); err == nil {
+		t.Fatal("accepted an invalid direct route setting")
 	}
 }
 

@@ -39,6 +39,9 @@ ZENTRALE_OIDC_CLIENT_SECRET=…
 ZENTRALE_OIDC_REDIRECT_URL=https://zentrale.example.org/auth/oidc/callback
 ```
 
+If your internal issuer is unreachable through WireGuard, configure
+[direct OIDC](vpn-and-private-chats.md#direct-oidc) before enabling the VPN.
+
 Sign in before opening the installation to other users. The first verified identity becomes the administrator. After bootstrap, the first successful login from each new identity creates a regular account. Zentrale matches sign-ins using the configured issuer and the OIDC subject (`sub`). Automatic enrollment uses a valid, available `preferred_username` from the provider. Zentrale generates a local username when the claim is missing, invalid, or already in use. Administrators can still pre-enroll accounts with a verified username and OIDC subject. An initialized database cannot switch authentication mode or OIDC issuer without an explicit migration.
 
 Administrators manage accounts, project creation permission, provider/model availability, and monthly UTC token and USD budgets in **Admin settings**. A limit of zero means unlimited. Usage is recorded separately for uncached input, cached input, cache writes, and output. The admin-only **Usage** page shows shared providers and distinguishes known charges from estimates and missing pricing. Hover a segment or focus it with the keyboard to see its value. Usage from personal providers still counts toward budgets. Project activity counts toward the creator's budget, even when a member ran it. Budget enforcement uses reported or estimated model usage; it does not cap charges that happen outside Zentrale.

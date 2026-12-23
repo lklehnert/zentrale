@@ -3,8 +3,10 @@ package oidc
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	coreoidc "github.com/coreos/go-oidc/v3/oidc"
+	"github.com/lklehnert/zentrale/internal/directtcp"
 	"golang.org/x/oauth2"
 )
 
@@ -66,6 +69,9 @@ func New(ctx context.Context, config Config) (*Client, error) {
 			httpClient.Timeout = configured.Timeout
 		}
 	}
+	if config.Direct {
+		httpClient.Transport = issuerTransport(issuer, httpClient.Transport)
+	}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	ctx = coreoidc.ClientContext(ctx, httpClient)
 	provider, err := coreoidc.NewProvider(ctx, config.Issuer)
@@ -73,7 +79,7 @@ func New(ctx context.Context, config Config) (*Client, error) {
 		return nil, fmt.Errorf("OIDC provider discovery failed: %w", err)
 	}
 
-	endpoint, err := verifiedEndpoint(provider, issuer, config.Issuer)
+	endpoint, err := verifiedEndpoint(provider, issuer, config)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +107,36 @@ func New(ctx context.Context, config Config) (*Client, error) {
 	}, nil
 }
 
-func verifiedEndpoint(provider *coreoidc.Provider, issuer *url.URL, expectedIssuer string) (oauth2.Endpoint, error) {
+func httpsAddress(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// Keep this client's connections separate from ordinary provider requests.
+// Only TLS trust roots carry over, never proxy settings or custom dialers.
+func issuerTransport(issuer *url.URL, base http.RoundTripper) *http.Transport {
+	address := httpsAddress(issuer)
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, target string) (net.Conn, error) {
+			if !strings.EqualFold(target, address) {
+				return nil, errors.New("direct OIDC connection outside issuer origin")
+			}
+			return directtcp.DialContext(ctx, network, address)
+		},
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: providerTimeout,
+		ForceAttemptHTTP2:   true,
+	}
+	if original, ok := base.(*http.Transport); ok && original.TLSClientConfig != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: original.TLSClientConfig.RootCAs}
+	}
+	return tr
+}
+
+func verifiedEndpoint(provider *coreoidc.Provider, issuer *url.URL, config Config) (oauth2.Endpoint, error) {
 	var discovery struct {
 		Issuer           string   `json:"issuer"`
 		JWKSURL          string   `json:"jwks_uri"`
@@ -111,7 +146,7 @@ func verifiedEndpoint(provider *coreoidc.Provider, issuer *url.URL, expectedIssu
 		return oauth2.Endpoint{}, errors.New("invalid OIDC provider metadata")
 	}
 
-	if discovery.Issuer != expectedIssuer {
+	if discovery.Issuer != config.Issuer {
 		return oauth2.Endpoint{}, errors.New("OIDC discovery returned a different issuer")
 	}
 
@@ -124,6 +159,11 @@ func verifiedEndpoint(provider *coreoidc.Provider, issuer *url.URL, expectedIssu
 		u, err := parseWebURL(field.value)
 		if err != nil || (issuer.Scheme == "https" && u.Scheme != "https") {
 			return oauth2.Endpoint{}, fmt.Errorf("invalid OIDC discovery URL for %s", field.name)
+		}
+		// The browser visits the authorization URL. Only the server-side
+		// back channel gets the direct route.
+		if config.Direct && field.name != "authorization_endpoint" && httpsAddress(u) != httpsAddress(issuer) {
+			return oauth2.Endpoint{}, fmt.Errorf("direct OIDC requires %s on the issuer origin", field.name)
 		}
 	}
 

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lklehnert/zentrale/internal/directtcp"
 )
 
 const (
@@ -18,7 +20,7 @@ const (
 )
 
 var shareHTTPClient = newShareClient((&net.Dialer{Timeout: dialTimeout}).DialContext)
-var directHTTPClient = newShareClient(dialDirect)
+var directHTTPClient = newShareClient(directtcp.DialContext)
 
 func (s *Share) httpClient() *http.Client {
 	if s.directRoute() {

@@ -20,6 +20,7 @@ needs `/dev/kvm` and its numeric group in `KVM_GID`.
    existing routes and DNS in place. A handshake cannot establish whether
    private OIDC, SSH, DNS or provider endpoints will be reachable. Verify
    this before enabling the tunnel, especially for OIDC-only deployments.
+   For an internal sign-in service, see [Direct OIDC](#direct-oidc).
    **Save only** stores an inactive profile. Outbound traffic stays direct
    until you explicitly enable the VPN.
 3. **Enable VPN** verifies the peer and installs a kill switch before switching
@@ -56,6 +57,23 @@ DomainShare, WebDAV, SFTP or SMB share to opt out. The dialer runs as UID 10002
 in its own filesystem with the original Docker resolver. It opens TCP sockets
 for those requests through the main routing table. An unavailable dialer fails
 the request. Keep the dialer socket private to Zentrale.
+
+### Direct OIDC
+
+If the VPN cannot reach an internal identity provider, set
+`ZENTRALE_OIDC_DIRECT=true` on the Zentrale service and recreate the container
+before enabling the tunnel. Verify sign-in and restart with the VPN active.
+The default is `false`.
+
+This setting sends discovery, authorization code exchange and signing key
+requests through the isolated dialer using the original DNS and route. The
+issuer must use HTTPS. The token and JWKS endpoints must use the same host
+and port as the issuer. Certificate and issuer checks still apply. The
+browser handles the authorization URL separately. A failed direct connection
+stops the request without switching routes. Model requests, VM traffic and
+other destinations retain their existing routing policies.
+
+### VM routing and the isolated worker
 
 The Codex App Server has only loopback in its worker. Zentrale connects to the
 configured model and search providers. VM commands can use the network for

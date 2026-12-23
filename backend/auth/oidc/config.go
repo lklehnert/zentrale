@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ type Config struct {
 	ClientID     string
 	ClientSecret string
 	RedirectURL  string
+	Direct       bool
 }
 
 // ConfigFromEnv reports whether OpenID Connect is configured. An incomplete
@@ -26,6 +28,13 @@ func ConfigFromEnv() (Config, bool, error) {
 		ClientID:     os.Getenv("ZENTRALE_OIDC_CLIENT_ID"),
 		ClientSecret: os.Getenv("ZENTRALE_OIDC_CLIENT_SECRET"),
 		RedirectURL:  os.Getenv("ZENTRALE_OIDC_REDIRECT_URL"),
+	}
+	if raw := os.Getenv("ZENTRALE_OIDC_DIRECT"); raw != "" {
+		direct, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, true, errors.New("ZENTRALE_OIDC_DIRECT must be true or false")
+		}
+		config.Direct = direct
 	}
 	if config == (Config{}) {
 		return Config{}, false, nil
@@ -55,6 +64,9 @@ func (c Config) validate() (*url.URL, *url.URL, error) {
 	}
 	if issuer.RawQuery != "" || issuer.ForceQuery {
 		return nil, nil, errors.New("ZENTRALE_OIDC_ISSUER must not contain a query")
+	}
+	if c.Direct && issuer.Scheme != "https" {
+		return nil, nil, errors.New("ZENTRALE_OIDC_DIRECT requires an HTTPS issuer")
 	}
 
 	redirect, err := parseWebURL(c.RedirectURL)

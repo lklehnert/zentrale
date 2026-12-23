@@ -7,11 +7,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,11 +46,19 @@ type mockGrant struct {
 }
 
 func newMockProvider(t *testing.T, metadataOverride map[string]any) *mockProvider {
+	return mockProviderWithRoute(t, metadataOverride, nil)
+}
+
+func mockProviderWithRoute(t *testing.T, metadataOverride map[string]any, direct net.Listener) *mockProvider {
 	t.Helper()
 	trusted := newMockSigningKey(t)
 	untrusted := newMockSigningKey(t)
 	m := &mockProvider{}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if direct != nil {
+			// Exercise all three connections independently.
+			w.Header().Set("Connection", "close")
+		}
 		if r.URL.Path == "/tenant/token" {
 			m.token(w, r, trusted, untrusted)
 			return
@@ -74,10 +86,104 @@ func newMockProvider(t *testing.T, metadataOverride map[string]any) *mockProvide
 			http.NotFound(w, r)
 		}
 	}))
+	if direct != nil {
+		server.Listener.Close()
+		server.Listener = direct
+	}
+	server.StartTLS()
 	t.Cleanup(server.Close)
 	m.ctx = context.WithValue(t.Context(), oauth2.HTTPClient, server.Client())
 	m.config = Config{Issuer: server.URL + "/tenant", ClientID: testClientID, ClientSecret: testClientSecret, RedirectURL: testRedirect}
+	if direct != nil {
+		// The httptest certificate covers example.com. Only the Unix
+		// listener serves this issuer, with no external DNS or TCP access.
+		m.config.Issuer = "https://example.com/tenant"
+		m.config.Direct = true
+	}
 	return m
+}
+
+type directListener struct {
+	net.Listener
+	connections atomic.Int32
+}
+
+func (l *directListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	var size uint16
+	if err = binary.Read(conn, binary.BigEndian, &size); err == nil {
+		address := make([]byte, size)
+		if _, err = io.ReadFull(conn, address); err == nil && string(address) != "example.com:443" {
+			err = errors.New("unexpected direct OIDC destination")
+		}
+	}
+	if err == nil {
+		_, err = conn.Write([]byte{1})
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	l.connections.Add(1)
+	return conn, nil
+}
+
+func directProvider(t *testing.T, override map[string]any) (*mockProvider, *directListener) {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "direct.sock")
+	t.Setenv("ZENTRALE_SHARE_SOCKET", socket)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := &directListener{Listener: listener}
+	return mockProviderWithRoute(t, override, direct), direct
+}
+
+func TestDirectOIDCFlow(t *testing.T) {
+	m, direct := directProvider(t, nil)
+	client, err := New(m.ctx, m.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, cookie := startTestFlow(t, client)
+	identity, err, _ := callTestCallback(client, m.issueGrant(query, nil, false, false), cookie)
+	if err != nil || identity.Subject != "stable-user-id" || direct.connections.Load() != 3 {
+		t.Fatalf("discovery, exchange and JWKS connections = %d, error = %v", direct.connections.Load(), err)
+	}
+	if _, err := New(t.Context(), m.config); err == nil {
+		t.Fatal("accepted an untrusted TLS certificate")
+	}
+}
+
+func TestDirectOIDCRejectsOtherDestinations(t *testing.T) {
+	for key, value := range map[string]string{
+		"token_endpoint": "https://other.invalid/token",
+		"jwks_uri":       "https://example.com:9443/keys",
+	} {
+		t.Run(key, func(t *testing.T) {
+			m, direct := directProvider(t, map[string]any{key: value})
+			if _, err := New(m.ctx, m.config); err == nil || !strings.Contains(err.Error(), key) || direct.connections.Load() != 1 {
+				t.Fatal("expected discovery to reject the off-origin endpoint", err)
+			}
+		})
+	}
+}
+
+func TestOIDCRoutesStaySeparate(t *testing.T) {
+	m := newMockProvider(t, nil)
+	t.Setenv("ZENTRALE_SHARE_SOCKET", filepath.Join(t.TempDir(), "missing.sock"))
+	if _, err := New(m.ctx, m.config); err != nil {
+		t.Fatal("default OIDC route required the direct socket", err)
+	}
+	m.config.Direct = true
+	if _, err := New(m.ctx, m.config); err == nil {
+		t.Fatal("direct OIDC fell back to the default route")
+	}
 }
 
 func newMockSigningKey(t *testing.T) *ecdsa.PrivateKey {
