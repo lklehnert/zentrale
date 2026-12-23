@@ -14,7 +14,11 @@ docker run -d --name zentrale-wg --network zentrale-wg-ci --cap-add NET_ADMIN --
   --security-opt apparmor:unconfined --sysctl net.ipv4.conf.all.rp_filter=2 \
   -p 127.0.0.1:18083:8080 zentrale:ci
 url=http://127.0.0.1:18083/
-curl --retry 30 --retry-connrefused --retry-delay 1 --max-time 3 -fsS "$url" >/dev/null
+wait_for_zentrale() {
+  # Docker can reset accepted connections until the web listener opens.
+  curl --retry 30 --retry-all-errors --retry-delay 1 --max-time 3 -fsS "$url" >/dev/null
+}
+wait_for_zentrale
 python3 - <<'PY'
 import http.cookiejar, json, subprocess, urllib.request
 
@@ -54,7 +58,7 @@ for action,state in [('probe','verified'),('save','off'),('enable','active'),('d
 PY
 # Restore the encrypted policy before the web listener opens.
 docker restart zentrale-wg >/dev/null
-curl --retry 30 --retry-connrefused --retry-delay 1 --max-time 3 -fsS "$url" >/dev/null
+wait_for_zentrale
 docker exec zentrale-wg sh -ec '
   grep -Eq "^Uid:[[:space:]]+10001" /proc/1/status
   grep -Eq "^CapEff:[[:space:]]+0+$" /proc/1/status
