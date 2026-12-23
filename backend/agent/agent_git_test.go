@@ -22,7 +22,7 @@ import (
 
 func TestAgentGitUsesExistingSSHIdentityForPushAndFetch(t *testing.T) {
 	environment := append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-	shell := shellPeerHandler("/bin/sh", environment)
+	shell := shellPeerWithContext(t.Context(), "/bin/sh", environment)
 	engine, record, project := executionTestEngine(t, nil, shell)
 	if err := os.MkdirAll(project.Directory, 0700); err != nil {
 		t.Fatal(err)

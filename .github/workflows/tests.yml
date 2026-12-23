@@ -32,12 +32,19 @@ jobs:
       - run: docker build --target inference-test .
 
   backend:
-    name: Backend and Python
+    name: Backend · ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [agent-1, agent-2, agent-3, other]
     runs-on: ubuntu-24.04
     # The Ubuntu runner's archive DNS has repeatedly failed before tests.
     # Match the production build's Debian toolchain instead of changing DNS,
     # disabling package signatures, or silently skipping native dependencies.
-    container: golang:1.27.3-bookworm
+    container:
+      image: golang:1.27.3-bookworm
+      # Private session tests require unswappable memory even on swap-enabled runners.
+      options: --memory=6g --memory-swap=6g
     timeout-minutes: 30
     defaults:
       run:
@@ -70,6 +77,7 @@ jobs:
           go mod download
           go mod verify
       - name: Check Go formatting
+        if: matrix.suite == 'other'
         run: |
           files=$(gofmt -l .)
           if [ -n "$files" ]; then
@@ -77,26 +85,45 @@ jobs:
             exit 1
           fi
       - name: Static analysis
+        if: matrix.suite == 'other'
         run: go vet ./...
       - name: Go tests with race detector
         id: go_tests
         shell: bash
-        run: go test -race -json -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/go-tests.jsonl"
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          if [[ "$SUITE" == other ]]; then
+            go list ./... > "$RUNNER_TEMP/packages"
+            grep -vxF "$(go list ./agent)" "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/other"
+            mapfile -t selection < "$RUNNER_TEMP/other"
+          else
+            # Partition the actual compiled test inventory, keeping subtests
+            # together. New tests join automatically. No duplicated packages.
+            go test -race -list '^(Test|Example|Fuzz)' ./agent > "$RUNNER_TEMP/inventory"
+            pattern=$(python3 ../.github/scripts/agent_shard.py "${SUITE#agent-}" 3 < "$RUNNER_TEMP/inventory")
+            selection=(-run "$pattern" ./agent)
+          fi
+          go test -race -json -count=1 -timeout=15m "${selection[@]}" | tee "$RUNNER_TEMP/go-tests.jsonl"
       - name: Verify explicit DuckDB to SQLite importer
+        if: matrix.suite == 'other'
         run: go test -tags duckdb_import ./datastore ./cmd/import-duckdb -run '^TestImport' -count=1 -timeout=2m
       - name: Annotate Go test failures
         if: ${{ !cancelled() && steps.go_tests.outcome == 'failure' }}
         run: python3 ../.github/scripts/report_go_tests.py "$RUNNER_TEMP/go-tests.jsonl"
       - name: Python tool and runtime tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'other' }}
         run: |
           python3 ../.github/scripts/run_python_tests.py discover -s ../.github/scripts -p 'test_*.py'
+          python3 ../.github/scripts/run_python_tests.py discover -s ../deploy/wireguard -p 'test_*.py'
           python3 ../.github/scripts/run_python_tests.py discover -s agent/scripts -p 'test_*.py'
           python3 ../.github/scripts/run_python_tests.py discover -s remote/scripts -p 'test_*.py'
           python3 ../.github/scripts/run_python_tests.py discover -s remote/microvm -p 'test_*.py'
       - name: Build backend
+        if: matrix.suite == 'other'
         run: go build ./...
       - name: Measure complete conversation bootstrap with large history
+        if: matrix.suite == 'other'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -107,6 +134,7 @@ jobs:
             esac
           done < "$RUNNER_TEMP/bootstrap-benchmark.txt"
       - name: Measure resource JSON projection and lookup query plans
+        if: matrix.suite == 'other'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -116,6 +144,18 @@ jobs:
               BenchmarkResource*) printf '::notice title=Resource query benchmark::%s\n' "$line" ;;
             esac
           done < "$RUNNER_TEMP/resource-benchmark.txt"
+
+  backend-summary:
+    name: Backend and Python
+    needs: backend
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every backend shard
+        env:
+          RESULT: ${{ needs.backend.result }}
+        run: test "$RESULT" = success
 
   frontend:
     name: Browser shard ${{ matrix.shard }}/4
@@ -252,6 +292,8 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Exercise worker isolation and provider routing
         run: bash .github/scripts/test-codex-worker.sh
+      - name: Check WireGuard routing and inbound web access
+        run: bash .github/scripts/test-wireguard.sh
       - name: Smoke-test the non-root runtime image
         shell: bash
         run: |

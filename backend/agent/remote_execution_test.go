@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +22,10 @@ import (
 // Only test code executes a local shell. The application under test still sends
 // every operation through an authenticated SSH session to this isolated peer.
 func shellPeerHandler(shell string, environment []string) testssh.CommandHandler {
+	return shellPeerWithContext(context.Background(), shell, environment)
+}
+
+func shellPeerWithContext(parent context.Context, shell string, environment []string) testssh.CommandHandler {
 	return func(command string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// This is a shell fixture, not a managed-VM integration target. Do not
 		// let the test host's KVM availability boot real VMs during an auto
@@ -33,7 +38,7 @@ func shellPeerHandler(shell string, environment []string) testssh.CommandHandler
 		// This peer also hosts persistent stdio MCP servers across several
 		// reviewed calls. Bound hung fixtures without imposing a ten-second
 		// session lifetime on slower or emulated test environments.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(parent, time.Minute)
 		defer cancel()
 
 		arguments := []string{"-c", command}
@@ -43,6 +48,11 @@ func shellPeerHandler(shell string, environment []string) testssh.CommandHandler
 		}
 
 		process := exec.CommandContext(ctx, shell, arguments...)
+		// SSH cleanup waits for all handlers. A Git helper can outlive its
+		// shell and keep stdout/stderr open, blocking Cmd.Wait indefinitely.
+		process.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		process.Cancel = func() error { return syscall.Kill(-process.Process.Pid, syscall.SIGKILL) }
+		process.WaitDelay = 2 * time.Second
 		process.Env = environment
 		process.Stdout, process.Stderr = stdout, stderr
 		input, err := process.StdinPipe()
