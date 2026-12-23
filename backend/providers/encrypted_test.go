@@ -50,6 +50,22 @@ func TestNoPlaintextFallback(t *testing.T) {
 	}
 }
 
+func TestSDKOnlyAcceptsPreviewFramesBeforeFinalReply(t *testing.T) {
+	const preview = "{\"preview\":\"Hi\\n\"}\n"
+	const reply = `{"status":200,"result":{"choices":[]}}`
+	var received string
+	appendText := func(text string) { received += text }
+	data, err := readSDKReply(strings.NewReader(preview+reply), 128, appendText)
+	if err != nil || string(data) != reply || received != "Hi\n" {
+		t.Fatal(string(data), received, err)
+	}
+	for _, invalid := range []string{preview, preview + reply + "\n" + reply, strings.Repeat(preview, 9) + reply, "malformed\n" + reply} {
+		if _, err := readSDKReply(strings.NewReader(invalid), 128, appendText); err == nil {
+			t.Fatal("accepted invalid framing")
+		}
+	}
+}
+
 func TestProviderRequestPrivacy(t *testing.T) {
 	for _, kind := range []string{"openrouter", "commandcode", "litellm", "computecheap"} {
 		t.Run(kind, func(t *testing.T) {

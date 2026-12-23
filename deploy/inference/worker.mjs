@@ -1,6 +1,13 @@
+import { once } from "node:events";
 import { redPill, nearAI, privatemode } from "./clients.mjs";
 
-// stdout is exclusively the result pipe. SDK errors can include request data.
+// Only RedPill may emit newline-delimited preview frames. The final SDK
+// reply always extends to EOF. Never copy errors or raw SSE into the pipe.
+async function preview(text) {
+  if (!process.stdout.write(JSON.stringify({ preview: text }) + "\n"))
+    await once(process.stdout, "drain");
+}
+
 async function main() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -9,8 +16,10 @@ async function main() {
     const { tinfoilWeb } = await import("./tinfoil-web.mjs");
     return { status: 200, result: await tinfoilWeb(apiKey, body) };
   }
-  if (!apiKey || body.stream !== false || !body.model || !body.messages?.length)
-    throw new Error();
+  if (!apiKey || !body.model || !body.messages?.length) throw new Error();
+  if (kind === "redpill" && body.stream === true)
+    return { status: 200, result: await redPill(apiKey, body, preview) };
+  if (body.stream !== false) throw new Error();
   const run = new Map([
     ["redpill", redPill],
     ["nearai", nearAI],

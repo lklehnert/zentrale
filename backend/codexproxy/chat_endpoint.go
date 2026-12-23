@@ -138,7 +138,23 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response, err := complete.response(r.Context(), session, chat, tools)
+		// Native reviews, summaries and other internal requests must never
+		// appear in chat, even if they run on the same model. Require a main
+		// turn's Zentrale tools and exclude structured output and subagents.
+		_, shortChat := tools["attachment_read"]
+		_, project := tools["attachment_restore"]
+		attempt := complete
+		if session.BeginPreview != nil && session.Provider.Kind == "redpill" &&
+			!session.Side && !session.Temporary && model == session.Model.ID && model != session.ReviewerModelID &&
+			request["stream"] == true && chat["response_format"] == nil && (shortChat || project) &&
+			r.Header.Get("X-OpenAI-Subagent") == "" {
+			attempt = func(ctx context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
+				appendText, discard := session.BeginPreview()
+				defer discard()
+				return complete(providers.WithChatPreview(ctx, appendText), provider, body)
+			}
+		}
+		response, err := attempt.response(r.Context(), session, chat, tools)
 		if err != nil {
 			var failure *providers.HTTPError
 			if errors.As(err, &failure) {
@@ -203,7 +219,7 @@ func (complete chatCompletion) response(ctx context.Context, session Session, ch
 	}
 }
 
-// Emit no text or executable tool call until the complete reply has passed
+// Send no text or executable tool call to Codex until the complete reply has passed
 // the provider's authentication, decryption and receipt checks.
 func writeChatEvents(w http.ResponseWriter, response wireObject) {
 	w.Header().Set("Content-Type", "text/event-stream")

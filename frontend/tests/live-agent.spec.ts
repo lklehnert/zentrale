@@ -59,12 +59,31 @@ test("short chats show tool and VM phases and transient reasoning", async ({
     socket!.send(
       JSON.stringify({
         id: 0,
-        type: "response",
+        type: frame.preview ? "response_preview" : "response",
         agentId: chat.id,
         data: JSON.stringify({ ...draft, ...frame }),
       }),
     );
   };
+  const preview = { id: "redpill-preview", preview: true };
+  const article = page.getByRole("article", { name: "Live-Antwort" });
+  send({ ...preview, text: "Erster Teil" });
+  await expect(article).toContainText("Live-Vorschau");
+  await expect(article).toContainText("Erster Teil");
+  send({
+    ...preview,
+    snapshot: false,
+    revision: 1,
+    delta: " [Link](https://example.test/) ![Bild](https://example.test/p)",
+  });
+  await expect(article).toContainText("Erster Teil [Link]");
+  await expect(article.locator("a,img")).toHaveCount(0);
+  send({ ...preview, status: "failed", revision: 2 });
+  await expect(article).toHaveCount(0);
+  send({ ...preview, id: "retry", text: "Noch nicht bestätigt" });
+  await expect(article).toContainText("Noch nicht bestätigt");
+  send({ ...preview, id: "retry", status: "discarded", revision: 1 });
+  await expect(article).toHaveCount(0);
   send({ id: "thinking", reasoning: "text", text: "Erster Gedanke" });
   const thinking = page.getByRole("complementary", { name: "Denkt nach …" });
   await expect(thinking).toHaveText("Erster Gedanke");

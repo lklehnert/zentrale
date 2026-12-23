@@ -431,8 +431,9 @@ export class API {
           return;
         }
 
-        if (data.type === "response") {
+        if (data.type === "response" || data.type === "response_preview") {
           const frame: LiveResponse = JSON.parse(data.data);
+          if (data.type === "response_preview") frame.preview = true;
           const stream = frame.reasoning ? this.reasoning : this.responses;
           stream.receive(frame);
           return;
@@ -444,6 +445,7 @@ export class API {
       };
       socket.onclose = (event) => {
         if (!this.stopped && generation === this.connectionGeneration) {
+          this.responses.discardPreviews();
           this.reasoning.reset();
           if (event.code === SESSION_EXPIRED) {
             this.expireSession();
@@ -490,6 +492,7 @@ export class API {
   }
 
   disconnect() {
+    this.responses.discardPreviews();
     this.reasoning.reset();
     this.stopped = true;
     this.connectionGeneration++;

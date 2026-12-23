@@ -16,6 +16,7 @@ type LiveResponse struct {
 
 	Status    string `json:"status"`
 	Reasoning string `json:"reasoning,omitempty"`
+	Preview   bool   `json:"preview,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 }

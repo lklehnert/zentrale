@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -95,7 +96,7 @@ func runInferenceSDK(ctx context.Context, kind, apiKey string, body any, limit i
 	if err = cmd.Start(); err != nil {
 		return 0, errors.New("encrypted inference SDK unavailable")
 	}
-	data, err := io.ReadAll(io.LimitReader(out, limit+1))
+	data, err := readSDKReply(out, limit, chatPreview(ctx, kind))
 	if err != nil || int64(len(data)) > limit {
 		_ = cmd.Process.Kill()
 	}
@@ -114,4 +115,27 @@ func runInferenceSDK(ctx context.Context, kind, apiKey string, body any, limit i
 		return 0, errors.New("encrypted inference or attestation failed")
 	}
 	return 200, nil
+}
+
+// Only the final, EOF-terminated record is a result. Preview lines are
+// bounded independently and cannot supply status, tool calls or usage.
+func readSDKReply(out io.Reader, limit int64, preview func(string)) ([]byte, error) {
+	if preview == nil {
+		return io.ReadAll(io.LimitReader(out, limit+1))
+	}
+	source := &io.LimitedReader{R: out, N: 2*limit + 1}
+	reader := bufio.NewReader(source)
+	var previewBytes int64
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err == io.EOF && source.N > 0 && len(line) > 0 {
+			return line, nil
+		}
+		previewBytes += int64(len(line))
+		var frame struct{ Preview string }
+		if err != nil || previewBytes > limit || json.Unmarshal(line, &frame) != nil || frame.Preview == "" {
+			return nil, errors.New("invalid inference preview")
+		}
+		preview(frame.Preview)
+	}
 }

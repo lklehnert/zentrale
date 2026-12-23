@@ -59,9 +59,17 @@ The [isolated App Server](development.md#codex-app-server) and Zentrale
 process the conversation in cleartext. Only Zentrale connects to the provider.
 The encrypted channel starts at the backend. Model discovery uses HTTPS and
 sends no prompts. External tools, web searches, local history and billing
-metadata have separate privacy boundaries. Chat responses are buffered until
-verification succeeds, including tool calls. Failed verification stops the
-request. There is no plain HTTP API fallback.
+metadata have separate privacy boundaries. Zentrale waits for verification
+before saving a response or handing any text or tool calls to Codex. Failed
+verification stops the request. There is no plain HTTP API fallback.
+
+In RedPill main chats the browser can show a provisional plain-text preview.
+The SDK authenticates and decrypts each streamed event before Zentrale sends
+assistant text over the chat's authorized WebSocket. The preview excludes
+reasoning and tool arguments. It is held in memory and cleared when the
+attempt ends, including on failure, cancellation or correction. Links, media
+and Markdown render only in the verified response. A disconnected browser
+drops its preview and can receive a new snapshot when it reconnects.
 
 If a verified response contains an invalid tool call, Zentrale discards the
 entire response before executing any calls. When tools are enabled it asks

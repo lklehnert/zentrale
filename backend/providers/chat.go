@@ -7,6 +7,22 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+type chatPreviewKey struct{}
+
+// WithChatPreview requests transient assistant text from the authenticated
+// RedPill stream. Never use these fragments as model input or as a result.
+func WithChatPreview(ctx context.Context, appendText func(string)) context.Context {
+	return context.WithValue(ctx, chatPreviewKey{}, appendText)
+}
+
+func chatPreview(ctx context.Context, kind string) func(string) {
+	if kind != "redpill" {
+		return nil
+	}
+	appendText, _ := ctx.Value(chatPreviewKey{}).(func(string))
+	return appendText
+}
+
 func (client *HTTPClient) chat(ctx context.Context, request Request) (Result, error) {
 	messages := textMessages(request.Messages)
 	if request.System != "" {
@@ -60,7 +76,7 @@ func (client *HTTPClient) ChatCompletion(ctx context.Context, config domain.Prov
 		if config.Credential == "" || asString(body["model"]) == "" {
 			return nil, errors.New("an API key and a model are required")
 		}
-		body["stream"] = false
+		body["stream"] = chatPreview(ctx, config.Kind) != nil
 		if config.Kind == "lebrel" && body["reasoning_effort"] != nil {
 			delete(body, "reasoning_effort")
 			body["thinking"] = true

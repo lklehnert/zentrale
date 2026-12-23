@@ -102,6 +102,51 @@ func TestLiveResponsesAreTransientOrderedAndRecoverable(t *testing.T) {
 	}
 }
 
+func TestChatPreviewIsTransientAndClearedOnDiscard(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	events, closeEvents := engine.Subscribe()
+	defer closeEvents()
+	next := func(events <-chan domain.Event) domain.LiveResponse {
+		t.Helper()
+		for {
+			select {
+			case event := <-events:
+				if event.Type == "response_reset" {
+					continue
+				}
+				var frame domain.LiveResponse
+				if event.Type != "response_preview" || event.ID != 0 || decode(event.Data, &frame) != nil || !frame.Preview {
+					t.Fatal(event)
+				}
+				return frame
+			case <-time.After(2 * time.Second):
+				t.Fatal("no preview")
+			}
+		}
+	}
+	appendText, discard := engine.beginChatPreview(record.ID)
+	start := next(events)
+	appendText("provisional")
+	if frame := next(events); frame.Delta != "provisional" || frame.ID != start.ID || frame.Snapshot {
+		t.Fatal(frame)
+	}
+	reconnected, cancel := engine.Subscribe()
+	defer cancel()
+	if frame := next(reconnected); !frame.Snapshot || frame.Text != "provisional" {
+		t.Fatal(frame)
+	}
+	discard()
+	if frame := next(events); frame.Status == "running" || frame.Text != "" || frame.Delta != "" {
+		t.Fatal(frame)
+	}
+	appendText("late")
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	if len(engine.liveResponses) != 0 {
+		t.Fatal("discarded text still visible")
+	}
+}
+
 func TestCodexStreamsEachAssistantItemSeparately(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	turn := &codexTurnProjection{engine: engine, record: record, threadID: "thread", running: true}

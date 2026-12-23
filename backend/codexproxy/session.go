@@ -36,6 +36,8 @@ type Session struct {
 
 	// Verified but discarded generations never reach Codex's usage events.
 	RejectedToolUsage func(providers.Result) error
+	// One transient display per inference attempt, including corrections.
+	BeginPreview func() (appendText func(string), discard func())
 }
 
 func codexBinary() string {

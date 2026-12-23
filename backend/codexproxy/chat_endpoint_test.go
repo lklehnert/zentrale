@@ -144,6 +144,111 @@ else:
 	}
 }
 
+func TestRedPillPreviewWithNativeCodex(t *testing.T) {
+	codextest.Require(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
+	// Force the SDK to wait for the transient display before it may return
+	// the verified result. An EOF-buffered implementation would deadlock.
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	err := os.WriteFile(filepath.Join(dir, "node"), []byte(`#!/usr/bin/env python3
+import json, pathlib, sys, time
+body = json.load(sys.stdin)["body"]
+assert body["stream"] and any(t["function"]["name"] == "attachment_read" for t in body["tools"])
+print(json.dumps({"preview":"provisional"}), flush=True)
+ready = pathlib.Path(__file__).with_name("seen")
+for i in range(200):
+    if ready.exists(): break
+    time.sleep(0.01)
+assert ready.exists()
+json.dump({"status":200,"result":{"choices":[{"message":{"content":"verified result"}}]}}, sys.stdout)
+`), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discarded := make(chan struct{}, 1)
+	client, err := StartSession(ctx, Session{
+		Directory: testChatHome(t), Provider: domain.Provider{Kind: "redpill", Credential: "fixture"},
+		Model: domain.LanguageModel{ID: "deepseek/test"},
+		BeginPreview: func() (func(string), func()) {
+			return func(text string) {
+				if text != "provisional" || os.WriteFile(filepath.Join(dir, "seen"), nil, 0600) != nil {
+					t.Error("unexpected preview")
+				}
+			}, func() { discarded <- struct{}{} }
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var thread struct{ Thread struct{ ID string } }
+	tool := wireObject{"name": "attachment_read", "description": "Read attachment", "inputSchema": wireObject{"type": "object", "properties": wireObject{}}}
+	if err := client.Call(ctx, "thread/start", wireObject{"environments": []string{}, "dynamicTools": []wireObject{tool}}, &thread); err != nil {
+		t.Fatal(err)
+	}
+	verified := false
+	err = client.Turn(ctx, thread.Thread.ID, wireObject{"input": []wireObject{{"type": "text", "text": "test"}}}, func(_ context.Context, m Message) error {
+		if strings.Contains(string(m.Params), "provisional") {
+			t.Error("preview reached Codex")
+		}
+		if m.Method == "item/completed" && strings.Contains(string(m.Params), "verified result") {
+			verified = true
+		}
+		return client.Reject(m)
+	})
+	if err != nil || !verified || len(discarded) != 1 {
+		t.Fatal(err, verified, len(discarded))
+	}
+}
+
+func TestRedPillPreviewScopeAndVerificationFailure(t *testing.T) {
+	for _, scope := range []string{"main", "review", "structured", "nonstream", "side", "temporary", "subagent", "internal", "other-provider"} {
+		t.Run(scope, func(t *testing.T) {
+			opened, closed := 0, 0
+			session := Session{Provider: domain.Provider{Kind: "redpill"}, Model: domain.LanguageModel{ID: "main"},
+				ReviewerModelID: "review", Side: scope == "side", Temporary: scope == "temporary",
+				BeginPreview: func() (func(string), func()) {
+					opened++
+					return func(string) {}, func() { closed++ }
+				}}
+			if scope == "other-provider" {
+				session.Provider.Kind = "nearai"
+			}
+			body := wireObject{"model": "main", "input": "test", "stream": scope != "nonstream",
+				"tools": []wireObject{{"type": "function", "name": "attachment_restore"}}}
+			switch scope {
+			case "review":
+				body["model"] = "review"
+			case "internal":
+				delete(body, "tools")
+			case "structured":
+				body["text"] = wireObject{"format": wireObject{"type": "json_object"}}
+			}
+			raw, _ := json.Marshal(body)
+			r := httptest.NewRequest("POST", "/responses", strings.NewReader(string(raw)))
+			r.Header.Set("Authorization", "Bearer token")
+			if scope == "subagent" {
+				r.Header.Set("X-OpenAI-Subagent", "review")
+			}
+			w := httptest.NewRecorder()
+			handler := chatHandler(session, "token", func(context.Context, domain.Provider, wireObject) (wireObject, error) {
+				return wireObject{"choices": []any{wireObject{"message": wireObject{"content": "unverified"}}}}, errors.New("bad receipt")
+			})
+			handler.ServeHTTP(w, r)
+			want := 0
+			if scope == "main" {
+				want = 1
+			}
+			if opened != want || closed != want || w.Code != 502 || strings.Contains(w.Body.String(), "unverified") || strings.Contains(w.Body.String(), "data:") {
+				t.Fatal(opened, closed, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func startFixtureChat(t *testing.T, model string) (context.Context, *Client) {
 	t.Helper()
 	codextest.Require(t)

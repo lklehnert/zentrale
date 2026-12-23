@@ -122,6 +122,11 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 			return engine.recordCodexUsage(record, config, usage)
 		},
 	}
+	if !mailTurn && config.Provider.Kind == "redpill" {
+		session.BeginPreview = func() (func(string), func()) {
+			return engine.beginChatPreview(record.ID)
+		}
+	}
 	providerSearch, providerFetch := session.ProviderWebTools()
 	if err := engine.codexMCP(record, &session, workspace.sshTunnel, web); err != nil {
 		return err

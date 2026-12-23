@@ -5,9 +5,10 @@ export type LiveResponse = {
   delta?: string;
   revision: number;
   snapshot: boolean;
-  status: "running" | "completed" | "failed" | "interrupted";
+  status: "running" | "completed" | "failed" | "interrupted" | "discarded";
   createdAt: string;
   reasoning?: "text" | "summary";
+  preview?: boolean;
 };
 
 // Keep token frames out of the query cache. Each mounted response subscribes
@@ -59,6 +60,11 @@ export class LiveResponses {
       return;
     }
 
+    if (update.preview && update.status !== "running") {
+      this.acknowledge(update.agentId, update.id);
+      return;
+    }
+
     if (update.reasoning) {
       if (update.status !== "running") {
         this.acknowledge(update.agentId, update.id);
@@ -89,6 +95,12 @@ export class LiveResponses {
     clearTimeout(this.expirations.get(agentId));
     this.expirations.delete(agentId);
     this.notify(agentId);
+  }
+
+  discardPreviews() {
+    for (const [agentId, frame] of this.responses) {
+      if (frame.preview) this.acknowledge(agentId, frame.id);
+    }
   }
 
   reset() {

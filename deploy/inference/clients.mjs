@@ -4,7 +4,7 @@ const acceptedComposeHashes = [
   "13af36ec0cfa0862bed46d765e7a0a9e2a77e18e91f084922677b250cb146641",
 ];
 
-export async function redPill(apiKey, body) {
+export async function redPill(apiKey, body, preview) {
   const { connectAci } = await import("@phala/aci-verifier/node");
   const { reportTranscript, E2EE_V2_1_X25519 } =
     await import("@phala/aci-verifier");
@@ -27,17 +27,18 @@ export async function redPill(apiKey, body) {
       acceptedComposeHashes,
       channel: { e2ee: E2EE_V2_1_X25519 },
     });
-    return await redPillExchange(aci, transcript, apiKey, body);
+    return await redPillExchange(aci, transcript, apiKey, body, preview);
   } finally {
     await aci.close();
   }
 }
 
-export async function redPillExchange(aci, transcript, apiKey, body) {
+export async function redPillExchange(aci, transcript, apiKey, body, preview) {
   const { createE2eeFetch } = await import("@phala/aci-verifier");
   const send = createE2eeFetch({ transcript, fetch: aci.fetch });
   const payload = {
     ...body,
+    ...(body.stream ? { stream_options: { include_usage: true } } : {}),
     provider: {
       aci_verified: true,
       zdr: true,
@@ -56,9 +57,116 @@ export async function redPillExchange(aci, transcript, apiKey, body) {
   });
   if (!response.ok)
     throw Object.assign(new Error(), { status: response.status });
-  const result = await response.json();
+  const result = body.stream
+    ? await readRedPillStream(response.body, preview)
+    : await response.json();
   await verifyRedPillReceipt(await aci.verifyReceipt(), payload);
   return result;
+}
+
+// Only consume the normalized SSE returned by createE2eeFetch. The SDK
+// authenticates each event and decrypts individual fields. Only assistant
+// content can use the transient preview pipe. The caller still verifies
+// the complete wire exchange before returning the assembled result.
+export async function readRedPillStream(stream, preview) {
+  const message = { role: "assistant", content: "" };
+  const calls = [];
+  let pending = "",
+    bytes = 0,
+    done = false,
+    finish,
+    usage,
+    id;
+  for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 64 * 1024 * 1024) throw new Error("Oversized stream");
+    pending += chunk;
+    let end;
+    while ((end = pending.indexOf("\n\n")) !== -1) {
+      const event = pending.slice(0, end);
+      pending = pending.slice(end + 2);
+      if (done || !event.startsWith("data: ")) throw new Error("Invalid SSE");
+      if (event === "data: [DONE]") {
+        done = true;
+        continue;
+      }
+      const part = JSON.parse(event.slice(6));
+      id ??= part.id;
+      if (
+        typeof id !== "string" ||
+        !id ||
+        part.id !== id ||
+        part.error ||
+        !Array.isArray(part.choices) ||
+        part.choices.length > 1
+      )
+        throw new Error("Invalid completion chunk");
+      if (part.usage != null) usage = part.usage;
+      if (!part.choices.length && part.usage) continue;
+      const choice = part.choices[0];
+      if (finish || choice.index !== 0 || choice.error)
+        throw new Error("Unexpected completion choice");
+      const delta = choice.delta ?? {};
+      if (
+        (delta.role != null && delta.role !== "assistant") ||
+        delta.function_call != null
+      )
+        throw new Error("Unexpected message type");
+      if (delta.content != null) {
+        if (typeof delta.content !== "string")
+          throw new Error("Invalid content");
+        message.content += delta.content;
+        if (delta.content) await preview(delta.content);
+      }
+      if (delta.refusal != null) {
+        if (typeof delta.refusal !== "string")
+          throw new Error("Invalid refusal");
+        message.refusal = (message.refusal ?? "") + delta.refusal;
+      }
+      if (delta.tool_calls != null && !Array.isArray(delta.tool_calls))
+        throw new Error("Invalid tool calls");
+      for (const fragment of delta.tool_calls ?? []) {
+        const index = fragment.index;
+        if (
+          !Number.isSafeInteger(index) ||
+          index < 0 ||
+          index > calls.length ||
+          (fragment.type != null && fragment.type !== "function")
+        )
+          throw new Error("Invalid tool index or type");
+        const call = (calls[index] ??= {
+          type: "function",
+          function: { name: "", arguments: "" },
+        });
+        if (fragment.id != null) {
+          if (
+            typeof fragment.id !== "string" ||
+            (call.id && call.id !== fragment.id)
+          )
+            throw new Error("Invalid tool ID");
+          call.id = fragment.id;
+        }
+        for (const key of ["name", "arguments"]) {
+          const value = fragment.function?.[key];
+          if (value == null) continue;
+          if (typeof value !== "string")
+            throw new Error("Invalid tool fragment");
+          call.function[key] += value;
+        }
+      }
+      if (choice.finish_reason != null) finish = choice.finish_reason;
+    }
+  }
+  if (
+    !done ||
+    pending ||
+    !["stop", "tool_calls", "length", "content_filter", "error"].includes(
+      finish,
+    )
+  )
+    throw new Error("Incomplete completion stream");
+  if (calls.length) message.tool_calls = calls;
+  return { id, choices: [{ message, finish_reason: finish }], usage };
 }
 
 export async function verifyRedPillReceipt(

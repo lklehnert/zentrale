@@ -19,6 +19,7 @@ const (
 type liveResponseKey struct {
 	agentID   string
 	reasoning bool
+	preview   bool
 }
 
 type responseWriter struct {
@@ -33,8 +34,13 @@ type responseWriter struct {
 }
 
 func liveResponseEvent(response domain.LiveResponse) domain.Event {
+	kind := "response"
+	if response.Preview {
+		// Older clients would interpret an ordinary response as Markdown.
+		kind = "response_preview"
+	}
 	return domain.Event{
-		Type:      "response",
+		Type:      kind,
 		AgentID:   response.AgentID,
 		Data:      JSON(response),
 		CreatedAt: time.Now().UTC(),
@@ -45,7 +51,10 @@ func (engine *Engine) publishResponse(state, update domain.LiveResponse, finishe
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 
-	key := liveResponseKey{state.AgentID, state.Reasoning != ""}
+	key := liveResponseKey{state.AgentID, state.Reasoning != "", state.Preview}
+	if state.Preview && state.Revision > 0 && engine.liveResponses[key].ID != state.ID {
+		return
+	}
 	if finished {
 		delete(engine.liveResponses, key)
 	} else {
@@ -65,6 +74,15 @@ func (engine *Engine) publishResponse(state, update domain.LiveResponse, finishe
 }
 
 func (engine *Engine) beginResponse(agentID, messageID, reasoning string) *responseWriter {
+	return engine.newResponse(agentID, messageID, reasoning, false)
+}
+
+func (engine *Engine) beginChatPreview(agentID string) (func(string), func()) {
+	writer := engine.newResponse(agentID, NewID(), "", true)
+	return writer.append, func() { writer.finish("discarded", "") }
+}
+
+func (engine *Engine) newResponse(agentID, messageID, reasoning string, preview bool) *responseWriter {
 	writer := &responseWriter{
 		engine: engine,
 		state: domain.LiveResponse{
@@ -73,6 +91,7 @@ func (engine *Engine) beginResponse(agentID, messageID, reasoning string) *respo
 			Status:    "running",
 			Snapshot:  true,
 			Reasoning: reasoning,
+			Preview:   preview,
 			CreatedAt: time.Now().UTC(),
 		},
 	}
@@ -167,7 +186,9 @@ func (writer *responseWriter) finish(status, finalText string) {
 	writer.state.Status = status
 	writer.state.Text = writer.text.String()
 
-	if status == "completed" {
+	if writer.state.Preview {
+		writer.state.Text = ""
+	} else if status == "completed" {
 		writer.state.Text = finalText
 	}
 

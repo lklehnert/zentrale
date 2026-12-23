@@ -84,7 +84,9 @@ export function LiveAssistantResponse({
   );
   const current = useSyncExternalStore(source.subscribe, source.snapshot);
   // Defer the whole frame so an older text cannot acquire a newer draft's ID.
-  const response = useDeferredValue(current);
+  const deferred = useDeferredValue(current);
+  // Never defer removal of provisional text after a failed verification.
+  const response = current?.preview || deferred?.preview ? current : deferred;
   const text = response?.text ?? "";
   const persisted =
     response && messages.some((message) => message.id === response.id);
@@ -131,7 +133,16 @@ export function LiveAssistantResponse({
           aria-busy={generating}
           className="min-w-0 py-5"
         >
-          <MessageMarkdown content={text} renderMath />
+          {response.preview ? (
+            <>
+              <p className="mb-2 text-xs text-muted">
+                {t("Live-Vorschau · Abschlussprüfung ausstehend")}
+              </p>
+              <div className="whitespace-pre-wrap break-words">{text}</div>
+            </>
+          ) : (
+            <MessageMarkdown content={text} renderMath />
+          )}
           {["failed", "interrupted"].includes(response.status) && (
             <p className="mt-2 text-xs text-muted">
               {t("Antwort unterbrochen")}

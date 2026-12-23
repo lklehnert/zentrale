@@ -6,6 +6,7 @@ import { PrivatemodeAI } from "privatemode-ai";
 import {
   nearAI,
   privatemode,
+  readRedPillStream,
   redPillExchange,
   verifyRedPillReceipt,
 } from "./clients.mjs";
@@ -74,12 +75,149 @@ test("real RedPill SDK seals content and tool arguments and refuses a plaintext 
     }),
     E2eeError,
   );
+  const frames = [];
+  aci.fetch = async (_, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.stream, true);
+    assert.deepEqual(request.stream_options, { include_usage: true });
+    assert.doesNotMatch(options.body, /private/);
+    return new Response(
+      'data: {"id":"fake","choices":[{"index":0,"delta":{"content":"plaintext"}}]}\n\ndata: [DONE]\n\n',
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  };
+  await assert.rejects(
+    redPillExchange(
+      aci,
+      transcript,
+      "fixture",
+      { ...body, stream: true },
+      (text) => frames.push(text),
+    ),
+    E2eeError,
+  );
+  assert.deepEqual(frames, []);
   transcript.verdict.verified = false;
   await assert.rejects(
     redPillExchange(aci, transcript, "fixture", body),
     E2eeError,
   );
   assert.equal(requests, 1);
+});
+
+function deltaEvent(delta, finish_reason = null, id = "turn") {
+  return (
+    "data: " +
+    JSON.stringify({
+      id,
+      choices: [{ index: 0, delta, finish_reason }],
+    }) +
+    "\n\n"
+  );
+}
+
+test("authenticated SSE previews only text while tools and usage await completion", async () => {
+  const frames = [];
+  const encoder = new TextEncoder();
+  let controller, seen;
+  const stream = new ReadableStream({
+    start(c) {
+      controller = c;
+    },
+  });
+  const first = new Promise((resolve) => {
+    seen = resolve;
+  });
+  let finished = false;
+  const result = readRedPillStream(stream, (text) => {
+    frames.push(text);
+    seen();
+  }).then((result) => {
+    finished = true;
+    return result;
+  });
+  const initial = encoder.encode(
+    deltaEvent({
+      role: "assistant",
+      content: "Grüße 🙂",
+      reasoning_content: "private",
+    }),
+  );
+  for (const byte of initial) controller.enqueue(Uint8Array.of(byte));
+  await first;
+  assert.deepEqual(frames, ["Grüße 🙂"]);
+  assert.equal(finished, false);
+  const usage = { prompt_tokens: 9, completion_tokens: 13 };
+  controller.enqueue(
+    encoder.encode(
+      deltaEvent({ content: "!", reasoning: "hidden" }) +
+        deltaEvent({
+          tool_calls: [
+            {
+              index: 0,
+              id: "c1",
+              type: "function",
+              function: { name: "read", arguments: '{"file":' },
+            },
+            {
+              index: 1,
+              id: "c2",
+              type: "function",
+              function: { name: "list", arguments: "{" },
+            },
+          ],
+        }) +
+        deltaEvent(
+          {
+            tool_calls: [
+              { index: 1, function: { arguments: "}" } },
+              { index: 0, function: { arguments: '"private"}' } },
+            ],
+          },
+          "tool_calls",
+        ) +
+        "data: " +
+        JSON.stringify({ id: "turn", choices: [], usage }) +
+        "\n\ndata: [DONE]\n\n",
+    ),
+  );
+  controller.close();
+  const reply = await result;
+  assert.deepEqual(frames, ["Grüße 🙂", "!"]);
+  assert.deepEqual(reply.usage, usage);
+  assert.equal(reply.choices[0].finish_reason, "tool_calls");
+  assert.deepEqual(reply.choices[0].message, {
+    role: "assistant",
+    content: "Grüße 🙂!",
+    tool_calls: [
+      {
+        id: "c1",
+        type: "function",
+        function: { name: "read", arguments: '{"file":"private"}' },
+      },
+      {
+        id: "c2",
+        type: "function",
+        function: { name: "list", arguments: "{}" },
+      },
+    ],
+  });
+});
+
+test("truncated, mixed and malformed streams cannot produce a result", async () => {
+  const begin = deltaEvent({ content: "a" }),
+    stop = deltaEvent({}, "stop"),
+    done = "data: [DONE]\n\n";
+  for (const input of [
+    begin + stop,
+    begin + done,
+    begin + stop + done + done,
+    begin + deltaEvent({}, "stop", "other") + done,
+    begin + deltaEvent({ tool_calls: [{ index: 10 }] }, "tool_calls") + done,
+    begin + stop + begin + done,
+  ]) {
+    await assert.rejects(readRedPillStream(new Response(input).body, () => {}));
+  }
 });
 
 test("receipt binds both directions and verified routing", async () => {
