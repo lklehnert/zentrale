@@ -39,6 +39,25 @@ fn input() -> HtmlTextAreaElement {
         .unchecked_into()
 }
 
+// Only UI preferences are read. Conversation data is never written here.
+pub fn preference(key: &str, expected: &str) -> bool {
+    window()
+        .local_storage()
+        .ok()
+        .flatten()
+        .and_then(|store| store.get_item(key).ok().flatten())
+        .as_deref()
+        == Some(expected)
+}
+
+pub fn label(de: &'static str, en: &'static str) -> &'static str {
+    if preference("zentrale-locale", "en") {
+        en
+    } else {
+        de
+    }
+}
+
 pub fn navigate(path: &str) {
     let _ = window().location().assign(path);
 }

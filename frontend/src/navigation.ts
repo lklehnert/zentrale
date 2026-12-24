@@ -51,7 +51,7 @@ export function setRouteParameter(key: string, value: string) {
 }
 
 export function editorLaunchHref(projectId: string, agentId = "") {
-  const path = `/#/editor/${encodeURIComponent(projectId)}`;
+  const path = `/app/editor.html#/editor/${encodeURIComponent(projectId)}`;
   return agentId ? `${path}?agent=${encodeURIComponent(agentId)}` : path;
 }
 

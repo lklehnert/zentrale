@@ -31,9 +31,9 @@ export default defineConfig({
     : {
         command:
           process.env.ZENTRALE_E2E_SERVER_COMMAND ??
-          "npm run build && cd ../backend && go run -tags native_test_ssh . -addr 127.0.0.1:18080 -db :memory: -frontend ../frontend/dist",
+          "npm run build:browser && cd ../backend && go run -tags native_test_ssh . -addr 127.0.0.1:18080 -db :memory: -frontend ../frontend/dist",
         url: "http://127.0.0.1:18080",
         reuseExistingServer: false,
-        timeout: 120000,
+        timeout: 600000,
       },
 });

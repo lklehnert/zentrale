@@ -39,10 +39,7 @@ impl Editor {
         {
             return None;
         }
-        Some(format!(
-            "{prefix}?{query}{}locale=de&theme=light",
-            if query.is_empty() { "" } else { "&" }
-        ))
+        Some(path.to_owned())
     }
 }
 
@@ -512,7 +509,7 @@ mod tests {
             editor
                 .session_url("session", "/ide/team/session/?folder=%2Fsrc&agent=work")
                 .as_deref(),
-            Some("/ide/team/session/?folder=%2Fsrc&agent=work&locale=de&theme=light")
+            Some("/ide/team/session/?folder=%2Fsrc&agent=work")
         );
         for path in [
             "https://example.test/",

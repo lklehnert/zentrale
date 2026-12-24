@@ -318,31 +318,40 @@ fn result(id: String, owner: String, check: &Value) {
 }
 
 pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
+    use crate::browser::label;
     let (title, mutation, args) = if !text(k, "repositorySourceId").is_empty() {
-        ("Git-Host-Schlüssel prüfen",
+        (label("Git-Host-Schlüssel prüfen","Review Git host key"),
         "mutation($sourceId:String!,$host:String!,$publicKey:String!,$previousFingerprint:String!){
         trustRepositoryHostKey(sourceId:$sourceId,host:$host,publicKey:$publicKey,previousFingerprint:$previousFingerprint)}",
         json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}))
     } else {
         (
-            "Unbekannter SSH-Host",
+            label("Host-Schlüssel prüfen", "Review host key"),
             TRUST,
             json!({"publicKey":k["publicKey"],"trust":"trust","personal":!text(k,"ownerId").is_empty()}),
         )
     };
     let mut form = Form::new(
         title,
-        "Schlüssel vertrauen und erneut verbinden",
+        label(
+            "Schlüssel vertrauen und erneut verbinden",
+            "Trust key and reconnect",
+        ),
         mutation,
         args,
     )
     .note(text(k, "host"));
     let previous = text(k, "previousFingerprint");
     if !previous.is_empty() {
-        form = form.note("Bisheriger Fingerabdruck").note(previous);
+        form = form
+            .note(label("Bisheriger Fingerabdruck", "Previous fingerprint"))
+            .note(previous);
     }
-    form.note("Vergleiche den neuen Fingerabdruck mit einer vertrauenswürdigen Quelle.")
-        .note(text(k, "fingerprint"))
-        .note(text(k, "publicKey"))
-        .show(retry);
+    form.note(label(
+        "Vergleiche den neuen Fingerabdruck mit einer vertrauenswürdigen Quelle.",
+        "Check the new fingerprint against a trusted source.",
+    ))
+    .note(text(k, "fingerprint"))
+    .note(text(k, "publicKey"))
+    .show(retry);
 }

@@ -212,8 +212,8 @@ jobs:
           cp src/generated.ts "$RUNNER_TEMP/checked-in-generated.ts"
           npm run generate
           diff -u "$RUNNER_TEMP/checked-in-generated.ts" src/generated.ts
-      - name: Build production frontend
-        run: npm run build
+      - name: Build frontend with the Rust editor launcher
+        run: npm run build:browser
       - name: Build backend for browser integration
         working-directory: backend
         run: |

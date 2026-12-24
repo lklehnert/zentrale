@@ -180,3 +180,7 @@ body.login dialog::backdrop {
 }
 .activity dd { text-align: right; font-variant-numeric: tabular-nums; }
 .activity h2 { font-size: 14px; margin: 20px 0 8px; }
+
+body.dark, body.dark dialog { color-scheme: dark; background: #17241f; color: #eef7f3; }
+body.dark a { color: #8de1c7; }
+body.dark #problem { color: #ffafac; }

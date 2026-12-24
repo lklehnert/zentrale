@@ -109,6 +109,11 @@ impl Form {
         target
     }
 
+    pub fn error(self, text: &str) -> Self {
+        element("problem").set_text_content(Some(text));
+        self
+    }
+
     pub fn note(self, text: &str) -> Self {
         append(&self.controls, "p", text);
         self

@@ -12,4 +12,7 @@ mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "${CARGO_TARGET_DIR:-target}/$target/release/zentrale_web.wasm"
 gzip -n -9 -f "$out/zentrale_web_bg.wasm"
-cp crates/web/index.html crates/web/app.css crates/transcript/patch.css crates/web/start.js "$out/"
+# The classic browser suite uses the real editor entry while keeping its own homepage.
+cp crates/web/index.html "$out/editor.html"
+if [ "${2:-}" != editor ]; then cp crates/web/index.html "$out/index.html"; fi
+cp crates/web/app.css crates/transcript/patch.css crates/web/start.js "$out/"

@@ -60,7 +60,7 @@ export default function App() {
   const personal = !admin || params.get("scope") === "personal";
 
   if (page === "editor") {
-    const target = "/app/" + location.hash;
+    const target = "/app/editor.html" + location.hash;
     location.replace(target);
     return null;
   }

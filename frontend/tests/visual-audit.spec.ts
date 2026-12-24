@@ -212,10 +212,6 @@ for (const variant of variants) {
 
       if (query.includes("startEditor")) {
         editorRunning = editorMode === "connected";
-        if (editorMode === "loading") {
-          return;
-        }
-
         return send({
           startEditor: {
             session: {
@@ -396,6 +392,9 @@ for (const variant of variants) {
     const push = await installPushFixture(page, resolve);
     await page.context().route("**/graphql", async (route) => {
       const { query, variables = {} } = route.request().postDataJSON();
+      // Keep the request pending until the tab closes. An empty JSON
+      // response is a protocol failure, not a slow editor launch.
+      if (editorMode === "loading" && query.includes("startEditor")) return;
       try {
         const data = await resolve(query, variables);
         if (query.trimStart().startsWith("mutation")) await push.push();
@@ -1003,7 +1002,9 @@ for (const variant of variants) {
     editorPage = await openEditor();
 
     await expect(
-      editorPage.locator('[role="alert"][data-slot="alert-root"]'),
+      editorPage
+        .getByRole("alert")
+        .filter({ hasText: "remote editor disconnected" }),
     ).toBeVisible();
 
     await capture("editor-error", editorPage);

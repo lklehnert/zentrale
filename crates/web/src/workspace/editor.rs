@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{post, window};
+use crate::browser::{label, post, preference, window};
 use forms::{load, text};
 use wasm_bindgen_futures::spawn_local;
 
@@ -88,16 +88,39 @@ pub(super) fn launch(target: Editor, account: Value) {
         .unwrap()
         .get_element_by_id("startup")
         .unwrap();
-    status.set_text_content(Some(
-        "VS Code wird vorbereitet. Der erste Start kann einige Minuten dauern.",
-    ));
+    let dark = preference("zentrale-theme", "dark");
+    let document = status.owner_document().unwrap();
+    let _ = document
+        .document_element()
+        .unwrap()
+        .set_attribute("lang", label("de", "en"));
+    if dark {
+        document.body().unwrap().set_class_name("dark");
+    }
+    if let Some(cancel) = document.get_element_by_id("dismiss") {
+        cancel.set_text_content(Some(label("Abbrechen", "Cancel")));
+    }
+    status.set_text_content(None);
+    forms::append(&status, "h1", label("VS Code öffnen", "Open VS Code"));
+    forms::append(
+        &status,
+        "p",
+        label(
+            "Der erste Start kann einige Minuten dauern.",
+            "The first start may take a few minutes.",
+        ),
+    );
     spawn_local(async move {
         let result = post(START, json!({"id":target.workspace,"agent":target.agent})).await;
         if location() != route {
             return;
         }
         status.set_text_content(None);
-        let back = forms::append(&status, "a", "Zur Unterhaltung");
+        let back = forms::append(
+            &status,
+            "a",
+            label("Zur Unterhaltung", "Back to conversation"),
+        );
         let _ = back.set_attribute(
             "href",
             &format!(
@@ -117,21 +140,37 @@ pub(super) fn launch(target: Editor, account: Value) {
                     if owner.is_empty() || account["id"] == owner {
                         return machines::confirm_host(key, retry);
                     }
-                    "Nur der Inhaber dieses Kontos kann den Hostschlüssel bestätigen.".into()
+                    label(
+                        "Nur der Inhaber dieses Kontos kann den Hostschlüssel bestätigen.",
+                        "Only the account owner can confirm this host key.",
+                    )
+                    .into()
                 } else if !text(start, "error").is_empty() {
                     text(start, "error").to_owned()
                 } else if let Some(url) =
                     target.session_url(text(session, "id"), text(session, "url"))
                 {
-                    let _ = window().location().replace(&url);
+                    let Ok(url) =
+                        web_sys::Url::new_with_base(&url, &window().location().origin().unwrap())
+                    else {
+                        return;
+                    };
+                    url.search_params().set("locale", label("de", "en"));
+                    url.search_params()
+                        .set("theme", if dark { "dark" } else { "light" });
+                    let _ = window().location().replace(&url.href());
                     return;
                 } else {
-                    "Die Editor-Adresse passt nicht zur Sitzung.".into()
+                    label(
+                        "Die Editor-Adresse passt nicht zur Sitzung.",
+                        "The editor address does not match the session.",
+                    )
+                    .into()
                 }
             }
         };
-        Form::new("VS Code", "Erneut versuchen", "", json!({}))
-            .note(&problem)
+        Form::new("VS Code", label("Erneut versuchen", "Retry"), "", json!({}))
+            .error(&problem)
             .on_dismiss(move || {
                 let _ = window().location().replace(&format!(
                     "/{}",

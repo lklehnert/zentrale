@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node scripts/prepare-pdfjs.mjs && vite --host 127.0.0.1",
     "build": "node scripts/prepare-pdfjs.mjs && tsc -b && vite build",
+    "build:browser": "npm run build && sh ../crates/web/build.sh frontend/dist/app editor",
     "typecheck": "tsc -b",
     "generate": "node scripts/generate-types.mjs",
     "preview": "vite preview --host 127.0.0.1",
