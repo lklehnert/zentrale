@@ -11,7 +11,7 @@ fn element(id: &str) -> Element {
     window().document().unwrap().get_element_by_id(id).unwrap()
 }
 
-fn panel() -> HtmlDialogElement {
+pub(crate) fn panel() -> HtmlDialogElement {
     element("panel").unchecked_into()
 }
 

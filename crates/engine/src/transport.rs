@@ -373,3 +373,21 @@ extern "C" fn zentrale_provider_transport(kind: Text) -> u8 {
 extern "C" fn zentrale_confidential_host(host: Text) -> bool {
     host.read().is_none_or(crate::provider::confidential)
 }
+
+#[no_mangle]
+extern "C" fn zentrale_target(user: Text, admin: bool, granted: bool, owner: Text) -> bool {
+    matches!((user.read(), owner.read()),(Some(user),Some(owner)) if crate::access::target(user,admin,granted,owner))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_repositories(
+    old: Text,
+    url: Text,
+    remove: bool,
+    writable: bool,
+) -> *mut c_char {
+    old.read()
+        .zip(url.read())
+        .and_then(|(old, url)| crate::access::repositories(old, url, remove, writable))
+        .map_or(std::ptr::null_mut(), |s| owned(&s))
+}

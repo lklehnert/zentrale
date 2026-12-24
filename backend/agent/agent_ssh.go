@@ -151,12 +151,18 @@ func agentSSHTimeout(ctx context.Context, args map[string]any) (context.Context,
 }
 
 func (engine *Engine) prepareAgentSSH(record domain.Agent, address agentSSHAddress) (*ssh.ClientConfig, func() error, error) {
-	var project domain.Project
-	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
-		return nil, nil, err
-	}
-	if project.Archived {
-		return nil, nil, errors.New("the project is archived")
+	if record.ChatOwnerID != "" {
+		if err := engine.verifyShortChatVMOwner(record); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		var project domain.Project
+		if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
+			return nil, nil, err
+		}
+		if project.Archived {
+			return nil, nil, errors.New("the project is archived")
+		}
 	}
 	signer, err := engine.agentSSHSigner(record.ID, false, true)
 	if err != nil {

@@ -167,14 +167,33 @@ func TestCodexStartsShortChatVMOnlyForAnActualCommand(t *testing.T) {
 	if err := engine.Store.Load(shortChatVMKind, owner, &placement); !errors.Is(err, sql.ErrNoRows) || stages.Load() != 0 {
 		t.Fatalf("share download or text reply allocated a VM: %+v, %v", placement, err)
 	}
+	// A conversation can override the default without a project record. Both
+	// discovery and execution enforce the live grants on this existing thread.
+	target := "machine:" + project.MachineIDs[0]
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{VMTarget: "disabled"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Store.SetSetting("project_targets:"+owner, JSON([]string{target})); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetConversationTarget(owner, chat.ID, target); err != nil {
+		t.Fatal(err)
+	}
+	chat.ExecutionTarget = target
 	prompt(commandPrompt + attachmentID)
 	resumed, err := engine.Store.CodexThread(chat.ID)
 	if err != nil || thread.ThreadID != resumed.ThreadID || stages.Load() != 1 || runs.Load() != 1 || reviews.Load() == 0 {
 		t.Fatalf("unexpected resumed VM execution: %v, stages=%d runs=%d reviews=%d", err, stages.Load(), runs.Load(), reviews.Load())
 	}
-	if err := engine.Store.Load(shortChatVMKind, owner, &placement); err != nil || placement.Stopped ||
+	if err := engine.Store.Load(shortChatVMKind, vmAccount(chat), &placement); err != nil || placement.Stopped ||
 		placement.MemberID != project.MachineIDs[0] || placement.UsedAt.IsZero() {
 		t.Fatalf("shell did not save its VM placement: %+v, %v", placement, err)
+	}
+	if err := engine.Store.SetSetting("project_targets:"+owner, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.runShortChatShell(t.Context(), chat, &shortChatShellTurn{}, map[string]any{"command": "echo denied"}); err == nil || stages.Load() != 1 {
+		t.Fatal("revoked machine remained accessible", err)
 	}
 }
 

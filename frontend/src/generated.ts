@@ -14,6 +14,7 @@ export type Agent = {
   contextTokens: number;
   contextWindow: number | null;
   error: string;
+  executionTarget: string;
   id: string;
   machineId: string;
   modelId: string;
@@ -22,6 +23,7 @@ export type Agent = {
   projectId: string;
   providerId: string;
   reasoningLevel: string;
+  repositories: Array<Repository>;
   requireVpn: boolean;
   role: string;
   status: string;
@@ -534,6 +536,8 @@ export type Mutation = {
   saveWebSettings: WebSettings | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
+  setConversationRepository: boolean | null;
+  setConversationTarget: boolean | null;
   setConversationVPN: boolean | null;
   setHumanizer: boolean | null;
   setModelDefaults: boolean | null;
@@ -798,6 +802,10 @@ export type Question = {
   options: Array<string>;
   status: string;
   title: string;
+};
+export type Repository = {
+  readOnly: boolean;
+  url: string;
 };
 export type SandboxStatus = {
   checkedAt: string;

@@ -33,6 +33,17 @@ impl Workspace {
         ];
         if self.chat.project.is_none() {
             commands.extend([
+                Command(
+                    "/machine",
+                    "Maschine oder Pool wählen",
+                    Self::machine_choice,
+                ),
+                Command("/add-repo", "Git-Quelle hinzufügen", Self::add_repository),
+                Command(
+                    "/remove-repo",
+                    "Git-Quelle entfernen",
+                    Self::remove_repository,
+                ),
                 Command("/vpn", "VPN für diese Unterhaltung", Self::vpn_policy),
                 Command(
                     "/pin",
@@ -120,6 +131,81 @@ impl Workspace {
             .note("Ohne aktiven Tunnel wartet die Unterhaltung. Die Netzwerkeinstellungen des Servers und externer Maschinen bleiben unverändert.").save();
     }
 
+    fn machine_choice(&mut self) {
+        let Some(agent) = &self.chat.agent else {
+            return;
+        };
+        let id = agent.id.clone();
+        forms::load(
+            "query($id:String!){agent(id:$id){executionTarget} targets:projectTargets(conversation:true){id name kind}}",
+            json!({"id":id}),
+            move |data| {
+                let mut options = vec![("Serverstandard".into(), json!(""))];
+                for target in forms::rows(&data, "targets") {
+                    let kind = forms::text(target, "kind");
+                    let label = if kind == "pool" { "Pool" } else { "Maschine" };
+                    options.push((
+                        format!("{} · {label}", forms::text(target, "name")),
+                        json!(format!("{kind}:{}", forms::text(target, "id"))),
+                    ));
+                }
+                let mut form = Form::new(
+                    "Ausführungsort",
+                    "Speichern",
+                    "mutation($id:String!,$target:String!){setConversationTarget(id:$id,target:$target)}",
+                    json!({"id":id}),
+                );
+                if options.len() == 1 {
+                    form = form.note("Für dein Konto ist keine weitere Maschine verfügbar.");
+                }
+                form.select("target","Code ausführen auf",options,&data["agent"]["executionTarget"])
+                .note("Jede Auswahl hat ein eigenes Arbeitsverzeichnis. Beim Wechsel bleiben Dateien am bisherigen Ort.").save();
+            },
+        );
+    }
+
+    fn add_repository(&mut self) {
+        let Some(agent) = &self.chat.agent else {
+            return;
+        };
+        Form::new("Git-Quelle hinzufügen","Speichern","mutation($id:String!,$url:String!,$writable:Boolean!){setConversationRepository(id:$id,url:$url,writable:$writable)}",json!({"id":agent.id}))
+            .field("url","SSH-Adresse oder öffentliche HTTPS-Adresse","text","")
+            .check("writable","Push über SSH erlauben",false)
+            .note("Mit /ssh erhältst du den öffentlichen Schlüssel für dieses Repository. Für Git braucht die Unterhaltung eine Ausführungsumgebung.").save();
+    }
+
+    fn remove_repository(&mut self) {
+        let Some(agent) = &self.chat.agent else {
+            return;
+        };
+        let id = agent.id.clone();
+        forms::load(
+            "query($id:String!){agent(id:$id){repositories{url readOnly}}}",
+            json!({"id":id}),
+            move |data| {
+                let repos = forms::rows(&data["agent"], "repositories");
+                if repos.is_empty() {
+                    actions::inspect("Git-Quellen", "Diese Unterhaltung hat keine Git-Quellen.");
+                    return;
+                }
+                let options = repos.iter().map(|repo| {
+                    let mode = if repo["readOnly"] == true {
+                        "Lesen"
+                    } else {
+                        "Lesen und Schreiben"
+                    };
+                    (
+                        format!("{} · {mode}", forms::text(repo, "url")),
+                        repo["url"].clone(),
+                    )
+                });
+                Form::new("Git-Quelle entfernen","Entfernen","mutation($id:String!,$url:String!){setConversationRepository(id:$id,url:$url,remove:true)}",json!({"id":id}))
+                .select("url","Quelle",options,&Value::Null)
+                .note("Lokale Dateien bleiben erhalten. Einen hinterlegten öffentlichen Schlüssel kannst du beim Git-Anbieter löschen.").save();
+            },
+        );
+    }
+
     fn identity_key(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
@@ -128,9 +214,13 @@ impl Workspace {
             return;
         }
         let path = format!("/agent-ssh/{}", agent.id);
+        let origin = location();
         spawn_local(async move {
             let result =
                 crate::browser::request_json(&path, "application/json", &JsValue::UNDEFINED).await;
+            if origin != location() || forms::panel().open() {
+                return;
+            }
             match result {
                 Ok(data) => actions::inspect(
                     "SSH-Schlüssel dieser Unterhaltung",

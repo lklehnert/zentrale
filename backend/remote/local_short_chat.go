@@ -92,3 +92,40 @@ func runLocalMicroVM(ctx context.Context, connection *Connection, machine domain
 	}
 	return output.String(), nil
 }
+
+// Start only the fixed VM bootstrap on the host. Protocol commands, including
+// the Git client, run in the chat sandbox just as they do on a remote worker.
+func localChatProtocol(ctx context.Context, connection *Connection, machine domain.Machine, invocation string) (*Process, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-c", microVMBootstrap(machine), "run", invocation)
+	cmd.Env = localVMEnvironment(connection)
+	reader, out := io.Pipe()
+	in, writer := io.Pipe()
+	process := &Process{reader: reader, writer: writer, done: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = out, &process.stderr
+	stdin, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		cancel()
+		if stdin != nil {
+			_ = stdin.Close()
+		}
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = process.Close() })
+	process.OnClose(func() { stop(); cancel() })
+	go func() {
+		_, err := io.Copy(stdin, in)
+		_ = in.CloseWithError(err)
+		_ = stdin.Close()
+	}()
+	go func() {
+		process.exitError = cmd.Wait()
+		_ = in.Close()
+		_ = out.Close()
+		close(process.done)
+	}()
+	return process, nil
+}

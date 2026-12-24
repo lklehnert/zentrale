@@ -222,3 +222,55 @@ func seedAccessibleProject(t *testing.T, store *datastore.Instance, projectID st
 		}
 	}
 }
+
+func TestConversationCapabilitiesStayWithOwnerAndRespectGrants(t *testing.T) {
+	admin, bob, owner := settingsAccounts(t)
+	store := admin.engine.Store
+	chat := requireData(t, bob.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
+	id := chat["id"].(string)
+	const choose = `mutation($id:String!,$target:String!){setConversationTarget(id:$id,target:$target)}`
+	const repo = `mutation($id:String!,$url:String!){setConversationRepository(id:$id,url:$url)}`
+	const read = `query($id:String!){agent(id:$id){executionTarget repositories{url readOnly}}}`
+	for _, m := range []domain.Machine{{ID: "mine", OwnerID: owner}, {ID: "other", OwnerID: domain.InitialUserID}, {ID: "shared"}, {ID: "jump", JumpHostOnly: true, OwnerID: owner}} {
+		if err := store.Save("machine", m.ID, "", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := domain.Pool{ID: "farm", Machines: []domain.Machine{{ID: "vm"}}}
+	if err := store.Save("pool", pool.ID, "", pool); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"local", "disabled", "machine:jump", "machine:other", "machine:shared", "pool:farm", "machine:farm/vm"} {
+		rejectSettings(t, bob, choose, map[string]any{"id": id, "target": target})
+	}
+	args := map[string]any{"id": id, "target": "machine:mine"}
+	rejectSettings(t, admin, choose, args)
+	requireData(t, bob.query(t, choose, args))
+	if err := store.SetSetting("project_targets:"+owner, `["pool:farm","machine:shared"]`); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"machine:shared", "pool:farm"} {
+		args["target"] = target
+		requireData(t, bob.query(t, choose, args))
+	}
+	const ssh = "git@example.org:user/repo.git"
+	args = map[string]any{"id": id, "url": ssh}
+	rejectSettings(t, admin, repo, args)
+	for _, bad := range []string{"https://user:token@example.org/x", "https://example.org/repo?secret=abc", "file:///tmp/test"} {
+		rejectSettings(t, bob, repo, map[string]any{"id": id, "url": bad})
+	}
+	for _, url := range []string{ssh, ssh, "https://example.org/project"} {
+		args["url"] = url
+		requireData(t, bob.query(t, repo, args))
+	}
+	data := requireData(t, bob.query(t, read, map[string]any{"id": id}))["agent"].(map[string]any)
+	if sources := data["repositories"].([]any); data["executionTarget"] != "pool:farm" || len(sources) != 2 || sources[0].(map[string]any)["readOnly"] != true {
+		t.Fatal(data)
+	}
+	rejectSettings(t, admin, read, map[string]any{"id": id})
+	if err := store.SetSetting("project_targets:"+owner, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	rejectSettings(t, bob, choose, map[string]any{"id": id, "target": "pool:farm"})
+	requireData(t, bob.query(t, choose, map[string]any{"id": id, "target": ""}))
+}

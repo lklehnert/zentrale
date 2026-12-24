@@ -58,6 +58,15 @@ func TestAgentGitUsesExistingSSHIdentityForPushAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	owner := addTestChatUser(t, engine, "git-owner")
+	chat := createTestShortChat(t, engine, owner)
+	chatKey, err := engine.agentSSHSigner(chat.ID, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ssh.FingerprintSHA256(chatKey.PublicKey()) == ssh.FingerprintSHA256(key.PublicKey()) {
+		t.Fatal("shared key")
+	}
 	peer, err := testssh.StartKeyPeer(func(command string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if command != "git-upload-pack "+remote.Quote(peerRepo) && command != "git-receive-pack "+remote.Quote(peerRepo) {
 			t.Errorf("unexpected Git service: %q", command)
@@ -65,7 +74,7 @@ func TestAgentGitUsesExistingSSHIdentityForPushAndFetch(t *testing.T) {
 		}
 		return shell(command, stdin, stdout, stderr)
 	}, func(public ssh.PublicKey) bool {
-		return ssh.FingerprintSHA256(public) == ssh.FingerprintSHA256(key.PublicKey())
+		return ssh.FingerprintSHA256(public) == ssh.FingerprintSHA256(key.PublicKey()) || ssh.FingerprintSHA256(public) == ssh.FingerprintSHA256(chatKey.PublicKey())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +120,34 @@ func TestAgentGitUsesExistingSSHIdentityForPushAndFetch(t *testing.T) {
 	if got := git("-C", filepath.Join(project.Directory, "fetch.git"), "rev-parse", ref); got != commit {
 		t.Fatalf("fetch returned %s, expected %s", got, commit)
 	}
+
+	previous := record
+	record = chat
+	if _, err := run("ls-remote", "", false); err == nil {
+		t.Fatal("used the agent key before the repository was added")
+	}
+	if err := engine.SetConversationRepository(owner, chat.ID, repository, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := run("ls-remote", "", false, ref); err != nil || listed != commit+"\t"+ref {
+		t.Fatalf("conversation Git: %q, %v", listed, err)
+	}
+	if _, err := run("push", "converted.git", true, "HEAD:"+ref); err == nil {
+		t.Fatal("allowed read-only push")
+	}
+	if err := engine.SetConversationRepository(owner, chat.ID, repository, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("push", "converted.git", true, "HEAD:"+ref); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetConversationRepository(owner, chat.ID, repository, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("ls-remote", "", false); err == nil {
+		t.Fatal("used the agent key after repository removal")
+	}
+	record = previous
 
 	wrongHost, err := engine.agentSSHSigner(record.ID, false, false)
 	if err != nil {

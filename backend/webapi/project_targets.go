@@ -7,28 +7,12 @@ import (
 	"strings"
 
 	"github.com/graphql-go/graphql"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 )
 
-func hasProjectTarget(user domain.User, grants []string, kind, id, owner string) bool {
-	if owner != "" {
-		return owner == user.ID
-	}
-	return user.IsAdmin() || slices.Contains(grants, kind+":"+id)
-}
-
-func (server *Server) projectTargetGrants(userID string) ([]string, error) {
-	grants := []string{}
-	encoded, err := server.Store.Setting("project_targets:" + userID)
-	if err != nil || encoded == "" {
-		return grants, err
-	}
-	err = json.Unmarshal([]byte(encoded), &grants)
-	return grants, err
-}
-
 func (server *Server) requireProjectTargets(user domain.User, machines, pools []string) error {
-	grants, err := server.projectTargetGrants(user.ID)
+	grants, err := server.Engine.TargetGrants(user.ID)
 	if err != nil {
 		return err
 	}
@@ -42,7 +26,7 @@ func (server *Server) requireProjectTargets(user domain.User, machines, pools []
 				JumpHostOnly bool   `json:"jumpHostOnly"`
 			}
 			if err := server.Store.LoadFields(kind, id, &target, []string{"ownerId", "jumpHostOnly"}); err != nil ||
-				target.JumpHostOnly || !hasProjectTarget(user, grants, kind, id, target.OwnerID) {
+				target.JumpHostOnly || !agent.HasTarget(user, grants, kind, id, target.OwnerID) {
 				return errors.New("this machine or pool is not enabled for your account")
 			}
 		}
@@ -56,7 +40,7 @@ func (builder *schemaBuilder) projectTargetGrantFields(queries, mutations graphq
 	queries["projectTargetGrants"] = &graphql.Field{
 		Type: grantList, Args: gitStringArgs("userId"),
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			return server.projectTargetGrants(params.Args["userId"].(string))
+			return server.Engine.TargetGrants(params.Args["userId"].(string))
 		}),
 	}
 	args := gitStringArgs("userId")

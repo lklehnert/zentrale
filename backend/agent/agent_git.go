@@ -69,6 +69,13 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 	if err := decode(JSON(args), &request); err != nil {
 		return "", err
 	}
+	if record.ChatOwnerID != "" {
+		var current domain.Agent
+		if engine.Store.Load("agent", record.ID, &current) != nil || current.ChatOwnerID != record.ChatOwnerID || current.ExecutionTarget != record.ExecutionTarget ||
+			!allowsGit(current.Repositories, request.Repository, request.Operation == "push") {
+			return "", errors.New("this repository or operation is not enabled for this conversation")
+		}
+	}
 	target, repositoryPath, err := agentGitURLParts(request.Repository)
 	if err != nil {
 		return "", err
@@ -95,8 +102,10 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 		if len(request.Refs) == 0 {
 			return "", errors.New("specify the refs to push")
 		}
-		if err := engine.agentGitWritable(record.ProjectID, address, repositoryPath); err != nil {
-			return "", err
+		if record.ChatOwnerID == "" {
+			if err := engine.agentGitWritable(record.ProjectID, address, repositoryPath); err != nil {
+				return "", err
+			}
 		}
 		service = "git-receive-pack"
 		command = append(command, "--recurse-submodules=no")
@@ -129,6 +138,15 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 		return "", err
 	}
 	return remote.RunAgentGit(ctx, git, stream, endpoint, config, confirmHost, service+" "+remote.Quote(repositoryPath))
+}
+
+func allowsGit(sources []domain.Repository, url string, push bool) bool {
+	for _, source := range sources {
+		if source.URL == url && (!push || !source.ReadOnly) {
+			return true
+		}
+	}
+	return false
 }
 
 func (engine *Engine) agentGitWritable(projectID string, address agentSSHAddress, repository string) error {

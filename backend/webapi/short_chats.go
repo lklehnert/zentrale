@@ -19,6 +19,20 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 		err := server.Engine.SetConversationVPN(state(p.Context).user.ID, p.Args["id"].(string), p.Args["required"].(bool))
 		return err == nil, err
 	})}
+	mutations["setConversationTarget"] = &graphql.Field{Type: graphql.Boolean, Args: gitStringArgs("id", "target"), Resolve: authenticated(func(p graphql.ResolveParams) (any, error) {
+		err := server.Engine.SetConversationTarget(state(p.Context).user.ID, p.Args["id"].(string), p.Args["target"].(string))
+		return err == nil, err
+	})}
+	sourceArgs := gitStringArgs("id", "url")
+	for _, name := range []string{"remove", "writable"} {
+		sourceArgs[name] = &graphql.ArgumentConfig{Type: graphql.Boolean, DefaultValue: false}
+	}
+	mutations["setConversationRepository"] = &graphql.Field{Type: graphql.Boolean, Args: sourceArgs, Resolve: authenticated(func(p graphql.ResolveParams) (any, error) {
+		remove, _ := p.Args["remove"].(bool)
+		writable, _ := p.Args["writable"].(bool)
+		err := server.Engine.SetConversationRepository(state(p.Context).user.ID, p.Args["id"].(string), p.Args["url"].(string), remove, writable)
+		return err == nil, err
+	})}
 	queries["shortChatSettings"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[agent.ShortChatSettings]()),
 		Resolve: adminOnly(func(_ graphql.ResolveParams) (any, error) {

@@ -71,14 +71,26 @@ func (engine *Engine) codexMCP(record domain.Agent, session *codexproxy.Session,
 			})
 			session.MCPServers = append(session.MCPServers, "fileshares")
 		}
-		settings, err := engine.shortChatExecutionSettings()
+		settings, err := engine.chatExecution(record)
 		if err != nil {
 			return err
 		}
 		if settings.enabled() {
 			workspace := &shortChatShellTurn{}
-			servers["workspace"] = codexMCPServer(turn, "workspace", shortChatShellTools(),
+			tools := shortChatShellTools()
+			for _, repo := range record.Repositories {
+				if !strings.HasPrefix(repo.URL, "https://") {
+					git := agentGitTool
+					git.Description = "Git via this chat's SSH key. Use a configured SSH URL exactly. For a new checkout run git init in run_code, fetch HEAD, then check out FETCH_HEAD."
+					tools = append(tools, git)
+					break
+				}
+			}
+			servers["workspace"] = codexMCPServer(turn, "workspace", tools,
 				func(ctx context.Context, name string, args map[string]any) (any, error) {
+					if name == agentGitToolName {
+						return engine.conversationGit(ctx, record, workspace, args)
+					}
 					if name == shortChatShellTool {
 						return engine.runShortChatShell(ctx, record, workspace, args)
 					}

@@ -112,7 +112,11 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 			return domain.Agent{}, err
 		}
 		engine.configMu.Lock()
+		copiedTarget := source.ExecutionTarget
 		source, err = engine.branchSource(userID, agentID)
+		if err == nil && source.ExecutionTarget != copiedTarget {
+			err = errors.New("the execution target changed while copying the workspace")
+		}
 	}
 	defer engine.configMu.Unlock()
 	if err != nil {
@@ -121,6 +125,7 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 
 	branch := domain.Agent{
 		ID: branchID, ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID, RequireVPN: source.RequireVPN,
+		ExecutionTarget: source.ExecutionTarget, Repositories: source.Repositories,
 		Name: source.Name, ChatNamed: source.ChatNamed, Role: "main", Status: "idle",
 		ProviderID: source.ProviderID, ModelID: source.ModelID, ReasoningLevel: source.ReasoningLevel,
 		BranchParentID: source.ID, BranchRootID: source.BranchRootID,

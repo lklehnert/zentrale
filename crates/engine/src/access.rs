@@ -1,0 +1,93 @@
+//! Decisions shared by the picker and the execution boundary. A personal
+//! target can only be used by its owner, including on an admin account.
+pub fn target(user: &str, admin: bool, granted: bool, owner: &str) -> bool {
+    !user.is_empty()
+        && if owner.is_empty() {
+            admin || granted
+        } else {
+            owner == user
+        }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Repository<'a> {
+    Public(&'a str),
+    Ssh(&'a str),
+}
+
+impl<'a> Repository<'a> {
+    // The SSH transport additionally validates host, path and username before use.
+    pub fn parse(raw: &'a str) -> Option<Self> {
+        if raw.len() > 4096
+            || raw.contains(['?', '#', '\\'])
+            || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return None;
+        }
+        if let Some(https) = raw.strip_prefix("https://") {
+            let (host, path) = https.split_once('/')?;
+            if !host.is_empty() && !host.contains(['@', '%']) && !path.trim_matches('/').is_empty()
+            {
+                return Some(Self::Public(raw));
+            }
+        } else if raw.starts_with("ssh://")
+            || (!raw.contains("://")
+                && raw
+                    .split_once(':')
+                    .is_some_and(|(host, path)| host.contains('@') && !path.is_empty()))
+        {
+            return Some(Self::Ssh(raw));
+        }
+        None
+    }
+    pub fn is_ssh(self) -> bool {
+        matches!(self, Self::Ssh(_))
+    }
+}
+
+pub fn repositories(stored: &str, url: &str, remove: bool, writable: bool) -> Option<String> {
+    let source = Repository::parse(url)?;
+    let mut list: Vec<serde_json::Value> = if stored == "null" {
+        vec![]
+    } else {
+        serde_json::from_str(stored).ok()?
+    };
+    list.retain(|entry| entry["url"] != url);
+    if !remove {
+        if writable && !source.is_ssh() {
+            return None;
+        }
+        list.push(serde_json::json!({"url":url,"readOnly":!writable}));
+    }
+    serde_json::to_string(&list).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn personal_machines_are_exclusive() {
+        assert!(!target("alice", true, true, "bob"));
+        assert!(!target("alice", false, false, ""));
+        assert!(target("alice", false, false, "alice"));
+        assert!(target("alice", false, true, ""));
+    }
+    #[test]
+    fn repository_grants_are_explicit_and_idempotent() {
+        let ssh = "git@example.org:org/project.git";
+        let public = "https://example.org/repo";
+        let a = repositories("null", ssh, false, false).unwrap();
+        assert_eq!(repositories(&a, ssh, false, false), Some(a.clone()));
+        let b = repositories(&a, public, false, false).unwrap();
+        assert_eq!(repositories(&b, public, true, false), Some(a));
+        assert!(repositories(&b, public, false, true).is_none());
+        for url in [
+            "file:///etc",
+            "https://x:y@example.org/src",
+            "https://example.org/src?token=x",
+            "git@a:repo\nignore",
+        ] {
+            assert!(Repository::parse(url).is_none());
+        }
+    }
+}

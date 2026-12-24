@@ -196,6 +196,9 @@ func (process *Process) Close() error {
 				}
 				return
 			}
+			if process.session == nil {
+				return
+			}
 			_ = process.session.Signal(ssh.SIGKILL)
 			_ = process.session.Close()
 		}()

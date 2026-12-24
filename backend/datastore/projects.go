@@ -147,7 +147,10 @@ func (i *Instance) ExpiredShortChats(before, unpinnedBefore time.Time, after str
 func (i *Instance) ShortChatVMExpired(ownerID string, cutoff time.Time) (bool, error) {
 	var expired bool
 	err := i.readDB().QueryRow(`SELECT EXISTS (SELECT 1 FROM resources
-	 WHERE kind='short_chat_vm_placement' AND id=? AND created_at<=?)`,
+	 WHERE kind='short_chat_vm_placement' AND id=?1 AND created_at<=?2)
+	 AND NOT EXISTS (SELECT 1 FROM resources a WHERE a.kind='agent' AND a.parent_id=''
+		AND a.data->>'chatPinned'=1 AND (a.data->>'chatOwnerId'=?1 OR EXISTS(
+			SELECT 1 FROM resources w WHERE w.kind='chat_workspace' AND w.parent_id=a.id AND w.data->>'ownerId'=?1)))`,
 		ownerID, cutoff.UTC().Format("2006-01-02 15:04:05.000+00:00")).Scan(&expired)
 	return expired, err
 }

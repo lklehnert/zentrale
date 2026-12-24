@@ -44,7 +44,7 @@ func TestAccountDeliveredNativeReviewModelVisibility(t *testing.T) {
 	}
 }
 
-func TestCatalogReasoningEffortsValidatedWithoutChangingDefaults(t *testing.T) {
+func TestCatalogReasoningEffortsAndReviewerDefault(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		data string
@@ -71,8 +71,8 @@ func TestCatalogReasoningEffortsValidatedWithoutChangingDefaults(t *testing.T) {
 			}
 		})
 	}
-	if got := domain.ResolveReasoningLevel("openai", "gpt-5.4", "", "approver"); got != "medium" {
-		t.Fatalf("regular approver default changed to %q", got)
+	if got := domain.ResolveReasoningLevel("openai", "gpt-5.4", "", "approver"); got != "low" {
+		t.Fatalf("expected low approver effort, got %q", got)
 	}
 	ordinary, include := decodeModel(domain.Provider{ID: "api-account", Kind: "openai", AuthMode: "api"}, map[string]any{
 		"id": "gpt-5.4", "context_window": float64(128000),

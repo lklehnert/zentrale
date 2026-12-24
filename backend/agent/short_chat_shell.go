@@ -61,6 +61,51 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 		return result, err
 	}
 
+	failure = engine.withConversationVM(request, chat, turn, func(ctx context.Context, connection *remote.Connection, machine domain.Machine, scope, directory string) error {
+		var input io.Reader
+		if len(attachments) != 0 {
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			input = reader
+			go func() {
+				_ = writer.CloseWithError(engine.writeShortChatAttachments(writer, chat.ID, attachments))
+			}()
+		}
+		result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
+		var recovery *remote.VMRecoveryRequired
+		if !turn.recoveryAttempted && errors.As(err, &recovery) && recovery.Reason == "unresponsive" && ctx.Err() == nil {
+			// stage reported that the guest had no attached jobs. Retry only this
+			// unstaged invocation, keeping its input and the VM's workspace intact.
+			turn.recoveryAttempted = true
+			remote.ReportStartupPhase(ctx, "recovering_sandbox")
+			stop, cancel := context.WithTimeout(ctx, 20*time.Second)
+			stopErr := remote.StopShortChatVM(stop, connection, machine, scope)
+			cancel()
+			if stopErr == nil {
+				result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
+			} else {
+				err = fmt.Errorf("stop unresponsive short-chat MicroVM: %w", stopErr)
+			}
+		}
+		if err != nil {
+			if request.Err() != nil {
+				return request.Err()
+			}
+			slog.Warn("short-chat MicroVM shell failed", "chat", chat.ID, "error", err)
+			if errors.Is(err, remote.ErrShortChatShellTimeout) {
+				return err
+			}
+			return errShortChatVMUnavailable
+		}
+		result.Output, _ = outputPreview(result.Output, 8192)
+		return nil
+	})
+	return result, failure
+}
+
+type workspaceAction func(context.Context, *remote.Connection, domain.Machine, string, string) error
+
+func (engine *Engine) withConversationVM(request context.Context, chat domain.Agent, turn *shortChatShellTurn, run workspaceAction) (failure error) {
 	ctx, cancel := context.WithTimeout(request, 5*time.Minute)
 	defer cancel()
 	ctx = remote.WithStartupProgress(ctx, func(phase string) {
@@ -70,11 +115,11 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 	operation := engine.shortChatOperation(scope)
 	remote.ReportStartupPhase(ctx, "waiting_runtime")
 	if err := operation.Lock(ctx); err != nil {
-		return result, err
+		return err
 	}
 	defer operation.Unlock()
 	if turn.unavailable {
-		return result, errShortChatVMUnavailable
+		return errShortChatVMUnavailable
 	}
 	defer func() {
 		if errors.Is(failure, errShortChatVMUnavailable) {
@@ -82,42 +127,46 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 		}
 	}()
 	if err := engine.verifyShortChatVMOwner(chat); err != nil {
-		return result, err
+		return err
 	}
-	settings, err := engine.shortChatExecutionSettings()
+	settings, err := engine.chatExecution(chat)
 	if err != nil {
-		return result, err
+		return err
 	}
 	machineID, poolID := settings.executionTarget()
 	if (machineID == "") == (poolID == "") {
-		return result, errors.New("short-chat execution requires one configured machine or pool")
+		return errors.New("short-chat execution requires one configured machine or pool")
 	}
-	if err := engine.expireShortChatVM(ctx, chat.ChatOwnerID, scope, settings.VMLifetimeDays); err != nil {
+	if err := engine.expireShortChatVM(ctx, vmAccount(chat), scope, settings.VMLifetimeDays); err != nil {
 		slog.Warn("short-chat MicroVM expiration failed", "chat", chat.ID, "error", err)
-		return result, errShortChatVMUnavailable
+		return errShortChatVMUnavailable
 	}
-	placement, pinned, err := engine.loadShortChatPlacement(chat.ChatOwnerID, machineID, poolID)
+	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
 	if err != nil {
-		return result, err
+		return err
 	}
 
 	remote.ReportStartupPhase(ctx, "connecting")
 	var connection *remote.Connection
 	var machine domain.Machine
+	owner := ""
+	if chat.ExecutionTarget != "" {
+		owner = chat.ChatOwnerID
+	}
 	if machineID == remote.LocalShortChatMachineID {
 		connection, machine, err = remote.LocalShortChatConnection(engine.installationID)
 	} else {
-		target := domain.Project{ManagedWorkspace: true}
+		target := domain.Project{ManagedWorkspace: true, OwnerID: owner}
 		excluded := make(map[string]bool)
 		if machineID != "" {
 			target.MachineIDs = []string{machineID}
 		} else {
 			var pool domain.Pool
 			if err := engine.Store.Load("pool", poolID, &pool); err != nil {
-				return result, err
+				return err
 			}
-			if pool.OwnerID != "" {
-				return result, errors.New("shared short chats require a global pool")
+			if pool.OwnerID != "" && pool.OwnerID != owner {
+				return errors.New("shared short chats require a global pool")
 			}
 			target.PoolIDs = []string{poolID}
 			for id, eligible := range remote.ShortChatPoolMembers(pool) {
@@ -131,70 +180,50 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 	}
 	if err != nil {
 		if request.Err() != nil {
-			return result, request.Err()
+			return request.Err()
 		}
 		slog.Warn("short-chat MicroVM connection failed", "chat", chat.ID, "error", err)
-		return result, errShortChatVMUnavailable
+		return errShortChatVMUnavailable
 	}
 	defer connection.Close()
-	machine, err = remote.ShortChatMachine(machine)
+	machine, err = remote.ChatMachineFor(machine, owner)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if err := engine.verifyShortChatVMOwner(chat); err != nil {
-		return result, err
+		return err
 	}
 
 	placement = shortChatVMPlacement{
 		TargetMachineID: machineID, TargetPoolID: poolID, MemberID: machine.ID, UsedAt: time.Now().UTC(),
 	}
-	if err := engine.Store.Save(shortChatVMKind, chat.ChatOwnerID, "", placement); err != nil {
-		return result, err
+	if err := engine.Store.Save(shortChatVMKind, vmAccount(chat), "", placement); err != nil {
+		return err
 	}
 	defer func() {
 		placement.UsedAt = time.Now().UTC()
-		if err := engine.Store.Save(shortChatVMKind, chat.ChatOwnerID, "", placement); err != nil {
+		if err := engine.Store.Save(shortChatVMKind, vmAccount(chat), "", placement); err != nil {
 			slog.Warn("update short-chat VM activity", "error", err)
 		}
 	}()
 
-	var input io.Reader
-	if len(attachments) != 0 {
-		reader, writer := io.Pipe()
-		defer reader.Close()
-		input = reader
-		go func() {
-			_ = writer.CloseWithError(engine.writeShortChatAttachments(writer, chat.ID, attachments))
-		}()
+	if err := engine.recordChatWorkspace(chat, placement.MemberID); err != nil {
+		return err
 	}
-	result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
-	var recovery *remote.VMRecoveryRequired
-	if !turn.recoveryAttempted && errors.As(err, &recovery) && recovery.Reason == "unresponsive" && ctx.Err() == nil {
-		// stage reported that the guest had no attached jobs. Retry only this
-		// unstaged invocation, keeping its input and the VM's workspace intact.
-		turn.recoveryAttempted = true
-		remote.ReportStartupPhase(ctx, "recovering_sandbox")
-		stop, cancel := context.WithTimeout(ctx, 20*time.Second)
-		stopErr := remote.StopShortChatVM(stop, connection, machine, scope)
-		cancel()
-		if stopErr == nil {
-			result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
-		} else {
-			err = fmt.Errorf("stop unresponsive short-chat MicroVM: %w", stopErr)
+	return run(ctx, connection, machine, scope, directory)
+}
+
+func (engine *Engine) conversationGit(request context.Context, chat domain.Agent, turn *shortChatShellTurn, args map[string]any) (string, error) {
+	var output string
+	err := engine.withConversationVM(request, chat, turn, func(ctx context.Context, connection *remote.Connection, machine domain.Machine, scope, directory string) error {
+		tunnel := func(ctx context.Context, command string, network bool) (*remote.Process, error) {
+			return remote.StartChatProtocol(ctx, connection, machine, scope, directory, command, network)
 		}
-	}
-	if err != nil {
-		if request.Err() != nil {
-			return result, request.Err()
-		}
-		slog.Warn("short-chat MicroVM shell failed", "chat", chat.ID, "error", err)
-		if errors.Is(err, remote.ErrShortChatShellTimeout) {
-			return result, err
-		}
-		return result, errShortChatVMUnavailable
-	}
-	result.Output, _ = outputPreview(result.Output, 8192)
-	return result, nil
+		var err error
+		output, err = engine.runAgentGit(ctx, chat, tunnel, args)
+		return err
+	})
+	return output, err
 }
 
 func (engine *Engine) writeShortChatAttachments(output io.Writer, chatID string, attachments []domain.Attachment) error {
@@ -216,4 +245,13 @@ func (engine *Engine) writeShortChatAttachments(output io.Writer, chatID string,
 		}
 	}
 	return archive.Close()
+}
+
+func (engine *Engine) recordChatWorkspace(chat domain.Agent, member string) error {
+	if chat.ExecutionTarget == "" {
+		return nil
+	} // Default placements are collected by owner.
+	key := vmAccount(chat) + ":" + chat.ID
+	receipt := map[string]string{"id": key, "ownerId": vmAccount(chat), "chatId": chat.ID, "memberId": member}
+	return engine.Store.Save("chat_workspace", key, chat.ID, receipt)
 }

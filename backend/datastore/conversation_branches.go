@@ -159,7 +159,14 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 	}
 	if branch.ChatOwnerID != "" {
 		// A workspace copy is disposable until the branch is visible.
-		if _, err := tx.Exec(`DELETE FROM resources WHERE kind='short_chat_cleanup' AND id=?`, branch.ID); err != nil {
+		query := `DELETE FROM resources WHERE kind='short_chat_cleanup' AND id=?`
+		if branch.ExecutionTarget != "" {
+			query = `UPDATE resources SET kind='chat_workspace',parent_id=id,
+				id=(data->>'ownerId')||':'||id,
+				data=json_set(data,'$.chatId',id,'$.id',(data->>'ownerId')||':'||id)
+				WHERE kind='short_chat_cleanup' AND id=?`
+		}
+		if _, err := tx.Exec(query, branch.ID); err != nil {
 			return domain.Agent{}, err
 		}
 	}

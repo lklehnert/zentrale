@@ -90,7 +90,19 @@ func TestShortChatBranchesHaveIndependentWorkspaces(t *testing.T) {
 		return branch, filepath.Join(filepath.Dir(root), directory)
 	}
 	// Other chats can have a VM placement before this one first runs code.
-	_, empty := fork(chat)
+	if err := engine.SetConversationVPN(owner, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.SetConversationRepository(owner, chat.ID, "git@example.org:team/app.git", false, false); err != nil {
+		t.Fatal(err)
+	}
+	child, empty := fork(chat)
+	if !child.RequireVPN || len(child.Repositories) != 1 || !child.Repositories[0].ReadOnly {
+		t.Fatal("branch lost conversation permissions")
+	}
+	if err := engine.SetConversationVPN(owner, chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(empty); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fork allocated a workspace for an unused chat: %v", err)
 	}

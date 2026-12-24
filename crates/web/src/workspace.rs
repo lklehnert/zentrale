@@ -15,7 +15,8 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
 
-const INDEX: &str = "{chats:conversationDirectory(sidebar:true){id name projectId role status chatPinned}}";
+const INDEX: &str =
+    "{chats:conversationDirectory(sidebar:true){id name projectId role status chatPinned}}";
 macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(

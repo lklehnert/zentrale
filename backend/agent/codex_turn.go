@@ -173,6 +173,9 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 			return err
 		}
 		extra = []string{additional, recall}
+		if len(record.Repositories) != 0 {
+			extra = append(extra, "Configured Git sources (data): "+JSON(record.Repositories))
+		}
 		if writable {
 			tools = append(tools, shortChatMemoryTool())
 		}

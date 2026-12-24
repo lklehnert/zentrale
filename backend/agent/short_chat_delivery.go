@@ -63,16 +63,16 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 		return delivery, err
 	}
 
-	settings, err := engine.shortChatExecutionSettings()
+	settings, err := engine.chatExecution(chat)
 	if err != nil || !settings.enabled() {
 		return delivery, errors.New("short-chat execution is disabled")
 	}
 
-	if err := engine.expireShortChatVM(ctx, chat.ChatOwnerID, scope, settings.VMLifetimeDays); err != nil {
+	if err := engine.expireShortChatVM(ctx, vmAccount(chat), scope, settings.VMLifetimeDays); err != nil {
 		return delivery, errors.New("could not retire the expired short-chat VM")
 	}
 	machineID, poolID := settings.executionTarget()
-	placement, pinned, err := engine.loadShortChatPlacement(chat.ChatOwnerID, machineID, poolID)
+	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
 	if err != nil {
 		return delivery, err
 	}
@@ -82,7 +82,7 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 
 	// Include the chat directory in the descriptor-relative traversal; even
 	// if it has been replaced by a symlink, the reader rejects the entire path.
-	err = engine.streamShortChatFile(ctx, placement.MemberID, scope, chatDirectory+"/"+filename, func(size int64, stream io.Reader) error {
+	err = engine.streamShortChatFile(ctx, placement.MemberID, vmAccount(chat), scope, chatDirectory+"/"+filename, func(size int64, stream io.Reader) error {
 		id := domain.DeliveredAttachmentPrefix + NewID()
 		attachment, err := engine.uploadAttachment(ctx, chat.ID, id, path.Base(filename), size, stream)
 		if err != nil {
@@ -106,8 +106,8 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 	}
 }
 
-func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, scope, relative string, send func(int64, io.Reader) error) error {
-	connection, _, err := engine.dialShortChatVM(ctx, memberID)
+func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, account, scope, relative string, send func(int64, io.Reader) error) error {
+	connection, _, err := engine.dialShortChatVM(ctx, memberID, account)
 	if err != nil {
 		return err
 	}

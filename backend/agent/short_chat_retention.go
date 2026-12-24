@@ -60,21 +60,25 @@ func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		chatID, ownerID := stringArg(row, "id"), stringArg(row, "ownerId")
+		key, ownerID := stringArg(row, "id"), stringArg(row, "ownerId")
+		chatID := stringArg(row, "chatId")
+		if chatID == "" {
+			chatID = key
+		}
 		scope, directory := engine.shortChatWorkspace(domain.Agent{ID: chatID, ChatOwnerID: ownerID})
 		operation := engine.shortChatOperation(scope)
 		select {
 		case operation.gate <- struct{}{}:
 			// A branch may have committed since we read the queue. Never
 			// remove a workspace based only on the earlier snapshot.
-			if engine.Store.Load("short_chat_cleanup", chatID, &row) != nil {
+			if engine.Store.Load("short_chat_cleanup", key, &row) != nil {
 				operation.Unlock()
 				continue
 			}
-			err := engine.removeShortChatDirectory(ctx, stringArg(row, "memberId"), scope, directory)
+			err := engine.removeShortChatDirectory(ctx, stringArg(row, "memberId"), ownerID, scope, directory)
 			operation.Unlock()
 			if err == nil {
-				_ = engine.Store.Remove("short_chat_cleanup", chatID)
+				_ = engine.Store.Remove("short_chat_cleanup", key)
 				continue
 			}
 			slog.Warn("failed to remove short-chat workspace files", "agent", chatID, "error", err)
@@ -83,14 +87,14 @@ func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
 		}
 		// A completed branch can cancel cleanup while the owner is busy.
 		// Patch only an existing entry, never recreate one from the snapshot.
-		_ = engine.Store.Patch("short_chat_cleanup", chatID, map[string]any{"retryAt": time.Now().UTC().Add(time.Minute)})
+		_ = engine.Store.Patch("short_chat_cleanup", key, map[string]any{"retryAt": time.Now().UTC().Add(time.Minute)})
 	}
 }
 
-func (engine *Engine) removeShortChatDirectory(ctx context.Context, memberID, scope, directory string) error {
+func (engine *Engine) removeShortChatDirectory(ctx context.Context, memberID, account, scope, directory string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	connection, _, err := engine.dialShortChatVM(ctx, memberID)
+	connection, _, err := engine.dialShortChatVM(ctx, memberID, account)
 	if err != nil {
 		return err
 	}

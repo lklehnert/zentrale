@@ -190,6 +190,41 @@ try {
   expect(scope.machines).toEqual([{ gpuDevices: ["0000:01:0d.2"] }]);
   await page.mouse.click(124, 605, { delay: 100 });
   await expect(draft).toHaveValue(text);
+  const command = async (name) => {
+    await draft.fill(name);
+    await draft.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+  };
+  const submitForm = async () => {
+    await page.locator("#apply").click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  };
+  await command("/machine");
+  await page
+    .locator('[name="target"]')
+    .selectOption({ label: "Testmaschine · Maschine" });
+  await submitForm();
+  for (const url of ["https://example.test/a", "git@example.test:org/b.git"]) {
+    await command("/add-repo");
+    await page.locator('[name="url"]').fill(url);
+    await submitForm();
+  }
+  await command("/remove-repo");
+  await submitForm();
+  const configured = await graphql(
+    "query($id:String!){agent(id:$id){executionTarget repositories{url readOnly}}}",
+    { id: first.id },
+  );
+  expect(configured.agent.executionTarget).toMatch(/^machine:/);
+  expect(configured.agent.repositories).toEqual([
+    { url: "git@example.test:org/b.git", readOnly: true },
+  ]);
+  await command("/machine");
+  await page
+    .locator('[name="target"]')
+    .selectOption({ label: "Serverstandard" });
+  await submitForm();
+  await draft.fill(text);
   await page.setViewportSize({ width: 390, height: 809 });
   await draft.press("Shift+Enter");
   await expect(draft).toHaveValue(text + "\n");

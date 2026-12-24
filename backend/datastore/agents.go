@@ -205,6 +205,12 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 }
 
 func queueShortChatRemovals(tx *sql.Tx, in string, args []any) error {
+	// Queue every explicitly used target, including ones no longer selected.
+	// Keep the receipt until remote cleanup succeeds, even after a restart.
+	if _, err := tx.Exec(`UPDATE resources SET kind='short_chat_cleanup',parent_id=''
+		WHERE kind='chat_workspace' AND parent_id IN `+in, args...); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data)
 	 SELECT 'short_chat_cleanup',a.id,'',json_object('id',a.id,'ownerId',vm.id,
 	 'memberId',json_extract(vm.data,'$.memberId'))

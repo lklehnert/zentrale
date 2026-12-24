@@ -96,7 +96,7 @@ func (engine *Engine) SaveShortChatSettings(settings ShortChatSettings) (ShortCh
 		return settings, err
 	}
 	if settings.VMTarget != "" && settings.VMTarget != saved.displaySettings().VMTarget {
-		if err := engine.setShortChatVMTarget(&saved, settings.VMTarget); err != nil {
+		if err := engine.setShortChatVMTarget(&saved, settings.VMTarget, ""); err != nil {
 			return settings, err
 		}
 	}
@@ -120,7 +120,7 @@ func (settings shortChatExecutionSettings) displaySettings() ShortChatSettings {
 	return result
 }
 
-func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings, target string) error {
+func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings, target, owner string) error {
 	settings.Local, settings.MachineID, settings.PoolID = false, "", ""
 	kind, id, _ := strings.Cut(target, ":")
 	switch {
@@ -137,7 +137,7 @@ func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings,
 		if err != nil {
 			return err
 		}
-		if _, err := remote.ShortChatMachine(machine); err != nil {
+		if _, err := remote.ChatMachineFor(machine, owner); err != nil {
 			return err
 		}
 		settings.MachineID = id
@@ -147,7 +147,7 @@ func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings,
 		if err := engine.Store.Load("pool", id, &pool); err != nil {
 			return err
 		}
-		if pool.OwnerID != "" {
+		if pool.OwnerID != "" && pool.OwnerID != owner {
 			return errors.New("shared short chats require a global pool")
 		}
 		for _, eligible := range remote.ShortChatPoolMembers(pool) {

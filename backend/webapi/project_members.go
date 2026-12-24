@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/graphql-go/graphql"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -26,9 +27,10 @@ func (builder *schemaBuilder) projectMemberFields(queries, mutations graphql.Fie
 	server := builder.server
 	queries["projectTargets"] = &graphql.Field{
 		Type: graphql.NewList(builder.output(reflect.TypeFor[ProjectTarget]())),
+		Args: graphql.FieldConfigArgument{"conversation": {Type: graphql.Boolean}},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			user := state(params.Context).user
-			grants, err := server.projectTargetGrants(user.ID)
+			grants, err := server.Engine.TargetGrants(user.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -43,7 +45,10 @@ func (builder *schemaBuilder) projectMemberFields(queries, mutations graphql.Fie
 				for _, row := range rows {
 					id, _ := row["id"].(string)
 					owner, _ := row["ownerId"].(string)
-					if row["jumpHostOnly"] != true && hasProjectTarget(user, grants, kind, id, owner) {
+					if row["jumpHostOnly"] != true && agent.HasTarget(user, grants, kind, id, owner) {
+						if params.Args["conversation"] == true && !server.Engine.ChatTargetAvailable(kind+":"+id, user.ID) {
+							continue
+						}
 						targets = append(targets, map[string]any{"id": row["id"], "name": row["name"], "kind": kind})
 					}
 				}

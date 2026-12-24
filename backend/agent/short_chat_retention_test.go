@@ -220,3 +220,56 @@ func TestShortChatLocalVMExpiryRemovesDiskAndWorkspaceWithoutBoot(t *testing.T) 
 		}
 	}
 }
+
+func TestConversationWorkspacesFollowRetentionAcrossTargets(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ZENTRALE_SHORT_CHAT_VM_DIR", root)
+	engine, backdate := retentionTestEngine(t)
+	chat := domain.Agent{ID: "moving", ChatOwnerID: "owner", Role: "main", ChatPinned: true}
+	var paths []string
+	for _, target := range []string{"machine:one", "pool:two"} {
+		chat.ExecutionTarget = target
+		if err := engine.Store.Save("agent", chat.ID, "", chat); err != nil {
+			t.Fatal(err)
+		}
+		key := vmAccount(chat)
+		placement := shortChatVMPlacement{TargetMachineID: remote.LocalShortChatMachineID, MemberID: remote.LocalShortChatMachineID, Stopped: true}
+		if err := engine.Store.Save(shortChatVMKind, key, "", placement); err != nil {
+			t.Fatal(err)
+		}
+		backdate(shortChatVMKind, key, time.Now().Add(-20*shortChatDay))
+		if err := engine.recordChatWorkspace(chat, placement.MemberID); err != nil {
+			t.Fatal(err)
+		}
+		scope, dir := engine.shortChatWorkspace(chat)
+		path := filepath.Join(root, engine.installationID, "workspaces", scope, dir)
+		paths = append(paths, path)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if paths[0] == paths[1] {
+		t.Fatal("targets share a directory")
+	}
+	engine.reconcileShortChatVMs(t.Context())
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal("removed a pinned workspace", err)
+		}
+	}
+	if err := engine.Store.RemoveAgents([]string{chat.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := engine.Store.PendingShortChatCleanup(); err != nil || len(rows) != 2 {
+		t.Fatal("lost placement on removal", rows, err)
+	}
+	engine.cleanupShortChatDirectories(t.Context())
+	for _, path := range paths {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("retained a deleted workspace", err)
+		}
+	}
+	if rows, err := engine.Store.PendingShortChatCleanup(); err != nil || len(rows) != 0 {
+		t.Fatal("cleanup receipts left", rows, err)
+	}
+}

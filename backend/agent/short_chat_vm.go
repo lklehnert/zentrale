@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -75,7 +76,7 @@ func (engine *Engine) expireShortChatVM(ctx context.Context, ownerID, scope stri
 
 	cleanup, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	connection, machine, err := engine.dialShortChatVM(cleanup, placement.MemberID)
+	connection, machine, err := engine.dialShortChatVM(cleanup, placement.MemberID, ownerID)
 	if err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func (engine *Engine) stopIdleShortChatVM(ctx context.Context, ownerID, scope st
 
 	stop, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	connection, machine, err := engine.dialShortChatVM(stop, placement.MemberID)
+	connection, machine, err := engine.dialShortChatVM(stop, placement.MemberID, ownerID)
 	if err != nil {
 		return
 	}
@@ -114,7 +115,7 @@ func (engine *Engine) stopIdleShortChatVM(ctx context.Context, ownerID, scope st
 	}
 }
 
-func (engine *Engine) dialShortChatVM(ctx context.Context, memberID string) (*remote.Connection, domain.Machine, error) {
+func (engine *Engine) dialShortChatVM(ctx context.Context, memberID, account string) (*remote.Connection, domain.Machine, error) {
 	if memberID == remote.LocalShortChatMachineID {
 		return remote.LocalShortChatConnection(engine.installationID)
 	}
@@ -123,7 +124,11 @@ func (engine *Engine) dialShortChatVM(ctx context.Context, memberID string) (*re
 	if err != nil {
 		return nil, machine, err
 	}
-	machine, err = remote.ShortChatMachine(machine)
+	owner, _, assigned := strings.Cut(account, "/")
+	if !assigned {
+		owner = ""
+	}
+	machine, err = remote.ChatMachineFor(machine, owner)
 	if err != nil {
 		return nil, machine, err
 	}
@@ -136,16 +141,25 @@ func (engine *Engine) verifyShortChatVMOwner(chat domain.Agent) error {
 	var stored domain.Agent
 	if chat.ChatOwnerID == "" || chat.ProjectID != "" ||
 		engine.Store.Load("agent", chat.ID, &stored) != nil ||
-		stored.ChatOwnerID != chat.ChatOwnerID || stored.ProjectID != "" ||
+		stored.ChatOwnerID != chat.ChatOwnerID || stored.ExecutionTarget != chat.ExecutionTarget || stored.ProjectID != "" ||
 		stored.Role != "main" || stored.ParentID != "" {
 		return errors.New("short chat is unavailable")
 	}
 	return engine.activeChatOwner(stored)
 }
 
+// The default placement retains its existing ID. An explicit assignment
+// gets an independent placement and workspace on each target.
+func vmAccount(chat domain.Agent) string {
+	if chat.ExecutionTarget == "" {
+		return chat.ChatOwnerID
+	}
+	return chat.ChatOwnerID + "/" + shortChatDigest(chat.ChatOwnerID, chat.ExecutionTarget)
+}
+
 func (engine *Engine) shortChatWorkspace(chat domain.Agent) (string, string) {
 	// The runner accepts at most 80 characters, including its project- prefix.
-	scope := "shortchat-" + shortChatDigest(engine.installationID, chat.ChatOwnerID)[:56]
+	scope := "shortchat-" + shortChatDigest(engine.installationID, vmAccount(chat))[:56]
 	return scope, "chat-" + shortChatDigest(scope, chat.ID)
 }
 
