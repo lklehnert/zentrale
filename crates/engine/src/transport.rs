@@ -393,6 +393,39 @@ extern "C" fn zentrale_repositories(
 }
 
 #[no_mangle]
+extern "C" fn zentrale_inferred(kind: Text, model: Text) -> Text {
+    Text::reply(crate::effort::inferred(
+        kind.read().unwrap_or_default(),
+        model.read().unwrap_or_default(),
+    ))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_effort(
+    kind: Text,
+    model: Text,
+    levels: Text,
+    requested: Text,
+    reviewer: bool,
+) -> Text {
+    let (Some(kind), Some(model), Some(levels), Some(requested)) =
+        (kind.read(), model.read(), levels.read(), requested.read())
+    else {
+        return Text::reply("default");
+    };
+    Text::reply(crate::effort::resolve(
+        kind, model, levels, requested, reviewer,
+    ))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_level(level: Text) -> bool {
+    level
+        .read()
+        .is_some_and(|s| crate::effort::LEVELS.contains(&s))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_model_policy(
     old: Text,
     change: Text,

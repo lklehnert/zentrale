@@ -47,9 +47,9 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 	saveSettings.Resolve = adminOnly(saveSettings.Resolve)
 	mutations["saveShortChatSettings"] = saveSettings
 	privateSettings := reflect.TypeFor[agent.PrivateChatSettings]()
-	queries["privateChatSettings"] = &graphql.Field{Type: builder.output(privateSettings), Resolve: adminOnly(func(_ graphql.ResolveParams) (any, error) {
+	queries["privateChatSettings"] = &graphql.Field{Type: builder.output(privateSettings), Resolve: adminOnly(func(p graphql.ResolveParams) (any, error) {
 		current, err := server.Engine.PrivateChatSettings()
-		return mapOf(current), err
+		return server.modelSettings(p.Context, current, current.Model, err)
 	})}
 	mutations["savePrivateChatSettings"] = &graphql.Field{Type: builder.output(privateSettings), Args: graphql.FieldConfigArgument{
 		"input": {Type: graphql.NewNonNull(builder.input(privateSettings))}, "searchKey": {Type: graphql.String},
@@ -60,7 +60,7 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 		}
 		key, _ := p.Args["searchKey"].(string)
 		saved, err := server.Engine.SavePrivateChatSettings(settings, key)
-		return mapOf(saved), err
+		return server.modelSettings(p.Context, saved, saved.Model, err)
 	})}
 	builder.shortChatKnowledgeFields(queries, mutations)
 	builder.shortChatMemoryFields(queries, mutations)

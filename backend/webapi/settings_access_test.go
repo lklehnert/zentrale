@@ -261,6 +261,45 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	requireData(t, bob.query(t, `mutation{renameAgent(agentId:"readonly-agent",name:"Now writable")}`, nil))
 }
 
+func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
+	admin, bob, _ := settingsAccounts(t)
+	store := admin.engine.Store
+	if err := store.Save("provider", "primary", "", domain.Provider{ID: "primary", Kind: "openai", Name: "Public label", Credential: "never-project"}); err != nil {
+		t.Fatal(err)
+	}
+	var presets []domain.ModelChoice
+	for i := range 100 {
+		name := fmt.Sprintf("gpt-5.4-%d", i)
+		presets = append(presets, domain.ModelChoice{ProviderID: "primary", ModelID: name})
+		if i == 99 {
+			continue
+		} // Keep a saved entry even when the catalog changes.
+		model := domain.LanguageModel{ID: name, Name: "Model " + name, ContextWindow: 8192}
+		if i == 1 {
+			model.ReasoningLevels = []string{"low", "high"}
+		}
+		if err := store.Save("model", "primary:"+name, "primary", model); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := agent.ModelPresetPolicy{Configured: true, Presets: presets, Defaults: domain.ModelDefaults{Main: presets[0]}}
+	if err := store.SetSetting("model_presets:chat", agent.JSON(policy)); err != nil {
+		t.Fatal(err)
+	}
+	const query = `{modelPresetPolicy(scope:"chat"){presets{modelId displayName providerKind providerName reasoningLevels contextWindow} defaults{main{displayName providerKind}}}}`
+	rejectSettings(t, bob, query, nil)
+	start := store.ReadQueryCount()
+	result := requireData(t, admin.query(t, query, nil))["modelPresetPolicy"].(map[string]any)
+	if n := store.ReadQueryCount() - start; n > 3 {
+		t.Fatalf("100 models used %d reads", n)
+	}
+	rows := result["presets"].([]any)
+	first := rows[0].(map[string]any)
+	if len(rows) != 100 || first["providerKind"] != "openai" || first["displayName"] != "Model gpt-5.4-0" || first["contextWindow"] != float64(8192) || first["providerName"] != "Public label" || fmt.Sprint(first["reasoningLevels"]) != "[low medium high xhigh]" || fmt.Sprint(rows[1].(map[string]any)["reasoningLevels"]) != "[low high]" || rows[99].(map[string]any)["displayName"] != nil {
+		t.Fatalf("unexpected metadata: %v %v %v", first, rows[1], rows[99])
+	}
+}
+
 func TestReleaseOneModelUpdatesItsDefaultAndPreservesOtherModels(t *testing.T) {
 	admin, bob, _ := settingsAccounts(t)
 	store := admin.engine.Store

@@ -100,13 +100,13 @@ func (builder *schemaBuilder) output(goType reflect.Type) graphql.Output {
 	}
 
 	if goType == reflect.TypeFor[domain.ModelChoice]() {
-		fields["providerKind"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelCapability(true)}
-		fields["reasoningLevels"] = &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(graphql.String)), Resolve: builder.modelCapability(false)}
-		fields["displayName"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelChoiceName("model")}
-		fields["providerName"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelChoiceName("provider")}
+		for _, name := range []string{"providerKind", "providerName", "displayName"} {
+			fields[name] = &graphql.Field{Type: graphql.String}
+		}
+		fields["reasoningLevels"] = &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(graphql.String))}
+		fields["contextWindow"] = &graphql.Field{Type: graphql.Int}
 	}
-
-	if goType == reflect.TypeFor[domain.Agent]() || goType == reflect.TypeFor[domain.ModelChoice]() {
+	if goType == reflect.TypeFor[domain.Agent]() {
 		fields["contextWindow"] = &graphql.Field{Type: graphql.Int, Resolve: builder.selectedModelContextWindow}
 	}
 

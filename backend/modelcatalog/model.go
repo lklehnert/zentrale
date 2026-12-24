@@ -196,12 +196,9 @@ func catalogReasoningLevels(value any) []string {
 	seen := map[string]bool{}
 	for _, entry := range array(value) {
 		effort := text(object(entry)["effort"])
-		switch effort {
-		case "minimal", "low", "medium", "high", "xhigh":
-			if !seen[effort] {
-				seen[effort] = true
-				levels = append(levels, effort)
-			}
+		if domain.ReasoningLevel(effort) && !seen[effort] {
+			seen[effort] = true
+			levels = append(levels, effort)
 		}
 	}
 	return levels

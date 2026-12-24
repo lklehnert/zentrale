@@ -158,17 +158,17 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 					return nil, errProjectUnavailable
 				}
 				defaults, err := server.Engine.EffectiveProjectModelDefaults(project.Owner(), user.ID)
-				return mapOf(defaults), err
+				return server.modelDefaults(params.Context, defaults, err)
 			}
 			defaults, err := server.Engine.EffectiveModelDefaults(agent.ProjectModels, user.ID)
-			return mapOf(defaults), err
+			return server.modelDefaults(params.Context, defaults, err)
 		}),
 	}
 	queries["humanizerSettings"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[domain.HumanizerSettings]()),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			settings, err := server.Engine.HumanizerSettings()
-			return mapOf(settings), err
+			return server.modelSettings(params.Context, settings, settings.Model, err)
 		}),
 	}
 	queries["conversationModels"] = &graphql.Field{
@@ -176,7 +176,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 		Args: gitStringArgs("agentId"),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			choices, err := server.Engine.ConversationModels(params.Args["agentId"].(string))
-			return mapOf(choices), err
+			return server.modelDefaults(params.Context, choices, err)
 		}),
 	}
 

@@ -235,10 +235,7 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 	} else {
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	}
-	switch config.ReasoningLevel {
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
-		params["effort"] = config.ReasoningLevel
-	}
+	setTurnEffort(params, config.ReasoningLevel)
 	// Codex can restore older developer instructions when resuming a thread.
 	params["collaborationMode"] = map[string]any{
 		"mode": "default",
@@ -629,4 +626,10 @@ func (turn *codexTurnProjection) handle(ctx context.Context, message codexproxy.
 		return turn.client.Reject(message)
 	}
 	return nil
+}
+
+func setTurnEffort(params map[string]any, level string) {
+	if domain.ReasoningLevel(level) || level == "none" || level == "max" || level == "ultra" {
+		params["effort"] = level
+	}
 }

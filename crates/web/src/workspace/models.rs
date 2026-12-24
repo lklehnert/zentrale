@@ -41,10 +41,34 @@ pub(super) fn releases() {
     });
 }
 
+const PRIVATE: &str = "mutation($choice:ModelChoiceInput!,$search:String!,$key:String){
+    savePrivateChatSettings(input:{model:$choice,searchProvider:$search},searchKey:$key){searchProvider}}";
+
+pub(super) fn private_settings() {
+    load(
+        "{privateChatSettings{model{modelId providerId providerKind reasoningLevel reasoningLevels} searchProvider} modelProviders{id name kind}}",
+        json!({}),
+        |mut data| {
+            let config = data["privateChatSettings"].take();
+            let model = &config["model"];
+            if !text(model, "modelId").is_empty() {
+                data["conversationModels"]["private"] = model.clone();
+                data["conversationModelPresets"] = json!([model]);
+            }
+            picker(
+                data,
+                json!({"role":"private","search":config["searchProvider"]}),
+                String::new(),
+            )
+        },
+    )
+}
+
 fn picker(data: Value, target: Value, project: String) {
     use zentrale_engine::models::same;
     let role = text(&target, "role");
     let admin = role == "release";
+    let private = role == "private";
     let review = role == "approver";
     let (presets, current) = if admin {
         let policy = &data["modelPresetPolicy"];
@@ -77,7 +101,11 @@ fn picker(data: Value, target: Value, project: String) {
         }
         let label = format!(
             "{} · {} · {}",
-            text(choice, "providerName"),
+            if text(choice, "providerName").is_empty() {
+                text(choice, "providerId")
+            } else {
+                text(choice, "providerName")
+            },
             text(choice, "modelId"),
             trust(text(choice, "providerKind")).0
         );
@@ -85,7 +113,7 @@ fn picker(data: Value, target: Value, project: String) {
     }
     for provider in rows(&data, "modelProviders") {
         if !allowed(&provider["id"])
-            || (!admin && !presets.is_null() && provider["personal"] != true)
+            || (!private && !admin && !presets.is_null() && provider["personal"] != true)
         {
             continue;
         }
@@ -102,7 +130,14 @@ fn picker(data: Value, target: Value, project: String) {
             json!({"auto":true}),
         ));
     }
+    if private && !text(current, "modelId").is_empty() {
+        options.push((
+            "Private Chats deaktivieren".to_owned(),
+            json!({"disable":true}),
+        ));
+    }
     let title = match role {
+        "private" => "Private Chats",
         "release" => "Modellfreigaben",
         "approver" => "Prüfmodell",
         _ => "Modell",
@@ -116,13 +151,26 @@ fn picker(data: Value, target: Value, project: String) {
         form = form
             .note("Gib ein Modell einmal frei. Alle können danach selbst den Denkaufwand wählen.");
     }
+    if private {
+        form = form.note(
+            "Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich.",
+        );
+    }
     if !text(current, "modelId").is_empty() {
         form = form.note(&format!("Aktuell · {}", text(current, "modelId")));
     }
     form.select("source", "Modell oder Katalog", options, &selection)
         .show(move |mut args| {
             let source = args["source"].take();
-            if source["auto"] == true {
+            if source["disable"] == true {
+                Form::new(
+                    "Private Chats deaktivieren?",
+                    "Deaktivieren",
+                    PRIVATE,
+                    json!({"choice":{},"search":"off"}),
+                )
+                .save();
+            } else if source["auto"] == true {
                 let mut vars = target.clone();
                 vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
                 Form::new("Automatische Prüfung", "Übernehmen", SAVE, vars)
@@ -210,8 +258,8 @@ pub(super) fn effort_options(levels: &[Value]) -> Vec<(String, Value)> {
         .collect();
     if options.is_empty() {
         options.extend(
-            ["default", "low", "medium", "high", "xhigh"]
-                .into_iter()
+            std::iter::once("default")
+                .chain(zentrale_engine::effort::LEVELS)
                 .map(|l| (l.to_string(), json!(l))),
         );
     }
@@ -228,6 +276,16 @@ fn effort_form(mut target: Value, choice: &Value) {
         .1
         .clone();
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
+    if target["role"] == "private" {
+        Form::new("Private Chats","Speichern",PRIVATE,json!({"choice":target["choice"]}))
+            .note(&format!("{} · {}",text(choice,"modelId"),trust(text(choice,"providerKind")).0))
+            .select("choice.reasoningLevel","Denkaufwand",options,&initial)
+            .select("search","Websuche",settings::pick(&[("Aus","off"),("Tinfoil · TEE","tinfoil"),("Parallel · EU","parallel")]),&target["search"])
+            .field("key","Suchschlüssel (bei Wechsel erforderlich)","password?","")
+            .note("Tinfoil gibt gefilterte Suchbegriffe an Exa und vollständige URLs an Context.dev weiter. Parallel nutzt den EU-Endpunkt. Aufgerufene Seiten können außerhalb der EU liegen.")
+            .save();
+        return;
+    }
     if target["role"] == "release" {
         let args = json!({"choice":target["choice"],"default":choice["default"]==true});
         let mut form = Form::new("Freigabe und Standard", "Speichern", RELEASE, args)

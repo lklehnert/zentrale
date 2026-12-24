@@ -318,6 +318,43 @@ func (i *Instance) TrustedKeysFor(ownerID string) ([][]byte, error) {
 	return result, rows.Err()
 }
 
+// DescribeModels joins already-authorized choices by primary key in the
+// caller's order. Missing catalog entries must not hide a saved selection.
+func (i *Instance) DescribeModels(ctx context.Context, choices []domain.ModelChoice) ([]map[string]any, error) {
+	if len(choices) == 0 {
+		return []map[string]any{}, nil
+	}
+	encoded, err := json.Marshal(choices)
+	if err != nil {
+		return nil, err
+	}
+	const q = `SELECT json_set(c.value,
+		'$.providerName',p.data->>'name','$.providerKind',p.data->>'kind',
+		'$.displayName',m.data->>'name','$.reasoningLevels',m.data->'reasoningLevels',
+		'$.contextWindow',CASE WHEN m.data->>'contextWindow'>0 THEN m.data->>'contextWindow' END,
+		'$.known',m.id IS NOT NULL AND p.id IS NOT NULL)
+	FROM json_each(?) c
+	LEFT JOIN resources p ON p.kind='provider' AND p.id=c.value->>'providerId' AND c.value->>'modelId'<>''
+	LEFT JOIN resources m ON m.kind='model' AND m.id=(c.value->>'providerId')||':'||(c.value->>'modelId')
+	ORDER BY c.key`
+	rows, err := queryResourceRows[map[string]any](ctx, i, q, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != len(choices) {
+		return nil, errors.New("incomplete model catalog selection")
+	}
+	for n, row := range rows {
+		levels, _ := row["reasoningLevels"].([]any)
+		if row["known"] == float64(1) && len(levels) == 0 {
+			kind, _ := row["providerKind"].(string)
+			row["reasoningLevels"] = domain.ReasoningLevels(kind, choices[n].ModelID)
+		}
+		delete(row, "known")
+	}
+	return rows, nil
+}
+
 func (i *Instance) ModelMetadataOverrides(providerID string) (map[string]domain.ModelMetadata, error) {
 	rows, err := i.readDB().Query(`SELECT id,data FROM resources WHERE kind='model_metadata' AND parent_id=?`, providerID)
 	if err != nil {

@@ -144,9 +144,7 @@ func (engine *Engine) normalizeReasoning(choice domain.ModelChoice, role string)
 	if err := engine.Store.Load("provider", choice.ProviderID, &provider); err != nil {
 		return choice, err
 	}
-	switch choice.ReasoningLevel {
-	case "", "default", "regular", "minimal", "low", "medium", "high", "xhigh":
-	default:
+	if level := choice.ReasoningLevel; level != "" && level != "default" && level != "regular" && !domain.ReasoningLevel(level) {
 		return choice, errors.New("unsupported reasoning level")
 	}
 	model := domain.LanguageModel{ID: choice.ModelID}

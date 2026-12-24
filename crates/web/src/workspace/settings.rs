@@ -31,12 +31,21 @@ impl Workspace {
             .child(button("Maschinen und Pools", false, cx, |this| {
                 this.machines(true)
             }))
+            .child(button("Meine Anbieter", false, cx, |this| {
+                providers::list(text(&this.account, "id").to_owned())
+            }))
             .when(admin, |d| {
                 d.child(section("Administration"))
                     .child(button("Benutzer", false, cx, |_| users()))
                     .child(button("Globale SSH-Schlüssel", false, cx, |_| keys(false)))
                     .child(button("Globale Maschinen", false, cx, |this| {
                         this.machines(false)
+                    }))
+                    .child(button("Globale Anbieter", false, cx, |_| {
+                        providers::list(String::new())
+                    }))
+                    .child(button("Private Chats", false, cx, |_| {
+                        models::private_settings()
                     }))
                     .child(button("Modellfreigaben", false, cx, |_| models::releases()))
                     .child(button("Unterhaltungen", false, cx, |_| {

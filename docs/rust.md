@@ -59,6 +59,7 @@ necessary.
 - `crates/engine/src/access.rs` evaluates machine grants and repository edits.
   `models.rs` merges releases by provider and model, with one initial thinking
   level per model. The level is a preference. It does not grant access.
+  `effort.rs` resolves reasoning levels for both types of conversations and the reviewer. Explicit catalog capabilities take precedence over inferred levels.
   `instructions.rs` derives the short base prompt and tool guidance from the
   session capabilities. The dispatcher checks grants on each use.
 - `crates/web` renders regular and private chats with the same GPUI components. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
@@ -81,11 +82,12 @@ necessary.
 
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
-  releases, retention, web search and WireGuard. OIDC records the original application in the
+  releases, personal and global provider accounts, the private model and search provider,
+  machine grants, retention, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
 The GPUI view is a German-language preview. Use the full UI for file previews,
-advanced administration, terminals, editors and provider setup.
+advanced administration, terminals and editors.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
 workflows, including keyboard use, mobile layout and English localization.
@@ -99,7 +101,7 @@ has its own dependency manifest. Only the import executable links DuckDB.
 The server retains the original SQLite file format. Opening an existing file
 creates a partial index for main conversations. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search
-still sees all authorized entries. For a reproducible local measurement run
+still sees all authorized entries. The execution picker reads the machine and pool inventory in one query. A model policy, including all its model and provider labels, levels and limits, reads catalog metadata from one SQLite snapshot. For a reproducible local measurement run
 `go test -run '^$' -bench '^BenchmarkConversationGPUI$' -benchmem ./webapi`
 from `backend` after building the engine. This includes the authenticated HTTP
 request and decoding its response.
@@ -119,11 +121,12 @@ make dev
 Run `make engine` before invoking Go commands directly. Rerun it after
 editing the Rust engine. `make web` rebuilds GPUI under `frontend/dist/app`.
 Run it after a standalone Vite build, which replaces the output directory.
-The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
+The container job starts a synthetic catalog server on the container loopback interface and runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file
 round trip using Chromium. It checks invalid GPU addresses locally and verifies
 that saving a personal machine leaves the global inventory unchanged.
+For a local run, start `node .github/scripts/gpui-catalog.mjs` alongside the test server. The fixture accepts only the synthetic API key and a catalog GET. The browser test configures a provider, changes its label without exposing its key, selects a private model and then disables it.
 It also exercises private steering, transient tool activity, thinking, SSH
 and repository changes with a synthetic private socket. Separate backend
 tests exercise the real socket and Codex process against a local provider.

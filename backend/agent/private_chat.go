@@ -148,7 +148,7 @@ func (chat *PrivateChat) SetEffort(level string) bool {
 		if !slices.Contains(chat.Levels, level) {
 			return false
 		}
-	} else if !slices.Contains([]string{"default", "minimal", "low", "medium", "high", "xhigh"}, level) {
+	} else if level != "default" && !domain.ReasoningLevel(level) {
 		return false
 	}
 	chat.effort = level
@@ -273,10 +273,7 @@ func (chat *PrivateChat) run(ctx context.Context, input privateInput, inbox *Pri
 	chat.client.Steering = inbox.steering(chat, emit)
 	defer func() { chat.client.Steering = nil }()
 	params := map[string]any{"input": []map[string]string{{"type": "text", "text": text}}, "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}}
-	switch effort := chat.effort; effort {
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
-		params["effort"] = effort
-	}
+	setTurnEffort(params, chat.effort)
 	var answer string
 	var streamed int
 	var toolBytes int

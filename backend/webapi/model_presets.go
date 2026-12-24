@@ -1,40 +1,51 @@
 package webapi
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 )
 
-func (builder *schemaBuilder) modelChoiceName(kind string) graphql.FieldResolveFn {
-	return func(params graphql.ResolveParams) (any, error) {
-		choice, _ := params.Source.(map[string]any)
-		providerID, _ := choice["providerId"].(string)
-		modelID, _ := choice["modelId"].(string)
-		if providerID == "" || modelID == "" {
-			return nil, nil
-		}
+// Resolve all metadata in a policy from the same SQLite snapshot, including
+// the two defaults. Authorization runs in the parent resolver.
+func (s *Server) modelPolicy(ctx context.Context, policy agent.ModelPresetPolicy, err error) (map[string]any, error) {
+	if err != nil {
+		return nil, err
+	}
+	choices := append(slices.Clone(policy.Presets), policy.Defaults.Main, policy.Defaults.Approver)
+	rows, err := s.Store.DescribeModels(ctx, choices)
+	if err != nil {
+		return nil, err
+	}
+	n := len(policy.Presets)
+	return map[string]any{"configured": policy.Configured, "presets": rows[:n],
+		"defaults": map[string]any{"main": rows[n], "approver": rows[n+1]}}, nil
+}
 
-		id := providerID
-		if kind == "model" {
-			id += ":" + modelID
-		}
+func (s *Server) modelDefaults(ctx context.Context, defaults domain.ModelDefaults, err error) (any, error) {
+	data, err := s.modelPolicy(ctx, agent.ModelPresetPolicy{Defaults: defaults}, err)
+	return data["defaults"], err
+}
 
-		var entry struct {
-			Name string `json:"name"`
-		}
-		if err := builder.server.Store.LoadFields(kind, id, &entry, []string{"name"}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil
-			}
+func (s *Server) modelSettings(ctx context.Context, settings any, choice domain.ModelChoice, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := mapOf(settings)
+	if choice.ModelID != "" {
+		rows, err := s.Store.DescribeModels(ctx, []domain.ModelChoice{choice})
+		if err != nil {
 			return nil, err
 		}
-		return entry.Name, nil
+		out["model"] = rows[0]
 	}
+	return out, nil
 }
 
 func (builder *schemaBuilder) selectedModelContextWindow(params graphql.ResolveParams) (any, error) {
@@ -142,21 +153,21 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			if defaults.Main.ModelID != "" && !agent.Released(presets, defaults.Main) {
 				presets = append([]domain.ModelChoice{defaults.Main}, presets...)
 			}
-			return mapOf(agent.ModelPresetPolicy{Presets: presets, Defaults: defaults}), err
+			return server.modelPolicy(params.Context, agent.ModelPresetPolicy{Presets: presets, Defaults: defaults}, err)
 		}),
 	}
 	queries["modelPresetPolicy"] = &graphql.Field{
 		Type: builder.output(policyType), Args: gitStringArgs("scope"),
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
 			policy, err := server.Engine.ModelPresetPolicy(params.Args["scope"].(string))
-			return mapOf(policy), err
+			return server.modelPolicy(params.Context, policy, err)
 		}),
 	}
 	queries["personalModelDefaults"] = &graphql.Field{
 		Type: builder.output(defaultsType), Args: gitStringArgs("scope"),
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
 			defaults, err := server.Engine.PersonalModelDefaults(params.Args["scope"].(string), state(params.Context).user.ID)
-			return mapOf(defaults), err
+			return server.modelDefaults(params.Context, defaults, err)
 		}),
 	}
 	queries["conversationModelPresets"] = &graphql.Field{
@@ -178,7 +189,7 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			if err != nil || presets == nil {
 				return nil, err
 			}
-			return mapList(presets), nil
+			return server.Store.DescribeModels(params.Context, presets)
 		}),
 	}
 
@@ -227,39 +238,5 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			err = server.Engine.SavePersonalModelDefaults(params.Args["scope"].(string), state(params.Context).user.ID, defaults)
 			return err == nil, err
 		}),
-	}
-}
-
-// Project only capabilities for an already accessible model choice. Provider
-// credentials and account configuration stay outside the GraphQL projection.
-func (builder *schemaBuilder) modelCapability(kindOnly bool) graphql.FieldResolveFn {
-	return func(p graphql.ResolveParams) (any, error) {
-		source, _ := p.Source.(map[string]any)
-		providerID, _ := source["providerId"].(string)
-		modelID, _ := source["modelId"].(string)
-		if providerID == "" || modelID == "" {
-			return nil, nil
-		}
-		var provider domain.Provider
-		if err := builder.server.Store.LoadFields("provider", providerID, &provider, []string{"kind"}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil
-			}
-			return nil, err
-		}
-		if kindOnly {
-			return provider.Kind, nil
-		}
-		var model domain.LanguageModel
-		if err := builder.server.Store.LoadFields("model", providerID+":"+modelID, &model, []string{"reasoningLevels"}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil
-			}
-			return nil, err
-		}
-		if len(model.ReasoningLevels) > 0 {
-			return model.ReasoningLevels, nil
-		}
-		return domain.ReasoningLevels(provider.Kind, modelID), nil
 	}
 }

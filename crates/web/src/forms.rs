@@ -24,6 +24,10 @@ fn append(parent: &Element, tag: &str, text: &str) -> Element {
 
 pub fn close() {
     panel().close();
+    panel().set_oncancel(None);
+    element("dismiss")
+        .unchecked_into::<HtmlButtonElement>()
+        .set_onclick(None);
     element("heading").set_text_content(None);
     element("controls").set_text_content(None);
     element("fields")
@@ -39,6 +43,7 @@ type Prepare = fn(&mut Value) -> Result<(), String>;
 
 pub struct Form {
     prepare: Option<Prepare>,
+    dismiss: Option<Box<dyn Fn()>>,
     action: &'static str,
     query: &'static str,
     variables: Value,
@@ -54,6 +59,7 @@ impl Form {
         element("problem").set_text_content(None);
         Self {
             prepare: None,
+            dismiss: None,
             action,
             query,
             variables,
@@ -64,6 +70,25 @@ impl Form {
 
     pub fn prepare(mut self, prepare: Prepare) -> Self {
         self.prepare = Some(prepare);
+        self
+    }
+
+    pub fn on_dismiss(mut self, action: impl Fn() + 'static) -> Self {
+        self.dismiss = Some(Box::new(action));
+        self
+    }
+
+    pub fn link(self, label: &str, url: &str) -> Self {
+        if url.starts_with("https://") {
+            let link = append(&self.controls, "a", label);
+            for (key, value) in [
+                ("href", url),
+                ("target", "_blank"),
+                ("rel", "noopener noreferrer"),
+            ] {
+                link.set_attribute(key, value).unwrap();
+            }
+        }
         self
     }
 
@@ -162,7 +187,7 @@ impl Form {
             let item = append(&control, "option", &text);
             item.set_attribute("value", &values.len().to_string())
                 .unwrap();
-            if value == *current {
+            if !current.is_null() && value == *current {
                 item.set_attribute("selected", "").unwrap()
             }
             values.push(value);
@@ -273,23 +298,27 @@ impl Form {
         self.show(|_| {});
     }
 
-    pub fn show(self, done: impl Fn(Value) + 'static) {
+    pub fn show(mut self, done: impl Fn(Value) + 'static) {
         let login = window().document().unwrap().body().unwrap().class_name() == "login";
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         dismiss.set_hidden(login);
-        let cancel = Closure::<dyn Fn()>::new(close);
-        dismiss.set_onclick(Some(cancel.into_js_value().unchecked_ref()));
-        let escape = Closure::<dyn Fn(Event)>::new(move |e: Event| {
+        let on_dismiss = self.dismiss.take();
+        let cancel = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
             if !login
                 && !element("apply")
                     .unchecked_into::<HtmlButtonElement>()
                     .disabled()
             {
-                close()
+                close();
+                if let Some(action) = &on_dismiss {
+                    action();
+                }
             }
-        });
-        panel().set_oncancel(Some(escape.into_js_value().unchecked_ref()));
+        })
+        .into_js_value();
+        dismiss.set_onclick(Some(cancel.unchecked_ref()));
+        panel().set_oncancel(Some(cancel.unchecked_ref()));
         let button: HtmlButtonElement = element("apply").unchecked_into();
         button.set_text_content(Some(self.action));
         let done = Rc::new(done);

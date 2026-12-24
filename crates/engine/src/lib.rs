@@ -5,6 +5,7 @@ pub mod attachments;
 #[cfg(not(target_arch = "wasm32"))]
 mod chat;
 pub mod config;
+pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
 #[cfg(not(target_arch = "wasm32"))]

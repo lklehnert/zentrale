@@ -232,6 +232,78 @@ try {
   );
   expect(scope.global).toEqual([]);
   expect(scope.machines).toEqual([{ gpuDevices: ["0000:01:0d.2"] }]);
+
+  // Set up an account, change its label without reading back the key, then
+  // select the local model for private sessions only. No inference is run.
+  await page.mouse.move(110, 391);
+  await page.mouse.wheel(0, 1300);
+  const openAdmin = async (y, name) => {
+    await expect(async () => {
+      await click(120, y);
+      await expect(
+        page.getByRole("heading", { name, exact: true }),
+      ).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 10000 });
+  };
+  const apply = page.locator("#apply");
+  const heading = async (name) => {
+    await apply.click();
+    await expect(
+      page.getByRole("heading", { name, exact: true }),
+    ).toBeVisible();
+  };
+  await openAdmin(258, "Globale Anbieter");
+  await heading("Anbieter hinzufügen");
+  await heading("Anbieter einrichten");
+  await field("name").fill("Testanbieter");
+  await field("baseUrl").fill("http://127.0.0.1:18842");
+  await field("credential").fill("gpui-test");
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await openAdmin(258, "Globale Anbieter");
+  await page.locator("[name=selection]").selectOption({ index: 1 });
+  await heading("Testanbieter");
+  await heading("Anbieter einrichten");
+  await expect(field("credential")).toHaveValue("");
+  await field("name").fill("Umbenannt");
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const account = (await graphql("{providers{id name}}")).providers[0];
+  expect(account.name).toBe("Umbenannt");
+  await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
+    id: account.id,
+  });
+  await openAdmin(302, "Private Chats");
+  await heading("Modellkatalog");
+  await page.locator("[name=search]").fill("fixture-main");
+  await apply.click();
+  await page.locator("[name=selection]").waitFor();
+  await heading("Private Chats");
+  await page
+    .locator('[name="choice.reasoningLevel"]')
+    .selectOption({ label: "medium" });
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const config = async () =>
+    (
+      await graphql(
+        "{privateChatSettings{model{modelId reasoningLevel providerKind}}}",
+      )
+    ).privateChatSettings.model;
+  expect(await config()).toEqual({
+    modelId: "fixture-main",
+    reasoningLevel: "medium",
+    providerKind: "openai",
+  });
+  await openAdmin(302, "Private Chats");
+  await page
+    .locator("[name=source]")
+    .selectOption({ label: "Private Chats deaktivieren" });
+  await heading("Private Chats deaktivieren?");
+  await apply.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect((await config()).modelId).toBe("");
+
   await page.mouse.click(124, 605, { delay: 100 });
   await expect(draft).toHaveValue(text);
   const command = async (name) => {
