@@ -12,7 +12,7 @@ pub struct Ephemeral {
 }
 
 fn entry(p: &PrivateChat, m: &Message) -> Value {
-    let mut row = json!({"id":m.id,"type":m.role,"text":m.content});
+    let mut row = json!({"id":m.id,"type":m.role,"text":m.content,"streaming":m.streaming});
     if let Some(d) = &m.delivery {
         row["status"] = d.status.into();
         if let Some((name, size)) = &d.file {

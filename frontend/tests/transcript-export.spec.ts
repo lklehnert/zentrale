@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import type { Message } from "../src/generated";
-import type { TranscriptArchive } from "../src/transcript-export";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
 import {
@@ -117,7 +116,7 @@ for (const short of [false, true]) {
     );
     tool.toolName = "web_read";
     tool.callId = "web-read";
-    const archive: TranscriptArchive = {
+    const archive = {
       version: 1,
       exportedAt: "2026-01-01T00:00:00Z",
       projectId: current.projectId,

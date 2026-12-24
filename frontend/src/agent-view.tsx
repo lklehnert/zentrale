@@ -27,7 +27,7 @@ import { useStableValue } from "./stable-data";
 import { AgentGoal } from "./agent-goal";
 import { goalStatusLabels } from "./goal-format";
 import { Icon } from "./icons";
-import { downloadTranscript } from "./transcript-export";
+import { loadRust } from "./rust";
 import {
   BranchableMessage,
   BranchSwitcher,
@@ -109,7 +109,19 @@ export function AgentView({
   const exportAction = useAction();
   const exportHTML = () => {
     void exportAction.run(
-      () => downloadTranscript(agentId, { locale, theme, showDiagnostics }),
+      async () => {
+        try {
+          const rust = await loadRust();
+          await rust.download_transcript(
+            agentId,
+            locale,
+            theme,
+            showDiagnostics,
+          );
+        } catch {
+          throw new Error("HTML-Export fehlgeschlagen.");
+        }
+      },
       "export",
       { announce: false },
     );

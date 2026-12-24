@@ -27,37 +27,20 @@ function savedPreference(key: string, fallback: string) {
   }
 }
 
-export type PreferenceSnapshot = Pick<
-  Preferences,
-  "locale" | "theme" | "showDiagnostics"
->;
-
-export function PreferencesProvider({
-  children,
-  snapshot,
-}: {
-  children: ReactNode;
-  snapshot?: PreferenceSnapshot;
-}) {
-  const [locale, setLocale] = useState<Locale>(
-    () =>
-      snapshot?.locale ??
-      (savedPreference("zentrale-locale", "de") === "en" ? "en" : "de"),
+export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocale] = useState<Locale>(() =>
+    savedPreference("zentrale-locale", "de") === "en" ? "en" : "de",
   );
-  const [theme, setTheme] = useState<Theme>(
-    () =>
-      snapshot?.theme ??
-      (savedPreference(
-        "zentrale-theme",
-        matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-      ) === "light"
-        ? "light"
-        : "dark"),
+  const [theme, setTheme] = useState<Theme>(() =>
+    savedPreference(
+      "zentrale-theme",
+      matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+    ) === "light"
+      ? "light"
+      : "dark",
   );
   const [showDiagnostics, setShowDiagnostics] = useState(
-    () =>
-      snapshot?.showDiagnostics ??
-      savedPreference("zentrale-log-diagnostics", "false") === "true",
+    () => savedPreference("zentrale-log-diagnostics", "false") === "true",
   );
 
   useEffect(() => {
@@ -66,8 +49,6 @@ export function PreferencesProvider({
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
 
-    if (snapshot) return;
-
     try {
       localStorage.setItem("zentrale-locale", locale);
       localStorage.setItem("zentrale-theme", theme);
@@ -75,7 +56,7 @@ export function PreferencesProvider({
     } catch {
       /* Storage may be disabled by browser policy. */
     }
-  }, [locale, theme, showDiagnostics, snapshot]);
+  }, [locale, theme, showDiagnostics]);
 
   return (
     <PreferencesContext.Provider

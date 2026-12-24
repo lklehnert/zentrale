@@ -116,7 +116,11 @@ for (const width of [390, 1280]) {
             activity: { ...activity, content: '{"status":"running"}' },
           });
           reply({ type: "retry" });
-          reply({ type: "preview", id: "a", text: "private-test-Live" });
+          reply({
+            type: "preview",
+            id: "a",
+            text: "[private-test-Live](https://example.test/unconfirmed)",
+          });
         } else if (item.type === "steer") {
           reply({ type: "discard", id: "a" });
           reply({ type: "resuming" });
@@ -168,6 +172,9 @@ for (const width of [390, 1280]) {
     await expect(page.getByText(/Unterbrochen, neuer Versuch/)).toBeVisible();
     await expect(page.getByText("Verworfener Entwurf")).toHaveCount(0);
     await expect(page.getByText("private-test-Live")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "private-test-Live" }),
+    ).toHaveCount(0);
     const call = page.getByRole("button", { name: /Befehl ausführen/ });
     await expect(call).toContainText("Arbeitet");
     await expect(input).toBeEditable();

@@ -1,4 +1,5 @@
 // Browser adapter for the WTerm renderer and the Rust session.
+import { loadRust } from "./rust";
 import { WTerm } from "@wterm/dom";
 import style from "@wterm/dom/css?url";
 import { loadTerminalCore } from "./terminal-core";
@@ -89,12 +90,7 @@ export function mountTerminal(
       link.href = style;
       document.head.append(link);
     }
-    const url = "/app/zentrale_web.js";
-    const [rust, core] = await Promise.all([
-      import(/* @vite-ignore */ url),
-      loadTerminalCore(),
-    ]);
-    await rust.default();
+    const [rust, core] = await Promise.all([loadRust(), loadTerminalCore()]);
     if (signal.aborted) return;
     const encoder = new TextEncoder();
     const send = (bytes: Uint8Array) => {

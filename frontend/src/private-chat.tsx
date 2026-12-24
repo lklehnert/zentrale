@@ -1,3 +1,4 @@
+import { loadRust } from "./rust";
 import { Button } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 import { ChatHeader } from "./chat-header";
@@ -33,7 +34,7 @@ type Entry =
       file?: Pick<File, "name" | "size">;
       status: "pending" | "accepted" | "rejected";
     }
-  | { type: "assistant"; text: string }
+  | { type: "assistant"; text: string; streaming: boolean }
   | { type: "file"; id: string; file: Pick<File, "name" | "size"> }
   | { type: "tool"; id: string; activity: ToolActivity };
 
@@ -95,9 +96,7 @@ export function PrivateChat({ close }: { close: () => void }) {
         });
     };
     const start = async () => {
-      const url = "/app/zentrale_web.js";
-      const rust = await import(/* @vite-ignore */ url);
-      await rust.default();
+      const rust = await loadRust();
       if (disposed) return;
       const preview =
         (
@@ -205,7 +204,11 @@ export function PrivateChat({ close }: { close: () => void }) {
               case "assistant":
                 return (
                   <ChatEntry key={i} role="assistant">
-                    <MessageMarkdown content={m.text} renderMath />
+                    <MessageMarkdown
+                      content={m.text}
+                      renderMath
+                      preview={m.streaming}
+                    />
                   </ChatEntry>
                 );
               case "file":

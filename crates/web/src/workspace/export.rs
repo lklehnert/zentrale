@@ -31,7 +31,7 @@ impl Workspace {
             "Verlauf und Anhänge werden für die Offline-Ansicht vorbereitet …",
         );
         spawn_local(async move {
-            let result = archive(&id).await;
+            let result = archive(&id, "de", "light", false).await;
             if !status.is_connected() {
                 return;
             }
@@ -53,7 +53,26 @@ impl Workspace {
     }
 }
 
-async fn archive(id: &str) -> Result<(Blob, String), JsValue> {
+#[wasm_bindgen]
+pub async fn download_transcript(
+    id: &str,
+    locale: &str,
+    theme: &str,
+    diagnostics: bool,
+) -> Result<(), JsValue> {
+    let (file, name) = archive(id, locale, theme, diagnostics).await?;
+    save(&file, &name)
+}
+
+async fn archive(
+    id: &str,
+    locale: &str,
+    theme: &str,
+    diagnostics: bool,
+) -> Result<(Blob, String), JsValue> {
+    if !valid_id(id) || !matches!(locale, "de" | "en") || !matches!(theme, "light" | "dark") {
+        return Err(JsValue::NULL);
+    }
     let mut snapshot = request_json(
         &format!("/transcript-export/{id}"),
         "application/json",
@@ -75,7 +94,7 @@ async fn archive(id: &str) -> Result<(Blob, String), JsValue> {
             }
         })
         .collect::<String>();
-    snapshot["preferences"] = json!({"locale":"de","theme":"light","showDiagnostics":false});
+    snapshot["preferences"] = json!({"locale":locale,"theme":theme,"showDiagnostics":diagnostics});
     let options = RequestInit::new();
     options.set_redirect(RequestRedirect::Error);
     let response: Response = JsFuture::from(
