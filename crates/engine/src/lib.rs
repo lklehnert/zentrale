@@ -32,6 +32,8 @@ mod schedule;
 #[cfg(not(target_arch = "wasm32"))]
 mod seed;
 #[cfg(not(target_arch = "wasm32"))]
+mod session;
+#[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;

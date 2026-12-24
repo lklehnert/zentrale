@@ -130,8 +130,8 @@ func (server *Server) Handler() (*echo.Echo, error) {
 			return echo.NewHTTPError(400, "invalid GraphQL request")
 		}
 
-		requestToken := server.token(requestContext.Request())
-		user, valid := server.Auth.User(requestToken)
+		user, receipt := server.Auth.Session(server.token(requestContext.Request()))
+		valid := receipt != ""
 		if err := ValidateQuery(request.Query, request.OperationName, valid); err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errAuthenticationRequired) {
@@ -155,7 +155,7 @@ func (server *Server) Handler() (*echo.Echo, error) {
 		session := &requestState{
 			authenticated: valid,
 			user:          user,
-			sessionHash:   auth.TokenHash(requestToken),
+			sessionHash:   receipt,
 			origin:        origin,
 			client:        clientAddress(requestContext.Request()),
 		}
@@ -166,8 +166,8 @@ func (server *Server) Handler() (*echo.Echo, error) {
 			}
 
 			server.setSessionCookie(requestContext, token)
-			session.user, session.authenticated = server.Auth.User(token)
-			session.sessionHash = auth.TokenHash(token)
+			session.user, session.sessionHash = server.Auth.Session(token)
+			session.authenticated = session.sessionHash != ""
 
 			return session.authenticated, nil
 		}

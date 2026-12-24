@@ -52,6 +52,35 @@ fn owned(s: &str) -> *mut c_char {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_session_ttl(oidc: bool) -> i64 {
+    crate::session::lifetime(oidc)
+}
+
+// Go supplies fixed-size arrays for this call only. Never transfer key
+// ownership or retain the buffers when returning to the request host.
+#[no_mangle]
+extern "C" fn zentrale_session_issue(
+    key: &[u8; 32],
+    nonce: &[u8; 32],
+    subject: Text,
+    now: i64,
+    oidc: bool,
+) -> *mut c_char {
+    subject
+        .read()
+        .and_then(|id| crate::session::issue(key, nonce, id, now, oidc))
+        .map_or(std::ptr::null_mut(), |token| owned(&token))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_session_subject(key: &[u8; 32], token: Text, now: i64) -> *mut c_char {
+    token
+        .read()
+        .and_then(|token| crate::session::subject(key, token, now))
+        .map_or(std::ptr::null_mut(), |id| owned(&id))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_route(root: Text, path: Text, host: Text, encoding: Text) -> Reply {
     let (body, asset) = match (root.read(), path.read(), host.read()) {
         (Some(root), Some(path), Some(host)) if !root.is_empty() => {

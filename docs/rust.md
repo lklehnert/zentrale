@@ -22,6 +22,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 
 ## What has moved
 
+- The native engine issues and verifies the installation’s session cookies.
+  It accepts only Zentrale’s fixed HS256 header and claims. Every login,
+  browser callback and authenticated request still requires a live SQLite
+  receipt for the active account. The host supplies randomness and loads the
+  encrypted installation key. External OIDC tokens are handled separately.
+
 - In both chat types, `/add-repo` accepts an address or searches a linked
   GitHub, GitLab, Gitea or Forgejo account. Browsing uses the user's account.
   Only the selected address and access mode go to the agent. To grant SSH

@@ -30,7 +30,7 @@ type Service struct {
 	mu       sync.Mutex
 	attempts map[string][]time.Time
 
-	sessionKey []byte
+	sessionKey *[32]byte
 }
 
 func New(store *datastore.Instance, envHash string) (*Service, error) {

@@ -1,23 +1,24 @@
 package auth
 
+/*
+#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
+#include "../agent/libzentrale_engine.h"
+#include <stdbool.h>
+long long zentrale_session_ttl(bool);
+char *zentrale_session_issue(const unsigned char *,const unsigned char *,_GoString_,long long,bool);
+char *zentrale_session_subject(const unsigned char *,_GoString_,long long);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
-)
-
-const sessionIssuer = "zentrale"
-
-var sessionParser = jwt.NewParser(
-	jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-	jwt.WithIssuer(sessionIssuer),
-	jwt.WithExpirationRequired(),
 )
 
 func newSessionService(store *datastore.Instance, issuer string) (*Service, error) {
@@ -29,40 +30,31 @@ func newSessionService(store *datastore.Instance, issuer string) (*Service, erro
 		return nil, errors.New("invalid session signing key length")
 	}
 
-	return &Service{Store: store, OIDCIssuer: issuer, sessionKey: key, attempts: make(map[string][]time.Time)}, nil
+	return &Service{Store: store, OIDCIssuer: issuer, sessionKey: (*[32]byte)(key), attempts: make(map[string][]time.Time)}, nil
 }
 
 func (s *Service) SessionLifetime() time.Duration {
-	if s.OIDCIssuer != "" {
-		return 4 * time.Hour
-	}
-
-	return 7 * 24 * time.Hour
+	return time.Duration(C.zentrale_session_ttl(C.bool(s.OIDCIssuer != ""))) * time.Second
 }
 
 func (s *Service) createSession(userID string) (string, error) {
-	nonce := make([]byte, 32)
-	if _, err := rand.Read(nonce); err != nil {
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
-
 	now := time.Now().UTC().Truncate(time.Second)
-	expires := now.Add(s.SessionLifetime())
-	claims := jwt.RegisteredClaims{
-		Issuer:    sessionIssuer,
-		Subject:   userID,
-		ID:        base64.RawURLEncoding.EncodeToString(nonce),
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(expires),
+	if s.sessionKey == nil {
+		return "", errors.New("missing session signing key")
 	}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.sessionKey)
-	if err != nil {
+	raw := C.zentrale_session_issue((*C.uchar)(&s.sessionKey[0]), (*C.uchar)(&nonce[0]), userID, C.longlong(now.Unix()), C.bool(s.OIDCIssuer != ""))
+	if raw == nil {
+		return "", errors.New("cannot issue session")
+	}
+	defer C.zentrale_free(raw)
+	token := C.GoString(raw)
+	if err := s.Store.CreateUserSession(TokenHash(token), userID, now.Add(s.SessionLifetime())); err != nil {
 		return "", err
 	}
-	if err := s.Store.CreateUserSession(TokenHash(token), userID, expires); err != nil {
-		return "", err
-	}
-
 	return token, nil
 }
 
@@ -72,22 +64,29 @@ func (s *Service) Valid(token string) bool {
 }
 
 func (s *Service) User(token string) (domain.User, bool) {
-	if token == "" || len(token) > 4096 {
-		return domain.User{}, false
-	}
+	user, receipt := s.Session(token)
+	return user, receipt != ""
+}
 
-	var claims jwt.RegisteredClaims
-	parsed, err := sessionParser.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) {
-		return s.sessionKey, nil
-	})
-	if err != nil || !parsed.Valid || claims.Subject == "" || claims.ID == "" {
-		return domain.User{}, false
+// Session binds both the request user and browser callbacks to a single
+// validated receipt. Neither identity is available after revocation.
+func (s *Service) Session(token string) (domain.User, string) {
+	if token == "" || s.sessionKey == nil {
+		return domain.User{}, ""
 	}
-
+	raw := C.zentrale_session_subject((*C.uchar)(&s.sessionKey[0]), token, C.longlong(time.Now().Unix()))
+	if raw == nil {
+		return domain.User{}, ""
+	}
+	defer C.zentrale_free(raw)
 	// Read current account state from the database. Signed sessions are still
 	// revoked on logout, administrator action or account disablement.
-	user, err := s.Store.SessionUser(TokenHash(token), s.OIDCIssuer)
-	return user, err == nil && user.ID == claims.Subject
+	receipt := TokenHash(token)
+	user, err := s.Store.SessionUser(receipt, s.OIDCIssuer, C.GoString(raw))
+	if err != nil {
+		return domain.User{}, ""
+	}
+	return user, receipt
 }
 
 func (s *Service) Logout(token string) error {

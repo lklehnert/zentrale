@@ -186,11 +186,11 @@ func (instance *Instance) CreateUserSession(tokenHash, userID string, expires ti
 	return err
 }
 
-func (instance *Instance) SessionUser(tokenHash, issuer string) (domain.User, error) {
+func (instance *Instance) SessionUser(tokenHash, issuer, subject string) (domain.User, error) {
 	var user domain.User
 	row := instance.readDB().QueryRow(`SELECT `+userColumns+` FROM users WHERE disabled=0
-		AND oidc_issuer=? AND id=(SELECT user_id FROM account_sessions
-		WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, issuer, tokenHash)
+		AND oidc_issuer=? AND id=? AND id=(SELECT user_id FROM account_sessions
+		WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, issuer, subject, tokenHash)
 	err := scanUser(row, &user)
 	return user, err
 }
