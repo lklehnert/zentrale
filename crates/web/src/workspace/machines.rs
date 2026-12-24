@@ -161,7 +161,7 @@ fn machine(data: &Value, owner: &str, mut v: Value) {
     )
     .field(
         "input.workspaceRoot",
-        "Projektverzeichnis",
+        "Arbeitsverzeichnis",
         "blank",
         text(&v, "workspaceRoot"),
     )

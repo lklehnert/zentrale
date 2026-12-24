@@ -121,7 +121,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/zentrale . \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/share-dialer ./cmd/share-dialer \
-    && CGO_ENABLED=1 go build -tags duckdb_import -trimpath -ldflags="-s -w" -o /out/import-duckdb ./cmd/import-duckdb \
+    && CGO_ENABLED=1 go build -C cmd/import-duckdb -mod=readonly -tags duckdb_import -trimpath -ldflags="-s -w" -o /out/import-duckdb . \
     && gzip -n -6 /out/import-duckdb
 
 # Compile the integration test with the same native bridge and libc as the

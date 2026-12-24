@@ -4804,6 +4804,18 @@
             }
           },
           {
+            "name": "kind",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "name",
             "type": {
               "kind": "NON_NULL",
@@ -5348,6 +5360,14 @@
           },
           {
             "name": "setModelPresetPolicy",
+            "type": {
+              "kind": "SCALAR",
+              "name": "Boolean",
+              "ofType": null
+            }
+          },
+          {
+            "name": "setModelRelease",
             "type": {
               "kind": "SCALAR",
               "name": "Boolean",

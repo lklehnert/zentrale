@@ -38,7 +38,10 @@ impl Workspace {
                     .child(button("Globale Maschinen", false, cx, |this| {
                         this.machines(false)
                     }))
-                    .child(button("Kurzchats", false, cx, |_| short_chat_settings()))
+                    .child(button("Modellfreigaben", false, cx, |_| models::releases()))
+                    .child(button("Unterhaltungen", false, cx, |_| {
+                        short_chat_settings()
+                    }))
                     .child(button("Systemanweisungen", false, cx, |_| system_prompt()))
                     .child(button("Websuche", false, cx, |_| web_search()))
                     .child(button("VPN", false, cx, |_| vpn()))
@@ -239,7 +242,7 @@ fn keys(personal: bool) {
 fn system_prompt() {
     load("{shortChatSystemPrompt}", json!({}), |data| {
         Form::new(
-            "Anweisungen für alle Kurzchats",
+            "Anweisungen für reguläre Unterhaltungen",
             "Speichern",
             "mutation($prompt:String!){saveShortChatSystemPrompt(prompt:$prompt)}",
             json!({}),
@@ -273,7 +276,7 @@ fn short_chat_settings() {
                         }),
                 );
             }
-            Form::new("Kurzchats","Speichern","mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
+            Form::new("Unterhaltungen","Speichern","mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
             .select("input.vmTarget","VM-Ziel",targets,&settings["vmTarget"])
             .field("input.retentionDays","Chat-Aufbewahrung (Tage)","number",&settings["retentionDays"].to_string())
             .field("input.vmLifetimeDays","VM-Lebensdauer (Tage)","number",&settings["vmLifetimeDays"].to_string())

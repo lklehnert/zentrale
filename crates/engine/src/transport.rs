@@ -391,3 +391,16 @@ extern "C" fn zentrale_repositories(
         .and_then(|(old, url)| crate::access::repositories(old, url, remove, writable))
         .map_or(std::ptr::null_mut(), |s| owned(&s))
 }
+
+#[no_mangle]
+extern "C" fn zentrale_model_policy(
+    old: Text,
+    change: Text,
+    enabled: bool,
+    default: bool,
+) -> *mut c_char {
+    old.read()
+        .zip(change.read())
+        .and_then(|(old, change)| crate::models::policy(old, change, enabled, default))
+        .map_or(std::ptr::null_mut(), |s| owned(&s))
+}

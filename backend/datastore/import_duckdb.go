@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	_ "github.com/duckdb/duckdb-go/v2"
 )
 
 // ImportDuckDB copies a consistent, read-only snapshot into a new SQLite file.

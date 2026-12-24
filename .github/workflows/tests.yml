@@ -108,7 +108,10 @@ jobs:
           go test -race -json -count=1 -timeout=15m "${selection[@]}" | tee "$RUNNER_TEMP/go-tests.jsonl"
       - name: Verify explicit DuckDB to SQLite importer
         if: matrix.suite == 'other'
-        run: go test -tags duckdb_import ./datastore ./cmd/import-duckdb -run '^TestImport' -count=1 -timeout=2m
+        working-directory: backend/cmd/import-duckdb
+        run: |
+          go test -mod=readonly -tags duckdb_import -run '^TestImport' -count=1 -timeout=2m .
+          go mod verify
       - name: Annotate Go test failures
         if: ${{ !cancelled() && steps.go_tests.outcome == 'failure' }}
         run: python3 ../.github/scripts/report_go_tests.py "$RUNNER_TEMP/go-tests.jsonl"

@@ -1,5 +1,13 @@
 package agent
 
+/*
+#include "libzentrale_engine.h"
+#include <stdbool.h>
+char *zentrale_model_policy(_GoString_ old, _GoString_ change, bool enabled, bool selected);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
 	"errors"
 	"slices"
@@ -46,11 +54,45 @@ func (engine *Engine) storedModelPresetPolicy(scope string) (ModelPresetPolicy, 
 	if err != nil || encoded == "" {
 		return policy, err
 	}
-	err = decode(encoded, &policy)
-	if err == nil {
-		policy.Presets = uniqueModels(policy.Presets, policy.Defaults.Main)
+	return releasePolicy(encoded, "", false, false)
+}
+
+func releasePolicy(raw, change string, enabled, selected bool) (ModelPresetPolicy, error) {
+	var out ModelPresetPolicy
+	result := C.zentrale_model_policy(raw, change, C.bool(enabled), C.bool(selected))
+	if result == nil {
+		return out, errors.New("invalid model policy")
 	}
-	return policy, err
+	defer C.zentrale_free(result)
+	err := decode(C.GoString(result), &out)
+	return out, err
+}
+
+// Merge one administrator's change into the latest policy under configMu.
+func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, selected bool) error {
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	policy, err := engine.ModelPresetPolicy(ChatModels)
+	if err != nil {
+		return err
+	}
+	if enabled {
+		if err := engine.requireProviderScope(choice.ProviderID, ""); err != nil {
+			return err
+		}
+		if _, err := engine.validateModelChoice(choice); err != nil {
+			return err
+		}
+		choice, err = engine.normalizeReasoning(choice, "main")
+		if err != nil {
+			return err
+		}
+	}
+	policy, err = releasePolicy(JSON(policy), JSON(choice), enabled, selected)
+	if err != nil {
+		return err
+	}
+	return engine.storeReleases(ChatModels, policy)
 }
 
 func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPolicy) error {
@@ -62,9 +104,7 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 	if len(policy.Presets) > 1000 {
 		return errors.New("select at most 1000 model presets")
 	}
-	unique := make([]domain.ModelChoice, 0, len(policy.Presets))
-	resolved := make(map[domain.ModelChoice]domain.ModelChoice, len(policy.Presets))
-	for _, choice := range policy.Presets {
+	for i, choice := range policy.Presets {
 		if err := engine.requireProviderScope(choice.ProviderID, ""); err != nil {
 			return err
 		}
@@ -75,16 +115,27 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 		if err != nil {
 			return err
 		}
-		resolved[choice] = normalized
-		unique = append(unique, normalized)
+		policy.Presets[i] = normalized
 	}
-	if choice, ok := resolved[policy.Defaults.Main]; ok {
-		policy.Defaults.Main = choice
+	for role, choice := range map[string]*domain.ModelChoice{"main": &policy.Defaults.Main, "approver": &policy.Defaults.Approver} {
+		normalized, err := engine.normalizeReasoning(*choice, role)
+		if err != nil {
+			return err
+		}
+		*choice = normalized
 	}
-	if choice, ok := resolved[policy.Defaults.Approver]; ok {
-		policy.Defaults.Approver = choice
+	policy, err := releasePolicy(JSON(policy), "", false, false)
+	if err != nil {
+		return err
 	}
-	policy.Configured, policy.Presets = true, uniqueModels(unique, policy.Defaults.Main)
+	return engine.storeReleases(scope, policy)
+}
+
+func (engine *Engine) storeReleases(scope string, policy ModelPresetPolicy) error {
+	policy.Configured = true
+	if len(policy.Presets) > 1000 {
+		return errors.New("select at most 1000 model presets")
+	}
 	if err := validatePresetDefaults(policy, policy.Defaults); err != nil {
 		return err
 	}
@@ -107,23 +158,6 @@ func presetIndex(choices []domain.ModelChoice, c domain.ModelChoice) int {
 
 func Released(choices []domain.ModelChoice, c domain.ModelChoice) bool {
 	return presetIndex(choices, c) >= 0
-}
-
-func uniqueModels(choices []domain.ModelChoice, main domain.ModelChoice) []domain.ModelChoice {
-	seen := make(map[[2]string]bool, len(choices))
-	result := make([]domain.ModelChoice, 0, len(choices))
-	for _, c := range choices {
-		key := [2]string{c.ProviderID, c.ModelID}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if sameModel(c, main) && main.ReasoningLevel != "" {
-			c.ReasoningLevel = main.ReasoningLevel
-		}
-		result = append(result, c)
-	}
-	return result
 }
 
 func validatePresetDefaults(policy ModelPresetPolicy, defaults domain.ModelDefaults) error {

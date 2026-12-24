@@ -41,7 +41,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 				}
 			}
 			providers, err := server.Store.ScopedResourceFields("provider", owner, true, 500, 0, []string{
-				"id", "name", "connected", "modelCount", "authMode", "catalogStatus", "ownerId",
+				"id", "name", "kind", "connected", "modelCount", "authMode", "catalogStatus", "ownerId",
 			})
 			if err != nil {
 				return nil, err
@@ -64,7 +64,8 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 							continue
 						}
 					}
-					result = append(result, ModelProvider{ID: id, Name: name, Personal: personal != ""})
+					kind, _ := provider["kind"].(string)
+					result = append(result, ModelProvider{ID: id, Name: name, Kind: kind, Personal: personal != ""})
 				}
 			}
 			return mapList(result), nil
@@ -233,6 +234,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 }
 
 type ModelProvider struct {
+	Kind     string `json:"kind"`
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Personal bool   `json:"personal"`

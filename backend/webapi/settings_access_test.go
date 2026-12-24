@@ -226,6 +226,38 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	requireData(t, bob.query(t, `mutation{renameAgent(agentId:"readonly-agent",name:"Now writable")}`, nil))
 }
 
+func TestReleaseOneModelUpdatesItsDefaultAndPreservesOtherModels(t *testing.T) {
+	admin, bob, _ := settingsAccounts(t)
+	store := admin.engine.Store
+	if err := store.Save("provider", "provider", "", domain.Provider{ID: "provider", Kind: "openai"}); err != nil {
+		t.Fatal(err)
+	}
+	const update = `mutation($choice:ModelChoiceInput!,$on:Boolean!,$main:Boolean!){setModelRelease(choice:$choice,enabled:$on,default:$main)}`
+	set := func(id, level string, on, main bool) {
+		t.Helper()
+		choice := domain.ModelChoice{ProviderID: "provider", ModelID: id, ReasoningLevel: level}
+		params := map[string]any{"choice": choice, "on": on, "main": main}
+		rejectSettings(t, bob, update, params)
+		requireData(t, admin.query(t, update, params))
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := store.Save("model", "provider:"+id, "provider", domain.LanguageModel{ID: id, ReasoningLevels: []string{"low", "high"}}); err != nil {
+			t.Fatal(err)
+		}
+		set(id, "low", true, id == "a")
+	}
+	set("a", "high", true, false)
+	policy, err := admin.engine.ModelPresetPolicy(agent.ChatModels)
+	if err != nil || len(policy.Presets) != 2 || policy.Defaults.Main.ModelID != "a" || policy.Defaults.Main.ReasoningLevel != "high" {
+		t.Fatal(policy, err)
+	}
+	set("a", "high", false, false)
+	policy, err = admin.engine.ModelPresetPolicy(agent.ChatModels)
+	if err != nil || len(policy.Presets) != 1 || policy.Presets[0].ModelID != "b" || policy.Defaults.Main.ModelID != "" {
+		t.Fatal(policy, err)
+	}
+}
+
 func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	admin, bob, bobID := settingsAccounts(t)
 	store := admin.engine.Store

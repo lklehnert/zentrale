@@ -1,6 +1,6 @@
 //go:build duckdb_import
 
-package datastore
+package main
 
 import (
 	"bytes"
@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lklehnert/zentrale/datastore"
 )
 
 func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
@@ -66,7 +68,7 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	counts, err := ImportDuckDB(context.Background(), source, target)
+	counts, err := datastore.ImportDuckDB(context.Background(), source, target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +81,7 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	if err != nil || sha256.Sum256(before) != sha256.Sum256(after) {
 		t.Fatal("source changed", err)
 	}
-	store, err := Open(target)
+	store, err := datastore.Open(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +94,17 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	if err := store.Load("agent", "agent", &resource); err != nil || resource["enabled"] != true {
 		t.Fatal(resource, err)
 	}
+	db, err := sql.Open("sqlite3", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	var blob []byte
-	if err := store.db.QueryRow("SELECT bytes FROM attachment_blobs").Scan(&blob); err != nil || string(blob) != "exact binary" {
+	if err := db.QueryRow("SELECT bytes FROM attachment_blobs").Scan(&blob); err != nil || string(blob) != "exact binary" {
 		t.Fatal(blob, err)
 	}
 	var instant time.Time
-	if err := store.db.QueryRow("SELECT created_at FROM resources WHERE kind='agent'").Scan(&instant); err != nil || instant.UTC().Format(time.RFC3339Nano) != "2026-01-01T00:04:05.123456Z" {
+	if err := db.QueryRow("SELECT created_at FROM resources WHERE kind='agent'").Scan(&instant); err != nil || instant.UTC().Format(time.RFC3339Nano) != "2026-01-01T00:04:05.123456Z" {
 		t.Fatal(instant, err)
 	}
 	event, err := store.AppendEvent("new", "", "{}")
@@ -108,14 +115,14 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	if err != nil || newKey.ID <= 80 {
 		t.Fatal("SSH key sequence lost", newKey, err)
 	}
-	if _, err := ImportDuckDB(context.Background(), source, target); err == nil {
+	if _, err := datastore.ImportDuckDB(context.Background(), source, target); err == nil {
 		t.Fatal("overwrote existing database")
 	}
 	if err := os.Remove(source + ".credentials.key"); err != nil {
 		t.Fatal(err)
 	}
 	missingKeyTarget := filepath.Join(directory, "missing-key.sqlite")
-	if _, err := ImportDuckDB(context.Background(), source, missingKeyTarget); err == nil {
+	if _, err := datastore.ImportDuckDB(context.Background(), source, missingKeyTarget); err == nil {
 		t.Fatal("lost original credential key silently")
 	}
 	if _, err := os.Stat(missingKeyTarget); !os.IsNotExist(err) {

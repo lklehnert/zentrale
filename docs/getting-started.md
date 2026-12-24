@@ -201,9 +201,9 @@ changes the source or overwrites an existing destination.
 From a checkout, with CGO and the C/C++ toolchain installed:
 
 ```sh
-cd backend
-go run -tags duckdb_import ./cmd/import-duckdb \
-  -source ../zentrale.duckdb -target ../zentrale.sqlite
+cd backend/cmd/import-duckdb
+go run -tags duckdb_import . \
+  -source ../../../zentrale.duckdb -target ../../../zentrale.sqlite
 ```
 
 For Docker, build the new image, stop the old container, then run its included

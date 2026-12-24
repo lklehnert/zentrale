@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useAPI, useQuery } from "./api";
 import type { ModelProvider as CatalogProvider, Provider } from "./generated";
 import {
-  modelSelectionKey as key,
   type ModelSelection as ModelChoice,
   type ModelSelections as ModelDefaults,
 } from "./model-selection";
@@ -19,6 +18,12 @@ type Policy = {
   presets: ModelChoice[];
   defaults: ModelDefaults;
 };
+function key(choice: ModelChoice) {
+  return choice.modelId
+    ? JSON.stringify([choice.providerId, choice.modelId])
+    : "";
+}
+
 const roles = ["main", "approver"] as const;
 export const emptyChoice: ModelChoice = {
   providerId: "",
@@ -292,10 +297,19 @@ function ScopeSettings({
                 ...value,
                 defaults: { ...value.defaults, [choosing]: choice },
               });
-            } else if (
-              !value.presets.some((item) => key(item) === key(choice))
-            ) {
-              setDraft({ ...value, presets: [...value.presets, choice] });
+            } else {
+              const presets = value.presets.filter(
+                (item) => key(item) !== key(choice),
+              );
+              const main =
+                key(value.defaults.main) === key(choice)
+                  ? choice
+                  : value.defaults.main;
+              setDraft({
+                ...value,
+                presets: [...presets, choice],
+                defaults: { ...value.defaults, main },
+              });
             }
           }}
         />

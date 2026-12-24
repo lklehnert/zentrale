@@ -9,6 +9,7 @@ pub mod config;
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
 mod instructions;
+pub mod models;
 pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]

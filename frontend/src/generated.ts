@@ -473,6 +473,7 @@ export type ModelPresetPolicy = {
 };
 export type ModelProvider = {
   id: string;
+  kind: string;
   name: string;
   personal: boolean;
 };
@@ -542,6 +543,7 @@ export type Mutation = {
   setHumanizer: boolean | null;
   setModelDefaults: boolean | null;
   setModelPresetPolicy: boolean | null;
+  setModelRelease: boolean | null;
   setPersonalModelDefaults: boolean | null;
   setProjectMember: boolean | null;
   setProjectTargetGrants: boolean | null;
