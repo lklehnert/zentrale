@@ -96,13 +96,21 @@ try {
   expect(uploads).toHaveLength(1);
   expect(uploads[0].pathname).toBe(path);
   expect(uploads[0].searchParams.get("name")).toBe(file.name);
-  const { recentMessages } = await graphql(
-    "query($id:String!){recentMessages(agentId:$id){attachments{id name size}}}",
-    { id: first.id },
-  );
-  expect(recentMessages.flatMap((m) => m.attachments)).toEqual([
-    { id: attachmentIds[0], name: file.name, size: file.buffer.length },
-  ]);
+  // The receipt confirms submission. The worker appends to history asynchronously.
+  await expect
+    .poll(
+      async () => {
+        const { recentMessages } = await graphql(
+          "query($id:String!){recentMessages(agentId:$id){attachments{id name size}}}",
+          { id: first.id },
+        );
+        return recentMessages.flatMap((m) => m.attachments);
+      },
+      { timeout: 10000 },
+    )
+    .toEqual([
+      { id: attachmentIds[0], name: file.name, size: file.buffer.length },
+    ]);
   const download = await page.request.get(path + "?download=1");
   expect(download.ok()).toBe(true);
   expect(download.headers()["content-disposition"]).toMatch(/^attachment/);
