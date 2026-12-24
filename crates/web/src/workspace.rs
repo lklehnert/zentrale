@@ -1,5 +1,7 @@
 mod actions;
+mod machines;
 mod models;
+mod settings;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
@@ -84,6 +86,7 @@ struct Workspace {
     menu: bool,
     loading_page: bool,
     actions: bool,
+    settings_open: bool,
     scroll: ScrollHandle,
 }
 
@@ -100,6 +103,7 @@ impl Workspace {
                 self.error = None;
                 self.menu = false;
                 self.actions = false;
+                self.settings_open = false;
                 self.loading_page = false;
                 self.scroll = ScrollHandle::default();
                 self.watch();
@@ -516,11 +520,28 @@ impl Workspace {
             .when(self.chat.project.is_some() && self.can_write(), |d| {
                 d.child(button("+  Projektaufgabe", false, cx, Self::new_task))
             })
-            .child(
-                list.child(section("Verwalten"))
-                    .child(button("Alle Unterhaltungen", false, cx, Self::directory))
-                    .child(button("Git-Identität", false, cx, Self::identity)),
-            )
+            .when(self.settings_open, |d| d.child(self.settings(cx)))
+            .when(!self.settings_open, |d| {
+                d.child(
+                    list.child(section("Verwalten"))
+                        .child(button("Alle Unterhaltungen", false, cx, Self::directory))
+                        .when(
+                            self.account["role"] == "admin"
+                                || self.account["canCreateProjects"] == true,
+                            |d| d.child(button("+ Projekt", false, cx, Self::new_project)),
+                        ),
+                )
+            })
+            .child(button(
+                if self.settings_open {
+                    "Zurück zu Unterhaltungen"
+                } else {
+                    "Einstellungen"
+                },
+                false,
+                cx,
+                |this| this.settings_open = !this.settings_open,
+            ))
             .child(button(
                 format!(
                     "Konto · {}",

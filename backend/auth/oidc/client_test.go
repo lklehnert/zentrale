@@ -328,6 +328,30 @@ func (m *mockProvider) issueGrant(authQuery url.Values, change map[string]any, o
 	return url.Values{"state": {authQuery.Get("state")}, "code": {code}, "iss": {m.config.Issuer}}
 }
 
+func TestAppReturnIsBoundToLoginFlow(t *testing.T) {
+	m := newMockProvider(t, nil)
+	client, err := New(m.ctx, m.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/app/", "/", "/auth/oidc/start?return=/app/"} {
+		response := httptest.NewRecorder()
+		if err := client.Start(response, httptest.NewRequest(http.MethodGet, "https://zentrale.test"+path, nil)); err != nil {
+			t.Fatal(err)
+		}
+		location, err := url.Parse(response.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		query := m.issueGrant(location.Query(), nil, false, false)
+		query.Set("return", "/app/")
+		identity, err, _ := callTestCallback(client, query, response.Result().Cookies()...)
+		if err != nil || identity.ReturnToApp != (path == "/app/") {
+			t.Fatalf("login from %s: %+v %v", path, identity, err)
+		}
+	}
+}
+
 func TestAuthorizationCodeFlow(t *testing.T) {
 	m := newMockProvider(t, nil)
 	client, err := New(m.ctx, m.config)

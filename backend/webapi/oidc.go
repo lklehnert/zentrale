@@ -62,6 +62,9 @@ func (server *Server) registerOIDC(e *echo.Echo) {
 		}
 
 		server.setSessionCookie(request, token)
+		if identity.ReturnToApp {
+			return request.Redirect(http.StatusSeeOther, "/app/")
+		}
 		return request.Redirect(http.StatusSeeOther, "/")
 	})
 }

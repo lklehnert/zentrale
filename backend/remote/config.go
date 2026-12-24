@@ -1,10 +1,19 @@
 // Package remote manages SSH connections and execution on remote machines.
 package remote
 
+/*
+#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
+#include "../agent/libzentrale_engine.h"
+#include <stdbool.h>
+bool zentrale_resource_id(_GoString_);
+char *zentrale_check(_GoString_,_GoString_);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
-	"fmt"
-	"path"
-	"regexp"
+	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -17,14 +26,34 @@ const (
 	SandboxDisabled   = "none"
 
 	defaultSSHPort       = 22
-	maximumTCPPort       = 65535
 	DefaultWorkspaceRoot = "~/.local/share/zentrale/projects"
 )
 
-var resourceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$`)
+func ValidID(id string) bool     { return bool(C.zentrale_resource_id(id)) }
+func validTCPPort(port int) bool { return port >= 1 && port <= 65535 }
 
-func ValidID(identifier string) bool {
-	return resourceIDPattern.MatchString(identifier)
+func check(kind, data string) error {
+	msg := C.zentrale_check(kind, data)
+	if msg == nil {
+		return nil
+	}
+	defer C.zentrale_free(msg)
+	return errors.New(C.GoString(msg))
+}
+
+func validate(kind string, resource any) error {
+	data, err := json.Marshal(resource)
+	if err != nil {
+		return err
+	}
+	return check(kind, string(data))
+}
+
+func ValidateWorkspaceRoot(root string) error                   { return check("root", root) }
+func ValidateMachine(machine domain.Machine) error              { return validate("machine", machine) }
+func validateSandboxConfiguration(machine domain.Machine) error { return validate("sandbox", machine) }
+func validateStorageConfiguration(volumes []domain.StorageVolume, command []string) error {
+	return validate("storage", domain.Machine{Storage: volumes, QuotaCommand: command})
 }
 
 // WithMachineDefaults returns a normalized copy. Validation itself does not
@@ -53,132 +82,6 @@ func WithMachineDefaults(machine domain.Machine) domain.Machine {
 	return machine
 }
 
-func ValidateMachine(machine domain.Machine) error {
-	return validateMachine(machine, true)
-}
-
-func validateMachine(machine domain.Machine, requireKey bool) error {
-	if machine.JumpHostOnly {
-		if err := validateMachineIdentity(machine, requireKey); err != nil {
-			return err
-		}
-		return validateMachinePorts(machine)
-	}
-	if machine.WorkspaceRoot != "" {
-		if err := ValidateWorkspaceRoot(machine.WorkspaceRoot); err != nil {
-			return err
-		}
-	}
-
-	if err := validateMachineIdentity(machine, requireKey); err != nil {
-		return err
-	}
-
-	if err := validateMachinePorts(machine); err != nil {
-		return err
-	}
-
-	return validateSandboxConfiguration(machine)
-}
-
-// Home-relative roots are resolved by the SSH user's Python runtime, never by
-// the Zentrale host. Shell substitutions and other relative paths are rejected.
-func ValidateWorkspaceRoot(root string) error {
-	if strings.ContainsAny(root, "\x00\r\n") {
-		return fmt.Errorf("workspace root contains invalid characters")
-	}
-
-	if strings.HasPrefix(root, "~/") {
-		cleaned := path.Clean(strings.TrimPrefix(root, "~/"))
-		if cleaned != "." && cleaned != ".." && !strings.HasPrefix(cleaned, "../") {
-			return nil
-		}
-	}
-
-	if path.IsAbs(root) && path.Clean(root) != "/" {
-		return nil
-	}
-
-	return fmt.Errorf("workspace root must be an absolute directory other than / or a directory below ~/")
-}
-
-func validateMachineIdentity(machine domain.Machine, requireKey bool) error {
-	if !ValidID(machine.ID) {
-		return fmt.Errorf("machine id must contain 1–80 letters, digits, dots, underscores or hyphens")
-	}
-
-	requiredFields := []struct {
-		name  string
-		value string
-	}{
-		{name: "name", value: machine.Name},
-		{name: "host", value: machine.Host},
-		{name: "user", value: machine.User},
-	}
-
-	for _, field := range requiredFields {
-		if strings.TrimSpace(field.value) == "" {
-			return fmt.Errorf("machine %s is required", field.name)
-		}
-	}
-
-	if requireKey && machine.KeyID <= 0 {
-		return fmt.Errorf("machine SSH key is required")
-	}
-
-	for _, addressPart := range []string{machine.Host, machine.User} {
-		if strings.ContainsAny(addressPart, "\x00\r\n") {
-			return fmt.Errorf("SSH host and user must not contain NUL bytes or line breaks")
-		}
-	}
-
-	return nil
-}
-
-func validTCPPort(port int) bool {
-	return port >= 1 && port <= maximumTCPPort
-}
-
-func validateMachinePorts(machine domain.Machine) error {
-	if !validTCPPort(machine.Port) {
-		return fmt.Errorf("SSH port must be between 1 and %d", maximumTCPPort)
-	}
-
-	return nil
-}
-
-func validateSandboxConfiguration(machine domain.Machine) error {
-	if err := validateStorageConfiguration(machine.Storage, machine.QuotaCommand); err != nil {
-		return err
-	}
-
-	if len(machine.Storage) > 0 &&
-		(machine.MicroVMCommand != "" ||
-			(machine.Sandbox != SandboxAutomatic &&
-				machine.Sandbox != SandboxMicroVM)) {
-		return fmt.Errorf("storage requires the built-in managed VM with sandbox auto or microvm")
-	}
-
-	if machine.MicroVMCommand != "" && !path.IsAbs(machine.MicroVMCommand) {
-		return fmt.Errorf("microvm_command must be an absolute path when supplied")
-	}
-
-	if err := validateGPUConfiguration(machine); err != nil {
-		return err
-	}
-
-	switch machine.Sandbox {
-	case SandboxAutomatic, SandboxBubblewrap, SandboxDisabled:
-		return nil
-	case SandboxMicroVM:
-		return nil
-	default:
-		return fmt.Errorf("sandbox must be auto, microvm, bwrap or none")
-	}
-}
-
-var pciAddressPattern = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$`)
-
 // A GPU property requests discovery; actual readiness is checked on the host.
 func GPUEnabled(machine domain.Machine) bool {
 	if len(machine.GPUDevices) > 0 {
@@ -190,31 +93,4 @@ func GPUEnabled(machine domain.Machine) bool {
 		}
 	}
 	return false
-}
-
-func validateGPUConfiguration(machine domain.Machine) error {
-	if len(machine.GPUDevices) > 16 {
-		return fmt.Errorf("gpu_devices accepts at most 16 PCI functions")
-	}
-
-	seen := map[string]bool{}
-	for _, device := range machine.GPUDevices {
-		if !pciAddressPattern.MatchString(device) || seen[device] {
-			return fmt.Errorf("gpu_devices must contain unique PCI addresses such as 0000:01:00.0")
-		}
-
-		seen[device] = true
-	}
-
-	if GPUEnabled(machine) {
-		if machine.Sandbox != SandboxAutomatic && machine.Sandbox != SandboxMicroVM {
-			return fmt.Errorf("GPU access requires sandbox auto or microvm")
-		}
-
-		if machine.MicroVMCommand != "" {
-			return fmt.Errorf("GPU access requires the built-in VM runner")
-		}
-	}
-
-	return nil
 }

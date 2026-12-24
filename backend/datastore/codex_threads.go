@@ -196,7 +196,7 @@ func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID strin
 			return nil, fmt.Errorf("locate the first Codex input: %w", err)
 		}
 	}
-	return queryHistoryRows[domain.Message](ctx, i, `
+	return queryResourceRows[domain.Message](ctx, i, `
 		SELECT data FROM (
 			SELECT data,created_at,id FROM resources
 			WHERE kind='message' AND parent_id=:agent AND data->>'role' IN ('user','assistant')
@@ -208,7 +208,7 @@ func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID strin
 }
 
 func (i *Instance) LatestCodexUserMessage(ctx context.Context, agentID string) (domain.Message, error) {
-	messages, err := queryHistoryRows[domain.Message](ctx, i, `SELECT data FROM resources
+	messages, err := queryResourceRows[domain.Message](ctx, i, `SELECT data FROM resources
 		WHERE kind='message' AND parent_id=? AND data->>'role'='user'
 		ORDER BY created_at DESC,id DESC LIMIT 1`, agentID)
 	if err != nil || len(messages) == 0 {

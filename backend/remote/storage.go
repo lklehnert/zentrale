@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
@@ -47,49 +46,6 @@ func ReadStorageQuota(
 	result["machineId"], result["command"], result["checkedAt"] = machine.ID, machine.QuotaCommand, time.Now().UTC()
 
 	return result, nil
-}
-
-func validateStorageConfiguration(volumes []domain.StorageVolume, quotaCommand []string) error {
-	if len(volumes) > 8 || len(quotaCommand) > 16 {
-		return errors.New("storage permits at most 8 volumes and quota_command at most 16 arguments")
-	}
-
-	seen := map[string]bool{}
-	for _, volume := range volumes {
-		if len(volume.Description) > 2000 || strings.ContainsRune(volume.Description, '\x00') {
-			return errors.New("storage description must be at most 2000 bytes without NUL")
-		}
-
-		if !ValidID(volume.ID) || seen[volume.ID] {
-			return errors.New("storage requires unique valid volume ids")
-		}
-
-		seen[volume.ID] = true
-
-		if err := ValidateWorkspaceRoot(volume.Path); err != nil {
-			return fmt.Errorf("storage %s path: %w", volume.ID, err)
-		}
-
-		clean := path.Clean(volume.Path)
-
-		for _, root := range []string{"/proc", "/sys", "/dev", "/run", "/etc", "/usr", "/boot"} {
-			if clean == root || strings.HasPrefix(clean, root+"/") {
-				return fmt.Errorf("storage %s cannot use system filesystems", volume.ID)
-			}
-		}
-	}
-
-	for index, argument := range quotaCommand {
-		if argument == "" || len(argument) > 4096 || strings.ContainsAny(argument, "\x00\r\n") {
-			return errors.New("invalid quota_command argument")
-		}
-
-		if index == 0 && !path.IsAbs(argument) {
-			return errors.New("quota_command must start with an absolute executable path")
-		}
-	}
-
-	return nil
 }
 
 // PrepareStorage shares the workspace receipt rules: pin successful roots and

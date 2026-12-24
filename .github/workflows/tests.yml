@@ -42,7 +42,7 @@ jobs:
     # Match the production build's Debian toolchain instead of changing DNS,
     # disabling package signatures, or silently skipping native dependencies.
     container:
-      image: golang:1.27.3-bookworm
+      image: rust:1.100.1-bookworm
       # Private session tests require unswappable memory even on swap-enabled runners.
       options: --memory=6g --memory-swap=6g
     timeout-minutes: 30
@@ -69,7 +69,7 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Install native test dependencies
         run: |
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client rustc
+          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
           sh ../crates/engine/build.sh
       - name: Install pinned Codex
         run: sh ../.github/scripts/install-test-codex.sh
@@ -165,7 +165,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
-    container: node:26-bookworm
+    container: rust:1.100.1-bookworm
     timeout-minutes: 30
     defaults:
       run:
@@ -190,7 +190,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git status --short
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client rustc
+          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
           sh ../crates/engine/build.sh
       - name: Install locked frontend dependencies
         run: npm ci

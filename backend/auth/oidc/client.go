@@ -35,6 +35,8 @@ var (
 // Identity contains verified ID-token claims. Persist Issuer and Subject as
 // the external account key. PreferredUsername and Name initialize the local profile.
 type Identity struct {
+	// ReturnToApp comes from the consumed local flow, never a provider claim.
+	ReturnToApp       bool
 	Issuer            string
 	Subject           string
 	PreferredUsername string
@@ -190,6 +192,7 @@ func (c *Client) Start(w http.ResponseWriter, r *http.Request) error {
 	now := time.Now()
 	state := randomToken()
 	flow := authFlow{
+		app:          r.URL.Path == "/app/",
 		browserToken: randomToken(),
 		nonce:        randomToken(),
 		pkceVerifier: oauth2.GenerateVerifier(),
@@ -253,7 +256,11 @@ func (c *Client) Callback(w http.ResponseWriter, r *http.Request) (Identity, err
 		return Identity{}, ErrInvalidIDToken
 	}
 
-	return c.verifyIdentity(ctx, rawIDToken, flow.nonce)
+	identity, err := c.verifyIdentity(ctx, rawIDToken, flow.nonce)
+	if err == nil {
+		identity.ReturnToApp = flow.app
+	}
+	return identity, err
 }
 
 func (c *Client) verifyIdentity(ctx context.Context, raw, nonce string) (Identity, error) {

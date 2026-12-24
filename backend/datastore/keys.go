@@ -13,10 +13,10 @@ import (
 // SSHPrivKey holds OpenSSH PEM or legacy SEC1 DER.
 // The column name is retained for compatibility with existing databases.
 type SSHPrivKey struct {
-	ID        int    `db:"id,omitempty"`
-	X509Data  []byte `db:"x509_data"`
-	Purpose   string `db:"purpose"`
-	PurposeID string `db:"purpose_id"`
+	ID        int
+	X509Data  []byte
+	Purpose   string
+	PurposeID string
 }
 
 func (i *Instance) GenerateSSHKey() (*SSHPrivKey, error) {
@@ -54,10 +54,7 @@ func generateCompatibleSSHKeyData() ([]byte, error) {
 }
 
 func (i *Instance) saveSSHKey(ownerID string, data []byte) (*SSHPrivKey, error) {
-	if ownerID == "" {
-		return i.insertOne[*SSHPrivKey]("private_ssh_keys", SSHPrivKey{X509Data: data})
-	}
-	if i == nil || i.Closed() {
+	if i.Closed() {
 		return nil, errClosed
 	}
 	tx, err := i.db.Begin()
@@ -69,10 +66,15 @@ func (i *Instance) saveSSHKey(ownerID string, data []byte) (*SSHPrivKey, error) 
 	if err := tx.QueryRow(`INSERT INTO private_ssh_keys(x509_data) VALUES (?) RETURNING id`, data).Scan(&key.ID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`INSERT INTO personal_ssh_keys(key_id,owner_id) VALUES (?,?)`, key.ID, ownerID); err != nil {
+	if ownerID != "" {
+		if _, err := tx.Exec(`INSERT INTO personal_ssh_keys(key_id,owner_id) VALUES (?,?)`, key.ID, ownerID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return key, tx.Commit()
+	return key, nil
 }
 
 func (i *Instance) SSHKeyOwner(id int) (string, error) {
@@ -83,8 +85,31 @@ func (i *Instance) SSHKeyOwner(id int) (string, error) {
 }
 
 func (i *Instance) ListSSHKeysFor(ownerID string) ([]SSHPrivKey, error) {
-	return i.query[[]SSHPrivKey](`SELECT k.* FROM private_ssh_keys AS k
-		LEFT JOIN personal_ssh_keys AS p ON p.key_id=k.id WHERE coalesce(p.owner_id,'')=? ORDER BY k.id`, ownerID)
+	return i.listSSHKeys(&ownerID)
+}
+
+func (i *Instance) listSSHKeys(ownerID *string) ([]SSHPrivKey, error) {
+	if i.Closed() {
+		return nil, errClosed
+	}
+	rows, err := i.readDB().Query(`SELECT k.id,k.x509_data,k.purpose,k.purpose_id FROM private_ssh_keys AS k
+ LEFT JOIN personal_ssh_keys AS p ON p.key_id=k.id WHERE ? IS NULL OR coalesce(p.owner_id,'')=? ORDER BY k.id`, ownerID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make([]SSHPrivKey, 0)
+	for rows.Next() {
+		var k SSHPrivKey
+		if err := rows.Scan(&k.ID, &k.X509Data, &k.Purpose, &k.PurposeID); err != nil {
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func (i *Instance) IsTrustedSSHKeyFor(ownerID string, data []byte) (bool, error) {
@@ -126,7 +151,7 @@ func generateSSHKeyData() ([]byte, error) {
 // ListPrivSSHKeys retrieves the stored private keys. An empty table returns a
 // non-nil empty slice; query or decoding failures return nil and a wrapped error.
 func (i *Instance) ListPrivSSHKeys() ([]SSHPrivKey, error) {
-	keys, err := i.query[[]SSHPrivKey]("SELECT * FROM private_ssh_keys")
+	keys, err := i.listSSHKeys(nil)
 	if err != nil {
 		return nil, fmt.Errorf("ListPrivSSHKeys(): db retrieval failed: %w", err)
 	}
@@ -166,11 +191,10 @@ func (i *Instance) IsTrustedSSHKey(data []byte) (bool, error) {
 // same key succeed without creating duplicates. Comparison and storage use the
 // complete byte sequence; database failures return a wrapped error.
 func (i *Instance) TrustSSHKey(data []byte) error {
-	_, err := i.query[[]map[string]any](`
-		INSERT INTO known_ssh_keys (x509_data) VALUES (?)
-		ON CONFLICT DO NOTHING RETURNING x509_data
-	`, data)
-
+	if i.Closed() {
+		return errClosed
+	}
+	_, err := i.db.Exec("INSERT INTO known_ssh_keys(x509_data) VALUES (?) ON CONFLICT DO NOTHING", data)
 	if err != nil {
 		return fmt.Errorf("TrustSSHKey(): db insertion failed: %w", err)
 	}
@@ -181,7 +205,10 @@ func (i *Instance) TrustSSHKey(data []byte) error {
 // DistrustSSHKey removes trust for these exact encoded key bytes. A key that is
 // already absent succeeds; database failures return a wrapped error.
 func (i *Instance) DistrustSSHKey(data []byte) error {
-	if _, err := i.delete("known_ssh_keys", "x509_data = ?", data); err != nil {
+	if i.Closed() {
+		return errClosed
+	}
+	if _, err := i.db.Exec("DELETE FROM known_ssh_keys WHERE x509_data=?", data); err != nil {
 		return fmt.Errorf("DistrustSSHKey(): db deletion failed: %w", err)
 	}
 

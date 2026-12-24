@@ -1,18 +1,15 @@
 package datastore
 
 import (
+	"context"
 	"database/sql"
 
 	"github.com/lklehnert/zentrale/domain"
 )
 
 func (i *Instance) ListMachines() ([]domain.Machine, error) {
-	rows, err := i.List("machine", nil, 500, 0)
-	if err != nil {
-		return nil, err
-	}
-
-	return decodeResult[[]domain.Machine](rows)
+	return queryResourceRows[domain.Machine](context.Background(), i,
+		"SELECT data FROM resources WHERE kind='machine' ORDER BY created_at,id LIMIT 500")
 }
 
 func (i *Instance) GetMachine(id string) (*domain.Machine, error) {

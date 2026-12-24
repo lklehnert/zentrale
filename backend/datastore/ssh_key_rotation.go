@@ -6,21 +6,40 @@ import (
 )
 
 type SSHKeyRotation struct {
-	KeyID       int    `db:"key_id"`
-	Current     []byte `db:"current"`
-	Replacement []byte `db:"replacement"`
-	OldPublic   string `db:"old_public"`
-	Routes      string `db:"routes"`
+	KeyID       int
+	Current     []byte
+	Replacement []byte
+	OldPublic   string
+	Routes      string
 }
 
 func (i *Instance) SSHKeyRotations() ([]SSHKeyRotation, error) {
 	// Legacy SEC1 DER starts with the ASN.1 sequence tag. New keys, including
 	// keys explicitly issued for compatibility, are stored in OpenSSH format.
-	return i.query[[]SSHKeyRotation](`SELECT k.id AS key_id,k.x509_data AS current,
+	if i.Closed() {
+		return nil, errClosed
+	}
+	rows, err := i.readDB().Query(`SELECT k.id AS key_id,k.x509_data AS current,
 		coalesce(r.replacement,x'') AS replacement,coalesce(r.old_public,'') AS old_public,
 		coalesce(r.routes,'') AS routes
 		FROM private_ssh_keys k LEFT JOIN ssh_key_rotations r ON r.key_id=k.id
 		WHERE substr(k.x509_data,1,1)=x'30' OR r.key_id IS NOT NULL ORDER BY k.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]SSHKeyRotation, 0)
+	for rows.Next() {
+		var r SSHKeyRotation
+		if err := rows.Scan(&r.KeyID, &r.Current, &r.Replacement, &r.OldPublic, &r.Routes); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (i *Instance) StageSSHKeyRotation(id int, current []byte) ([]byte, error) {

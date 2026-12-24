@@ -87,6 +87,44 @@ try {
   await expect(page).toHaveURL(url);
   await expect(draft).toHaveValue(text);
   expect(uploads).toHaveLength(0);
+
+  // The host never receives a connection attempt. The first, invalid
+  // configuration must be rejected in the browser without a request.
+  await graphql("mutation{generateSSHKey(personal:true){id}}");
+  let saves = 0;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/graphql") && r.postData()?.includes("saveMachine"))
+      saves++;
+  });
+  await page.mouse.click(124, 605, { delay: 120 });
+  await expect(async () => {
+    await page.mouse.click(125, 322, { delay: 85 });
+    await expect(
+      page.getByRole("heading", { name: "Meine Maschinen und Pools" }),
+    ).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 10000 });
+  await page.getByRole("button", { name: "Weiter" }).click();
+  const field = (key) => page.locator('[name="input.' + key + '"]');
+  await field("name").fill("Testmaschine");
+  await field("host").fill("127.0.0.1");
+  await field("user").fill("test");
+  await field("port").fill("1");
+  await field("gpuDevices").fill("1234:00:22.0");
+  const save = page.getByRole("button", { name: "Speichern" });
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("PCI");
+  expect(saves).toBe(0);
+  await field("gpuDevices").fill("0000:01:0D.2");
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(saves).toBe(1);
+  const scope = await graphql(
+    "{machines(personal:true){gpuDevices} global:machines{id}}",
+  );
+  expect(scope.global).toEqual([]);
+  expect(scope.machines).toEqual([{ gpuDevices: ["0000:01:0d.2"] }]);
+  await page.mouse.click(124, 605, { delay: 100 });
+  await expect(draft).toHaveValue(text);
   await page.setViewportSize({ width: 390, height: 809 });
   await draft.press("Shift+Enter");
   await expect(draft).toHaveValue(text + "\n");

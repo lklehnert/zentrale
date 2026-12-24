@@ -34,12 +34,15 @@ pub fn reload(_: Value) {
     let _ = window().location().reload();
 }
 
+type Prepare = fn(&mut Value) -> Result<(), String>;
+
 pub struct Form {
+    prepare: Option<Prepare>,
     action: &'static str,
     query: &'static str,
     variables: Value,
     controls: Element,
-    fields: Vec<(&'static str, Vec<Value>)>,
+    fields: Vec<(&'static str, &'static str, Vec<Value>)>,
 }
 
 impl Form {
@@ -49,12 +52,18 @@ impl Form {
         controls.set_text_content(None);
         element("problem").set_text_content(None);
         Self {
+            prepare: None,
             action,
             query,
             variables,
             controls,
             fields: Vec::new(),
         }
+    }
+
+    pub fn prepare(mut self, prepare: Prepare) -> Self {
+        self.prepare = Some(prepare);
+        self
     }
 
     pub fn note(self, text: &str) -> Self {
@@ -71,9 +80,9 @@ impl Form {
     ) -> Self {
         let label = append(&self.controls, "label", label);
         let input = append(&label, "input", "");
-        let typ = match kind {
+        let typ = match kind.trim_end_matches('?') {
             "current-password" | "new-password" => "password",
-            "username" => "text",
+            "username" | "blank" | "list" => "text",
             other => other,
         };
         for (attr, v) in [
@@ -84,16 +93,35 @@ impl Form {
         ] {
             input.set_attribute(attr, v).unwrap();
         }
-        if kind == "search" {
+        if kind.ends_with('?') || matches!(kind, "search" | "checkbox" | "blank" | "list") {
             input.remove_attribute("required").unwrap();
         }
-        let autocomplete = match kind {
-            "current-password" | "new-password" | "username" | "email" => kind,
+        if kind == "checkbox" && value == "true" {
+            input.set_attribute("checked", "").unwrap();
+        }
+        if typ == "number" {
+            input.set_attribute("min", "0").unwrap();
+            input.set_attribute("step", "any").unwrap();
+        }
+
+        let autocomplete = match kind.trim_end_matches('?') {
+            "current-password" | "new-password" | "username" | "email" => {
+                kind.trim_end_matches('?')
+            }
             _ => "off",
         };
         input.set_attribute("autocomplete", autocomplete).unwrap();
-        self.fields.push((name, Vec::new()));
+        self.fields.push((name, kind, Vec::new()));
         self
+    }
+
+    pub fn check(self, name: &'static str, label: &str, value: bool) -> Self {
+        self.field(
+            name,
+            label,
+            "checkbox",
+            if value { "true" } else { "false" },
+        )
     }
 
     pub fn select(
@@ -116,15 +144,26 @@ impl Form {
             }
             values.push(value);
         }
-        self.fields.push((name, values));
+        self.fields.push((name, "select", values));
         self
+    }
+
+    pub fn list(self, name: &'static str, label: &str, values: &Value) -> Self {
+        let value = values
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.field(name, label, "list", &value)
     }
 
     pub fn multiline(mut self, name: &'static str, label: &str, value: &str) -> Self {
         let control = append(&append(&self.controls, "label", label), "textarea", value);
         control.set_attribute("name", name).unwrap();
         control.set_attribute("rows", "7").unwrap();
-        self.fields.push((name, Vec::new()));
+        self.fields.push((name, "textarea", Vec::new()));
         self
     }
 
@@ -146,16 +185,28 @@ impl Form {
     fn values(&self) -> Result<Value, String> {
         let data = FormData::new_with_form(&element("fields").unchecked_into()).unwrap();
         let mut args = self.variables.clone();
-        for &(name, ref options) in &self.fields {
+        for &(name, kind, ref options) in &self.fields {
             let raw = data.get(name).as_string().unwrap_or_default();
-            let value = if options.is_empty() {
-                Value::String(raw)
-            } else {
-                raw.parse::<usize>()
+            if kind.ends_with('?') && raw.is_empty() {
+                continue;
+            }
+            let value = match kind {
+                "select" => raw
+                    .parse::<usize>()
                     .ok()
                     .and_then(|i| options.get(i))
                     .ok_or("Bitte eine Option auswählen.")?
-                    .clone()
+                    .clone(),
+                "list" => Value::Array(
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| json!(s))
+                        .collect(),
+                ),
+                "checkbox" => Value::Bool(data.has(name)),
+                "number" | "number?" => Value::Number(raw.parse().map_err(|_| "Ungültige Zahl")?),
+                _ => Value::String(raw),
             };
             if name == "confirm" {
                 if args["password"] != value {
@@ -167,7 +218,20 @@ impl Form {
                 args[name] = value;
             }
         }
+        if let Some(prepare) = self.prepare {
+            prepare(&mut args)?;
+        }
         Ok(args)
+    }
+
+    pub fn choose(
+        self,
+        label: &str,
+        options: impl IntoIterator<Item = (String, Value)>,
+        done: impl Fn(Value) + 'static,
+    ) {
+        self.select("selection", label, options, &Value::Null)
+            .show(move |mut data| done(data["selection"].take()))
     }
 
     pub fn save(self) {

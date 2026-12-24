@@ -106,10 +106,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/codex-worker ./cmd/codex-worker
 
+FROM rust:1.100.1-slim-bookworm AS engine
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    sh crates/engine/build.sh /out
+
 FROM backend-source AS backend
-COPY crates/engine/ /src/crates/engine/
-RUN apt-get update && apt-get install -y --no-install-recommends rustc \
-    && sh ../crates/engine/build.sh
+COPY --from=engine /out/ ./agent/
 # SQLite uses CGO; DuckDB is only linked into the separate import command.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

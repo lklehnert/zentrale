@@ -262,3 +262,28 @@ func TestKeysPersistAcrossOpen(t *testing.T) {
 		t.Fatalf("generated identifiers did not survive reopening: err=%v", err)
 	}
 }
+
+func TestSSHKeyOwnershipIsAtomic(t *testing.T) {
+	i := newKeyTestInstance(t)
+	if _, err := i.db.Exec(`CREATE TRIGGER reject_owner BEFORE INSERT ON personal_ssh_keys
+ WHEN new.owner_id='rejected' BEGIN SELECT RAISE(ABORT,'owner rejected'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := i.saveSSHKey("rejected", []byte{1}); k != nil || err == nil {
+		t.Fatal("expected ownership failure")
+	}
+	for j, owner := range []string{"", "first", "second"} {
+		data := []byte{0, 255, byte(j)}
+		key, err := i.saveSSHKey(owner, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := i.ListSSHKeysFor(owner)
+		if err != nil || len(keys) != 1 || keys[0].ID != key.ID || !bytes.Equal(keys[0].X509Data, data) {
+			t.Fatalf("owner %q: count=%d err=%v", owner, len(keys), err)
+		}
+	}
+	if keys, err := i.ListPrivSSHKeys(); len(keys) != 3 || err != nil {
+		t.Fatalf("owner failure left an orphan: count=%d err=%v", len(keys), err)
+	}
+}

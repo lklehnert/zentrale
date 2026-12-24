@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -9,6 +10,21 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 )
+
+func newQueryTestInstance(t *testing.T) *Instance {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return &Instance{db: db}
+}
 
 func TestQueryResources(t *testing.T) {
 	instance := newQueryTestInstance(t)
@@ -58,7 +74,7 @@ func TestQueryResources(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			var count int
-			if err := instance.db.QueryRowContext(ctx, "SELECT count(*) FROM items").Scan(&count); err != nil {
+			if err := instance.db.QueryRowContext(ctx, "SELECT 1").Scan(&count); err != nil {
 				t.Fatalf("resource query did not release its connection: %v", err)
 			}
 		})

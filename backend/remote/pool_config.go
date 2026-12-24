@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"slices"
 	"strings"
 
@@ -22,7 +21,7 @@ func ParsePool(configuration string) (domain.Pool, error) {
 	}
 
 	pool = WithPoolDefaults(pool)
-	if err := validatePoolSettings(pool); err != nil {
+	if err := validate("pool", pool); err != nil {
 		return domain.Pool{}, err
 	}
 
@@ -104,50 +103,6 @@ func decodePoolConfiguration(configuration string) (domain.Pool, error) {
 	return pool, nil
 }
 
-func validatePoolSettings(pool domain.Pool) error {
-	if err := validateStorageConfiguration(pool.Storage, pool.QuotaCommand); err != nil {
-		return err
-	}
-
-	if !ValidID(pool.ID) {
-		return errors.New("pool id is invalid")
-	}
-
-	if strings.TrimSpace(pool.Name) == "" {
-		return errors.New("pool name is required")
-	}
-
-	if len(pool.Machines) == 0 {
-		return errors.New("pool must contain at least one machine")
-	}
-
-	if pool.MaxMachines < 1 || pool.MaxMachines > len(pool.Machines) {
-		return errors.New("max_machines must be between one and the number of pool machines")
-	}
-
-	if pool.VMCPUMinutes < 0 {
-		return errors.New("vm_cpu_minutes cannot be negative")
-	}
-
-	if pool.Sandbox != "" &&
-		pool.Sandbox != SandboxAutomatic &&
-		pool.Sandbox != SandboxMicroVM &&
-		pool.Sandbox != SandboxBubblewrap &&
-		pool.Sandbox != SandboxDisabled {
-		return errors.New("pool sandbox must be auto, microvm, bwrap or none")
-	}
-
-	if err := ValidateWorkspaceRoot(pool.WorkspaceRoot); err != nil {
-		return fmt.Errorf("pool workspace_root: %w", err)
-	}
-
-	if !pool.SharedHome && !path.IsAbs(pool.WorkspaceRoot) {
-		return errors.New("a pool without shared_home requires an absolute workspace_root on shared persistent storage")
-	}
-
-	return nil
-}
-
 func normalizePoolMachines(pool *domain.Pool) error {
 	usedIDs := make(map[string]bool, len(pool.Machines))
 
@@ -175,7 +130,7 @@ func normalizePoolMachines(pool *domain.Pool) error {
 			return fmt.Errorf("pool machine %q: jump-only hosts must be standalone machines referenced through jumps", machine.ID)
 		}
 		machine = WithMachineDefaults(machine)
-		if err := validateMachine(machine, false); err != nil {
+		if err := validate("member", machine); err != nil {
 			return fmt.Errorf("pool machine %q: %w", machine.ID, err)
 		}
 

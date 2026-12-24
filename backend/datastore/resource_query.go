@@ -1,39 +1,41 @@
 package datastore
 
-import "encoding/json"
+import (
+	"context"
+	"encoding/json"
+)
 
 // queryResources decodes a single JSON column from the read pool. Callers own
 // filtering, ordering, bounds and projection; this boundary owns result-set
 // cleanup and never returns a partially decoded collection on failure.
 func (instance *Instance) queryResources(statement string, arguments ...any) ([]map[string]any, error) {
-	if instance == nil || instance.Closed() {
+	return queryResourceRows[map[string]any](context.Background(), instance, statement, arguments...)
+}
+
+func queryResourceRows[T any](ctx context.Context, i *Instance, query string, args ...any) ([]T, error) {
+	if i == nil || i.Closed() {
 		return nil, errClosed
 	}
-
-	rows, err := instance.readDB().Query(statement, arguments...)
+	rows, err := i.readDB().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	result := make([]map[string]any, 0)
+	result := make([]T, 0)
 	for rows.Next() {
-		var encoded string
-		if err := rows.Scan(&encoded); err != nil {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
 			return nil, err
 		}
-
-		var record map[string]any
-		if err := json.Unmarshal([]byte(encoded), &record); err != nil {
+		var row T
+		if err := json.Unmarshal(data, &row); err != nil {
 			return nil, err
 		}
-
-		result = append(result, record)
+		result = append(result, row)
 	}
-
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
 	return result, nil
 }

@@ -73,8 +73,7 @@ extern "C" fn zentrale_route(root: Text, path: Text, host: Text, encoding: Text)
 #[no_mangle]
 extern "C" fn zentrale_release(reply: Reply) {
     for s in [reply.path, reply.policy, reply.cache, reply.mime] {
-        // SAFETY: all four strings were created by owned() in zentrale_route.
-        unsafe { drop(CString::from_raw(s)) };
+        zentrale_free(s);
     }
 }
 
@@ -201,4 +200,45 @@ extern "C" fn zentrale_transition(
 #[no_mangle]
 extern "C" fn zentrale_observe(inbox: &mut Inbox, status: Text, awaiting: bool) -> Delivery {
     inbox.observe(status.read().unwrap_or_default(), awaiting)
+}
+
+// Only the typed resource at this boundary is serialized. No credentials,
+// connection handles or unrelated configuration are passed to the validator.
+#[no_mangle]
+extern "C" fn zentrale_resource_id(id: Text) -> bool {
+    crate::config::valid_id(id.read().unwrap_or_default())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_check(kind: Text, data: Text) -> *mut c_char {
+    use crate::config;
+    let result = (|| -> Result<(), String> {
+        let data = data.read().ok_or("invalid UTF-8")?;
+        let kind = kind.read().ok_or("invalid check")?;
+        if kind == "root" {
+            config::workspace_root(data)?;
+            return Ok(());
+        }
+        let v = serde_json::from_str(data).map_err(|e| e.to_string())?;
+        match kind {
+            "machine" => config::machine(&v, true),
+            "member" => config::machine(&v, false),
+            "sandbox" => config::sandbox(&v),
+            "pool" => config::pool(&v),
+            "storage" => config::storage(&v),
+            _ => Err("unknown configuration check".into()),
+        }
+    })();
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => owned(&e),
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_free(data: *mut c_char) {
+    if !data.is_null() {
+        // SAFETY: the caller returns a string allocated by owned() exactly once.
+        unsafe { drop(CString::from_raw(data)) }
+    }
 }

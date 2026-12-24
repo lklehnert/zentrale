@@ -13,7 +13,7 @@ fn open(project: &str, id: &str) {
     navigate(&next.path());
 }
 
-fn inspect(title: &str, body: &str) {
+pub(super) fn inspect(title: &str, body: &str) {
     Form::new(title, "Schließen", "", json!({}))
         .note(body)
         .save();
@@ -96,16 +96,18 @@ impl Workspace {
                 "»{}« archivieren und die Arbeitsumgebung freigeben? Der Verlauf bleibt lesbar.",
                 project.name
             );
-            bar = bar.child(button("Archivieren", false, cx, move |_| {
-                Form::new(
-                    "Projekt archivieren?",
-                    "Archivieren",
-                    "mutation($id:String!){archiveProject(projectId:$id)}",
-                    args.clone(),
-                )
-                .note(&note)
-                .save()
-            }));
+            bar = bar
+                .child(button("Teilen", false, cx, Self::share))
+                .child(button("Archivieren", false, cx, move |_| {
+                    Form::new(
+                        "Projekt archivieren?",
+                        "Archivieren",
+                        "mutation($id:String!){archiveProject(projectId:$id)}",
+                        args.clone(),
+                    )
+                    .note(&note)
+                    .save()
+                }));
         }
         bar.child(button("Bisherige Ansicht", false, cx, |this| {
             this.classic()

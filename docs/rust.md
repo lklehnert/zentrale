@@ -20,7 +20,7 @@ necessary.
   Rust also validates input and question payloads and controls the
   receipt transitions for delivery, steering, rejection, cancellation, pause,
   blocking, resumption and completion. GPUI shares these rules.
-  The native library uses the Rust standard library alone. The Go adapter
+  The native library shares the web client’s locked JSON decoder. The Go adapter
   links it into the existing process and owns persistence, authorization,
   cancellation and timers.
 - The native HTTP module in `crates/engine/src/http.rs` resolves browser
@@ -34,6 +34,11 @@ necessary.
   100 MiB per message. Rust decides which upload, download or preview request
   is valid. Go still authenticates the request, checks conversation access,
   bounds the incoming stream, verifies image signatures and saves the bytes.
+- `crates/engine/src/config.rs` checks standalone machines, pool members,
+  VM runners, GPU devices, workspace roots, volumes and quotas. The machine
+  form calls the same Rust function before submitting. The server validates
+  requests again after applying defaults, including strict YAML imports.
+  SSH authentication, key ownership checks and remote probes run on the server.
 - A persistent short chat and a project agent share a worker retry loop.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.
@@ -61,8 +66,14 @@ necessary.
   keeps in-progress text per chat and discards it on verification failure
   or disconnect.
 
+- Settings include SSH keys, machines and pools in both personal and global
+  scopes, host key trust, memory review, account administration, short chat
+  defaults, web search and WireGuard. Users can create managed projects and
+  manage project membership. OIDC records the original application in the
+  server-side login flow and returns to it after sign-in.
+
 The GPUI view is a German-language preview. Use the full UI for file previews,
-project administration, terminal, editor, private chats and other settings.
+advanced project administration, terminal, editor, private chats and other settings.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
 workflows, including keyboard use, mobile layout and English localization.
@@ -85,7 +96,8 @@ Run it after a standalone Vite build, which replaces the output directory.
 The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file
-round trip using Chromium.
+round trip using Chromium. It checks invalid GPU addresses locally and verifies
+that saving a private machine leaves the global inventory unchanged.
 The server uses the same gzip handling for GPUI and Office. The build stores
 one compressed WebAssembly file. The server decodes it for identity requests.
 The WebAssembly build uses [single-threaded GPUI](https://github.com/zed-industries/gpui/blob/main/docs/src/platforms/web.md)

@@ -11,6 +11,7 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+var errClosed = errors.New("datastore is closed")
 var ErrClosed = errClosed
 
 const resourceTimeLayout = "2006-01-02 15:04:05.000000000+00:00"
