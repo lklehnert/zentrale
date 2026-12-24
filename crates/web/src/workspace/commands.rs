@@ -272,7 +272,7 @@ pub(super) fn show_keys(
         "",
         json!({}),
     )
-    .public_key("Öffentlicher Schlüssel", primary);
+    .readonly("Öffentlicher Schlüssel", primary);
     if private {
         form=form.note("Die privaten Schlüssel verfallen beim Schließen des Chats. Entferne den Eintrag danach beim Git-Anbieter.")
     }
@@ -283,7 +283,7 @@ pub(super) fn show_keys(
             false,
         );
     } else if !compatible.is_empty() {
-        form = form.public_key("Kompatibler Schlüssel (ECDSA)", compatible);
+        form = form.readonly("Kompatibler Schlüssel (ECDSA)", compatible);
     }
     form.show(move |args| {
         if args["compatible"] == true {

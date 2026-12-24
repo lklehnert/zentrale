@@ -92,9 +92,13 @@ impl Form {
         self
     }
 
-    pub fn public_key(self, label: &str, key: &str) -> Self {
+    pub fn readonly(self, label: &str, key: &str) -> Self {
         let field = append(&append(&self.controls, "label", label), "textarea", key);
-        for (attr, v) in [("readonly", ""), ("rows", "3"), ("spellcheck", "false")] {
+        for (attr, v) in [
+            ("readonly", ""),
+            ("rows", if key.contains('\n') { "10" } else { "3" }),
+            ("spellcheck", "false"),
+        ] {
             field.set_attribute(attr, v).unwrap();
         }
         self

@@ -91,6 +91,13 @@ try {
   // Private data is confined to this socket, even with a regular file and
   // draft already selected. Codex may update a tool after steering.
   const sent = [];
+  const outbound = [];
+  await page.context().route("https://example.test/**", (route) => {
+    outbound.push(route.request().url());
+    return route.fulfill({ body: "Synthetic page" });
+  });
+  const result =
+    "## Kurze Übersicht\n\n**Alle** Ergebnisse mit `Code` und [Link](https://example.test/bericht).\n\n| Messung | Zeit |\n| --- | --- |\n| Abfragen | 1 ms |\n\n```rust\nlet antwort = 42;\n```\n\n![Bild](https://example.test/image.png)";
   let effort;
   let privateSources = [];
   await page.routeWebSocket("**/private-chat", (socket) => {
@@ -134,8 +141,9 @@ try {
         },
       });
       if (final) {
-        reply({ type: "message", id: "a", text: "Fertig" });
-        reply({ type: "done", text: "Fertig" });
+        reply({ type: "delta", id: "a", text: "Laufender Entwurf" });
+        reply({ type: "message", id: "a", text: result });
+        reply({ type: "done", text: result });
       }
     });
     reply({
@@ -197,11 +205,24 @@ try {
     .toEqual(["question", "steer"]);
   expect(sent[1].file).toEqual({ name: "private.txt", data: "YWJj" });
   await expect(draft).toHaveValue("");
+  // Rich text stays local. A code selection includes no Markdown fences.
+  await page.mouse.move(650, 430);
+  await page.mouse.wheel(0, 1200);
+  await expect(async () => {
+    await click(1033, 497);
+    await expect(page.locator("#controls textarea")).toHaveValue(
+      "let antwort = 42;",
+      { timeout: 1200 },
+    );
+  }).toPass({ timeout: 8000 });
+  expect(outbound).toEqual([]);
+  await page.keyboard.press("Escape");
   await expect(async () => {
     await click(1062, 33);
     await expect(draft).toHaveValue(text, { timeout: 1500 });
   }).toPass({ timeout: 10000 });
   expect(uploads).toHaveLength(0);
+  await expect(page.locator("#controls")).toBeEmpty();
   expect(
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
   ).not.toContain("private-test");

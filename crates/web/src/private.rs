@@ -177,8 +177,18 @@ impl Session {
                     .push_str("\n· Nicht übernommen");
                 return Err("Diese Nachricht wurde nicht übernommen.");
             }
-            Update::Delta { id, text } => self.item("assistant", &id).content.push_str(&text),
-            Update::Message { id, text } => self.item("assistant", &id).content = text,
+            Update::Delta { id, text } => {
+                let row = self.item("assistant", &id);
+                row.streaming = true;
+                row.formatted.take();
+                row.content.push_str(&text);
+            }
+            Update::Message { id, text } => {
+                let row = self.item("assistant", &id);
+                row.streaming = false;
+                row.formatted.take();
+                row.content = text;
+            }
             Update::Tool { id, activity } => {
                 let row = self.item("tool", &id);
                 row.tool_name = activity["name"].as_str().map(str::to_owned);
@@ -205,6 +215,7 @@ impl Session {
                 self.stopping = false;
             }
             Update::Error => {
+                self.chat.messages.retain(|m| !m.streaming);
                 self.busy = false;
                 self.stopping = false;
                 return Err("Antwort abgebrochen oder nicht verfügbar.");
@@ -229,6 +240,11 @@ mod tests {
         s.sent("1", "initial".into(), None);
         s.receive(event(json!({"type":"delta","id":"a","text":"Sta"})))
             .unwrap();
+        let latest = &s.chat.messages[0];
+        assert!(latest.streaming);
+        latest
+            .formatted
+            .get_or_init(|| crate::markdown::parse(&latest.content));
         s.receive(event(
             json!({"type":"tool","id":"t","activity":{"name":"run_code","content":"running"}}),
         ))
@@ -245,6 +261,7 @@ mod tests {
         assert!(s.busy);
         assert_eq!(s.chat.messages.len(), 4);
         assert_eq!(s.chat.messages[2].content, "Start");
+        assert!(!s.chat.messages[2].streaming && s.chat.messages[2].formatted.get().is_none());
         assert_eq!(s.chat.messages[1].activities[0]["content"], "result");
         assert!(s.chat.messages[0].content.contains("params.txt"));
         assert!(s.chat.agent.is_none());
@@ -256,5 +273,12 @@ mod tests {
         s.receive(event(json!({"type":"done"}))).unwrap();
         assert!(!s.busy);
         assert!(Session::default().files.is_empty());
+        s.receive(event(
+            json!({"type":"delta","id":"unconfirmed","text":"discard me"}),
+        ))
+        .unwrap();
+        assert!(s.receive(Update::Error).is_err());
+        assert!(!s.chat.messages.iter().any(|m| m.content == "discard me"));
+        assert!(s.chat.messages.iter().any(|m| m.content == "Start"));
     }
 }

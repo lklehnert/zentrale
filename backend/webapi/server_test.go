@@ -344,11 +344,10 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	}
 
 	goals := `query($id:String!){goal(agentId:$id){id objective origin status} goalReviews(agentId:$id){id status evidence}}`
-	if data := requireData(t, fixture.query(t, goals, map[string]any{"id": created["id"]})); data["goal"] != nil || len(data["goalReviews"].([]any)) != 0 {
-		t.Fatal("new project conversation already has a goal review", data)
-	}
-	if fixture.query(t, goals, map[string]any{"id": chat["id"]})["errors"] == nil {
-		t.Fatal("project goal queries accepted a short chat")
+	for _, id := range []any{created["id"], chat["id"]} {
+		if data := requireData(t, fixture.query(t, goals, map[string]any{"id": id})); data["goal"] != nil || len(data["goalReviews"].([]any)) != 0 {
+			t.Fatal("conversation unexpectedly inherited a goal or review", data)
+		}
 	}
 
 	requireData(t, fixture.query(t, `mutation{logout}`, nil))

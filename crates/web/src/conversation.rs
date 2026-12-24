@@ -147,6 +147,10 @@ pub struct Run {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Message {
+    #[serde(skip)]
+    pub formatted: std::cell::OnceCell<Vec<crate::markdown::Block>>,
+    #[serde(skip)]
+    pub streaming: bool,
     pub id: String,
     pub role: String,
     pub content: String,

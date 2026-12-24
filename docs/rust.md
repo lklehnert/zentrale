@@ -86,6 +86,11 @@ necessary.
   Stream snapshots can arrive before the first GraphQL result. The client
   keeps in-progress text per chat and discards it on verification failure
   or disconnect.
+- GPUI renders headings, formatted text, lists, quotations, links, tables
+  and code in both chat types. The Rust client uses `pulldown-cmark` with
+  the default HTML and CLI features disabled. It renders HTML as inert text
+  and never loads remote images automatically. The live preview enables
+  navigation and text selection only after a confirmed message arrives.
 
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
@@ -149,4 +154,7 @@ on stable Rust. Cargo.lock pins the dependency graph. The Docker build verifies
 the wasm-bindgen CLI archive before extracting it.
 
 The embedded [Ubuntu Regular](https://github.com/google/fonts/blob/main/ufl/ubuntu/Ubuntu-Regular.ttf)
-font is distributed under the [Ubuntu Font Licence](../frontend/public/licenses/fonts/Ubuntu.txt).
+and Ubuntu Bold use the [Ubuntu Font Licence](../frontend/public/licenses/fonts/Ubuntu.txt).
+[JetBrains Mono](../frontend/public/licenses/fonts/JetBrains-Mono.txt) renders code.
+The Bold and Mono TrueType files are decompressed copies of the WOFF2 assets
+in `frontend/src/assets/fonts`. No browser request leaves the instance to load fonts.

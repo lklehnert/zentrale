@@ -4,6 +4,7 @@ mod machines;
 mod models;
 pub(super) mod private_chat;
 mod providers;
+mod response;
 mod settings;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
@@ -851,7 +852,13 @@ impl Render for Workspace {
             match m.role.as_str() {
                 "user" => row = row.child(message("Du", &m.content, true)),
                 "assistant" if !m.content.is_empty() => {
-                    row = row.child(message("Zentrale", &m.content, false))
+                    let blocks = m
+                        .formatted
+                        .get_or_init(|| crate::markdown::parse(&m.content));
+                    row = row.child(response::answer(
+                        blocks,
+                        (!m.streaming).then_some(m.content.as_str()),
+                    ))
                 }
                 "goal" => {
                     if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
@@ -914,7 +921,12 @@ impl Render for Workspace {
             history = history.child(row);
         }
         if let Some(frame) = live {
-            history = history.child(message("Zentrale", &frame.text, false));
+            history = history.child(
+                div()
+                    .id("stream")
+                    .flex_shrink_0()
+                    .child(response::answer(&crate::markdown::parse(&frame.text), None)),
+            );
         }
         if let Some(e) = agent
             .and_then(|a| a.error.as_ref())
@@ -1133,10 +1145,12 @@ pub async fn start() {
     gpui_platform::web_init();
     gpui_platform::single_threaded_web().run(move |cx: &mut App| {
         cx.text_system()
-            .add_fonts(vec![Cow::Borrowed(
-                include_bytes!("../Ubuntu-Regular.ttf").as_slice(),
-            )])
-            .expect("embedded Ubuntu font");
+            .add_fonts(vec![
+                Cow::Borrowed(include_bytes!("../Ubuntu-Regular.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../Ubuntu-Bold.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
+            ])
+            .expect("embedded fonts");
         cx.open_window(Default::default(), move |_, cx| {
             cx.new(|cx| {
                 let entity = cx.weak_entity();
