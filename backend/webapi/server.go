@@ -7,8 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -213,7 +211,6 @@ func (server *Server) Handler() (*echo.Echo, error) {
 	e.POST("/workspace-changes/:agent", server.workspaceChanges, server.projectURL("agent", true, true))
 	e.GET("/agent-ssh/:agent", server.agentSSHAccess)
 	e.POST("/agent-ssh/:agent", server.agentSSHAccess)
-	e.GET("/office/*", server.officeAsset)
 	e.GET("/terminal/:project", server.terminal)
 	e.GET("/side/:agent", server.side)
 	e.GET("/private-chat", server.privateChat)
@@ -223,68 +220,7 @@ func (server *Server) Handler() (*echo.Echo, error) {
 	e.Any("/preview/:project/:session/:port/*", server.preview, server.projectURL("project", false, true))
 	e.Any("/preview/:project/:session/:port", server.preview, server.projectURL("project", false, true))
 
-	e.GET("/*", func(requestContext echo.Context) error {
-		requestPath := requestContext.Request().URL.Path
-		viewer := strings.HasPrefix(requestPath, "/pdfjs/")
-		if viewer {
-			requestContext.Response().Header().Set("Content-Security-Policy", "connect-src 'self' blob: data:; frame-ancestors 'self'")
-		}
-		root, err := filepath.Abs(server.Frontend)
-		if err != nil {
-			return err
-		}
-
-		params := filepath.Join(root, filepath.Clean("/"+requestPath))
-		if params != root && !strings.HasPrefix(params, root+string(filepath.Separator)) {
-			return echo.ErrNotFound
-		}
-
-		index := filepath.Join(root, "index.html")
-		if requestPath == "/app" || requestPath == "/app/index.html" {
-			return requestContext.Redirect(http.StatusTemporaryRedirect, "/app/")
-		}
-		if requestPath == "/app/" {
-			index = filepath.Join(root, "app", "index.html")
-		} else if asset, ok := strings.CutPrefix(requestPath, "/app/"); ok {
-			if !filepath.IsLocal(asset) {
-				return echo.ErrNotFound
-			}
-			requestContext.Response().Header().Set("Cache-Control", "no-cache")
-			return serveBundleAsset(requestContext, params)
-		}
-		pwaEntry := requestPath == "/manifest.webmanifest" || requestPath == "/pwa-sw.js"
-		if stat, err := os.Stat(params); err == nil && !stat.IsDir() {
-			headers := requestContext.Response().Header()
-			if pwaEntry || params == index {
-				headers.Set("Cache-Control", "no-cache")
-			}
-
-			switch requestPath {
-			case "/manifest.webmanifest":
-				headers.Set("Content-Type", "application/manifest+json")
-			case "/pwa-sw.js":
-				headers.Set("Content-Type", "text/javascript; charset=utf-8")
-			}
-
-			return requestContext.File(params)
-		}
-
-		if viewer || pwaEntry || strings.HasPrefix(requestPath, "/assets/") || strings.HasPrefix(requestPath, "/icons/") {
-			return echo.ErrNotFound
-		}
-
-		if server.OIDC != nil && !server.Auth.Valid(server.token(requestContext.Request())) {
-			return server.startOIDC(requestContext)
-		}
-
-		requestContext.Response().Header().Set("Cache-Control", "no-cache")
-		requestContext.Response().Header().Set(
-			"Content-Security-Policy",
-			"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
-		)
-
-		return requestContext.File(index)
-	})
+	e.GET("/*", server.browser)
 
 	return e, nil
 }

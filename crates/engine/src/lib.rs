@@ -1,5 +1,7 @@
-//! Pure conversation scheduling. The host owns the transaction, clock and effects.
-//! No decision depends on a provider's error text or a conversation type.
+//! In-process application backend. Storage, timers and the network transport
+//! are provided by the host while the remaining services are migrated.
+mod http;
+mod transport;
 
 #[derive(Default, Clone, Copy)]
 #[repr(C)]

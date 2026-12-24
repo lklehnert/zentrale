@@ -65,6 +65,18 @@ func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 			t.Fatalf("missing canonical redirect for %s", path)
 		}
 	}
+	outside := filepath.Join(t.TempDir(), "outside.js")
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "app", "escape.js")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/app/escape.js", "/app/%2e%2e/index.html", "/app/%00.js", "/office/../index.html"} {
+		if got := get(path); got.Code != http.StatusNotFound {
+			t.Errorf("unexpected response for %s: %d", path, got.Code)
+		}
+	}
 	if missing := get("/icons/missing.png"); missing.Code != http.StatusNotFound {
 		t.Fatalf("missing icon returned status %d", missing.Code)
 	}

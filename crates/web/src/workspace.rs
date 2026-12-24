@@ -1,19 +1,11 @@
+use crate::browser::{Browser, Event, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-
-#[wasm_bindgen(raw_module = "./host.js")]
-extern "C" {
-    fn connect(callback: &Closure<dyn FnMut(String, String)>);
-    fn watch(slot: &str, query: &str, variables: &str);
-    fn mutate(query: &str, variables: &str);
-    fn navigate(path: &str);
-    fn editor(agent: &str, left: f32, right: f32);
-    fn compose(queue: bool);
-    fn download(agent: &str, file: &str);
-}
 
 const INDEX: &str = "{ projects(limit:500){ id name archived }
     pinned:shortChats(limit:100,offset:0,pinned:true){ id name status }
@@ -57,104 +49,170 @@ struct Workspace {
     live: Streams,
     error: Option<String>,
     offline: bool,
-    busy: bool,
+    pending: Option<Value>,
+    receipts: HashMap<String, Value>,
+    web: Browser,
+    generation: u64,
     menu: bool,
     scroll: ScrollHandle,
 }
 
 impl Workspace {
-    fn receive(&mut self, kind: &str, data: &str) -> serde_json::Result<()> {
-        let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
-        match kind {
-            "route" => {
-                self.route = Route::parse(data);
+    fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
+        match event {
+            Event::Route => {
+                self.web
+                    .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
+                self.generation += 1;
+                self.route = Route::parse(&location());
                 self.chat = Conversation::default();
                 self.replying = None;
                 self.error = None;
                 self.menu = false;
                 self.scroll = ScrollHandle::default();
-                match &self.route {
-                    Route::Home => watch("conversation", "", "{}"),
-                    Route::Chat(id) => watch("conversation", CHAT, &json!({"id":id}).to_string()),
-                    Route::Project(project, agent) => watch(
-                        "conversation",
-                        PROJECT,
-                        &json!({"project":project,"agent":agent}).to_string(),
-                    ),
-                }
+                self.watch();
             }
-            "index" => self.index = serde_json::from_str(data)?,
-            "conversation" => {
-                let mut value: Value = serde_json::from_str(data)?;
-                let body = value
-                    .get_mut("conversationBootstrap")
-                    .map(Value::take)
-                    .unwrap_or(value);
-                let chat: Conversation = serde_json::from_value(body)?;
-                if !chat
-                    .open_questions()
-                    .any(|q| Some(&q.id) == self.replying.as_ref())
-                {
-                    self.replying = None;
-                }
-                self.chat = chat;
+            Event::Connected => {
+                self.offline = false;
+                self.web.connected();
+                self.web.send(
+                    json!({"type":"subscribe","requestId":"index","query":INDEX,"variables":{}}),
+                );
+                self.watch();
             }
-            "frame" => self.live.receive(serde_json::from_str(data)?),
-            "reset" => self.live = Streams::default(),
-            "offline" => {
+            Event::Disconnected => {
                 self.offline = true;
                 self.live = Streams::default();
+                self.web.reconnect();
             }
-            "connected" => self.offline = false,
-            "send" => {
-                let args: Value = serde_json::from_str(data)?;
-                if let Some(question) = self.replying.clone() {
-                    if args["agentId"] == format!("answer/{question}") {
-                        self.answer(&question, args["text"].as_str().unwrap_or_default());
+            Event::Reconnect => self.web.open()?,
+            Event::Message(raw) => {
+                let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
+                let mut event: Value = serde_json::from_str(&raw)?;
+                match event["type"].as_str().unwrap_or("") {
+                    "query_result" => {
+                        let index = event["requestId"] == "index";
+                        if !index
+                            && event["requestId"].as_str().and_then(|s| s.parse().ok())
+                                != Some(self.generation)
+                        {
+                            return Ok(());
+                        }
+                        if let Some(message) = event["result"]["errors"][0]["message"].as_str() {
+                            if !index {
+                                self.chat = Conversation::default();
+                            }
+                            return Err(message.to_owned().into());
+                        }
+                        let mut data = event["result"]["data"].take();
+                        if index {
+                            self.index = serde_json::from_value(data)?;
+                            return Ok(());
+                        }
+                        let body = data
+                            .get_mut("conversationBootstrap")
+                            .map(Value::take)
+                            .unwrap_or(data);
+                        let chat: Conversation = serde_json::from_value(body)?;
+                        if !chat
+                            .open_questions()
+                            .any(|q| Some(&q.id) == self.replying.as_ref())
+                        {
+                            self.replying = None;
+                        }
+                        self.chat = chat;
                     }
-                } else if self
-                    .chat
-                    .agent
-                    .as_ref()
-                    .is_some_and(|agent| args["agentId"] == agent.id)
-                {
-                    self.request(SUBMIT, data);
+                    "response" | "response_preview" => {
+                        if let Some(data) = event["data"].as_str() {
+                            self.live.receive(serde_json::from_str(data)?);
+                        }
+                    }
+                    "response_reset" => self.live = Streams::default(),
+                    _ => return Ok(()),
+                }
+                if follow {
+                    self.scroll.scroll_to_bottom();
                 }
             }
-            "done" => {
-                self.busy = false;
+            Event::Submit(queue) => self.compose(queue),
+            Event::Finished(result) => {
+                let args = self.pending.take().unwrap_or_default();
+                let result = result?;
                 self.error = None;
-                let result: Value = serde_json::from_str(data)?;
                 if let Some(id) = result["createShortChat"]["id"].as_str() {
                     navigate(&Route::Chat(id.into()).path());
                 } else if let Some(task) = result.get("createAgent") {
-                    let agent: Item = serde_json::from_value(task.clone())?;
-                    if let Some(project) = task["projectId"].as_str() {
-                        navigate(&Route::Project(project.into(), agent.id).path());
+                    if let (Some(project), Some(agent)) =
+                        (task["projectId"].as_str(), task["id"].as_str())
+                    {
+                        navigate(&Route::Project(project.into(), agent.into()).path());
                     }
+                } else if let Some(id) = result["submitInput"]["id"].as_str()
+                    && args["id"] == id
+                    && let Some(owner) = args["agentId"].as_str()
+                {
+                    self.web
+                        .clear(owner, args["text"].as_str().unwrap_or_default());
+                    self.receipts.remove(owner);
+                } else if result["answerQuestion"] == true
+                    && let Some(id) = args["id"].as_str()
+                {
+                    self.web.clear(
+                        &format!("answer/{id}"),
+                        args["text"].as_str().unwrap_or_default(),
+                    );
                 }
             }
-            "error" | "failed" => {
-                if kind == "failed" {
-                    self.busy = false;
-                }
-                self.error = Some(data.into());
-            }
-            _ => {}
-        }
-        if follow && matches!(kind, "frame" | "conversation") {
-            self.scroll.scroll_to_bottom();
         }
         Ok(())
     }
 
-    fn request(&mut self, query: &str, args: &str) {
-        if self.busy || self.offline {
+    fn watch(&self) {
+        let (query, variables) = match &self.route {
+            Route::Home => return,
+            Route::Chat(id) => (CHAT, json!({"id":id})),
+            Route::Project(project, agent) => (PROJECT, json!({"project":project,"agent":agent})),
+        };
+        self.web.send(json!({"type":"subscribe","requestId":self.generation.to_string(),"query":query,"variables":variables}));
+    }
+
+    fn request(&mut self, query: &'static str, args: Value) {
+        if self.pending.is_some() || self.offline {
             return;
         }
-        self.busy = true;
+        self.pending = Some(args.clone());
         self.error = None;
-        mutate(query, args);
+        self.web.mutate(query, args);
+    }
+
+    fn compose(&mut self, queue: bool) {
+        let (owner, text) = self.web.draft();
+        if self.pending.is_some() || self.offline || owner.is_empty() || text.trim().is_empty() {
+            return;
+        }
+        if let Some(id) = self.replying.clone() {
+            if owner == format!("answer/{id}") {
+                self.answer(&id, &text);
+            }
+            return;
+        }
+        if self.chat.agent.as_ref().map(|a| a.id.as_str()) != Some(owner) {
+            return;
+        }
+        let mode = if queue { "queue" } else { "steer" };
+        let receipt = self.receipts.entry(owner.into()).or_default();
+        if receipt["text"] != text || receipt["mode"] != mode {
+            let id = match receipt_id() {
+                Ok(id) => id,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            };
+            *receipt = json!({"id":id,"text":text,"agentId":owner,"mode":mode});
+        }
+        let args = receipt.clone();
+        self.request(SUBMIT, args);
     }
 
     fn classic(&self) {
@@ -168,17 +226,17 @@ impl Workspace {
             "answered"
         };
         let args = json!({"id": id, "text": text, "status": status});
-        self.request(ANSWER, &args.to_string());
+        self.request(ANSWER, args);
     }
 
     fn new_chat(&mut self) {
-        self.request("mutation {createShortChat {id}}", "{}");
+        self.request("mutation {createShortChat {id}}", json!({}));
     }
 
     fn new_task(&mut self) {
         if let Route::Project(project, _) = &self.route {
-            let args = json!({"project":project}).to_string();
-            self.request(r#"mutation($project:String!){createAgent(projectId:$project,name:"Neue Unterhaltung"){id projectId}}"#, &args);
+            let args = json!({"project":project});
+            self.request(r#"mutation($project:String!){createAgent(projectId:$project,name:"Neue Unterhaltung"){id projectId}}"#, args);
         }
     }
 
@@ -437,9 +495,9 @@ impl Render for Workspace {
                 _ => None,
             };
             if let Some((label, query)) = action.filter(|_| writable) {
-                let args = json!({"agentId":id}).to_string();
+                let args = json!({"agentId":id});
                 header = header.child(button(label, false, cx, move |this| {
-                    this.request(query, &args)
+                    this.request(query, args.clone())
                 }));
             }
         }
@@ -567,7 +625,7 @@ impl Render for Workspace {
         }
         if writable {
             for input in self.chat.agent_inputs.iter().filter(|i| i.waiting()) {
-                let args = json!({"agentId":id, "id":input.id}).to_string();
+                let args = json!({"agentId":id, "id":input.id});
                 history = history.child(
                     div()
                         .id(SharedString::from(input.id.clone()))
@@ -586,7 +644,7 @@ impl Render for Workspace {
                                 .child(format!("Wartet · {}", input.text)),
                         )
                         .child(button("Entfernen", false, cx, move |this| {
-                            this.request(CANCEL, &args)
+                            this.request(CANCEL, args.clone())
                         })),
                 );
             }
@@ -598,7 +656,7 @@ impl Render for Workspace {
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let show_editor = writable && !(narrow && sidebar);
         let target = reply.map(|q| format!("answer/{}", q.id));
-        editor(
+        self.web.editor(
             if show_editor {
                 target.as_deref().unwrap_or(id)
             } else {
@@ -655,13 +713,17 @@ impl Render for Workspace {
                     .px_3()
                     .gap_2()
                     .when(queue, |d| {
-                        d.child(button("Einreihen", false, cx, |_| compose(true)))
+                        d.child(button("Einreihen", false, cx, |this| this.compose(true)))
                     })
                     .child(button(
-                        if self.busy { "…" } else { "Senden" },
+                        if self.pending.is_some() {
+                            "…"
+                        } else {
+                            "Senden"
+                        },
                         true,
                         cx,
-                        |_| compose(false),
+                        |this| this.compose(false),
                     )),
             );
         }
@@ -696,19 +758,17 @@ pub fn start() {
         cx.open_window(Default::default(), |_, cx| {
             cx.new(|cx| {
                 let entity = cx.weak_entity();
-                let mut app = cx.to_async();
-                let callback = Closure::wrap(Box::new(move |kind: String, data: String| {
-                    let _ = entity.update(&mut app, |this: &mut Workspace, cx| {
-                        if let Err(e) = this.receive(&kind, &data) {
+                let app = cx.to_async();
+                let mut workspace = Workspace::default();
+                workspace.web.connect(Rc::new(move |event| {
+                    let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
+                        if let Err(e) = this.receive(event) {
                             this.error = Some(e.to_string())
                         }
                         cx.notify();
                     });
-                }) as Box<dyn FnMut(String, String)>);
-                connect(&callback);
-                callback.forget();
-                watch("index", INDEX, "{}");
-                Workspace::default()
+                }));
+                workspace
             })
         })
         .detach_and_log_err(cx);

@@ -8,23 +8,24 @@ pub enum Route {
     Project(String, String),
 }
 
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
 impl Route {
     pub fn parse(hash: &str) -> Self {
         let (path, query) = hash.split_once('?').unwrap_or((hash, ""));
         let parts: Vec<_> = path.trim_start_matches("#/").split('/').collect();
-        let valid = |id: &str| {
-            !id.is_empty()
-                && id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        };
         match parts.as_slice() {
-            ["chats", id] if valid(id) => Self::Chat(id.to_string()),
-            ["projects", id] if valid(id) => {
+            ["chats", id] if valid_id(id) => Self::Chat(id.to_string()),
+            ["projects", id] if valid_id(id) => {
                 let agent = query
                     .split('&')
                     .find_map(|s| s.strip_prefix("agent="))
-                    .filter(|agent| valid(agent))
+                    .filter(|agent| valid_id(agent))
                     .unwrap_or("");
                 Self::Project(id.to_string(), agent.to_string())
             }
@@ -174,11 +175,11 @@ impl Streams {
             }
         } else if frame.snapshot {
             self.0.insert(frame.agent_id.clone(), frame);
-        } else if let Some(old) = previous {
-            if old.revision.checked_add(1) == Some(frame.revision) {
-                old.text.push_str(&frame.delta);
-                old.revision = frame.revision;
-            }
+        } else if let Some(old) = previous
+            && old.revision.checked_add(1) == Some(frame.revision)
+        {
+            old.text.push_str(&frame.delta);
+            old.revision = frame.revision;
         }
     }
 }

@@ -32,7 +32,7 @@ func TestCompactOfficeAssets(t *testing.T) {
 	}
 	e := echo.New()
 	server := &Server{Frontend: root}
-	e.GET("/office/*", server.officeAsset)
+	e.GET("/*", server.browser)
 	for _, encoding := range []string{"gzip", "gzip;q=0", "identity", ""} {
 		req := httptest.NewRequest("GET", "/office/"+version+"/example.wasm", nil)
 		req.Header.Set("Accept-Encoding", encoding)

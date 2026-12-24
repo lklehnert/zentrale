@@ -1,5 +1,11 @@
 # Rust and GPUI migration
 
+The target is Rust on both sides. The native application will run the backend.
+GPUI compiled to WebAssembly will provide the browser client. Go and React
+remain in the build during the transition so existing workflows stay usable.
+As each operation moves, keep its behavior tests and remove its old
+implementation once both clients use the same Rust code.
+
 The existing service hosts both frontends on one origin. Sign in at `/` and
 open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
 the full interface. Both views use the same session, access checks, GraphQL
@@ -14,6 +20,12 @@ necessary.
   The native library uses the Rust standard library alone. The Go adapter
   links it into the existing process and owns persistence, authorization,
   cancellation and timers.
+- The native HTTP module in `crates/engine/src/http.rs` resolves browser
+  requests for the application shells, GPUI, Office, PDF and PWA assets.
+  It selects the file, security policy, caching and compressed representation.
+  The existing Go HTTP transport streams the response and handles sign-in.
+  The two languages communicate in memory through `transport.rs` and
+  `backend/webapi/browser.go`. No additional service or remote API is involved.
 - A persistent short chat and a project agent share a worker retry loop.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.
@@ -22,7 +34,9 @@ necessary.
   require intervention. The worker resumes the conversation with saved
   context. It never directly replays a shell command or background job.
 - `crates/web` renders projects, short chats and their conversations with
-  GPUI. It uses a browser text area for keyboard and IME input. Enter sends,
+  GPUI. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
+  isolation and message IDs. The browser only needs the Wasm loader and
+  generated bindings. It uses a browser text area for keyboard and IME input. Enter sends,
   Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues the text.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
@@ -33,7 +47,7 @@ necessary.
 The GPUI view is a German-language preview. Use the full UI for account setup,
 advanced model selection, file previews, full tool details, older messages,
 project administration, terminal, editor, private chats and other settings.
-The Go host still runs HTTP, GraphQL, storage, providers, worker supervision
+The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
 workflows, including keyboard use, mobile layout and English localization.
 
