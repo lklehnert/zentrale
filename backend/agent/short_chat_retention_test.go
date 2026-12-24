@@ -238,7 +238,7 @@ func TestConversationWorkspacesFollowRetentionAcrossTargets(t *testing.T) {
 			t.Fatal(err)
 		}
 		backdate(shortChatVMKind, key, time.Now().Add(-20*shortChatDay))
-		if err := engine.recordChatWorkspace(chat, placement.MemberID); err != nil {
+		if err := engine.recordChatWorkspace(chat, placement); err != nil {
 			t.Fatal(err)
 		}
 		scope, dir := engine.shortChatWorkspace(chat)
@@ -271,5 +271,76 @@ func TestConversationWorkspacesFollowRetentionAcrossTargets(t *testing.T) {
 	}
 	if rows, err := engine.Store.PendingShortChatCleanup(); err != nil || len(rows) != 0 {
 		t.Fatal("cleanup receipts left", rows, err)
+	}
+}
+
+func TestLastChatRetiresPlacementAndClearsOnlyItsReceipts(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ZENTRALE_SHORT_CHAT_VM_DIR", root)
+	engine, _ := retentionTestEngine(t)
+	chat := domain.Agent{ID: "first", ChatOwnerID: "owner", ExecutionTarget: "pool:team", Role: "main"}
+	local := remote.LocalShortChatMachineID
+	placement := shortChatVMPlacement{TargetMachineID: local, MemberID: local, Stopped: true}
+	scope, _ := engine.shortChatWorkspace(chat)
+	folder := filepath.Join(root, engine.installationID, "workspaces", scope)
+	for _, id := range []string{"first", "second"} {
+		chat.ID = id
+		if err := engine.Store.Save("agent", id, "", chat); err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.recordChatWorkspace(chat, placement); err != nil {
+			t.Fatal(err)
+		}
+		_, dir := engine.shortChatWorkspace(chat)
+		if err := os.MkdirAll(filepath.Join(folder, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.Store.RemoveAgents([]string{"first"}); err != nil {
+		t.Fatal(err)
+	}
+	engine.reconcileShortChatVMs(t.Context())
+	engine.cleanupShortChatDirectories(t.Context())
+	if contents, err := os.ReadDir(folder); err != nil || len(contents) != 1 {
+		t.Fatal("shared VM removed too early", err)
+	}
+	if err := engine.Store.RemoveAgents([]string{"second"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Store.Save("short_chat_cleanup", "foreign", "", map[string]string{"id": "foreign", "ownerId": "other", "memberId": local}); err != nil {
+		t.Fatal(err)
+	}
+	engine.reconcileShortChatVMs(t.Context())
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("workspace remains after last chat: %v", err)
+	}
+	if owners, err := engine.Store.ShortChatVMOwners(); err != nil || len(owners) > 0 {
+		t.Fatal("empty placement survived", owners, err)
+	}
+	if pending, err := engine.Store.PendingShortChatCleanup(); err != nil || len(pending) != 1 || pending[0]["id"] != "foreign" {
+		t.Fatal("cleanup not scoped to the retired VM", pending, err)
+	}
+}
+
+func TestRemovalPreservesWorkspaceRouteUntilClean(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	for _, m := range []domain.Machine{{ID: "jump"}, {ID: "worker", Jumps: []string{"jump"}}} {
+		if err := engine.Store.Save("machine", m.ID, "", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := engine.Store.Save("short_chat_cleanup", "pending", "", map[string]string{"id": "pending", "memberId": "worker", "ownerId": "owner", "retryAt": "2099-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"worker", "jump"} {
+		if err := engine.Delete("machine", id); err == nil || !strings.Contains(err.Error(), "chat workspaces") {
+			t.Fatalf("lost cleanup route %s: %v", id, err)
+		}
+	}
+	if err := engine.Store.RetireChatPlacement("owner", "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Delete("machine", "jump"); err != nil {
+		t.Fatal(err)
 	}
 }

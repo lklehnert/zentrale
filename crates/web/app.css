@@ -83,6 +83,11 @@ dialog textarea {
   margin-top: 6px;
   font-size: 16px;
 }
+dialog textarea[readonly] {
+  font: 13px/1.5 monospace;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
 dialog input[type="checkbox"] {
   margin-left: 12px;
   accent-color: #006854;

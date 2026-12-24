@@ -26,6 +26,27 @@ type shortChatVMPlacement struct {
 
 const shortChatVMIdleTime = 3 * time.Minute
 
+// Never point a live placement or a pending removal at a replacement
+// machine. Names, routing and key rotation may change independently.
+func changedChatHost(old, next domain.Machine) bool {
+	_, err := remote.ChatMachineFor(next, old.OwnerID)
+	return err != nil || old.OwnerID != next.OwnerID || old.User != next.User || old.Host != next.Host || old.Port != next.Port
+}
+
+// Called while configuration is locked. No SSH operation may hold this lock.
+func (engine *Engine) preserveChatHosts(changes func(string) bool) error {
+	hosts, err := engine.Store.ChatWorkspaceHosts()
+	if err != nil {
+		return err
+	}
+	for _, id := range hosts {
+		if id != remote.LocalShortChatMachineID && changes(id) {
+			return errors.New("chat workspaces still need this host. Keep it reachable until the workspaces and VM are removed")
+		}
+	}
+	return nil
+}
+
 func (engine *Engine) shortChatOperation(scope string) *vmOperation {
 	entry, _ := engine.vmOperations.LoadOrStore(scope, &vmOperation{gate: make(chan struct{}, 1)})
 	return entry.(*vmOperation)
@@ -85,7 +106,7 @@ func (engine *Engine) expireShortChatVM(ctx context.Context, ownerID, scope stri
 		return err
 	}
 
-	return engine.Store.Remove(shortChatVMKind, ownerID)
+	return engine.Store.RetireChatPlacement(ownerID, placement.MemberID)
 }
 
 func (engine *Engine) stopIdleShortChatVM(ctx context.Context, ownerID, scope string) {

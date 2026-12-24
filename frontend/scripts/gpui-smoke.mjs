@@ -106,7 +106,12 @@ try {
         return;
       }
       if (item.type === "ssh") {
-        reply({ type: "ssh", accepted: true, key: "ephemeral-demo" });
+        reply({
+          type: "ssh",
+          accepted: true,
+          key: "ephemeral-demo",
+          compatiblePublicKey: item.compatible ? "compatible-demo" : "",
+        });
         return;
       }
       if (item.type === "thinking") {
@@ -152,6 +157,10 @@ try {
   await expect(draft).toHaveValue("");
   await draft.fill("/ssh");
   await draft.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("ephemeral-demo");
+  await page.locator('[name="compatible"]').check();
+  await page.locator("#apply").click();
+  await expect(page.getByRole("dialog")).toContainText("compatible-demo");
   await expect(page.getByRole("dialog")).toContainText("ephemeral-demo");
   await page.keyboard.press("Escape");
   await draft.fill("/add-repo");

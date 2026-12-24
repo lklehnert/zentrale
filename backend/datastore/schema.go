@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS resources (
 CREATE INDEX IF NOT EXISTS resource_parent ON resources(kind,parent_id,created_at,id);
 CREATE INDEX IF NOT EXISTS conversation_main ON resources(parent_id,created_at,id)
     WHERE kind='agent' AND data->>'role'='main';
+CREATE INDEX IF NOT EXISTS chat_holders ON resources(data->>'chatOwnerId')
+    WHERE kind='agent' AND parent_id='' AND data->>'role'='main';
+CREATE INDEX IF NOT EXISTS chat_workspace_account ON resources(data->>'ownerId')
+    WHERE kind='chat_workspace';
 CREATE INDEX IF NOT EXISTS resource_usage_provider_day ON resources(json_extract(data,'$.providerId'),created_at)
     WHERE kind='usage';
 CREATE INDEX IF NOT EXISTS resource_owner ON resources(parent_id,kind);

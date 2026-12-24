@@ -31,6 +31,17 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	return i.queryResources(query, args...)
 }
 
+// Both views page after the most recent metadata change, input or message.
+// Each lookup seeks to a single row in the resource_parent index.
+const conversationActivity = `max(
+		a.created_at,
+		coalesce(a.data->>'chatUpdatedAt', ''),
+		coalesce((SELECT m.created_at FROM resources AS m
+			WHERE m.kind='message' AND m.parent_id=a.id ORDER BY m.created_at DESC LIMIT 1), ''),
+		coalesce((SELECT input.created_at FROM resources AS input
+			WHERE input.kind='agent_input' AND input.parent_id=a.id ORDER BY input.created_at DESC LIMIT 1), '')
+	)`
+
 // ConversationDirectory returns only navigation metadata. The palette searches
 // the whole accessible directory, independent of sidebar history pages.
 func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[string]any, error) {
@@ -48,12 +59,12 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		SELECT id, coalesce(data->>'name', '') AS name FROM resources
 		WHERE kind='project' AND ` + projectMembership + `
 	), conversations AS (
-		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at AS touched, a.data->>'status' AS status,
+		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.data->>'status' AS status,
             a.data->>'role' AS role, 0 AS pinned, 1 AS named
 		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
 		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
 		UNION ALL
-		SELECT a.id, a.data->>'name', '', '', coalesce(a.data->>'chatUpdatedAt',a.created_at),
+		SELECT a.id, a.data->>'name', '', '', ` + conversationActivity + `,
             a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0),coalesce(a.data->>'chatNamed',0) FROM resources AS a` + agentScan + `
 		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
 			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
@@ -98,7 +109,7 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM resources AS chat WHERE kind='agent' AND parent_id=''
+	query := `SELECT ` + projection + ` FROM resources AS a WHERE kind='agent' AND parent_id=''
 		AND json_extract(data, '$.chatOwnerId')=? AND json_extract(data, '$.role')='main'`
 	args = append(args, userID)
 	if pinned != nil {
@@ -106,15 +117,7 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 		args = append(args, *pinned)
 	}
 
-	// Each lookup seeks to the newest row by (kind, parent_id, created_at).
-	query += ` ORDER BY max(
-		chat.created_at,
-		coalesce(chat.data->>'chatUpdatedAt', ''),
-		coalesce((SELECT m.created_at FROM resources AS m
-			WHERE m.kind='message' AND m.parent_id=chat.id ORDER BY m.created_at DESC LIMIT 1), ''),
-		coalesce((SELECT input.created_at FROM resources AS input
-			WHERE input.kind='agent_input' AND input.parent_id=chat.id ORDER BY input.created_at DESC LIMIT 1), '')
-	) DESC, chat.id DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY ` + conversationActivity + ` DESC, a.id DESC LIMIT ? OFFSET ?`
 	return i.queryResources(query, append(args, limit, offset)...)
 }
 
@@ -147,32 +150,40 @@ func (i *Instance) ExpiredShortChats(before, unpinnedBefore time.Time, after str
 
 func (i *Instance) ShortChatVMExpired(ownerID string, cutoff time.Time) (bool, error) {
 	var expired bool
-	err := i.readDB().QueryRow(`SELECT EXISTS (SELECT 1 FROM resources
-	 WHERE kind='short_chat_vm_placement' AND id=?1 AND created_at<=?2)
-	 AND NOT EXISTS (SELECT 1 FROM resources a WHERE a.kind='agent' AND a.parent_id=''
-		AND a.data->>'chatPinned'=1 AND (a.data->>'chatOwnerId'=?1 OR EXISTS(
-			SELECT 1 FROM resources w WHERE w.kind='chat_workspace' AND w.parent_id=a.id AND w.data->>'ownerId'=?1)))`,
+	// An empty placement can be retired immediately. An older installation
+	// can have a default per-user placement with no individual receipts.
+	err := i.readDB().QueryRow(`WITH holders(pinned) AS (
+		SELECT coalesce(a.data->>'chatPinned',0) FROM resources a
+		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'role'='main'
+			AND a.data->>'chatOwnerId'=?1
+		UNION ALL
+		SELECT coalesce(a.data->>'chatPinned',0) FROM resources w
+		JOIN resources a ON a.kind='agent' AND a.id=w.parent_id
+		WHERE w.kind='chat_workspace' AND w.data->>'ownerId'=?1
+	)
+	SELECT EXISTS(SELECT 1 FROM resources vm WHERE vm.kind='short_chat_vm_placement' AND vm.id=?1
+		AND NOT EXISTS(SELECT 1 FROM holders WHERE pinned=1 OR vm.created_at>?2))`,
 		ownerID, cutoff.UTC().Format("2006-01-02 15:04:05.000+00:00")).Scan(&expired)
 	return expired, err
 }
 
+// A successful whole-VM removal also covers the directories in that exact
+// placement. Drop all its receipts together while the owner lock is held.
+func (i *Instance) RetireChatPlacement(account, member string) error {
+	_, err := i.db.Exec(`DELETE FROM resources WHERE data->>'memberId'=?2 AND (
+		(kind='short_chat_vm_placement' AND id=?1) OR
+		(kind IN ('short_chat_cleanup','chat_workspace') AND data->>'ownerId'=?1))`, account, member)
+	return err
+}
+
+func (i *Instance) ChatWorkspaceHosts() ([]string, error) {
+	return queryIDs(i.readDB().Query(`SELECT DISTINCT data->>'memberId' FROM resources
+		WHERE kind IN ('short_chat_vm_placement','short_chat_cleanup','chat_workspace')
+		AND coalesce(data->>'memberId','')<>''`))
+}
+
 func (i *Instance) ShortChatVMOwners() ([]string, error) {
-	rows, err := i.readDB().Query(`SELECT id FROM resources WHERE kind='short_chat_vm_placement' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-
-	return ids, rows.Err()
+	return queryIDs(i.readDB().Query(`SELECT id FROM resources WHERE kind='short_chat_vm_placement' ORDER BY id`))
 }
 
 // ProjectActivityCandidates returns only live/recoverable agent rows in the

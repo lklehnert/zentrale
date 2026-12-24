@@ -14,12 +14,13 @@ import (
 const privateChatIdle = 30 * time.Minute
 
 type privateRequest struct {
-	Remove   bool               `json:"remove,omitempty"`
-	Writable bool               `json:"writable,omitempty"`
-	ID       string             `json:"id,omitempty"`
-	Type     string             `json:"type"`
-	Text     string             `json:"text"`
-	File     *agent.PrivateFile `json:"file,omitempty"`
+	Compatible bool               `json:"compatible,omitempty"`
+	Remove     bool               `json:"remove,omitempty"`
+	Writable   bool               `json:"writable,omitempty"`
+	ID         string             `json:"id,omitempty"`
+	Type       string             `json:"type"`
+	Text       string             `json:"text"`
+	File       *agent.PrivateFile `json:"file,omitempty"`
 }
 
 // A socket never appears in the persistent event stream. Authentication and
@@ -145,8 +146,8 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 				if stop != nil {
 					continue
 				}
-				key, err := chat.PrivateSSHKey()
-				if !send(map[string]any{"type": "ssh", "key": key, "accepted": err == nil}) {
+				access, err := chat.SSHAccess(req.Compatible)
+				if !send(map[string]any{"type": "ssh", "key": access.PublicKey, "compatiblePublicKey": access.CompatiblePublicKey, "accepted": err == nil}) {
 					return
 				}
 			case "repository":

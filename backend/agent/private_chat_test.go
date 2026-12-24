@@ -157,15 +157,25 @@ func TestPrivateInboxLimitsAndToolFrames(t *testing.T) {
 func TestEphemeralGitKeysAndGrantsAreSessionLocal(t *testing.T) {
 	one := PrivateChat{ctx: t.Context(), VMEnabled: true}
 	two := PrivateChat{ctx: t.Context(), VMEnabled: true}
-	key, err := one.PrivateSSHKey()
-	if err != nil || !strings.HasPrefix(key, "ssh-mldsa44-ed25519 ") {
+	key, err := one.SSHAccess(false)
+	if err != nil || !strings.HasPrefix(key.PublicKey, "ssh-mldsa44-ed25519 ") || key.CompatiblePublicKey != "" {
 		t.Fatal("no session key", err)
 	}
-	if repeated, err := one.PrivateSSHKey(); err != nil || key != repeated {
+	if repeated, err := one.SSHAccess(false); err != nil || key != repeated {
 		t.Fatal("unstable session key", err)
 	}
-	if other, err := two.PrivateSSHKey(); err != nil || key == other {
+	if other, err := two.SSHAccess(false); err != nil || key == other {
 		t.Fatal("session identity leaked", err)
+	}
+	compatible, err := one.SSHAccess(true)
+	if err != nil || key.PublicKey != compatible.PublicKey || !strings.HasPrefix(compatible.CompatiblePublicKey, "ecdsa-sha2-nistp521 ") {
+		t.Fatal("compatible key did not preserve the primary identity", err)
+	}
+	if repeated, err := one.SSHAccess(false); err != nil || repeated != compatible {
+		t.Fatal("compatible key was lost", err)
+	}
+	if other, err := two.SSHAccess(true); err != nil || other.CompatiblePublicKey == compatible.CompatiblePublicKey {
+		t.Fatal("sessions share a compatible key", err)
 	}
 	const repo = "git@example.org:org/project.git"
 	if sources, err := one.EditRepository(repo, false, false); err != nil || len(sources) != 1 || !sources[0].ReadOnly {

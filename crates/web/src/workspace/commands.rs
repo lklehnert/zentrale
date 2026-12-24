@@ -225,23 +225,71 @@ impl Workspace {
         if !valid_id(&agent.id) {
             return;
         }
-        let path = format!("/agent-ssh/{}", agent.id);
-        let origin = location();
-        spawn_local(async move {
-            let result =
-                crate::browser::request_json(&path, "application/json", &JsValue::UNDEFINED).await;
-            if origin != location() || forms::panel().open() {
-                return;
-            }
-            match result {
-                Ok(data) => actions::inspect(
-                    "SSH-Schlüssel dieser Unterhaltung",
-                    forms::text(&data, "publicKey"),
-                ),
-                Err(error) => actions::inspect("SSH-Schlüssel", &error),
-            }
-        })
+        regular_keys(format!("/agent-ssh/{}", agent.id), false);
     }
+}
+
+fn regular_keys(path: String, compatible: bool) {
+    let origin = location();
+    spawn_local(async move {
+        let body = if compatible {
+            JsValue::from_str(r#"{"action":"compatible"}"#)
+        } else {
+            JsValue::UNDEFINED
+        };
+        let result = crate::browser::request_json(&path, "application/json", &body).await;
+        if origin != location() || forms::panel().open() {
+            return;
+        }
+        match result {
+            Ok(data) => show_keys(
+                forms::text(&data, "publicKey"),
+                forms::text(&data, "compatiblePublicKey"),
+                false,
+                data["canEdit"] == true,
+                move || {
+                    if origin == location() {
+                        regular_keys(path.clone(), true)
+                    }
+                },
+            ),
+            Err(error) => actions::inspect("SSH-Schlüssel", &error),
+        }
+    })
+}
+
+pub(super) fn show_keys(
+    primary: &str,
+    compatible: &str,
+    private: bool,
+    can_edit: bool,
+    generate: impl Fn() + 'static,
+) {
+    let offer = can_edit && compatible.is_empty();
+    let mut form = Form::new(
+        "SSH-Schlüssel dieser Unterhaltung",
+        if offer { "Fertig" } else { "Schließen" },
+        "",
+        json!({}),
+    )
+    .public_key("Öffentlicher Schlüssel", primary);
+    if private {
+        form=form.note("Die privaten Schlüssel verfallen beim Schließen des Chats. Entferne den Eintrag danach beim Git-Anbieter.")
+    }
+    if offer {
+        form = form.check(
+            "compatible",
+            "Zusätzlich einen ECDSA-Schlüssel für ältere Server erzeugen",
+            false,
+        );
+    } else if !compatible.is_empty() {
+        form = form.public_key("Kompatibler Schlüssel (ECDSA)", compatible);
+    }
+    form.show(move |args| {
+        if args["compatible"] == true {
+            generate()
+        }
+    });
 }
 
 fn edit_repository(id: Option<&str>, send: Option<Rc<dyn Fn(Value)>>, sources: Option<&[Value]>) {

@@ -34,6 +34,11 @@ func (engine *Engine) SaveMachine(machine domain.Machine) (domain.Machine, error
 		return machine, err
 	}
 
+	if previous.ID != "" && changedChatHost(remote.WithMachineDefaults(previous), machine) {
+		if err := engine.preserveChatHosts(func(id string) bool { return id == machine.ID }); err != nil {
+			return machine, err
+		}
+	}
 	if owner, err := engine.Store.SSHKeyOwner(machine.KeyID); err != nil || owner != machine.OwnerID {
 		return machine, errors.New("unknown SSH key")
 	}
@@ -140,6 +145,17 @@ func (engine *Engine) SavePoolConfigurationFor(ownerID, id, data string) (domain
 		}
 	}
 
+	if err := engine.preserveChatHosts(func(id string) bool {
+		prefix, _, member := strings.Cut(id, "/")
+		if !member || prefix != pool.ID {
+			return false
+		}
+		current, err := engine.Remote.Connector.Machine(id)
+		next, ok := remote.PoolMember(pool, id)
+		return err != nil || !ok || changedChatHost(current, next)
+	}); err != nil {
+		return pool, err
+	}
 	pool, err = engine.Store.SaveManagedPoolConfiguration(pool, data)
 	if err == nil {
 		engine.Emit("resources", "", nil)

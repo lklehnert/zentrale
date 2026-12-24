@@ -82,7 +82,7 @@ necessary.
 
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
-  releases, personal and global provider accounts, the private model and search provider,
+  releases, personal and global provider accounts, Humanizer destinations, the private model and search provider,
   machine grants, retention, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 

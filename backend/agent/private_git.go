@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"net"
 	"strings"
 
@@ -11,18 +14,37 @@ import (
 // This state has no database handle or durable agent ID. A socket owns it
 // until Close, including the host keys learned after authentication.
 type privateGit struct {
-	signer  ssh.Signer
-	hosts   map[string]ssh.PublicKey
-	sources []domain.Repository
+	signer, compatible ssh.Signer
+	hosts              map[string]ssh.PublicKey
+	sources            []domain.Repository
 }
 
-func (chat *PrivateChat) PrivateSSHKey() (string, error) {
+func (chat *PrivateChat) SSHAccess(createCompatible bool) (AgentSSHAccess, error) {
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
+	var access AgentSSHAccess
 	if chat.ctx.Err() != nil {
-		return "", errGitDenied
+		return access, errGitDenied
 	}
-	return chat.git.publicKey()
+	public, err := chat.git.publicKey()
+	if err != nil {
+		return access, err
+	}
+	access.PublicKey = public
+	if createCompatible && chat.git.compatible == nil {
+		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+		if err != nil {
+			return access, err
+		}
+		chat.git.compatible, err = ssh.NewSignerFromKey(key)
+		if err != nil {
+			return access, err
+		}
+	}
+	if chat.git.compatible != nil {
+		access.CompatiblePublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(chat.git.compatible.PublicKey())))
+	}
+	return access, nil
 }
 
 func (git *privateGit) publicKey() (string, error) {
@@ -62,7 +84,11 @@ func (git *privateGit) access(repository string, address agentSSHAddress, _ stri
 	}
 	host := address.hostKeyID()
 	observed := git.hosts[host]
-	cfg := &ssh.ClientConfig{User: address.user, Auth: []ssh.AuthMethod{ssh.PublicKeys(git.signer)}}
+	signers := []ssh.Signer{git.signer}
+	if git.compatible != nil {
+		signers = append(signers, git.compatible)
+	}
+	cfg := &ssh.ClientConfig{User: address.user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signers...)}}
 	cfg.HostKeyCallback = func(hostname string, peer net.Addr, key ssh.PublicKey) error {
 		if observed == nil {
 			observed = key

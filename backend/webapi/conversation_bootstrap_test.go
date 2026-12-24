@@ -163,6 +163,26 @@ func TestConversationSidebarPagesAfterAccessAndKeepsDirectory(t *testing.T) {
 	}
 }
 
+func TestSidebarFollowsRecentWorkAcrossTypes(t *testing.T) {
+	f := bootstrapFixture(t)
+	seedBootstrapHistory(t, f, 3, 0, 0)
+	for _, id := range []string{"older", "newer"} {
+		saveBootstrapResource(t, f, "agent", id, "", map[string]any{"role": "main", "chatOwnerId": domain.InitialUserID})
+	}
+	top := func(want string) {
+		t.Helper()
+		rows := requireData(t, f.query(t, `{conversationDirectory(sidebar:true){id}}`, nil))["conversationDirectory"].([]any)
+		if got := rows[0].(map[string]any)["id"]; got != want {
+			t.Fatalf("expected %q first, got %v", want, rows)
+		}
+	}
+	top("newer")
+	saveBootstrapResource(t, f, "agent_input", "waiting", "older", map[string]any{"text": "Pending"})
+	top("older")
+	saveBootstrapResource(t, f, "message", "recent", "history-agent-0000", map[string]any{"role": "assistant"})
+	top("history-agent-0000")
+}
+
 func BenchmarkConversationGPUI(b *testing.B) {
 	f := bootstrapFixture(b)
 	seedBootstrapHistory(b, f, 300, 3000, 1000)

@@ -83,6 +83,9 @@ func (engine *Engine) deleteMachineCascade(kind, id string) error {
 			}
 		}
 	}
+	if err := engine.preserveChatHosts(removed); err != nil {
+		return err
+	}
 	projects, err := loadResources[domain.Project](engine, "project")
 	if err != nil {
 		return err

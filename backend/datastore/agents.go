@@ -35,7 +35,7 @@ func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) er
 }
 
 func (i *Instance) PendingAgentDeletions(ctx context.Context) ([]string, error) {
-	return queryProjectIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='agent_deletion' ORDER BY created_at,id"))
+	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='agent_deletion' ORDER BY created_at,id"))
 }
 
 func (i *Instance) ProjectHasDeletedAgents(id string) (bool, error) {

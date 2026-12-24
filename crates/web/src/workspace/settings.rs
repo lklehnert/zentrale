@@ -41,6 +41,7 @@ impl Workspace {
                     .child(button("Globale Maschinen", false, cx, |this| {
                         this.machines(false)
                     }))
+                    .child(button("Humanizer", false, cx, |_| models::humanizer()))
                     .child(button("Globale Anbieter", false, cx, |_| {
                         providers::list(String::new())
                     }))

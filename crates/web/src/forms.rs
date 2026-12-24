@@ -92,6 +92,14 @@ impl Form {
         self
     }
 
+    pub fn public_key(self, label: &str, key: &str) -> Self {
+        let field = append(&append(&self.controls, "label", label), "textarea", key);
+        for (attr, v) in [("readonly", ""), ("rows", "3"), ("spellcheck", "false")] {
+            field.set_attribute(attr, v).unwrap();
+        }
+        self
+    }
+
     pub fn note(self, text: &str) -> Self {
         append(&self.controls, "p", text);
         self

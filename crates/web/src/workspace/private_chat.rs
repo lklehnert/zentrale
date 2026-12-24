@@ -332,8 +332,11 @@ impl Workspace {
                 let frame = serde_json::from_str::<Update>(&raw)
                     .map_err(|_| "Ungültige private Antwort")?;
                 p.session.receive(frame)?;
-                if let Some(key) = p.session.public_key.take() {
-                    actions::inspect("SSH-Schlüssel dieses privaten Chats", &key);
+                if let Some((key, compatible)) = p.session.public_key.take() {
+                    let send = p.control();
+                    commands::show_keys(&key, &compatible, true, true, move || {
+                        send(json!({"type":"ssh","compatible":true}))
+                    });
                 }
                 if follow {
                     self.scroll.scroll_to_bottom()

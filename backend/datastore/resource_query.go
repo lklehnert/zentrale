@@ -2,8 +2,25 @@ package datastore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 )
+
+func queryIDs(rows *sql.Rows, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
 
 // queryResources decodes a single JSON column from the read pool. Callers own
 // filtering, ordering, bounds and projection; this boundary owns result-set

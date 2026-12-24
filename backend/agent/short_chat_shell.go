@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
@@ -171,14 +172,10 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 	if err != nil {
 		return err
 	}
-	if err := engine.verifyShortChatVMOwner(chat); err != nil {
-		return err
-	}
-
 	placement = shortChatVMPlacement{
 		TargetMachineID: machineID, TargetPoolID: poolID, MemberID: machine.ID, UsedAt: time.Now().UTC(),
 	}
-	if err := engine.Store.Save(shortChatVMKind, vmAccount(chat), "", placement); err != nil {
+	if err := engine.reserveChatWorkspace(chat, machine, placement); err != nil {
 		return err
 	}
 	defer func() {
@@ -188,9 +185,6 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 		}
 	}()
 
-	if err := engine.recordChatWorkspace(chat, placement.MemberID); err != nil {
-		return err
-	}
 	return run(ctx, connection, machine, scope, directory)
 }
 
@@ -232,11 +226,37 @@ func (engine *Engine) writeShortChatAttachments(output io.Writer, chatID string,
 	return archive.Close()
 }
 
-func (engine *Engine) recordChatWorkspace(chat domain.Agent, member string) error {
-	if chat.ExecutionTarget == "" {
-		return nil
-	} // Default placements are collected by owner.
-	key := vmAccount(chat) + ":" + chat.ID
-	receipt := map[string]string{"id": key, "ownerId": vmAccount(chat), "chatId": chat.ID, "memberId": member}
-	return engine.Store.Save("chat_workspace", key, chat.ID, receipt)
+// Recheck after the SSH handshake. A removal racing the first command
+// must see both the placement and the chat directory, or neither.
+func (engine *Engine) reserveChatWorkspace(chat domain.Agent, machine domain.Machine, placement shortChatVMPlacement) error {
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return err
+	}
+	settings, err := engine.chatExecution(chat)
+	if err != nil {
+		return err
+	}
+	if m, p := settings.executionTarget(); m != placement.TargetMachineID || p != placement.TargetPoolID {
+		return errors.New("execution target changed during connection")
+	}
+	if machine.ID != remote.LocalShortChatMachineID {
+		current, err := engine.Remote.Connector.Machine(machine.ID)
+		if err != nil || changedChatHost(machine, current) {
+			return errors.New("workspace host changed during connection")
+		}
+	}
+	return engine.recordChatWorkspace(chat, placement)
+}
+
+func (engine *Engine) recordChatWorkspace(chat domain.Agent, placement shortChatVMPlacement) error {
+	account := vmAccount(chat)
+	writes := []datastore.ResourceWrite{{Kind: shortChatVMKind, ID: account, Value: placement}}
+	if chat.ExecutionTarget != "" {
+		key := account + ":" + chat.ID
+		receipt := map[string]string{"id": key, "ownerId": account, "chatId": chat.ID, "memberId": placement.MemberID}
+		writes = append(writes, datastore.ResourceWrite{Kind: "chat_workspace", ID: key, Parent: chat.ID, Value: receipt})
+	}
+	return engine.Store.SaveResources(writes)
 }

@@ -17,23 +17,7 @@ const (
 )
 
 func (i *Instance) ProjectAgentIDs(id string) ([]string, error) {
-	return queryProjectIDs(i.readDB().Query("SELECT id FROM resources WHERE "+projectAgents, id, id))
-}
-
-func queryProjectIDs(rows *sql.Rows, err error) ([]string, error) {
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return queryIDs(i.readDB().Query("SELECT id FROM resources WHERE "+projectAgents, id, id))
 }
 
 // BeginProjectDeletion atomically hides the project and its agents. The renamed
@@ -94,7 +78,7 @@ func (i *Instance) ProjectDeletionPending(ctx context.Context, id string) (bool,
 }
 
 func (i *Instance) PendingProjectDeletions(ctx context.Context) ([]string, error) {
-	return queryProjectIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='project_deletion' ORDER BY created_at,id"))
+	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='project_deletion' ORDER BY created_at,id"))
 }
 
 // RemoveProject also drains the cleanup synchronously for offline callers.
@@ -112,7 +96,7 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 	if err != nil || !pending {
 		return err
 	}
-	agents, err := queryProjectIDs(i.readDB().QueryContext(ctx, `SELECT id FROM resources WHERE kind='project_deletion_agent' AND parent_id=?`, id))
+	agents, err := queryIDs(i.readDB().QueryContext(ctx, `SELECT id FROM resources WHERE kind='project_deletion_agent' AND parent_id=?`, id))
 	if err != nil {
 		return err
 	}

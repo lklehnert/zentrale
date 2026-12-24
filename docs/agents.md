@@ -12,7 +12,7 @@ Open `/app/` and type `/` in the composer. The command menu filters as you type.
 | `/thinking` | Change the thinking level for the next turn. Private sessions keep this in memory. |
 | `/approver` | Choose a reviewer on the same connection, or follow the conversation model at low effort. An explicit reviewer setting takes precedence. |
 | `/machine` | Select the server default, an authorized machine or a pool for code execution. Each selection uses its own directory. Switching back restores access to earlier files while they exist. |
-| `/ssh` | Show the current agent’s public key. Install it at the Git service if needed. |
+| `/ssh` | Show the current agent’s public key. For Git services that need ECDSA, optionally create a second key. Both keys belong only to this conversation. |
 | `/add-repo` | Add a public HTTPS address or an SSH Git URL. SSH push requires both the checkbox and write access at the Git service. |
 | `/remove-repo` | Revoke this agent’s SSH Git access to the selected source. Existing files stay in the workspace. Remove any public key from the Git service separately. |
 | `/vpn` | Require an active server VPN during regular turns. Private sessions always require it. |
@@ -31,6 +31,11 @@ Agent removal queues cleanup for each recorded workspace, including previously
 selected machines. Unreachable hosts are retried. Cleanup can only finish once
 the recorded host is reachable again. The VM disk has its own lifetime, seven
 days by default. A pinned workspace protects its placement from expiry.
+When the last conversation using a placement disappears, the next cleanup
+pass also removes the VM and its scratch data. Legacy default placements
+count every regular conversation of the owner as a possible user. A machine
+or pool member needed for a workspace or pending cleanup must remain available.
+Edits to the display name or SSH key can proceed while cleanup is pending.
 
 ## Conversations
 

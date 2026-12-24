@@ -179,14 +179,140 @@ fn picker(data: Value, target: Value, project: String) {
             } else if source["modelId"].is_string() {
                 effort_form(target.clone(), &source);
             } else {
-                let filter = json!({"project":project,"provider":source["id"],"offset":0});
-                let mut next = target.clone();
-                next["kind"] = source["kind"].clone();
-                Form::new("Modellkatalog", "Suchen", "", filter)
-                    .field("search", "Name oder ID", "search", "")
-                    .show(move |values| catalog(next.clone(), values));
+                search(&source, &project, target.clone());
             }
         });
+}
+
+fn search(source: &Value, project: &str, mut target: Value) {
+    let filter = json!({"project":project,"provider":source["id"],"offset":0});
+    target["kind"] = source["kind"].clone();
+    Form::new("Modellkatalog", "Suchen", "", filter)
+        .field("search", "Name oder ID", "search", "")
+        .show(move |values| catalog(target.clone(), values));
+}
+
+const HUMANIZER: &str = "mutation($input:HumanizerSettingsInput!){setHumanizer(input:$input)}";
+
+pub(super) fn humanizer() {
+    load(
+        "{humanizerSettings{model{modelId providerId} hosted{providerId modelId target}
+        spaceUrl spaceEndpoint spaceBatch useHuggingFaceAccount}
+        providers(limit:500){id name kind connected modelCount modalModelId}}",
+        json!({}),
+        |mut data| {
+            let old = data["humanizerSettings"].take();
+            let mut current = Value::Null;
+            let mut options = Vec::new();
+            for p in rows(&data, "providers")
+                .iter()
+                .filter(|p| p["connected"] == true)
+            {
+                let hosted = matches!(text(p, "kind"), "modal" | "replicate" | "fal");
+                if !hosted && p["modelCount"].as_u64().unwrap_or_default() == 0 {
+                    continue;
+                }
+                let label = if hosted {
+                    "GPU"
+                } else {
+                    trust(text(p, "kind")).0
+                };
+                options.push((format!("{} · {label}", text(p, "name")), p.clone()));
+                if old["model"]["providerId"] == p["id"] || old["hosted"]["providerId"] == p["id"] {
+                    current = p.clone();
+                }
+            }
+            options.push(("Hugging Face Space".to_owned(), json!("space")));
+            options.push(("Deaktivieren".to_owned(), json!("off")));
+            if !text(&old, "spaceUrl").is_empty() {
+                current = json!("space")
+            }
+            let mut form=Form::new("Humanizer","Weiter","",json!({}))
+            .note("Das Werkzeug verarbeitet freigegebene Textstellen beim gewählten Anbieter. Dabei können Kosten entstehen.");
+            for key in ["model", "hosted"] {
+                if !text(&old[key], "modelId").is_empty() {
+                    form = form.note(&format!("Aktuell · {}", text(&old[key], "modelId")))
+                }
+            }
+            form.select("source", "Ziel", options, &current)
+                .show(move |data| {
+                    let provider = &data["source"];
+                    if provider == "off" {
+                        Form::new(
+                            "Humanizer deaktivieren?",
+                            "Deaktivieren",
+                            HUMANIZER,
+                            json!({"input":{}}),
+                        )
+                        .save();
+                    } else if provider == "space" {
+                        Form::new(
+                            "Hugging Face Space",
+                            "Speichern",
+                            HUMANIZER,
+                            json!({"input":{}}),
+                        )
+                        .field("input.spaceUrl", "Space-URL", "url", text(&old, "spaceUrl"))
+                        .field(
+                            "input.spaceEndpoint",
+                            "Endpunkt (optional)",
+                            "blank",
+                            text(&old, "spaceEndpoint"),
+                        )
+                        .check(
+                            "input.spaceBatch",
+                            "Mehrere Texte in einer Anfrage verarbeiten",
+                            old["spaceBatch"] == true,
+                        )
+                        .check(
+                            "input.useHuggingFaceAccount",
+                            "Hugging-Face-Konto verwenden",
+                            old["useHuggingFaceAccount"] == true,
+                        )
+                        .save();
+                    } else if matches!(text(provider, "kind"), "modal" | "replicate" | "fal") {
+                        hosted_humanizer(provider, &old["hosted"]);
+                    } else {
+                        search(provider, "", json!({"role":"humanizer"}));
+                    }
+                })
+        },
+    )
+}
+
+fn hosted_humanizer(provider: &Value, old: &Value) {
+    let saved = provider["id"] == old["providerId"];
+    let model = text(provider, "modalModelId");
+    let mut form = Form::new(
+        "GPU-Humanizer",
+        "Speichern",
+        "mutation($hosted:HostedHumanizerInput!){setHumanizer(input:{hosted:$hosted})}",
+        json!({"hosted":{"providerId":provider["id"],"modelId":model}}),
+    )
+    .note(text(provider, "name"));
+    if model.is_empty() {
+        form = form.field(
+            "hosted.modelId",
+            "Modell-ID",
+            "text",
+            if saved {
+                text(old, "modelId")
+            } else {
+                "jialinyyzz/humanizer"
+            },
+        );
+    } else {
+        form = form.note(model)
+    }
+    if provider["kind"] != "modal" {
+        form = form.field(
+            "hosted.target",
+            "Ziel beim Anbieter",
+            "text",
+            if saved { text(old, "target") } else { "" },
+        );
+    }
+    form.save();
 }
 
 fn catalog(target: Value, filter: Value) {
@@ -219,6 +345,12 @@ fn catalog(target: Value, filter: Value) {
                     let mut next = filter.clone();
                     next["offset"] = json!(next["offset"].as_i64().unwrap_or_default() + 100);
                     catalog(target.clone(), next);
+                    return;
+                }
+                if target["role"]=="humanizer" {
+                    Form::new("Humanizer-Modell","Speichern",HUMANIZER,
+                        json!({"input":{"model":{"providerId":filter["provider"],"modelId":choice["id"]}}}))
+                        .note(text(&choice,"id")).save();
                     return;
                 }
                 choice["modelId"] = choice["id"].clone();

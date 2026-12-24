@@ -160,20 +160,24 @@ func (connector *Connector) Machine(id string) (domain.Machine, error) {
 			return machine, err
 		}
 
-		pool = WithPoolDefaults(pool)
-
-		for _, candidate := range pool.Machines {
-			if candidate.ID == parts[1] {
-				return poolMachine(pool, id, candidate), nil
-			}
+		if member, ok := PoolMember(pool, id); ok {
+			return member, nil
 		}
-
 		return machine, errors.New("unknown pool machine")
 	}
 
 	err := connector.Store.Load("machine", id, &machine)
 
 	return WithMachineDefaults(machine), err
+}
+
+func PoolMember(pool domain.Pool, id string) (domain.Machine, bool) {
+	for _, candidate := range pool.Machines {
+		if id == pool.ID+"/"+candidate.ID {
+			return poolMachine(pool, id, candidate), true
+		}
+	}
+	return domain.Machine{}, false
 }
 
 func poolMachine(pool domain.Pool, id string, machine domain.Machine) domain.Machine {

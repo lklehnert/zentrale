@@ -26,6 +26,8 @@ pub enum Update {
     Ssh {
         accepted: bool,
         key: String,
+        #[serde(default, rename = "compatiblePublicKey")]
+        compatible: String,
     },
     Thinking {
         effort: String,
@@ -73,7 +75,7 @@ pub struct Session {
     pub model: String,
     pub provider_kind: String,
     pub repositories: Value,
-    pub public_key: Option<String>,
+    pub public_key: Option<(String, String)>,
     pub effort: String,
     pub levels: Value,
     pub search: String,
@@ -142,11 +144,15 @@ impl Session {
                 }
                 self.repositories = sources;
             }
-            Update::Ssh { accepted, key } => {
+            Update::Ssh {
+                accepted,
+                key,
+                compatible,
+            } => {
                 if !accepted {
                     return Err("Kein SSH-Schlüssel verfügbar.");
                 }
-                self.public_key = Some(key);
+                self.public_key = Some((key, compatible));
             }
             Update::Thinking { accepted, effort } => {
                 if !accepted {
