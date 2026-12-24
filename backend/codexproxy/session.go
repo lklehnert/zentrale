@@ -155,9 +155,9 @@ func (session launch) configuration(ctx context.Context, binary, baseURL string)
 		return nil, "", err
 	}
 	auth := `env_key = "ZENTRALE_CODEX_PROVIDER_KEY"`
-	// Persistent conversations have one retry budget in the engine. A
-	// transport replay here would multiply provider calls on every attempt.
-	if session.Buffered || (!session.Temporary && !session.Side) {
+	// The engine owns retries for both private and saved conversations.
+	// Only read-only side questions lack an engine retry loop.
+	if !session.Side || session.Temporary || session.Buffered {
 		auth += "\nrequest_max_retries = 0\nstream_max_retries = 0"
 	}
 	if session.Buffered {

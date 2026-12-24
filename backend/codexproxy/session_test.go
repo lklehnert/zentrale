@@ -29,3 +29,17 @@ func TestCodexOwnsResponsesTransport(t *testing.T) {
 		}
 	}
 }
+
+func TestOneRetryBudgetPerConversation(t *testing.T) {
+	for name, spec := range map[string]launch{
+		"regular":  {},
+		"private":  {Side: true, Temporary: true},
+		"buffered": {Side: true, Buffered: true},
+	} {
+		spec.Token = "test"
+		_, config, err := spec.configuration(t.Context(), "", "http://127.0.0.1:12345")
+		if err != nil || !strings.Contains(config, "request_max_retries = 0\nstream_max_retries = 0\n") {
+			t.Errorf("%s would retry inside Codex: %v", name, err)
+		}
+	}
+}
