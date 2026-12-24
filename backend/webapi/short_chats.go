@@ -70,8 +70,8 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 		Args: gitStringArgs("id"),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			id := params.Args["id"].(string)
-			var chat domain.Agent
-			if err := server.Store.Load("agent", id, &chat); err != nil || !ownsShortChat(state(params.Context).user, chat) {
+			chat, err := server.Store.OwnedChat(state(params.Context).user.ID, id)
+			if err != nil {
 				return nil, errProjectUnavailable
 			}
 

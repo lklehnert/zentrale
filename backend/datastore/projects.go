@@ -70,6 +70,18 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, Co
 	return agent, access, err
 }
 
+// OwnedChat is the single lookup for actions restricted to standalone owners.
+func (i *Instance) OwnedChat(user, id string) (domain.Agent, error) {
+	var raw []byte
+	var record domain.Agent
+	if err := i.readDB().QueryRow(`SELECT data FROM authorized_conversations
+        WHERE id=? AND user_id=? AND parent_id='' AND permission='owner' AND owner_id=user_id`, id, user).Scan(&raw); err != nil {
+		return record, err
+	}
+	err := json.Unmarshal(raw, &record)
+	return record, err
+}
+
 func (i *Instance) ExportThreads(ctx context.Context, user string, root domain.Agent) ([]domain.Agent, error) {
 	return queryResourceRows[domain.Agent](ctx, i, layout.ExportThreads, user, root.ProjectID, root.ID)
 }

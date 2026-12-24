@@ -174,12 +174,9 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 		Type: graphql.NewList(builder.output(choiceType)), Args: gitStringArgs("agentId"),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			id := params.Args["agentId"].(string)
-			if err := server.agentAccess(state(params.Context).user, id, false); err != nil {
-				return nil, err
-			}
-			var record domain.Agent
-			if err := server.Store.Load("agent", id, &record); err != nil {
-				return nil, err
+			record, _, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, "")
+			if err != nil {
+				return nil, errProjectUnavailable
 			}
 			scope := agent.ProjectModels
 			if record.ChatOwnerID != "" {

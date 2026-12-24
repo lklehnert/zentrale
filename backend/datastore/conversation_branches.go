@@ -13,16 +13,15 @@ import (
 
 var errBranchMessageUnavailable = errors.New("choose a user message from this conversation")
 
-func (instance *Instance) ConversationBranches(ctx context.Context, source domain.Agent) ([]domain.Agent, error) {
-	rootID := source.BranchRootID
-	if rootID == "" {
-		rootID = source.ID
-	}
-	return queryResourceRows[domain.Agent](ctx, instance, `SELECT data FROM conversations
-		WHERE kind='agent' AND parent_id=? AND COALESCE(data->>'chatOwnerId','')=?
-		AND data->>'projectId'=? AND data->>'role'='main' AND data->>'parentId'=''
-		AND (id=? OR data->>'branchRootId'=?) ORDER BY created_at,id`,
-		source.ProjectID, source.ChatOwnerID, source.ProjectID, rootID, rootID)
+func (instance *Instance) ConversationBranches(ctx context.Context, user, id string) ([]domain.Agent, error) {
+	return queryResourceRows[domain.Agent](ctx, instance, `WITH family AS (
+        SELECT parent_id,coalesce(nullif(data->>'branchRootId',''),id) AS root
+        FROM authorized_conversations WHERE user_id=?1 AND id=?2 AND role='main'
+        AND coalesce(data->>'parentId','')=''
+    )
+    SELECT a.data FROM authorized_conversations a JOIN family f ON f.parent_id=a.parent_id
+    WHERE a.user_id=?1 AND a.role='main' AND coalesce(a.data->>'parentId','')=''
+    AND (a.id=f.root OR a.data->>'branchRootId'=f.root) ORDER BY a.created_at,a.id`, user, id)
 }
 
 type branchMessage struct {

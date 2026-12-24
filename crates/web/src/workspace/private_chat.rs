@@ -231,24 +231,6 @@ impl Drop for PrivateChat {
 }
 
 impl Workspace {
-    pub(super) fn private_thinking(&mut self) {
-        let Some(p) = &self.private else {
-            return;
-        };
-        let session = &p.session;
-        let levels = session.levels.as_array().map_or(&[][..], Vec::as_slice);
-        let send = p.control();
-        Form::new("Denkaufwand", "Übernehmen", "", json!({}))
-            .note(&session.model)
-            .select(
-                "effort",
-                "Stufe",
-                models::effort_options(levels),
-                &json!(session.effort),
-            )
-            .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
-    }
-
     pub(super) fn start_private(&mut self) {
         if self.pending.is_some() || self.private.is_some() {
             return;

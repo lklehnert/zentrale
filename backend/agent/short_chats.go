@@ -70,9 +70,8 @@ func (engine *Engine) SetShortChatPinned(ownerID, id string, pinned bool) error 
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
-	var chat domain.Agent
-	if err := engine.Store.Load("agent", id, &chat); err != nil || ownerID == "" ||
-		chat.ChatOwnerID != ownerID || chat.ProjectID != "" || chat.ParentID != "" || chat.Role != "main" {
+	chat, err := engine.Store.OwnedChat(ownerID, id)
+	if err != nil {
 		return errors.New("chat is unavailable")
 	}
 	if chat.ChatPinned == pinned {
@@ -247,8 +246,8 @@ func chatShareActionError(err error, fallback string) error {
 }
 
 func (engine *Engine) activeChatOwner(chat domain.Agent) error {
-	owner, err := engine.Store.UserAccount(chat.ChatOwnerID)
-	if err != nil || owner.Disabled || chat.ProjectID != "" {
+	owner, err := engine.Store.ActiveChatOwner(chat.ID)
+	if err != nil || owner.ID != chat.ChatOwnerID || chat.ProjectID != "" {
 		return errors.New("chat owner is not active")
 	}
 	return nil

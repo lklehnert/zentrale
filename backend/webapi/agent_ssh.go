@@ -6,7 +6,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
-	"github.com/lklehnert/zentrale/domain"
 )
 
 func (server *Server) agentSSHAccess(c echo.Context) error {
@@ -20,17 +19,11 @@ func (server *Server) agentSSHAccess(c echo.Context) error {
 		return echo.ErrUnauthorized
 	}
 	id := c.Param("agent")
-	var record domain.Agent
-	if server.Store.Load("agent", id, &record) != nil {
+	record, grant, err := server.Store.ConversationHeader(user.ID, id, "")
+	if err != nil {
 		return echo.ErrNotFound
 	}
-	canEdit := ownsShortChat(user, record)
-	if !canEdit {
-		if record.ChatOwnerID != "" || record.ProjectID == "" || server.projectAccess(user, record.ProjectID, false, false) != nil {
-			return echo.ErrNotFound
-		}
-		canEdit = server.projectAccess(user, record.ProjectID, true, true) == nil
-	}
+	canEdit := grant.Permission == "owner" && !grant.Archived && (record.ProjectID == "" || !server.Engine.ProjectOperation(record.ProjectID).Active)
 	var compatible bool
 	if r.Method == http.MethodPost {
 		if !canEdit {

@@ -238,14 +238,12 @@ func (engine *Engine) processShortChatEmail(ctx context.Context, config shortCha
 	if err != nil {
 		return false, err
 	}
-	var chat domain.Agent
-	if err := engine.Store.Load("agent", receipt.ChatID, &chat); errors.Is(err, sql.ErrNoRows) {
+	chat, err := engine.Store.OwnedChat(owner.ID, receipt.ChatID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, engine.finishShortChatEmail(receipt, "discarded")
-	} else if err != nil {
-		return false, err
 	}
-	if chat.ChatOwnerID != owner.ID || chat.ProjectID != "" || chat.Role != "main" || chat.ParentID != "" {
-		return false, engine.finishShortChatEmail(receipt, "discarded")
+	if err != nil {
+		return false, err
 	}
 	if receipt.Status == "processing" {
 		var input domain.AgentInput

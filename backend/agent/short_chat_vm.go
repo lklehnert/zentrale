@@ -159,11 +159,8 @@ func (engine *Engine) dialShortChatVM(ctx context.Context, memberID, account str
 }
 
 func (engine *Engine) verifyShortChatVMOwner(chat domain.Agent) error {
-	var stored domain.Agent
-	if chat.ChatOwnerID == "" || chat.ProjectID != "" ||
-		engine.Store.Load("agent", chat.ID, &stored) != nil ||
-		stored.ChatOwnerID != chat.ChatOwnerID || stored.ExecutionTarget != chat.ExecutionTarget || stored.RequireVPN != chat.RequireVPN || stored.ProjectID != "" ||
-		stored.Role != "main" || stored.ParentID != "" {
+	stored, err := engine.Store.OwnedChat(chat.ChatOwnerID, chat.ID)
+	if err != nil || chat.ProjectID != "" || stored.ExecutionTarget != chat.ExecutionTarget || stored.RequireVPN != chat.RequireVPN {
 		return errors.New("short chat is unavailable")
 	}
 	return engine.activeChatOwner(stored)

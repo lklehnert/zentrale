@@ -31,6 +31,18 @@ func (instance *Instance) userAccount(where string, args ...any) (Account, error
 	return account, err
 }
 
+// Chat tools need an active public identity only. Resolve ownership and
+// disabled state in the same snapshot without loading authentication fields.
+func (instance *Instance) ActiveChatOwner(chatID string) (domain.User, error) {
+	var owner domain.User
+	row := instance.readDB().QueryRow(`SELECT `+userColumns+` FROM users WHERE disabled=0 AND id=(
+        SELECT user_id FROM authorized_conversations
+        WHERE id=? AND parent_id='' AND permission='owner' AND owner_id=user_id
+    )`, chatID)
+	err := scanUser(row, &owner)
+	return owner, err
+}
+
 func (instance *Instance) UserAccount(id string) (Account, error) {
 	return instance.userAccount(`id=?`, id)
 }

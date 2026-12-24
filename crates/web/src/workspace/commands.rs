@@ -3,76 +3,68 @@ use wasm_bindgen_futures::spawn_local;
 
 struct Command(&'static str, &'static str, fn(&mut Workspace));
 
-impl Workspace {
-    fn git_commands() -> [Command; 2] {
-        [
-            Command("/add-repo", "Git-Quelle hinzufügen", Self::add_repository),
-            Command(
-                "/remove-repo",
-                "Git-Quelle entfernen",
-                Self::remove_repository,
-            ),
-        ]
-    }
+const ACTIVITY: Command = Command("/activity", "Werkzeuge und Änderungen", Workspace::activity);
 
+impl Workspace {
     fn choices(&self) -> Vec<Command> {
-        if let Some(chat) = &self.private {
-            let mut list = vec![Command(
+        let mut commands = Vec::new();
+        let private = self.private.as_ref().map(|p| &p.session);
+        let agent = self.chat.agent.as_ref();
+        if let Some(session) = private {
+            commands.push(Command(
                 "/close",
                 "Privaten Chat löschen",
                 Self::end_private,
-            )];
-            list.push(Command(
-                "/activity",
-                "Werkzeuge und Änderungen",
-                Self::activity,
             ));
-            if !chat.session.busy && !chat.session.model.is_empty() {
-                list.push(Command(
-                    "/ssh",
-                    "Öffentlichen SSH-Schlüssel zeigen",
-                    Self::identity_key,
-                ));
-                if chat.session.vm {
-                    list.extend(Self::git_commands());
-                }
-                list.insert(
-                    0,
-                    Command(
-                        "/thinking",
-                        "Denkaufwand einstellen",
-                        Self::private_thinking,
-                    ),
-                );
+            if session.busy || session.model.is_empty() {
+                commands.push(ACTIVITY);
+                return commands;
             }
-            return list;
+        } else {
+            if !self.can_write()
+                || agent.is_none_or(|a| a.role != "main")
+                || self.replying.is_some()
+            {
+                return commands;
+            }
+            commands.push(Command("/model", "Modell wählen", |w| w.model("main")));
         }
-        let Some(agent) = &self.chat.agent else {
-            return Vec::new();
-        };
-        if !self.can_write() || agent.role != "main" || self.replying.is_some() {
-            return Vec::new();
-        }
-        let mut commands = vec![
-            Command("/model", "Modell wählen", |w| w.model("main")),
-            Command("/thinking", "Denkaufwand einstellen", |w| w.thinking()),
-            Command("/approver", "Automatische Prüfung", |w| {
-                w.model("approver")
-            }),
+        commands.extend([
+            Command("/thinking", "Denkaufwand einstellen", Self::thinking),
             Command(
                 "/ssh",
                 "Öffentlichen SSH-Schlüssel zeigen",
                 Self::identity_key,
             ),
+            ACTIVITY,
+        ]);
+        if private.map_or_else(
+            || agent.is_some_and(|a| a.project_id.is_empty()),
+            |session| session.vm,
+        ) {
+            commands.extend([
+                Command("/add-repo", "Git-Quelle hinzufügen", Self::add_repository),
+                Command(
+                    "/remove-repo",
+                    "Git-Quelle entfernen",
+                    Self::remove_repository,
+                ),
+            ]);
+        }
+        if private.is_some() {
+            return commands;
+        }
+        commands.extend([
+            Command("/approver", "Automatische Prüfung", |w| {
+                w.model("approver")
+            }),
             Command("/rename", "Unterhaltung umbenennen", Self::rename),
-            Command("/activity", "Werkzeuge und Änderungen", Self::activity),
             Command("/diff", "Git-Änderungen prüfen", Self::review),
             Command("/export", "Verlauf als HTML speichern", Self::export),
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
-        ];
-        if agent.project_id.is_empty() {
-            commands.extend(Self::git_commands());
+        ]);
+        if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
             commands.extend([
                 Command(
                     "/machine",

@@ -376,37 +376,39 @@ pub(super) fn trust(kind: &str) -> (&'static str, u32) {
     }
 }
 
-pub(super) fn effort_options(levels: &[Value]) -> Vec<(String, Value)> {
-    let mut options: Vec<_> = levels
-        .iter()
-        .filter_map(|v| v.as_str())
-        .filter(|v| !v.is_empty())
-        .map(|level| (level.to_string(), json!(level)))
-        .collect();
-    if options.is_empty() {
-        options.extend(
-            std::iter::once("default")
-                .chain(zentrale_engine::effort::LEVELS)
-                .map(|l| (l.to_string(), json!(l))),
-        );
+impl Form {
+    fn effort(self, field: &'static str, label: &str, choice: &Value) -> Self {
+        let levels = rows(choice, "reasoningLevels");
+        let mut options: Vec<_> = levels
+            .iter()
+            .filter_map(|v| v.as_str())
+            .filter(|v| !v.is_empty())
+            .map(|level| (level.to_string(), json!(level)))
+            .collect();
+        if options.is_empty() {
+            options.extend(
+                std::iter::once("default")
+                    .chain(zentrale_engine::effort::LEVELS)
+                    .map(|l| (l.to_string(), json!(l))),
+            );
+        }
+        let current = text(choice, "reasoningLevel");
+        let initial = options
+            .iter()
+            .find(|(_, v)| v == current)
+            .unwrap_or(&options[0])
+            .1
+            .clone();
+        self.select(field, label, options, &initial)
     }
-    options
 }
 
 fn effort_form(mut target: Value, choice: &Value) {
-    let current = text(choice, "reasoningLevel");
-    let options = effort_options(rows(choice, "reasoningLevels"));
-    let initial = options
-        .iter()
-        .find(|(_, v)| v == current)
-        .unwrap_or(&options[0])
-        .1
-        .clone();
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
     if target["role"] == "private" {
         Form::new("Private Chats","Speichern",PRIVATE,json!({"choice":target["choice"]}))
             .note(&format!("{} · {}",text(choice,"modelId"),trust(text(choice,"providerKind")).0))
-            .select("choice.reasoningLevel","Denkaufwand",options,&initial)
+            .effort("choice.reasoningLevel","Denkaufwand",choice)
             .select("search","Websuche",settings::pick(&[("Aus","off"),("Tinfoil · TEE","tinfoil"),("Parallel · EU","parallel")]),&target["search"])
             .field("key","Suchschlüssel (bei Wechsel erforderlich)","password?","")
             .note("Tinfoil gibt gefilterte Suchbegriffe an Exa und vollständige URLs an Context.dev weiter. Parallel nutzt den EU-Endpunkt. Aufgerufene Seiten können außerhalb der EU liegen.")
@@ -422,11 +424,10 @@ fn effort_form(mut target: Value, choice: &Value) {
                 trust(text(choice, "providerKind")).0
             ))
             .check("enabled", "Für Unterhaltungen freigeben", true)
-            .select(
+            .effort(
                 "choice.reasoningLevel",
                 "Voreinstellung für den Denkaufwand",
-                options,
-                &initial,
+                choice,
             );
         if choice["default"] == true {
             form = form.note("Dieses Modell ist der Standard für neue Unterhaltungen.");
@@ -447,12 +448,22 @@ fn effort_form(mut target: Value, choice: &Value) {
     };
     Form::new(title, "Übernehmen", SAVE, target)
         .note(text(choice, "modelId"))
-        .select("choice.reasoningLevel", "Stufe", options, &initial)
+        .effort("choice.reasoningLevel", "Stufe", choice)
         .save();
 }
 
 impl Workspace {
-    pub(super) fn thinking(&self) {
+    pub(super) fn thinking(&mut self) {
+        if let Some(private) = &self.private {
+            let session = &private.session;
+            let send = private.control();
+            let choice = json!({"reasoningLevels":session.levels,"reasoningLevel":session.effort});
+            Form::new("Denkaufwand", "Übernehmen", "", json!({}))
+                .note(&session.model)
+                .effort("effort", "Stufe", &choice)
+                .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
+            return;
+        }
         let Some(agent) = &self.chat.agent else {
             return;
         };

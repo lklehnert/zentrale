@@ -11,48 +11,22 @@ import (
 
 var errConversationUnavailable = errors.New("conversation not found or not available")
 
-func (engine *Engine) accessibleConversation(userID, agentID string) (domain.Agent, error) {
-	var record domain.Agent
-	if err := engine.Store.Load("agent", agentID, &record); err != nil ||
-		userID == "" || record.Role != "main" || record.ParentID != "" {
-		return domain.Agent{}, errConversationUnavailable
-	}
-
-	if record.ChatOwnerID != "" {
-		if record.ProjectID != "" || record.ChatOwnerID != userID {
-			return domain.Agent{}, errConversationUnavailable
-		}
-	} else {
-		var project domain.Project
-		if record.ProjectID == "" || engine.Store.Load("project", record.ProjectID, &project) != nil ||
-			!project.HasMember(userID) {
-			return domain.Agent{}, errConversationUnavailable
-		}
-	}
-
-	return record, nil
-}
-
 func (engine *Engine) ConversationBranches(ctx context.Context, userID, agentID string) ([]domain.Agent, error) {
-	source, err := engine.accessibleConversation(userID, agentID)
-	if err != nil {
-		return nil, err
+	branches, err := engine.Store.ConversationBranches(ctx, userID, agentID)
+	if err == nil && len(branches) == 0 {
+		return nil, errConversationUnavailable
 	}
-
-	return engine.Store.ConversationBranches(ctx, source)
+	return branches, err
 }
 
 // The caller holds configMu. Repeat these checks after any host I/O.
 func (engine *Engine) branchSource(userID, agentID string) (domain.Agent, error) {
-	source, err := engine.accessibleConversation(userID, agentID)
-	if err != nil {
-		return domain.Agent{}, err
+	source, access, err := engine.Store.ConversationHeader(userID, agentID, "")
+	if err != nil || source.Role != "main" || source.ParentID != "" {
+		return domain.Agent{}, errConversationUnavailable
 	}
-	if source.ProjectID != "" {
-		var project domain.Project
-		if err := engine.Store.Load("project", source.ProjectID, &project); err != nil || !project.CanWrite(userID) {
-			return domain.Agent{}, errors.New("project is shared read-only or archived")
-		}
+	if !access.CanWrite() {
+		return domain.Agent{}, errors.New("project is shared read-only or archived")
 	}
 
 	if err := engine.ctx.Err(); err != nil {

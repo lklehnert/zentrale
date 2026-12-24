@@ -200,20 +200,8 @@ func (engine *Engine) DeleteFileShare(id string) error {
 	return engine.Store.DeleteCredentialResource(fileShareKind+"/"+id, fileShareKind, id)
 }
 
-func (engine *Engine) chatShareOwner(chatID string) (domain.User, error) {
-	var chat domain.Agent
-	if err := engine.Store.Load("agent", chatID, &chat); err != nil || chat.ChatOwnerID == "" || chat.ProjectID != "" || chat.Role != "main" || chat.ParentID != "" {
-		return domain.User{}, errors.New("file shares are only available in short chats")
-	}
-	owner, err := engine.Store.UserAccount(chat.ChatOwnerID)
-	if err != nil || owner.Disabled {
-		return domain.User{}, errors.New("chat owner is not active")
-	}
-	return owner.User, nil
-}
-
 func (engine *Engine) chatFileShares(chatID string) ([]chatFileShareInfo, error) {
-	owner, err := engine.chatShareOwner(chatID)
+	owner, err := engine.Store.ActiveChatOwner(chatID)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +224,7 @@ func (engine *Engine) chatFileShares(chatID string) ([]chatFileShareInfo, error)
 
 // The app username comes from the chat owner, never from tool arguments.
 func (engine *Engine) chatFileShare(chatID, shareID string) (*fileshare.Share, string, error) {
-	owner, err := engine.chatShareOwner(chatID)
+	owner, err := engine.Store.ActiveChatOwner(chatID)
 	if err != nil {
 		return nil, "", err
 	}

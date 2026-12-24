@@ -367,6 +367,12 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("a", "new", "", false)
+	if _, err := store.OwnedChat("new", "a"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("owner bypassed revocation", err)
+	}
+	if rows, err := store.ConversationBranches(t.Context(), "new", "a"); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
 	if rows, err := store.ShortChats("new", 50, 0, nil, nil); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}

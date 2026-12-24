@@ -68,8 +68,8 @@ func agentGitURLParts(repository string) (string, string, error) {
 func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunnel sshTunnel, args map[string]any) (string, error) {
 	return runGit(ctx, tunnel, args, func(repository string, address agentSSHAddress, path string, push bool) (*ssh.ClientConfig, func() error, error) {
 		if record.ChatOwnerID != "" {
-			var current domain.Agent
-			if engine.Store.Load("agent", record.ID, &current) != nil || current.ChatOwnerID != record.ChatOwnerID || current.ExecutionTarget != record.ExecutionTarget ||
+			current, err := engine.Store.OwnedChat(record.ChatOwnerID, record.ID)
+			if err != nil || current.ExecutionTarget != record.ExecutionTarget || current.RequireVPN != record.RequireVPN ||
 				!allowsGit(current.Repositories, repository, push) {
 				return nil, nil, errGitDenied
 			}

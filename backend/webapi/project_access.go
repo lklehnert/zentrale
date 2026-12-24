@@ -182,10 +182,6 @@ func (server *Server) conversationAccess(user domain.User, id string, write, wor
 	return nil
 }
 
-func ownsShortChat(user domain.User, chat domain.Agent) bool {
-	return user.ID != "" && user.ID == chat.ChatOwnerID && chat.ProjectID == "" && chat.Role == "main" && chat.ParentID == ""
-}
-
 func (server *Server) projectURLAccess(request echo.Context, parameter string, agentID, write bool) error {
 	user, ok := server.Auth.User(server.token(request.Request()))
 	if !ok {
