@@ -45,10 +45,7 @@ func (server *Server) transcriptExport(request echo.Context) error {
 	if err != nil {
 		return echo.ErrNotFound
 	}
-	var project domain.Project
-	if group != nil {
-		project = *group
-	}
+	project := domain.Project{ID: root.ProjectID, Name: group.WorkspaceName, Directory: group.Directory}
 	archive, err := server.archiveTranscript(request.Request().Context(), root, project)
 	if err != nil {
 		return echo.ErrInternalServerError.WithInternal(err)

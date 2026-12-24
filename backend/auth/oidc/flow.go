@@ -16,7 +16,7 @@ const (
 )
 
 type authFlow struct {
-	app          bool
+	returnPath   string
 	browserToken string
 	nonce        string
 	pkceVerifier string

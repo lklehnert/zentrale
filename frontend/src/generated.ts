@@ -88,11 +88,13 @@ export type Conversation = {
   agent: Agent | null;
   agentInputs: Array<AgentInput | null> | null;
   agentRunState: AgentRunState | null;
+  archived: boolean;
   conversationModels: ModelDefaults | null;
   goal: Goal | null;
   messages: Array<Message | null> | null;
-  project: Project | null;
+  permission: string;
   questions: Array<Question | null> | null;
+  workspaceName: string;
 };
 export type ConversationBootstrap = {
   agent: Agent | null;

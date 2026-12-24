@@ -61,15 +61,20 @@ func initializeSchema(db *sql.DB) error {
 		if existing {
 			return fmt.Errorf("incompatible development database schema; migrate to a new file with -migrate-from OLD -db NEW")
 		}
-	} else if version != layout.Version || application != layout.Application {
+	} else if (version != 2 && version != layout.Version) || application != layout.Application {
 		return fmt.Errorf("unsupported SQLite application or schema version %d", version)
-	} else if err := checkTables(tx); err != nil {
+	} else if err := checkTables(tx, version); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(layout.DDL); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
-	if version == 0 {
+	if version == 2 {
+		if _, err := tx.Exec("INSERT INTO conversation_grants SELECT * FROM imported_members"); err != nil {
+			return fmt.Errorf("migrate conversation permissions: %w", err)
+		}
+	}
+	if version != layout.Version {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", layout.Application, layout.Version)); err != nil {
 			return err
 		}
@@ -77,7 +82,7 @@ func initializeSchema(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func checkTables(tx *sql.Tx) error {
+func checkTables(tx *sql.Tx, version int) error {
 	// CREATE IF NOT EXISTS does not validate pre-existing column layouts.
 	queries := []string{
 		"SELECT id,x509_data,purpose,purpose_id FROM private_ssh_keys LIMIT 0",
@@ -101,6 +106,9 @@ func checkTables(tx *sql.Tx) error {
 		"SELECT agent_id,project_id,id,metadata,bytes FROM attachments LIMIT 0",
 		"SELECT id,name,bytes,size,created_at FROM documents LIMIT 0",
 		"SELECT document_id, section, page, text, title FROM document_search LIMIT 0",
+	}
+	if version >= 3 {
+		queries = append(queries, "SELECT conversation_id,user_id,workspace_id,permission FROM conversation_grants LIMIT 0")
 	}
 	for _, table := range layout.Tables {
 		queries = append(queries, "SELECT kind,id,parent_id,data,created_at FROM "+table+" LIMIT 0")

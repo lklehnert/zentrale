@@ -61,7 +61,7 @@ impl Workspace {
             ),
             Command("/rename", "Unterhaltung umbenennen", Self::rename),
         ];
-        if self.chat.project.is_none() {
+        if agent.project_id.is_empty() {
             commands.extend(Self::git_commands());
             commands.extend([
                 Command(

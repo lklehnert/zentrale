@@ -279,3 +279,73 @@ func TestSidebarSeeksOnlyMainConversations(t *testing.T) {
 	}
 	t.Fatal("sidebar would read every delegated agent", plan, rows.Err())
 }
+func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "before.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A previous development installation has the workspace after its chat.
+	for _, id := range []string{"a", "b"} {
+		if err := store.Save("agent", id, "group", domain.Agent{ID: id, ProjectID: "group", Role: "main"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := domain.Project{ID: "group", OwnerID: "owner", MemberIDs: []string{"reader", "editor", "reader"}, ReadOnlyMemberIDs: []string{"reader"}}
+	if err := store.Save("project", group.ID, "", group); err != nil {
+		t.Fatal(err)
+	}
+	want := func(id, user, permission string, write bool) {
+		t.Helper()
+		_, access, err := store.ConversationHeader(user, id, "")
+		if permission == "" {
+			if !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("unexpected access for %s on %s: %v %v", user, id, access, err)
+			}
+		} else if err != nil || access.Permission != permission || access.CanWrite() != write {
+			t.Fatalf("access for %s on %s: %v %v", user, id, access, err)
+		}
+	}
+	want("a", "reader", "reader", false)
+	if _, err := store.db.Exec("DROP TABLE conversation_grants; PRAGMA user_version=2"); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, id := range []string{"a", "b"} {
+		want(id, "owner", "owner", true)
+		want(id, "editor", "editor", true)
+		want(id, "reader", "reader", false)
+		want(id, domain.InitialUserID, "", false)
+	}
+	if err := store.Patch("project", "group", map[string]any{"memberIds": []string{"editor"}, "readOnlyMemberIds": []string{"editor"}}); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "editor", "reader", false)
+	want("b", "reader", "", false)
+	if rows, err := store.ConversationDirectory("reader", false); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if err := store.Patch("project", "group", map[string]any{"archived": true}); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "owner", "owner", false)
+	if err := store.Save("agent", "a", "", domain.Agent{ID: "a", ChatOwnerID: "solo", Role: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "solo", "owner", true)
+	want("a", "editor", "", false)
+	want("a", "owner", "", false)
+	if _, err := store.db.Exec("DELETE FROM shared_workspaces WHERE kind='project' AND id='group'"); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := store.db.QueryRow("SELECT count(*) FROM conversation_grants").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+	want("b", "owner", "", false)
+}

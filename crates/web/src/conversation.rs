@@ -45,13 +45,10 @@ pub struct Item {
     pub name: String,
     pub status: String,
     pub role: String,
-    pub archived: bool,
     pub chat_named: bool,
     pub chat_pinned: bool,
     pub require_vpn: bool,
     pub project_id: String,
-    pub read_only_member_ids: Vec<String>,
-    pub owner_id: String,
     pub error: Option<String>,
 }
 
@@ -81,7 +78,9 @@ pub struct Conversation {
     pub more: bool,
     pub agent_run_state: Option<Run>,
     pub goal: Option<Goal>,
-    pub project: Option<Item>,
+    pub permission: String,
+    pub archived: bool,
+    pub workspace_name: String,
     pub questions: Vec<Question>,
     pub agent_inputs: Vec<Instruction>,
 }

@@ -20,12 +20,7 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        let project = self
-            .chat
-            .project
-            .as_ref()
-            .map(|p| p.id.clone())
-            .unwrap_or_default();
+        let project = agent.project_id.clone();
         let target = json!({"role":role,"agent":agent.id});
         load(
             CHOICES,

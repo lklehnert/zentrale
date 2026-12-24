@@ -1,5 +1,9 @@
 import init from "./zentrale_web.js";
 
+if (window.top === window && window.isSecureContext && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/pwa-sw.js").catch(console.warn);
+}
+
 try {
   await init();
 } catch (error) {

@@ -60,6 +60,4 @@ Running Zentrale for more than one person? See [accounts, short chats, and proje
 [Development](docs/development.md) ·
 [Design principles](PHILOSOPHY.md)
 
-The [Rust and GPUI migration](docs/rust.md) is in progress. After signing in,
-open [the GPUI workspace](http://localhost:8080/app/) to try the conversation view.
-The full interface remains at the root URL.
+The [GPUI workspace](docs/rust.md) opens at the root URL. Use **Alle Funktionen** or [/classic/](http://localhost:8080/classic/) for workflows that still require the original interface.

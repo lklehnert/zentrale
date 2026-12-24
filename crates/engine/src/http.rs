@@ -153,11 +153,11 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
     {
         return (Missing, asset);
     }
-    asset.path = root.join(if name == "app" {
-        "app/index.html"
-    } else {
-        "index.html"
-    });
+    // A combined build opens GPUI. Standalone classic browser tests and
+    // old installations can still serve just their original bundle.
+    let gpui = name == "app"
+        || (matches!(name, "" | "index.html") && file(&root, &root.join("app/index.html")));
+    asset.path = root.join(if gpui { "app/index.html" } else { "index.html" });
     if asset.path.exists() && !file(&root, &asset.path) {
         return (Missing, asset);
     }

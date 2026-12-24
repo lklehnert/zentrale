@@ -137,11 +137,11 @@ func TestImportSQLite(t *testing.T) {
 	if rows, err := store.SearchShortChatDocuments(t.Context(), "Käfer"); err != nil || len(rows) != 1 || rows[0].Page != 5 {
 		t.Fatal("FTS", rows, err)
 	}
-	if a, group, err := store.ConversationHeader("u", "solo", ""); err != nil || group != nil || !a.ChatPinned || !a.RequireVPN || len(a.Repositories) != 1 || !a.Repositories[0].ReadOnly {
+	if a, group, err := store.ConversationHeader("u", "solo", ""); err != nil || group.Permission != "owner" || !a.ChatPinned || !a.RequireVPN || len(a.Repositories) != 1 || !a.Repositories[0].ReadOnly {
 		t.Fatal("chat", err)
 	}
 	for _, id := range []string{"main", "child"} {
-		if _, group, err := store.ConversationHeader("r", id, ""); err != nil || group == nil || group.CanWrite("r") {
+		if _, group, err := store.ConversationHeader("r", id, ""); err != nil || group.Permission != "reader" || group.CanWrite() {
 			t.Fatal("read-only access", id, err)
 		}
 	}

@@ -414,7 +414,7 @@ func TestConversationAddressAndAccess(t *testing.T) {
 		return f.query(t, `query($id:String!,$legacy:String){
           conversation(id:$id,legacy:$legacy){
             agent{id role name chatPinned requireVpn}
-            project{id name readOnlyMemberIds}
+            permission archived workspaceName
             messages{id content}
             questions{id}
             goal{id}
@@ -433,10 +433,10 @@ func TestConversationAddressAndAccess(t *testing.T) {
 			t.Fatal("wrong history", data)
 		}
 		if id == "personal" {
-			if data["project"] != nil || data["goal"] != nil || agent["requireVpn"] != true || agent["chatPinned"] != true {
+			if data["permission"] != "owner" || data["goal"] != nil || agent["requireVpn"] != true || agent["chatPinned"] != true {
 				t.Fatal("lost personal controls", data)
 			}
-		} else if data["project"].(map[string]any)["readOnlyMemberIds"].([]any)[0] != domain.InitialUserID {
+		} else if data["permission"] != "reader" {
 			t.Fatal("lost membership", data)
 		}
 	}
@@ -474,7 +474,7 @@ func TestConversationWithoutListingSiblings(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.engine.Store.ReadQueryCount()
-	data := requireData(t, f.query(t, `{conversation(id:"",legacy:"old"){agent{id} project{id}}}`, nil))["conversation"].(map[string]any)
+	data := requireData(t, f.query(t, `{conversation(id:"",legacy:"old"){agent{id} permission}}`, nil))["conversation"].(map[string]any)
 	if n := f.engine.Store.ReadQueryCount() - before; n > 2 || data["agent"].(map[string]any)["id"] != "a0506" {
 		t.Fatalf("legacy link failed or read extra rows, %d queries %v", n, data)
 	}

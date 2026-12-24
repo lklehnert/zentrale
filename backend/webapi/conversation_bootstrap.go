@@ -32,12 +32,14 @@ func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
 	}
 }
 
-// A conversation is addressed by its agent alone. Old memberships are still
-// authoritative for shared histories. Never load sibling agents or trust a
-// caller-supplied owner or project when serving a direct link.
+// Only disclose the caller's own permission for this conversation.
 func (builder *schemaBuilder) conversationField(queries graphql.Fields) *graphql.Field {
 	server := builder.server
-	fields := graphql.Fields{"project": {Type: builder.output(reflect.TypeFor[domain.Project]())}}
+	fields := graphql.Fields{
+		"permission":    {Type: graphql.NewNonNull(graphql.String)},
+		"archived":      {Type: graphql.NewNonNull(graphql.Boolean)},
+		"workspaceName": {Type: graphql.NewNonNull(graphql.String)},
+	}
 	builder.addTranscriptFields(queries, fields)
 	return &graphql.Field{
 		Type: graphql.NewObject(graphql.ObjectConfig{Name: "Conversation", Fields: fields}),
@@ -47,15 +49,12 @@ func (builder *schemaBuilder) conversationField(queries graphql.Fields) *graphql
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			legacy, _ := params.Args["legacy"].(string)
-			agent, group, err := server.Store.ConversationHeader(state(params.Context).user.ID, params.Args["id"].(string), legacy)
+			agent, access, err := server.Store.ConversationHeader(state(params.Context).user.ID, params.Args["id"].(string), legacy)
 			if err != nil {
 				return nil, errProjectUnavailable
 			}
 			row := mapOf(agent)
-			result := map[string]any{"agentId": agent.ID, "agent": row, "projectId": agent.ProjectID}
-			if group != nil {
-				result["project"] = mapOf(*group)
-			}
+			result := map[string]any{"agentId": agent.ID, "agent": row, "permission": access.Permission, "archived": access.Archived, "workspaceName": access.WorkspaceName}
 			server.applyLiveAgentStatus(row)
 			return result, nil
 		}),
@@ -184,8 +183,8 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 			var sandboxStatus any
 			var machine map[string]any
 			if id != "" {
-				agent, group, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, projectID)
-				if err != nil || group == nil {
+				agent, _, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, projectID)
+				if err != nil || agent.ProjectID == "" {
 					return nil, errors.New("agent does not belong to project")
 				}
 				row := mapOf(agent)

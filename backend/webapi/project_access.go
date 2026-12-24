@@ -73,14 +73,6 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 	return server.Engine.SaveProjectContext(ctx, value)
 }
 
-func (server *Server) projectAgentAccess(user domain.User, id string, write bool) error {
-	_, group, err := server.Store.ConversationHeader(user.ID, id, "")
-	if err != nil || group == nil {
-		return errProjectUnavailable
-	}
-	return server.checkProjectWrite(user, *group, write)
-}
-
 func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	for _, name := range []string{"sources", "agents", "projectMove"} {
 		server.projectField(queries[name], "projectId", false, false, false)
@@ -168,14 +160,26 @@ func (server *Server) checkProjectWrite(user domain.User, project domain.Project
 }
 
 func (server *Server) agentAccess(user domain.User, id string, write bool) error {
-	_, group, err := server.Store.ConversationHeader(user.ID, id, "")
-	if err != nil {
+	return server.conversationAccess(user, id, write, false)
+}
+func (server *Server) projectAgentAccess(user domain.User, id string, write bool) error {
+	return server.conversationAccess(user, id, write, true)
+}
+func (server *Server) conversationAccess(user domain.User, id string, write, workspace bool) error {
+	agent, access, err := server.Store.ConversationHeader(user.ID, id, "")
+	if err != nil || workspace && agent.ProjectID == "" {
 		return errProjectUnavailable
 	}
-	if group == nil {
-		return nil
+	if write && access.Archived {
+		return errProjectArchived
 	}
-	return server.checkProjectWrite(user, *group, write)
+	if write && !access.CanWrite() {
+		return errProjectReadOnly
+	}
+	if write && agent.ProjectID != "" && server.Engine.ProjectOperation(agent.ProjectID).Active {
+		return errors.New("a project operation is in progress")
+	}
+	return nil
 }
 
 func ownsShortChat(user domain.User, chat domain.Agent) bool {

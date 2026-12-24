@@ -37,7 +37,7 @@ pub const OLDER: &str = transcript!(
 const CHAT: &str = transcript!(
     "query($id:String!, $legacy:String) {
     conversation(id:$id,legacy:$legacy) {
-      project { id name archived ownerId readOnlyMemberIds }
+      permission archived workspaceName
       agent { id name status role error chatNamed chatPinned requireVpn projectId }
       conversationModels { main { modelId reasoningLevel providerKind } }
       agentRunState { phase }
@@ -370,11 +370,13 @@ impl Workspace {
     }
 
     fn classic(&self) {
-        let route = match (&self.chat.project, &self.route) {
-            (Some(group), Route::Chat(id)) => Route::Legacy(group.id.clone(), id.clone()),
+        let route = match (&self.chat.agent, &self.route) {
+            (Some(a), Route::Chat(id)) if !a.project_id.is_empty() => {
+                Route::Legacy(a.project_id.clone(), id.clone())
+            }
             _ => self.route.clone(),
         };
-        navigate(&format!("/{}", route.path()));
+        navigate(&format!("/classic/{}", route.path()));
     }
 
     fn answer(&mut self, id: &str, text: &str) {
@@ -628,7 +630,7 @@ impl Render for Workspace {
             .map(|p| p.owner.as_str())
             .or_else(|| agent.map(|a| a.id.as_str()))
             .unwrap_or("");
-        let archived = chat.project.as_ref().is_some_and(|p| p.archived);
+        let archived = chat.archived;
         let writable = self.can_write() && agent.is_some_and(|a| a.role == "main");
         let reply = chat
             .open_questions()
@@ -640,8 +642,8 @@ impl Render for Workspace {
         if private.is_some() {
             title = "Privater Chat".into();
         }
-        if let Some(p) = &chat.project {
-            title = format!("{}  /  {title}", p.name);
+        if !chat.workspace_name.is_empty() {
+            title = format!("{}  /  {title}", chat.workspace_name);
         }
         let mut header = div()
             .flex()
@@ -804,8 +806,8 @@ impl Render for Workspace {
                 "Schreibe die erste Nachricht."
             } else if archived {
                 "Diese Unterhaltung ist archiviert."
-            } else if chat.project.is_some() {
-                "Noch keine Unterhaltung vorhanden."
+            } else if agent.is_some() {
+                "Diese Unterhaltung ist schreibgeschützt."
             } else {
                 "Unterhaltung wird geladen …"
             };
@@ -1151,6 +1153,18 @@ impl Render for Workspace {
 
 #[wasm_bindgen(start)]
 pub async fn start() {
+    // Preserve bookmarks for screens that still use the original client.
+    let hash = location();
+    if hash.starts_with("#/")
+        && !matches!(hash.as_str(), "#/" | "#/chats")
+        && Route::parse(&hash) == Route::Home
+    {
+        let _ = web_sys::window()
+            .unwrap()
+            .location()
+            .replace(&format!("/classic/{hash}"));
+        return;
+    }
     let Some(account) = forms::account().await else {
         return;
     };

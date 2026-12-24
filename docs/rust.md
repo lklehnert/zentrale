@@ -14,8 +14,7 @@ over the same socket. Private launches require tmpfs and disabled swap.
 The native test harness builds a separate fixture with a connected socket.
 The image never enables this feature.
 
-The existing service hosts both frontends on one origin. Open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
-the full interface. The GPUI app supports initial account setup, password
+The server opens GPUI at the root URL and at /app/ in a browser with WebGPU or WebGL2. **Alle Funktionen** opens /classic/ on the same origin. The GPUI app supports initial account setup, password
 login, OIDC entry and logout. Both views use the same session, access checks, GraphQL
 mutations, event subscriptions, workspace and database. Upgrading from an
 older release requires a [one-time offline import](getting-started.md#migrate-an-existing-sqlite-installation).
@@ -109,13 +108,13 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   machine grants, retention, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
-The GPUI view is a German-language preview. GPUI previews images and plain text in both chat types. It uses the packaged PDF viewer
+The GPUI view currently uses German. GPUI previews images and plain text in both chat types. It uses the packaged PDF viewer
 for regular chats. Private files stay on the owning socket, with HTML and SVG
 shown as text and PDFs offered for download only.
 Use the full UI for Office and GAEB previews,
 advanced administration, terminals and editors.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
-and remote execution. Replacing the default UI requires matching the existing
+and remote execution. Removing the classic client requires matching its remaining
 workflows, including keyboard use, mobile layout and English localization.
 
 ## Storage and deployment
@@ -124,12 +123,16 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 2 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 3 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. Historical group memberships still protect imported conversations.
+row. The server migrates schema 2 in a transaction. It derives one grant per
+shared conversation and account. The same indexed lookup protects direct links,
+sidebar, exports and writes. The GPUI client receives its own permission
+and archive status. The compatibility adapter in grants.sql synchronizes
+existing group changes in the same transaction, including revocations.
 Model releases are unique per scope, provider and model. A default effort
 is a preference on that row. The importer preserves the original
 documents separately in `imported_settings`. An empty configured policy

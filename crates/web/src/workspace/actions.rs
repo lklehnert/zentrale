@@ -15,13 +15,7 @@ pub(super) fn inspect(title: &str, body: &str) {
 
 impl Workspace {
     pub(super) fn can_write(&self) -> bool {
-        self.chat.project.as_ref().is_none_or(|p| {
-            !p.archived
-                && !p
-                    .read_only_member_ids
-                    .iter()
-                    .any(|id| self.account["id"] == *id)
-        })
+        !self.chat.archived && matches!(self.chat.permission.as_str(), "owner" | "editor")
     }
 
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -43,7 +37,7 @@ impl Workspace {
                 bar = bar
                     .child(button("Umbenennen", false, cx, Self::rename))
                     .child(button("Modell", false, cx, |this| this.model("main")));
-                if self.chat.project.is_none() {
+                if agent.project_id.is_empty() {
                     bar = bar.child(button(
                         if agent.chat_pinned {
                             "Loslösen"
@@ -72,21 +66,21 @@ impl Workspace {
                 bar = bar.child(button("Löschen", false, cx, Self::remove_conversation));
             }
         }
-        if let Some(project) = &self.chat.project
-            && !project.archived
-            && (self.account["id"] == project.owner_id
-                || (project.owner_id.is_empty() && self.account["id"] == "initial-admin"))
+        if let Some(agent) = &self.chat.agent
+            && !agent.project_id.is_empty()
+            && !self.chat.archived
+            && self.chat.permission == "owner"
         {
-            let args = json!({"id":project.id});
+            let args = json!({"id":agent.project_id});
             let note = format!(
-                "»{}« archivieren und die Arbeitsumgebung freigeben? Der Verlauf bleibt lesbar.",
-                project.name
+                "»{}« archivieren und die Arbeitsumgebung freigeben? Alle zugehörigen Unterhaltungen bleiben lesbar.",
+                self.chat.workspace_name
             );
             bar = bar
                 .child(button("Teilen", false, cx, Self::share))
                 .child(button("Archivieren", false, cx, move |_| {
                     Form::new(
-                        "Projekt archivieren?",
+                        "Arbeitsumgebung archivieren?",
                         "Archivieren",
                         "mutation($id:String!){archiveProject(projectId:$id)}",
                         args.clone(),

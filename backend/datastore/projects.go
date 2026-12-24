@@ -33,41 +33,43 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	return i.queryResources(query, args...)
 }
 
-// Only legacy conversations can inherit other accounts from a group.
-const conversationAccess = `(a.owner_id=?1 OR (a.workspace IS NOT NULL AND (
-    coalesce(nullif(a.workspace_owner,''),?2)=?1 OR
-    EXISTS(SELECT 1 FROM json_each(a.workspace,'$.memberIds') WHERE value=?1))))`
+// The same grant lookup protects direct links, directory, exports and writes.
+const conversationAccess = `FROM active_conversations a
+    LEFT JOIN conversation_grants g ON g.conversation_id=a.id AND g.workspace_id=a.parent_id AND g.user_id=?1
+    WHERE (a.owner_id=?1 OR (a.workspace IS NOT NULL AND (
+           coalesce(nullif(a.workspace_owner,''),?2)=?1 OR g.user_id IS NOT NULL)))`
 
-// ConversationHeader resolves a single conversation and its access scope in
-// one snapshot. A legacy link may name a group without naming a conversation.
-// Never use a group listing for this lookup (it may be paginated).
-func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *domain.Project, error) {
+type ConversationAccess struct {
+	Permission               string
+	Archived                 bool
+	WorkspaceName, Directory string
+}
+
+func (access ConversationAccess) CanWrite() bool {
+	return !access.Archived && (access.Permission == "owner" || access.Permission == "editor")
+}
+
+// A legacy deep link can name the first main conversation without listing
+// siblings. Read the effective permission and agent in one snapshot.
+func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, ConversationAccess, error) {
 	var agent domain.Agent
+	var access ConversationAccess
 	if user == "" || (id == "" && legacy == "") {
-		return agent, nil, sql.ErrNoRows
+		return agent, access, sql.ErrNoRows
 	}
-	const query = `SELECT json_remove(a.data,'$.summary'),a.workspace
-    FROM active_conversations a WHERE ` + conversationAccess + ` AND a.id=coalesce(nullif(?3,''),(
+	const query = `SELECT json_remove(a.data,'$.summary'),
+        CASE WHEN a.owner_id=?1 OR coalesce(nullif(a.workspace_owner,''),?2)=?1 THEN 'owner' ELSE g.permission END,
+        coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name',''),coalesce(a.workspace->>'directory','')
+    ` + conversationAccess + ` AND a.id=coalesce(nullif(?3,''),(
         SELECT id FROM conversations INDEXED BY conversation_main WHERE kind='agent'
         AND parent_id=?4 AND role='main' ORDER BY created_at,id LIMIT 1))
     AND (?4='' OR a.parent_id=?4)`
 	var raw []byte
-	var group []byte
-	if err := i.readDB().QueryRow(query, user, domain.InitialUserID, id, legacy).Scan(&raw, &group); err != nil {
-		return agent, nil, err
+	if err := i.readDB().QueryRow(query, user, domain.InitialUserID, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
+		return agent, access, err
 	}
-	if err := json.Unmarshal(raw, &agent); err != nil || group == nil {
-		return agent, nil, err
-	}
-	var project domain.Project
-	if err := json.Unmarshal(group, &project); err != nil {
-		return agent, nil, err
-	}
-	if !project.HasMember(user) {
-		return agent, nil, sql.ErrNoRows
-	}
-	project.ID = agent.ProjectID
-	return agent, &project, nil
+	err := json.Unmarshal(raw, &agent)
+	return agent, access, err
 }
 
 // ConversationDirectory returns only navigation metadata. The palette searches
@@ -84,7 +86,7 @@ func directorySQL(sidebar bool) string {
 	query := `WITH allowed AS MATERIALIZED (
         SELECT id,title AS name,parent_id AS project_id,coalesce(workspace->>'name','') AS project_name,
                touched,state AS status,role,pinned,named
-        FROM active_conversations a WHERE ` + conversationAccess
+        ` + conversationAccess
 	// Limit both sections independently. Navigation must never truncate the
 	// search palette, which also includes historical delegated agents.
 	page := "allowed"

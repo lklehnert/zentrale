@@ -334,7 +334,7 @@ func TestAppReturnIsBoundToLoginFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/app/", "/", "/auth/oidc/start?return=/app/"} {
+	for _, path := range []string{"/app/", "/classic/", "/", "/auth/oidc/start?return=/app/"} {
 		response := httptest.NewRecorder()
 		if err := client.Start(response, httptest.NewRequest(http.MethodGet, "https://zentrale.test"+path, nil)); err != nil {
 			t.Fatal(err)
@@ -346,7 +346,11 @@ func TestAppReturnIsBoundToLoginFlow(t *testing.T) {
 		query := m.issueGrant(location.Query(), nil, false, false)
 		query.Set("return", "/app/")
 		identity, err, _ := callTestCallback(client, query, response.Result().Cookies()...)
-		if err != nil || identity.ReturnToApp != (path == "/app/") {
+		want := path
+		if path == "/auth/oidc/start?return=/app/" {
+			want = "/"
+		}
+		if err != nil || identity.ReturnPath != want {
 			t.Fatalf("login from %s: %+v %v", path, identity, err)
 		}
 	}

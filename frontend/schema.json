@@ -955,6 +955,18 @@
             }
           },
           {
+            "name": "archived",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "conversationModels",
             "type": {
               "kind": "OBJECT",
@@ -983,11 +995,15 @@
             }
           },
           {
-            "name": "project",
+            "name": "permission",
             "type": {
-              "kind": "OBJECT",
-              "name": "Project",
-              "ofType": null
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
             }
           },
           {
@@ -998,6 +1014,18 @@
               "ofType": {
                 "kind": "OBJECT",
                 "name": "Question",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "workspaceName",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
                 "ofType": null
               }
             }

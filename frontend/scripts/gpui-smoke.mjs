@@ -32,7 +32,12 @@ try {
 
   expect((await graphql("{status{needsSetup}}")).status.needsSetup).toBe(true);
   const wasm = page.waitForResponse((r) => r.url().endsWith(".wasm"));
-  await page.goto("/app/");
+  await page.goto("/");
+  const classic = await page.request.get("/classic/");
+  expect(await classic.text()).toContain('id="root"');
+  expect(await page.locator('link[rel="manifest"]').getAttribute("href")).toBe(
+    "/manifest.webmanifest",
+  );
   const headers = (await wasm).headers();
   expect(headers["content-type"]).toBe("application/wasm");
   expect(headers["content-encoding"]).toBe("gzip");
@@ -58,7 +63,7 @@ try {
   const { createShortChat: first } = await graphql(
     "mutation{createShortChat{id}}",
   );
-  const url = "/app/#/chats/" + first.id;
+  const url = "/#/chats/" + first.id;
   await page.goto(url);
   const draft = page.getByRole("textbox", { name: "Nachricht" });
   await expect(draft).toBeVisible({ timeout: 30000 });
@@ -475,8 +480,8 @@ try {
       },
     )
   ).createAgent;
-  const old = "/app/#/projects/" + group.id;
-  const canonical = "/app/#/chats/" + saved.id;
+  const old = "/#/projects/" + group.id;
+  const canonical = "/#/chats/" + saved.id;
   await page.goto(old);
   await expect(page).toHaveURL(canonical);
   await expect(draft).toBeVisible();

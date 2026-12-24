@@ -62,8 +62,10 @@ impl Workspace {
     }
 
     pub(super) fn share(&mut self) {
-        let Some(p) = &self.chat.project else { return };
-        let id = p.id.clone();
+        let Some(agent) = &self.chat.agent else {
+            return;
+        };
+        let id = agent.project_id.clone();
         load(
             "query($id:String!){projectMembers(projectId:$id){username name readOnly}}",
             json!({"id":id}),
@@ -77,9 +79,9 @@ impl Workspace {
                     };
                     (format!("{} · {mode}", text(m, "username")), m.clone())
                 }));
-                Form::new("Projekt teilen","Weiter","",json!({})).choose("Mitglied",options,move|user|{
+                Form::new("Zugehörige Unterhaltungen teilen","Weiter","",json!({})).choose("Mitglied",options,move|user|{
                 let name=text(&user,"username");
-                let mut form=Form::new("Projektzugriff","Speichern",
+                let mut form=Form::new("Zugriff auf alle zugehörigen Unterhaltungen","Speichern",
                     "mutation($id:String!,$username:String!,$add:Boolean!,$readOnly:Boolean!){setProjectMember(projectId:$id,username:$username,add:$add,readOnly:$readOnly)}",json!({"id":id,"username":name,"add":true}));
                 if name.is_empty(){form=form.field("username","Benutzername","text","")}
                 else{form=form.note(name).check("add","Zugriff beibehalten",true)}

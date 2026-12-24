@@ -56,9 +56,11 @@ func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 		}
 	}
 
-	if shell := get("/app/"); shell.Code != http.StatusOK || shell.Body.String() != "<title>GPUI</title>" ||
-		!strings.Contains(shell.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
-		t.Fatalf("unexpected GPUI shell: %d %v %q", shell.Code, shell.Header(), shell.Body.String())
+	for _, path := range []string{"/", "/index.html", "/app/"} {
+		if shell := get(path); shell.Code != http.StatusOK || shell.Body.String() != "<title>GPUI</title>" ||
+			!strings.Contains(shell.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
+			t.Fatalf("unexpected GPUI shell: %d %v %q", shell.Code, shell.Header(), shell.Body.String())
+		}
 	}
 	for _, path := range []string{"/app", "/app/index.html"} {
 		if redirect := get(path); redirect.Code != http.StatusTemporaryRedirect || redirect.Header().Get("Location") != "/app/" {
@@ -80,7 +82,7 @@ func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 	if missing := get("/icons/missing.png"); missing.Code != http.StatusNotFound {
 		t.Fatalf("missing icon returned status %d", missing.Code)
 	}
-	for _, path := range []string{"/", "/index.html", "/projects/example"} {
+	for _, path := range []string{"/classic/", "/projects/example"} {
 		index := get(path)
 		if index.Code != http.StatusOK || index.Body.String() != "<title>Zentrale</title>" ||
 			index.Header().Get("Cache-Control") != "no-cache" {
