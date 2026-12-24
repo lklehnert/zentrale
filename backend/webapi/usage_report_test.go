@@ -26,12 +26,15 @@ func TestUsageReportViewerScope(t *testing.T) {
 		}
 	}
 	for _, project := range []domain.Project{
-		{ID: "bob-project", OwnerID: "bob", MemberIDs: []string{"alice"}},
+		{ID: "bob-project", OwnerID: "bob"},
 		{ID: "bob-private", OwnerID: "bob"},
 	} {
 		if err := store.Save("project", project.ID, "", project); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.SetRecipient("bob-project", "alice", "editor"); err != nil {
+		t.Fatal(err)
 	}
 	for _, agent := range []domain.Agent{
 		{ID: "alice-chat", ChatOwnerID: "alice"},

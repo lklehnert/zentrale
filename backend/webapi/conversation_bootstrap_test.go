@@ -393,11 +393,14 @@ func TestConversationAddressAndAccess(t *testing.T) {
 	f := bootstrapFixture(t)
 	group := func(member bool) {
 		data := map[string]any{"ownerId": "another", "name": "Earlier team"}
-		if member {
-			data["memberIds"] = []string{domain.InitialUserID}
-			data["readOnlyMemberIds"] = data["memberIds"]
-		}
 		saveBootstrapResource(t, f, "project", "team", "", data)
+		role := ""
+		if member {
+			role = "reader"
+		}
+		if err := f.engine.Store.SetRecipient("team", domain.InitialUserID, role); err != nil {
+			t.Fatal(err)
+		}
 	}
 	group(true)
 	saveBootstrapResource(t, f, "agent", "legacy", "team", map[string]any{"projectId": "team", "role": "main", "name": "Earlier"})

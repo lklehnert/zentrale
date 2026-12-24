@@ -214,6 +214,17 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	}
 	const membership = `mutation($readOnly:Boolean!){setProjectMember(projectId:"readonly-project",username:"bob",add:true,readOnly:$readOnly)}`
 	requireData(t, admin.query(t, membership, map[string]any{"readOnly": true}))
+	for _, q := range []string{`{project(id:"readonly-project"){permission}}`, `{projects{permission}}`} {
+		roles := requireData(t, bob.query(t, q, nil))
+		if !strings.Contains(fmt.Sprint(roles), "permission:reader") {
+			t.Fatalf("missing reader role: %v", roles)
+		}
+	}
+	rejectSettings(t, bob, `{projectMembers(projectId:"readonly-project"){username}}`, nil)
+	people := requireData(t, admin.query(t, `{projectMembers(projectId:"readonly-project"){username readOnly}}`, nil))
+	if !strings.Contains(fmt.Sprint(people), "readOnly:true username:bob") {
+		t.Fatal(people)
+	}
 	const transcript = `{conversationBootstrap(projectId:"readonly-project",agentId:"readonly-agent"){agent{id} jobs{id status} questions{id status}}}`
 	requireData(t, bob.query(t, transcript, nil))
 	socket := openReadOnlyPushProtocolV1(t, bob)
@@ -404,8 +415,11 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	checkContext(256000)
 	rejectSettings(t, bob, chatContext, chatVariables)
 
-	project := domain.Project{ID: "defaults-project", OwnerID: domain.InitialUserID, MemberIDs: []string{bobID}}
+	project := domain.Project{ID: "defaults-project", OwnerID: domain.InitialUserID}
 	if err := store.Save("project", project.ID, "", project); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecipient(project.ID, bobID, "editor"); err != nil {
 		t.Fatal(err)
 	}
 	const create = `mutation{createAgent(projectId:"defaults-project",name:"Test"){id providerId}}`

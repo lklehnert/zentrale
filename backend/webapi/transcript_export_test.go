@@ -20,8 +20,11 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	project := domain.Project{ID: "project", Name: "Archived project", OwnerID: domain.InitialUserID, MemberIDs: []string{memberID}, Archived: true}
+	project := domain.Project{ID: "project", Name: "Archived project", OwnerID: domain.InitialUserID, Archived: true}
 	save("project", project.ID, "", project)
+	if err := store.SetRecipient(project.ID, memberID, "editor"); err != nil {
+		t.Fatal(err)
+	}
 	threads := []domain.Agent{
 		{ID: "root", Name: "Main", ProjectID: project.ID, Role: "main"},
 		{ID: "child", Name: "Child", ProjectID: project.ID, ParentID: "root", Role: "subagent"},
@@ -102,8 +105,9 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 		t.Fatalf("unexpected archived attachments: %v", files)
 	}
 
-	project.MemberIDs = nil
-	save("project", project.ID, "", project)
+	if err := store.SetRecipient(project.ID, memberID, ""); err != nil {
+		t.Fatal(err)
+	}
 	get(member.client, "root", http.StatusNotFound)
 	get(member.client, "grandchild", http.StatusNotFound)
 }

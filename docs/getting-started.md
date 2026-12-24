@@ -55,7 +55,7 @@ server before starting its replacement. In Coolify, select **Consistent name
 (no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
 [original SQLite format](#migrate-an-existing-sqlite-installation) or
 [DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
-on schema 5. Databases created by schemas 2 through 4 on the rewrite branch upgrade
+on schema 6. Databases created by schemas 2 through 5 on the rewrite branch upgrade
 automatically in one transaction. The new defaults store one execution target,
 the retention period and the VM lifetime. Import retains the original settings
 for comparison and rejects conflicting execution targets.

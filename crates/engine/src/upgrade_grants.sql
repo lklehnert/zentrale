@@ -1,4 +1,4 @@
--- v2-v4 store owners in the source documents and cache legacy members.
+-- v2-v5 store owners in the source documents and cache legacy members.
 -- Only drop derived objects, then repopulate grants in the same transaction.
 DROP TRIGGER IF EXISTS grant_chat_insert;
 DROP TRIGGER IF EXISTS grant_chat_update;
@@ -10,4 +10,7 @@ DROP VIEW IF EXISTS imported_members;
 DROP VIEW IF EXISTS grant_inputs;
 DROP VIEW IF EXISTS authorized_conversations;
 DROP VIEW IF EXISTS active_conversations;
-DROP TABLE IF EXISTS conversation_grants;
+DROP TRIGGER IF EXISTS grant_invite;
+DROP TRIGGER IF EXISTS grant_role;
+DROP TRIGGER IF EXISTS grant_revoke;
+DROP VIEW IF EXISTS workspace_access;

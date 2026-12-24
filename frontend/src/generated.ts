@@ -638,12 +638,11 @@ export type Project = {
   id: string;
   machineIds: Array<string>;
   managedWorkspace: boolean;
-  memberIds: Array<string>;
   name: string;
   operation: ProjectOperation | null;
   ownerId: string;
+  permission: string | null;
   poolIds: Array<string>;
-  readOnlyMemberIds: Array<string>;
   repositoryCheckoutPaths: Array<string>;
   repositoryId: string;
   repositoryName: string;

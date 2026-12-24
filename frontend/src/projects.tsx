@@ -109,7 +109,7 @@ function projectInput(value: Record<string, unknown>) {
     executionTarget,
     checkoutPathsText,
     ownerId: _owner,
-    readOnlyMemberIds: _readOnly,
+    permission: _permission,
     archived: _archived,
     archivePending: _pending,
     operation: _operation,
@@ -487,8 +487,7 @@ export function ProjectView({ projectId }: { projectId: string }) {
       : selectedAgent?.id;
 
   const owner = user?.id === (data.project.ownerId || "initial-admin");
-  const readOnly =
-    !owner && (data.project.readOnlyMemberIds ?? []).includes(user?.id ?? "");
+  const readOnly = data.project.permission === "reader";
 
   if (data.project.archived) {
     return (

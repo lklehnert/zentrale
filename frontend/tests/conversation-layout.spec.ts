@@ -220,7 +220,7 @@ test("a read-only project shows the current thread and its running jobs without 
   const shared = {
     ...project,
     ownerId: "initial-admin",
-    readOnlyMemberIds: [viewer.id],
+    permission: "reader",
   };
   const running = { ...agent, status: "running" };
   await page.routeWebSocket("**/events?*", () => {});

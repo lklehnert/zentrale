@@ -13,17 +13,12 @@ import (
 )
 
 func (server *Server) visibleProject(user domain.User, id string) (map[string]any, bool, error) {
-	var project domain.Project
-	err := server.Store.Load("project", id, &project)
-	deleting := errors.Is(err, sql.ErrNoRows)
-	if deleting {
-		err = server.Store.Load("project_deletion", id, &project)
-	}
-	if err != nil || !canSeeProject(user, project) {
+	project, access, deleting, err := server.Store.WorkspaceForUser(user.ID, id, true)
+	if err != nil {
 		return nil, false, errProjectUnavailable
 	}
 	row := mapOf(project)
-	row["id"] = id
+	row["permission"] = access.Permission
 	if deleting {
 		row["_deleting"] = true
 	}
@@ -49,7 +44,6 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 			return value, errors.New("project creation is not enabled for this account")
 		}
 		value.OwnerID = user.ID
-		value.MemberIDs, value.ReadOnlyMemberIDs = nil, nil
 	default:
 		return value, loadErr
 	}
@@ -128,32 +122,22 @@ var (
 	errProjectReadOnly    = errors.New("project is shared read-only")
 )
 
-func canSeeProject(user domain.User, project domain.Project) bool {
-	return project.HasMember(user.ID)
-}
-
-// projectAccess keeps project viewing, changing settings, and starting remote
-// work distinct. An application administrator is not automatically a member.
+// Shared filesystems can outlive any one conversation.
 func (server *Server) projectAccess(user domain.User, id string, write, ownerOnly bool) error {
-	var project domain.Project
-	if err := server.Store.Load("project", id, &project); err != nil || !canSeeProject(user, project) {
+	_, access, _, err := server.Store.WorkspaceForUser(user.ID, id, false)
+	if err != nil {
 		return errProjectUnavailable
 	}
-	project.ID = id
-	if ownerOnly && project.Owner() != user.ID {
+	if ownerOnly && access.Permission != "owner" {
 		return errProjectOwner
 	}
-	return server.checkProjectWrite(user, project, write)
-}
-
-func (server *Server) checkProjectWrite(user domain.User, project domain.Project, write bool) error {
-	if write && project.Archived {
+	if write && access.Archived {
 		return errProjectArchived
 	}
-	if write && !project.CanWrite(user.ID) {
+	if write && !access.CanWrite() {
 		return errProjectReadOnly
 	}
-	if write && server.Engine.ProjectOperation(project.ID).Active {
+	if write && server.Engine.ProjectOperation(id).Active {
 		return errors.New("a project operation is in progress")
 	}
 	return nil

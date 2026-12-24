@@ -111,6 +111,7 @@ func (builder *schemaBuilder) output(goType reflect.Type) graphql.Output {
 	}
 
 	if goType == reflect.TypeFor[domain.Project]() {
+		fields["permission"] = &graphql.Field{Type: graphql.String}
 		fields["operation"] = &graphql.Field{
 			Type: builder.output(reflect.TypeFor[domain.ProjectOperation]()),
 			Resolve: func(params graphql.ResolveParams) (any, error) {
@@ -217,7 +218,7 @@ func (builder *schemaBuilder) input(goType reflect.Type) graphql.Input {
 	for index := 0; index < goType.NumField(); index++ {
 		field := goType.Field(index)
 		name := strings.Split(field.Tag.Get("json"), ",")[0]
-		if goType == resourceTypes["project"] && (name == "ownerId" || name == "memberIds" || name == "readOnlyMemberIds" || name == "archived") {
+		if goType == resourceTypes["project"] && (name == "ownerId" || name == "archived") {
 			continue
 		}
 		if goType == reflect.TypeFor[agent.ShortChatEmailSettings]() && (name == "passwordSet" || name == "smtpPasswordSet") {

@@ -10,10 +10,48 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
-const projectMembership = `(
-	coalesce(nullif(json_extract(data, '$.ownerId'), ''), ?) = ?
-	OR EXISTS(SELECT 1 FROM json_each(shared_workspaces.data, '$.memberIds') WHERE value=?)
-)`
+// WorkspaceForUser resolves access to the shared filesystem in one snapshot.
+// No UI or policy decision depends on membership fields in a document.
+func (i *Instance) WorkspaceForUser(user, id string, includeDeleting bool) (domain.Project, ConversationAccess, bool, error) {
+	var p domain.Project
+	var access ConversationAccess
+	var deleting bool
+	var data []byte
+	err := i.readDB().QueryRow(`SELECT p.data,g.permission,p.kind='project_deletion'
+        FROM workspace_access g JOIN shared_workspaces p ON p.kind=g.kind AND p.id=g.group_id
+        WHERE g.user_id=? AND p.id=? AND (p.kind='project' OR ?) ORDER BY p.kind LIMIT 1`, user, id, includeDeleting).Scan(&data, &access.Permission, &deleting)
+	if err == nil {
+		err = json.Unmarshal(data, &p)
+	}
+	access.Archived = p.Archived
+	p.ID = id
+	return p, access, deleting, err
+}
+
+func (i *Instance) HasRecipients(id string, editorsOnly bool) (bool, error) {
+	var shared bool
+	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_recipients
+        WHERE group_id=? AND (permission='editor' OR NOT ?))`, id, editorsOnly).Scan(&shared)
+	return shared, err
+}
+
+func (i *Instance) Recipients(id, owner string) ([]map[string]any, error) {
+	return i.queryResources(`SELECT json_object('name',u.name,'username',u.username,
+        'readOnly',json(iif(r.permission='reader','true','false')))
+        FROM conversation_recipients r JOIN users u ON u.id=r.user_id
+        JOIN workspace_access g ON g.kind='project' AND g.group_id=r.group_id AND g.permission='owner'
+        WHERE r.group_id=? AND g.user_id=? AND r.user_id<>g.user_id ORDER BY u.username`, id, owner)
+}
+
+func (i *Instance) SetRecipient(id, user, permission string) error {
+	if permission == "" {
+		_, err := i.db.Exec("DELETE FROM conversation_recipients WHERE group_id=? AND user_id=?", id, user)
+		return err
+	}
+	_, err := i.db.Exec(`INSERT INTO conversation_recipients(group_id,user_id,permission) VALUES (?,?,?)
+      ON CONFLICT(group_id,user_id) DO UPDATE SET permission=excluded.permission`, id, user, permission)
+	return err
+}
 
 // UserProjects pages only projects visible to this account. Filtering before
 // pagination keeps other users' projects out of both the rows and their count.
@@ -27,10 +65,10 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM shared_workspaces
-		WHERE kind IN ('project','project_deletion') AND ` + projectMembership + `
-		ORDER BY created_at,id LIMIT ? OFFSET ?`
-	args = append(args, domain.InitialUserID, userID, userID, limit, offset)
+	query := `SELECT json_set(` + projection + `,'$.permission',g.permission) FROM shared_workspaces p
+        JOIN workspace_access g ON g.group_id=p.id AND g.kind=p.kind
+        WHERE g.user_id=? ORDER BY p.created_at,p.id LIMIT ? OFFSET ?`
+	args = append(args, userID, limit, offset)
 	return i.queryResources(query, args...)
 }
 
@@ -224,11 +262,7 @@ func (i *Instance) ProjectActivityCandidates(userID string) ([]map[string]any, e
 		return nil, errors.New("invalid project activity listing")
 	}
 
-	return i.queryResources(`SELECT json_object('id',a.id,'projectId',p.id,'status',json_extract(a.data,'$.status'))
-		FROM conversations AS a JOIN shared_workspaces AS p ON p.kind='project' AND p.id=a.parent_id
-		WHERE a.kind='agent' AND json_extract(a.data,'$.status') IN ('running','interrupted')
-		AND coalesce(json_extract(p.data,'$.archived'),0)=0 AND (
-			coalesce(nullif(json_extract(p.data,'$.ownerId'), ''), ?) = ?
-			OR EXISTS(SELECT 1 FROM json_each(p.data, '$.memberIds') WHERE value=?)
-		)`, domain.InitialUserID, userID, userID)
+	return i.queryResources(`SELECT json_object('id',id,'projectId',parent_id,'status',state)
+        FROM authorized_conversations WHERE user_id=? AND parent_id<>'' AND state IN ('running','interrupted')
+        AND coalesce(workspace->>'archived',0)=0`, userID)
 }

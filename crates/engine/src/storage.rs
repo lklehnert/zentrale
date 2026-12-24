@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -95,9 +95,21 @@ pub fn schema() -> Value {
     ddl.push_str(include_str!("grants.sql"));
     let defaults = include_str!("import_defaults.sql");
     let mut upgrades = BTreeMap::new();
-    for version in 2..=4 {
-        let before = include_str!("upgrade_grants.sql");
-        let mut after=String::from("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs;");
+    let invites = include_str!("import_recipients.sql");
+    for version in 2..VERSION {
+        let mut before = include_str!("upgrade_grants.sql").to_owned();
+        if version == 5 {
+            before.push_str(
+                "CREATE TEMP TABLE previous_grants AS SELECT * FROM conversation_grants;",
+            );
+        }
+        before.push_str("DROP TABLE IF EXISTS conversation_grants;");
+        let mut after = invites.to_owned();
+        if version == 5 {
+            after.push_str("DELETE FROM conversation_grants; INSERT INTO conversation_grants SELECT * FROM previous_grants; DROP TABLE previous_grants;");
+        } else {
+            after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs WHERE permission='owner';");
+        }
         if version < 4 {
             after.push_str(defaults);
         }
@@ -107,7 +119,7 @@ pub fn schema() -> Value {
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "exportThreads":include_str!("export_threads.sql"),
-        "importGrants":format!("{}{defaults}",include_str!("import_grants.sql")),
+        "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,
     })
 }

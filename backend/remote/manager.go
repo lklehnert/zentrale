@@ -381,7 +381,11 @@ func (manager *Manager) projectCandidates(project domain.Project) ([]machineCand
 		candidates = poolCandidates(pool)
 	}
 
-	if project.RequiresTenantIsolation() {
+	shared, err := manager.Connector.Store.HasRecipients(project.ID, true)
+	if err != nil {
+		return nil, err
+	}
+	if project.Owner() != domain.InitialUserID || shared {
 		return manager.isolatedProjectCandidates(project, candidates)
 	}
 

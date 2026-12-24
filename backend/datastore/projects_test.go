@@ -291,8 +291,8 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	group := domain.Project{ID: "group", OwnerID: "owner", MemberIDs: []string{"reader", "editor", "reader"}, ReadOnlyMemberIDs: []string{"reader"}}
-	if err := store.Save("project", group.ID, "", group); err != nil {
+	group := map[string]any{"id": "group", "ownerId": "owner", "memberIds": []string{"reader", "editor", "reader"}, "readOnlyMemberIds": []string{"reader"}}
+	if err := store.Save("project", "group", "", group); err != nil {
 		t.Fatal(err)
 	}
 	want := func(id, user, permission string, write bool) {
@@ -306,7 +306,7 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 			t.Fatalf("access for %s on %s: %v %v", user, id, access, err)
 		}
 	}
-	want("a", "reader", "reader", false)
+	want("a", "reader", "", false) // Raw JSON grants nothing on a current database.
 	if _, err := store.db.Exec("DROP TABLE conversation_grants; PRAGMA user_version=2"); err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,14 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 		want(id, "reader", "reader", false)
 		want(id, domain.InitialUserID, "", false)
 	}
-	if err := store.Patch("project", "group", map[string]any{"memberIds": []string{"editor"}, "readOnlyMemberIds": []string{"editor"}}); err != nil {
+	if err := store.SetRecipient("group", "editor", "reader"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecipient("group", "reader", ""); err != nil {
+		t.Fatal(err)
+	}
+	// A stale client saving a complete document cannot reinstate old grants.
+	if err := store.Save("project", "group", "", group); err != nil {
 		t.Fatal(err)
 	}
 	want("a", "editor", "reader", false)
@@ -413,5 +420,38 @@ func TestExportRejectsMissingGrantsAndCycles(t *testing.T) {
 		} else {
 			check(0)
 		}
+	}
+}
+
+func TestGrantUpgradePreservesIndividualRevocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v5.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`
+        INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','w','{"ownerId":"owner","memberIds":["viewer"],"readOnlyMemberIds":["viewer"]}');
+        INSERT INTO conversations(kind,id,parent_id,data) VALUES
+          ('agent','a','w','{"id":"a","projectId":"w"}'),('agent','b','w','{"id":"b","projectId":"w"}');
+        INSERT INTO conversation_grants VALUES ('b','viewer','reader');
+        PRAGMA user_version=5;`); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.ConversationHeader("viewer", "a", ""); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("missing individual grant was restored", err)
+		}
+		if _, access, err := store.ConversationHeader("viewer", "b", ""); err != nil || access.Permission != "reader" {
+			t.Fatal(access, err)
+		}
+		if _, err := store.db.Exec(`UPDATE shared_workspaces SET data=json_set(data,'$.name','updated') WHERE id='w'`); err != nil {
+			t.Fatal(err)
+		}
+		store.Close()
 	}
 }

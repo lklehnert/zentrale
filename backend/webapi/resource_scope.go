@@ -106,8 +106,8 @@ func (server *Server) modelCatalogOwner(user domain.User, projectID string) (str
 	if projectID == "" {
 		return user.ID, nil
 	}
-	var project domain.Project
-	if err := server.Store.Load("project", projectID, &project); err != nil || !project.CanWrite(user.ID) {
+	project, access, _, err := server.Store.WorkspaceForUser(user.ID, projectID, false)
+	if err != nil || !access.CanWrite() {
 		return "", errProjectUnavailable
 	}
 	return project.Owner(), nil

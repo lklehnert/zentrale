@@ -221,8 +221,7 @@ func (engine *Engine) SaveProjectContext(ctx context.Context, project domain.Pro
 		if project.OwnerID != "" && previous.Owner() != project.OwnerID {
 			return project, errors.New("project owner required")
 		}
-		project.OwnerID, project.MemberIDs, project.Archived = previous.Owner(), previous.MemberIDs, previous.Archived
-		project.ReadOnlyMemberIDs = previous.ReadOnlyMemberIDs
+		project.OwnerID, project.Archived = previous.Owner(), previous.Archived
 		if project.Archived {
 			return project, errors.New("project is archived")
 		}

@@ -51,7 +51,11 @@ func (engine *Engine) githubSources(projectID string) (domain.Project, []domain.
 	if err := engine.Store.Load("project", projectID, &project); err != nil {
 		return project, nil, err
 	}
-	if len(project.MemberIDs) != 0 || project.Archived {
+	shared, err := engine.Store.HasRecipients(projectID, false)
+	if err != nil {
+		return project, nil, err
+	}
+	if shared || project.Archived {
 		return project, nil, nil
 	}
 	rows, err := engine.listAll("source", &projectID)

@@ -1,10 +1,7 @@
 // Package domain defines the resources shared by the harness and its API.
 package domain
 
-import (
-	"slices"
-	"time"
-)
+import "time"
 
 // Storage roots expose only a managed subdirectory of the current project.
 type StorageVolume struct {
@@ -98,12 +95,10 @@ type Project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 
-	OwnerID           string   `json:"ownerId,omitempty"`
-	MemberIDs         []string `json:"memberIds,omitempty"`
-	ReadOnlyMemberIDs []string `json:"readOnlyMemberIds,omitempty"`
-	Emoji             string   `json:"emoji,omitempty"`
-	Archived          bool     `json:"archived,omitempty"`
-	ArchivePending    bool     `json:"archivePending,omitempty"`
+	OwnerID        string `json:"ownerId,omitempty"`
+	Emoji          string `json:"emoji,omitempty"`
+	Archived       bool   `json:"archived,omitempty"`
+	ArchivePending bool   `json:"archivePending,omitempty"`
 
 	Directory  string   `json:"directory"`
 	MachineIDs []string `json:"machineIds"`
@@ -125,27 +120,6 @@ func (project Project) Owner() string {
 		return InitialUserID
 	}
 	return project.OwnerID
-}
-
-func (project Project) HasMember(userID string) bool {
-	return userID != "" && (userID == project.Owner() || slices.Contains(project.MemberIDs, userID))
-}
-
-func (project Project) CanWrite(userID string) bool {
-	return project.HasMember(userID) && !project.Archived &&
-		(userID == project.Owner() || !slices.Contains(project.ReadOnlyMemberIDs, userID))
-}
-
-func (project Project) RequiresTenantIsolation() bool {
-	if project.Owner() != InitialUserID {
-		return true
-	}
-	for _, id := range project.MemberIDs {
-		if !slices.Contains(project.ReadOnlyMemberIDs, id) {
-			return true
-		}
-	}
-	return false
 }
 
 // Provider stores a connection/account. Model selection belongs to ModelChoice.

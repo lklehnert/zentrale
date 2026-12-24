@@ -114,8 +114,7 @@ function Navigation({
   const project = composeInProject
     ? projectList.data?.projects?.find((item) => item.id === projectId)
     : undefined;
-  const canComposeInProject =
-    project && canWriteSidebarProject(project, user?.id ?? "");
+  const canComposeInProject = project && canWriteSidebarProject(project);
   const palette = useContext(PaletteContext);
   const collapsed = sidebar.collapsed && !sidebar.compact;
 

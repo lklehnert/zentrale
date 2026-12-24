@@ -153,8 +153,8 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			user := state(params.Context).user
 			if id, _ := params.Args["projectId"].(string); id != "" {
-				var project domain.Project
-				if err := server.Store.LoadFields("project", id, &project, []string{"ownerId", "memberIds"}); err != nil || !canSeeProject(user, project) {
+				project, _, _, err := server.Store.WorkspaceForUser(user.ID, id, false)
+				if err != nil {
 					return nil, errProjectUnavailable
 				}
 				defaults, err := server.Engine.EffectiveProjectModelDefaults(project.Owner(), user.ID)

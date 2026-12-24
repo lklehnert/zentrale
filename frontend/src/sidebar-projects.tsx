@@ -14,24 +14,21 @@ import { Failure, useAction } from "./ui";
 
 type SidebarProject = Pick<
   Project,
-  "id" | "name" | "archived" | "emoji" | "readOnlyMemberIds" | "operation"
+  "id" | "name" | "archived" | "emoji" | "permission" | "operation"
 >;
 
 export function useSidebarProjects() {
   // Keep the sidebar independent of the conversation and machine configuration.
   return useQuery<{ projects: SidebarProject[] }>(
-    `query { projects(limit:500) { id name emoji archived readOnlyMemberIds operation { active } } }`,
+    `query { projects(limit:500) { id name emoji archived permission operation { active } } }`,
   );
 }
 
-export function canWriteSidebarProject(
-  project: SidebarProject,
-  userId: string,
-) {
+export function canWriteSidebarProject(project: SidebarProject) {
   return (
     !project.archived &&
     !project.operation?.active &&
-    !project.readOnlyMemberIds?.includes(userId)
+    project.permission !== "reader"
   );
 }
 
@@ -333,7 +330,7 @@ export function SidebarProjects({
                 {open && (
                   <SidebarConversations
                     projectId={project.id}
-                    canWrite={canWriteSidebarProject(project, userId)}
+                    canWrite={canWriteSidebarProject(project)}
                     onNavigate={onNavigate}
                     blocked={project.operation?.active}
                   />

@@ -3,11 +3,9 @@ package webapi
 import (
 	"errors"
 	"reflect"
-	"slices"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/auth"
-	"github.com/lklehnert/zentrale/domain"
 )
 
 type ProjectMember struct {
@@ -31,21 +29,11 @@ func (builder *schemaBuilder) projectMemberFields(queries, mutations graphql.Fie
 		Type: graphql.NewList(builder.output(reflect.TypeFor[ProjectMember]())),
 		Args: gitStringArgs("projectId"),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			var project domain.Project
-			if err := server.Store.Load("project", params.Args["projectId"].(string), &project); err != nil ||
-				project.Owner() != state(params.Context).user.ID {
+			id, user := params.Args["projectId"].(string), state(params.Context).user
+			if err := server.projectAccess(user, id, false, true); err != nil {
 				return nil, errProjectUnavailable
 			}
-
-			members := make([]ProjectMember, 0, len(project.MemberIDs))
-			for _, id := range project.MemberIDs {
-				account, err := server.Store.UserAccount(id)
-				if err != nil {
-					return nil, err
-				}
-				members = append(members, ProjectMember{Username: account.Username, Name: account.Name, ReadOnly: slices.Contains(project.ReadOnlyMemberIDs, id)})
-			}
-			return mapList(members), nil
+			return server.Store.Recipients(id, user.ID)
 		}),
 	}
 

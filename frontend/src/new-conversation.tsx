@@ -31,7 +31,7 @@ export function NewConversation({
   const user = useSessionUser();
   const admin = user?.role === "admin";
   const { data, error, loading } = useQuery<Pick<Config, "projects">>(`{
-    projects(limit:500){id name archived readOnlyMemberIds operation { active }}
+    projects(limit:500){id name archived permission operation { active }}
   }`);
   const [selected, setSelected] = useState(projectId);
   const [models, setModels] = useState<{
@@ -47,7 +47,7 @@ export function NewConversation({
     (project) =>
       !project.archived &&
       !project.operation?.active &&
-      !project.readOnlyMemberIds?.includes(user?.id ?? ""),
+      project.permission !== "reader",
   );
   const selectedID = selected || (projects.length === 1 ? projects[0].id : "");
   const permittedID = projects.some((project) => project.id === selectedID)

@@ -115,6 +115,7 @@ func TestImportSQLite(t *testing.T) {
 	}
 	for _, sql := range []string{
 		"SELECT count(*) FROM sqlite_schema WHERE name='resources'",
+		`SELECT count(*) FROM shared_workspaces WHERE json_type(data,'$.memberIds') IS NOT NULL OR json_type(data,'$.readOnlyMemberIds') IS NOT NULL`,
 		"SELECT count(*) FROM pragma_foreign_key_check",
 	} {
 		var n int
@@ -167,16 +168,17 @@ func TestImportSQLite(t *testing.T) {
 }
 
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "ambiguous target", "invalid retention", "link", "already current"} {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "ambiguous target", "malformed permissions", "invalid retention", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
-				"ambiguous target":    `INSERT INTO settings VALUES ('short_chat_execution','{"local":true,"machineId":"m"}');`,
-				"invalid retention":   `INSERT INTO settings VALUES ('short_chat_execution','{"retentionDays":-1}');`,
-				"invalid policy":      "INSERT INTO settings VALUES ('model_presets:chat','{broken');",
-				"unrecognized table":  "CREATE TABLE other(id TEXT);",
-				"unrecognized column": "ALTER TABLE resources ADD COLUMN secret TEXT;",
-				"already current":     "PRAGMA user_version=2;",
+				"malformed permissions": `UPDATE resources SET data=json_set(data,'$.readOnlyMemberIds','r') WHERE id='shared';`,
+				"ambiguous target":      `INSERT INTO settings VALUES ('short_chat_execution','{"local":true,"machineId":"m"}');`,
+				"invalid retention":     `INSERT INTO settings VALUES ('short_chat_execution','{"retentionDays":-1}');`,
+				"invalid policy":        "INSERT INTO settings VALUES ('model_presets:chat','{broken');",
+				"unrecognized table":    "CREATE TABLE other(id TEXT);",
+				"unrecognized column":   "ALTER TABLE resources ADD COLUMN secret TEXT;",
+				"already current":       "PRAGMA user_version=2;",
 			}[name])
 			var err error
 			switch name {

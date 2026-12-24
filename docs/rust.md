@@ -139,19 +139,22 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 5 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 6 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 through 4 in a transaction. Retention and
+row. The server upgrades schemas 2 through 5 in a transaction. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per
 conversation and account, including owners. The same indexed lookup protects direct links,
-sidebar, exports and writes. The GPUI client receives its own permission
-and archive status. The compatibility adapter in grants.sql synchronizes
-existing group changes in the same transaction, including revocations.
+sidebar, exports and writes. Each client receives its own permission and archive status.
+The migration converts historical membership arrays once into typed invitations
+and removes the arrays. Only the owner can list recipients. An invitation to a
+shared filesystem applies to the conversations using it. Changes and revocations
+update the affected grants in the same transaction. Normal metadata writes can
+no longer grant access. Schema 5 upgrades preserve per-conversation revocations.
 Model releases are unique per scope, provider and model. A default effort
 is a preference on that row. The importer preserves the original
 documents separately in `imported_settings`. An empty configured policy
