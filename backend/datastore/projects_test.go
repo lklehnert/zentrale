@@ -455,3 +455,59 @@ func TestGrantUpgradePreservesIndividualRevocation(t *testing.T) {
 		store.Close()
 	}
 }
+
+func TestSharedEnvironmentRequiresAllConversationGrants(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save("project", "g", "", domain.Project{ID: "g", OwnerID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRecipient("g", "member", "editor"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		if err := store.Save("agent", id, "g", domain.Agent{ID: id, ProjectID: "g", Role: "main"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(user, agent string, want bool) {
+		t.Helper()
+		access, err := store.EnvironmentAccess(user, "g", agent)
+		if (err == nil && access.CanWrite()) != want {
+			t.Fatalf("%q %q: %+v %v", user, agent, access, err)
+		}
+	}
+	check("member", "a", true)
+	check("member", "", true)
+	check("member", "outside", false)
+	check("other", "a", false)
+	for _, q := range []string{
+		"UPDATE conversation_grants SET permission='reader' WHERE conversation_id='a' AND user_id='member'",
+		"DELETE FROM conversation_grants WHERE conversation_id='a' AND user_id='member'",
+	} {
+		if _, err := store.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+		check("member", "a", false)
+		check("member", "b", false)
+		check("member", "", false)
+		check("u", "a", true)
+		if _, access, err := store.ConversationHeader("member", "b", "g"); err != nil || !access.CanWrite() {
+			t.Fatal(access, err)
+		}
+	}
+	agent, _, err := store.ConversationHeader("member", "", "g")
+	if err != nil || agent.ID != "b" {
+		t.Fatal(agent, err)
+	}
+	for offset, want := range []string{"b", "c"} {
+		before := store.ReadQueryCount()
+		page, err := store.UserConversations("member", "g", 1, offset, []string{"id"}, nil)
+		if err != nil || len(page) != 1 || page[0]["id"] != want || store.ReadQueryCount()-before != 1 {
+			t.Fatal(page, err)
+		}
+	}
+}

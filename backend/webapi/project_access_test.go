@@ -294,3 +294,34 @@ func TestConversationCapabilitiesStayWithOwnerAndRespectGrants(t *testing.T) {
 	rejectSettings(t, bob, choose, map[string]any{"id": id, "target": "pool:farm"})
 	requireData(t, bob.query(t, choose, map[string]any{"id": id, "target": ""}))
 }
+
+func TestWorkspaceRoutesCheckConversationBeforeProvisioning(t *testing.T) {
+	f := newAPIFixture(t)
+	requireData(t, f.query(t, `mutation {setup(username:"alice",password:"correct test password",commitIdentity:{name:"Alice",email:"alice@example.org"})}`, nil))
+	seedAccessibleProject(t, f.engine.Store, "a", "one")
+	seedAccessibleProject(t, f.engine.Store, "b", "two")
+	requireData(t, f.query(t, `{editorSession(projectId:"a",agentId:"one"){id}}`, nil))
+	for _, query := range []string{
+		`{editorSession(projectId:"a",agentId:"two"){id}}`,
+		`mutation {startEditor(projectId:"a",agentId:"two"){error}}`,
+	} {
+		if f.query(t, query, nil)["errors"] == nil {
+			t.Fatalf("cross-workspace selection: %s", query)
+		}
+	}
+	for id, want := range map[string]int{"one": 200, "two": 404, "missing": 404, "": 200} {
+		req, err := http.NewRequest("POST", f.server.URL+"/terminal/a?agent="+id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", f.server.URL)
+		resp, err := f.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("agent %q probe: %d want %d", id, resp.StatusCode, want)
+		}
+	}
+}

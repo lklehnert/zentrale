@@ -165,7 +165,7 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 				"id", "name", "role", "status", "parentId", "approverId", "projectId",
 				"providerId", "modelId", "machineId", "error", "contextStart",
 			}
-			rows, err := server.Store.ListFields("agent", &projectID, 500, 0, agentFields)
+			rows, err := server.Store.UserConversations(state(params.Context).user.ID, projectID, 500, 0, agentFields, nil)
 			if err != nil {
 				return nil, err
 			}

@@ -28,6 +28,12 @@ func (i *Instance) WorkspaceForUser(user, id string, includeDeleting bool) (doma
 	return p, access, deleting, err
 }
 
+func (i *Instance) EnvironmentAccess(user, group, agent string) (ConversationAccess, error) {
+	var access ConversationAccess
+	err := i.readDB().QueryRow(layout.Environment, user, group, agent).Scan(&access.Permission, &access.Archived)
+	return access, err
+}
+
 func (i *Instance) HasRecipients(id string, editorsOnly bool) (bool, error) {
 	var shared bool
 	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_recipients
@@ -97,8 +103,10 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, Co
         a.permission,
         coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name',''),coalesce(a.workspace->>'directory','')
     ` + conversationAccess + ` AND a.id=coalesce(nullif(?2,''),(
-        SELECT id FROM conversations INDEXED BY conversation_main WHERE kind='agent'
-        AND parent_id=?3 AND role='main' ORDER BY created_at,id LIMIT 1))
+        SELECT c.id FROM conversations c INDEXED BY conversation_main
+        JOIN conversation_grants r ON r.conversation_id=c.id AND r.user_id=?1
+        WHERE c.kind='agent' AND c.valid_owner=1 AND c.parent_id=?3 AND c.role='main'
+        ORDER BY c.created_at,c.id LIMIT 1))
     AND (?3='' OR a.parent_id=?3)`
 	var raw []byte
 	if err := i.readDB().QueryRow(query, user, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
@@ -172,16 +180,25 @@ func (i *Instance) ProjectHasModel(projectID, providerID, modelID string) (bool,
 }
 
 func (i *Instance) ShortChats(userID string, limit, offset int, fields []string, pinned *bool) ([]map[string]any, error) {
+	return i.UserConversations(userID, "", limit, offset, fields, pinned)
+}
+
+// Filter grants before pagination, including for links from older clients.
+func (i *Instance) UserConversations(userID, group string, limit, offset int, fields []string, pinned *bool) ([]map[string]any, error) {
 	if userID == "" || offset < 0 {
-		return nil, errors.New("invalid short chat listing")
+		return nil, errors.New("invalid conversation listing")
 	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM authorized_conversations a WHERE parent_id='' AND user_id=? AND permission='owner'`
-	args = append(args, userID)
+	query := `SELECT ` + projection + ` FROM authorized_conversations a WHERE parent_id=? AND user_id=?`
+	args = append(args, group, userID)
+	if group != "" {
+		return i.queryResources(query+` ORDER BY created_at,id LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	}
+	query += ` AND permission='owner'`
 	if pinned != nil {
 		query += ` AND pinned=?`
 		args = append(args, *pinned)

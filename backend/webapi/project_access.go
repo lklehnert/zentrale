@@ -9,6 +9,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/labstack/echo/v4"
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -71,7 +72,16 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	for _, name := range []string{"sources", "agents", "projectMove"} {
 		server.projectField(queries[name], "projectId", false, false, false)
 	}
-	server.projectField(queries["editorSession"], "projectId", false, true, false)
+	for _, field := range []*graphql.Field{queries["editorSession"], mutations["startEditor"], mutations["stopEditor"]} {
+		resolve := field.Resolve
+		field.Resolve = authenticated(func(p graphql.ResolveParams) (any, error) {
+			agent, _ := p.Args["agentId"].(string)
+			if err := server.environmentAccess(state(p.Context).user, p.Args["projectId"].(string), agent); err != nil {
+				return nil, err
+			}
+			return resolve(p)
+		})
+	}
 	server.projectField(queries["agent"], "id", true, false, false)
 	server.agentResourceField(queries["job"], "job", false)
 	server.agentResourceField(mutations["stopJob"], "job", true)
@@ -84,9 +94,7 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	} {
 		server.projectField(queries[name], "agentId", true, false, false)
 	}
-	for _, name := range []string{"createAgent", "startEditor", "stopEditor"} {
-		server.projectField(mutations[name], "projectId", false, true, false)
-	}
+	server.projectField(mutations["createAgent"], "projectId", false, true, false)
 	for _, name := range []string{"resetProjectVM", "connectRepository"} {
 		server.projectField(mutations[name], "projectId", false, true, true)
 	}
@@ -131,16 +139,15 @@ func (server *Server) projectAccess(user domain.User, id string, write, ownerOnl
 	if ownerOnly && access.Permission != "owner" {
 		return errProjectOwner
 	}
-	if write && access.Archived {
-		return errProjectArchived
+	return server.checkAccess(access, id, write)
+}
+
+func (server *Server) environmentAccess(user domain.User, group, id string) error {
+	access, err := server.Store.EnvironmentAccess(user.ID, group, id)
+	if err != nil {
+		return errProjectUnavailable
 	}
-	if write && !access.CanWrite() {
-		return errProjectReadOnly
-	}
-	if write && server.Engine.ProjectOperation(id).Active {
-		return errors.New("a project operation is in progress")
-	}
-	return nil
+	return server.checkAccess(access, group, true)
 }
 
 func (server *Server) agentAccess(user domain.User, id string, write bool) error {
@@ -154,13 +161,17 @@ func (server *Server) conversationAccess(user domain.User, id string, write, wor
 	if err != nil || workspace && agent.ProjectID == "" {
 		return errProjectUnavailable
 	}
+	return server.checkAccess(access, agent.ProjectID, write)
+}
+
+func (server *Server) checkAccess(access datastore.ConversationAccess, group string, write bool) error {
 	if write && access.Archived {
 		return errProjectArchived
 	}
 	if write && !access.CanWrite() {
 		return errProjectReadOnly
 	}
-	if write && agent.ProjectID != "" && server.Engine.ProjectOperation(agent.ProjectID).Active {
+	if write && group != "" && server.Engine.ProjectOperation(group).Active {
 		return errors.New("a project operation is in progress")
 	}
 	return nil
@@ -176,7 +187,11 @@ func (server *Server) projectURLAccess(request echo.Context, parameter string, a
 	if agentID {
 		err = server.agentAccess(user, id, write)
 	} else {
-		err = server.projectAccess(user, id, write, false)
+		var agent string
+		if request.Param("session") == "" {
+			agent = request.QueryParam("agent")
+		}
+		err = server.environmentAccess(user, id, agent)
 	}
 	if err != nil {
 		return echo.ErrNotFound
@@ -196,7 +211,7 @@ func (server *Server) projectURL(parameter string, agentID, write bool) echo.Mid
 				defer unsubscribe()
 				stillWritable := func() bool {
 					user, ok := server.Auth.User(token)
-					return ok && server.projectAccess(user, id, true, false) == nil
+					return ok && server.environmentAccess(user, id, "") == nil
 				}
 				if !stillWritable() {
 					return echo.ErrNotFound

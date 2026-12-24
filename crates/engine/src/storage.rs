@@ -119,6 +119,7 @@ pub fn schema() -> Value {
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "seed":include_str!("seed.sql"),
+        "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
         "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,

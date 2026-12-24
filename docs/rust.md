@@ -164,6 +164,10 @@ and removes the arrays. Only the owner can list recipients. An invitation to a
 shared filesystem applies to the conversations using it. Changes and revocations
 update the affected grants in the same transaction. Normal metadata writes can
 no longer grant access. Schema 5 upgrades preserve per-conversation revocations.
+Older links and paginated lists select only conversations visible to the caller.
+A terminal, editor, preview or direct file download in a legacy shared filesystem
+can expose files from all of its chats. These operations require write access
+across the entire group. Reading an individual transcript still uses its own grant.
 Model releases are unique per scope, provider and model. A default effort
 is a preference on that row. The importer preserves the original
 documents separately in `imported_settings`. An empty configured policy

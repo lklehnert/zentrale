@@ -261,11 +261,11 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
+				} else if kind == "agent" {
+					rows, err = server.Store.UserConversations(state(params.Context).user.ID, *parent, limit, offset, fields, nil)
+					server.applyLiveAgentStatus(rows...)
 				} else {
 					rows, err = server.Store.ListFields(kind, parent, limit, offset, fields)
-				}
-				if kind == "agent" {
-					server.applyLiveAgentStatus(rows...)
 				}
 				if err == nil && kind == "message" {
 					err = server.attachFileChanges(*parent, rows, params.Info)
