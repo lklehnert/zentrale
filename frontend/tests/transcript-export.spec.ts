@@ -74,6 +74,32 @@ for (const short of [false, true]) {
       "**Offline gerendert**\n\n```js\nconsole.log('Test');\n```",
     );
     answer.content += `\n\n[Notizen](/attachments/${current.id}/notes?download=1)`;
+    answer.content +=
+      "\n\n[Verboten](javascript:alert(0)) ![extern](https://example.test/track) <script>x()</script>";
+    answer.activities = [
+      {
+        name: "run_code",
+        arguments: "{}",
+        content: "<b>Ausgabe</b>",
+        justification: "Beispiel",
+        network: false,
+      },
+    ];
+    answer.changes = [
+      {
+        id: "patch",
+        agentId: current.id,
+        messageId: answer.id,
+        path: "src/lib.rs",
+        kind: "update",
+        createdAt: answer.createdAt,
+        added: 1,
+        removed: 1,
+        truncated: false,
+        notice: "",
+        patch: "@@ -10 +21 @@\n-previous\n+<img src=x>\n",
+      },
+    ];
     const call = message("web-call", current.id, "assistant", "");
     call.wire = JSON.stringify([
       {
@@ -215,6 +241,16 @@ for (const short of [false, true]) {
         "href",
         "data:application/octet-stream;base64,bm90ZXM=",
       );
+      await expect(
+        viewer.locator("main script, main img, a[href^='javascript:']"),
+      ).toHaveCount(0);
+      await expect(viewer.locator(".patch .added")).toHaveText("+<img src=x>");
+      await expect(viewer.locator(".patch .added")).toHaveAttribute(
+        "data-lines",
+        /^\s*21\s*$/,
+      );
+      await viewer.getByRole("button", { name: "run_code" }).click();
+      await expect(viewer.getByText("<b>Ausgabe</b>")).toBeVisible();
       const disclosure = viewer.getByRole("button", {
         name: /Webseite abrufen/,
       });

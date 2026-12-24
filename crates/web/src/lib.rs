@@ -5,9 +5,7 @@ mod conversation;
 #[cfg(target_arch = "wasm32")]
 mod forms;
 #[cfg(any(target_arch = "wasm32", test))]
-mod markdown;
-#[cfg(any(target_arch = "wasm32", test))]
-mod patch;
+use zentrale_transcript::markdown;
 #[cfg(any(target_arch = "wasm32", test))]
 mod private;
 #[cfg(target_arch = "wasm32")]

@@ -1,5 +1,5 @@
-//! Package an authenticated snapshot with the same offline viewer as the
-//! original browser. No transcript content can become HTML or script.
+//! Package the authenticated snapshot and embedded Rust viewer as a single file.
+//! The compressed payload stays in an inert data block.
 use super::*;
 use crate::browser::{request_json, window};
 use wasm_bindgen_futures::{JsFuture, spawn_local};

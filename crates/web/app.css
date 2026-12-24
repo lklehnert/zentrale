@@ -1,3 +1,4 @@
+@import url("./patch.css");
 * {
   box-sizing: border-box;
 }
@@ -168,19 +169,6 @@ body.login dialog::backdrop {
   font: 13px/1.55 monospace;
   border-radius: 6px;
 }
-.activity pre.patch { white-space: pre; padding: 8px 0; }
-.patch span { display: block; min-width: 100%; width: max-content; }
-.patch span::before {
-  content: attr(data-lines);
-  display: inline-block;
-  color: #64716e;
-  min-width: 13ch;
-  margin-right: 1.2em;
-  user-select: none;
-}
-.patch .added { background: #dbf6e5; color: #0e4d32; }
-.patch .removed { background: #ffe2db; color: #792d1e; }
-.patch .metadata { color: #305b86; background: #e4effa; }
 .patch button { margin: 10px 12px; }
 .activity dl {
   display: grid;

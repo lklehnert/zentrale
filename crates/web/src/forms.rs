@@ -15,12 +15,7 @@ pub(crate) fn panel() -> HtmlDialogElement {
     element("panel").unchecked_into()
 }
 
-pub(crate) fn append(parent: &Element, tag: &str, text: &str) -> Element {
-    let child = window().document().unwrap().create_element(tag).unwrap();
-    child.set_text_content(Some(text));
-    parent.append_child(&child).unwrap();
-    child
-}
+pub use zentrale_transcript::dom::{append, rows, text};
 
 pub fn close() {
     panel().close();
@@ -481,12 +476,4 @@ pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static
                 .save(),
         }
     })
-}
-
-pub fn text<'a>(item: &'a Value, key: &str) -> &'a str {
-    item[key].as_str().unwrap_or_default()
-}
-
-pub fn rows<'a>(data: &'a Value, key: &str) -> &'a [Value] {
-    data[key].as_array().map_or(&[], Vec::as_slice)
 }

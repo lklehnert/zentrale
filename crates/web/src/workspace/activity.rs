@@ -1,84 +1,13 @@
 use super::*;
-use crate::patch::Coordinates;
 use forms::{append, load, rows, text};
-use web_sys::{Element, HtmlButtonElement};
+use web_sys::Element;
+pub(super) use zentrale_transcript::dom::diff;
+use zentrale_transcript::dom::{activity, block, section};
 
 pub(super) fn panel(title: &str) -> Element {
     let body = Form::new(title, "Schließen", "", json!({})).preview("section");
     body.set_class_name("preview activity");
     body
-}
-
-fn section(parent: &Element, title: &str, open: bool) -> Element {
-    let group = append(parent, "details", "");
-    append(&group, "summary", title);
-    if open {
-        let _ = group.set_attribute("open", "");
-    }
-    group
-}
-
-fn block(parent: &Element, label: &str, value: &str) {
-    if value.is_empty() {
-        return;
-    }
-    if !label.is_empty() {
-        append(parent, "h2", label);
-    }
-    append(parent, "pre", value);
-}
-
-// Preserve line numbers across pages. No markup supplied by a tool is
-// ever interpreted as HTML.
-fn page(parent: &Element, patch: Rc<str>, mut start: usize, mut cursor: Coordinates) {
-    for line in patch[start..].split_inclusive('\n').take(80) {
-        let (class, number) = cursor.line(line);
-        let row = append(parent, "span", line);
-        row.set_class_name(class);
-        let _ = row.set_attribute("data-lines", &number);
-        start += line.len();
-    }
-    if start == patch.len() {
-        return;
-    }
-    let more: HtmlButtonElement = append(parent, "button", "Weitere Zeilen").unchecked_into();
-    more.set_type("button");
-    let action = Closure::once_into_js(move |event: web_sys::Event| {
-        let button: Element = event.current_target().unwrap().unchecked_into();
-        if let Some(parent) = button.parent_element() {
-            button.remove();
-            page(&parent, patch, start, cursor);
-        }
-    });
-    more.set_onclick(Some(action.unchecked_ref()));
-}
-
-pub(super) fn diff(parent: &Element, change: &Value) {
-    let title = format!(
-        "{}   +{}  −{}",
-        text(change, "path"),
-        change["added"],
-        change["removed"]
-    );
-    let group = section(parent, &title, true);
-    let note = match text(change, "notice") {
-        "binary" => "Binärdatei ohne Textvergleich",
-        "too_large" => "Datei zu groß für einen Textvergleich",
-        "unavailable" => "Vorherige Version nicht verfügbar",
-        "directory" => "Verzeichnis entfernt",
-        "worktree_truncated" => "Änderungen werden gekürzt angezeigt",
-        "" if change["truncated"] == true => "Änderungen werden gekürzt angezeigt",
-        other => other,
-    };
-    if !note.is_empty() {
-        append(&group, "p", note);
-    }
-    let patch = text(change, "patch");
-    if !patch.is_empty() {
-        let pre = append(&group, "pre", "");
-        pre.set_class_name("patch");
-        page(&pre, Rc::from(patch), 0, Coordinates::default());
-    }
 }
 
 impl Workspace {
@@ -106,13 +35,7 @@ impl Workspace {
                 block(&group, "", &item.content);
             }
             for entry in &item.activities {
-                let group = section(&body, text(entry, "name"), id.is_some());
-                let why = text(entry, "justification");
-                if !why.is_empty() {
-                    append(&group, "p", why);
-                }
-                block(&group, "Argumente", text(entry, "arguments"));
-                block(&group, "Ausgabe", text(entry, "content"));
+                activity(&body, entry, id.is_some());
             }
             for change in item
                 .changes

@@ -110,8 +110,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Older workspaces retain revision-checked commit and push actions for editors.
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
-  embeds the existing offline viewer. Each thread must have its own access
-  grant. Revoked or unrelated branches are excluded.
+  embeds a standalone Rust WebAssembly viewer. Both clients use the same
+  viewer. It shares Markdown, tool output and diff rendering with GPUI.
+  Each thread must have its own access grant. Revoked or unrelated branches
+  are excluded.
   Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. The Rust client uses `pulldown-cmark` with
   the default HTML and CLI features disabled. It renders HTML as inert text
@@ -121,7 +123,7 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
   releases, personal and global provider accounts, Humanizer destinations, the private model and search provider,
-  machine grants, retention, web search and WireGuard. OIDC records the original application in the
+  machine grants, retention, the knowledge base, file shares, mail, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
 The GPUI view currently uses German. GPUI previews images and plain text in both chat types. It uses the packaged PDF viewer
@@ -188,6 +190,9 @@ make dev
 Run `make engine` before invoking Go commands directly. Rerun it after
 editing the Rust engine. `make web` rebuilds GPUI under `frontend/dist/app`.
 Run it after a standalone Vite build, which replaces the output directory.
+Vite builds the portable viewer with the same Rust toolchain, wasm-bindgen,
+gzip and OpenSSL. Its CSP pins the bootstrap by hash. Offline documents
+use the browser's built-in gzip support and make no network requests on open.
 The container job starts a synthetic catalog server on the container loopback interface and runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file

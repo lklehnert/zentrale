@@ -5839,18 +5839,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "zentrale-transcript"
+version = "0.1.0"
+dependencies = [
+ "pulldown-cmark",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "zentrale-web"
 version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
- "pulldown-cmark",
  "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "zentrale-engine",
+ "zentrale-transcript",
 ]
 
 [[package]]

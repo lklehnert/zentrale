@@ -193,7 +193,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git status --short
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
+          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client curl openssl
+          sh ../crates/web/install-tools.sh
           sh ../crates/engine/build.sh
       - name: Install locked frontend dependencies
         run: npm ci

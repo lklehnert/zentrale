@@ -35,31 +35,28 @@ FROM inference AS inference-test
 COPY deploy/inference/clients.test.mjs deploy/inference/tinfoil-web.test.mjs deploy/inference/test_lebrel.py ./
 RUN --network=none node --test && venv/bin/python -B -m unittest
 
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS wasm
+WORKDIR /src
+COPY crates/web/install-tools.sh crates/web/
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl && sh crates/web/install-tools.sh
+COPY Cargo.lock Cargo.toml ./
+COPY crates/ crates/
+COPY backend/codexproxy/version backend/codexproxy/version
+
+FROM wasm AS viewer
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    sh crates/transcript/build.sh > /viewer.html
+
 FROM node:26-bookworm-slim AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
-RUN npm run build
+COPY --from=viewer /viewer.html /viewer.html
+RUN ZENTRALE_VIEWER=/viewer.html npm run build
 
-FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS gpui
-WORKDIR /src
-ARG BUILDARCH
-RUN set -eu; \
-    case "$BUILDARCH" in \
-        amd64) arch=x86_64; sha=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f ;; \
-        arm64) arch=aarch64; sha=99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d ;; \
-        *) exit 1 ;; \
-    esac; \
-    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates; \
-    name=wasm-bindgen-0.2.130-$arch-unknown-linux-musl; \
-    curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$name.tar.gz" -o bindgen.tar.gz; \
-    echo "$sha  bindgen.tar.gz" | sha256sum --check; \
-    tar -xzf bindgen.tar.gz -C /usr/local/bin --strip-components=1 "$name/wasm-bindgen"; \
-    rustup target add wasm32-unknown-unknown
-COPY Cargo.lock Cargo.toml ./
-COPY crates/ crates/
-COPY backend/codexproxy/version backend/codexproxy/version
+FROM wasm AS gpui
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo test --locked && sh crates/web/build.sh /out

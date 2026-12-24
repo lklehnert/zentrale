@@ -56,6 +56,10 @@ fn web_link(url: &str) -> Option<String> {
 }
 
 pub fn parse(input: &str) -> Vec<Block> {
+    parse_links(input, |_| None)
+}
+
+pub(crate) fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current = Block::default();
     let mut table = Block::default();
@@ -115,7 +119,9 @@ pub fn parse(input: &str) -> Vec<Block> {
                     Tag::Emphasis => style.emphasis = true,
                     Tag::Strikethrough => style.strike = true,
                     Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
-                        style.link = web_link(&dest_url).map(Into::into)
+                        style.link = web_link(&dest_url)
+                            .or_else(|| local(&dest_url))
+                            .map(Into::into)
                     }
                     _ => {}
                 }

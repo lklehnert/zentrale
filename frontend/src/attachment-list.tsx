@@ -20,11 +20,6 @@ import { Icon } from "./icons";
 import { isOfficeFile, OpenOfficePreview } from "./office-preview";
 import { useI18n } from "./preferences";
 
-export const ArchivedAttachments = createContext<Record<
-  string,
-  Record<string, string | null>
-> | null>(null);
-
 export const AttachmentLinks = createContext<ReadonlyMap<
   string,
   AttachmentReference
@@ -50,7 +45,6 @@ function itemFile(item: Item) {
 }
 
 function useAttachment(agentId: string, item: Item) {
-  const archive = useContext(ArchivedAttachments);
   const office = useContext(OpenOfficePreview);
   const preview = useContext(OpenAttachmentPreview);
   const draft = "mimeType" in item ? undefined : item;
@@ -60,22 +54,12 @@ function useAttachment(agentId: string, item: Item) {
   const mimeType = "mimeType" in file ? file.mimeType : file.type;
   const format = previewType(name, mimeType);
   const path = attachmentPath(agentId, item.id);
-  let url: string | undefined;
-  let image: string | undefined;
-  if (archive === null) {
-    url = draft?.localURL ?? `${path}?download=1`;
-    if (format === "image") image = draft?.localURL ?? path;
-  } else {
-    const data = archive[agentId]?.[item.id];
-    if (typeof data === "string") {
-      url = `data:application/octet-stream;base64,${data}`;
-      if (format === "image") image = `data:${mimeType};base64,${data}`;
-    }
-  }
-  const editor = archive === null && isOfficeFile(name) ? office : null;
+  const url = draft?.localURL ?? path + "?download=1";
+  const image = format === "image" ? (draft?.localURL ?? path) : undefined;
+  const editor = isOfficeFile(name) ? office : null;
   let open: (() => void) | undefined;
-  if (url && editor) open = () => editor.open({ name, url, local });
-  else if (url && preview && format && (!archive || image)) {
+  if (editor) open = () => editor.open({ name, url, local });
+  else if (preview && format) {
     open = () => preview({ name, size, format, mimeType, url, image, local });
   }
   const warm = editor ? () => editor.warm(name) : undefined;
@@ -300,11 +284,9 @@ export function AttachmentList({
 }) {
   const { t, numberLocale } = useI18n();
   const warm = useContext(OpenOfficePreview)?.warm;
-  const archived = useContext(ArchivedAttachments) !== null;
-  const officeName =
-    draft || archived
-      ? undefined
-      : attachments.map(itemFile).find((file) => isOfficeFile(file.name))?.name;
+  const officeName = draft
+    ? undefined
+    : attachments.map(itemFile).find((file) => isOfficeFile(file.name))?.name;
   useEffect(() => {
     if (officeName) warm?.(officeName);
   }, [officeName, warm]);
