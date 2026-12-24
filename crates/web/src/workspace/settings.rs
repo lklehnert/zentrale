@@ -1,3 +1,4 @@
+mod services;
 use super::*;
 use forms::{load, rows, text};
 
@@ -52,7 +53,9 @@ impl Workspace {
                     .child(button("Unterhaltungen", false, cx, |_| {
                         short_chat_settings()
                     }))
-                    .child(button("Systemanweisungen", false, cx, |_| system_prompt()))
+                    .child(button("Wissen und Dienste", false, cx, |_| {
+                        services::open()
+                    }))
                     .child(button("Websuche", false, cx, |_| web_search()))
                     .child(button("VPN", false, cx, |_| vpn()))
                     .child(button("Maschinenfreigaben", false, cx, |_| {

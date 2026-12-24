@@ -317,7 +317,42 @@ impl Form {
         self.show(|_| {});
     }
 
-    pub fn show(mut self, done: impl Fn(Value) + 'static) {
+    pub fn upload(self, path: &'static str, accept: &str, done: impl Fn(Value) + 'static) {
+        let picker: web_sys::HtmlInputElement =
+            append(&self.controls, "input", "").unchecked_into();
+        picker.set_type("file");
+        picker.set_required(true);
+        picker.set_accept(accept);
+        self.execute(
+            move |_| {
+                let file = picker.files().and_then(|files| files.item(0));
+                async move {
+                    crate::browser::upload(path, &file.ok_or("Bitte eine Datei auswählen.")?).await
+                }
+            },
+            done,
+        )
+    }
+
+    pub fn show(self, done: impl Fn(Value) + 'static) {
+        let query = self.query;
+        self.execute(
+            move |args| async move {
+                if query.is_empty() {
+                    Ok(args)
+                } else {
+                    post(query, args).await
+                }
+            },
+            done,
+        )
+    }
+
+    fn execute<F: Future<Output = Result<Value, String>> + 'static>(
+        mut self,
+        submit_request: impl Fn(Value) -> F + 'static,
+        done: impl Fn(Value) + 'static,
+    ) {
         let login = window().document().unwrap().body().unwrap().class_name() == "login";
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         dismiss.set_hidden(login);
@@ -356,14 +391,10 @@ impl Form {
             element("problem").set_text_content(None);
             button.set_disabled(true);
             dismiss.set_disabled(true);
-            let query = self.query;
+            let request = submit_request(args);
             let (button, dismiss, done) = (button.clone(), dismiss.clone(), done.clone());
             spawn_local(async move {
-                let reply = if query.is_empty() {
-                    Ok(args)
-                } else {
-                    post(query, args).await
-                };
+                let reply = request.await;
                 button.set_disabled(false);
                 dismiss.set_disabled(false);
                 match reply {

@@ -351,6 +351,117 @@ try {
       page.getByRole("heading", { name, exact: true }),
     ).toBeVisible();
   };
+  const service = async (label) => {
+    await openAdmin(434, "Wissen und Dienste");
+    await page.locator("[name=selection]").selectOption({ label });
+    await heading(label);
+  };
+  const submitDialog = async () => {
+    await apply.click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+  };
+  await service("Wissensbasis");
+  await heading("Dokument hinzufügen");
+  const document = {
+    name: "Prüfung & Grenzen.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Hallo\n\nEine Testdatei.\n"),
+  };
+  await page.locator("#panel input[type=file]").setInputFiles(document);
+  await heading("Wissensbasis");
+  const {
+    shortChatDocuments: [doc],
+  } = await graphql("{shortChatDocuments{id name size}}");
+  expect(doc.name).toBe("Pr_fung___Grenzen.md");
+  expect(doc.size).toEqual(document.buffer.length);
+  const selectDocument = async () => {
+    await page.locator("[name=selection]").selectOption({ index: 1 });
+    await heading(doc.name);
+  };
+  await selectDocument();
+  const getDocument = page.waitForEvent("download");
+  await submitDialog();
+  const localDocument = await getDocument;
+  expect(localDocument.suggestedFilename()).toBe(doc.name);
+  const { readFile } = await import("node:fs/promises");
+  expect(await readFile(await localDocument.path())).toEqual(document.buffer);
+  await service("Wissensbasis");
+  await selectDocument();
+  await page.locator("[name=selection]").selectOption({ label: "Löschen" });
+  await heading("Dokument für alle löschen?");
+  await heading("Wissensbasis");
+  await page.keyboard.press("Escape");
+  expect(
+    (await graphql("{shortChatDocuments{id}}")).shortChatDocuments,
+  ).toEqual([]);
+
+  await service("Dateifreigaben");
+  await heading("Dateifreigabe");
+  await field("name").fill("Testfreigabe");
+  await field("endpoint").fill("https://example.test/dav");
+  await field("root").fill("/home/{username}");
+  await page.locator("[name=password]").fill("fake-pass");
+  await apply.click();
+  await expect(page.getByRole("alert")).toContainText("select at least one");
+  await page.locator("[name=selected]").first().check();
+  await submitDialog();
+  const listShares = async () =>
+    (await graphql("{fileShares{id restricted userIds excludedUserIds}}"))
+      .fileShares;
+  const [share] = await listShares();
+  expect(share.restricted).toBe(true);
+  expect(share.userIds).toHaveLength(1);
+  expect(share.excludedUserIds).toEqual([]);
+  const selectShare = async () => {
+    await service("Dateifreigaben");
+    await page
+      .locator("[name=selection]")
+      .selectOption({ label: "Testfreigabe" });
+    await heading("Testfreigabe");
+  };
+  await selectShare();
+  await heading("Dateifreigabe");
+  await expect(page.locator("[name=password]")).toHaveValue("");
+  await expect(page.locator("[name=selected]").first()).toBeChecked();
+  await field("endpoint").fill("https://other.example.test/dav");
+  await apply.click();
+  await expect(page.getByRole("alert")).toContainText("re-enter");
+  await page.keyboard.press("Escape");
+  await selectShare();
+  await page.locator("[name=selection]").selectOption({ label: "Entfernen" });
+  await heading("Freigabe für alle entfernen?");
+  await submitDialog();
+  expect(await listShares()).toEqual([]);
+
+  await service("E-Mail");
+  await field("allowedDomains").fill("example.test");
+  await field("aliasesOnly").check();
+  await page.locator("[name=mappings]").fill("test@example.test");
+  await apply.click();
+  await expect(page.getByRole("alert")).toContainText("trennen");
+  await page.locator("[name=mappings]").fill("test@example.test = admin");
+  await page.locator("[name=password]").fill("test-secret");
+  await submitDialog();
+  await service("E-Mail");
+  await expect(page.locator("[name=password]")).toHaveValue("");
+  await expect(page.locator("[name=mappings]")).toHaveValue(
+    "test@example.test = admin",
+  );
+  await field("folder").fill("Archive");
+  await submitDialog();
+  const mailSettings = async () =>
+    (await graphql("{shortChatEmailSettings{enabled passwordSet folder}}"))
+      .shortChatEmailSettings;
+  expect(await mailSettings()).toEqual({
+    enabled: false,
+    passwordSet: true,
+    folder: "Archive",
+  });
+  await service("E-Mail");
+  await page.locator("[name=clearPassword]").check();
+  await submitDialog();
+  expect((await mailSettings()).passwordSet).toBe(false);
+
   await openAdmin(258, "Globale Anbieter");
   await heading("Anbieter hinzufügen");
   await heading("Anbieter einrichten");

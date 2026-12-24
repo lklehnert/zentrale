@@ -47,15 +47,26 @@ pub fn download(agent: &str, file: &str) {
     if !crate::conversation::valid_id(agent) || !crate::conversation::valid_id(file) {
         return;
     }
+    download_path(&format!("/attachments/{agent}/{file}?download=1"));
+}
+
+pub fn download_path(path: &str) {
     let link: HtmlAnchorElement = window()
         .document()
         .unwrap()
         .create_element("a")
         .unwrap()
         .unchecked_into();
-    link.set_href(&format!("/attachments/{agent}/{file}?download=1"));
+    link.set_href(path);
     link.set_download("");
     link.click();
+}
+
+pub async fn upload(path: &str, file: &File) -> Result<Value, String> {
+    let query = UrlSearchParams::new().map_err(|_| "Ungültiger Dateiname")?;
+    query.set("name", &file.name());
+    let url = format!("{path}?{}", query.to_string());
+    request_json(&url, "application/octet-stream", file).await
 }
 
 pub(super) async fn request_json(
@@ -152,10 +163,7 @@ impl Upload {
         if !crate::conversation::valid_id(agent) {
             return Err("Ungültige Unterhaltung".into());
         }
-        let query = UrlSearchParams::new().map_err(|_| "Ungültiger Dateiname")?;
-        query.set("name", &self.file.name());
-        let url = format!("/attachments/{agent}/{}?{}", self.id, query.to_string());
-        let metadata = request_json(&url, "application/octet-stream", &self.file).await?;
+        let metadata = upload(&format!("/attachments/{agent}/{}", self.id), &self.file).await?;
         if metadata["id"] != self.id
             || metadata["agentId"] != agent
             || metadata["name"] != self.file.name()
