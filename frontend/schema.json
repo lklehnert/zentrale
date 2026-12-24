@@ -1326,6 +1326,49 @@
       {
         "fields": [
           {
+            "name": "id",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "kind",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "name",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          }
+        ],
+        "inputFields": null,
+        "kind": "OBJECT",
+        "name": "ExecutionTarget"
+      },
+      {
+        "fields": [
+          {
             "name": "added",
             "type": {
               "kind": "NON_NULL",
@@ -6650,49 +6693,6 @@
       {
         "fields": [
           {
-            "name": "id",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "String",
-                "ofType": null
-              }
-            }
-          },
-          {
-            "name": "kind",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "String",
-                "ofType": null
-              }
-            }
-          },
-          {
-            "name": "name",
-            "type": {
-              "kind": "NON_NULL",
-              "name": null,
-              "ofType": {
-                "kind": "SCALAR",
-                "name": "String",
-                "ofType": null
-              }
-            }
-          }
-        ],
-        "inputFields": null,
-        "kind": "OBJECT",
-        "name": "ProjectTarget"
-      },
-      {
-        "fields": [
-          {
             "name": "accountLabel",
             "type": {
               "kind": "NON_NULL",
@@ -7317,6 +7317,18 @@
             }
           },
           {
+            "name": "conversationTargets",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "ExecutionTarget",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "editorSession",
             "type": {
               "kind": "OBJECT",
@@ -7643,7 +7655,7 @@
               "name": null,
               "ofType": {
                 "kind": "OBJECT",
-                "name": "ProjectTarget",
+                "name": "ExecutionTarget",
                 "ofType": null
               }
             }

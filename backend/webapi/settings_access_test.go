@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"strings"
@@ -94,6 +95,40 @@ func TestPersonalIdentityAndProjectTargetGrants(t *testing.T) {
 	requireData(t, admin.query(t, grants, map[string]any{"id": bobID, "targets": []string{}}))
 	rejectSettings(t, bob, saveProject, map[string]any{"id": "bob-new", "machine": "allowed"})
 	requireData(t, bob.query(t, saveProject, map[string]any{"id": "bob-work", "machine": "allowed"}))
+}
+
+func TestConversationTargetInventory(t *testing.T) {
+	admin, bob, id := settingsAccounts(t)
+	store := admin.engine.Store
+	save := func(kind, id string, value any) {
+		t.Helper()
+		if err := store.Save(kind, id, "", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("machine", "personal", domain.Machine{ID: "personal", OwnerID: id})
+	save("machine", "unreleased", domain.Machine{ID: "unreleased"})
+	save("machine", "foreign", domain.Machine{ID: "foreign", OwnerID: domain.InitialUserID})
+	save("machine", "jump", domain.Machine{ID: "jump", JumpHostOnly: true, OwnerID: id})
+	save("pool", "inherited", domain.Pool{ID: "inherited", Sandbox: "bwrap", OwnerID: id, Machines: []domain.Machine{{ID: "ineligible"}}})
+	save("pool", "shared", domain.Pool{ID: "shared", Sandbox: "bwrap", Machines: []domain.Machine{{ID: "usable", Sandbox: "microvm"}}})
+	for n := 0; n < 100; n++ {
+		name := fmt.Sprintf("custom-%d", n)
+		save("machine", name, domain.Machine{ID: name, OwnerID: id, MicroVMCommand: "custom"})
+	}
+	requireData(t, admin.query(t, `mutation($id:String!){setProjectTargetGrants(userId:$id,targets:["pool:shared"])}`, map[string]any{"id": id}))
+	before := store.ReadQueryCount()
+	got := requireData(t, bob.query(t, `{conversationTargets{id kind}}`, nil))["conversationTargets"].([]any)
+	if n := store.ReadQueryCount() - before; n > 4 {
+		t.Fatalf("inventory costs %d queries", n)
+	}
+	if len(got) != 2 || got[0].(map[string]any)["id"] != "personal" || got[1].(map[string]any)["id"] != "shared" {
+		t.Fatalf("unexpected chat targets %v", got)
+	}
+	globals := requireData(t, bob.query(t, `{conversationTargets(globalOnly:true){id}}`, nil))["conversationTargets"].([]any)
+	if len(globals) != 1 || globals[0].(map[string]any)["id"] != "shared" {
+		t.Fatalf("global inventory returned personal machines: %v", globals)
+	}
 }
 
 func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {

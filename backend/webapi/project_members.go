@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/graphql-go/graphql"
-	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -17,46 +16,8 @@ type ProjectMember struct {
 	ReadOnly bool   `json:"readOnly"`
 }
 
-type ProjectTarget struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-}
-
 func (builder *schemaBuilder) projectMemberFields(queries, mutations graphql.Fields) {
 	server := builder.server
-	queries["projectTargets"] = &graphql.Field{
-		Type: graphql.NewList(builder.output(reflect.TypeFor[ProjectTarget]())),
-		Args: graphql.FieldConfigArgument{"conversation": {Type: graphql.Boolean}},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			user := state(params.Context).user
-			grants, err := server.Engine.TargetGrants(user.ID)
-			if err != nil {
-				return nil, err
-			}
-
-			targets := make([]map[string]any, 0)
-			for _, kind := range []string{"machine", "pool"} {
-				rows, err := server.Store.ScopedResourceFields(kind, user.ID, true, 500, 0, []string{"id", "name", "jumpHostOnly", "ownerId"})
-				if err != nil {
-					return nil, err
-				}
-
-				for _, row := range rows {
-					id, _ := row["id"].(string)
-					owner, _ := row["ownerId"].(string)
-					if row["jumpHostOnly"] != true && agent.HasTarget(user, grants, kind, id, owner) {
-						if params.Args["conversation"] == true && !server.Engine.ChatTargetAvailable(kind+":"+id, user.ID) {
-							continue
-						}
-						targets = append(targets, map[string]any{"id": row["id"], "name": row["name"], "kind": kind})
-					}
-				}
-			}
-			return targets, nil
-		}),
-	}
-
 	mutations["archiveProject"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: gitStringArgs("projectId"),

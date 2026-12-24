@@ -3,12 +3,14 @@ package webapi
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/remote"
 )
 
 func (server *Server) requireProjectTargets(user domain.User, machines, pools []string) error {
@@ -34,8 +36,52 @@ func (server *Server) requireProjectTargets(user domain.User, machines, pools []
 	return nil
 }
 
+type ExecutionTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+func (builder *schemaBuilder) executionTargets(conversation bool) *graphql.Field {
+	server := builder.server
+	return &graphql.Field{
+		Type: graphql.NewList(builder.output(reflect.TypeFor[ExecutionTarget]())),
+		Args: graphql.FieldConfigArgument{"globalOnly": {Type: graphql.Boolean}},
+		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
+			user := state(params.Context).user
+			grants, err := server.Engine.TargetGrants(user.ID)
+			if err != nil {
+				return nil, err
+			}
+			rows, err := server.Store.TargetInventory(params.Context, user.ID)
+			if err != nil {
+				return nil, err
+			}
+			targets := make([]map[string]any, 0, len(rows))
+			for _, row := range rows {
+				if row.JumpHostOnly || (params.Args["globalOnly"] == true && row.OwnerID != "") || !agent.HasTarget(user, grants, row.Kind, row.ID, row.OwnerID) {
+					continue
+				}
+				if conversation {
+					if row.Kind == "pool" {
+						if !remote.ChatPoolAvailable(domain.Pool{ID: row.ID, OwnerID: row.OwnerID, Sandbox: row.Sandbox, Machines: row.Machines}) {
+							continue
+						}
+					} else if _, err := remote.ChatMachineFor(row.Machine, user.ID); err != nil {
+						continue
+					}
+				}
+				targets = append(targets, map[string]any{"id": row.ID, "name": row.Name, "kind": row.Kind})
+			}
+			return targets, nil
+		}),
+	}
+}
+
 func (builder *schemaBuilder) projectTargetGrantFields(queries, mutations graphql.Fields) {
 	server := builder.server
+	queries["conversationTargets"] = builder.executionTargets(true)
+	queries["projectTargets"] = builder.executionTargets(false)
 	grantList := graphql.NewList(graphql.NewNonNull(graphql.String))
 	queries["projectTargetGrants"] = &graphql.Field{
 		Type: grantList, Args: gitStringArgs("userId"),

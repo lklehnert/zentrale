@@ -124,6 +124,11 @@ export type EditorStartResult = {
   hostKey: SSHHostKey;
   session: EditorSession;
 };
+export type ExecutionTarget = {
+  id: string;
+  kind: string;
+  name: string;
+};
 export type FileChange = {
   added: number;
   agentId: string;
@@ -671,11 +676,6 @@ export type ProjectOperation = {
   phase: string;
   poolId: string;
 };
-export type ProjectTarget = {
-  id: string;
-  kind: string;
-  name: string;
-};
 export type Provider = {
   accountLabel: string;
   authMode: string;
@@ -738,6 +738,7 @@ export type Query = {
   conversationDirectory: Array<ConversationDirectoryEntry>;
   conversationModelPresets: Array<ModelChoice | null> | null;
   conversationModels: ModelDefaults | null;
+  conversationTargets: Array<ExecutionTarget | null> | null;
   editorSession: EditorSession | null;
   fileShares: Array<FileShareConfig | null> | null;
   gitConnections: Array<GitConnection | null> | null;
@@ -770,7 +771,7 @@ export type Query = {
   projectMove: ProjectMove | null;
   projects: Array<Project | null> | null;
   projectTargetGrants: Array<string> | null;
-  projectTargets: Array<ProjectTarget | null> | null;
+  projectTargets: Array<ExecutionTarget | null> | null;
   providerKinds: Array<ProviderKind | null> | null;
   providerLogin: ProviderLogin | null;
   providers: Array<Provider | null> | null;

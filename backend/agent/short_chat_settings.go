@@ -130,9 +130,6 @@ func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings,
 		settings.Local = true
 		return nil
 	case kind == "machine" && id != "" && !strings.Contains(id, "/"):
-		if err := engine.Remote.Connector.RequireWorkTarget(id); err != nil {
-			return err
-		}
 		machine, err := engine.Remote.Connector.Machine(id)
 		if err != nil {
 			return err
@@ -150,11 +147,9 @@ func (engine *Engine) setShortChatVMTarget(settings *shortChatExecutionSettings,
 		if pool.OwnerID != "" && pool.OwnerID != owner {
 			return errors.New("shared short chats require a global pool")
 		}
-		for _, eligible := range remote.ShortChatPoolMembers(pool) {
-			if eligible {
-				settings.PoolID = id
-				return nil
-			}
+		if remote.ChatPoolAvailable(pool) {
+			settings.PoolID = id
+			return nil
 		}
 		return errors.New("the pool has no short-chat MicroVM target")
 	default:

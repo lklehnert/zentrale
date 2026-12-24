@@ -1,7 +1,7 @@
 import { Button } from "@heroui/react";
 import { useState } from "react";
 import { useAPI, useQuery } from "./api";
-import type { ProjectTarget, User } from "./generated";
+import type { ExecutionTarget, User } from "./generated";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, useAction } from "./ui";
 
@@ -89,10 +89,10 @@ function TargetGrants({ user, onClose }: { user: User; onClose: () => void }) {
   const action = useAction();
   const [draft, setDraft] = useState<string[]>();
   const { data, error } = useQuery<{
-    projectTargets: ProjectTarget[];
+    projectTargets: ExecutionTarget[];
     projectTargetGrants: string[];
   }>(
-    `query($userId:String!){projectTargets{id name kind} projectTargetGrants(userId:$userId)}`,
+    `query($userId:String!){projectTargets(globalOnly:true){id name kind} projectTargetGrants(userId:$userId)}`,
     { userId: user.id },
   );
   const targets = data?.projectTargets ?? [];

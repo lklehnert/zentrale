@@ -131,7 +131,7 @@ func (manager *Manager) Connect(
 	preferredMachine string,
 	excludedMachines map[string]bool,
 ) (*Connection, domain.Machine, error) {
-	return manager.connect(ctx, project, ownerID, preferredMachine, excludedMachines, false)
+	return manager.connectProject(ctx, project, ownerID, preferredMachine, excludedMachines, false)
 }
 
 // ConnectVMFallback preserves built-in MicroVM isolation when replacing a
@@ -139,7 +139,7 @@ func (manager *Manager) Connect(
 func (manager *Manager) ConnectVMFallback(
 	ctx context.Context, project domain.Project, ownerID, preferredMachine string, excludedMachines map[string]bool,
 ) (*Connection, domain.Machine, error) {
-	return manager.connect(ctx, project, ownerID, preferredMachine, excludedMachines, true)
+	return manager.connectProject(ctx, project, ownerID, preferredMachine, excludedMachines, true)
 }
 
 // PoolUnavailableError describes the portion of a pool actually checked in a
@@ -166,7 +166,7 @@ func (failure *PoolUnavailableError) Unwrap() []error {
 	return failure.failures
 }
 
-func (manager *Manager) connect(
+func (manager *Manager) connectProject(
 	ctx context.Context,
 	project domain.Project,
 	ownerID string,
@@ -198,6 +198,10 @@ func (manager *Manager) connect(
 	candidates = slices.DeleteFunc(candidates, func(candidate machineCandidate) bool {
 		return excludedMachines[candidate.id]
 	})
+	return manager.connectCandidates(ctx, candidates, ownerID, preferredMachine, managedOnly)
+}
+
+func (manager *Manager) connectCandidates(ctx context.Context, candidates []machineCandidate, ownerID, preferredMachine string, managedOnly bool) (*Connection, domain.Machine, error) {
 	var unavailable *PoolUnavailableError
 	if len(candidates) > 0 && candidates[0].pool != nil {
 		poolID := candidates[0].pool.ID
@@ -337,6 +341,17 @@ func probeDirectPoolRoutes(ctx context.Context, candidates []machineCandidate) m
 	return failed
 }
 
+func poolCandidates(pool domain.Pool) []machineCandidate {
+	candidates := make([]machineCandidate, 0, len(pool.Machines))
+	for i := range pool.Machines {
+		member := &pool.Machines[i]
+		if !member.JumpHostOnly {
+			candidates = append(candidates, machineCandidate{id: pool.ID + "/" + member.ID, pool: &pool, configured: member})
+		}
+	}
+	return candidates
+}
+
 func (manager *Manager) projectCandidates(project domain.Project) ([]machineCandidate, error) {
 	if len(project.MachineIDs)+len(project.PoolIDs) != 1 {
 		return nil, errors.New("select exactly one remote machine or exactly one pool for the project")
@@ -363,17 +378,7 @@ func (manager *Manager) projectCandidates(project domain.Project) ([]machineCand
 			return nil, err
 		}
 
-		for _, machine := range pool.Machines {
-			if machine.JumpHostOnly {
-				continue
-			}
-			member := machine
-			candidates = append(candidates, machineCandidate{
-				id:         pool.ID + "/" + machine.ID,
-				pool:       &pool,
-				configured: &member,
-			})
-		}
+		candidates = poolCandidates(pool)
 	}
 
 	if project.RequiresTenantIsolation() {

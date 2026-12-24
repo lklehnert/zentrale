@@ -141,7 +141,7 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 		slog.Warn("short-chat MicroVM expiration failed", "chat", chat.ID, "error", err)
 		return errShortChatVMUnavailable
 	}
-	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
+	placement, _, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
 	if err != nil {
 		return err
 	}
@@ -156,26 +156,7 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 	if machineID == remote.LocalShortChatMachineID {
 		connection, machine, err = remote.LocalShortChatConnection(engine.installationID)
 	} else {
-		target := domain.Project{ManagedWorkspace: true, OwnerID: owner}
-		excluded := make(map[string]bool)
-		if machineID != "" {
-			target.MachineIDs = []string{machineID}
-		} else {
-			var pool domain.Pool
-			if err := engine.Store.Load("pool", poolID, &pool); err != nil {
-				return err
-			}
-			if pool.OwnerID != "" && pool.OwnerID != owner {
-				return errors.New("shared short chats require a global pool")
-			}
-			target.PoolIDs = []string{poolID}
-			for id, eligible := range remote.ShortChatPoolMembers(pool) {
-				if !eligible || pinned && id != placement.MemberID {
-					excluded[id] = true
-				}
-			}
-		}
-		connection, machine, err = engine.Remote.Connect(ctx, target, scope, placement.MemberID, excluded)
+		connection, machine, err = engine.Remote.ConnectChat(ctx, owner, scope, machineID, poolID, placement.MemberID)
 		defer engine.Remote.Release(scope)
 	}
 	if err != nil {

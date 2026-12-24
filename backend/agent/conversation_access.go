@@ -67,11 +67,6 @@ func (engine *Engine) SetConversationTarget(owner, id, target string) error {
 	})
 }
 
-func (engine *Engine) ChatTargetAvailable(target, owner string) bool {
-	var settings shortChatExecutionSettings
-	return engine.setShortChatVMTarget(&settings, target, owner) == nil
-}
-
 func (engine *Engine) chatExecution(chat domain.Agent) (shortChatExecutionSettings, error) {
 	settings, err := engine.shortChatExecutionSettings()
 	target := chat.ExecutionTarget

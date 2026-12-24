@@ -35,16 +35,53 @@ func ChatMachineFor(machine domain.Machine, owner string) (domain.Machine, error
 	return machine, nil
 }
 
-// ShortChatPoolMembers applies the same inherited settings as Connector.Machine.
-func ShortChatPoolMembers(pool domain.Pool) map[string]bool {
-	members := make(map[string]bool, len(pool.Machines))
-	for _, candidate := range pool.Machines {
-		id := pool.ID + "/" + candidate.ID
-		machine := poolMachine(pool, id, candidate)
-		_, err := ChatMachineFor(machine, pool.OwnerID)
-		members[id] = err == nil && !machine.JumpHostOnly
+// Only the original pool member can supply an existing chat workspace.
+func chatPoolCandidates(pool domain.Pool, pinned string) []machineCandidate {
+	var eligible []machineCandidate
+	for _, c := range poolCandidates(pool) {
+		if pinned != "" && pinned != c.id {
+			continue
+		}
+		if _, err := ChatMachineFor(poolMachine(pool, c.id, *c.configured), pool.OwnerID); err == nil {
+			eligible = append(eligible, c)
+		}
 	}
-	return members
+	return eligible
+}
+
+func ChatPoolAvailable(pool domain.Pool) bool {
+	return len(chatPoolCandidates(pool, "")) != 0
+}
+
+// ConnectChat takes one authorized target. Pool leases, host trust, timeout
+// handling and availability probing are shared with all remote execution.
+func (manager *Manager) ConnectChat(ctx context.Context, owner, lease, machineID, poolID, pinned string) (*Connection, domain.Machine, error) {
+	if (machineID == "") == (poolID == "") {
+		return nil, domain.Machine{}, errors.New("select one machine or pool")
+	}
+	candidates := []machineCandidate{{id: machineID}}
+	if poolID != "" {
+		var pool domain.Pool
+		if err := manager.Connector.Store.Load("pool", poolID, &pool); err != nil {
+			return nil, domain.Machine{}, err
+		}
+		if pool.ID != poolID || pool.OwnerID != "" && pool.OwnerID != owner {
+			return nil, domain.Machine{}, errors.New("pool unavailable")
+		}
+		candidates = chatPoolCandidates(pool, pinned)
+	} else {
+		machine, err := manager.Connector.Machine(machineID)
+		if err != nil {
+			return nil, domain.Machine{}, err
+		}
+		if _, err := ChatMachineFor(machine, owner); err != nil {
+			return nil, domain.Machine{}, err
+		}
+		if pinned != "" && pinned != machineID {
+			return nil, domain.Machine{}, errors.New("chat workspace on a different machine")
+		}
+	}
+	return manager.connectCandidates(ctx, candidates, lease, pinned, false)
 }
 
 func StopShortChatVM(ctx context.Context, connection *Connection, machine domain.Machine, scope string) error {

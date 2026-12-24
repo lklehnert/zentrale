@@ -162,18 +162,11 @@ impl Workspace {
         };
         let id = agent.id.clone();
         forms::load(
-            "query($id:String!){agent(id:$id){executionTarget} targets:projectTargets(conversation:true){id name kind}}",
+            "query($id:String!){agent(id:$id){executionTarget} targets:conversationTargets{id name kind}}",
             json!({"id":id}),
             move |data| {
                 let mut options = vec![("Serverstandard".into(), json!(""))];
-                for target in forms::rows(&data, "targets") {
-                    let kind = forms::text(target, "kind");
-                    let label = if kind == "pool" { "Pool" } else { "Maschine" };
-                    options.push((
-                        format!("{} · {label}", forms::text(target, "name")),
-                        json!(format!("{kind}:{}", forms::text(target, "id"))),
-                    ));
-                }
+                options.extend(settings::targets(&data));
                 let mut form = Form::new(
                     "Ausführungsort",
                     "Speichern",

@@ -125,6 +125,28 @@ impl Form {
         )
     }
 
+    pub fn checks(
+        mut self,
+        name: &'static str,
+        options: impl IntoIterator<Item = (String, Value)>,
+        current: &[Value],
+    ) -> Self {
+        let mut values = Vec::new();
+        for (label, value) in options {
+            let item = append(&append(&self.controls, "label", &label), "input", "");
+            item.set_attribute("type", "checkbox").unwrap();
+            item.set_attribute("name", name).unwrap();
+            item.set_attribute("value", &values.len().to_string())
+                .unwrap();
+            if current.contains(&value) {
+                item.set_attribute("checked", "").unwrap();
+            }
+            values.push(value);
+        }
+        self.fields.push((name, "checks", values));
+        self
+    }
+
     pub fn select(
         mut self,
         name: &'static str,
@@ -192,6 +214,18 @@ impl Form {
                 continue;
             }
             let value = match kind {
+                "checks" => Value::Array(
+                    data.get_all(name)
+                        .iter()
+                        .map(|v| {
+                            v.as_string()
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .and_then(|i| options.get(i))
+                                .cloned()
+                                .ok_or("Ungültige Auswahl.")
+                        })
+                        .collect::<Result<_, _>>()?,
+                ),
                 "select" => raw
                     .parse::<usize>()
                     .ok()
@@ -302,7 +336,7 @@ impl Form {
 
 pub async fn account() -> Option<Value> {
     let result = post(
-        "{status{needsSetup authenticated oidc user{id username role canCreateProjects}}}",
+        "{status{needsSetup authenticated oidc user{id username role}}}",
         json!({}),
     )
     .await;

@@ -45,6 +45,9 @@ impl Workspace {
                     .child(button("Systemanweisungen", false, cx, |_| system_prompt()))
                     .child(button("Websuche", false, cx, |_| web_search()))
                     .child(button("VPN", false, cx, |_| vpn()))
+                    .child(button("Maschinenfreigaben", false, cx, |_| {
+                        machine_grants()
+                    }))
             })
     }
 
@@ -183,11 +186,6 @@ fn users() {
                         .check("input.disabled", "Deaktiviert", user["disabled"] == true);
                 }
                 form.field("input.name", "Anzeigename", "text", text(&user, "name"))
-                    .check(
-                        "input.canCreateProjects",
-                        "Darf Projekte anlegen",
-                        user["canCreateProjects"] == true,
-                    )
                     .field(
                         "input.monthlyTokenLimit",
                         "Monatliches Tokenlimit",
@@ -256,28 +254,60 @@ fn system_prompt() {
     });
 }
 
+pub(super) fn targets(data: &Value) -> Vec<(String, Value)> {
+    rows(data, "targets")
+        .iter()
+        .map(|target| {
+            let kind = text(target, "kind");
+            let label = if kind == "pool" { "Pool" } else { "Maschine" };
+            let id = text(target, "id");
+            let name = text(target, "name");
+            (
+                format!("{} · {label}", if name.is_empty() { id } else { name }),
+                json!(format!("{kind}:{id}")),
+            )
+        })
+        .collect()
+}
+
+fn machine_grants() {
+    load("{users{id username role}}", json!({}), |data| {
+        let users: Vec<_> = rows(&data, "users")
+            .iter()
+            .filter(|u| u["role"] != "admin")
+            .map(|u| (text(u, "username").to_owned(), u.clone()))
+            .collect();
+        if users.is_empty() {
+            Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Administratoren können alle globalen Maschinen und Pools nutzen. Lege unter Benutzer ein weiteres Konto an.").save();
+            return;
+        }
+        Form::new("Maschinenfreigaben","Weiter","",json!({})).choose("Benutzer",users,|user|{
+            let args=json!({"id":user["id"]});
+            load("query($id:String!){targets:projectTargets(globalOnly:true){id name kind} grants:projectTargetGrants(userId:$id)}",args.clone(),move |data|{
+                let options=targets(&data);
+                if options.is_empty(){
+                    Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Lege zuerst eine globale Maschine oder einen Pool an.").save();
+                    return;
+                }
+                Form::new(&format!("Maschinen für {}",text(&user,"username")),"Speichern",
+                    "mutation($id:String!,$targets:[String!]!){setProjectTargetGrants(userId:$id,targets:$targets)}",args)
+                    .note("Für Unterhaltungen sind nur Maschinen mit verwalteter MicroVM verfügbar.")
+                    .checks("targets",options,rows(&data,"grants")).save();
+            })
+        })
+    })
+}
+
 fn short_chat_settings() {
     load(
-        "{shortChatSettings{retentionDays vmLifetimeDays vmTarget} machines(limit:500){id name jumpHostOnly} pools(limit:500){id name}}",
+        "{shortChatSettings{retentionDays vmLifetimeDays vmTarget} targets:conversationTargets(globalOnly:true){id name kind}}",
         json!({}),
         |data| {
             let settings = &data["shortChatSettings"];
-            let mut targets = pick(&[("Deaktiviert", "disabled"), ("Zentrale (lokal)", "local")]);
-            for kind in ["machine", "pool"] {
-                targets.extend(
-                    rows(&data, &format!("{kind}s"))
-                        .iter()
-                        .filter(|v| v["jumpHostOnly"] != true)
-                        .map(|v| {
-                            (
-                                text(v, "name").to_owned(),
-                                json!(format!("{kind}:{}", text(v, "id"))),
-                            )
-                        }),
-                );
-            }
+            let mut choices = pick(&[("Deaktiviert", "disabled"), ("Zentrale (lokal)", "local")]);
+            choices.extend(targets(&data));
             Form::new("Unterhaltungen","Speichern","mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
-            .select("input.vmTarget","VM-Ziel",targets,&settings["vmTarget"])
+            .select("input.vmTarget","VM-Ziel",choices,&settings["vmTarget"])
             .field("input.retentionDays","Chat-Aufbewahrung (Tage)","number",&settings["retentionDays"].to_string())
             .field("input.vmLifetimeDays","VM-Lebensdauer (Tage)","number",&settings["vmLifetimeDays"].to_string())
             .note("Nach Ablauf werden die betroffenen Chats bzw. Arbeitsdateien gelöscht. Angeheftete Chats bleiben erhalten.").save()
