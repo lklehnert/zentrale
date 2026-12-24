@@ -78,6 +78,16 @@ func TestArchiveRetirementRemovesOnlyReceiptOwnedWorkspace(t *testing.T) {
 	}
 }
 
+func checkArchiveGit(t *testing.T, root, want string) {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), "sh", "-c", ArchiveGitCommand())
+	command.Dir = root
+	output, err := command.CombinedOutput()
+	if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(string(output), want)) {
+		t.Fatalf("archive check got %q (%v), wanted %q", output, err, want)
+	}
+}
+
 func TestArchiveGitCommandRequiresCleanPublishedTrees(t *testing.T) {
 	root := t.TempDir()
 	repository := filepath.Join(root, "nested")
@@ -92,27 +102,109 @@ func TestArchiveGitCommandRequiresCleanPublishedTrees(t *testing.T) {
 			t.Fatalf("git %v: %s (%v)", args, output, err)
 		}
 	}
-	check := func(want string) {
-		t.Helper()
-		command := exec.CommandContext(t.Context(), "sh", "-c", ArchiveGitCommand())
-		command.Dir = root
-		output, err := command.CombinedOutput()
-		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(string(output), want)) {
-			t.Fatalf("archive check got %q (%v), wanted %q", output, err, want)
-		}
-	}
 
-	check("")
+	checkArchiveGit(t, root, "")
 	git("init", "--initial-branch=main")
 	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "Initial")
-	check("Push local commits")
+	checkArchiveGit(t, root, "Push local commits")
 	git("update-ref", "refs/remotes/origin/main", "HEAD")
-	check("")
+	checkArchiveGit(t, root, "")
+
+	git("checkout", "--detach")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "Local tag")
+	git("tag", "keep")
+	git("checkout", "main")
+	checkArchiveGit(t, root, "Push local commits")
+	git("tag", "-d", "keep")
+	checkArchiveGit(t, root, "")
 
 	if err := os.WriteFile(filepath.Join(repository, "untracked.txt"), []byte("draft"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check("Commit or discard local changes")
+	checkArchiveGit(t, root, "Commit or discard local changes")
+}
+
+func TestArchiveGitCommandLakeDependency(t *testing.T) {
+	root := t.TempDir()
+	pkg := filepath.Join(root, "lean", ".lake", "packages", "proofwidgets")
+	manifest := filepath.Join(root, "lean", "lake-manifest.json")
+	const origin = "https://github.com/example/widgets"
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.org"}, args...)...)
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s (%v)", args, output, err)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A normal clone imports release tags even when no upstream branch
+	// reaches them. The package pin can also be detached from all branches.
+	upstream := t.TempDir()
+	git(upstream, "init", "--initial-branch=main")
+	git(upstream, "commit", "--allow-empty", "-m", "Published main")
+	git(upstream, "checkout", "-b", "release")
+	git(upstream, "commit", "--allow-empty", "-m", "Old release")
+	git(upstream, "tag", "old")
+	git(upstream, "checkout", "main")
+	git(upstream, "checkout", "-b", "new-release")
+	git(upstream, "commit", "--allow-empty", "-m", "Pinned release")
+	pin := git(upstream, "rev-parse", "HEAD")
+	git(upstream, "tag", "new")
+	git(upstream, "checkout", "main")
+	git(upstream, "branch", "-D", "release", "new-release")
+	git(root, "init", "--initial-branch=main")
+	git(root, "clone", "--no-local", upstream, pkg)
+	git(pkg, "remote", "set-url", "origin", origin+".git")
+	git(pkg, "checkout", "--detach", pin)
+	write(filepath.Join(root, ".gitignore"), ".lake/\n")
+	publish := func() {
+		t.Helper()
+		git(root, "add", ".")
+		git(root, "commit", "-m", "Project configuration")
+		git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+	}
+	const blocked = "Push local commits in lean/.lake/packages/proofwidgets"
+	publish()
+	checkArchiveGit(t, root, blocked)
+	spec := `{"packagesDir":".lake/packages","packages":[{"type":"git","name":"proofwidgets","url":"` + origin + `","rev":"` + pin + `"}]}`
+	write(manifest, strings.Replace(spec, pin, git(pkg, "rev-parse", "origin/main"), 1))
+	publish()
+	checkArchiveGit(t, root, blocked)
+	write(manifest, spec)
+	checkArchiveGit(t, root, "Commit or discard local changes in .")
+	publish()
+	checkArchiveGit(t, root, "")
+	git(pkg, "remote", "set-url", "origin", origin+"-fork")
+	checkArchiveGit(t, root, blocked)
+	git(pkg, "remote", "set-url", "origin", origin)
+	write(filepath.Join(pkg, "draft"), "unfinished")
+	checkArchiveGit(t, root, "Commit or discard local changes in lean/.lake/packages/proofwidgets")
+	git(pkg, "add", "draft")
+	checkArchiveGit(t, root, "Commit or discard local changes in lean/.lake/packages/proofwidgets")
+	git(pkg, "stash", "push")
+	checkArchiveGit(t, root, "Save or discard stashed changes in lean/.lake/packages/proofwidgets")
+	git(pkg, "stash", "pop", "--index")
+	git(pkg, "commit", "-m", "Local work")
+	checkArchiveGit(t, root, blocked)
+	git(pkg, "branch", "draft")
+	git(pkg, "checkout", "--detach", pin)
+	checkArchiveGit(t, root, blocked)
+	git(pkg, "tag", "keep", "draft")
+	git(pkg, "branch", "-D", "draft")
+	checkArchiveGit(t, root, blocked)
+	git(pkg, "tag", "-d", "keep")
+	checkArchiveGit(t, root, "")
+	git(pkg, "reflog", "expire", "--expire=now", "--all")
+	checkArchiveGit(t, root, blocked)
 }
 
 func TestArchiveChecksEachReceiptInAnIndependentMicroVM(t *testing.T) {
