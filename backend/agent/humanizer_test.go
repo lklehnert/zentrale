@@ -337,7 +337,14 @@ func TestHumanizerConsentCarriesAcrossGoalTurns(t *testing.T) {
 }
 
 func TestHumanizerReceiptsAreScopedAndReadTogether(t *testing.T) {
-	engine, record := testEngine(t, nil)
+	// Count only this query. A live engine also polls for background work
+	// on the same connection pool while we decode the 160 receipts.
+	store, err := datastore.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine, record := &Engine{Store: store}, domain.Agent{ID: "receipt-owner"}
 	turn := &codexTurnProjection{engine: engine, record: record}
 	goal := domain.Goal{ID: "task", Status: "active", AgentID: record.ID}
 	var writes []datastore.ResourceWrite

@@ -13,6 +13,8 @@ mod http;
 #[cfg(not(target_arch = "wasm32"))]
 mod humanizer;
 #[cfg(not(target_arch = "wasm32"))]
+mod inference;
+#[cfg(not(target_arch = "wasm32"))]
 mod instructions;
 pub mod models;
 pub mod provider;
@@ -21,5 +23,7 @@ pub mod receipt;
 mod schedule;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
+#[cfg(not(target_arch = "wasm32"))]
+mod stream;
 #[cfg(not(target_arch = "wasm32"))]
 mod transport;

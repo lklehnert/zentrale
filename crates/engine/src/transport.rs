@@ -476,3 +476,56 @@ extern "C" fn zentrale_review(request: Text, writable: bool) -> *mut c_char {
         .err()
         .map_or(std::ptr::null_mut(), owned)
 }
+
+use crate::{inference::Protocol, stream::Stream};
+#[no_mangle]
+extern "C" fn zentrale_inference(protocol: Text, operation: Text, raw: Text) -> *mut c_char {
+    let Some(protocol) = protocol.read().and_then(Protocol::parse) else {
+        return std::ptr::null_mut();
+    };
+    let Some(data) = raw.read().and_then(|s| serde_json::from_str(s).ok()) else {
+        return std::ptr::null_mut();
+    };
+    let result = match operation.read() {
+        Some("request") => protocol.request(&data),
+        Some("usage") => protocol.usage(&data),
+        Some("reply") => protocol
+            .reply(&data)
+            .unwrap_or_else(|e| serde_json::json!({"error":e})),
+        _ => return std::ptr::null_mut(),
+    };
+    owned(&result.to_string())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_stream_new() -> *mut Stream {
+    Box::into_raw(Box::default())
+}
+#[no_mangle]
+extern "C" fn zentrale_stream_free(stream: *mut Stream) {
+    // SAFETY: readProviderStream defers a single release of its private handle.
+    if !stream.is_null() {
+        unsafe {
+            drop(Box::from_raw(stream));
+        }
+    }
+}
+#[no_mangle]
+extern "C" fn zentrale_stream_line(
+    stream: *mut Stream,
+    protocol: Text,
+    line: Text,
+    eof: bool,
+) -> *mut c_char {
+    // SAFETY: one synchronous scanner owns the stream until its deferred free.
+    let (Some(stream), Some(protocol), Some(line)) = (
+        unsafe { stream.as_mut() },
+        protocol.read().and_then(Protocol::parse),
+        line.read(),
+    ) else {
+        return owned(r#"{"error":"invalid provider stream event"}"#);
+    };
+    stream
+        .line(protocol, (!eof).then_some(line))
+        .map_or(std::ptr::null_mut(), |v| owned(&v.to_string()))
+}

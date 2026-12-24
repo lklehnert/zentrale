@@ -35,7 +35,7 @@ func TestResponsesRecognizeEventStreamsWithoutReliableHeaders(t *testing.T) {
 				}
 
 				if len(asArray(result["output"])) != 2 ||
-					asInt(asObject(result["usage"])["input_tokens"]) != 12 {
+					asObject(result["usage"])["input_tokens"] != float64(12) {
 					t.Fatalf("incomplete response: %v", result)
 				}
 			})

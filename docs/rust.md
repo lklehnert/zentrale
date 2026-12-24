@@ -53,6 +53,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   records discarded usage and can request one corrected generation before
   retrying the turn. The isolated production worker has no dependency on
   the provider adapter, the native library or the database package.
+- Rust formats inference requests, decodes complete or incremental provider
+  responses, filters visible text and calculates cache and token counts.
+  The four protocols share the event decoder in `stream.rs` and the
+  accounting rules in `inference.rs`. The host supplies bounded HTTP lines
+  and retains credentials, cancellation and error redaction. The RedPill
+  preview continues to use the verified SDK transport.
 - The native Humanizer policy evaluates user prompts, answers and corrections
   in Rust. It reuses the regex crate already locked for GPUI. The server verifies
   who supplied each instruction. For an active goal one SQLite statement reads

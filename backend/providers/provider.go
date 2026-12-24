@@ -72,13 +72,13 @@ type Client interface {
 
 // Providers can expose more than one inference protocol. The selected adapter
 // carries the protocol through the HTTP request, stream decoder and accounting.
-type inferenceProtocol uint8
+type inferenceProtocol string
 
 const (
-	protocolResponses inferenceProtocol = iota
-	protocolChatCompletions
-	protocolMessages
-	protocolGenerateContent
+	protocolResponses       inferenceProtocol = "/responses"
+	protocolChatCompletions inferenceProtocol = "/chat/completions"
+	protocolMessages        inferenceProtocol = "/messages"
+	protocolGenerateContent inferenceProtocol = ":generateContent"
 )
 
 type HTTPClient struct {
@@ -332,28 +332,41 @@ func (client *HTTPClient) Complete(ctx context.Context, request Request) (result
 		return Result{}, errors.New("connect Featherless with an API key before requesting inference")
 	}
 
+	protocol := protocolChatCompletions
 	switch request.Config.Kind {
 	case "openai":
-		return client.responses(ctx, request)
+		protocol = protocolResponses
 	case "anthropic":
-		return client.anthropic(ctx, request)
+		protocol = protocolMessages
 	case "gemini":
-		return client.gemini(ctx, request)
+		protocol = protocolGenerateContent
 	case "commandcode":
 		if strings.TrimSpace(request.Config.Credential) == "" {
 			return Result{}, errors.New("connect Command Code MOAT with an API key before requesting inference")
 		}
-		switch request.Model.InferenceEndpoint {
-		case "/messages":
-			return client.anthropic(ctx, request)
-		case "/chat/completions":
-			return client.chat(ctx, request)
-		default:
+		protocol = inferenceProtocol(request.Model.InferenceEndpoint)
+		if protocol != protocolMessages && protocol != protocolChatCompletions {
 			return Result{}, errors.New("selected model has no supported Command Code endpoint; refresh available models")
 		}
-	default:
-		return client.chat(ctx, request)
 	}
+	body, err := protocol.body(request)
+	if err != nil {
+		return Result{}, err
+	}
+	var data map[string]any
+	if protocol == protocolChatCompletions {
+		data, err = client.ChatCompletion(ctx, request.Config, body)
+	} else {
+		endpoint := string(protocol)
+		if protocol == protocolGenerateContent {
+			endpoint = "/models/" + url.PathEscape(request.Model.ID) + endpoint
+		}
+		data, err = client.post(ctx, request.Config, endpoint, body, protocol)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	return protocol.reply(data)
 }
 
 func asObject(item any) map[string]any {
@@ -375,28 +388,4 @@ func asString(item any) string {
 	s, _ := item.(string)
 
 	return s
-}
-
-func asInt(item any) int {
-	f, _ := item.(float64)
-
-	return int(f)
-}
-
-func textMessages(messages []domain.Message) []any {
-	result := make([]any, 0, len(messages))
-	for _, message := range messages {
-		result = append(result, map[string]any{"role": conversationRole(message.Role), "content": message.Content})
-	}
-	return result
-}
-
-// Harness events are explicitly identified as system-generated content, while
-// using the conversation roles accepted by each provider's inference protocol.
-func conversationRole(role string) string {
-	if role == "event" || role == "context" {
-		return "user"
-	}
-
-	return role
 }
