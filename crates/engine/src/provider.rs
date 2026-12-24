@@ -41,6 +41,7 @@ impl Profile {
     }
 }
 
+pub const DEVICE_ENDPOINT: &str = "https://chatgpt.com/backend-api/codex";
 pub const PROFILES: &[Profile] = &[
     Profile::new("openai", "OpenAI", "https://api.openai.com/v1").login("device"),
     Profile::new("anthropic", "Anthropic", "https://api.anthropic.com/v1"),
@@ -139,7 +140,7 @@ pub fn defaults(s: &Settings<'_>) -> Result<Defaults, &'static str> {
         .find(|a| *a == s.auth || s.auth.is_empty())
         .ok_or("unsupported provider authentication method")?;
     let url = if auth == "device" {
-        "https://chatgpt.com/backend-api/codex"
+        DEVICE_ENDPOINT
     } else {
         p.endpoint
     };

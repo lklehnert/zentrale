@@ -152,10 +152,11 @@ func (client *HTTPClient) post(
 	body any,
 	protocol inferenceProtocol,
 ) (map[string]any, error) {
-	if fields, ok := body.(map[string]any); ok {
-		ApplyRetentionPolicy(configuration.Kind, fields)
-	}
 	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err = (RequestPolicy{Provider: configuration.Kind}).Prepare(encoded)
 	if err != nil {
 		return nil, err
 	}

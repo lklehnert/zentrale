@@ -1,20 +1,40 @@
 package providers
 
-import "net/http"
+/*
+#include "../agent/libzentrale_engine.h"
+#include <stdbool.h>
+char *zentrale_outbound(_GoString_,_GoString_,_GoString_,_GoString_,bool,bool);
+void zentrale_free(char *);
+*/
+import "C"
 
-// ApplyRetentionPolicy is shared by auxiliary inference and the App Server
-// proxy. An upstream refusal must never cause a retry without these settings.
-func ApplyRetentionPolicy(kind string, body map[string]any) {
-	switch kind {
-	case "openrouter":
-		routing := asObject(body["provider"])
-		routing["zdr"] = true
-		body["provider"] = routing
-		body["store"] = false
-	case "litellm":
-		// Redacts proxy logging. The upstream still needs its own retention policy.
-		body["no-log"] = true
+import (
+	"errors"
+	"net/http"
+	"unsafe"
+)
+
+type RequestPolicy struct {
+	Provider, ReviewModel, ReviewEffort string
+	Search, Web                         bool
+}
+
+// No decoding or rewriting for pass-through providers.
+func (p RequestPolicy) Required() bool {
+	return p.Search || p.ReviewEffort != "" || p.Provider == "openrouter" || p.Provider == "litellm"
+}
+
+func (p RequestPolicy) Prepare(raw []byte) ([]byte, error) {
+	if !p.Required() {
+		return raw, nil
 	}
+	// Rust only borrows the input for this synchronous call.
+	body := C.zentrale_outbound(unsafe.String(unsafe.SliceData(raw), len(raw)), p.Provider, p.ReviewModel, p.ReviewEffort, C.bool(p.Search), C.bool(p.Web))
+	if body == nil {
+		return nil, errors.New("invalid provider request")
+	}
+	defer C.zentrale_free(body)
+	return []byte(C.GoString(body)), nil
 }
 
 func ApplyPrivacyHeaders(kind string, header http.Header) {

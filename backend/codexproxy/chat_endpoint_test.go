@@ -410,3 +410,5 @@ func TestChatToolCorrection(t *testing.T) {
 		})
 	}
 }
+
+func wireMap(v any) wireObject { obj, _ := v.(wireObject); return obj }

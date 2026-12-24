@@ -561,3 +561,35 @@ extern "C" fn zentrale_seed(data: Text, summary: Text, limit: usize) -> *mut c_c
     };
     crate::seed::seed(data, summary, limit).map_or(std::ptr::null_mut(), |s| owned(&s))
 }
+
+#[no_mangle]
+extern "C" fn zentrale_outbound(
+    raw: Text,
+    provider: Text,
+    model: Text,
+    effort: Text,
+    search: bool,
+    web: bool,
+) -> *mut c_char {
+    let (Some(raw), Some(provider), Some(model), Some(effort)) =
+        (raw.read(), provider.read(), model.read(), effort.read())
+    else {
+        return std::ptr::null_mut();
+    };
+    crate::outbound::prepare(raw, provider, model, effort, search, web)
+        .map_or(std::ptr::null_mut(), |body| owned(&body))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_provider_route(
+    kind: Text,
+    url: Text,
+    auth: Text,
+    web: bool,
+    has_key: bool,
+) -> crate::outbound::Route {
+    let (Some(kind), Some(url), Some(auth)) = (kind.read(), url.read(), auth.read()) else {
+        return Default::default();
+    };
+    crate::outbound::route(kind, url, auth, web, has_key)
+}

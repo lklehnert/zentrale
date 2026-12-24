@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,22 +84,23 @@ func serveSession(ctx context.Context, session Session, spec *launch) (func(), e
 	provider := session.Provider
 	spec.Token = rand.Text()
 	var model http.Handler
+	route := session.route()
 	switch {
 	case providers.UsesChatBridge(provider.Kind):
 		if provider.Credential == "" {
 			return nil, errors.New("chat provider API key required")
 		}
 		model = chatHandler(session, spec.Token, providers.New().ChatCompletion)
-	case provider.Kind == "openai" || provider.Kind == "openrouter" || provider.Kind == "litellm" || provider.Kind == "opencode":
+	case bool(route.responses):
 		target, err := url.Parse(provider.BaseURL)
 		if err != nil {
 			return nil, err
 		}
-		if provider.OwnerID != "" && provider.BaseURL != "https://api.openai.com/v1" && provider.BaseURL != "https://chatgpt.com/backend-api/codex" && provider.BaseURL != openRouterURL {
+		if provider.OwnerID != "" && !bool(route.trusted) {
 			return nil, errors.New("custom personal provider URLs are not supported")
 		}
 		transport := http.DefaultTransport
-		if provider.OwnerID != "" || provider.BaseURL == openRouterURL {
+		if provider.OwnerID != "" || bool(route.guarded) {
 			transport = guardedResponsesTransport
 		}
 		model = responsesHandler(target, session, spec.Token, transport)
@@ -182,18 +182,10 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 			http.Error(w, "Invalid Responses request", http.StatusBadRequest)
 			return
 		}
-		if session.reviewRequest(r) {
-			var fields wireObject
-			if json.Unmarshal(raw, &fields) != nil || fields == nil {
-				http.Error(w, "Invalid review request", 400)
-				return
-			}
-			session.configureReview(fields)
-			raw, err = json.Marshal(fields)
-			if err != nil {
-				http.Error(w, "Invalid review request", 400)
-				return
-			}
+		raw, err = session.policy(r, false).Prepare(raw)
+		if err != nil {
+			http.Error(w, "Invalid review request", 400)
+			return
 		}
 		request, status, err := translateRequest(raw, session.Model.ID, session.ReviewerModelID)
 		if err != nil {

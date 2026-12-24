@@ -2,33 +2,20 @@
 
 package codexproxy
 
-import "strings"
+/*
+#include "../agent/libzentrale_engine.h"
+#include <stdbool.h>
+typedef struct { unsigned char web; bool responses, trusted, guarded; } Route;
+Route zentrale_provider_route(_GoString_,_GoString_,_GoString_,bool,bool);
+*/
+import "C"
 
-const openRouterURL = "https://openrouter.ai/api/v1"
-
-// Select against the actual endpoint. Responses compatibility by itself does
-// not establish support for provider-operated tools.
-func (session Session) webProvider() webProvider {
-	if !session.EnableWeb {
-		return webFallback
-	}
-	provider := session.Provider
-	endpoint := strings.TrimRight(provider.BaseURL, "/")
-	switch provider.Kind {
-	case "openrouter":
-		if (endpoint == openRouterURL || endpoint == "") && provider.Credential != "" {
-			return webOpenRouter
-		}
-	case "openai":
-		if endpoint == "https://chatgpt.com/backend-api/codex" || endpoint == "" && provider.AuthMode == "device" {
-			return webCodexSearch
-		}
-		if endpoint == "https://api.openai.com/v1" || endpoint == "" {
-			return webOpenAIResponses
-		}
-	}
-	return webFallback
+func (s Session) route() C.Route {
+	p := s.Provider
+	return C.zentrale_provider_route(p.Kind, p.BaseURL, p.AuthMode, C.bool(s.EnableWeb), C.bool(p.Credential != ""))
 }
+
+func (s Session) webProvider() webProvider { return webProvider(s.route().web) }
 
 // ProviderWebTools reports which of the two app tools the session can omit.
 func (session Session) ProviderWebTools() (search, fetch bool) {

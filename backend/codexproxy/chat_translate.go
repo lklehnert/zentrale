@@ -21,9 +21,8 @@ import (
 
 type wireObject = map[string]any
 
-func wireText(v any) string    { text, _ := v.(string); return text }
-func wireMap(v any) wireObject { obj, _ := v.(wireObject); return obj }
-func wireArray(v any) []any    { items, _ := v.([]any); return items }
+func wireText(v any) string { text, _ := v.(string); return text }
+func wireArray(v any) []any { items, _ := v.([]any); return items }
 
 // Only report names from the request's tool list. Provider output (including
 // an invented function name) may contain private content.

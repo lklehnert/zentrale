@@ -60,7 +60,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 - Rust formats inference requests, decodes complete or incremental provider
   responses, filters visible text and calculates cache and token counts.
   The four protocols share the event decoder in `stream.rs` and the
-  accounting rules in `inference.rs`. The host supplies bounded HTTP lines
+  accounting rules in `inference.rs`. The outbound policy also selects provider
+  web tools, limits search to its command envelope and enforces provider
+  retention options on both application and Codex calls. It changes review
+  effort only for requests identified as guardian reviews. The host supplies bounded HTTP lines
   and retains credentials, cancellation and error redaction. The RedPill
   preview continues to use the verified SDK transport.
 - The native Humanizer policy evaluates user prompts, answers and corrections

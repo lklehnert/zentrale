@@ -22,7 +22,7 @@ func TestProviderWebRouting(t *testing.T) {
 		{"openai", "https://api.openai.com/v1", "api", webOpenAIResponses},
 		{"openai", "", "device", webCodexSearch},
 		{"openai", "https://chatgpt.com/backend-api/codex", "device", webCodexSearch},
-		{"openrouter", openRouterURL + "/", "browser", webOpenRouter},
+		{"openrouter", "https://openrouter.ai/api/v1/", "browser", webOpenRouter},
 		{"openai", "https://gateway.example/v1", "api", webFallback},
 		{"openrouter", "https://gateway.example/v1", "api", webFallback},
 		{"opencode", "https://opencode.ai/zen/v1", "api", webFallback},
@@ -157,5 +157,40 @@ func TestResponsesPrivacyWithoutWebTools(t *testing.T) {
 				t.Fatal(resp.StatusCode)
 			}
 		})
+	}
+}
+
+func TestGuardianDoesNotAcquireSearchOrChangeTheMainRequest(t *testing.T) {
+	const body = `{"model":"main","tools":[{"type":"function"}],"reasoning":{"effort":"high","summary":"auto"},"store":true}`
+	session := Session{Provider: domain.Provider{Kind: "openrouter"}, Model: domain.LanguageModel{ID: "main"}}
+	for _, test := range []struct {
+		role, review, effort, model, want string
+		tools                             int
+	}{
+		{"guardian", "", "", "main", "high", 1},
+		{"guardian", "", "low", "main", "low", 1},
+		{"guardian", "review", "default", "review", "", 1},
+		{"", "review", "low", "main", "high", 3},
+	} {
+		session.ReviewerModelID, session.ReviewerEffort = test.review, test.effort
+		request := httptest.NewRequest("POST", "/responses", strings.NewReader(body))
+		request.Header.Set("X-Openai-Subagent", test.role)
+		if err := prepareResponsesRequest(request, session.policy(request, true)); err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Model     string
+			Reasoning struct{ Effort, Summary string }
+			Tools     []json.RawMessage
+			Store     bool
+			Provider  struct{ ZDR bool }
+		}
+		if err := json.NewDecoder(request.Body).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		request.Body.Close()
+		if reply.Model != test.model || reply.Reasoning.Effort != test.want || reply.Reasoning.Summary != "auto" || len(reply.Tools) != test.tools || reply.Store || !reply.Provider.ZDR {
+			t.Fatalf("role %q: %+v", test.role, reply)
+		}
 	}
 }
