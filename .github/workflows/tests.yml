@@ -338,4 +338,4 @@ jobs:
             | python3 -c 'import json,sys; value=json.load(sys.stdin); assert not value.get("errors"), value; assert value["data"]["status"]["needsSetup"] is True, value'
           docker exec --detach --user 10001:10001 zentrale-ci \
             node --input-type=module -e "$(cat .github/scripts/gpui-catalog.mjs)"
-          CHROMIUM_PATH="$(command -v google-chrome)" node frontend/scripts/gpui-smoke.mjs 18082 --migrated
+          CHROMIUM_PATH="$(command -v google-chrome)" node frontend/scripts/gpui-smoke.mjs 18082 --migrated --office

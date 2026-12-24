@@ -4,6 +4,8 @@ mod browser;
 mod conversation;
 #[cfg(target_arch = "wasm32")]
 mod forms;
+#[cfg(target_arch = "wasm32")]
+mod office;
 #[cfg(any(target_arch = "wasm32", test))]
 use zentrale_transcript::markdown;
 #[cfg(any(target_arch = "wasm32", test))]

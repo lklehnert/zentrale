@@ -90,6 +90,9 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   to collect final notifications from its still-live session. User stop,
   shutdown, new tool calls and a subsequent turn end the drain immediately.
 - `crates/engine/src/access.rs` evaluates machine grants and repository edits.
+  `choice.sql` reads the account owner, model metadata, current grants
+  and login status in one SQLite snapshot. Provider credentials stay out of
+  the result. The host checks access again after refreshing a login.
   `models.rs` merges releases by provider and model, with one initial thinking
   level per model. The level is a preference. It does not grant access.
   `effort.rs` resolves reasoning levels for both types of conversations and the reviewer. Explicit catalog capabilities take precedence over inferred levels.
@@ -150,11 +153,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   machine grants, retention, the knowledge base, file shares, mail, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
-The GPUI view currently uses German. GPUI previews images and plain text in both chat types. It uses the packaged PDF viewer
-for regular chats. Private files stay on the owning socket, with HTML and SVG
-shown as text and PDFs offered for download only.
-Use the full UI for Office and GAEB previews,
-and advanced administration.
+The GPUI view currently uses German. GPUI previews images and plain text in both chat types. Regular chats also open PDF and Office attachments.
+Both clients use the Rust Office session controller and a local converter.
+Only the sandboxed, read-only editor frame receives the converted document.
+Private files stay on the owning socket. HTML and SVG appear as text, and
+PDF and Office files are available for download only.
+Use the full UI for GAEB previews and advanced administration.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Removing the classic client requires matching its remaining
 workflows, including keyboard use, mobile layout and English localization.

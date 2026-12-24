@@ -88,7 +88,52 @@ impl Workspace {
                     &format!("/pdfjs/web/viewer.html?{}", params.to_string()),
                 );
             }
-            Preview::Pdf => {}
+            Preview::Office(editor) if data.is_none() => {
+                let frame = panel
+                    .preview("iframe")
+                    .unchecked_into::<web_sys::HtmlIFrameElement>();
+                let info = forms::append(
+                    &frame.parent_element().unwrap(),
+                    "output",
+                    "Office-Vorschau wird gestartet …",
+                );
+                frame.set_title(&format!("Euro-Office · {name}"));
+                let _ = frame.style().set_property("visibility", "hidden");
+                let show = frame.clone();
+                let result = crate::office::OfficeViewer::attach(
+                    frame,
+                    editor.into(),
+                    "de-DE".into(),
+                    move |event| {
+                        if !show.is_connected() {
+                            return;
+                        }
+                        match event {
+                            "dismiss" => forms::close(),
+                            "ready" => {
+                                let _ = show.style().remove_property("visibility");
+                                info.remove();
+                            }
+                            "error" => {
+                                info.set_text_content(Some(ERROR));
+                                show.remove();
+                            }
+                            _ => info.set_text_content(Some("Datei wird geladen …")),
+                        }
+                    },
+                );
+                if let Ok(viewer) = result {
+                    viewer.open(name.into(), format!("{path}?download=1").into());
+                    let release = Closure::once_into_js(move || {
+                        forms::panel().set_onclose(None);
+                        drop(viewer);
+                    });
+                    forms::panel().set_onclose(Some(release.unchecked_ref()));
+                } else {
+                    forms::close();
+                }
+            }
+            Preview::Pdf | Preview::Office(_) => {}
         }
     }
 }

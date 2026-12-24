@@ -3,6 +3,37 @@ import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
+import { strToU8, zipSync } from "fflate";
+
+// Build a tiny Office workbook locally. No private documents or external editor.
+function workbook() {
+  const doc =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const sheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  const rel = (type, part) =>
+    strToU8(
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${doc}/${type}" Target="${part}"/></Relationships>`,
+    );
+  return Buffer.from(
+    zipSync({
+      "[Content_Types].xml":
+        strToU8(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+    <Default Extension="xml" ContentType="application/xml"/>
+    <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+    <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+    </Types>`),
+      "_rels/.rels": rel("officeDocument", "xl/workbook.xml"),
+      "xl/workbook.xml": strToU8(
+        `<workbook xmlns="${sheet}" xmlns:r="${doc}"><sheets><sheet name="GPUI workbook" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+      "xl/_rels/workbook.xml.rels": rel("worksheet", "worksheets/sheet1.xml"),
+      "xl/worksheets/sheet1.xml": strToU8(
+        `<worksheet xmlns="${sheet}"><sheetData><row r="1"><c r="A1"><v>123.45</v></c></row></sheetData></worksheet>`,
+      ),
+    }),
+  );
+}
 
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -103,9 +134,9 @@ try {
       uploads.push(new URL(request.url()));
   });
   const file = {
-    name: "Daten & März #1.zip",
-    mimeType: "application/zip",
-    buffer: Buffer.from("504b0506" + "00".repeat(18), "hex"),
+    name: "Daten & März #1.xlsx",
+    mimeType: "application/octet-stream",
+    buffer: workbook(),
   };
   // The text area is visible just before the first canvas frame is drawn.
   await expect(async () => {
@@ -654,6 +685,31 @@ try {
   );
   expect(requests).toEqual([]);
   await viewer.close();
+  if (process.argv.includes("--office")) {
+    await page.setViewportSize({ width: 1140, height: 736 });
+    await page.reload();
+    await expect(draft).toHaveAttribute("data-conversation", first.id, {
+      timeout: 30000,
+    });
+    const frame = page.locator("#panel iframe");
+    await expect(async () => {
+      await click(326, 217);
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts", {
+        timeout: 1200,
+      });
+    }).toPass({ timeout: 10000 });
+    await expect(frame).toBeVisible({ timeout: 30000 });
+    await expect(
+      page
+        .frameLocator("#panel iframe")
+        .getByText("GPUI workbook", { exact: true })
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(frame).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 809 });
+  }
   // Old links resolve through membership checks, then use the same chat and
   // draft as a direct agent link. The fixture never launches a remote task.
   const key = (await graphql("mutation{generateSSHKey{id}}")).generateSSHKey;

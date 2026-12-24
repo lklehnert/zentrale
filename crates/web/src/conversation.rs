@@ -87,7 +87,9 @@ pub struct Item {
 
 impl Item {
     pub fn display_name(&self) -> String {
-        if !self.chat_named && self.project_id.is_empty() && self.name == "New chat" {
+        if self.name.trim().is_empty() {
+            "Unbenannte Unterhaltung".into()
+        } else if !self.chat_named && self.project_id.is_empty() && self.name == "New chat" {
             "Neuer Chat".into()
         } else {
             self.name.clone()
@@ -170,10 +172,21 @@ pub enum Preview {
     Image(&'static str),
     Text,
     Pdf,
+    Office(&'static str),
+}
+
+pub fn office_editor(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "doc" | "docx" => Some("documenteditor"),
+        "xls" | "xlsx" => Some("spreadsheeteditor"),
+        "ppt" | "pptx" => Some("presentationeditor"),
+        _ => None,
+    }
 }
 
 impl Attachment {
-    // The host sniffs the bytes. A filename never authorizes rendering.
+    // Inline image and text display uses the detected type. Office files
+    // always go through the isolated converter, even when labeled as ZIP.
     pub fn preview(&self, private: bool) -> Option<Preview> {
         match self.mime_type.split(';').next()?.trim() {
             "image/png" => Some(Preview::Image("image/png")),
@@ -190,6 +203,7 @@ impl Attachment {
             {
                 Some(Preview::Text)
             }
+            _ if !private => office_editor(&self.name).map(Preview::Office),
             _ => None,
         }
     }
@@ -478,10 +492,12 @@ mod tests {
         assert_eq!(item.display_name(), "Neuer Chat");
         item.chat_named = true;
         assert_eq!(item.display_name(), "New chat");
+        item.name.clear();
+        assert_eq!(item.display_name(), "Unbenannte Unterhaltung");
     }
 
     #[test]
-    fn previews_use_detected_type_only() {
+    fn private_previews_only_allow_inert_content() {
         let file = |mime: &str| Attachment {
             id: "abc".into(),
             name: "private.png".into(),
@@ -500,6 +516,16 @@ mod tests {
             assert_eq!(file("application/zip").preview(private), None);
             assert_eq!(file("").preview(private), None);
         }
+        let workbook = Attachment {
+            name: "Tabelle.XLSX".into(),
+            ..file("application/octet-stream")
+        };
+        assert_eq!(workbook.preview(true), None);
+        assert_eq!(
+            workbook.preview(false),
+            Some(Preview::Office("spreadsheeteditor"))
+        );
+        assert_eq!(office_editor("name.xlsx.html"), None);
         assert_eq!(file("application/pdf").preview(true), None);
         assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
     }

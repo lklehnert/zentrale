@@ -12,14 +12,13 @@ import {
 
 import { createPortal } from "react-dom";
 
-import { MAX_ATTACHMENT_BYTES } from "./attachments";
+import { loadRust } from "./rust";
 import {
   FullscreenDialogHeader,
   FullscreenDownload,
   FullscreenLoading,
   fullscreenDialogClass,
 } from "./fullscreen-dialog";
-import { officeConverter, officeFontData } from "./office-wasm";
 import { useI18n } from "./preferences";
 
 const editors: Record<string, string> = {
@@ -39,34 +38,6 @@ export function isOfficeFile(name: string) {
   return Object.hasOwn(editors, extensionOf(name));
 }
 
-type ConvertedDocument = {
-  binary: ArrayBuffer;
-  images: [name: string, type: string, data: ArrayBuffer][];
-};
-
-async function documentBytes(source: string | File, signal: AbortSignal) {
-  if (source instanceof File) return source.arrayBuffer();
-  const response = await fetch(source, { signal, redirect: "error" });
-  if (!response.ok || !response.body) throw new Error("Office download failed");
-
-  const chunks = [];
-  let size = 0;
-  const reader = response.body.getReader();
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    size += value.byteLength;
-    if (size > MAX_ATTACHMENT_BYTES) {
-      await reader.cancel();
-      throw new Error("Office document exceeds preview limit");
-    }
-    chunks.push(value);
-  }
-
-  return new Blob(chunks).arrayBuffer();
-}
-
 type OfficeFile = {
   name: string;
   url: string;
@@ -82,161 +53,69 @@ type OfficeSlot = {
   failed?: boolean;
 };
 
-let officeRoot: Promise<URL> | undefined;
-
-function officeAssets() {
-  const root = new URL("/office/", location.href);
-  return (officeRoot ??= fetch(new URL("VERSION", root), { cache: "no-cache" })
-    .then(async (response) => {
-      if (!response.ok) return root;
-      const version = (await response.text()).trim();
-      return /^[a-f0-9]{20}$/.test(version)
-        ? new URL(`${version}/`, root)
-        : root;
-    })
-    .catch(() => {
-      officeRoot = undefined;
-      return root;
-    }));
-}
-
 function OfficeDocument({
   editor,
   file,
   onReady,
   onError,
+  onDismiss,
 }: {
   editor: string;
   file?: OfficeFile;
+  onDismiss: () => void;
   onReady: () => void;
   onError: () => void;
 }) {
   const { t, locale } = useI18n();
   const frame = useRef<HTMLIFrameElement>(null);
-  const runtime = useRef<Promise<void>>(null);
-  const active = useRef<AbortController>(null);
+  type Viewer = {
+    open(name: string, source: File | string): void;
+    free(): void;
+  };
+  const runtime = useRef<Promise<Viewer | undefined>>(null);
   const [status, setStatus] = useState<
     "starting" | "loading" | "ready" | "error"
   >("starting");
   const source = file?.local ?? file?.url;
   const name = file?.name;
-  const finish = useEffectEvent((result: "ready" | "error") => {
-    if (active.current?.signal.aborted) return;
-    active.current?.abort();
-    setStatus(result);
-    if (result === "ready") onReady();
-    else onError();
+  const update = useEffectEvent((next: typeof status | "dismiss") => {
+    if (next === "dismiss") {
+      onDismiss();
+      return;
+    }
+    setStatus(next);
+    if (next === "ready") onReady();
+    if (next === "error") onError();
   });
-
   useEffect(() => {
     const child = frame.current;
     if (!child) return;
     let disposed = false;
-    let started: () => void;
-    runtime.current = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-
-    function onMessage(event: MessageEvent) {
-      if (event.source !== child?.contentWindow || event.origin !== "null")
-        return;
-      if (event.data?.type === "zentrale:office-fonts-request") {
-        const reply = (bytes?: ArrayBuffer) => {
-          if (!disposed)
-            child.contentWindow?.postMessage(
-              { type: "zentrale:office-fonts", bytes },
-              "*",
-            );
-        };
-        void officeAssets()
-          .then(officeFontData)
-          .then(reply, () => reply());
-        return;
-      }
-      if (typeof event.data !== "string") return;
-
-      let message;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-
-      switch (message?.event) {
-        case "onAppReady":
-          started();
-          setStatus((current) =>
-            current === "starting" ? "loading" : current,
-          );
-          break;
-        case "cryptPadSendMessageFromOO":
-          if (message.data?.msg?.type === "auth") {
-            // Supply the viewer's local collaboration session inside the opaque frame.
-            sendToOffice(child, "cryptPadMessageToOO", {
-              type: "auth",
-              result: 1,
-              sessionId: "local-preview",
-              participants: [],
-              locks: [],
-              changes: [],
-              changesIndex: 0,
-              indexUser: 0,
-              licenseType: 3,
-            });
-          }
-          break;
-        case "onDocumentReady":
-          finish("ready");
-          break;
-        case "onError":
-          finish("error");
-          break;
-      }
-    }
-
-    window.addEventListener("message", onMessage);
-    void officeAssets().then((root) => {
-      if (disposed) return;
-      const entry = new URL(`web-apps/apps/${editor}/main/index.html`, root);
-      entry.search = new URLSearchParams({
-        lang: locale,
-        parentOrigin: location.origin,
-        frameEditorId: "zentrale-office-preview",
-        sharedFonts: "1",
-        mode: "view",
-      }).toString();
-      child.src = entry.href;
-    });
+    const viewer = loadRust()
+      .then(({ OfficeViewer }) => {
+        if (!disposed)
+          return new OfficeViewer(child, editor, locale, update) as Viewer;
+      })
+      .catch(() => {
+        if (!disposed) update("error");
+        return undefined;
+      });
+    runtime.current = viewer;
     return () => {
       disposed = true;
-      window.removeEventListener("message", onMessage);
+      void viewer.then((v) => v?.free());
     };
   }, [editor, locale]);
 
   useEffect(() => {
-    const child = frame.current;
-    const started = runtime.current;
-    if (!source || !name || !child || !started) return;
-    const request = new AbortController();
-    active.current = request;
-    const timer = window.setTimeout(() => finish("error"), 60_000);
-    request.signal.addEventListener("abort", () => window.clearTimeout(timer), {
-      once: true,
+    if (!source || !name) return;
+    let disposed = false;
+    void runtime.current?.then((viewer) => {
+      if (!disposed) viewer?.open(name, source);
     });
-
-    void Promise.all([
-      convertOfficeFile(source, extensionOf(name), request),
-      started,
-    ])
-      .then(([document]) => {
-        if (!request.signal.aborted)
-          showOfficeFile(child, name, locale, document);
-      })
-      .catch(() => {
-        if (!request.signal.aborted) finish("error");
-      });
-
-    return () => request.abort();
+    return () => {
+      disposed = true;
+    };
   }, [name, source, locale]);
 
   return (
@@ -266,101 +145,6 @@ function OfficeDocument({
       )}
     </div>
   );
-}
-
-async function convertOfficeFile(
-  source: string | File,
-  extension: string,
-  request: AbortController,
-): Promise<ConvertedDocument> {
-  let worker: Worker | undefined;
-  try {
-    return await new Promise((resolve, reject) => {
-      request.signal.addEventListener(
-        "abort",
-        () => reject(request.signal.reason),
-        { once: true },
-      );
-      const runtime = officeAssets().then(async (root) => {
-        request.signal.throwIfAborted();
-        const converter = new Worker(new URL("x2t/preview-worker.js", root));
-        worker = converter;
-        converter.onerror = reject;
-        converter.onmessage = ({ data }) => {
-          if (data.binary instanceof ArrayBuffer) resolve(data);
-          else reject(new Error("Office conversion failed"));
-        };
-        return { converter, module: await officeConverter(root) };
-      });
-      void Promise.all([runtime, documentBytes(source, request.signal)])
-        .then(async ([{ converter, module }, bytes]) => {
-          if (extension === "xlsx") {
-            const { prepareXlsxPreview } = await import("./xlsx-preview");
-            request.signal.throwIfAborted();
-            bytes = prepareXlsxPreview(bytes);
-          }
-          request.signal.throwIfAborted();
-          converter.postMessage({ extension, bytes, module }, [bytes]);
-        })
-        .catch(reject);
-    });
-  } finally {
-    worker?.terminate();
-  }
-}
-
-function showOfficeFile(
-  child: HTMLIFrameElement,
-  name: string,
-  locale: string,
-  { binary, images }: ConvertedDocument,
-) {
-  child.contentWindow?.postMessage(
-    { type: "zentrale:office-images", images },
-    "*",
-    images.map((image) => image[2]),
-  );
-  sendToOffice(child, "init", {
-    config: {
-      lang: locale,
-      mode: "view",
-      user: { id: "viewer", name: "Zentrale" },
-      customization: {
-        compactToolbar: false,
-        hideRightMenu: false,
-        plugins: false,
-        macros: false,
-        chat: false,
-      },
-    },
-  });
-  sendToOffice(child, "openDocument", {
-    doc: {
-      title: name,
-      fileType: extensionOf(name),
-      key: "local-preview",
-      permissions: {
-        edit: false,
-        print: false,
-        download: false,
-        comment: false,
-      },
-    },
-  });
-  child.contentWindow?.postMessage(
-    { command: "openDocumentFromBinary", data: binary },
-    "*",
-    [binary],
-  );
-}
-
-function sendToOffice(
-  child: HTMLIFrameElement | null,
-  command: string,
-  data: unknown,
-) {
-  // The trusted editor is in a sandboxed iframe with an opaque origin.
-  child?.contentWindow?.postMessage(JSON.stringify({ command, data }), "*");
 }
 
 export const OpenOfficePreview = createContext<{
@@ -466,7 +250,6 @@ export function OfficePreviews({
     }));
   }, []);
   const fail = useCallback((id: number) => {
-    officeRoot = undefined;
     setSessions((current) => ({
       ...current,
       slots: current.slots.flatMap((slot) =>
@@ -518,20 +301,7 @@ function OfficePreview({
     if (!element) return;
     if (open && !element.open) element.showModal();
     if (!open && element.open) element.close();
-    if (!open) return;
-    function dismissFromFrame(event: MessageEvent) {
-      if (
-        event.origin === "null" &&
-        event.source === element?.querySelector("iframe")?.contentWindow &&
-        event.data?.type === "zentrale:office-dismiss"
-      ) {
-        element?.close();
-        onClose();
-      }
-    }
-    window.addEventListener("message", dismissFromFrame);
-    return () => window.removeEventListener("message", dismissFromFrame);
-  }, [onClose, open]);
+  }, [open]);
   const dismiss = () => {
     dialog.current?.close();
     onClose();
@@ -578,6 +348,9 @@ function OfficePreview({
         <OfficeDocument
           editor={editor}
           file={file}
+          onDismiss={() => {
+            if (open) dismiss();
+          }}
           onReady={onReady}
           onError={onError}
         />

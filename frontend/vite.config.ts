@@ -13,17 +13,25 @@ export default defineConfig({
     // self-only font policy intentionally does not allow data: URLs.
     assetsInlineLimit: 0,
     rolldownOptions: {
-      input: { index: "index.html", terminal: "src/terminal-screen.ts" },
+      input: {
+        index: "index.html",
+        terminal: "src/terminal-screen.ts",
+        "office-runtime": "src/office-runtime.ts",
+      },
       preserveEntrySignatures: "exports-only",
       output: {
         entryFileNames: (chunk) =>
-          chunk.name === "terminal" ? "terminal.js" : "assets/[name]-[hash].js",
+          ["terminal", "office-runtime"].includes(chunk.name)
+            ? "[name].js"
+            : "assets/[name]-[hash].js",
       },
     },
   },
   server: {
     proxy: {
       "/app/": backend,
+      "/office-runtime.js": backend,
+      "/terminal.js": backend,
       "/graphql": backend,
       "/transcript-export/": backend,
       "/office/": backend,
