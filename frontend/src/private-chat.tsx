@@ -1,19 +1,137 @@
 import { Button } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
-import { FullscreenDialog, FullscreenDialogHeader } from "./fullscreen-dialog";
+import { ChatHeader } from "./chat-header";
+import {
+  ChatInput,
+  ChatInputBar,
+  ChatAttachmentPicker,
+  ChatComposer,
+} from "./chat-input";
+import {
+  ChatPage,
+  ChatTranscript,
+  ChatEntry,
+  UserBubble,
+  UserText,
+} from "./chat-layout";
+import { toolOutcome } from "./agent-activity";
+import { ToolActivityEntry } from "./agent-conversation";
+import { FileCard } from "./attachment-list";
+import { WorkingIndicator } from "./working-indicator";
+import { useTranscriptViewport } from "./transcript-viewport";
+import type { ToolActivity } from "./generated";
 import { MessageMarkdown } from "./message-markdown";
 import { useI18n } from "./preferences";
 import { Failure } from "./ui";
 
 const idle = 30 * 60 * 1000;
 type ChatFile = { name: string; data: string };
-type Exchange = {
-  question: string;
-  answer: string;
-  files: ChatFile[];
-  failed?: boolean;
-};
 type Info = { model: string; search: string; vm: boolean };
+type Entry =
+  | {
+      type: "user";
+      id: string;
+      text: string;
+      file?: Pick<File, "name" | "size">;
+      status: "pending" | "accepted" | "rejected";
+    }
+  | { type: "assistant"; id: string; text: string; final: boolean }
+  | { type: "file"; file: ChatFile }
+  | { type: "tool"; id: string; activity: ToolActivity }
+  | { type: "error" };
+type Update =
+  | ({ type: "ready" } & Info)
+  | { type: "accepted" | "rejected"; id: string; more?: boolean }
+  | { type: "message" | "delta"; id: string; text: string }
+  | { type: "done"; text: string; more?: boolean }
+  | { type: "error" }
+  | { type: "file"; file: ChatFile }
+  | { type: "tool"; id: string; activity: ToolActivity };
+
+function upsert(entries: Entry[], index: number, item: Entry): Entry[] {
+  const next = entries.slice();
+  next[index < 0 ? entries.length : index] = item;
+  return next;
+}
+
+function updateEntries(entries: Entry[], update: Update): Entry[] {
+  switch (update.type) {
+    case "accepted":
+    case "rejected":
+      return entries.map((item) =>
+        item.type === "user" && item.id === update.id
+          ? { ...item, status: update.type }
+          : item,
+      );
+    case "delta":
+    case "message": {
+      const id = update.id ?? "";
+      const index = entries.findIndex(
+        (item) => item.type === "assistant" && item.id === id && !item.final,
+      );
+      const previous = entries[index];
+      const text =
+        update.type === "delta" && previous?.type === "assistant"
+          ? previous.text + update.text
+          : update.text;
+      const item: Entry = {
+        type: "assistant",
+        id,
+        text,
+        final: update.type === "message",
+      };
+      return upsert(entries, index, item);
+    }
+    case "tool": {
+      const index = entries.findIndex(
+        (item) => item.type === "tool" && item.id === update.id,
+      );
+      return upsert(entries, index, update);
+    }
+    case "file":
+      return [...entries, update];
+    case "error":
+      return [
+        ...entries.map((item): Entry => {
+          if (item.type === "user" && item.status === "pending")
+            return { ...item, status: "rejected" };
+          if (
+            item.type === "tool" &&
+            toolOutcome(item.activity.content).status === "running"
+          )
+            return {
+              ...item,
+              activity: {
+                ...item.activity,
+                content: JSON.stringify({ error: "Abgebrochen" }),
+              },
+            };
+          return item;
+        }),
+        update,
+      ];
+    case "done": {
+      // An input or a file can arrive after the final item. Older servers
+      // only sent deltas and the complete text on done.
+      let index = entries.length - 1;
+      while (index >= 0 && entries[index].type !== "assistant") index--;
+      const last = entries[index];
+      if (last?.type === "assistant" && last.final && last.text === update.text)
+        return entries;
+      const final: Entry = {
+        type: "assistant",
+        id: "",
+        text: update.text,
+        final: true,
+      };
+      return last?.type === "assistant" && !last.final
+        ? upsert(entries, index, final)
+        : [...entries, final];
+    }
+    default:
+      return entries;
+  }
+}
 
 // Files stay as in-memory WebSocket payloads until the user chooses to save.
 function download(file: ChatFile) {
@@ -31,14 +149,16 @@ export function PrivateChat({ close }: { close: () => void }) {
   const { t } = useI18n();
   const [info, setInfo] = useState<Info>();
   const [error, setError] = useState("");
-  const [messages, setMessages] = useState<Exchange[]>([]);
+  const [messages, setMessages] = useState<Entry[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState<File>();
-  const upload = useRef<HTMLInputElement>(null);
+  const viewport = useTranscriptViewport(false, true);
+  const sequence = useRef(0);
+  const reading = useRef<FileReader | null>(null);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const socket = useRef<WebSocket | null>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
   const lastActivity = useRef(Date.now());
   const lastSent = useRef(0);
   useEffect(() => {
@@ -54,33 +174,19 @@ export function PrivateChat({ close }: { close: () => void }) {
     socket.current = ws;
     let ready = false;
     ws.onmessage = (event) => {
-      const message = JSON.parse(event.data);
+      const message: Update = JSON.parse(event.data);
       if (message.type === "ready") {
         ready = true;
         setInfo(message);
         return;
       }
-      setMessages((previous) => {
-        const current = previous.at(-1);
-        if (!current) return previous;
-        const next = { ...current };
-        switch (message.type) {
-          case "delta":
-            next.answer += message.text;
-            break;
-          case "done":
-            next.answer = message.text;
-            break;
-          case "error":
-            next.failed = true;
-            break;
-          case "file":
-            next.files = [...next.files, message.file];
-            break;
-        }
-        return [...previous.slice(0, -1), next];
-      });
-      if (message.type === "done" || message.type === "error") setBusy(false);
+      setMessages((entries) => updateEntries(entries, message));
+      if (message.type === "accepted") setBusy(true);
+      if (message.type === "rejected") setBusy(Boolean(message.more));
+      if (message.type === "done" || message.type === "error") {
+        setBusy(message.type === "done" && Boolean(message.more));
+        setStopping(false);
+      }
     };
     ws.onclose = (event) => {
       if (ready) {
@@ -113,6 +219,7 @@ export function PrivateChat({ close }: { close: () => void }) {
       clearTimeout(timer);
       window.removeEventListener("pagehide", discard);
       document.removeEventListener("visibilitychange", expire);
+      reading.current?.abort();
       ws.onclose = null;
       ws.onmessage = null;
       ws.close();
@@ -120,11 +227,9 @@ export function PrivateChat({ close }: { close: () => void }) {
     };
   }, [close]);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [messages]);
-  useEffect(() => {
-    if (info && !busy) input.current?.focus();
-  }, [info, busy]);
+    if (info && !sending && !stopping)
+      viewport.composer.current?.querySelector("textarea")?.focus();
+  }, [info, sending, stopping, viewport.composer]);
   function activity() {
     const now = Date.now();
     if (now - lastActivity.current >= idle) {
@@ -142,7 +247,14 @@ export function PrivateChat({ close }: { close: () => void }) {
   }
   async function send() {
     const ws = socket.current;
-    if (!info || !text.trim() || busy || ws?.readyState !== WebSocket.OPEN)
+    if (
+      !info ||
+      !text.trim() ||
+      sending ||
+      stopping ||
+      reading.current ||
+      ws?.readyState !== WebSocket.OPEN
+    )
       return;
     if (
       new TextEncoder().encode(text).length > 64000 ||
@@ -151,165 +263,213 @@ export function PrivateChat({ close }: { close: () => void }) {
       setError("Maximal 64.000 Byte Text und 25 MiB pro Datei.");
       return;
     }
-    setBusy(true);
+    setSending(true);
     setError("");
     try {
       let attachment: ChatFile | undefined;
       if (file) {
         const reader = new FileReader();
+        reading.current = reader;
         const data = await new Promise<string>((resolve, reject) => {
           reader.onload = () => resolve(String(reader.result).split(",")[1]);
           reader.onerror = reject;
+          reader.onabort = () => resolve("");
           reader.readAsDataURL(file);
         });
+        if (reader.result === null) return;
         attachment = { name: file.name, data };
       }
       if (ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
-      ws.send(JSON.stringify({ type: "question", text, file: attachment }));
+      const id = String(++sequence.current);
+      ws.send(
+        JSON.stringify({
+          type: busy ? "steer" : "question",
+          id,
+          text,
+          file: attachment,
+        }),
+      );
       setMessages((prev) => [
         ...prev,
         {
-          question: file ? `${text}\n📎 ${file.name}` : text,
-          answer: "",
-          files: [],
+          type: "user",
+          id,
+          text,
+          status: "pending",
+          file: file && { name: file.name, size: file.size },
         },
       ]);
+      setBusy(true);
       setText("");
       setFile(undefined);
+      viewport.latest();
     } catch {
-      setBusy(false);
-      setError("Die Nachricht konnte nicht gesendet werden.");
+      if (ws === socket.current)
+        setError("Die Nachricht konnte nicht gesendet werden.");
+    } finally {
+      reading.current = null;
+      setSending(false);
     }
   }
+
+  function cancel() {
+    if (socket.current?.readyState !== WebSocket.OPEN) return;
+    setStopping(true);
+    reading.current?.abort();
+    socket.current.send(JSON.stringify({ type: "cancel" }));
+  }
+
+  const disabled = !info || sending || stopping;
   return (
-    <FullscreenDialog onClose={close} keyboardDismissDisabled>
-      <div
-        className="flex min-h-0 flex-1 flex-col"
-        onPointerDown={activity}
-        onKeyDown={activity}
-        onWheel={activity}
-        onTouchMove={activity}
-      >
-        <FullscreenDialogHeader
-          title={t("Privater Kurzchat")}
-          subtitle={
-            info
-              ? `${info.model} · ${t("Suche")} ${info.search === "off" ? t("Deaktiviert") : info.search}`
-              : undefined
-          }
-          onClose={close}
-          actions={
-            <Button variant="secondary" onPress={close}>
-              {t("Jetzt löschen")}
-            </Button>
-          }
-        />
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl space-y-6 p-5">
-            <p className="rounded-xl bg-surface p-4 text-sm leading-6 text-muted">
-              {t(
-                "Verlauf nur im RAM. Beim Schließen, bei Verbindungsverlust oder nach 30 Minuten ohne Aktivität wird alles verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.",
-              )}{" "}
-              {info?.vm &&
-                t("Code läuft in einer eigenen temporären lokalen VM.")}
-            </p>
-            <Failure message={error ? t(error) : ""} />
-            {messages.map((m, i) => (
-              <div key={i} className="space-y-4">
-                <div className="ml-auto w-fit max-w-[90%] rounded-2xl bg-surface px-4 py-3 break-words whitespace-pre-wrap">
-                  {m.question}
-                </div>
-                <MessageMarkdown content={m.answer} renderMath />
-                {m.files.map((file, index) => (
-                  <Button
-                    key={index}
-                    variant="secondary"
-                    onPress={() => download(file)}
-                  >
-                    {file.name}
-                  </Button>
-                ))}
-                {m.failed && (
-                  <p role="alert" className="text-sm text-muted">
-                    {t("Antwort abgebrochen oder nicht verfügbar.")}
-                  </p>
-                )}
-              </div>
-            ))}
-            <div ref={bottom} />
+    <ChatPage
+      ref={viewport.root}
+      aria-label={t("Privater Kurzchat")}
+      onPointerDown={activity}
+      onKeyDown={activity}
+      onWheel={activity}
+      onTouchMove={activity}
+    >
+      <ChatHeader
+        title={
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-medium">
+              {t("Privater Kurzchat")}
+            </h1>
+            {info && (
+              <p className="truncate text-xs text-muted">
+                {info.model} · {t("Suche")}{" "}
+                {info.search === "off" ? t("Deaktiviert") : info.search}
+              </p>
+            )}
           </div>
-        </div>
-        <div className="mx-auto w-full max-w-3xl space-y-2 p-4">
-          {file && (
-            <Button variant="secondary" onPress={() => setFile(undefined)}>
-              {file.name} ×
-            </Button>
+        }
+        status={busy ? "running" : undefined}
+        onStop={busy ? cancel : undefined}
+        busy={stopping}
+      >
+        <Button variant="secondary" onPress={close}>
+          {t("Jetzt löschen")}
+        </Button>
+      </ChatHeader>
+      <ChatTranscript>
+        <p className="mb-5 text-sm leading-6 text-muted">
+          {t(
+            "Verlauf nur im RAM. Beim Schließen, bei Verbindungsverlust oder nach 30 Minuten ohne Aktivität wird alles verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.",
+          )}{" "}
+          {info?.vm && t("Code läuft in einer eigenen temporären lokalen VM.")}
+        </p>
+        <ol
+          className="min-w-0"
+          aria-label={t("Nachrichten und Werkzeugaktivität")}
+        >
+          {messages.map((m, i) => {
+            switch (m.type) {
+              case "tool":
+                return (
+                  <ToolActivityEntry key={i} id={m.id} activity={m.activity} />
+                );
+              case "user":
+                return (
+                  <ChatEntry key={i} role="user">
+                    <UserBubble>
+                      <UserText content={m.text} />
+                      {m.file && (
+                        <ul className="mt-3">
+                          <FileCard id={m.id} {...m.file} />
+                        </ul>
+                      )}
+                      {m.status === "pending" && (
+                        <p role="status" className="text-xs text-muted">
+                          {t("Wird gesendet …")}
+                        </p>
+                      )}
+                      {m.status === "rejected" && (
+                        <p role="alert" className="text-sm text-danger">
+                          {t("Die Nachricht konnte nicht gesendet werden.")}
+                        </p>
+                      )}
+                    </UserBubble>
+                  </ChatEntry>
+                );
+              case "assistant":
+                return (
+                  <ChatEntry key={i} role="assistant">
+                    <MessageMarkdown content={m.text} renderMath />
+                  </ChatEntry>
+                );
+              case "file":
+                return (
+                  <FileCard
+                    key={i}
+                    id={String(i)}
+                    name={m.file.name}
+                    size={Math.floor(
+                      (m.file.data.replace(/=+$/, "").length * 3) / 4,
+                    )}
+                    save={() => download(m.file)}
+                  />
+                );
+              case "error":
+                return (
+                  <li key={i} role="alert" className="text-sm text-danger">
+                    {t("Antwort abgebrochen oder nicht verfügbar.")}
+                  </li>
+                );
+            }
+          })}
+        </ol>
+        {busy && <WorkingIndicator />}
+      </ChatTranscript>
+      <ChatComposer
+        ref={viewport.composer}
+        following={viewport.following}
+        latest={viewport.latest}
+        autoComplete="off"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <Failure message={error ? t(error) : ""} />
+        {file && (
+          <ul className="mb-2">
+            <FileCard
+              id="draft"
+              name={file.name}
+              size={file.size}
+              draft={{ onRemove: () => setFile(undefined), disabled }}
+            />
+          </ul>
+        )}
+        <ChatInputBar
+          sendLabel={t("Nachricht senden")}
+          isSending={sending}
+          isSendDisabled={disabled || !text.trim()}
+        >
+          {info?.vm && (
+            <ChatAttachmentPicker
+              disabled={disabled}
+              add={(files) => {
+                activity();
+                setFile(files[0]);
+              }}
+            />
           )}
-          <textarea
-            ref={input}
+          <ChatInput
+            label={t("Private Nachricht")}
             value={text}
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            disabled={!info || busy}
-            rows={3}
-            className="w-full resize-none rounded-2xl border border-border bg-surface p-3"
-            placeholder={t("Private Nachricht")}
-            aria-label={t("Private Nachricht")}
-            onChange={(e) => {
+            isDisabled={disabled}
+            onChange={(value) => {
               activity();
-              setText(e.target.value);
+              setText(value);
             }}
-            onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                void send();
-              }
-            }}
+            onSend={() => void send()}
           />
-          <div className="flex justify-end gap-2">
-            {info?.vm && (
-              <>
-                <input
-                  hidden
-                  type="file"
-                  ref={upload}
-                  onChange={(e) => {
-                    activity();
-                    setFile(e.currentTarget.files?.[0]);
-                    e.currentTarget.value = "";
-                  }}
-                />
-                <Button
-                  isDisabled={busy}
-                  variant="secondary"
-                  onPress={() => upload.current?.click()}
-                >
-                  {t("Datei anhängen")}
-                </Button>
-              </>
-            )}
-            {busy ? (
-              <Button
-                variant="secondary"
-                onPress={() =>
-                  socket.current?.send(JSON.stringify({ type: "cancel" }))
-                }
-              >
-                {t("Stoppen")}
-              </Button>
-            ) : (
-              <Button isDisabled={!info || !text.trim()} onPress={send}>
-                {t("Senden")}
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-    </FullscreenDialog>
+        </ChatInputBar>
+      </ChatComposer>
+    </ChatPage>
   );
 }

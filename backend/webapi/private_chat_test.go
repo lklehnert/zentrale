@@ -1,11 +1,16 @@
 package webapi
 
 import (
+	"context"
+	"encoding/json"
 	"github.com/gorilla/websocket"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/providers"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -100,6 +105,111 @@ func TestPrivateIdleOnlyUserActivityExtendsLifetime(t *testing.T) {
 			t.Fatal("pongs kept chat alive")
 		case <-ticker.C:
 			_ = c.WriteControl(websocket.PongMessage, nil, time.Now().Add(time.Second))
+		}
+	}
+}
+
+func TestPrivateSocketSteersActiveCodexAndReportsToolsOnlyToItsOwner(t *testing.T) {
+	t.Setenv("TMPDIR", "/dev/shm")
+	started, release := make(chan struct{}), make(chan struct{})
+	var first, once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	const steer = "private direction marker"
+	const answer = "answer after steering"
+	f, headers := sideFixture(t, sideProvider(func(ctx context.Context, r providers.Request) (providers.Result, error) {
+		var user string
+		for _, m := range r.Messages {
+			if m.Role == "user" {
+				user += m.Content
+			}
+			if m.Role == "tool" && m.CallID == "private-call" {
+				return providers.Result{Text: answer}, nil
+			}
+		}
+		if strings.Contains(user, steer) {
+			if strings.Count(user, steer) != 1 {
+				t.Error("steering was replayed")
+			}
+			// The private address fails the local URL check, before any network request.
+			return providers.Result{Calls: []providers.Call{{ID: "private-call", Name: "web_read", Arguments: map[string]any{"url": "http://127.0.0.1/marker"}}}}, nil
+		}
+		first.Do(func() { close(started) })
+		select {
+		case <-ctx.Done():
+			return providers.Result{}, ctx.Err()
+		case <-release:
+			return providers.Result{Text: "original answer"}, nil
+		}
+	}))
+	defer unblock()
+	requireData(t, f.query(t, `mutation{savePrivateChatSettings(input:{model:{providerId:"side-provider",modelId:"model"},searchProvider:"parallel"},searchKey:"synthetic-private-key"){searchProvider}}`, nil))
+	c, _, err := websocket.DefaultDialer.Dial(strings.Replace(f.server.URL, "http", "ws", 1)+"/private-chat", headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(25 * time.Second))
+	read := func() agent.PrivateUpdate {
+		t.Helper()
+		var update agent.PrivateUpdate
+		if err := c.ReadJSON(&update); err != nil {
+			t.Fatal(err)
+		}
+		return update
+	}
+	if read().Type != "ready" {
+		t.Fatal("missing ready")
+	}
+	send := func(kind, id, text string) {
+		t.Helper()
+		if err := c.WriteJSON(privateRequest{Type: kind, ID: id, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("question", "1", "first private question")
+	select {
+	case <-started:
+	case <-time.After(12 * time.Second):
+		t.Fatal("model request never started")
+	}
+	send("steer", "2", steer)
+	var delivered bool
+	var tools []agent.PrivateUpdate
+	for {
+		update := read()
+		switch update.Type {
+		case "accepted":
+			if update.ID == "2" {
+				if delivered {
+					t.Fatal("duplicate steering receipt")
+				}
+				delivered = true
+				unblock()
+			}
+		case "tool":
+			tools = append(tools, update)
+		case "rejected", "error":
+			t.Fatalf("private turn failed: %s", update.Type)
+		case "done":
+			if !delivered || update.More || update.Text != answer {
+				t.Fatal("steering did not reach the active turn")
+			}
+			if len(tools) != 2 || tools[0].ID == "" || tools[0].ID != tools[1].ID || tools[0].Activity.Name != "web_read" ||
+				!strings.Contains(tools[0].Activity.Arguments, "/marker") || !strings.Contains(tools[0].Activity.Content, "running") ||
+				!strings.Contains(tools[1].Activity.Content, "error") {
+				t.Fatal("incomplete tool lifecycle", tools)
+			}
+			wire, _ := json.Marshal(tools)
+			if strings.Contains(string(wire), "synthetic-private-key") {
+				t.Fatal("credential in activity")
+			}
+			for _, kind := range []string{"message", "agent_input", "job", "usage"} {
+				rows, err := f.engine.Store.List(kind, nil, 500, 0)
+				if err != nil || len(rows) != 0 {
+					t.Fatalf("unexpected durable %s: %d %v", kind, len(rows), err)
+				}
+			}
+			return
 		}
 	}
 }

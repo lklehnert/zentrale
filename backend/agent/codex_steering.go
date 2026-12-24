@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -38,12 +37,8 @@ func (turn *codexTurnProjection) steer(ctx context.Context, turnID string) error
 		if !claimed {
 			continue
 		}
-		err = turn.client.Call(ctx, "turn/steer", map[string]any{
-			"threadId": turn.threadID, "expectedTurnId": turnID,
-			"clientUserMessageId": input.ID, "input": content,
-		}, nil)
-		var rejected *codexproxy.RPCError
-		if errors.As(err, &rejected) && rejected.Code == -32600 {
+		accepted, err := turn.client.Steer(ctx, turn.threadID, turnID, input.ID, content)
+		if !accepted && err == nil {
 			// The turn may have ended while input was being prepared. Codex
 			// rejected the admission, so the existing worker can send it next.
 			engine.configMu.Lock()

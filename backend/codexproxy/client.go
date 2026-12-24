@@ -213,6 +213,19 @@ func (client *Client) Reject(message Message) error {
 	return client.reply(message.ID, nil, &RPCError{Code: -32601, Message: "Unsupported server request"})
 }
 
+// Steer runs on the turn reader. Only an explicit rejection is safe to
+// submit as a later turn. A transport error leaves admission uncertain.
+func (client *Client) Steer(ctx context.Context, threadID, turnID, id string, input []map[string]any) (bool, error) {
+	err := client.Call(ctx, "turn/steer", map[string]any{
+		"threadId": threadID, "expectedTurnId": turnID, "clientUserMessageId": id, "input": input,
+	}, nil)
+	var rejected *RPCError
+	if errors.As(err, &rejected) && rejected.Code == -32600 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Turn waits for the App Server's terminal notification. Codex owns the
 // model and tool rounds in between. The handler projects events into the UI.
 func (client *Client) Turn(ctx context.Context, threadID string, params map[string]any, handle func(context.Context, Message) error) error {

@@ -153,11 +153,48 @@ function AttachmentCard({
   draft?: DraftActions;
   index: number;
 }) {
-  const { t, numberLocale } = useI18n();
-  const { name, size, image, url, open, warm, path } = useAttachment(
-    agentId,
-    item,
+  const file = useAttachment(agentId, item);
+  return (
+    <FileCard
+      {...file}
+      id={item.id}
+      draft={draft}
+      index={index}
+      missing={!file.url}
+    />
   );
+}
+
+// This component knows nothing about agent IDs, storage or previews.
+// Private files supply an explicit in-memory download action and no URL.
+export function FileCard({
+  id,
+  name,
+  size,
+  image,
+  url,
+  open,
+  warm,
+  path,
+  draft,
+  index = 0,
+  missing,
+  save,
+}: {
+  id: string;
+  name: string;
+  size: number;
+  image?: string;
+  url?: string;
+  open?: () => void;
+  warm?: () => void;
+  path?: string;
+  draft?: DraftActions;
+  index?: number;
+  missing?: boolean;
+  save?: () => void;
+}) {
+  const { t, numberLocale } = useI18n();
   const extension = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toUpperCase();
   const download = t("Herunterladen: {name}", { name });
   const remove = t("Anhang entfernen: {name}", { name });
@@ -167,7 +204,7 @@ function AttachmentCard({
       <span className="min-w-0 flex-1 text-left">
         <span className="block truncate text-sm font-medium">{name}</span>
         <span className="block truncate text-xs leading-5 text-muted">
-          {!url ? (
+          {missing ? (
             t("Nicht im Export enthalten")
           ) : (
             <>
@@ -231,9 +268,19 @@ function AttachmentCard({
           aria-label={remove}
           title={remove}
           disabled={draft.disabled}
-          onClick={() => draft.onRemove(item.id)}
+          onClick={() => draft.onRemove(id)}
         >
           <Icon name="close" className="size-4" />
+        </button>
+      ) : save ? (
+        <button
+          type="button"
+          className={actionStyle}
+          title={download}
+          aria-label={download}
+          onClick={save}
+        >
+          <Icon name="download" className="size-4" />
         </button>
       ) : url ? (
         <FileDownloadButton url={url} name={name} attachment />
