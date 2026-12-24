@@ -476,6 +476,7 @@ func TestConversationWithoutListingSiblings(t *testing.T) {
 	if err := f.engine.Store.SaveResources(writes); err != nil {
 		t.Fatal(err)
 	}
+	f.engine.Close() // The supervisor also increments the store-wide read counter.
 	before := f.engine.Store.ReadQueryCount()
 	data := requireData(t, f.query(t, `{conversation(id:"",legacy:"old"){agent{id} permission}}`, nil))["conversation"].(map[string]any)
 	if n := f.engine.Store.ReadQueryCount() - before; n > 2 || data["agent"].(map[string]any)["id"] != "a0506" {

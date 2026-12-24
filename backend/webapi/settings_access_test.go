@@ -117,6 +117,7 @@ func TestConversationTargetInventory(t *testing.T) {
 		save("machine", name, domain.Machine{ID: name, OwnerID: id, MicroVMCommand: "custom"})
 	}
 	requireData(t, admin.query(t, `mutation($id:String!){setTargetGrants(userId:$id,targets:["pool:shared"])}`, map[string]any{"id": id}))
+	admin.engine.Close() // Quiesce periodic readers before sampling the store-wide counter.
 	before := store.ReadQueryCount()
 	got := requireData(t, bob.query(t, `{conversationTargets{id kind}}`, nil))["conversationTargets"].([]any)
 	if n := store.ReadQueryCount() - before; n > 3 {
@@ -299,6 +300,7 @@ func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
 	}
 	const query = `{modelPresetPolicy(scope:"chat"){presets{modelId displayName providerKind providerName reasoningLevels contextWindow} defaults{main{displayName providerKind}}}}`
 	rejectSettings(t, bob, query, nil)
+	admin.engine.Close() // Quiesce periodic readers before sampling the store-wide counter.
 	start := store.ReadQueryCount()
 	result := requireData(t, admin.query(t, query, nil))["modelPresetPolicy"].(map[string]any)
 	if n := store.ReadQueryCount() - start; n > 3 {
