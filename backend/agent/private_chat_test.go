@@ -153,3 +153,45 @@ func TestPrivateInboxLimitsAndToolFrames(t *testing.T) {
 		t.Fatal("private tool output not bounded or not sanitized")
 	}
 }
+
+func TestEphemeralGitKeysAndGrantsAreSessionLocal(t *testing.T) {
+	one := PrivateChat{ctx: t.Context(), VMEnabled: true}
+	two := PrivateChat{ctx: t.Context(), VMEnabled: true}
+	key, err := one.PrivateSSHKey()
+	if err != nil || !strings.HasPrefix(key, "ssh-mldsa44-ed25519 ") {
+		t.Fatal("no session key", err)
+	}
+	if repeated, err := one.PrivateSSHKey(); err != nil || key != repeated {
+		t.Fatal("unstable session key", err)
+	}
+	if other, err := two.PrivateSSHKey(); err != nil || key == other {
+		t.Fatal("session identity leaked", err)
+	}
+	const repo = "git@example.org:org/project.git"
+	if sources, err := one.EditRepository(repo, false, false); err != nil || len(sources) != 1 || !sources[0].ReadOnly {
+		t.Fatal(sources, err)
+	}
+	address := agentSSHAddress{user: "git", host: "example.org", port: "22"}
+	if _, _, err := two.git.access(repo, address, "", false); err == nil {
+		t.Fatal("another private chat inherited a grant")
+	}
+	if _, _, err := one.git.access(repo, address, "", true); err == nil {
+		t.Fatal("private read-only grant allowed a push")
+	}
+	if _, _, err := one.git.access(repo, address, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := one.EditRepository(repo, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := one.git.access(repo, address, "", false); err == nil {
+		t.Fatal("stale authorization")
+	}
+}
+
+func TestPrivateThinkingStaysLocal(t *testing.T) {
+	chat := PrivateChat{ctx: t.Context(), Levels: []string{"low", "high"}}
+	if chat.SetEffort("medium") || !chat.SetEffort("low") || chat.effort != "low" || chat.cfg.Model.ReasoningLevel != "" {
+		t.Fatal("invalid temporary override")
+	}
+}

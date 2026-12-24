@@ -91,11 +91,29 @@ try {
   // Private data is confined to this socket, even with a regular file and
   // draft already selected. Codex may update a tool after steering.
   const sent = [];
+  let effort;
+  let privateSources = [];
   await page.routeWebSocket("**/private-chat", (socket) => {
     const reply = (v) => socket.send(JSON.stringify(v));
     socket.onMessage((raw) => {
       const item = JSON.parse(String(raw));
       if (item.type === "activity") return;
+      if (item.type === "repository") {
+        privateSources = item.remove
+          ? []
+          : [{ url: item.text, readOnly: !item.writable }];
+        reply({ type: "repository", accepted: true, sources: privateSources });
+        return;
+      }
+      if (item.type === "ssh") {
+        reply({ type: "ssh", accepted: true, key: "ephemeral-demo" });
+        return;
+      }
+      if (item.type === "thinking") {
+        effort = item.text;
+        reply({ type: "thinking", accepted: true, effort });
+        return;
+      }
       sent.push(item);
       reply({ type: "accepted", id: item.id });
       const final = item.type === "steer";
@@ -115,7 +133,14 @@ try {
         reply({ type: "done", text: "Fertig" });
       }
     });
-    reply({ type: "ready", model: "m", search: "off", vm: true });
+    reply({
+      type: "ready",
+      model: "m",
+      search: "off",
+      vm: true,
+      effort: "high",
+      levels: ["low", "high"],
+    });
   });
   const click = async (x, y) => page.mouse.click(x, y, { delay: 100 });
   await expect(async () => {
@@ -125,6 +150,25 @@ try {
     });
   }).toPass({ timeout: 10000 });
   await expect(draft).toHaveValue("");
+  await draft.fill("/ssh");
+  await draft.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("ephemeral-demo");
+  await page.keyboard.press("Escape");
+  await draft.fill("/add-repo");
+  await draft.press("Enter");
+  await page.locator('[name="url"]').fill("git@example.test:demo/private.git");
+  await page.locator("#apply").click();
+  await expect.poll(() => privateSources.length).toBe(1);
+  await draft.fill("/remove-repo");
+  await draft.press("Enter");
+  await expect(page.locator('[name="url"]')).toContainText("demo/private.git");
+  await page.locator("#apply").click();
+  await expect.poll(() => privateSources.length).toBe(0);
+  await draft.fill("/thinking");
+  await draft.press("Enter");
+  await page.locator('[name="effort"]').selectOption({ label: "low" });
+  await page.locator("#apply").click();
+  await expect.poll(() => effort).toBe("low");
   await draft.fill("private-test");
   await draft.press("Enter");
   await expect.poll(() => sent.length).toBe(1);

@@ -103,24 +103,29 @@ func (engine *Engine) chatExecution(chat domain.Agent) (shortChatExecutionSettin
 
 func (engine *Engine) SetConversationRepository(owner, id, address string, remove, writable bool) error {
 	return engine.configureChat(owner, id, func(chat *domain.Agent) (map[string]any, error) {
-		address = strings.TrimSpace(address)
-		if strings.HasPrefix(address, "https://") {
-			parsed, err := url.Parse(address)
-			if err != nil || parsed.User != nil || parsed.Hostname() == "" {
-				return nil, errors.New("Use a public HTTPS URL without credentials")
-			}
-		} else if _, _, err := agentGitURLParts(address); err != nil {
-			return nil, err
-		}
-		result := C.zentrale_repositories(JSON(chat.Repositories), address, C.bool(remove), C.bool(writable))
-		if result == nil {
-			return nil, errors.New("Bitte eine SSH-Adresse oder eine öffentliche HTTPS-Adresse ohne Zugangsdaten angeben. Schreibzugriff erfordert SSH.")
-		}
-		defer C.zentrale_free(result)
-		var sources []domain.Repository
-		if err := decode(C.GoString(result), &sources); err != nil {
-			return nil, err
-		}
-		return map[string]any{"repositories": sources}, nil
+		sources, err := editRepository(chat.Repositories, address, remove, writable)
+		return map[string]any{"repositories": sources}, err
 	})
+}
+
+func editRepository(previous []domain.Repository, address string, remove, writable bool) ([]domain.Repository, error) {
+	address = strings.TrimSpace(address)
+	if strings.HasPrefix(address, "https://") {
+		parsed, err := url.Parse(address)
+		if err != nil || parsed.User != nil || parsed.Hostname() == "" {
+			return nil, errors.New("Use a public HTTPS URL without credentials")
+		}
+	} else if _, _, err := agentGitURLParts(address); err != nil {
+		return nil, err
+	}
+	result := C.zentrale_repositories(JSON(previous), address, C.bool(remove), C.bool(writable))
+	if result == nil {
+		return nil, errors.New("Bitte eine SSH-Adresse oder eine öffentliche HTTPS-Adresse ohne Zugangsdaten angeben. Schreibzugriff erfordert SSH.")
+	}
+	defer C.zentrale_free(result)
+	var sources []domain.Repository
+	if err := decode(C.GoString(result), &sources); err != nil {
+		return nil, err
+	}
+	return sources, nil
 }

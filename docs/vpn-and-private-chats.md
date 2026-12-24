@@ -85,8 +85,18 @@ VMs use their own host's egress. Zentrale never proxies their internet traffic
 back through the local VPN. The SSH connection to the remote host still originates
 from Zentrale and follows its tunnel.
 
+## Require VPN for a conversation
+
+The GPUI `/vpn` checkbox makes an active WireGuard tunnel a prerequisite for
+a regular turn. Protected turns and private sockets hold the kill-switch
+policy until they finish. During this time the controller rejects changes
+that would disable or replace the tunnel. Unchecked conversations inherit
+the server route. This control does not set up an independent tunnel or
+reroute a remote machine. Explicit direct OIDC and share routes still apply.
+
 ## Enable private chats
 
+Enable WireGuard and verify its status before starting a private session.
 In **Admin settings → Short chats → Configure private chats**, explicitly choose
 a shared model. Select search off, Tinfoil or Parallel and supply a separate key
 for enabled search. There is no automatic provider fallback. Choose a verified
@@ -98,8 +108,13 @@ Open **Private short chat** in a new chat. The browser keeps messages in memory
 and uses a dedicated authenticated WebSocket. Closing it, navigating away,
 losing the connection, stopping the backend or 30 minutes without user input
 discards the session. Model output and heartbeats do not renew it. Interrupted
-regular chats and project conversations can resume. Private chats have no
-recovery record, saved draft, transcript, usage history or persistent attachments.
+regular chats and project conversations can resume. A private socket keeps
+tool activity and steering acknowledgements only until the session ends.
+The GPUI client can adjust thinking and request a session-specific SSH public
+key. When local VM execution is enabled it can also add and remove repositories.
+The key, learned host keys and grants are held in memory. Revoke the public
+key at the external service separately. Private sessions have no recovery
+record, saved draft, stored transcript, usage history or persistent attachments.
 
 Private chats require disabled swap or a cgroup v2 `memory.swap.max` of zero.
 Compose sets equal memory and swap limits (`ZENTRALE_RAM_LIMIT`, default 12 GiB

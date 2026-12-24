@@ -36,6 +36,21 @@ func TestPrivateSocketLifecycle(t *testing.T) {
 	if err := c.ReadJSON(&frame); err != nil || frame["model"] != "model" || frame["search"] != "off" {
 		t.Fatal(frame, err)
 	}
+	for _, level := range []string{"unsupported", "low"} {
+		if err := c.WriteJSON(privateRequest{Type: "thinking", Text: level}); err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Type, Effort string
+			Accepted     bool
+		}
+		if err := c.ReadJSON(&reply); err != nil || reply.Type != "thinking" || reply.Effort != level || reply.Accepted != (level == "low") {
+			t.Fatal(reply, err)
+		}
+	}
+	if current, err := f.engine.PrivateChatSettings(); err != nil || current.Model.ReasoningLevel == "low" {
+		t.Fatal("temporary effort override was saved", err)
+	}
 	if err := c.WriteJSON(privateRequest{Type: "question", Text: "private marker"}); err != nil {
 		t.Fatal(err)
 	}

@@ -56,8 +56,12 @@ necessary.
   If a workspace exits while a turn completes, the reader has up to 250 ms
   to collect final notifications from its still-live session. User stop,
   shutdown, new tool calls and a subsequent turn end the drain immediately.
-- `crates/web` renders projects, short chats and their conversations with
-  GPUI. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
+- `crates/engine/src/access.rs` evaluates machine grants and repository edits.
+  `models.rs` merges releases by provider and model, with one initial thinking
+  level per model. The level is a preference. It does not grant access.
+  `instructions.rs` derives the short base prompt and tool guidance from the
+  session capabilities. The dispatcher checks grants on each use.
+- `crates/web` renders regular and private chats with the same GPUI components. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
   isolation and message IDs. The browser only needs the Wasm loader and
   generated bindings. It uses a browser text area for keyboard and IME input. Enter sends,
   Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues a message.
@@ -66,24 +70,39 @@ necessary.
   Retrying an unchanged draft reuses its message ID and confirmed uploads.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
-  Both types of conversation support rename, branching and edited prompts,
-  model selection, job inspection and transcript pagination. Project owners
-  can archive projects. Short chats can be pinned and unpinned.
+  Regular chats support pinning, rename, branching, edited prompts, model
+  selection and transcript pagination. Historical project conversations keep
+  their membership and read-only checks. Creating a conversation in GPUI
+  creates one independent agent. Private chats have a dedicated socket,
+  temporary activity history and no persistent drafts or recovery records.
   Stream snapshots can arrive before the first GraphQL result. The client
   keeps in-progress text per chat and discards it on verification failure
   or disconnect.
 
 - Settings include SSH keys, machines and pools in both personal and global
-  scopes, host key trust, memory review, account administration, short chat
-  defaults, web search and WireGuard. Users can create managed projects and
-  manage project membership. OIDC records the original application in the
+  scopes, host key trust, memory review, account administration, model
+  releases, retention, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
 The GPUI view is a German-language preview. Use the full UI for file previews,
-advanced project administration, terminal, editor, private chats and other settings.
+advanced administration, terminals, editors and provider setup.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
 workflows, including keyboard use, mobile layout and English localization.
+
+## Storage and deployment
+
+The web server, worker and embedded SQLite database run in one container.
+Keep the entire `/data` directory on a persistent volume, including credential
+keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
+has its own dependency manifest. Only the import executable links DuckDB.
+The server retains the original SQLite file format. Opening an existing file
+creates a partial index for main conversations. The GPUI sidebar asks for
+up to 100 pinned and 100 recent conversations after access checks. Search
+still sees all authorized entries. For a reproducible local measurement run
+`go test -run '^$' -bench '^BenchmarkConversationGPUI$' -benchmem ./webapi`
+from `backend` after building the engine. This includes the authenticated HTTP
+request and decoding its response.
 
 ## Local build
 
@@ -104,7 +123,10 @@ The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file
 round trip using Chromium. It checks invalid GPU addresses locally and verifies
-that saving a private machine leaves the global inventory unchanged.
+that saving a personal machine leaves the global inventory unchanged.
+It also exercises private steering, transient tool activity, thinking, SSH
+and repository changes with a synthetic private socket. Separate backend
+tests exercise the real socket and Codex process against a local provider.
 The server uses the same gzip handling for GPUI and Office. The build stores
 one compressed WebAssembly file. The server decodes it for identity requests.
 The WebAssembly build uses [single-threaded GPUI](https://github.com/zed-industries/gpui/blob/main/docs/src/platforms/web.md)

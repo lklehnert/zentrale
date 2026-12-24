@@ -49,12 +49,12 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		WHERE kind='project' AND ` + projectMembership + `
 	), conversations AS (
 		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at AS touched, a.data->>'status' AS status,
-            a.data->>'role' AS role, 0 AS pinned
+            a.data->>'role' AS role, 0 AS pinned, 1 AS named
 		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
 		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
 		UNION ALL
 		SELECT a.id, a.data->>'name', '', '', coalesce(a.data->>'chatUpdatedAt',a.created_at),
-            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0) FROM resources AS a` + agentScan + `
+            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0),coalesce(a.data->>'chatNamed',0) FROM resources AS a` + agentScan + `
 		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
 			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
 			AND coalesce(a.data->>'projectId', '')=''
@@ -70,7 +70,8 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		page = "sidebar WHERE position<=100"
 	}
 	query += ` SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name,
-        'role',coalesce(role,''),'status',coalesce(status,''),'chatPinned',json(case when pinned=1 then 'true' else 'false' end))
+        'role',coalesce(role,''),'status',coalesce(status,''),'chatNamed',json(case when named=1 then 'true' else 'false' end),
+        'chatPinned',json(case when pinned=1 then 'true' else 'false' end))
     FROM ` + page + ` ORDER BY pinned DESC,touched DESC,id DESC`
 	return i.queryResources(query, domain.InitialUserID, userID, userID, userID)
 }

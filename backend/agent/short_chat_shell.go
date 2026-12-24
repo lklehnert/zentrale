@@ -213,12 +213,16 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 	return run(ctx, connection, machine, scope, directory)
 }
 
+func chatTunnel(connection *remote.Connection, machine domain.Machine, scope, directory string) sshTunnel {
+	return func(ctx context.Context, command string, network bool) (*remote.Process, error) {
+		return remote.StartChatProtocol(ctx, connection, machine, scope, directory, command, network)
+	}
+}
+
 func (engine *Engine) conversationGit(request context.Context, chat domain.Agent, turn *shortChatShellTurn, args map[string]any) (string, error) {
 	var output string
 	err := engine.withConversationVM(request, chat, turn, func(ctx context.Context, connection *remote.Connection, machine domain.Machine, scope, directory string) error {
-		tunnel := func(ctx context.Context, command string, network bool) (*remote.Process, error) {
-			return remote.StartChatProtocol(ctx, connection, machine, scope, directory, command, network)
-		}
+		tunnel := chatTunnel(connection, machine, scope, directory)
 		var err error
 		output, err = engine.runAgentGit(ctx, chat, tunnel, args)
 		return err

@@ -2,6 +2,36 @@
 
 [← Documentation](README.md)
 
+## GPUI conversations
+
+Open `/app/` and type `/` in the composer. The command menu filters as you type.
+
+| Command | Effect |
+| --- | --- |
+| `/model` | Choose a released model and its thinking level for a regular conversation. |
+| `/thinking` | Change the thinking level for the next turn. Private sessions keep this in memory. |
+| `/approver` | Choose a reviewer on the same connection, or follow the conversation model at low effort. An explicit reviewer setting takes precedence. |
+| `/machine` | Select the server default, an authorized machine or a pool for code execution. Each selection uses its own directory. Switching back restores access to earlier files while they exist. |
+| `/ssh` | Show the current agent’s public key. Install it at the Git service if needed. |
+| `/add-repo` | Add a public HTTPS address or an SSH Git URL. SSH push requires both the checkbox and write access at the Git service. |
+| `/remove-repo` | Revoke this agent’s SSH Git access to the selected source. Existing files stay in the workspace. Remove any public key from the Git service separately. |
+| `/vpn` | Require an active server VPN during regular turns. Private sessions always require it. |
+| `/pin` | Toggle retention protection on a regular conversation. |
+| `/rename` | Rename a regular conversation. |
+| `/close` | Discard the private session. |
+
+A regular conversation has one agent. Its SSH signing key stays on the server.
+The Git tool runs in the same managed guest and directory as code execution.
+A public address requires no credentials and can still be reached through
+ordinary guest networking after removing it from the list. Only grant the
+access the agent needs at the Git host.
+
+Unpinned conversations normally expire after 45 days without user activity.
+Agent removal queues cleanup for each recorded workspace, including previously
+selected machines. Unreachable hosts are retried. Cleanup can only finish once
+the recorded host is reachable again. The VM disk has its own lifetime, seven
+days by default. A pinned workspace protects its placement from expiry.
+
 ## Conversations
 
 Enter sends a message, Shift+Enter adds a line, and Tab queues the next message.

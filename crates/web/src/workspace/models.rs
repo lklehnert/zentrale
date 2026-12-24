@@ -201,15 +201,13 @@ pub(super) fn trust(kind: &str) -> (&'static str, u32) {
     }
 }
 
-fn effort_form(mut target: Value, choice: &Value) {
-    let levels = rows(choice, "reasoningLevels");
+pub(super) fn effort_options(levels: &[Value]) -> Vec<(String, Value)> {
     let mut options: Vec<_> = levels
         .iter()
         .filter_map(|v| v.as_str())
         .filter(|v| !v.is_empty())
         .map(|level| (level.to_string(), json!(level)))
         .collect();
-    let current = text(choice, "reasoningLevel");
     if options.is_empty() {
         options.extend(
             ["default", "low", "medium", "high", "xhigh"]
@@ -217,6 +215,12 @@ fn effort_form(mut target: Value, choice: &Value) {
                 .map(|l| (l.to_string(), json!(l))),
         );
     }
+    options
+}
+
+fn effort_form(mut target: Value, choice: &Value) {
+    let current = text(choice, "reasoningLevel");
+    let options = effort_options(rows(choice, "reasoningLevels"));
     let initial = options
         .iter()
         .find(|(_, v)| v == current)

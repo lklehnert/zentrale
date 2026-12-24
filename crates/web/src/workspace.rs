@@ -15,8 +15,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
 
-const INDEX: &str =
-    "{chats:conversationDirectory(sidebar:true){id name projectId role status chatPinned}}";
+const INDEX: &str = "{chats:conversationDirectory(sidebar:true){id name projectId role status chatNamed chatPinned}}";
 macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
@@ -45,7 +44,7 @@ const PROJECT: &str = transcript!(
 );
 const CHAT: &str = transcript!(
     "query($id:String!) {
-    agent(id:$id){ id name status role error chatPinned requireVpn }\n    conversationModels(agentId:$id){main{modelId reasoningLevel providerKind}} agentRunState(agentId:$id){ phase }
+    agent(id:$id){ id name status role error chatNamed chatPinned requireVpn }\n    conversationModels(agentId:$id){main{modelId reasoningLevel providerKind}} agentRunState(agentId:$id){ phase }
     questions(agentId:$id,limit:500){ id title options mode status }
     agentInputs(agentId:$id){ id text status deliveredAt attachments {id name} }
     messages:recentMessages(agentId:$id)",
@@ -457,7 +456,7 @@ impl Workspace {
                 div()
                     .text_ellipsis()
                     .overflow_hidden()
-                    .child(item.name.clone()),
+                    .child(item.display_name()),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = false;
@@ -632,7 +631,7 @@ impl Render for Workspace {
             .find(|q| Some(&q.id) == self.replying.as_ref());
         let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let mut title = agent
-            .map(|a| a.name.clone())
+            .map(Item::display_name)
             .unwrap_or_else(|| "Unterhaltungen".into());
         if private.is_some() {
             title = "Privater Chat".into();

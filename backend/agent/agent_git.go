@@ -12,6 +12,7 @@ import (
 	"github.com/lklehnert/zentrale/gitforge"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
+	"golang.org/x/crypto/ssh"
 )
 
 const agentGitToolName = "ssh_git"
@@ -32,6 +33,12 @@ var agentGitTool = providers.Tool{
 		"dryRun":         map[string]any{"type": "boolean", "description": "Check a push without updating the remote."},
 		"timeoutSeconds": integerProperty(1, 1700),
 	}, "repository", "operation"),
+}
+
+func conversationGitTool() providers.Tool {
+	tool := agentGitTool
+	tool.Description = "Git via this chat's SSH key. Use only configured SSH URLs. For a new checkout run git init in run_code, fetch HEAD, then check out FETCH_HEAD."
+	return tool
 }
 
 func agentGitURLParts(repository string) (string, string, error) {
@@ -59,6 +66,27 @@ func agentGitURLParts(repository string) (string, string, error) {
 }
 
 func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunnel sshTunnel, args map[string]any) (string, error) {
+	return runGit(ctx, tunnel, args, func(repository string, address agentSSHAddress, path string, push bool) (*ssh.ClientConfig, func() error, error) {
+		if record.ChatOwnerID != "" {
+			var current domain.Agent
+			if engine.Store.Load("agent", record.ID, &current) != nil || current.ChatOwnerID != record.ChatOwnerID || current.ExecutionTarget != record.ExecutionTarget ||
+				!allowsGit(current.Repositories, repository, push) {
+				return nil, nil, errGitDenied
+			}
+		} else if push {
+			if err := engine.agentGitWritable(record.ProjectID, address, path); err != nil {
+				return nil, nil, err
+			}
+		}
+		return engine.prepareAgentSSH(record, address)
+	})
+}
+
+var errGitDenied = errors.New("this repository or operation is not enabled for this conversation")
+
+type gitAccess func(string, agentSSHAddress, string, bool) (*ssh.ClientConfig, func() error, error)
+
+func runGit(ctx context.Context, tunnel sshTunnel, args map[string]any, access gitAccess) (string, error) {
 	var request struct {
 		Repository string
 		Directory  string
@@ -68,13 +96,6 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 	}
 	if err := decode(JSON(args), &request); err != nil {
 		return "", err
-	}
-	if record.ChatOwnerID != "" {
-		var current domain.Agent
-		if engine.Store.Load("agent", record.ID, &current) != nil || current.ChatOwnerID != record.ChatOwnerID || current.ExecutionTarget != record.ExecutionTarget ||
-			!allowsGit(current.Repositories, request.Repository, request.Operation == "push") {
-			return "", errors.New("this repository or operation is not enabled for this conversation")
-		}
 	}
 	target, repositoryPath, err := agentGitURLParts(request.Repository)
 	if err != nil {
@@ -102,11 +123,6 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 		if len(request.Refs) == 0 {
 			return "", errors.New("specify the refs to push")
 		}
-		if record.ChatOwnerID == "" {
-			if err := engine.agentGitWritable(record.ProjectID, address, repositoryPath); err != nil {
-				return "", err
-			}
-		}
 		service = "git-receive-pack"
 		command = append(command, "--recurse-submodules=no")
 		if request.DryRun {
@@ -122,7 +138,7 @@ func (engine *Engine) runAgentGit(ctx context.Context, record domain.Agent, tunn
 	command = append(command, request.Refs...)
 	ctx, cancel := agentSSHTimeout(ctx, args)
 	defer cancel()
-	config, confirmHost, err := engine.prepareAgentSSH(record, address)
+	config, confirmHost, err := access(request.Repository, address, repositoryPath, request.Operation == "push")
 	if err != nil {
 		return "", err
 	}

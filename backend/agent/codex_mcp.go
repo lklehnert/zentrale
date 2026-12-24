@@ -80,9 +80,7 @@ func (engine *Engine) codexMCP(record domain.Agent, session *codexproxy.Session,
 			tools := shortChatShellTools()
 			for _, repo := range record.Repositories {
 				if !strings.HasPrefix(repo.URL, "https://") {
-					git := agentGitTool
-					git.Description = "Git via this chat's SSH key. Use a configured SSH URL exactly. For a new checkout run git init in run_code, fetch HEAD, then check out FETCH_HEAD."
-					tools = append(tools, git)
+					tools = append(tools, conversationGitTool())
 					break
 				}
 			}

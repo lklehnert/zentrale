@@ -46,12 +46,23 @@ pub struct Item {
     pub status: String,
     pub role: String,
     pub archived: bool,
+    pub chat_named: bool,
     pub chat_pinned: bool,
     pub require_vpn: bool,
     pub project_id: String,
     pub read_only_member_ids: Vec<String>,
     pub owner_id: String,
     pub error: Option<String>,
+}
+
+impl Item {
+    pub fn display_name(&self) -> String {
+        if !self.chat_named && self.project_id.is_empty() && self.name == "New chat" {
+            "Neuer Chat".into()
+        } else {
+            self.name.clone()
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -386,6 +397,17 @@ mod tests {
         });
         assert_eq!(chat.messages.len(), 100);
         assert!(chat.more);
+    }
+
+    #[test]
+    fn explicit_names_keep_their_spelling() {
+        let mut item = Item {
+            name: "New chat".into(),
+            ..Default::default()
+        };
+        assert_eq!(item.display_name(), "Neuer Chat");
+        item.chat_named = true;
+        assert_eq!(item.display_name(), "New chat");
     }
 
     #[test]

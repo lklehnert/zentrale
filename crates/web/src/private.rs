@@ -12,8 +12,24 @@ pub enum Update {
         model: String,
         #[serde(default, rename = "providerKind")]
         provider_kind: String,
+        #[serde(default)]
+        effort: String,
+        #[serde(default)]
+        levels: Value,
         search: String,
         vm: bool,
+    },
+    Repository {
+        accepted: bool,
+        sources: Value,
+    },
+    Ssh {
+        accepted: bool,
+        key: String,
+    },
+    Thinking {
+        effort: String,
+        accepted: bool,
     },
     Accepted {
         id: String,
@@ -56,6 +72,10 @@ pub struct Session {
     pub chat: Conversation,
     pub model: String,
     pub provider_kind: String,
+    pub repositories: Value,
+    pub public_key: Option<String>,
+    pub effort: String,
+    pub levels: Value,
     pub search: String,
     pub vm: bool,
     pub busy: bool,
@@ -102,13 +122,37 @@ impl Session {
             Update::Ready {
                 model,
                 provider_kind,
+                effort,
+                levels,
                 search,
                 vm,
             } => {
                 self.provider_kind = provider_kind;
+                self.effort = effort;
+                self.levels = levels;
                 self.model = model;
                 self.search = search;
                 self.vm = vm;
+            }
+            Update::Repository { accepted, sources } => {
+                if !accepted {
+                    return Err(
+                        "Die Git-Quelle konnte nicht geändert werden. Bitte prüfe Adresse und Zugriffsart.",
+                    );
+                }
+                self.repositories = sources;
+            }
+            Update::Ssh { accepted, key } => {
+                if !accepted {
+                    return Err("Kein SSH-Schlüssel verfügbar.");
+                }
+                self.public_key = Some(key);
+            }
+            Update::Thinking { accepted, effort } => {
+                if !accepted {
+                    return Err("Denkaufwand konnte nicht geändert werden.");
+                }
+                self.effort = effort;
             }
             Update::Accepted { id } => {
                 if self

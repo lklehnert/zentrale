@@ -100,6 +100,7 @@ export type ConversationBootstrap = {
   sandboxStatus: SandboxStatus | null;
 };
 export type ConversationDirectoryEntry = {
+  chatNamed: boolean;
   chatPinned: boolean;
   id: string;
   name: string;

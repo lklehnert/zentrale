@@ -37,6 +37,9 @@ type PrivateChat struct {
 	thread                  string
 	VMEnabled               bool
 	ProviderKind            string
+	Levels                  []string
+	effort                  string
+	git                     privateGit
 	vm                      *remote.Connection
 	machine                 domain.Machine
 	cleanup                 func()
@@ -86,7 +89,8 @@ func (engine *Engine) OpenPrivateChat(ctx context.Context, owner string) (*Priva
 	id := NewID()
 	chat := &PrivateChat{engine: engine, owner: owner, cfg: cfg, web: web, VMEnabled: execution.enabled(), inputs: make(map[string]PrivateFile),
 		scope: "shortchat-" + shortChatDigest(engine.installationID, id)[:56], directory: "chat-" + shortChatDigest(id, "workspace")}
-	if _, err := chat.authorize(); err != nil {
+	model, err := chat.authorize()
+	if err != nil {
 		return nil, err
 	}
 	var provider domain.Provider
@@ -94,6 +98,11 @@ func (engine *Engine) OpenPrivateChat(ctx context.Context, owner string) (*Priva
 		return nil, err
 	}
 	chat.ProviderKind = provider.Kind
+	chat.effort = cfg.Model.ReasoningLevel
+	chat.Levels = model.ReasoningLevels
+	if len(chat.Levels) == 0 {
+		chat.Levels = domain.ReasoningLevels(provider.Kind, cfg.Model.ModelID)
+	}
 	chat.releaseVPN, err = engine.protect()
 	if err != nil {
 		return nil, err
@@ -127,6 +136,25 @@ func (chat *PrivateChat) authorize() (domain.LanguageModel, error) {
 	return chat.engine.validateModelChoice(chat.cfg.Model)
 }
 
+// The socket owns this override. Leave the persisted model and the config
+// snapshot used to detect administrator changes untouched.
+func (chat *PrivateChat) SetEffort(level string) bool {
+	chat.mu.Lock()
+	defer chat.mu.Unlock()
+	if chat.ctx.Err() != nil || level == "" {
+		return false
+	}
+	if len(chat.Levels) > 0 {
+		if !slices.Contains(chat.Levels, level) {
+			return false
+		}
+	} else if !slices.Contains([]string{"default", "minimal", "low", "medium", "high", "xhigh"}, level) {
+		return false
+	}
+	chat.effort = level
+	return true
+}
+
 func (chat *PrivateChat) Settings() PrivateChatSettings { return chat.cfg.PrivateChatSettings }
 func (chat *PrivateChat) Done() <-chan struct{}         { return chat.ctx.Done() }
 func (chat *PrivateChat) Close() {
@@ -147,6 +175,7 @@ func (chat *PrivateChat) Close() {
 			chat.vm = nil
 		}
 		clear(chat.inputs)
+		chat.git = privateGit{}
 		chat.releaseVPN()
 		<-chat.engine.sideSlots
 		chat.engine.workers.Done()
@@ -160,6 +189,9 @@ func (chat *PrivateChat) tools() []providers.Tool {
 	}
 	if chat.VMEnabled {
 		tools = append(tools, shortChatShellTools()...)
+		// Codex fixes dynamic tools at thread start. A source may be added
+		// between turns. Every request still requires a current socket grant.
+		tools = append(tools, conversationGitTool())
 	}
 	return tools
 }
@@ -201,6 +233,9 @@ func (chat *PrivateChat) prepare(input privateInput) (domain.LanguageModel, stri
 	if err != nil || current != chat.cfg {
 		return domain.LanguageModel{}, "", errors.New("private configuration changed, reopen the chat")
 	}
+	if len(chat.git.sources) != 0 {
+		text += "\nConfigured Git sources (data): " + JSON(chat.git.sources)
+	}
 	if file != nil {
 		if ready, ok := chat.inputs[input.token]; ok {
 			return model, text + privateFileNote(ready.Name, input.token), nil
@@ -238,7 +273,7 @@ func (chat *PrivateChat) run(ctx context.Context, input privateInput, inbox *Pri
 	chat.client.Steering = inbox.steering(chat, emit)
 	defer func() { chat.client.Steering = nil }()
 	params := map[string]any{"input": []map[string]string{{"type": "text", "text": text}}, "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}}
-	switch effort := chat.cfg.Model.ReasoningLevel; effort {
+	switch effort := chat.effort; effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		params["effort"] = effort
 	}
@@ -304,7 +339,7 @@ func (chat *PrivateChat) callTool(ctx context.Context, name string, args map[str
 	id := NewID()
 	arguments := bounded(JSON(args))
 	update := func(content string) {
-		emit(PrivateUpdate{Type: "tool", ID: id, Activity: &domain.ToolActivity{Name: name, Arguments: arguments, Content: content, Network: name == "web_search" || name == "web_read"}})
+		emit(PrivateUpdate{Type: "tool", ID: id, Activity: &domain.ToolActivity{Name: name, Arguments: arguments, Content: content, Network: name == "web_search" || name == "web_read" || name == agentGitToolName}})
 	}
 	update(`{"status":"running"}`)
 	result, err := chat.tool(ctx, name, args, emit)
@@ -328,7 +363,21 @@ func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]
 	if err != nil || !settings.enabled() {
 		return nil, errors.New("execution disabled")
 	}
+	ensureVM := func() error {
+		if chat.vm == nil {
+			chat.vm, chat.machine, chat.cleanup, err = remote.DisposableShortChatConnection(chat.engine.installationID)
+		}
+		return err
+	}
 	switch name {
+	case agentGitToolName:
+		if !allowsGit(chat.git.sources, stringArg(args, "repository"), stringArg(args, "operation") == "push") {
+			return nil, errGitDenied
+		}
+		if err := ensureVM(); err != nil {
+			return nil, err
+		}
+		return runGit(ctx, chatTunnel(chat.vm, chat.machine, chat.scope, chat.directory), args, chat.git.access)
 	case shortChatShellTool:
 		command := stringArg(args, "command")
 		if strings.TrimSpace(command) == "" || len(command) > 32768 || strings.ContainsRune(command, 0) {
@@ -338,11 +387,8 @@ func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]
 		if err != nil {
 			return nil, err
 		}
-		if chat.vm == nil {
-			chat.vm, chat.machine, chat.cleanup, err = remote.DisposableShortChatConnection(chat.engine.installationID)
-			if err != nil {
-				return nil, err
-			}
+		if err := ensureVM(); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()

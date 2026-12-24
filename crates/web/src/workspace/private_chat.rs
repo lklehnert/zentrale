@@ -7,6 +7,7 @@ use web_sys::{CloseEvent, FileReader, HtmlAnchorElement, MessageEvent, WebSocket
 
 pub enum Action {
     Frame(String),
+    Send(Value),
     Closed(String),
     Read,
     Discard,
@@ -119,6 +120,16 @@ impl PrivateChat {
         self.session.stopping || self.reader.is_some()
     }
 
+    pub(super) fn control(&self) -> Rc<dyn Fn(Value)> {
+        let notify = self.notify.clone();
+        // A slash command may be running inside a GPUI entity update.
+        // Dispatch after it returns, with the original socket's owner ID.
+        Rc::new(move |value| {
+            let post = notify.clone();
+            wasm_bindgen_futures::spawn_local(async move { post(Action::Send(value)) });
+        })
+    }
+
     fn send(&self, value: Value) -> Result<(), &'static str> {
         if self.socket.ready_state() == WebSocket::OPEN
             && self.socket.send_with_str(&value.to_string()).is_ok()
@@ -220,6 +231,24 @@ impl Drop for PrivateChat {
 }
 
 impl Workspace {
+    pub(super) fn private_thinking(&mut self) {
+        let Some(p) = &self.private else {
+            return;
+        };
+        let session = &p.session;
+        let levels = session.levels.as_array().map_or(&[][..], Vec::as_slice);
+        let send = p.control();
+        Form::new("Denkaufwand", "Übernehmen", "", json!({}))
+            .note(&session.model)
+            .select(
+                "effort",
+                "Stufe",
+                models::effort_options(levels),
+                &json!(session.effort),
+            )
+            .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
+    }
+
     pub(super) fn start_private(&mut self) {
         if self.pending.is_some() || self.private.is_some() {
             return;
@@ -284,6 +313,7 @@ impl Workspace {
             return Ok(());
         };
         match action {
+            Action::Send(value) => p.send(value)?,
             Action::Read => self.send_private(true),
             Action::Closed(reason) => {
                 let ready = !p.session.model.is_empty();
@@ -302,6 +332,9 @@ impl Workspace {
                 let frame = serde_json::from_str::<Update>(&raw)
                     .map_err(|_| "Ungültige private Antwort")?;
                 p.session.receive(frame)?;
+                if let Some(key) = p.session.public_key.take() {
+                    actions::inspect("SSH-Schlüssel dieses privaten Chats", &key);
+                }
                 if follow {
                     self.scroll.scroll_to_bottom()
                 }

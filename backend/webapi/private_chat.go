@@ -14,10 +14,12 @@ import (
 const privateChatIdle = 30 * time.Minute
 
 type privateRequest struct {
-	ID   string             `json:"id,omitempty"`
-	Type string             `json:"type"`
-	Text string             `json:"text"`
-	File *agent.PrivateFile `json:"file,omitempty"`
+	Remove   bool               `json:"remove,omitempty"`
+	Writable bool               `json:"writable,omitempty"`
+	ID       string             `json:"id,omitempty"`
+	Type     string             `json:"type"`
+	Text     string             `json:"text"`
+	File     *agent.PrivateFile `json:"file,omitempty"`
 }
 
 // A socket never appears in the persistent event stream. Authentication and
@@ -85,7 +87,7 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		return valid() && conn.WriteJSON(value) == nil
 	}
-	if !send(map[string]any{"type": "ready", "model": chat.Settings().Model.ModelID, "providerKind": chat.ProviderKind, "search": chat.Settings().SearchProvider, "vm": chat.VMEnabled}) {
+	if !send(map[string]any{"type": "ready", "model": chat.Settings().Model.ModelID, "providerKind": chat.ProviderKind, "effort": chat.Settings().Model.ReasoningLevel, "levels": chat.Levels, "search": chat.Settings().SearchProvider, "vm": chat.VMEnabled}) {
 		return
 	}
 	idle := time.NewTimer(timeout)
@@ -139,6 +141,27 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 			}
 			switch req.Type {
 			case "activity":
+			case "ssh":
+				if stop != nil {
+					continue
+				}
+				key, err := chat.PrivateSSHKey()
+				if !send(map[string]any{"type": "ssh", "key": key, "accepted": err == nil}) {
+					return
+				}
+			case "repository":
+				if stop != nil {
+					continue
+				}
+				sources, err := chat.EditRepository(req.Text, req.Remove, req.Writable)
+				if !send(map[string]any{"type": "repository", "accepted": err == nil, "sources": sources}) {
+					return
+				}
+			case "thinking":
+				ok := stop == nil && chat.SetEffort(req.Text)
+				if !send(map[string]any{"type": "thinking", "accepted": ok, "effort": req.Text}) {
+					return
+				}
 			case "cancel":
 				if stop == nil {
 					continue

@@ -429,7 +429,11 @@ for (const known of [true, false]) {
     const dialog = page.getByRole("dialog", { name: "Modell freigeben" });
     const thinking = dialog.getByRole("button", { name: /Denkintensität/ });
 
-    for (const { modelId, reasoningLevel } of [mainChoice, reviewChoice]) {
+    // Editing the initial effort keeps the same release and selection.
+    const choices = known
+      ? [choice(mainChoice.modelId, "low"), mainChoice, reviewChoice]
+      : [mainChoice, reviewChoice];
+    for (const { modelId, reasoningLevel } of choices) {
       await release.click();
       await dialog.getByRole("option").filter({ hasText: modelId }).click();
       await expect(thinking).toContainText(
@@ -451,13 +455,10 @@ for (const known of [true, false]) {
     const approver = projectSettings.getByRole("combobox", {
       name: "Auto-Approver",
     });
-    const value = ({
-      providerId,
-      modelId,
-      reasoningLevel,
-    }: typeof mainChoice) =>
-      JSON.stringify([providerId, modelId, reasoningLevel]);
+    const value = ({ providerId, modelId }: typeof mainChoice) =>
+      JSON.stringify([providerId, modelId]);
     const save = projectSettings.getByRole("button", { name: "Speichern" });
+    await expect(main.getByRole("option")).toHaveCount(3);
     await main.selectOption(value(mainChoice));
 
     for (const [index, choice] of [reviewChoice, mainChoice].entries()) {
