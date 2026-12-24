@@ -1,5 +1,7 @@
 CREATE INDEX IF NOT EXISTS conversation_changes ON transcript(parent_id,message_id,id) WHERE kind='file_change';
-CREATE INDEX IF NOT EXISTS conversation_main ON conversations(parent_id,created_at,id) WHERE kind='agent' AND role='main';
+-- Prefix with both equalities so SQLite can seek before reading large agent
+-- documents, even on a fresh installation without planner statistics.
+CREATE INDEX IF NOT EXISTS conversation_main ON conversations(kind,role,parent_id,created_at,id) WHERE kind='agent' AND role='main';
 CREATE INDEX IF NOT EXISTS chat_holders ON conversations(owner_id) WHERE kind='agent' AND parent_id='' AND role='main';
 CREATE INDEX IF NOT EXISTS chat_workspace_account ON placements(account_id) WHERE kind='chat_workspace';
 CREATE INDEX IF NOT EXISTS resource_usage_provider_day ON usage_ledger(provider_id, created_at);

@@ -10,10 +10,7 @@ const agentSSHKeyPrefix = "agent-ssh/"
 
 // Re-check existence in the INSERT itself. A concurrent chat deletion must
 // not leave a newly generated credential or host key behind.
-const activeAgent = `EXISTS(SELECT 1 FROM conversations a WHERE a.kind='agent' AND a.id=? AND (
-    (coalesce(a.data->>'chatOwnerId','')='' AND EXISTS(SELECT 1 FROM shared_workspaces p WHERE p.kind='project' AND p.id=a.data->>'projectId'))
- OR (coalesce(a.data->>'chatOwnerId','')<>'' AND coalesce(a.data->>'projectId','')='' AND a.data->>'role'='main'
-    AND coalesce(a.data->>'parentId','')='')))`
+const activeAgent = `EXISTS(SELECT 1 FROM active_conversations WHERE id=?)`
 
 func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]byte, error) {
 	name := agentSSHKeyPrefix + agentID + "/hybrid"

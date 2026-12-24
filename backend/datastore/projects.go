@@ -33,11 +33,10 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	return i.queryResources(query, args...)
 }
 
-// Shared by deep links and the directory. Malformed cross-scope records
-// cannot be made visible by presenting just one of their ownership fields.
-const personalConversation = `a.parent_id='' AND coalesce(a.data->>'projectId','')='' AND a.owner_id=?
-    AND a.role='main' AND coalesce(a.data->>'parentId','')=''`
-const sharedConversation = `a.parent_id<>'' AND a.data->>'projectId'=p.id AND coalesce(a.owner_id,'')=''`
+// Only legacy conversations can inherit other accounts from a group.
+const conversationAccess = `(a.owner_id=?1 OR (a.workspace IS NOT NULL AND (
+    coalesce(nullif(a.workspace_owner,''),?2)=?1 OR
+    EXISTS(SELECT 1 FROM json_each(a.workspace,'$.memberIds') WHERE value=?1))))`
 
 // ConversationHeader resolves a single conversation and its access scope in
 // one snapshot. A legacy link may name a group without naming a conversation.
@@ -47,18 +46,14 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 	if user == "" || (id == "" && legacy == "") {
 		return agent, nil, sql.ErrNoRows
 	}
-	query := `SELECT json_remove(a.data,'$.summary'), p.data
-    FROM conversations AS a LEFT JOIN (
-        SELECT id,data FROM shared_workspaces WHERE kind='project' AND ` + projectMembership + `
-    ) AS p ON a.parent_id=p.id
-    WHERE a.kind='agent' AND a.id=coalesce(nullif(?,''),(
+	const query = `SELECT json_remove(a.data,'$.summary'),a.workspace
+    FROM active_conversations a WHERE ` + conversationAccess + ` AND a.id=coalesce(nullif(?3,''),(
         SELECT id FROM conversations INDEXED BY conversation_main WHERE kind='agent'
-        AND parent_id=? AND role='main' ORDER BY created_at,id LIMIT 1))
-    AND a.data->>'id'=a.id AND (?='' OR a.parent_id=?)
-    AND ((` + personalConversation + `) OR (` + sharedConversation + `))`
+        AND parent_id=?4 AND role='main' ORDER BY created_at,id LIMIT 1))
+    AND (?4='' OR a.parent_id=?4)`
 	var raw []byte
 	var group []byte
-	if err := i.readDB().QueryRow(query, domain.InitialUserID, user, user, id, legacy, legacy, legacy, user).Scan(&raw, &group); err != nil {
+	if err := i.readDB().QueryRow(query, user, domain.InitialUserID, id, legacy).Scan(&raw, &group); err != nil {
 		return agent, nil, err
 	}
 	if err := json.Unmarshal(raw, &agent); err != nil || group == nil {
@@ -75,17 +70,6 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 	return agent, &project, nil
 }
 
-// Both views page after the most recent metadata change, input or message.
-// Each lookup seeks to a single row in the corresponding page index.
-const conversationActivity = `max(
-		a.created_at,
-		coalesce(a.data->>'chatUpdatedAt', ''),
-		coalesce((SELECT m.created_at FROM transcript AS m
-			WHERE m.kind='message' AND m.parent_id=a.id ORDER BY m.created_at DESC LIMIT 1), ''),
-		coalesce((SELECT input.created_at FROM work_queue AS input
-			WHERE input.kind='agent_input' AND input.parent_id=a.id ORDER BY input.created_at DESC LIMIT 1), '')
-	)`
-
 // ConversationDirectory returns only navigation metadata. The palette searches
 // the whole accessible directory, independent of sidebar history pages.
 func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[string]any, error) {
@@ -93,40 +77,31 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		return nil, errors.New("invalid conversation listing")
 	}
 
-	agentScan := ""
-	agentFilter := ""
-	if sidebar {
-		agentScan = " INDEXED BY conversation_main"
-		agentFilter = " AND a.role='main'"
-	}
-	query := `WITH visible_projects AS (
-		SELECT id, coalesce(data->>'name', '') AS name FROM shared_workspaces
-		WHERE kind='project' AND ` + projectMembership + `
-	), allowed AS (
-		SELECT a.id, a.title AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.state AS status,
-            a.role AS role, 0 AS pinned, 1 AS named
-		FROM visible_projects AS p JOIN conversations AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
-		WHERE a.data->>'id'=a.id AND ` + sharedConversation + `
-        UNION ALL
-		SELECT a.id, a.title, '', '', ` + conversationActivity + `,
-            a.state,a.role,a.pinned,coalesce(a.data->>'chatNamed',0) FROM conversations AS a` + agentScan + `
-		WHERE a.kind='agent' AND a.data->>'id'=a.id AND ` + personalConversation + `
-	)`
+	return i.queryResources(directorySQL(sidebar), userID, domain.InitialUserID)
+}
+
+func directorySQL(sidebar bool) string {
+	query := `WITH allowed AS MATERIALIZED (
+        SELECT id,title AS name,parent_id AS project_id,coalesce(workspace->>'name','') AS project_name,
+               touched,state AS status,role,pinned,named
+        FROM active_conversations a WHERE ` + conversationAccess
 	// Limit both sections independently. Navigation must never truncate the
 	// search palette, which also includes historical delegated agents.
 	page := "allowed"
 	if sidebar {
-		query += `, sidebar AS (
+		query += ` AND role='main'), sidebar AS (
 			SELECT *,row_number() OVER (PARTITION BY pinned ORDER BY touched DESC,id DESC) AS position
 			FROM allowed
 		)`
 		page = "sidebar WHERE position<=100"
+	} else {
+		query += ")"
 	}
 	query += ` SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name,
         'role',coalesce(role,''),'status',coalesce(status,''),'chatNamed',json(case when named=1 then 'true' else 'false' end),
         'chatPinned',json(case when pinned=1 then 'true' else 'false' end))
     FROM ` + page + ` ORDER BY pinned DESC,touched DESC,id DESC`
-	return i.queryResources(query, domain.InitialUserID, userID, userID, userID)
+	return query
 }
 
 func (i *Instance) ProjectHasModel(projectID, providerID, modelID string) (bool, error) {
@@ -151,15 +126,14 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM conversations AS a WHERE kind='agent' AND parent_id=''
-		AND owner_id=? AND role='main'`
+	query := `SELECT ` + projection + ` FROM active_conversations a WHERE parent_id='' AND owner_id=?`
 	args = append(args, userID)
 	if pinned != nil {
 		query += ` AND pinned=?`
 		args = append(args, *pinned)
 	}
 
-	query += ` ORDER BY ` + conversationActivity + ` DESC, a.id DESC LIMIT ? OFFSET ?`
+	query += ` ORDER BY touched DESC, a.id DESC LIMIT ? OFFSET ?`
 	return i.queryResources(query, append(args, limit, offset)...)
 }
 

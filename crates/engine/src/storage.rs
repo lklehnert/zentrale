@@ -18,7 +18,14 @@ const DOMAINS: &[(&str, &str, &str)] = &[
         state TEXT AS (data->>'status') STORED,
         pinned INTEGER AS (coalesce(data->>'chatPinned',0)) STORED,
         vpn INTEGER AS (coalesce(data->>'requireVpn',0)) STORED,
-        target TEXT AS (data->>'executionTarget') STORED,"),
+        target TEXT AS (data->>'executionTarget') STORED,
+        named INTEGER AS (parent_id<>'' OR coalesce(data->>'chatNamed',0)) STORED,
+        updated_at TEXT AS (coalesce(data->>'chatUpdatedAt','')) STORED,
+        valid_owner INTEGER AS (data->>'id'=id AND (
+            (parent_id='' AND coalesce(owner_id,'')<>'' AND role='main'
+                AND coalesce(data->>'projectId','')='' AND coalesce(data->>'parentId','')='')
+            OR (parent_id<>'' AND coalesce(owner_id,'')='' AND data->>'projectId'=parent_id)
+        )) STORED,"),
     ("transcript", "message file_change tool_activity goal_history", "
         conversation_id TEXT AS (parent_id),
         role TEXT AS (data->>'role') STORED,
@@ -84,6 +91,7 @@ pub fn schema() -> Value {
 ").unwrap();
     }
     ddl.push_str(include_str!("indexes.sql"));
+    ddl.push_str(include_str!("conversations.sql"));
     json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "importGrants":include_str!("import_grants.sql"), "tables":tables, "routes":routes})
 }
 

@@ -91,6 +91,7 @@ func checkTables(tx *sql.Tx) error {
 		"SELECT name,value FROM imported_settings LIMIT 0",
 		"SELECT scope,position,provider_id,model_id,default_effort FROM model_releases LIMIT 0",
 		"SELECT state,recoverable FROM work_queue LIMIT 0",
+		"SELECT valid_owner,named,updated_at FROM conversations LIMIT 0",
 		"SELECT name,ciphertext FROM credential_records LIMIT 0",
 		"SELECT token_hash,expires_at FROM legacy_sessions LIMIT 0",
 		"SELECT " + accountColumns + " FROM users LIMIT 0",

@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/lklehnert/zentrale/domain"
 )
 
 func TestShortChatsListByLastChangeBeforePaging(t *testing.T) {
@@ -207,4 +210,72 @@ func TestProjectDeletionResumesAfterInterruptedBatch(t *testing.T) {
 	if pending, err := store.ProjectDeletionPending(t.Context(), "project"); err != nil || pending {
 		t.Fatal("deletion did not finish", pending, err)
 	}
+}
+
+func TestAmbiguousConversationOwnershipFailsClosed(t *testing.T) {
+	store, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save("project", "g", "", domain.Project{ID: "g", OwnerID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []domain.Agent{
+		{ID: "claimed", Role: "main", ChatOwnerID: "u", ProjectID: "g"},
+		{ID: "wrong-parent", Role: "main", ProjectID: "g"},
+		{ID: "nested", Role: "main", ChatOwnerID: "u", ParentID: "x"},
+		{ID: "different-id", Role: "main", ChatOwnerID: "u"},
+	} {
+		id, parent := a.ID, ""
+		if id == "claimed" {
+			parent = "g"
+		}
+		if id == "different-id" {
+			id = "original"
+		}
+		if err := store.Save("agent", id, parent, a); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.ConversationHeader("u", id, ""); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal(id, err)
+		}
+		if _, err := store.AgentSSHKey(id, false, true); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("SSH identity for invalid chat", id, err)
+		}
+	}
+	for _, sidebar := range []bool{false, true} {
+		if rows, err := store.ConversationDirectory("u", sidebar); err != nil || len(rows) != 0 {
+			t.Fatal("directory exposed invalid chat", rows, err)
+		}
+	}
+	if rows, err := store.ShortChats("u", 50, 0, nil, nil); err != nil || len(rows) != 0 {
+		t.Fatal("legacy listing exposed invalid chat", rows, err)
+	}
+}
+
+func TestSidebarSeeksOnlyMainConversations(t *testing.T) {
+	store, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+directorySQL(true), "u", domain.InitialUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "conversation_main") {
+			return
+		}
+		plan = append(plan, detail)
+	}
+	t.Fatal("sidebar would read every delegated agent", plan, rows.Err())
 }

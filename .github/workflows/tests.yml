@@ -297,11 +297,30 @@ jobs:
       - name: Smoke-test the single-container runtime
         shell: bash
         run: |
-          # Retain a failed container until cleanup so startup logs are available.
-          trap 'docker logs zentrale-ci || true; docker rm -f zentrale-ci >/dev/null 2>&1 || true' EXIT
+          # Exercise the shipped import command on a read-only legacy database
+          # before running the browser checks against its new volume.
+          previous="$RUNNER_TEMP/old.sqlite"
+          python3 - "$previous" <<'PY'
+          import pathlib, sqlite3, sys
+          db = sqlite3.connect(sys.argv[1])
+          db.executescript(pathlib.Path("backend/datastore/testdata/v1.sql").read_text())
+          db.executescript("""
+              INSERT INTO resources(kind,id,parent_id,data) VALUES
+              ('agent','legacy-chat','','{"id":"legacy-chat","role":"main","chatOwnerId":"initial-admin","chatPinned":true}'),
+              ('message','m','legacy-chat','{"id":"m","agentId":"legacy-chat","role":"user","content":"Before migration"}');
+          """)
+          db.close()
+          PY
+          chmod 0444 "$previous"
+          volume=$(docker volume create)
+          trap 'docker logs zentrale-ci || true; docker rm -f zentrale-ci >/dev/null 2>&1 || true; docker volume rm "$volume"' EXIT
+          docker run --rm --network none --user 10001:10001 \
+            -v "$previous:/old.sqlite:ro" -v "$volume:/data" \
+            --entrypoint /usr/local/bin/zentrale zentrale:ci \
+            -migrate-from /old.sqlite -db /data/zentrale.sqlite
           docker run --detach --name zentrale-ci \
             --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor:unconfined \
-            --publish 127.0.0.1:18082:8080 zentrale:ci -db :memory:
+            --publish 127.0.0.1:18082:8080 -v "$volume:/data" zentrale:ci
           docker exec zentrale-ci sh -ec 'command -v file && command -v strings && ! command -v codex && ! command -v codex-code-mode-host'
           docker exec --user 10001:10001 zentrale-ci sh -ec '
             test /opt/zentrale/codex.gz -ef "$ZENTRALE_CODEX_GUEST_ASSET"
@@ -325,4 +344,4 @@ jobs:
             | python3 -c 'import json,sys; value=json.load(sys.stdin); assert not value.get("errors"), value; assert value["data"]["status"]["needsSetup"] is True, value'
           docker exec --detach --user 10001:10001 zentrale-ci \
             node --input-type=module -e "$(cat .github/scripts/gpui-catalog.mjs)"
-          CHROMIUM_PATH="$(command -v google-chrome)" node frontend/scripts/gpui-smoke.mjs 18082
+          CHROMIUM_PATH="$(command -v google-chrome)" node frontend/scripts/gpui-smoke.mjs 18082 --migrated

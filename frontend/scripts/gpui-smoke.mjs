@@ -1,4 +1,4 @@
-// Runs only against a fresh, in-memory test instance. No external model needed.
+// Runs only against a disposable test instance. No external model needed.
 import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
@@ -49,6 +49,12 @@ try {
   expect(
     (await graphql("{commitIdentity{name email}}")).commitIdentity,
   ).toEqual({ name: "Browser Test", email: "browser@example.test" });
+  if (process.argv.includes("--migrated")) {
+    const { recentMessages } = await graphql(
+      'query{recentMessages(agentId:"legacy-chat"){id content}}',
+    );
+    expect(recentMessages).toEqual([{ id: "m", content: "Before migration" }]);
+  }
   const { createShortChat: first } = await graphql(
     "mutation{createShortChat{id}}",
   );

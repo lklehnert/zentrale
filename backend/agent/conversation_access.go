@@ -30,8 +30,8 @@ func (engine *Engine) CanUseTarget(user domain.User, kind, id string) bool {
 func (engine *Engine) configureChat(owner, id string, change func(*domain.Agent) (map[string]any, error)) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
-	var record domain.Agent
-	if owner == "" || engine.Store.Load("agent", id, &record) != nil || record.ChatOwnerID != owner || record.ProjectID != "" || record.Role != "main" || record.ParentID != "" {
+	record, group, err := engine.Store.ConversationHeader(owner, id, "")
+	if err != nil || group != nil {
 		return errors.New("chat is unavailable")
 	}
 	if engine.agentRemoving(id) || engine.agentsAreBusy(map[string]bool{id: true}) {
