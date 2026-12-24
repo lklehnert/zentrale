@@ -42,6 +42,7 @@ import { Inspect } from "./ui";
 import { useSessionUser } from "./session";
 
 type SidebarState = {
+  focusDraft: boolean;
   compact: boolean;
   collapsed: boolean;
   menuOpen: boolean;
@@ -484,6 +485,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           compact,
           collapsed,
           menuOpen,
+          focusDraft,
           toggle,
           expand: () => {
             if (collapsed && !compact) setPanelCollapsed(false);

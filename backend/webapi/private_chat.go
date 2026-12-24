@@ -144,7 +144,7 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 				stop()
 			case "question", "steer":
 				if stopping || !inbox.Submit(req.ID, req.Text, req.File) {
-					if !send(agent.PrivateUpdate{Type: "rejected", ID: req.ID}) {
+					if !send(agent.PrivateUpdate{Type: "rejected", ID: req.ID, More: stop != nil}) {
 						return
 					}
 					continue
@@ -174,7 +174,7 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 			if !send(update) {
 				return
 			}
-			if update.More {
+			if terminal && update.More {
 				start()
 			}
 		}

@@ -204,3 +204,71 @@ for (const width of [390, 1280]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("a private chat closes on new conversation and on disconnect, including an unsent draft", async ({
+  page,
+}) => {
+  await ordinaryChatFixture(page);
+  let disconnect: () => void = () => {
+    throw new Error("socket missing");
+  };
+  let closed = 0;
+  await page.routeWebSocket("**/private-chat", (socket) => {
+    const reply = (fields: object) => socket.send(JSON.stringify(fields));
+    disconnect = () => {
+      void socket.close();
+    };
+    socket.onClose(() => closed++);
+    socket.onMessage((raw) => {
+      const item = JSON.parse(String(raw));
+      if (item.type === "question") {
+        if (item.text === "invalid") {
+          reply({ type: "rejected", id: item.id });
+          return;
+        }
+        reply({ type: "accepted", id: item.id });
+        reply({ type: "message", id: "a", text: "private-test answer" });
+      } else if (item.type === "steer") {
+        reply({ type: "done", text: "private-test answer", more: true });
+        reply({ type: "accepted", id: item.id });
+        reply({ type: "message", id: "b", text: "next turn" });
+        reply({ type: "done", text: "next turn" });
+      }
+    });
+    reply({ type: "ready", model: "m", search: "off", vm: false });
+  });
+  await page.goto("/#/chats");
+  const open = page.getByRole("button", {
+    name: "Privater Kurzchat",
+    exact: true,
+  });
+  const input = page.getByRole("textbox", { name: "Private Nachricht" });
+  await open.click();
+  await input.fill("invalid");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stoppen" })).toHaveCount(0);
+  await input.fill("first");
+  await input.press("Enter");
+  const answer = page.getByText("private-test answer", { exact: true });
+  await expect(answer).toBeVisible();
+  await input.fill("second");
+  await input.press("Enter");
+  await expect(page.getByText("next turn", { exact: true })).toBeVisible();
+  await expect(answer).toHaveCount(1);
+  await input.fill("private-test draft");
+  await page
+    .getByRole("link", { name: "Neue Unterhaltung", exact: true })
+    .click();
+  await expect(open).toBeVisible();
+  await expect.poll(() => closed).toBe(1);
+  await expect(page.locator("[data-short-chat-draft] textarea")).toBeFocused();
+  await open.click();
+  await expect(input).toHaveValue("");
+  await expect(answer).toHaveCount(0);
+  await input.fill("private-test draft two");
+  disconnect();
+  await expect(open).toBeVisible();
+  await open.click();
+  await expect(input).toHaveValue("");
+});

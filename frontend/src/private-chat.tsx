@@ -14,6 +14,7 @@ import {
   UserBubble,
   UserText,
 } from "./chat-layout";
+import { toolOutcome } from "./agent-activity";
 import { ToolActivityEntry } from "./agent-conversation";
 import { FileCard } from "./attachment-list";
 import { WorkingIndicator } from "./working-indicator";
@@ -40,7 +41,7 @@ type Entry =
   | { type: "error" };
 type Update =
   | ({ type: "ready" } & Info)
-  | { type: "accepted" | "rejected"; id: string }
+  | { type: "accepted" | "rejected"; id: string; more?: boolean }
   | { type: "message" | "delta"; id: string; text: string }
   | { type: "done"; text: string; more?: boolean }
   | { type: "error" }
@@ -54,7 +55,6 @@ function upsert(entries: Entry[], index: number, item: Entry): Entry[] {
 }
 
 function updateEntries(entries: Entry[], update: Update): Entry[] {
-  const last = entries.at(-1);
   switch (update.type) {
     case "accepted":
     case "rejected":
@@ -92,14 +92,30 @@ function updateEntries(entries: Entry[], update: Update): Entry[] {
       return [...entries, update];
     case "error":
       return [
-        ...entries.map((item): Entry =>
-          item.type === "user" && item.status === "pending"
-            ? { ...item, status: "rejected" }
-            : item,
-        ),
+        ...entries.map((item): Entry => {
+          if (item.type === "user" && item.status === "pending")
+            return { ...item, status: "rejected" };
+          if (
+            item.type === "tool" &&
+            toolOutcome(item.activity.content).status === "running"
+          )
+            return {
+              ...item,
+              activity: {
+                ...item.activity,
+                content: JSON.stringify({ error: "Abgebrochen" }),
+              },
+            };
+          return item;
+        }),
         update,
       ];
     case "done": {
+      // An input or a file can arrive after the final item. Older servers
+      // only sent deltas and the complete text on done.
+      let index = entries.length - 1;
+      while (index >= 0 && entries[index].type !== "assistant") index--;
+      const last = entries[index];
       if (last?.type === "assistant" && last.final && last.text === update.text)
         return entries;
       const final: Entry = {
@@ -109,7 +125,7 @@ function updateEntries(entries: Entry[], update: Update): Entry[] {
         final: true,
       };
       return last?.type === "assistant" && !last.final
-        ? upsert(entries, entries.length - 1, final)
+        ? upsert(entries, index, final)
         : [...entries, final];
     }
     default:
@@ -166,6 +182,7 @@ export function PrivateChat({ close }: { close: () => void }) {
       }
       setMessages((entries) => updateEntries(entries, message));
       if (message.type === "accepted") setBusy(true);
+      if (message.type === "rejected") setBusy(Boolean(message.more));
       if (message.type === "done" || message.type === "error") {
         setBusy(message.type === "done" && Boolean(message.more));
         setStopping(false);
@@ -255,9 +272,11 @@ export function PrivateChat({ close }: { close: () => void }) {
         reading.current = reader;
         const data = await new Promise<string>((resolve, reject) => {
           reader.onload = () => resolve(String(reader.result).split(",")[1]);
-          reader.onabort = reader.onerror = reject;
+          reader.onerror = reject;
+          reader.onabort = () => resolve("");
           reader.readAsDataURL(file);
         });
+        if (reader.result === null) return;
         attachment = { name: file.name, data };
       }
       if (ws !== socket.current || ws.readyState !== WebSocket.OPEN) return;
@@ -358,6 +377,11 @@ export function PrivateChat({ close }: { close: () => void }) {
                         <ul className="mt-3">
                           <FileCard id={m.id} {...m.file} />
                         </ul>
+                      )}
+                      {m.status === "pending" && (
+                        <p role="status" className="text-xs text-muted">
+                          {t("Wird gesendet …")}
+                        </p>
                       )}
                       {m.status === "rejected" && (
                         <p role="alert" className="text-sm text-danger">

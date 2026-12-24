@@ -1,3 +1,4 @@
+import { useSidebar } from "./shell";
 import { PrivateChat } from "./private-chat";
 import { Button, Link, buttonVariants } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
@@ -48,6 +49,10 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
   const { t } = useI18n();
   const [temporary, setTemporary] = useState(false);
   const closePrivate = useCallback(() => setTemporary(false), []);
+  const focusDraft = useSidebar()?.focusDraft;
+  useEffect(() => {
+    if (focusDraft) closePrivate();
+  }, [focusDraft, closePrivate]);
   const draftURL = location.href;
   const [choice, setChoice] = useState<ModelSelection>();
   const [catalogModel, setCatalogModel] = useState<LanguageModel>();

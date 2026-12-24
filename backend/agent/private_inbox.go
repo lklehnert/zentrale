@@ -85,7 +85,7 @@ func (in *PrivateInbox) steering(chat *PrivateChat, emit func(PrivateUpdate)) *c
 			_, text, err := chat.prepare(input)
 			if err != nil {
 				in.remove()
-				emit(PrivateUpdate{Type: "rejected", ID: input.id})
+				emit(PrivateUpdate{Type: "rejected", ID: input.id, More: true})
 				continue
 			}
 			accepted, err := chat.client.Steer(ctx, chat.thread, turnID, input.token, []map[string]any{{"type": "text", "text": text}})

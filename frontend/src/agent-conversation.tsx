@@ -270,7 +270,7 @@ function CodeModeActivities({
   );
 }
 
-export function ToolActivityEntry({
+export const ToolActivityEntry = memo(function ToolActivityEntry({
   id,
   activity,
   hasChanges = false,
@@ -304,7 +304,7 @@ export function ToolActivityEntry({
       onInspect={onInspect}
     />
   );
-}
+});
 
 const MessageContent = memo(function MessageContent({
   message,

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -261,7 +262,7 @@ func (chat *PrivateChat) run(ctx context.Context, input privateInput, inbox *Pri
 				emit(PrivateUpdate{Type: "message", ID: event.Item.ID, Text: answer})
 			}
 		case "item/tool/call":
-			if event.Namespace != "" || len(msg.ID) == 0 {
+			if event.Namespace != "" || len(msg.ID) == 0 || !slices.ContainsFunc(chat.tools(), func(t providers.Tool) bool { return t.Name == event.Tool }) {
 				return chat.client.Reject(msg)
 			}
 			output, ok := chat.callTool(ctx, event.Tool, event.Arguments, &toolBytes, emit)
