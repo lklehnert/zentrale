@@ -415,6 +415,7 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 		queries[name] = field
 	}
 
+	queries["conversation"] = builder.conversationField(queries)
 	queries["conversationBootstrap"] = builder.conversationBootstrapField(queries)
 
 	return queries

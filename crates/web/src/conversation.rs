@@ -5,7 +5,7 @@ pub enum Route {
     #[default]
     Home,
     Chat(String),
-    Project(String, String),
+    Legacy(String, String),
 }
 
 pub use zentrale_engine::attachments::valid_id;
@@ -22,7 +22,7 @@ impl Route {
                     .find_map(|s| s.strip_prefix("agent="))
                     .filter(|agent| valid_id(agent))
                     .unwrap_or("");
-                Self::Project(id.to_string(), agent.to_string())
+                Self::Legacy(id.to_string(), agent.to_string())
             }
             _ => Self::Home,
         }
@@ -32,8 +32,8 @@ impl Route {
         match self {
             Self::Home => "#/chats".into(),
             Self::Chat(id) => format!("#/chats/{id}"),
-            Self::Project(id, agent) if agent.is_empty() => format!("#/projects/{id}"),
-            Self::Project(id, agent) => format!("#/projects/{id}?agent={agent}"),
+            Self::Legacy(id, agent) if agent.is_empty() => format!("#/projects/{id}"),
+            Self::Legacy(id, agent) => format!("#/projects/{id}?agent={agent}"),
         }
     }
 }

@@ -32,27 +32,57 @@ func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
 	}
 }
 
-// conversationBootstrapField combines project selection and compact transcript
-// loading into one authenticated request. Explicit agent selections must belong
-// to the requested project before any nested transcript resolver is invoked.
-func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields) *graphql.Field {
+// A conversation is addressed by its agent alone. Old memberships are still
+// authoritative for shared histories. Never load sibling agents or trust a
+// caller-supplied owner or project when serving a direct link.
+func (builder *schemaBuilder) conversationField(queries graphql.Fields) *graphql.Field {
 	server := builder.server
-	fields := graphql.Fields{
-		"project":       {Type: graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Project]()))},
-		"agents":        {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Agent]()))))},
-		"agent":         {Type: builder.output(reflect.TypeFor[domain.Agent]())},
-		"machineName":   {Type: graphql.NewNonNull(graphql.String)},
-		"sandboxMode":   {Type: graphql.NewNonNull(graphql.String)},
-		"sandboxStatus": {Type: builder.output(reflect.TypeFor[domain.SandboxStatus]())},
+	fields := graphql.Fields{"project": {Type: builder.output(reflect.TypeFor[domain.Project]())}}
+	builder.addTranscriptFields(queries, fields)
+	return &graphql.Field{
+		Type: graphql.NewObject(graphql.ObjectConfig{Name: "Conversation", Fields: fields}),
+		Args: graphql.FieldConfigArgument{
+			"id":     {Type: graphql.NewNonNull(graphql.String)},
+			"legacy": {Type: graphql.String, DefaultValue: ""},
+		},
+		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
+			legacy, _ := params.Args["legacy"].(string)
+			agent, group, err := server.Store.ConversationHeader(state(params.Context).user.ID, params.Args["id"].(string), legacy)
+			if err != nil {
+				return nil, errProjectUnavailable
+			}
+			row := mapOf(agent)
+			result := map[string]any{"agentId": agent.ID, "agent": row, "projectId": agent.ProjectID}
+			if group != nil {
+				result["project"] = mapOf(*group)
+			}
+			server.applyLiveAgentStatus(row)
+			return result, nil
+		}),
 	}
+}
+
+func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields) {
+	server := builder.server
+	fields["agent"] = &graphql.Field{Type: builder.output(reflect.TypeFor[domain.Agent]())}
 	for name, original := range map[string]string{
 		"messages": "recentMessages", "goal": "goal", "agentInputs": "agentInputs",
-		"agentRunState": "agentRunState", "modelDefaults": "modelDefaults",
+		"agentRunState": "agentRunState", "conversationModels": "conversationModels",
 	} {
 		root := queries[original]
 		fields[name] = &graphql.Field{Type: root.Type, Resolve: func(params graphql.ResolveParams) (any, error) {
-			id := params.Source.(map[string]any)["agentId"].(string)
-			if id == "" && original != "modelDefaults" {
+			source := params.Source.(map[string]any)
+			id := source["agentId"].(string)
+			if original == "conversationModels" {
+				agent, _ := source["agent"].(map[string]any)
+				if agent["role"] != "main" {
+					return nil, nil
+				}
+			}
+			if original == "goal" && source["projectId"] == "" {
+				return nil, nil
+			}
+			if id == "" {
 				if original == "recentMessages" || original == "agentInputs" {
 					return []any{}, nil
 				}
@@ -60,7 +90,7 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 			}
 			// Keep the child ResolveInfo: recentMessages must see the requested
 			// attachment/activity/diff fields, including aliases and fragments.
-			params.Args = map[string]any{"agentId": id, "beforeId": "", "projectId": params.Source.(map[string]any)["projectId"]}
+			params.Args = map[string]any{"agentId": id, "beforeId": ""}
 			return root.Resolve(params)
 		}}
 	}
@@ -86,6 +116,25 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 			}
 		},
 	}
+}
+
+// conversationBootstrapField combines project selection and compact transcript
+// loading into one authenticated request. Explicit agent selections must belong
+// to the requested project before any nested transcript resolver is invoked.
+func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields) *graphql.Field {
+	server := builder.server
+	fields := graphql.Fields{
+		"project":       {Type: graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Project]()))},
+		"agents":        {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Agent]()))))},
+		"machineName":   {Type: graphql.NewNonNull(graphql.String)},
+		"sandboxMode":   {Type: graphql.NewNonNull(graphql.String)},
+		"sandboxStatus": {Type: builder.output(reflect.TypeFor[domain.SandboxStatus]())},
+	}
+	builder.addTranscriptFields(queries, fields)
+	fields["modelDefaults"] = &graphql.Field{Type: queries["modelDefaults"].Type, Resolve: func(params graphql.ResolveParams) (any, error) {
+		params.Args = map[string]any{"projectId": params.Source.(map[string]any)["projectId"]}
+		return queries["modelDefaults"].Resolve(params)
+	}}
 	fields["jobs"] = &graphql.Field{
 		Type: queries["jobs"].Type,
 		Resolve: func(params graphql.ResolveParams) (any, error) {

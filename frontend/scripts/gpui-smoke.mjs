@@ -388,6 +388,55 @@ try {
   expect(download.ok()).toBe(true);
   expect(download.headers()["content-disposition"]).toMatch(/^attachment/);
   expect(await download.body()).toEqual(file.buffer);
+  // Old links resolve through membership checks, then use the same chat and
+  // draft as a direct agent link. The fixture never launches a remote task.
+  const key = (await graphql("mutation{generateSSHKey{id}}")).generateSSHKey;
+  const machine = (
+    await graphql(
+      "mutation($input:MachineInput!){saveMachine(input:$input){id}}",
+      {
+        input: {
+          name: "Archiv",
+          host: "127.0.0.1",
+          port: 1,
+          user: "test",
+          keyId: key.id,
+        },
+      },
+    )
+  ).saveMachine;
+  const group = (
+    await graphql(
+      "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
+      {
+        input: { name: "Archiv", machineIds: [machine.id] },
+      },
+    )
+  ).saveProject;
+  const saved = (
+    await graphql(
+      'mutation($id:String!,$main:ModelChoiceInput!){createAgent(projectId:$id,name:"Verlauf",main:$main){id}}',
+      {
+        id: group.id,
+        main: {
+          providerId: account.id,
+          modelId: "fixture-main",
+          reasoningLevel: "low",
+        },
+      },
+    )
+  ).createAgent;
+  const old = "/app/#/projects/" + group.id;
+  const canonical = "/app/#/chats/" + saved.id;
+  await page.goto(old);
+  await expect(page).toHaveURL(canonical);
+  await expect(draft).toBeVisible();
+  await draft.fill("Gemeinsamer Entwurf");
+  await page.goto(url);
+  await expect(draft).toHaveValue("");
+  await page.goto(old + "?agent=" + saved.id);
+  await expect(page).toHaveURL(canonical);
+  await expect(draft).toHaveValue("Gemeinsamer Entwurf");
   expect(errors).toEqual([]);
 } finally {
   await browser.close();

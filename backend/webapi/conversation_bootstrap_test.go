@@ -389,6 +389,89 @@ func saveBootstrapResource(t testing.TB, f *apiFixture, kind, id, parent string,
 	}
 }
 
+func TestConversationAddressAndAccess(t *testing.T) {
+	f := bootstrapFixture(t)
+	group := func(member bool) {
+		data := map[string]any{"ownerId": "another", "name": "Earlier team"}
+		if member {
+			data["memberIds"] = []string{domain.InitialUserID}
+			data["readOnlyMemberIds"] = data["memberIds"]
+		}
+		saveBootstrapResource(t, f, "project", "team", "", data)
+	}
+	group(true)
+	saveBootstrapResource(t, f, "agent", "legacy", "team", map[string]any{"projectId": "team", "role": "main", "name": "Earlier"})
+	saveBootstrapResource(t, f, "agent", "personal", "", map[string]any{"role": "main", "chatOwnerId": domain.InitialUserID, "chatPinned": true, "requireVpn": true})
+	saveBootstrapResource(t, f, "agent", "wrong", "", map[string]any{"role": "main", "chatOwnerId": "another"})
+	saveBootstrapResource(t, f, "agent", "conflict", "team", map[string]any{"role": "main", "projectId": "team", "chatOwnerId": domain.InitialUserID})
+	saveBootstrapResource(t, f, "agent", "misplaced", "team", map[string]any{"role": "main", "projectId": "other"})
+	for _, id := range []string{"personal", "legacy", "wrong", "conflict", "misplaced"} {
+		saveBootstrapResource(t, f, "message", "msg-"+id, id, map[string]any{"agentId": id, "role": "assistant", "content": "bound-to-" + id})
+	}
+	query := func(id, legacy string) map[string]any {
+		return f.query(t, `query($id:String!,$legacy:String){
+          conversation(id:$id,legacy:$legacy){
+            agent{id role name chatPinned requireVpn}
+            project{id name readOnlyMemberIds}
+            messages{id content}
+            questions{id}
+            goal{id}
+          }
+        }`, map[string]any{"id": id, "legacy": legacy})
+	}
+	for _, item := range [][2]string{{"legacy", ""}, {"", "team"}, {"legacy", "team"}, {"personal", ""}} {
+		id, legacy := item[0], item[1]
+		data := requireData(t, query(id, legacy))["conversation"].(map[string]any)
+		if id == "" {
+			id = "legacy"
+		}
+		agent := data["agent"].(map[string]any)
+		rows := data["messages"].([]any)
+		if agent["id"] != id || len(rows) != 1 || rows[0].(map[string]any)["content"] != "bound-to-"+id {
+			t.Fatal("wrong history", data)
+		}
+		if id == "personal" {
+			if data["project"] != nil || data["goal"] != nil || agent["requireVpn"] != true || agent["chatPinned"] != true {
+				t.Fatal("lost personal controls", data)
+			}
+		} else if data["project"].(map[string]any)["readOnlyMemberIds"].([]any)[0] != domain.InitialUserID {
+			t.Fatal("lost membership", data)
+		}
+	}
+	deny := func(id, legacy string) {
+		if result := query(id, legacy); result["errors"] == nil || strings.Contains(fmt.Sprint(result), "bound-to-") {
+			t.Fatal("unauthorized conversation", id, legacy, result)
+		}
+	}
+	for _, item := range [][2]string{{"", ""}, {"wrong", ""}, {"conflict", ""}, {"misplaced", ""}, {"personal", "team"}, {"legacy", "other"}, {"", "other"}} {
+		deny(item[0], item[1])
+	}
+	group(false)
+	deny("legacy", "")
+	deny("", "team")
+}
+
+func TestConversationWithoutListingSiblings(t *testing.T) {
+	f := bootstrapFixture(t)
+	writes := []datastore.ResourceWrite{}
+	saveBootstrapResource(t, f, "project", "old", "", map[string]any{"name": "Old"})
+	for n := range 507 {
+		id, role := fmt.Sprintf("a%04d", n), "child"
+		if n == 506 {
+			role = "main"
+		}
+		writes = append(writes, datastore.ResourceWrite{Kind: "agent", ID: id, Parent: "old", Value: domain.Agent{ID: id, Role: role, ProjectID: "old"}})
+	}
+	if err := f.engine.Store.SaveResources(writes); err != nil {
+		t.Fatal(err)
+	}
+	before := f.engine.Store.ReadQueryCount()
+	data := requireData(t, f.query(t, `{conversation(id:"",legacy:"old"){agent{id} project{id}}}`, nil))["conversation"].(map[string]any)
+	if n := f.engine.Store.ReadQueryCount() - before; n > 2 || data["agent"].(map[string]any)["id"] != "a0506" {
+		t.Fatalf("legacy link failed or read extra rows, %d queries %v", n, data)
+	}
+}
+
 func TestConversationBootstrapAuthenticationAndProjectScope(t *testing.T) {
 	f := newAPIFixture(t)
 	vars := map[string]any{"projectId": "project-a"}

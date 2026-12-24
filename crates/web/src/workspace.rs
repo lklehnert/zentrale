@@ -32,24 +32,18 @@ pub const OLDER: &str = transcript!(
     "query($id:String!,$before:String!){messages:recentMessages(agentId:$id,beforeId:$before)",
     "}"
 );
-const PROJECT: &str = transcript!(
-    "query($project:String!, $agent:String) {
-    conversationBootstrap(projectId:$project,agentId:$agent) {
+const CHAT: &str = transcript!(
+    "query($id:String!, $legacy:String) {
+    conversation(id:$id,legacy:$legacy) {
       project { id name archived ownerId readOnlyMemberIds }
-      agent { id name status role error } agentRunState { phase }
+      agent { id name status role error chatNamed chatPinned requireVpn projectId }
+      conversationModels { main { modelId reasoningLevel providerKind } }
+      agentRunState { phase }
       messages ",
     "goal { id objective status }
       questions { id title options mode status }
       agentInputs { id text status deliveredAt attachments {id name} }
     }}"
-);
-const CHAT: &str = transcript!(
-    "query($id:String!) {
-    agent(id:$id){ id name status role error chatNamed chatPinned requireVpn }\n    conversationModels(agentId:$id){main{modelId reasoningLevel providerKind}} agentRunState(agentId:$id){ phase }
-    questions(agentId:$id,limit:500){ id title options mode status }
-    agentInputs(agentId:$id){ id text status deliveredAt attachments {id name} }
-    messages:recentMessages(agentId:$id)",
-    "}"
 );
 const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
 const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
@@ -152,11 +146,18 @@ impl Workspace {
                             self.index = serde_json::from_value(data)?;
                             return Ok(());
                         }
-                        let body = data
-                            .get_mut("conversationBootstrap")
-                            .map(Value::take)
-                            .unwrap_or(data);
-                        let chat: Conversation = serde_json::from_value(body)?;
+                        let chat: Conversation =
+                            serde_json::from_value(data["conversation"].take())?;
+                        if matches!(self.route, Route::Legacy(..))
+                            && let Some(agent) = &chat.agent
+                            && valid_id(&agent.id)
+                        {
+                            crate::browser::window()
+                                .location()
+                                .replace(&Route::Chat(agent.id.clone()).path())
+                                .map_err(|_| "Ungültiger Link")?;
+                            return Ok(());
+                        }
                         if !chat
                             .open_questions()
                             .any(|q| Some(&q.id) == self.replying.as_ref())
@@ -263,12 +264,12 @@ impl Workspace {
     }
 
     fn watch(&self) {
-        let (query, variables) = match &self.route {
+        let variables = match &self.route {
             Route::Home => return,
-            Route::Chat(id) => (CHAT, json!({"id":id})),
-            Route::Project(project, agent) => (PROJECT, json!({"project":project,"agent":agent})),
+            Route::Chat(id) => json!({"id":id}),
+            Route::Legacy(group, id) => json!({"id":id,"legacy":group}),
         };
-        self.web.send(json!({"type":"subscribe","requestId":self.generation.to_string(),"query":query,"variables":variables}));
+        self.web.send(json!({"type":"subscribe","requestId":self.generation.to_string(),"query":CHAT,"variables":variables}));
     }
 
     fn request(&mut self, query: &'static str, args: Value) {
@@ -367,7 +368,11 @@ impl Workspace {
     }
 
     fn classic(&self) {
-        navigate(&format!("/{}", self.route.path()));
+        let route = match (&self.chat.project, &self.route) {
+            (Some(group), Route::Chat(id)) => Route::Legacy(group.id.clone(), id.clone()),
+            _ => self.route.clone(),
+        };
+        navigate(&format!("/{}", route.path()));
     }
 
     fn answer(&mut self, id: &str, text: &str) {
@@ -488,11 +493,7 @@ impl Workspace {
             }
             list = list.child(section(label));
             for item in rows {
-                let route = if item.project_id.is_empty() {
-                    Route::Chat(item.id.clone())
-                } else {
-                    Route::Project(item.project_id.clone(), item.id.clone())
-                };
+                let route = Route::Chat(item.id.clone());
                 list = list.child(self.row(item, route, cx));
             }
         }

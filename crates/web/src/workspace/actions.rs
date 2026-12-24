@@ -1,16 +1,10 @@
 use super::*;
 use forms::{load, rows, text};
 
-fn open(project: &str, id: &str) {
-    if !valid_id(id) {
-        return;
+fn open(id: &str) {
+    if valid_id(id) {
+        navigate(&Route::Chat(id.into()).path());
     }
-    let next = if project.is_empty() {
-        Route::Chat(id.into())
-    } else {
-        Route::Project(project.into(), id.into())
-    };
-    navigate(&next.path());
 }
 
 pub(super) fn inspect(title: &str, body: &str) {
@@ -20,14 +14,6 @@ pub(super) fn inspect(title: &str, body: &str) {
 }
 
 impl Workspace {
-    fn project_id(&self) -> String {
-        self.chat
-            .project
-            .as_ref()
-            .map(|p| p.id.clone())
-            .unwrap_or_default()
-    }
-
     pub(super) fn can_write(&self) -> bool {
         self.chat.project.as_ref().is_none_or(|p| {
             !p.archived
@@ -142,7 +128,7 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        let (id, name, project) = (agent.id.clone(), agent.name.clone(), self.project_id());
+        let (id, name) = (agent.id.clone(), agent.name.clone());
         load(
             "query($id:String!){agentRemovalBusy(agentId:$id)}",
             json!({"id":id}),
@@ -156,8 +142,7 @@ impl Workspace {
                 Form::new(title,"Endgültig löschen",r#"mutation($id:String!,$stop:Boolean!){deleteResource(kind:"agent",id:$id,stopRunning:$stop)}"#,json!({"id":id,"stop":busy}))
                 .note(&format!("»{name}« und den zugehörigen Verlauf entfernen."))
                 .show(move |_| {
-                    let next=if project.is_empty(){Route::Home}else{Route::Project(project.clone(),String::new())};
-                    navigate(&next.path())
+                    navigate(&Route::Home.path())
                 });
             },
         );
@@ -170,7 +155,6 @@ impl Workspace {
         let Some(item) = self.chat.messages.iter().find(|m| m.id == message) else {
             return;
         };
-        let project = self.project_id();
         let mut form = Form::new(
             "Neuer Zweig",
             if edit {
@@ -187,14 +171,14 @@ impl Workspace {
             form =
                 form.note("Eine neue Unterhaltung mit dem Verlauf bis zu dieser Nachricht anlegen.")
         }
-        form.show(move |result| open(&project, text(&result["branchConversation"], "id")));
+        form.show(move |result| open(text(&result["branchConversation"], "id")));
     }
 
     fn branches(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        let (id, project) = (agent.id.clone(), self.project_id());
+        let id = agent.id.clone();
         load(
             "query($id:String!){conversationBranches(agentId:$id){id name}}",
             json!({"id":id}),
@@ -205,7 +189,7 @@ impl Workspace {
                     .map(|(i, b)| (format!("{} · {}", i + 1, text(b, "name")), b["id"].clone()));
                 Form::new("Zweige", "Öffnen", "", json!({}))
                     .select("id", "Unterhaltung", options, &json!(id))
-                    .show(move |d| open(&project, text(&d, "id")));
+                    .show(move |d| open(text(&d, "id")));
             },
         )
     }
@@ -276,7 +260,7 @@ impl Workspace {
 
     pub(super) fn directory(&mut self) {
         load(
-            "{conversationDirectory{id name projectId projectName}}",
+            "{conversationDirectory{id name projectName}}",
             json!({}),
             |data| {
                 let items = rows(&data, "conversationDirectory");
@@ -296,7 +280,7 @@ impl Workspace {
                 });
                 Form::new("Alle Unterhaltungen", "Öffnen", "", json!({}))
                     .select("agent", "Unterhaltung", options, &Value::Null)
-                    .show(|d| open(text(&d["agent"], "projectId"), text(&d["agent"], "id")));
+                    .show(|d| open(text(&d["agent"], "id")));
             },
         );
     }

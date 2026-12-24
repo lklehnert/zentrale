@@ -955,6 +955,89 @@
             }
           },
           {
+            "name": "conversationModels",
+            "type": {
+              "kind": "OBJECT",
+              "name": "ModelDefaults",
+              "ofType": null
+            }
+          },
+          {
+            "name": "goal",
+            "type": {
+              "kind": "OBJECT",
+              "name": "Goal",
+              "ofType": null
+            }
+          },
+          {
+            "name": "messages",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "Message",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "project",
+            "type": {
+              "kind": "OBJECT",
+              "name": "Project",
+              "ofType": null
+            }
+          },
+          {
+            "name": "questions",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "Question",
+                "ofType": null
+              }
+            }
+          }
+        ],
+        "inputFields": null,
+        "kind": "OBJECT",
+        "name": "Conversation"
+      },
+      {
+        "fields": [
+          {
+            "name": "agent",
+            "type": {
+              "kind": "OBJECT",
+              "name": "Agent",
+              "ofType": null
+            }
+          },
+          {
+            "name": "agentInputs",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "AgentInput",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "agentRunState",
+            "type": {
+              "kind": "OBJECT",
+              "name": "AgentRunState",
+              "ofType": null
+            }
+          },
+          {
             "name": "agents",
             "type": {
               "kind": "NON_NULL",
@@ -971,6 +1054,14 @@
                   }
                 }
               }
+            }
+          },
+          {
+            "name": "conversationModels",
+            "type": {
+              "kind": "OBJECT",
+              "name": "ModelDefaults",
+              "ofType": null
             }
           },
           {
@@ -7247,6 +7338,14 @@
             "type": {
               "kind": "OBJECT",
               "name": "CommitIdentity",
+              "ofType": null
+            }
+          },
+          {
+            "name": "conversation",
+            "type": {
+              "kind": "OBJECT",
+              "name": "Conversation",
               "ofType": null
             }
           },

@@ -1,6 +1,8 @@
 package datastore
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -29,6 +31,50 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 		ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, domain.InitialUserID, userID, userID, limit, offset)
 	return i.queryResources(query, args...)
+}
+
+// Shared by deep links and the directory. Malformed cross-scope records
+// cannot be made visible by presenting just one of their ownership fields.
+const personalConversation = `a.parent_id='' AND coalesce(a.data->>'projectId','')='' AND a.data->>'chatOwnerId'=?
+    AND a.data->>'role'='main' AND coalesce(a.data->>'parentId','')=''`
+const sharedConversation = `a.parent_id<>'' AND a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId','')=''`
+
+// ConversationHeader resolves a single conversation and its access scope in
+// one snapshot. A legacy link may name a group without naming a conversation.
+// Never use a group listing for this lookup (it may be paginated).
+func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *domain.Project, error) {
+	var agent domain.Agent
+	if user == "" || (id == "" && legacy == "") {
+		return agent, nil, sql.ErrNoRows
+	}
+	query := `SELECT json_object(
+        'id',a.id,'projectId',a.parent_id,'role',a.data->>'role','name',a.data->>'name',
+        'status',a.data->>'status','error',a.data->>'error','parentId',a.data->>'parentId',
+        'chatNamed',json(a.data->'chatNamed'),'chatPinned',json(a.data->'chatPinned'),
+        'requireVpn',json(a.data->'requireVpn')
+    ), p.data
+    FROM resources AS a LEFT JOIN (
+        SELECT id,data FROM resources WHERE kind='project' AND ` + projectMembership + `
+    ) AS p ON a.parent_id=p.id
+    WHERE a.kind='agent' AND a.id=coalesce(nullif(?,''),(
+        SELECT id FROM resources INDEXED BY conversation_main WHERE kind='agent'
+        AND parent_id=? AND data->>'role'='main' ORDER BY created_at,id LIMIT 1))
+    AND a.data->>'id'=a.id AND (?='' OR a.parent_id=?)
+    AND ((` + personalConversation + `) OR (` + sharedConversation + `))`
+	var raw []byte
+	var group []byte
+	if err := i.readDB().QueryRow(query, domain.InitialUserID, user, user, id, legacy, legacy, legacy, user).Scan(&raw, &group); err != nil {
+		return agent, nil, err
+	}
+	if err := json.Unmarshal(raw, &agent); err != nil || group == nil {
+		return agent, nil, err
+	}
+	var project domain.Project
+	if err := json.Unmarshal(group, &project); err != nil {
+		return agent, nil, err
+	}
+	project.ID = agent.ProjectID
+	return agent, &project, nil
 }
 
 // Both views page after the most recent metadata change, input or message.
@@ -62,13 +108,11 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.data->>'status' AS status,
             a.data->>'role' AS role, 0 AS pinned, 1 AS named
 		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
-		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
-		UNION ALL
+		WHERE ` + sharedConversation + `
+        UNION ALL
 		SELECT a.id, a.data->>'name', '', '', ` + conversationActivity + `,
             a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0),coalesce(a.data->>'chatNamed',0) FROM resources AS a` + agentScan + `
-		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
-			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
-			AND coalesce(a.data->>'projectId', '')=''
+		WHERE a.kind='agent' AND ` + personalConversation + `
 	)`
 	// Limit both sections independently. Navigation must never truncate the
 	// search palette, which also includes historical delegated agents.

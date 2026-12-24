@@ -84,11 +84,22 @@ export type CommitIdentityInput = {
   email?: string | null;
   name?: string | null;
 };
+export type Conversation = {
+  agent: Agent | null;
+  agentInputs: Array<AgentInput | null> | null;
+  agentRunState: AgentRunState | null;
+  conversationModels: ModelDefaults | null;
+  goal: Goal | null;
+  messages: Array<Message | null> | null;
+  project: Project | null;
+  questions: Array<Question | null> | null;
+};
 export type ConversationBootstrap = {
   agent: Agent | null;
   agentInputs: Array<AgentInput | null> | null;
   agentRunState: AgentRunState | null;
   agents: Array<Agent>;
+  conversationModels: ModelDefaults | null;
   goal: Goal | null;
   jobs: Array<Job | null> | null;
   machineName: string;
@@ -733,6 +744,7 @@ export type Query = {
   agents: Array<Agent | null> | null;
   approvals: Array<Approval | null> | null;
   commitIdentity: CommitIdentity | null;
+  conversation: Conversation | null;
   conversationBootstrap: ConversationBootstrap | null;
   conversationBranches: Array<Agent>;
   conversationDirectory: Array<ConversationDirectoryEntry>;
