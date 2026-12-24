@@ -31,74 +31,32 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestCodexRecoveryBackoff(t *testing.T) {
-	const stopped = "the Fedora MicroVM connection was interrupted; its disk is retained\n" +
-		`ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason": "supervisor_stopped"}`
-	const replaced = `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"generation_replaced"}`
-	command := func(code int, stderr string) error {
-		return &remote.CommandError{Cause: &remote.DaemonExitError{Code: code}, Output: stderr}
-	}
-	quick := []time.Duration{0, time.Second, 2 * time.Second}
-	extended := []time.Duration{0, 5 * time.Second, 10 * time.Second, 30 * time.Second, 90 * time.Second, 300 * time.Second}
-	for _, test := range []struct {
-		name   string
-		err    error
-		delays []time.Duration
-	}{
-		{"supervisor stopped", &codexExecutorExit{cause: command(77, stopped)}, extended},
-		{"generation replaced", &codexExecutorExit{cause: command(77, replaced)}, extended},
-		{"daemon diagnostic", &codexExecutorExit{cause: &remote.DaemonExitError{Code: 77, Diagnostic: stopped}}, extended},
-		{"typed interruption", &remote.VMInvocationInterrupted{Reason: "generation_replaced"}, extended},
-		{"no marker", &codexExecutorExit{cause: command(77, "connection interrupted")}, quick},
-		{"wrong exit code", &codexExecutorExit{cause: command(1, stopped)}, quick},
-		{"unknown reason", &codexExecutorExit{cause: command(77, `ZENTRALE_VM_INVOCATION_INTERRUPTED {"reason":"unknown"}`)}, quick},
-		{"app server closed", codexproxy.ErrAppServerClosed, quick},
-		{"worker restarting", codexproxy.ErrWorkerUnavailable, extended},
-		{"ordinary command", command(77, stopped), nil},
-		{"CPU budget", &codexExecutorExit{cause: command(80, "ZENTRALE_VM_CPU_LIMIT stopped before CPU limit")}, nil},
-		{"ordinary exit 80", &codexExecutorExit{cause: command(80, "other error")}, quick},
-		{"missing executor", &codexExecutorExit{cause: command(127, stopped)}, nil},
-		{"permission denied", &codexExecutorExit{cause: command(126, stopped)}, nil},
-		{"policy rejection", errors.Join(codexproxy.ErrAppServerClosed, &providers.ResponseError{Code: "cyber_policy"}), nil},
-		{"untrusted host", &codexExecutorExit{cause: &remote.HostKeyError{}}, nil},
-		{"cancelled", context.Canceled, nil},
+func TestConversationBackoff(t *testing.T) {
+	for _, err := range []error{
+		errors.New("Bad Request"), errors.New("502 Bad Gateway"),
+		errors.New("previously unknown failure"), context.DeadlineExceeded,
+		&codexExecutorExit{cause: &remote.DaemonExitError{Code: 127}},
+		codexproxy.ErrAppServerClosed, codexproxy.ErrWorkerUnavailable,
+		&remote.VMInvocationInterrupted{Reason: "supervisor_stopped"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			if recoverableCodexFailure(test.err) != (test.delays != nil) {
-				t.Fatalf("incorrect recovery decision for %v", test.err)
-			}
-			if test.delays == nil {
-				return
-			}
-			var recovery codexRecovery
-			for i, want := range test.delays {
-				if delay, ok := recovery.next(test.err); !ok || delay != want {
-					t.Fatalf("retry %d: got (%v, %v), want %v", i+1, delay, ok, want)
-				}
-			}
-			if _, retry := recovery.next(test.err); retry {
-				t.Fatal("retry limit exceeded")
-			}
-		})
+		if requiresIntervention(err) {
+			t.Errorf("unexpected manual recovery for %v", err)
+		}
 	}
-}
-
-func TestCodexRecoverySharesBudgetUntilWorkspaceIsStable(t *testing.T) {
-	var recovery codexRecovery
-	for range 3 {
-		recovery.next(codexproxy.ErrAppServerClosed)
+	for _, err := range []error{
+		context.Canceled, errOpaqueUsage, &remote.HostKeyError{},
+		errors.Join(codexproxy.ErrAppServerClosed, &providers.ResponseError{Code: "cyber_policy"}),
+		&codexExecutorExit{cause: &remote.CommandError{Cause: &remote.DaemonExitError{Code: 80}, Output: "ZENTRALE_VM_CPU_LIMIT stopped before CPU limit"}},
+	} {
+		if !requiresIntervention(err) {
+			t.Errorf("an explicit stop was retried: %v", err)
+		}
 	}
-	exit := &codexExecutorExit{cause: &remote.VMInvocationInterrupted{Reason: "supervisor_stopped"}}
-	exit.uptime = 5*time.Minute - time.Second
-	if delay, ok := recovery.next(exit); !ok || delay != 30*time.Second {
-		t.Fatalf("switching errors reset the backoff: %v, %v", delay, ok)
-	}
-	if _, ok := recovery.next(codexproxy.ErrAppServerClosed); ok {
-		t.Fatal("an ordinary exit used an extra VM retry")
-	}
-	exit.uptime = 5 * time.Minute
-	if delay, ok := recovery.next(exit); !ok || delay != 0 {
-		t.Fatalf("a new outage inherited previous failures: %v, %v", delay, ok)
+	for i, seconds := range []int{1, 5, 10, 30, 90, 300, 0} {
+		continuation, delay := recoveryPlan(i, false, true, false)
+		if !continuation || delay != time.Duration(seconds)*time.Second {
+			t.Fatalf("attempt %d gave %v, %v", i, continuation, delay)
+		}
 	}
 }
 
@@ -115,8 +73,11 @@ func TestCodexResumesProjectAfterExecutorExit(t *testing.T) {
 	t.Run("recovers after the App Server exits", func(t *testing.T) {
 		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, dropAppServer: true})
 	})
-	t.Run("exit 77 alone exhausts the ordinary retry limit", func(t *testing.T) {
+	t.Run("unmarked exits use the same backoff as VM interruptions", func(t *testing.T) {
 		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 4})
+	})
+	t.Run("exhausted attempts keep one continuation", func(t *testing.T) {
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 7})
 	})
 	t.Run("recovers again after a completed goal turn", func(t *testing.T) {
 		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 3, followGoal: true})
@@ -127,13 +88,22 @@ func TestCodexResumesShortChatAfterAppServerExit(t *testing.T) {
 	testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, dropAppServer: true, shortChat: true})
 }
 
+func TestConversationRecoversUnknownProviderError(t *testing.T) {
+	for name, short := range map[string]bool{"short chat": true, "project": false} {
+		t.Run(name, func(t *testing.T) {
+			testCodexExecutorRecovery(t, executorRecoveryCase{shortChat: short, interruptions: 1, providerFailure: true})
+		})
+	}
+}
+
 type executorRecoveryCase struct {
-	shortChat      bool
-	interruptions  int32
-	vmInterrupted  bool
-	stopDuringWait bool
-	followGoal     bool
-	dropAppServer  bool
+	providerFailure bool
+	shortChat       bool
+	interruptions   int32
+	vmInterrupted   bool
+	stopDuringWait  bool
+	followGoal      bool
+	dropAppServer   bool
 }
 
 func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
@@ -250,7 +220,7 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 			return providers.Result{}, err
 		}
 		step := requests.Add(1)
-		if step > initialInterruptions+6 {
+		if step > initialInterruptions+9 {
 			return providers.Result{}, fmt.Errorf("unexpected fixture request %d", step)
 		}
 		if step == 1 {
@@ -266,6 +236,9 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 			}
 		}
 		if interrupt {
+			if test.providerFailure {
+				return providers.Result{}, errors.New("unclassified provider error")
+			}
 			if test.dropAppServer {
 				if err := killCodexTestAppServer(pidFile); err != nil {
 					t.Error(err)
@@ -297,14 +270,14 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 	}
 	wantStatus, wantExecutions, wantRequests := "idle", initialInterruptions+1, initialInterruptions+1
 	wantMessages := []string{prompt, answer}
-	exhausted := (initialInterruptions == 4 && !test.vmInterrupted) || test.followGoal
+	exhausted := initialInterruptions > 6 || test.followGoal
 	if exhausted {
 		wantStatus = "error"
-		wantExecutions, wantRequests = 4, 4
+		wantExecutions, wantRequests = 7, 7
 		wantMessages = []string{prompt}
 	}
 	if test.followGoal {
-		wantExecutions, wantRequests = initialInterruptions+4, initialInterruptions+6
+		wantExecutions, wantRequests = initialInterruptions+7, initialInterruptions+9
 		wantMessages = append(wantMessages, progress)
 	}
 	// Each restart launches a real App Server. Wait for the retry delay to
@@ -319,6 +292,10 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 				if !open {
 					t.Fatal("event stream closed before recovery")
 				}
+				if event.AgentID == record.ID && event.Type == "agent_run" && strings.Contains(event.Data, `"phase":"error"`) {
+					goal, _ := engine.CurrentGoal(record.ID)
+					t.Fatalf("premature error waiting for %s at executor %d: %s, goal %+v", phase, executions.Load(), event.Data, goal)
+				}
 				if event.AgentID == record.ID && event.Type == "agent_run" && strings.Contains(event.Data, `"phase":"`+phase+`"`) {
 					return
 				}
@@ -328,7 +305,7 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 		}
 	}
 	for range wantExecutions - 1 {
-		waitForPhase("recovering_sandbox")
+		waitForPhase("retrying_turn")
 	}
 	if test.shortChat {
 		wantExecutions = 0

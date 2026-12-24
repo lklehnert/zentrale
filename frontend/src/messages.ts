@@ -402,8 +402,8 @@ export const english: Record<string, string> = {
   "Ungültige Upload-Bestätigung.": "Invalid upload confirmation.",
   "Modellverbindung unterbrochen, neuer Versuch …":
     "Model connection interrupted, retrying …",
-  "Verbindung unterbrochen, Umgebung wird automatisch erneut geprüft …":
-    "Connection interrupted, automatically rechecking the environment …",
+  "Unterbrochen, neuer Versuch folgt automatisch …":
+    "Interrupted, retrying automatically …",
   "Wartet auf einen freien Rechner im Pool …":
     "Waiting for an available machine in the pool …",
   Denkintensität: "Reasoning effort",

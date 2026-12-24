@@ -69,7 +69,8 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Install native test dependencies
         run: |
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
+          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client rustc
+          sh ../crates/engine/build.sh
       - name: Install pinned Codex
         run: sh ../.github/scripts/install-test-codex.sh
       - name: Verify Go modules
@@ -189,7 +190,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git status --short
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
+          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client rustc
+          sh ../crates/engine/build.sh
       - name: Install locked frontend dependencies
         run: npm ci
       - name: Install pinned Codex

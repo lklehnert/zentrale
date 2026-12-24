@@ -1,3 +1,5 @@
+/target/
+backend/agent/libzentrale_engine.a
 frontend/node_modules/
 frontend/dist/
 frontend/public/pdfjs/

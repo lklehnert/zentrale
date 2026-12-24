@@ -364,7 +364,7 @@ func (engine *Engine) prepareAgentConnection(ctx context.Context, agentID string
 
 	var result domain.MachineConnectionCheck
 	if reuseSources {
-		// The background worker already retries transport failures. Its phases
+		// The conversation loop owns retries. Its phases
 		// bound setup and inactivity independently, including long Git transfers.
 		result, err = engine.checkAgentConnectionAttempt(ctx, record, true)
 	} else {
@@ -513,33 +513,18 @@ func (engine *Engine) checkAgentConnectionOnMachine(ctx context.Context, record 
 }
 
 func (engine *Engine) requireConnection(ctx context.Context, agentID string) error {
-	return retryConnectionUntilReady(ctx, time.Second, time.Minute, func(attempt context.Context) error {
-		result, err := engine.prepareAgentConnection(attempt, agentID, true)
-		if result.Connected {
-			return nil
-		}
-		if err == nil {
-			err = errors.New(result.Error)
-		}
-		var connectionFailure *ProjectConnectionError
-		if errors.As(err, &connectionFailure) {
-			return err
-		}
-		return &ProjectConnectionError{Cause: err, HostKey: result.HostKey}
-	}, func(failure error) {
-		engine.reportConnectionRetry(agentID, failure)
-		// Drop stale SSH/readiness receipts, not the VM's persistent disk. A
-		// later attempt must validate a fresh connection and VM generation.
-		engine.releaseConnection(agentID)
-	})
-}
-
-func (engine *Engine) reportConnectionRetry(agentID string, failure error) {
-	phase := "retrying_connection"
-	if waitingForPool(failure) {
-		phase = "waiting_pool"
+	result, err := engine.prepareAgentConnection(ctx, agentID, true)
+	if result.Connected {
+		return nil
 	}
-	engine.setRunState(agentID, phase, failure)
+	if err == nil {
+		err = errors.New(result.Error)
+	}
+	var failure *ProjectConnectionError
+	if errors.As(err, &failure) {
+		return err
+	}
+	return &ProjectConnectionError{Cause: err, HostKey: result.HostKey}
 }
 
 func (engine *Engine) releaseConnection(agentID string) {

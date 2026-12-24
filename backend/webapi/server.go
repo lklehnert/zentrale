@@ -240,6 +240,14 @@ func (server *Server) Handler() (*echo.Echo, error) {
 		}
 
 		index := filepath.Join(root, "index.html")
+		if requestPath == "/app" || requestPath == "/app/index.html" {
+			return requestContext.Redirect(http.StatusTemporaryRedirect, "/app/")
+		}
+		if requestPath == "/app/" {
+			index = filepath.Join(root, "app", "index.html")
+		} else if strings.HasPrefix(requestPath, "/app/") {
+			requestContext.Response().Header().Set("Cache-Control", "no-cache")
+		}
 		pwaEntry := requestPath == "/manifest.webmanifest" || requestPath == "/pwa-sw.js"
 		if stat, err := os.Stat(params); err == nil && !stat.IsDir() {
 			headers := requestContext.Response().Header()
@@ -257,7 +265,8 @@ func (server *Server) Handler() (*echo.Echo, error) {
 			return requestContext.File(params)
 		}
 
-		if viewer || pwaEntry || strings.HasPrefix(requestPath, "/assets/") || strings.HasPrefix(requestPath, "/icons/") {
+		if viewer || pwaEntry || strings.HasPrefix(requestPath, "/assets/") || strings.HasPrefix(requestPath, "/icons/") ||
+			strings.HasPrefix(requestPath, "/app/") && requestPath != "/app/" {
 			return echo.ErrNotFound
 		}
 

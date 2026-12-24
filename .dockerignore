@@ -4,6 +4,10 @@
 !.dockerignore
 !backend/
 !backend/**
+!crates/
+!crates/**
+!Cargo.toml
+!Cargo.lock
 !frontend/
 !frontend/**
 !deploy/
@@ -38,6 +42,7 @@
 deploy/inference/venv
 **/*.tsbuildinfo
 backend/zentrale
+backend/agent/libzentrale_engine.a
 frontend/dist
 frontend/public/pdfjs
 frontend/public/office

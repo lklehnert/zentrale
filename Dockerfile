@@ -42,6 +42,27 @@ RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
 RUN npm run build
 
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS gpui
+WORKDIR /src
+ARG BUILDARCH
+RUN set -eu; \
+    case "$BUILDARCH" in \
+        amd64) arch=x86_64; sha=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f ;; \
+        arm64) arch=aarch64; sha=99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d ;; \
+        *) exit 1 ;; \
+    esac; \
+    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates; \
+    name=wasm-bindgen-0.2.130-$arch-unknown-linux-musl; \
+    curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$name.tar.gz" -o bindgen.tar.gz; \
+    echo "$sha  bindgen.tar.gz" | sha256sum --check; \
+    tar -xzf bindgen.tar.gz -C /usr/local/bin --strip-components=1 "$name/wasm-bindgen"; \
+    rustup target add wasm32-unknown-unknown
+COPY Cargo.lock Cargo.toml ./
+COPY crates/ crates/
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo test --locked && sh crates/web/build.sh /out
+
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS codex
 ARG TARGETARCH
 WORKDIR /codex
@@ -86,6 +107,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/codex-worker ./cmd/codex-worker
 
 FROM backend-source AS backend
+COPY crates/engine/ /src/crates/engine/
+RUN apt-get update && apt-get install -y --no-install-recommends rustc \
+    && sh ../crates/engine/build.sh
 # SQLite uses CGO; DuckDB is only linked into the separate import command.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
@@ -127,6 +151,7 @@ COPY --from=backend /out/zentrale /usr/local/bin/zentrale
 COPY --from=backend /out/import-duckdb.gz /opt/zentrale/import-duckdb.gz
 COPY --chmod=755 deploy/import-duckdb.sh /usr/local/bin/import-duckdb
 COPY --from=frontend /src/frontend/dist/ ./frontend/
+COPY --from=gpui /out/ ./frontend/app/
 COPY --from=office-assets /out/office/ ./frontend/office/
 ENV ZENTRALE_VSCODE_CACHE=/data/cache/vscode
 ENV ZENTRALE_MODAL_PYTHON=/opt/zentrale-inference/venv/bin/python ZENTRALE_MODAL_ASSETS=/opt/zentrale-modal-app

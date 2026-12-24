@@ -210,11 +210,11 @@ usage accounting.
 ## Checks
 
 ```sh
-make test         # Go, Python tool/runner tests, TypeScript
+make test         # Rust, Go, Python tool/runner tests, TypeScript
 make check        # go vet and frontend formatting
 make race         # Go race detector
 make e2e          # Chromium browser workflows
-make build        # Production frontend and Go binary
+make build        # Web frontends and server with the Rust engine
 ```
 
 Local SSH tests need Python 3. Fish-specific tests run when available. Before the

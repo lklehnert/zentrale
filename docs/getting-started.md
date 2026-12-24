@@ -108,7 +108,7 @@ entries or use the `docker run` example above.
 ## Build and run
 
 Install Go 1.27.3 or newer with CGO and a C/C++ toolchain, Node.js 22.12 or newer,
-and Make. For native development, run the worker in Docker and bind just
+Make and the [Rust and WebAssembly build tools](rust.md#local-build). For native development, run the worker in Docker and bind just
 the state directory at the same absolute path. Use a short checkout path
 to stay within the Linux Unix socket path limit. Run from the repository root.
 

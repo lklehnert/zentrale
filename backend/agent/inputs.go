@@ -174,28 +174,7 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 		return false, err
 	}
 
-	selected := []domain.AgentInput{}
-	for _, input := range inputs {
-		if input.Status == "pending" {
-			selected = append(selected, input)
-		}
-	}
-
-	if len(selected) == 0 {
-		for _, input := range inputs {
-			if input.Status == "active" {
-				return false, nil
-			}
-		}
-
-		for _, input := range inputs {
-			if input.Status == "queued" {
-				selected = append(selected, input)
-				break
-			}
-		}
-	}
-
+	selected := nextInputs(inputs)
 	if len(selected) == 0 {
 		return false, nil
 	}

@@ -20,7 +20,7 @@ _Example workspace with demo data._
 
 ## Try it locally
 
-You'll need **Go 1.27.3+**, a **C/C++ toolchain**, **Node.js 22.12+**, and **Make**.
+You'll need **Rust 1.100.1**, **Go 1.27.3+**, a **C/C++ toolchain**, **Node.js 22.12+**, and **Make**.
 Have an SSH machine and a supported model account ready for your first task.
 
 Follow the [Docker setup](docs/getting-started.md#docker) or the
@@ -59,4 +59,6 @@ Running Zentrale for more than one person? See [accounts, short chats, and proje
 [Model & Git connections](docs/integrations.md) ·
 [Development](docs/development.md)
 
-Built with Go, React, and SQLite. The interface speaks English and German.
+The [Rust and GPUI migration](docs/rust.md) is in progress. After signing in,
+open [the GPUI workspace](http://localhost:8080/app/) to try the conversation view.
+The full interface remains at the root URL.

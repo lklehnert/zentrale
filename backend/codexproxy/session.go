@@ -202,10 +202,13 @@ func (session launch) configuration(ctx context.Context, binary, baseURL string)
 		return nil, "", err
 	}
 	auth := `env_key = "ZENTRALE_CODEX_PROVIDER_KEY"`
+	// Persistent conversations have one retry budget in the engine. A
+	// transport replay here would multiply provider calls on every attempt.
+	if session.Buffered || (!session.Temporary && !session.Side) {
+		auth += "\nrequest_max_retries = 0\nstream_max_retries = 0"
+	}
 	if session.Buffered {
-		// The SDK buffers until verification, and a failed request may have
-		// been billed already. No automatic replay by the App Server.
-		auth += "\nrequest_max_retries = 0\nstream_max_retries = 0\nstream_idle_timeout_ms = 330000"
+		auth += "\nstream_idle_timeout_ms = 330000"
 	}
 	webMode := "disabled"
 	web := session.Web

@@ -11,10 +11,15 @@ import (
 
 func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "app"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range map[string]string{
-		"index.html":           "<title>Zentrale</title>",
-		"manifest.webmanifest": `{"name":"Zentrale"}`,
-		"pwa-sw.js":            "self.addEventListener('fetch', () => {})",
+		"index.html":               "<title>Zentrale</title>",
+		"app/index.html":           "<title>GPUI</title>",
+		"app/zentrale_web_bg.wasm": "\x00asm",
+		"manifest.webmanifest":     `{"name":"Zentrale"}`,
+		"pwa-sw.js":                "self.addEventListener('fetch', () => {})",
 	} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
 			t.Fatal(err)
@@ -33,8 +38,9 @@ func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 	}
 
 	for path, mimeType := range map[string]string{
-		"/manifest.webmanifest": "application/manifest+json",
-		"/pwa-sw.js":            "text/javascript",
+		"/manifest.webmanifest":     "application/manifest+json",
+		"/pwa-sw.js":                "text/javascript",
+		"/app/zentrale_web_bg.wasm": "application/wasm",
 	} {
 		response := get(path)
 		if response.Code != http.StatusOK || !strings.HasPrefix(response.Header().Get("Content-Type"), mimeType) ||
@@ -50,6 +56,15 @@ func TestPWAEntryFilesAreServedWithoutSPAFallback(t *testing.T) {
 		}
 	}
 
+	if shell := get("/app/"); shell.Code != http.StatusOK || shell.Body.String() != "<title>GPUI</title>" ||
+		!strings.Contains(shell.Header().Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
+		t.Fatalf("unexpected GPUI shell: %d %v %q", shell.Code, shell.Header(), shell.Body.String())
+	}
+	for _, path := range []string{"/app", "/app/index.html"} {
+		if redirect := get(path); redirect.Code != http.StatusTemporaryRedirect || redirect.Header().Get("Location") != "/app/" {
+			t.Fatalf("missing canonical redirect for %s", path)
+		}
+	}
 	if missing := get("/icons/missing.png"); missing.Code != http.StatusNotFound {
 		t.Fatalf("missing icon returned status %d", missing.Code)
 	}

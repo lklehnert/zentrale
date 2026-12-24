@@ -76,10 +76,11 @@ type Engine struct {
 	catalogGates     keylock.Group
 	catalogRevisions map[string]uint64
 
-	ctx      context.Context
-	cancel   context.CancelFunc
-	workers  sync.WaitGroup
-	runOwner string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	workers   sync.WaitGroup
+	runOwner  string
+	retryWait func(time.Duration) <-chan time.Time
 
 	mu             sync.Mutex
 	running        map[string]context.CancelFunc
@@ -103,7 +104,7 @@ type Engine struct {
 	sideSlots            chan struct{}
 	questionGates        keylock.Group
 	codexQuestionWake    sync.Map // Chat ID -> wakeup for its pending Codex request.
-	codexSteerWake       sync.Map // Chat ID -> new input for the current Codex turn.
+	codexSteerWake       sync.Map // Agent ID -> new input for the current worker.
 	codexActivityImports keylock.Group
 	questionMu           sync.Mutex
 
@@ -121,14 +122,14 @@ type Engine struct {
 }
 
 func New(store *datastore.Instance, providerClient providers.Client) (*Engine, error) {
-	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}))
+	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}), time.After)
 	if err == nil {
 		engine.workers.Go(engine.superviseShortChatEmail)
 	}
 	return engine, err
 }
 
-func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager) (*Engine, error) {
+func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager, retryWait func(time.Duration) <-chan time.Time) (*Engine, error) {
 	installationID, _, err := store.InstallationIdentity()
 	if err != nil {
 		return nil, err
@@ -136,6 +137,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	ctx, cancel := context.WithCancel(context.Background())
 	hostedClient := hosted.NewWithPredictionStore(store)
 	engine := &Engine{
+		retryWait:           retryWait,
 		installationID:      installationID,
 		Store:               store,
 		connections:         make(map[string]*agentConnection),

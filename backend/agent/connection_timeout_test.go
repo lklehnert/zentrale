@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,56 +22,6 @@ func TestConnectionPreparationRetriesInterruptedCredentialCleanup(t *testing.T) 
 	})
 	if err != nil || calls != 2 {
 		t.Fatalf("interrupted preparation did not recover: calls=%d error=%v", calls, err)
-	}
-}
-
-func TestBackgroundConnectionRecoversAfterSeveralTransientFailures(t *testing.T) {
-	calls, notices := 0, 0
-	err := retryConnectionUntilReady(context.Background(), 0, 0, func(context.Context) error {
-		calls++
-		switch calls {
-		case 1, 2:
-			return &ProjectConnectionError{Cause: syscall.ECONNREFUSED}
-		case 3:
-			return &ProjectConnectionError{Cause: &remote.PoolUnavailableError{PoolID: "cip", Candidates: 3, Checked: 3, Occupied: 3}}
-		case 4:
-			return &ProjectConnectionError{Cause: &remote.PoolUnavailableError{PoolID: "cip", Candidates: 3, Checked: 3, Reserved: 3}}
-		}
-		return nil
-	}, func(failure error) {
-		notices++
-		if waitingForPool(failure) != (calls >= 3) {
-			t.Fatalf("unexpected pool wait status for %v", failure)
-		}
-	})
-	if err != nil || calls != 5 || notices != 4 {
-		t.Fatalf("background task stopped instead of waiting: calls=%d notices=%d error=%v", calls, notices, err)
-	}
-}
-
-func TestBackgroundConnectionStopsForRealBlockersAndCancellation(t *testing.T) {
-	for _, failure := range []error{
-		errors.New("permission denied"),
-		errors.New("MicroVM connection was interrupted; its disk is retained"),
-		syscall.EPERM,
-		context.Canceled,
-	} {
-		calls := 0
-		err := retryConnectionUntilReady(context.Background(), 0, 0, func(context.Context) error {
-			calls++
-			return failure
-		}, func(error) { t.Fatal("permanent failure was retried") })
-		if !errors.Is(err, failure) || calls != 1 {
-			t.Fatalf("lost real blocker: calls=%d error=%v", calls, err)
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	err := retryConnectionUntilReady(ctx, time.Hour, time.Hour, func(context.Context) error {
-		return &remote.VMInvocationInterrupted{Reason: "supervisor_stopped"}
-	}, func(error) { cancel() })
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation did not interrupt recovery backoff: %v", err)
 	}
 }
 
@@ -126,25 +74,24 @@ func TestRepeatedGuestSetupFailureRetainsDiagnosticsAndStopsRetrying(t *testing.
 	}
 }
 
-func TestConnectionPreparationDoesNotRetryPermanentFailures(t *testing.T) {
-	for _, failure := range []error{
-		os.ErrPermission,
-		errors.New("ssh: unable to authenticate"),
-		errors.New("untrusted SSH host key"),
-		errors.New("inspect project repositories: context deadline exceeded"),
-		errors.New("connection reset by peer"),
-		context.Canceled,
+func TestInteractivePreparationUsesTheConversationStopRules(t *testing.T) {
+	for _, test := range []struct {
+		err      error
+		attempts int
+	}{
+		{context.Canceled, 1},
+		{&remote.HostKeyError{}, 1},
+		{errors.New("connection reset by peer"), 2},
+		{errors.New("unknown failure"), 2},
 	} {
-		t.Run(failure.Error(), func(t *testing.T) {
-			calls := 0
-			err := retryConnectionPreparation(context.Background(), time.Second, 0, func(context.Context) error {
-				calls++
-				return failure
-			})
-			if err != failure || calls != 1 {
-				t.Fatalf("permanent failure retried or replaced: calls=%d, error=%v", calls, err)
-			}
+		calls := 0
+		err := retryConnectionPreparation(t.Context(), time.Second, 0, func(context.Context) error {
+			calls++
+			return test.err
 		})
+		if !errors.Is(err, test.err) || calls != test.attempts {
+			t.Fatalf("calls=%d, error=%v", calls, err)
+		}
 	}
 }
 

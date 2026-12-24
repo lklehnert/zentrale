@@ -17,8 +17,13 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 )
 
-func (engine *Engine) codexLoop(ctx context.Context, agentID string, completedTurn func()) (uint64, error) {
+func (engine *Engine) codexLoop(ctx context.Context, agentID string, wake <-chan struct{}, completedTurn func()) (uint64, error) {
 	engine.configMu.Lock()
+	// Anything accepted before this lock is covered by deliverInputs below.
+	select {
+	case <-wake:
+	default:
+	}
 	err := ctx.Err()
 	if err == nil {
 		_, err = engine.deliverInputs(agentID)
@@ -64,14 +69,14 @@ func (engine *Engine) codexLoop(ctx context.Context, agentID string, completedTu
 		return revision, errOpaqueUsage
 	}
 	turn := &codexTurnProjection{engine: engine, record: record, configuration: configuration, inputRevision: revision}
-	err = turn.run(ctx, inputs, completedTurn)
+	err = turn.run(ctx, inputs, wake, completedTurn)
 	// A steer acknowledged during this turn is already consumed, even when
 	// the turn fails. Returning the initial revision would wake an empty
 	// worker and replace the failure with an idle state.
 	return turn.inputRevision, err
 }
 
-func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.AgentInput, completedTurn func()) (failure error) {
+func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.AgentInput, wake <-chan struct{}, completedTurn func()) (failure error) {
 	engine, record, config := projection.engine, projection.record, projection.configuration
 	inputRevision := projection.inputRevision
 	sessionContext := ctx
@@ -82,13 +87,12 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 	}
 	defer workspace.close()
 	if workspace.executor != nil {
-		started := time.Now()
 		workspaceContext, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)
 		go func() {
 			err := workspace.executor.Wait(workspaceContext)
 			if workspaceContext.Err() == nil {
-				cancel(&codexExecutorExit{cause: err, uptime: time.Since(started)})
+				cancel(&codexExecutorExit{cause: err})
 			}
 		}()
 		ctx = workspaceContext
@@ -201,7 +205,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 	if len(inputIDs) != 0 {
 		firstUserInput = inputIDs[0]
 	}
-	if err := engine.syncCodexGoalAction(ctx, client, record.ID, config.Provider.ID); err != nil {
+	if err := projection.syncCodexGoalAction(ctx, client, config.Provider.ID); err != nil {
 		return err
 	}
 	thread, err := codexproxy.OpenChat(ctx, engine.Store, client, codexproxy.Chat{
@@ -221,21 +225,9 @@ When asked to do work, use commentary for progress updates and keep working whil
 			break
 		}
 	}
-	wake := make(chan struct{}, 1)
-	engine.codexSteerWake.Store(record.ID, wake)
-	defer engine.codexSteerWake.Delete(record.ID)
 	client.Steering = &codexproxy.TurnSteering{Wake: wake, Deliver: projection.steer}
 	if !session.DisableGoals {
 		client.Steering.AfterStart = projection.restoreThreadGoal
-	}
-	engine.mu.Lock()
-	inputArrived := engine.inputRevisions[record.ID] != inputRevision
-	engine.mu.Unlock()
-	if inputArrived {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
 	}
 	defer func() {
 		projection.finishReasoning()

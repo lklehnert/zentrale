@@ -28,11 +28,12 @@ func (goal codexGoal) id(threadID string) string {
 	return fmt.Sprintf("%s%d:%x", codexGoalPrefix(threadID), goal.CreatedAt, digest[:8])
 }
 
-// Apply UI actions while the saved thread is unloaded. Activating a goal on
-// a live idle thread can start a native turn before the next input is sent.
-func (engine *Engine) syncCodexGoalAction(ctx context.Context, client *codexproxy.Client, agentID, providerID string) error {
+// Keep the native goal dormant until the explicit turn owns the thread.
+// Otherwise thread/resume and turn/start can each start a provider request.
+func (turn *codexTurnProjection) syncCodexGoalAction(ctx context.Context, client *codexproxy.Client, providerID string) error {
+	engine, agentID := turn.engine, turn.record.ID
 	local, err := engine.CurrentGoal(agentID)
-	if err != nil || local == nil || (!local.CodexResumeRequested && local.Status != "cancelled") {
+	if err != nil || local == nil || (local.Status != "active" && local.Status != "cancelled") {
 		return err
 	}
 	thread, err := engine.Store.CodexThread(agentID)
@@ -57,19 +58,23 @@ func (engine *Engine) syncCodexGoalAction(ctx context.Context, client *codexprox
 	if local.Status == "cancelled" {
 		return client.Call(ctx, "thread/goal/clear", params, nil)
 	}
-	if native.Goal.Status == "paused" || native.Goal.Status == "blocked" {
-		params["status"], params["origin"] = "active", "automatic"
+	// thread/resume echoes the pre-start state. It is not a request from
+	// the user to pause the durable goal.
+	turn.goal = *native.Goal
+	if native.Goal.Status == "active" {
+		turn.goal.Status = "paused"
+		params["status"], params["origin"] = "paused", "automatic"
 		return client.Call(ctx, "thread/goal/set", params, nil)
 	}
 	return nil
 }
 
-// A provider switch creates a fresh Codex thread. Reconcile active goals
-// on the next explicit turn, including bindings saved before this check.
+// Invoked after turn/start. Both resumed and replacement threads take their
+// objective from the same durable record.
 func (turn *codexTurnProjection) restoreThreadGoal(ctx context.Context) error {
 	local, err := turn.engine.CurrentGoal(turn.record.ID)
 	if err != nil || local == nil || local.Status != "active" ||
-		!strings.HasPrefix(local.ID, codexGoalIDPrefix) || strings.HasPrefix(local.ID, codexGoalPrefix(turn.threadID)) {
+		!strings.HasPrefix(local.ID, codexGoalIDPrefix) {
 		return err
 	}
 	params := map[string]string{"threadId": turn.threadID}
@@ -79,8 +84,12 @@ func (turn *codexTurnProjection) restoreThreadGoal(ctx context.Context) error {
 	}
 	// An existing goal in this thread takes precedence, including a goal
 	// already created before a previous session stopped saving its state.
-	if native.Goal == nil {
-		params["objective"], params["status"], params["origin"] = local.Objective, "active", "automatic"
+	if native.Goal == nil || (native.Goal.id(turn.threadID) == local.ID &&
+		(native.Goal.Status == "paused" || (native.Goal.Status == "blocked" && local.CodexResumeRequested))) {
+		if native.Goal == nil {
+			params["objective"] = local.Objective
+		}
+		params["status"], params["origin"] = "active", "automatic"
 		if err := turn.client.Call(ctx, "thread/goal/set", params, &native); err != nil {
 			return err
 		}

@@ -210,9 +210,13 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 	defer engine.workers.Done()
 	defer cancel()
 
-	var recovery codexRecovery
+	// One inbox stays live through setup, execution and retry waits.
+	wake := make(chan struct{}, 1)
+	engine.codexSteerWake.Store(agentID, wake)
+	attempt := 0
+	reset := func() { attempt = 0 }
 	for {
-		processedRevision, runError := engine.codexLoop(ctx, agentID, recovery.reset)
+		processedRevision, runError := engine.codexLoop(ctx, agentID, wake, reset)
 
 		engine.configMu.Lock()
 
@@ -225,27 +229,32 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		engine.mu.Unlock()
 
 		if runError == nil {
-			recovery.reset()
-		} else {
-			recover := ctx.Err() == nil && !engine.agentRemoving(agentID) &&
-				recoverableCodexFailure(runError)
-			ready, err := engine.settleInterruptedCodexInputs(agentID, recover)
+			reset()
+		}
+		if runError != nil {
+			recover := ctx.Err() == nil && !engine.agentRemoving(agentID) && !requiresIntervention(runError)
+			delay, err := engine.settleInterruptedCodexInputs(agentID, recover, attempt)
 			if err != nil {
 				runError = errors.Join(runError, err)
-			}
-			if ready {
-				if delay, retry := recovery.next(runError); retry {
-					engine.setRunState(agentID, "recovering_sandbox", nil)
-					engine.configMu.Unlock()
-					engine.releaseConnection(agentID)
-					timer := time.NewTimer(delay)
-					select {
-					case <-ctx.Done():
-						timer.Stop()
-					case <-timer.C:
-					}
+			} else if delay > 0 {
+				attempt++
+				phase := "retrying_turn"
+				if waitingForPool(runError) {
+					phase = "waiting_pool"
+				}
+				engine.setRunState(agentID, phase, nil)
+				engine.configMu.Unlock()
+				engine.releaseConnection(agentID)
+				select {
+				case <-ctx.Done():
+				case <-wake:
+					reset()
+					continue
+				case <-engine.retryWait(delay):
 					continue
 				}
+				engine.configMu.Lock()
+				runError = ctx.Err()
 			}
 		}
 
@@ -284,6 +293,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		engine.configMu.Unlock()
 		engine.releaseConnection(agentID)
 		engine.configMu.Lock()
+		engine.codexSteerWake.Delete(agentID)
 		engine.removeWorker(agentID)
 		finished := engine.finishAgent(agentID, runError)
 		engine.mu.Lock()
