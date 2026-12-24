@@ -440,6 +440,31 @@ extern "C" fn zentrale_effort(
 }
 
 #[no_mangle]
+extern "C" fn zentrale_select_effort(
+    kind: Text,
+    model: Text,
+    levels: Text,
+    requested: Text,
+    initial: Text,
+    released: bool,
+    reviewer: bool,
+    error: &mut Text,
+) -> Text {
+    let result = crate::effort::select(
+        kind.read().unwrap_or_default(),
+        model.read().unwrap_or_default(),
+        levels.read().unwrap_or_default(),
+        requested.read().unwrap_or("invalid"),
+        released.then(|| initial.read().unwrap_or_default()),
+        reviewer,
+    );
+    Text::reply(result.unwrap_or_else(|message| {
+        *error = Text::reply(message);
+        ""
+    }))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_level(level: Text) -> bool {
     level
         .read()

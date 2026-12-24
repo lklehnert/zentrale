@@ -27,10 +27,7 @@ func (engine *Engine) traceInference(ctx context.Context, agentID, purpose strin
 }
 
 func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose string, request providers.Request, boundsOutput bool, invoke func(context.Context, providers.Request) (providers.Result, error)) (providers.Result, error) {
-	if err := engine.requireApprovedModel(request.Config.ID, request.Model.ID); err != nil {
-		return providers.Result{}, err
-	}
-
+	scope := ""
 	var record domain.Agent
 	if agentID != "" {
 		if err := engine.Store.Load("agent", agentID, &record); err != nil {
@@ -43,13 +40,15 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 				return providers.Result{}, errors.New("model provider is not available in this conversation")
 			}
 		} else if !installationWideDestination(purpose) {
-			choice := domain.ModelChoice{
-				ProviderID: request.Config.ID, ModelID: request.Model.ID, ReasoningLevel: request.ReasoningLevel,
-			}
-			if err := engine.requireModelPreset(modelScope(record), choice); err != nil {
-				return providers.Result{}, err
-			}
+			scope = modelScope(record)
 		}
+	}
+	selection, err := engine.Store.ModelSelection(scope, domain.ModelChoice{ProviderID: request.Config.ID, ModelID: request.Model.ID})
+	if err != nil {
+		return providers.Result{}, err
+	}
+	if err = selection.Access(request.Config.OwnerID); err != nil {
+		return providers.Result{}, err
 	}
 
 	settle, err := engine.reserveInferenceUsage(ctx, record, &request, boundsOutput)

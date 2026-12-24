@@ -58,14 +58,3 @@ func (engine *Engine) SaveModelPolicy(providerID string, policy ModelPolicy) (Mo
 	engine.Emit("resources", "", nil)
 	return policy, nil
 }
-
-func (engine *Engine) requireApprovedModel(providerID, modelID string) error {
-	policy, err := engine.ModelPolicy(providerID)
-	if err != nil {
-		return err
-	}
-	if policy.Restricted && !slices.Contains(policy.Models, modelID) {
-		return errors.New("this model is not enabled by an administrator")
-	}
-	return nil
-}

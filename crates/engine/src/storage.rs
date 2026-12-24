@@ -148,6 +148,7 @@ pub fn schema() -> Value {
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
         "seed":include_str!("seed.sql"),
+        "choice":include_str!("choice.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
         "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),

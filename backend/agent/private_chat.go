@@ -180,10 +180,7 @@ func (chat *PrivateChat) authorize() (domain.LanguageModel, error) {
 	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
 		return domain.LanguageModel{}, errOpaqueUsage
 	}
-	if err := chat.engine.requireProviderScope(chat.cfg.Model.ProviderID, ""); err != nil {
-		return domain.LanguageModel{}, err
-	}
-	return chat.engine.validateModelChoice(chat.cfg.Model)
+	return chat.engine.globalModel(chat.cfg.Model)
 }
 
 // The socket owns this override. Leave the persisted model and the config

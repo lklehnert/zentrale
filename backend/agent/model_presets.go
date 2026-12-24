@@ -50,13 +50,7 @@ func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, select
 		return err
 	}
 	if enabled {
-		if err := engine.requireProviderScope(choice.ProviderID, ""); err != nil {
-			return err
-		}
-		if _, err := engine.validateModelChoice(choice); err != nil {
-			return err
-		}
-		choice, err = engine.normalizeReasoning(choice, "main")
+		choice, err = engine.selectModel("", "", choice, "main")
 		if err != nil {
 			return err
 		}
@@ -78,13 +72,7 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 		return errors.New("select at most 1000 model presets")
 	}
 	for i, choice := range policy.Presets {
-		if err := engine.requireProviderScope(choice.ProviderID, ""); err != nil {
-			return err
-		}
-		if _, err := engine.validateModelChoice(choice); err != nil {
-			return err
-		}
-		normalized, err := engine.normalizeReasoning(choice, "main")
+		normalized, err := engine.selectModel("", "", choice, "main")
 		if err != nil {
 			return err
 		}
@@ -125,12 +113,8 @@ func sameModel(a, b domain.ModelChoice) bool {
 	return a.ProviderID == b.ProviderID && a.ModelID == b.ModelID
 }
 
-func presetIndex(choices []domain.ModelChoice, c domain.ModelChoice) int {
-	return slices.IndexFunc(choices, func(item domain.ModelChoice) bool { return sameModel(item, c) })
-}
-
 func Released(choices []domain.ModelChoice, c domain.ModelChoice) bool {
-	return presetIndex(choices, c) >= 0
+	return slices.ContainsFunc(choices, func(item domain.ModelChoice) bool { return sameModel(item, c) })
 }
 
 func validatePresetDefaults(policy ModelPresetPolicy, defaults domain.ModelDefaults) error {
@@ -217,34 +201,23 @@ func (engine *Engine) personalModelDefault(policy ModelPresetPolicy, userID stri
 	if choice == (domain.ModelChoice{}) {
 		return choice, nil
 	}
-	owner, err := engine.providerOwner(choice.ProviderID)
+	s, err := engine.Store.ModelSelection("", choice)
 	if err != nil {
 		return choice, err
 	}
-	if owner != "" && (!allowPrivate || owner != userID) {
+	if s.Owner != "" && !allowPrivate {
 		return choice, errors.New("model provider is not available for this personal default")
 	}
-	if _, err := engine.validateModelChoice(choice); err != nil {
+	if err := s.Check(userID); err != nil {
 		return choice, err
 	}
-	if owner != "" {
-		return engine.normalizeReasoning(choice, role)
+	if s.Owner != "" {
+		return s.Reasoning(choice, role)
 	}
 	if !Released(policy.Presets, choice) && (policy.Configured || !sameModel(choice, policy.Defaults.Main) && !sameModel(choice, policy.Defaults.Approver)) {
 		return choice, errors.New("a default must be one of the released model presets")
 	}
 	return choice, nil
-}
-
-func (engine *Engine) requireModelPreset(scope string, choice domain.ModelChoice) error {
-	policy, err := engine.storedModelPresetPolicy(scope)
-	if err != nil {
-		return err
-	}
-	if policy.Configured && !Released(policy.Presets, choice) {
-		return errors.New("this model is not enabled for this conversation")
-	}
-	return nil
 }
 
 func (engine *Engine) resolveScopedChoice(scope, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
@@ -262,47 +235,37 @@ func (engine *Engine) resolveScopedChoiceWithDefaults(scope, userID string, choi
 			choice = defaults.Approver
 		}
 	}
-	if choice.ProviderID != "" {
-		owner, err := engine.providerOwner(choice.ProviderID)
+	if !validModelScope(scope) {
+		return choice, errors.New("invalid model scope")
+	}
+	if choice.ProviderID == "" || choice.ModelID == "" {
+		policy, err := engine.storedModelPresetPolicy(scope)
 		if err != nil {
 			return choice, err
 		}
-		if owner != "" {
-			if owner != userID {
-				return choice, errors.New("model provider is not available in this conversation")
-			}
-			if _, err := engine.validateModelChoice(choice); err != nil {
-				return choice, err
-			}
-			return engine.normalizeReasoning(choice, role)
+		if policy.Configured {
+			return choice, errors.New("an administrator must set a default model for this type of conversation")
 		}
+		defaults, err := engine.ModelDefaults()
+		if err != nil {
+			return choice, err
+		}
+		configured := defaults.Main
+		if role == "approver" {
+			configured = defaults.Approver
+		}
+		if choice.ProviderID != "" && choice.ProviderID != configured.ProviderID {
+			return choice, errors.New("select an explicit model for this provider")
+		}
+		if choice.ReasoningLevel != "" {
+			configured.ReasoningLevel = choice.ReasoningLevel
+		}
+		if configured.ModelID == "" {
+			return choice, errors.New("configure a default model first")
+		}
+		choice = configured
 	}
-	policy, err := engine.storedModelPresetPolicy(scope)
-	if err != nil {
-		return choice, err
-	}
-	if !policy.Configured {
-		return engine.resolveChoice(choice, role)
-	}
-	if choice == (domain.ModelChoice{}) {
-		return choice, errors.New("an administrator must set a default model for this type of conversation")
-	}
-	if _, err := engine.validateModelChoice(choice); err != nil {
-		return choice, err
-	}
-	index := presetIndex(policy.Presets, choice)
-	if index < 0 {
-		return choice, errors.New("this model is not enabled for this conversation")
-	}
-	requested := choice.ReasoningLevel
-	if requested == "" && role != "approver" {
-		choice.ReasoningLevel = policy.Presets[index].ReasoningLevel
-	}
-	normalized, err := engine.normalizeReasoning(choice, role)
-	if err == nil && requested != "" && requested != "default" && requested != "regular" && normalized.ReasoningLevel != requested {
-		return choice, errors.New("the model does not support this thinking level")
-	}
-	return normalized, err
+	return engine.selectModel(scope, userID, choice, role)
 }
 
 func (engine *Engine) recordModelChoice(record domain.Agent) (domain.ModelChoice, error) {
@@ -317,17 +280,6 @@ func (engine *Engine) providerOwner(providerID string) (string, error) {
 	var provider domain.Provider
 	err := engine.Store.LoadFields("provider", providerID, &provider, []string{"ownerId"})
 	return provider.OwnerID, err
-}
-
-func (engine *Engine) requireProviderScope(providerID, ownerID string) error {
-	owner, err := engine.providerOwner(providerID)
-	if err != nil {
-		return err
-	}
-	if owner != "" && owner != ownerID {
-		return errors.New("model provider is not available in this conversation")
-	}
-	return nil
 }
 
 func (engine *Engine) modelChoiceOwner(record domain.Agent, providerID string) (string, error) {

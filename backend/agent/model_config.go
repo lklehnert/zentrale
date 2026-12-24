@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -49,14 +48,8 @@ func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 
-	if err := engine.requireProviderScope(defaults.Main.ProviderID, ""); err != nil {
-		return err
-	}
-	if _, err := engine.validateModelChoice(defaults.Main); err != nil {
-		return err
-	}
 	var err error
-	defaults.Main, err = engine.normalizeReasoning(defaults.Main, "main")
+	defaults.Main, err = engine.selectModel("", "", defaults.Main, "main")
 	if err != nil {
 		return err
 	}
@@ -70,89 +63,42 @@ func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
 	return nil
 }
 
-func (engine *Engine) validateModelChoice(choice domain.ModelChoice) (domain.LanguageModel, error) {
+func (engine *Engine) selectModel(scope, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
 	if choice.ProviderID == "" || choice.ModelID == "" {
-		return domain.LanguageModel{}, errors.New("select a provider and one of its discovered models")
+		return choice, errors.New("select a provider and one of its discovered models")
 	}
-	if err := engine.requireApprovedModel(choice.ProviderID, choice.ModelID); err != nil {
-		return domain.LanguageModel{}, err
-	}
-
-	var provider domain.Provider
-	if err := engine.Store.Load("provider", choice.ProviderID, &provider); err != nil {
-		return domain.LanguageModel{}, err
-	}
-
-	if (provider.AuthMode == "device" ||
-		provider.AuthMode == "browser") &&
-		provider.Credential == "" &&
-		provider.OAuth == nil {
-		return domain.LanguageModel{}, errors.New("sign in to this provider first")
-	}
-
-	if provider.AuthMode == "oauth" && !provider.Connected {
-		return domain.LanguageModel{}, errors.New("sign in to this provider first")
-	}
-
-	var model domain.LanguageModel
-	if err := engine.Store.Load("model", modelResourceID(choice.ProviderID, choice.ModelID), &model); err != nil {
-		return model, errors.New("selected model is not in the provider catalog; refresh available models")
-	}
-
-	return model, nil
-}
-
-func (engine *Engine) resolveChoice(choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
-	if choice.ProviderID != "" && choice.ModelID != "" {
-		_, err := engine.validateModelChoice(choice)
-		if err != nil {
-			return choice, err
-		}
-		return engine.normalizeReasoning(choice, role)
-	}
-
-	defaults, err := engine.ModelDefaults()
+	selection, err := engine.Store.ModelSelection(scope, choice)
 	if err != nil {
 		return choice, err
 	}
-
-	configured := defaults.Main
-
-	if role == "approver" {
-		configured = defaults.Approver
+	if err = selection.Check(userID); err != nil {
+		return choice, err
 	}
-	if choice.ReasoningLevel != "" {
-		configured.ReasoningLevel = choice.ReasoningLevel
-	}
-
-	if choice.ProviderID != "" && choice.ProviderID != configured.ProviderID {
-		return choice, errors.New("select an explicit model for this provider")
-	}
-
-	if _, err := engine.validateModelChoice(configured); err != nil {
-		return choice, errors.New("configure a default model first")
-	}
-
-	return engine.normalizeReasoning(configured, role)
+	return selection.Reasoning(choice, role)
 }
 
+func (engine *Engine) globalModel(choice domain.ModelChoice) (domain.LanguageModel, error) {
+	s, err := engine.Store.ModelSelection("", choice)
+	if err != nil {
+		return domain.LanguageModel{}, err
+	}
+	if err = s.Check(""); err != nil {
+		return domain.LanguageModel{}, err
+	}
+	return s.Model, nil
+}
+
+// Display stored defaults even if the catalog needs a refresh. Execution
+// always goes through selectModel, including after a change of provider.
 func (engine *Engine) normalizeReasoning(choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
 	if choice.ProviderID == "" || choice.ModelID == "" {
 		return choice, nil
 	}
-	var provider domain.Provider
-	if err := engine.Store.Load("provider", choice.ProviderID, &provider); err != nil {
+	s, err := engine.Store.ModelSelection("", choice)
+	if err != nil {
 		return choice, err
 	}
-	if level := choice.ReasoningLevel; level != "" && level != "default" && level != "regular" && !domain.ReasoningLevel(level) {
-		return choice, errors.New("unsupported reasoning level")
-	}
-	model := domain.LanguageModel{ID: choice.ModelID}
-	if err := engine.Store.Load("model", modelResourceID(choice.ProviderID, choice.ModelID), &model); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return choice, err
-	}
-	choice.ReasoningLevel = domain.ResolveModelReasoningLevel(provider.Kind, model, choice.ReasoningLevel, role)
-	return choice, nil
+	return s.Reasoning(choice, role)
 }
 
 func (engine *Engine) inferenceConfiguration(ctx context.Context, agentRecord domain.Agent) (inferenceConfig, error) {
@@ -166,9 +112,15 @@ func (engine *Engine) inferenceConfiguration(ctx context.Context, agentRecord do
 		return inferenceConfig{}, err
 	}
 
-	model, err := engine.validateModelChoice(choice)
-
-	return inferenceConfig{Provider: provider, Model: model, ReasoningLevel: choice.ReasoningLevel}, err
+	// Refreshing credentials can take long enough for an administrator to revoke access.
+	s, err := engine.Store.ModelSelection(modelScope(agentRecord), choice)
+	if err != nil {
+		return inferenceConfig{}, err
+	}
+	if err = s.Check(provider.OwnerID); err != nil {
+		return inferenceConfig{}, err
+	}
+	return inferenceConfig{Provider: provider, Model: s.Model, ReasoningLevel: choice.ReasoningLevel}, nil
 }
 
 func (engine *Engine) providerWithCredentials(ctx context.Context, providerID string) (domain.Provider, error) {

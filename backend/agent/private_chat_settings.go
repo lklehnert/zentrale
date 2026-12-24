@@ -60,13 +60,7 @@ func (engine *Engine) SavePrivateChatSettings(settings PrivateChatSettings, key 
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if settings.Model != (domain.ModelChoice{}) {
-		if err := engine.requireProviderScope(settings.Model.ProviderID, ""); err != nil {
-			return settings, err
-		}
-		if _, err := engine.validateModelChoice(settings.Model); err != nil {
-			return settings, err
-		}
-		model, err := engine.normalizeReasoning(settings.Model, "main")
+		model, err := engine.selectModel("", "", settings.Model, "main")
 		if err != nil {
 			return settings, err
 		}

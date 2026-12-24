@@ -23,11 +23,15 @@ func (engine *Engine) SaveModelMetadata(providerID, modelID string, metadata dom
 		}
 	}
 
-	model, err := engine.validateModelChoice(domain.ModelChoice{ProviderID: providerID, ModelID: modelID})
+	s, err := engine.Store.ModelSelection("", domain.ModelChoice{ProviderID: providerID, ModelID: modelID})
 	if err != nil {
 		return err
 	}
 
+	if err := s.Check(s.Owner); err != nil {
+		return err
+	}
+	model := s.Model
 	applyModelMetadata(&model, metadata)
 	id := modelResourceID(providerID, modelID)
 	if err := engine.Store.Save("model_metadata", id, providerID, metadata); err != nil {

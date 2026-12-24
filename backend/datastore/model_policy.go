@@ -9,6 +9,49 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+// ModelSelection separates permission checks (also used by external
+// inference targets) from the requirement to have a discovered model.
+type ModelSelection struct {
+	Kind, Owner, Denied, Unavailable string
+	Model                            domain.LanguageModel
+	Initial                          sql.NullString
+}
+
+func (i *Instance) ModelSelection(scope string, choice domain.ModelChoice) (ModelSelection, error) {
+	var s ModelSelection
+	var raw []byte
+	err := i.readDB().QueryRow(layout.Choice, choice.ProviderID, choice.ModelID, scope).Scan(
+		&s.Kind, &s.Owner, &raw, &s.Denied, &s.Unavailable, &s.Initial)
+	if err == nil {
+		err = json.Unmarshal(raw, &s.Model)
+	}
+	return s, err
+}
+
+func (s ModelSelection) Access(owner string) error {
+	if s.Owner != "" && s.Owner != owner {
+		return errors.New("model provider is not available in this conversation")
+	}
+	if s.Denied != "" {
+		return errors.New(s.Denied)
+	}
+	return nil
+}
+
+func (s ModelSelection) Check(owner string) error {
+	if err := s.Access(owner); err != nil {
+		return err
+	}
+	if s.Unavailable != "" {
+		return errors.New(s.Unavailable)
+	}
+	return nil
+}
+
+func (s ModelSelection) Reasoning(choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
+	return domain.SelectReasoning(s.Kind, s.Model, choice, role, s.Initial.String, s.Initial.Valid)
+}
+
 // Read defaults and ordered releases from one snapshot. Configured with no
 // rows is an explicit revocation and must survive a restart.
 func (i *Instance) ModelPolicy(scope string) (domain.ModelPresetPolicy, error) {

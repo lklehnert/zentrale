@@ -68,10 +68,7 @@ func (engine *Engine) SaveHumanizer(settings domain.HumanizerSettings) error {
 			return err
 		}
 	case hasModel:
-		if err := engine.requireProviderScope(settings.Model.ProviderID, ""); err != nil {
-			return err
-		}
-		if _, err := engine.validateModelChoice(settings.Model); err != nil {
+		if _, err := engine.globalModel(settings.Model); err != nil {
 			return err
 		}
 	}
@@ -345,7 +342,7 @@ func (engine *Engine) humanizerDestination(settings domain.HumanizerSettings) (i
 			Model:    domain.LanguageModel{ID: settings.SpaceURL + "/" + settings.SpaceEndpoint},
 		}, account, nil
 	}
-	model, err := engine.validateModelChoice(settings.Model)
+	model, err := engine.globalModel(settings.Model)
 	if err != nil {
 		return inferenceConfig{}, "", err
 	}

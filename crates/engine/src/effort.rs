@@ -63,9 +63,59 @@ pub fn resolve(
     .unwrap_or("default")
 }
 
+// An explicit effort takes precedence over a release's initial value.
+// A reviewer has its own low default regardless of the main model's effort.
+pub fn select(
+    kind: &str,
+    model: &str,
+    levels: &str,
+    requested: &str,
+    initial: Option<&str>,
+    reviewer: bool,
+) -> Result<&'static str, &'static str> {
+    let explicit = !matches!(requested, "" | "default" | "regular");
+    if explicit && !LEVELS.contains(&requested) {
+        return Err("unsupported reasoning level");
+    }
+    let want = if requested.is_empty() && !reviewer {
+        initial.unwrap_or_default()
+    } else {
+        requested
+    };
+    let value = resolve(kind, model, levels, want, reviewer);
+    if explicit && initial.is_some() && value != requested {
+        return Err("the model does not support this thinking level");
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn efforts_are_choices_not_grants() {
+        let pick = |requested, reviewer| {
+            select(
+                "custom",
+                "chat",
+                "low high",
+                requested,
+                Some("high"),
+                reviewer,
+            )
+        };
+        assert_eq!(pick("", false), Ok("high"));
+        assert_eq!(pick("", true), Ok("low"));
+        assert_eq!(pick("low", false), Ok("low"));
+        assert_eq!(pick("high", true), Ok("high"));
+        assert!(pick("medium", false).is_err());
+        assert!(pick("unknown", false).is_err());
+        assert_eq!(
+            select("custom", "chat", "low", "", Some("high"), false),
+            Ok("low")
+        );
+    }
+
     #[test]
     fn reviewer_follows_the_model_at_low_effort() {
         assert_eq!(resolve("openai", "gpt-5.4", "", "", true), "low");
