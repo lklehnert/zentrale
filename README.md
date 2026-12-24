@@ -57,7 +57,8 @@ Running Zentrale for more than one person? See [accounts, short chats, and proje
 [Sandboxes, GPUs & editor](docs/sandbox-and-editor.md) ·
 [Agents & tools](docs/agents.md) ·
 [Model & Git connections](docs/integrations.md) ·
-[Development](docs/development.md)
+[Development](docs/development.md) ·
+[Design principles](PHILOSOPHY.md)
 
 The [Rust and GPUI migration](docs/rust.md) is in progress. After signing in,
 open [the GPUI workspace](http://localhost:8080/app/) to try the conversation view.

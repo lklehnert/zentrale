@@ -74,8 +74,9 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 
 	get(http.DefaultClient, "root", http.StatusUnauthorized)
 	get(admin.client, "chat", http.StatusNotFound)
+	save("goal", "chat", "chat", domain.Goal{ID: "solo", AgentID: "chat", Objective: "regular goal"})
 	chat := get(member.client, "chat", http.StatusOK)
-	if len(chat.Threads) != 1 || chat.Threads[0].ID != "chat" || chat.ProjectID != "" {
+	if len(chat.Threads) != 1 || chat.Threads[0].Goal == nil || chat.Threads[0].Goal.ID != "solo" || chat.Threads[0].ID != "chat" || chat.ProjectID != "" {
 		t.Fatalf("standalone archive has unexpected scope: %+v", chat)
 	}
 

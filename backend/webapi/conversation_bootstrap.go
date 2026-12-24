@@ -69,7 +69,11 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 		"messages": "recentMessages", "goal": "goal", "agentInputs": "agentInputs",
 		"agentRunState": "agentRunState", "conversationModels": "conversationModels",
 	} {
+		// Both parents select the agent through ConversationHeader. Bind
+		// the reader before the standalone fields gain their own access
+		// guards. Nested arguments always come from the verified parent.
 		root := queries[original]
+		read := root.Resolve
 		fields[name] = &graphql.Field{Type: root.Type, Resolve: func(params graphql.ResolveParams) (any, error) {
 			source := params.Source.(map[string]any)
 			id := source["agentId"].(string)
@@ -88,7 +92,7 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 			// Keep the child ResolveInfo: recentMessages must see the requested
 			// attachment/activity/diff fields, including aliases and fragments.
 			params.Args = map[string]any{"agentId": id, "beforeId": ""}
-			return root.Resolve(params)
+			return read(params)
 		}}
 	}
 	fields["questions"] = &graphql.Field{
@@ -180,11 +184,8 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 			var sandboxStatus any
 			var machine map[string]any
 			if id != "" {
-				var agent domain.Agent
-				if err := server.Store.LoadFields("agent", id, &agent, append(agentFields, "contextTokens", "reasoningLevel", "taskSources")); err != nil {
-					return nil, err
-				}
-				if agent.ProjectID != projectID {
+				agent, group, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, projectID)
+				if err != nil || group == nil {
 					return nil, errors.New("agent does not belong to project")
 				}
 				row := mapOf(agent)

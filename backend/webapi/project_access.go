@@ -74,11 +74,11 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 }
 
 func (server *Server) projectAgentAccess(user domain.User, id string, write bool) error {
-	var record domain.Agent
-	if err := server.Store.Load("agent", id, &record); err != nil || record.ProjectID == "" || record.ChatOwnerID != "" {
+	_, group, err := server.Store.ConversationHeader(user.ID, id, "")
+	if err != nil || group == nil {
 		return errProjectUnavailable
 	}
-	return server.projectAccess(user, record.ProjectID, write, false)
+	return server.checkProjectWrite(user, *group, write)
 }
 
 func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
@@ -147,33 +147,35 @@ func (server *Server) projectAccess(user domain.User, id string, write, ownerOnl
 	if err := server.Store.Load("project", id, &project); err != nil || !canSeeProject(user, project) {
 		return errProjectUnavailable
 	}
+	project.ID = id
 	if ownerOnly && project.Owner() != user.ID {
 		return errProjectOwner
 	}
+	return server.checkProjectWrite(user, project, write)
+}
+
+func (server *Server) checkProjectWrite(user domain.User, project domain.Project, write bool) error {
 	if write && project.Archived {
 		return errProjectArchived
 	}
 	if write && !project.CanWrite(user.ID) {
 		return errProjectReadOnly
 	}
-	if write && server.Engine.ProjectOperation(id).Active {
+	if write && server.Engine.ProjectOperation(project.ID).Active {
 		return errors.New("a project operation is in progress")
 	}
 	return nil
 }
 
 func (server *Server) agentAccess(user domain.User, id string, write bool) error {
-	var agent domain.Agent
-	if err := server.Store.Load("agent", id, &agent); err != nil {
+	_, group, err := server.Store.ConversationHeader(user.ID, id, "")
+	if err != nil {
 		return errProjectUnavailable
 	}
-	if agent.ChatOwnerID != "" {
-		if !ownsShortChat(user, agent) {
-			return errProjectUnavailable
-		}
+	if group == nil {
 		return nil
 	}
-	return server.projectAccess(user, agent.ProjectID, write, false)
+	return server.checkProjectWrite(user, *group, write)
 }
 
 func ownsShortChat(user domain.User, chat domain.Agent) bool {

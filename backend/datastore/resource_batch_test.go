@@ -27,17 +27,31 @@ func TestResourceBatchBindsIDsAndProjectsFields(t *testing.T) {
 		}
 	}
 
-	rows, err := store.ResourcesByID("file_change", []string{
-		"quote' OR TRUE --",
-		"missing",
-	}, []string{
-		"path",
-	})
-	if err != nil || !reflect.DeepEqual(rows, []map[string]any{{"path": "quote' OR TRUE --.py"}}) {
+	const key = "quote' OR TRUE --"
+	for _, entry := range []struct{ kind, id, parent, embedded string }{
+		{"tool_activity", key, "elsewhere", "elsewhere"},
+		{"tool_activity", "missing", "agent", "elsewhere"},
+		{"file_change", "foreign", "elsewhere", "elsewhere"},
+		{"file_change", "mismatched", "agent", "elsewhere"},
+	} {
+		if err := store.Save(entry.kind, entry.id, entry.parent, map[string]any{
+			"agentId": entry.embedded, "messageId": key, "activities": []map[string]any{{"name": "private"}}, "path": "private",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []map[string]any{{"id": key}, {"id": "missing"}}
+	start := store.ReadQueryCount()
+	err = store.AddMessageDetails("agent", rows, true, []string{"path"})
+	if err != nil || store.ReadQueryCount()-start != 1 || !reflect.DeepEqual(rows[0]["changes"], []map[string]any{{"path": key + ".py"}}) || rows[1]["change"] != nil {
 		t.Fatalf("bound lookup or field projection failed: %v %v", rows, err)
 	}
-
-	if _, err := store.ResourcesByID("file_change", make([]string, 501), nil); err == nil {
+	for _, row := range rows {
+		if a, _ := row["activities"].([]map[string]any); len(a) != 0 {
+			t.Fatal("cross-conversation activity", a)
+		}
+	}
+	if err := store.AddMessageDetails("agent", make([]map[string]any, 501), true, nil); err == nil {
 		t.Fatal("unbounded batch accepted")
 	}
 }

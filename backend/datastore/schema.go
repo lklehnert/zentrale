@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS resources (
     PRIMARY KEY(kind, id)
 );
 CREATE INDEX IF NOT EXISTS resource_parent ON resources(kind,parent_id,created_at,id);
+CREATE INDEX IF NOT EXISTS conversation_changes ON resources(parent_id,` + changeMessage + `,id)
+    WHERE kind='file_change';
 CREATE INDEX IF NOT EXISTS conversation_main ON resources(parent_id,created_at,id)
     WHERE kind='agent' AND data->>'role'='main';
 CREATE INDEX IF NOT EXISTS chat_holders ON resources(data->>'chatOwnerId')

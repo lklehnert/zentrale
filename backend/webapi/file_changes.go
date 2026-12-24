@@ -16,71 +16,7 @@ func (server *Server) attachFileChanges(agentID string, messages []map[string]an
 			fields = append(fields, field)
 		}
 	}
-	return server.enrichMessages(agentID, messages, nestedResourceFields(info, "activities") != nil, fields)
-}
-
-func (server *Server) enrichMessages(agentID string, messages []map[string]any, activities bool, fields []string) error {
-	ids := make([]string, 0, len(messages))
-	for _, message := range messages {
-		if id, ok := message["id"].(string); ok {
-			ids = append(ids, id)
-		}
-	}
-
-	if activities {
-		rows, err := server.Store.ResourcesByID("tool_activity", ids, []string{"id", "activities"})
-		if err != nil {
-			return err
-		}
-
-		byID := map[string]any{}
-		for _, row := range rows {
-			id, _ := row["id"].(string)
-			byID[id] = row["activities"]
-		}
-
-		for _, message := range messages {
-			id, _ := message["id"].(string)
-			message["activities"] = byID[id]
-		}
-	}
-
-	if len(fields) == 0 {
-		return nil
-	}
-
-	if !slices.Contains(fields, "id") {
-		fields = append(fields, "id")
-	}
-
-	if !slices.Contains(fields, "messageId") {
-		fields = append(fields, "messageId")
-	}
-
-	changes, err := server.Store.MessageFileChanges(agentID, ids, fields)
-	if err != nil {
-		return err
-	}
-
-	byID := map[string][]map[string]any{}
-	for _, change := range changes {
-		id, _ := change["messageId"].(string)
-		if id == "" {
-			id, _ = change["id"].(string)
-		}
-
-		byID[id] = append(byID[id], change)
-	}
-
-	for _, message := range messages {
-		id, _ := message["id"].(string)
-		if changes := byID[id]; len(changes) > 0 {
-			message["change"] = changes[0]
-			message["changes"] = changes
-		}
-	}
-
-	return nil
+	return server.Store.AddMessageDetails(agentID, messages, nestedResourceFields(info, "activities") != nil, fields)
 }
 
 func nestedResourceFields(info graphql.ResolveInfo, name string) []string {

@@ -257,7 +257,7 @@ func TestConversationQueriesDoNotGrowSQLCountWithHistory(t *testing.T) {
 			} else if count != counts[n] {
 				t.Fatalf("query %d SQL count grew with history: %d -> %d", n, counts[n], count)
 			}
-			if count > 30 {
+			if count > 18 {
 				t.Fatalf("unbounded bootstrap reads: %d", count)
 			}
 		}
@@ -405,6 +405,8 @@ func TestConversationAddressAndAccess(t *testing.T) {
 	saveBootstrapResource(t, f, "agent", "wrong", "", map[string]any{"role": "main", "chatOwnerId": "another"})
 	saveBootstrapResource(t, f, "agent", "conflict", "team", map[string]any{"role": "main", "projectId": "team", "chatOwnerId": domain.InitialUserID})
 	saveBootstrapResource(t, f, "agent", "misplaced", "team", map[string]any{"role": "main", "projectId": "other"})
+	saveBootstrapResource(t, f, "project", "other", "", map[string]any{"name": "also readable"})
+	saveBootstrapResource(t, f, "agent", "incorrect", "team", map[string]any{"role": "main", "chatOwnerId": domain.InitialUserID})
 	for _, id := range []string{"personal", "legacy", "wrong", "conflict", "misplaced"} {
 		saveBootstrapResource(t, f, "message", "msg-"+id, id, map[string]any{"agentId": id, "role": "assistant", "content": "bound-to-" + id})
 	}
@@ -443,8 +445,14 @@ func TestConversationAddressAndAccess(t *testing.T) {
 			t.Fatal("unauthorized conversation", id, legacy, result)
 		}
 	}
-	for _, item := range [][2]string{{"", ""}, {"wrong", ""}, {"conflict", ""}, {"misplaced", ""}, {"personal", "team"}, {"legacy", "other"}, {"", "other"}} {
+	for _, item := range [][2]string{{"", ""}, {"wrong", ""}, {"conflict", ""}, {"misplaced", ""}, {"incorrect", ""}, {"personal", "team"}, {"legacy", "other"}, {"", "other"}} {
 		deny(item[0], item[1])
+	}
+	for _, id := range []string{"wrong", "misplaced", "incorrect", "conflict"} {
+		response := f.query(t, `query($id:String!){recentMessages(agentId:$id){content}}`, map[string]any{"id": id})
+		if response["errors"] == nil || strings.Contains(fmt.Sprint(response), "bound-to-") {
+			t.Fatal("unverified top-level conversation", id, response)
+		}
 	}
 	group(false)
 	deny("legacy", "")

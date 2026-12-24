@@ -118,7 +118,9 @@ func TestConversationForkAttachmentsSurviveSourceDeletion(t *testing.T) {
 	if err := engine.StopAndDeleteAgent(chat.ID); err != nil {
 		t.Fatal(err)
 	}
-	changes, err := engine.Store.MessageFileChanges(branch.ID, []string{history[1].ID}, nil)
+	page := []map[string]any{{"id": history[1].ID}}
+	err = engine.Store.AddMessageDetails(branch.ID, page, true, []string{"agentId", "patch"})
+	changes, _ := page[0]["changes"].([]map[string]any)
 	if err != nil || len(changes) != 1 || changes[0]["agentId"] != branch.ID || changes[0]["patch"] != "+example" {
 		t.Fatalf("historical diff was not preserved: %+v, %v", changes, err)
 	}

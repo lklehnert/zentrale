@@ -47,12 +47,7 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 	if user == "" || (id == "" && legacy == "") {
 		return agent, nil, sql.ErrNoRows
 	}
-	query := `SELECT json_object(
-        'id',a.id,'projectId',a.parent_id,'role',a.data->>'role','name',a.data->>'name',
-        'status',a.data->>'status','error',a.data->>'error','parentId',a.data->>'parentId',
-        'chatNamed',json(a.data->'chatNamed'),'chatPinned',json(a.data->'chatPinned'),
-        'requireVpn',json(a.data->'requireVpn')
-    ), p.data
+	query := `SELECT json_remove(a.data,'$.summary'), p.data
     FROM resources AS a LEFT JOIN (
         SELECT id,data FROM resources WHERE kind='project' AND ` + projectMembership + `
     ) AS p ON a.parent_id=p.id
@@ -72,6 +67,9 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 	var project domain.Project
 	if err := json.Unmarshal(group, &project); err != nil {
 		return agent, nil, err
+	}
+	if !project.HasMember(user) {
+		return agent, nil, sql.ErrNoRows
 	}
 	project.ID = agent.ProjectID
 	return agent, &project, nil
@@ -108,11 +106,11 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.data->>'status' AS status,
             a.data->>'role' AS role, 0 AS pinned, 1 AS named
 		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
-		WHERE ` + sharedConversation + `
+		WHERE a.data->>'id'=a.id AND ` + sharedConversation + `
         UNION ALL
 		SELECT a.id, a.data->>'name', '', '', ` + conversationActivity + `,
             a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0),coalesce(a.data->>'chatNamed',0) FROM resources AS a` + agentScan + `
-		WHERE a.kind='agent' AND ` + personalConversation + `
+		WHERE a.kind='agent' AND a.data->>'id'=a.id AND ` + personalConversation + `
 	)`
 	// Limit both sections independently. Navigation must never truncate the
 	// search palette, which also includes historical delegated agents.

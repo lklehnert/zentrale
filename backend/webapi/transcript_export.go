@@ -41,19 +41,14 @@ func (server *Server) transcriptExport(request echo.Context) error {
 		return echo.ErrUnauthorized
 	}
 
-	var root domain.Agent
-	if err := server.Store.Load("agent", request.Param("agent"), &root); err != nil {
+	root, group, err := server.Store.ConversationHeader(user.ID, request.Param("agent"), "")
+	if err != nil {
 		return echo.ErrNotFound
 	}
 	var project domain.Project
-	if root.ChatOwnerID != "" {
-		if !ownsShortChat(user, root) {
-			return echo.ErrNotFound
-		}
-	} else if err := server.Store.Load("project", root.ProjectID, &project); err != nil || !canSeeProject(user, project) {
-		return echo.ErrNotFound
+	if group != nil {
+		project = *group
 	}
-
 	archive, err := server.archiveTranscript(request.Request().Context(), root, project)
 	if err != nil {
 		return echo.ErrInternalServerError.WithInternal(err)
@@ -116,11 +111,11 @@ func (server *Server) archiveTranscript(ctx context.Context, root domain.Agent, 
 			}
 		}
 		for batch := range slices.Chunk(thread.Messages, 100) {
-			if err := server.enrichMessages(thread.ID, batch, true, []string{"path", "kind", "patch", "added", "removed", "truncated", "notice"}); err != nil {
+			if err := server.Store.AddMessageDetails(thread.ID, batch, true, []string{"id", "messageId", "path", "kind", "patch", "added", "removed", "truncated", "notice"}); err != nil {
 				return archive, err
 			}
 		}
-		if project.ID != "" && thread.Role != "approver" {
+		if thread.Role != "approver" {
 			thread.Goal, err = server.Engine.CurrentGoal(thread.ID)
 			if err != nil {
 				return archive, err
