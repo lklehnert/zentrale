@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -33,11 +34,8 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	return i.queryResources(query, args...)
 }
 
-// The same grant lookup protects direct links, directory, exports and writes.
-const conversationAccess = `FROM active_conversations a
-    LEFT JOIN conversation_grants g ON g.conversation_id=a.id AND g.workspace_id=a.parent_id AND g.user_id=?1
-    WHERE (a.owner_id=?1 OR (a.workspace IS NOT NULL AND (
-           coalesce(nullif(a.workspace_owner,''),?2)=?1 OR g.user_id IS NOT NULL)))`
+// All chat reads use the same per-account permission, including owners.
+const conversationAccess = `FROM authorized_conversations a WHERE a.user_id=?1`
 
 type ConversationAccess struct {
 	Permission               string
@@ -58,18 +56,22 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, Co
 		return agent, access, sql.ErrNoRows
 	}
 	const query = `SELECT json_remove(a.data,'$.summary'),
-        CASE WHEN a.owner_id=?1 OR coalesce(nullif(a.workspace_owner,''),?2)=?1 THEN 'owner' ELSE g.permission END,
+        a.permission,
         coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name',''),coalesce(a.workspace->>'directory','')
-    ` + conversationAccess + ` AND a.id=coalesce(nullif(?3,''),(
+    ` + conversationAccess + ` AND a.id=coalesce(nullif(?2,''),(
         SELECT id FROM conversations INDEXED BY conversation_main WHERE kind='agent'
-        AND parent_id=?4 AND role='main' ORDER BY created_at,id LIMIT 1))
-    AND (?4='' OR a.parent_id=?4)`
+        AND parent_id=?3 AND role='main' ORDER BY created_at,id LIMIT 1))
+    AND (?3='' OR a.parent_id=?3)`
 	var raw []byte
-	if err := i.readDB().QueryRow(query, user, domain.InitialUserID, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
+	if err := i.readDB().QueryRow(query, user, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
 		return agent, access, err
 	}
 	err := json.Unmarshal(raw, &agent)
 	return agent, access, err
+}
+
+func (i *Instance) ExportThreads(ctx context.Context, user string, root domain.Agent) ([]domain.Agent, error) {
+	return queryResourceRows[domain.Agent](ctx, i, layout.ExportThreads, user, root.ProjectID, root.ID)
 }
 
 // ConversationDirectory returns only navigation metadata. The palette searches
@@ -79,7 +81,7 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 		return nil, errors.New("invalid conversation listing")
 	}
 
-	return i.queryResources(directorySQL(sidebar), userID, domain.InitialUserID)
+	return i.queryResources(directorySQL(sidebar), userID)
 }
 
 func directorySQL(sidebar bool) string {
@@ -128,7 +130,7 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM active_conversations a WHERE parent_id='' AND owner_id=?`
+	query := `SELECT ` + projection + ` FROM authorized_conversations a WHERE parent_id='' AND user_id=? AND permission='owner'`
 	args = append(args, userID)
 	if pinned != nil {
 		query += ` AND pinned=?`
@@ -152,9 +154,7 @@ func (i *Instance) ExpiredShortChats(before, unpinnedBefore time.Time, after str
 	cutoff := before.UTC().Format("2006-01-02 15:04:05.000+00:00")
 	const query = `SELECT json_object('id',a.id) FROM conversations AS a
 		WHERE a.kind='agent' AND a.parent_id='' AND a.id>?
-		AND coalesce(a.owner_id,'')<>''
-		AND coalesce(json_extract(a.data,'$.projectId'),'')=''
-		AND a.role='main'
+		AND a.valid_owner=1
 		AND a.pinned=0 AND a.created_at<=?
 		AND coalesce(julianday(json_extract(a.data,'$.chatUnpinnedAt')),0)<=julianday(?)
 		AND NOT EXISTS (

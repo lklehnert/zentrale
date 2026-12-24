@@ -1,6 +1,8 @@
 // Runs only against a disposable test instance. No external model needed.
 import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -511,6 +513,36 @@ try {
   expect(download.ok()).toBe(true);
   expect(download.headers()["content-disposition"]).toMatch(/^attachment/);
   expect(await download.body()).toEqual(file.buffer);
+  const offlineFile = page.waitForEvent("download", { timeout: 15000 });
+  await draft.fill("/export");
+  await draft.press("Enter");
+  const savedPage = await offlineFile;
+  expect(savedPage.suggestedFilename()).toMatch(/\.html$/);
+  const viewer = await browser.newPage({ offline: true });
+  const requests = [];
+  viewer.on("request", (r) => {
+    if (/^https?:/.test(r.url())) requests.push(r.url());
+  });
+  viewer.on("pageerror", (error) => errors.push(error.message));
+  // Chromium infers the MIME type of a file URL from its extension.
+  const offlinePath = (await savedPage.path()) + ".html";
+  await savedPage.saveAs(offlinePath);
+  await viewer.goto(pathToFileURL(offlinePath).href);
+  const encoded = await viewer.locator("#transcript-data").textContent();
+  const archive = JSON.parse(
+    gunzipSync(Buffer.from(encoded, "base64")).toString(),
+  );
+  expect(archive.threads.map((t) => t.id)).toEqual([first.id]);
+  expect(
+    Buffer.from(archive.attachments[first.id][attachmentIds[0]], "base64"),
+  ).toEqual(file.buffer);
+  await expect(viewer.locator("main")).toContainText(text);
+  await expect(viewer.getByRole("link", { name: file.name })).toHaveAttribute(
+    "download",
+    file.name,
+  );
+  expect(requests).toEqual([]);
+  await viewer.close();
   // Old links resolve through membership checks, then use the same chat and
   // draft as a direct agent link. The fixture never launches a remote task.
   const key = (await graphql("mutation{generateSSHKey{id}}")).generateSSHKey;

@@ -108,6 +108,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   80 lines. Use /diff to inspect an existing checkout in a regular chat.
   The VM exposes only that chat's directory, mounted read-only and offline.
   Older workspaces retain revision-checked commit and push actions for editors.
+  /export packages the complete authorized transcript and attachments as
+  a single offline HTML file. The Rust client uses browser compression and
+  embeds the existing offline viewer. Each thread must have its own access
+  grant. Revoked or unrelated branches are excluded.
   Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. The Rust client uses `pulldown-cmark` with
   the default HTML and CLI features disabled. It renders HTML as inert text
@@ -135,16 +139,16 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 4 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 5 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 and 3 in a transaction. Retention and
+row. The server upgrades schemas 2 through 4 in a transaction. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per
-shared conversation and account. The same indexed lookup protects direct links,
+conversation and account, including owners. The same indexed lookup protects direct links,
 sidebar, exports and writes. The GPUI client receives its own permission
 and archive status. The compatibility adapter in grants.sql synchronizes
 existing group changes in the same transaction, including revocations.

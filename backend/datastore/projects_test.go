@@ -260,7 +260,7 @@ func TestSidebarSeeksOnlyMainConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+directorySQL(true), "u", domain.InitialUserID)
+	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+directorySQL(true), "u")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +330,15 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 	if rows, err := store.ConversationDirectory("reader", false); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
+	if err := store.Patch("project", "group", map[string]any{"ownerId": "editor"}); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "owner", "", false)
+	want("a", "editor", "owner", true)
+	if err := store.Patch("project", "group", map[string]any{"ownerId": "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	want("b", "editor", "reader", false)
 	if err := store.Patch("project", "group", map[string]any{"archived": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -344,8 +353,59 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := store.db.QueryRow("SELECT count(*) FROM conversation_grants").Scan(&count); err != nil || count != 0 {
+	if err := store.db.QueryRow("SELECT count(*) FROM conversation_grants WHERE conversation_id='b'").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 	want("b", "owner", "", false)
+	want("a", "solo", "owner", true)
+	if err := store.Patch("agent", "a", map[string]any{"chatOwnerId": "new"}); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "solo", "", false)
+	want("a", "new", "owner", true)
+	if _, err := store.db.Exec("DELETE FROM conversation_grants WHERE conversation_id='a'"); err != nil {
+		t.Fatal(err)
+	}
+	want("a", "new", "", false)
+	if rows, err := store.ShortChats("new", 50, 0, nil, nil); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if rows, err := store.ConversationDirectory("new", false); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestExportRejectsMissingGrantsAndCycles(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Save("project", "group", "", domain.Project{ID: "group", OwnerID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	root := domain.Agent{ID: "a", ProjectID: "group", ParentID: "c", Role: "main"}
+	for _, v := range []domain.Agent{root, {ID: "b", ProjectID: "group", ParentID: "a", Role: "child"}, {ID: "c", ProjectID: "group", ParentID: "b", Role: "child"}} {
+		if err := store.Save("agent", v.ID, "group", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(expected int) {
+		t.Helper()
+		rows, err := store.ExportThreads(t.Context(), "u", root)
+		if err != nil || len(rows) != expected {
+			t.Fatalf("export returned %d threads, want %d: %v", len(rows), expected, err)
+		}
+	}
+	check(3)
+	for _, id := range []string{"b", "a"} {
+		if _, err := store.db.Exec("DELETE FROM conversation_grants WHERE conversation_id=?", id); err != nil {
+			t.Fatal(err)
+		}
+		if id == "b" {
+			check(1)
+		} else {
+			check(0)
+		}
+	}
 }

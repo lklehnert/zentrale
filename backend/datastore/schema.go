@@ -15,10 +15,11 @@ import (
 )
 
 type schemaPlan struct {
-	Application, Version              int
-	DDL, ImportGrants, ImportDefaults string
-	Tables                            []string
-	Routes                            map[string]string
+	Application, Version             int
+	DDL, ImportGrants, ExportThreads string
+	Upgrades                         map[int]struct{ Before, After string }
+	Tables                           []string
+	Routes                           map[string]string
 }
 
 // The plan is constant across all connections. There is no native call or
@@ -66,18 +67,9 @@ func initializeSchema(db *sql.DB) error {
 	} else if err := checkTables(tx, version); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(layout.DDL); err != nil {
+	upgrade := layout.Upgrades[version]
+	if _, err := tx.Exec(upgrade.Before + layout.DDL + upgrade.After); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
-	}
-	if version == 2 {
-		if _, err := tx.Exec("INSERT INTO conversation_grants SELECT * FROM imported_members"); err != nil {
-			return fmt.Errorf("migrate conversation permissions: %w", err)
-		}
-	}
-	if version < 4 {
-		if _, err := tx.Exec(layout.ImportDefaults); err != nil {
-			return fmt.Errorf("migrate conversation defaults: %w", err)
-		}
 	}
 	if version != layout.Version {
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", layout.Application, layout.Version)); err != nil {
@@ -115,7 +107,9 @@ func checkTables(tx *sql.Tx, version int) error {
 	if version >= 4 {
 		queries = append(queries, "SELECT id,retention,lifetime,target FROM conversation_defaults LIMIT 0")
 	}
-	if version >= 3 {
+	if version >= 5 {
+		queries = append(queries, "SELECT conversation_id,user_id,permission FROM conversation_grants LIMIT 0")
+	} else if version >= 3 {
 		queries = append(queries, "SELECT conversation_id,user_id,workspace_id,permission FROM conversation_grants LIMIT 0")
 	}
 	for _, table := range layout.Tables {

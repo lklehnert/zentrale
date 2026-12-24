@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -93,7 +93,23 @@ pub fn schema() -> Value {
     ddl.push_str(include_str!("indexes.sql"));
     ddl.push_str(include_str!("conversations.sql"));
     ddl.push_str(include_str!("grants.sql"));
-    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "importGrants":include_str!("import_grants.sql"), "importDefaults":include_str!("import_defaults.sql"), "tables":tables, "routes":routes})
+    let defaults = include_str!("import_defaults.sql");
+    let mut upgrades = BTreeMap::new();
+    for version in 2..=4 {
+        let before = include_str!("upgrade_grants.sql");
+        let mut after=String::from("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs;");
+        if version < 4 {
+            after.push_str(defaults);
+        }
+        upgrades.insert(version, json!({"before":before,"after":after}));
+    }
+    upgrades.insert(0, json!({"after":defaults}));
+    json!({
+        "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
+        "exportThreads":include_str!("export_threads.sql"),
+        "importGrants":format!("{}{defaults}",include_str!("import_grants.sql")),
+        "tables":tables, "routes":routes,
+    })
 }
 
 #[cfg(test)]

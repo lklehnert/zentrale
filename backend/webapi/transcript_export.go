@@ -1,7 +1,6 @@
 package webapi
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -45,86 +44,49 @@ func (server *Server) transcriptExport(request echo.Context) error {
 	if err != nil {
 		return echo.ErrNotFound
 	}
-	project := domain.Project{ID: root.ProjectID, Name: group.WorkspaceName, Directory: group.Directory}
-	archive, err := server.archiveTranscript(request.Request().Context(), root, project)
+	ctx := request.Request().Context()
+	threads, err := server.Store.ExportThreads(ctx, user.ID, root)
 	if err != nil {
 		return echo.ErrInternalServerError.WithInternal(err)
 	}
-	return request.JSON(http.StatusOK, archive)
-}
-
-func (server *Server) archiveTranscript(ctx context.Context, root domain.Agent, project domain.Project) (transcriptArchive, error) {
+	if len(threads) == 0 {
+		return echo.ErrNotFound
+	}
 	archive := transcriptArchive{
-		Version: 1, ExportedAt: time.Now().UTC(), ProjectID: project.ID,
-		ProjectName: project.Name, ProjectDirectory: project.Directory,
+		Version: 1, ExportedAt: time.Now().UTC(), ProjectID: root.ProjectID,
+		ProjectName: group.WorkspaceName, ProjectDirectory: group.Directory,
 		Attachments: make(map[string]map[string][]byte),
 	}
-	children := make(map[string][]exportedThread)
-	if project.ID != "" {
-		for offset := 0; ; offset += 500 {
-			rows, err := server.Store.ListFields("agent", &project.ID, 500, offset,
-				[]string{"id", "parentId", "name", "role", "projectId", "chatOwnerId"})
-			if err != nil {
-				return archive, err
-			}
-			for _, row := range rows {
-				if row["projectId"] != project.ID || row["chatOwnerId"] != nil && row["chatOwnerId"] != "" {
-					continue
-				}
-				thread, err := convert[exportedThread](row)
-				if err != nil {
-					return archive, err
-				}
-				children[thread.ParentID] = append(children[thread.ParentID], thread)
-			}
-			if len(rows) < 500 {
-				break
-			}
-		}
-	}
-
-	// Walk only the selected thread and its descendants, in tree order.
-	stack := []exportedThread{{ID: root.ID, Name: root.Name, Role: root.Role}}
-	seen := make(map[string]bool)
-	for len(stack) > 0 {
-		thread := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if seen[thread.ID] {
-			continue
-		}
-		seen[thread.ID] = true
-
+	for _, record := range threads {
+		thread := exportedThread{ID: record.ID, ParentID: record.ParentID, Role: record.Role, Name: record.Name}
 		messages, err := server.Store.MessageHistory(ctx, thread.ID)
 		if err != nil {
-			return archive, err
+			return echo.ErrInternalServerError.WithInternal(err)
 		}
 		thread.Messages = make([]map[string]any, 0, len(messages))
 		for _, message := range messages {
 			thread.Messages = append(thread.Messages, mapOf(message))
 			for _, attachment := range message.Attachments {
 				if err := server.archiveAttachment(&archive, thread.ID, attachment.ID); err != nil {
-					return archive, err
+					return echo.ErrInternalServerError.WithInternal(err)
 				}
 			}
 		}
 		for batch := range slices.Chunk(thread.Messages, 100) {
 			if err := server.Store.AddMessageDetails(thread.ID, batch, true, []string{"id", "messageId", "path", "kind", "patch", "added", "removed", "truncated", "notice"}); err != nil {
-				return archive, err
+				return echo.ErrInternalServerError.WithInternal(err)
 			}
 		}
 		if thread.Role != "approver" {
 			thread.Goal, err = server.Engine.CurrentGoal(thread.ID)
 			if err != nil {
-				return archive, err
+				return echo.ErrInternalServerError.WithInternal(err)
 			}
 		}
 
 		archive.Threads = append(archive.Threads, thread)
-		for i := len(children[thread.ID]) - 1; i >= 0; i-- {
-			stack = append(stack, children[thread.ID][i])
-		}
 	}
-	return archive, nil
+	return request.JSON(http.StatusOK, archive)
 }
 
 func (server *Server) archiveAttachment(archive *transcriptArchive, agentID, id string) error {

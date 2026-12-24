@@ -3,7 +3,7 @@
 -- standalone conversation must be its own root and have exactly one owner.
 CREATE VIEW IF NOT EXISTS active_conversations AS
 SELECT a.id,a.parent_id,a.data,a.owner_id,a.role,a.state,a.title,a.created_at,
-       p.data AS workspace,p.owner_id AS workspace_owner,
+       p.data AS workspace,
        CASE WHEN p.id IS NULL THEN a.pinned ELSE 0 END AS pinned,
        a.named,
        max(

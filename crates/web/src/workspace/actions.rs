@@ -33,7 +33,8 @@ impl Workspace {
             bar = bar
                 .child(button("Zweige", false, cx, Self::branches))
                 .child(button("Aufträge", false, cx, Self::jobs))
-                .child(button("Verbrauch", false, cx, Self::usage));
+                .child(button("Verbrauch", false, cx, Self::usage))
+                .child(button("Als HTML exportieren", false, cx, Self::export));
             if self.can_write() && agent.role == "main" {
                 bar = bar
                     .child(button("Umbenennen", false, cx, Self::rename))

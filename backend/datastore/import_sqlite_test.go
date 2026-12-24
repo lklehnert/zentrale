@@ -444,7 +444,7 @@ func TestConversationDefaultsUpgrade(t *testing.T) {
 	}{
 		{"import", `{"retentionDays":90,"poolId":"east"}`, "", ShortChatSettings{90, 7, "pool:east"}},
 		{"v2", `{"local":true,"vmLifetimeDays":30}`, "DROP TABLE conversation_grants; PRAGMA user_version=2;", ShortChatSettings{45, 30, "local"}},
-		{"v3", `{"machineId":"atlas","local":false,"poolId":"","retentionDays":0}`, "PRAGMA user_version=3;", ShortChatSettings{45, 7, "machine:atlas"}},
+		{"v3", `{"machineId":"atlas","local":false,"poolId":"","retentionDays":0}`, "DROP TABLE conversation_grants; CREATE TABLE conversation_grants(conversation_id TEXT,user_id TEXT,workspace_id TEXT,permission TEXT); PRAGMA user_version=3;", ShortChatSettings{45, 7, "machine:atlas"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.sqlite")
