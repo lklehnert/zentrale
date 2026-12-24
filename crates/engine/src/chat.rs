@@ -130,7 +130,24 @@ fn content(value: &Value) -> Result<Value> {
     })
 }
 
-pub fn request(raw: &str, main: &str, reviewer: &str) -> Result<String> {
+// Only app-server developer instructions identify a private turn. User
+// messages, tool output and a model-supplied marker cannot opt in.
+fn private_turn(input: &Value) -> bool {
+    let input = list(input);
+    let developer = |s: &str| {
+        input.iter().any(|m| {
+            m["role"] == "developer"
+                && list(&m["content"]).iter().any(|p| {
+                    p["type"] == "input_text" && text(&p["text"]).lines().next() == Some(s)
+                })
+        })
+    };
+    developer(crate::instructions::BASE)
+        && developer(crate::instructions::PRIVATE)
+        && input.iter().any(|m| m["role"] == "user")
+}
+
+pub fn request(raw: &str, main: &str, reviewer: &str, side: bool) -> Result<String> {
     let req: Value = serde_json::from_str(raw).map_err(|_| bad("Invalid Responses request"))?;
     if !req.is_object() {
         return Err(bad("Invalid Responses request"));
@@ -207,6 +224,14 @@ pub fn request(raw: &str, main: &str, reviewer: &str) -> Result<String> {
             _ => return Err(bad("unsupported Responses input item")),
         }
     }
+    // The question RPC is only handled for persistent main conversations.
+    if side {
+        tools
+            .as_object_mut()
+            .expect("tool registry")
+            .remove("request_user_input");
+        defs.retain(|d| d["function"]["name"] != "request_user_input");
+    }
     let first = messages
         .first_mut()
         .ok_or_else(|| bad("empty conversation"))?;
@@ -241,7 +266,18 @@ pub fn request(raw: &str, main: &str, reviewer: &str) -> Result<String> {
         "json_object" => chat["response_format"] = json!({"type":"json_object"}),
         _ => (),
     }
-    let mut data = json!({"stream":req["stream"]==true});
+    // The host additionally verifies the provider, subagent header,
+    // session type and live socket before attaching a transient display.
+    let preview = req["stream"] == true
+        && model == main
+        && model != reviewer
+        && chat["response_format"].is_null()
+        && if side {
+            private_turn(&req["input"])
+        } else {
+            !tools["attachment_read"].is_null() || !tools["attachment_restore"].is_null()
+        };
+    let mut data = json!({"stream":req["stream"]==true,"preview":preview});
     data["tools"] = tools;
     data["chat"] = chat;
     Ok(data.to_string())
@@ -398,6 +434,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_tool_scope_and_stream_require_the_correct_instructions() {
+        use crate::instructions::{BASE, PRIVATE};
+        let mut req = json!({"model":"m","tools":[{"type":"function","name":"request_user_input"}],
+            "input":[{"role":"developer","content":[{"type":"input_text","text":BASE}]},
+                {"role":"developer","content":[{"type":"input_text","text":format!("{PRIVATE}\nOther instructions.")}]},
+                {"role":"user","content":"question"}],"stream":true});
+        let read = |r: &Value, side| {
+            serde_json::from_str::<Value>(&request(&r.to_string(), "m", "", side).unwrap()).unwrap()
+        };
+        let data = read(&req, true);
+        assert!(
+            data["preview"] == true
+                && data["tools"] == json!({})
+                && data["chat"]["tools"].is_null()
+        );
+        let ordinary = read(&req, false);
+        assert!(ordinary["preview"] == false && !ordinary["tools"]["request_user_input"].is_null());
+        req["text"] = json!({"format":{"type":"json_object"}});
+        assert_eq!(read(&req, true)["preview"], false);
+        req["text"] = Value::Null;
+        for role in ["user", "assistant"] {
+            req["input"][1]["role"] = json!(role);
+            assert_eq!(read(&req, true)["preview"], false);
+        }
+    }
+
+    #[test]
     fn ambiguous_names_and_nested_namespaces_are_rejected() {
         let group =
             json!({"type":"namespace","name":"fs","tools":[{"type":"function","name":"read"}]});
@@ -406,7 +469,12 @@ mod tests {
             json!([{"type":"namespace","name":"","tools":[group]}]),
         ] {
             let req = json!({"model":"m","tools":tools,"input":"x"});
-            assert_eq!(request(&req.to_string(), "m", "").unwrap_err().status, 400);
+            assert_eq!(
+                request(&req.to_string(), "m", "", false)
+                    .unwrap_err()
+                    .status,
+                400
+            );
         }
     }
 

@@ -59,7 +59,7 @@ func TestChatToolRoundTrip(t *testing.T) {
  {"type":"function_call_output","call_id":"read","output":[{"type":"input_text","text":"content"}]}],
  "tools":[{"type":"namespace","name":"files","tools":[{"type":"function","name":"read","parameters":{"type":"object"}}]}],
  "text":{"format":{"type":"json_schema","name":"review","schema":{"type":"object"}}},"reasoning":{"effort":"high"}
- }`), "one", "")
+ }`), "one", "", false)
 	body, tools := request.Chat, request.Tools
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestChatGoalHistory(t *testing.T) {
 	goal := wireObject{"type": "function_call_output", "namespace": "agent", "name": "goal_objective", "output": "Saved objective"}
 	request := wireObject{"model": "one", "input": []any{goal, wireObject{"role": "user", "content": "Continue"}}}
 	raw, _ := json.Marshal(request)
-	translated, _, err := translateRequest(raw, "one", "")
+	translated, _, err := translateRequest(raw, "one", "", false)
 	body := translated.Chat
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestChatGoalHistory(t *testing.T) {
 	}
 	goal["namespace"] = "other"
 	raw, _ = json.Marshal(request)
-	if _, _, err := translateRequest(raw, "one", ""); err == nil {
+	if _, _, err := translateRequest(raw, "one", "", false); err == nil {
 		t.Fatal("accepted an unrelated tool result without a call ID")
 	}
 }
@@ -152,36 +152,13 @@ func TestRedPillPreviewWithNativeCodex(t *testing.T) {
 	codextest.Require(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	dir := t.TempDir()
-	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
-	// Force the SDK to wait for the transient display before it may return
-	// the verified result. An EOF-buffered implementation would deadlock.
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	err := os.WriteFile(filepath.Join(dir, "node"), []byte(`#!/usr/bin/env python3
-import json, pathlib, sys, time
-body = json.load(sys.stdin)["body"]
-assert body["stream"] and any(t["function"]["name"] == "attachment_read" for t in body["tools"])
-print(json.dumps({"preview":"provisional"}), flush=True)
-ready = pathlib.Path(__file__).with_name("seen")
-for i in range(200):
-    if ready.exists(): break
-    time.sleep(0.01)
-assert ready.exists()
-json.dump({"status":200,"result":{"choices":[{"message":{"content":"verified result"}}]}}, sys.stdout)
-`), 0700)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seen := codextest.RedPill(t, false)
 	discarded := make(chan struct{}, 1)
 	client, err := StartSession(ctx, Session{
 		Directory: testChatHome(t), Provider: domain.Provider{Kind: "redpill", Credential: "fixture"},
 		Model: domain.LanguageModel{ID: "deepseek/test"},
 		BeginPreview: func() (func(string), func()) {
-			return func(text string) {
-				if text != "provisional" || os.WriteFile(filepath.Join(dir, "seen"), nil, 0600) != nil {
-					t.Error("unexpected preview")
-				}
-			}, func() { discarded <- struct{}{} }
+			return seen, func() { discarded <- struct{}{} }
 		},
 	})
 	if err != nil {
@@ -333,7 +310,7 @@ message = {"role":"assistant","content":"goal-carried" if seen else "stage-one"}
 
 func TestChatToolArgumentEncodings(t *testing.T) {
 	for _, args := range []any{`{"input":"a\\b"}`, `"{\"input\":\"a\\\\b\"}"`, wireObject{"input": `a\b`}} {
-		request, _, err := translateRequest([]byte(`{"model":"one","input":"test","tools":[{"type":"function","name":"read"}]}`), "one", "")
+		request, _, err := translateRequest([]byte(`{"model":"one","input":"test","tools":[{"type":"function","name":"read"}]}`), "one", "", false)
 		if err != nil {
 			t.Fatal(err)
 		}

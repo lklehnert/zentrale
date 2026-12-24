@@ -145,6 +145,7 @@ impl Launch {
             .arg("app-server");
         // Apply to old history directories as well as newly written configs.
         for setting in [
+            "skills.bundled.enabled=false",
             "features.plugins=false",
             "features.remote_plugin=false",
             "features.plugin_sharing=false",

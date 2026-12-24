@@ -6,7 +6,7 @@ package codexproxy
 #include <stdbool.h>
 #include <stdint.h>
 typedef struct { uint16_t status; char *body, *tool; } ChatResult;
-ChatResult zentrale_chat_request(_GoString_,_GoString_,_GoString_);
+ChatResult zentrale_chat_request(_GoString_,_GoString_,_GoString_,bool);
 ChatResult zentrale_chat_response(_GoString_,_GoString_,_GoString_,_GoString_,bool);
 void zentrale_free(char *);
 */
@@ -32,21 +32,21 @@ type toolCallError struct {
 
 func (e *toolCallError) Error() string { return "invalid provider tool call: " + e.reason }
 
-// The host only needs the declared aliases for preview eligibility and the
+// The host only needs the declared aliases for reply validation and the
 // correction budget. Only the Rust translator interprets their definitions.
 type chatTools map[string]json.RawMessage
 type chatRequest struct {
-	Chat   wireObject
-	Stream bool
-	Tools  chatTools
+	Chat            wireObject
+	Stream, Preview bool
+	Tools           chatTools
 }
 
 // The slices remain immutable while Rust borrows them synchronously. A
 // request can include large inline images, so avoid copying the request body.
 func borrow(raw []byte) string { return unsafe.String(unsafe.SliceData(raw), len(raw)) }
 
-func translateRequest(raw []byte, model, reviewer string) (chatRequest, int, error) {
-	result := C.zentrale_chat_request(borrow(raw), model, reviewer)
+func translateRequest(raw []byte, model, reviewer string, side bool) (chatRequest, int, error) {
+	result := C.zentrale_chat_request(borrow(raw), model, reviewer, C.bool(side))
 	defer C.zentrale_free(result.body)
 	var request chatRequest
 	if result.status != 200 {

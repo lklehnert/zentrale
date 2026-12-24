@@ -3,6 +3,9 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { transcriptViewer } from "./scripts/transcript-viewer";
 
+const backend = "http://127.0.0.1:8080";
+const socket = { target: backend, ws: true };
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), transcriptViewer()],
   build: {
@@ -20,14 +23,21 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/graphql": "http://127.0.0.1:8080",
-      "/transcript-export": "http://127.0.0.1:8080",
-      "/office": "http://127.0.0.1:8080",
-      "/workspace-file": "http://127.0.0.1:8080",
-      "/workspace-changes": "http://127.0.0.1:8080",
-      "/events": { target: "ws://127.0.0.1:8080", ws: true },
-      "/terminal": { target: "ws://127.0.0.1:8080", ws: true },
-      "/ide": { target: "http://127.0.0.1:8080", ws: true },
+      "/app/": backend,
+      "/graphql": backend,
+      "/transcript-export/": backend,
+      "/office/": backend,
+      "/attachments/": backend,
+      "/short-chat-knowledge": backend,
+      "/agent-ssh/": backend,
+      "/workspace-file/": backend,
+      "/workspace-changes/": backend,
+      "/events": socket,
+      "/side/": socket,
+      "/private-chat": socket,
+      "/terminal/": socket,
+      "/ide/": socket,
+      "/preview/": socket,
     },
   },
 });

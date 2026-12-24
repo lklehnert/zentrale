@@ -43,6 +43,8 @@ type Session struct {
 	RejectedToolUsage func(providers.Result) error
 	// One transient display per inference attempt, including corrections.
 	BeginPreview func() (appendText func(string), discard func())
+	// Private text goes only to the active thread's socket, never to the event bus.
+	PrivatePreview func(thread string) (appendText func(string), discard func())
 }
 
 func (session Session) websocket() bool {
@@ -187,27 +189,31 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 			http.Error(w, "Invalid review request", 400)
 			return
 		}
-		request, status, err := translateRequest(raw, session.Model.ID, session.ReviewerModelID)
+		request, status, err := translateRequest(raw, session.Model.ID, session.ReviewerModelID, session.Side)
 		if err != nil {
 			http.Error(w, err.Error(), status)
 			return
 		}
-		chat, tools := request.Chat, request.Tools
-		model := wireText(chat["model"])
-		// Native reviews, summaries and other internal requests must never
-		// appear in chat, even if they run on the same model. Require a main
-		// turn's Zentrale tools and exclude structured output and subagents.
-		_, shortChat := tools["attachment_read"]
-		_, project := tools["attachment_restore"]
 		attempt := complete
-		if session.BeginPreview != nil && session.Provider.Kind == "redpill" &&
-			!session.Side && !session.Temporary && model == session.Model.ID && model != session.ReviewerModelID &&
-			request.Stream && chat["response_format"] == nil && (shortChat || project) &&
-			r.Header.Get("X-OpenAI-Subagent") == "" {
-			attempt = func(ctx context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
-				appendText, discard := session.BeginPreview()
-				defer discard()
-				return complete(providers.WithChatPreview(ctx, appendText), provider, body)
+		if request.Preview && session.Provider.Kind == "redpill" && r.Header.Get("X-OpenAI-Subagent") == "" {
+			var begin func() (func(string), func())
+			switch {
+			case session.Temporary && session.Side && session.PrivatePreview != nil:
+				thread := r.Header.Get("Thread-Id")
+				if thread != "" && thread == r.Header.Get("Session-Id") {
+					begin = func() (func(string), func()) { return session.PrivatePreview(thread) }
+				}
+			case !session.Side && !session.Temporary:
+				begin = session.BeginPreview
+			}
+			if begin != nil {
+				attempt = func(ctx context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
+					if appendText, discard := begin(); appendText != nil {
+						defer discard()
+						ctx = providers.WithChatPreview(ctx, appendText)
+					}
+					return complete(ctx, provider, body)
+				}
 			}
 		}
 		response, err := attempt.response(r.Context(), session, request)

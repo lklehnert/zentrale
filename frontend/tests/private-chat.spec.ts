@@ -116,7 +116,9 @@ for (const width of [390, 1280]) {
             activity: { ...activity, content: '{"status":"running"}' },
           });
           reply({ type: "retry" });
+          reply({ type: "preview", id: "a", text: "private-test-Live" });
         } else if (item.type === "steer") {
+          reply({ type: "discard", id: "a" });
           reply({ type: "resuming" });
           expect(item.text).toBe("private-test\nÄnderung");
           expect(item.file?.name).toBe("private-test.txt");
@@ -165,6 +167,7 @@ for (const width of [390, 1280]) {
     );
     await expect(page.getByText(/Unterbrochen, neuer Versuch/)).toBeVisible();
     await expect(page.getByText("Verworfener Entwurf")).toHaveCount(0);
+    await expect(page.getByText("private-test-Live")).toBeVisible();
     const call = page.getByRole("button", { name: /Befehl ausführen/ });
     await expect(call).toContainText("Arbeitet");
     await expect(input).toBeEditable();
@@ -182,6 +185,10 @@ for (const width of [390, 1280]) {
     );
     await expect(page.locator('[data-slot="user-message-bubble"]')).toHaveCount(
       2,
+    );
+    await expect(page.getByText("private-test-Live")).toHaveCount(0);
+    await expect(page.getByText("Zwischenstand", { exact: true })).toHaveCount(
+      1,
     );
     await expect(call).toHaveCount(1);
     await expect(call).toContainText("Abgeschlossen");

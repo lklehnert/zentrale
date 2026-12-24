@@ -111,6 +111,9 @@ func TestWorkerProviderAndHistory(t *testing.T) {
 						t.Error("bad model payload")
 						return
 					}
+					if strings.Contains(string(data), "skills_instructions") {
+						t.Error("the worker advertised its bundled skills")
+					}
 					if req["generate"] != false {
 						if !strings.Contains(string(data), "synthetic question") {
 							t.Error("missing input")

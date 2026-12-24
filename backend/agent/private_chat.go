@@ -35,6 +35,7 @@ type PrivateChat struct {
 	cfg                     privateChatConfig
 	web                     webConfig
 	client                  *codexproxy.Client
+	preview                 privateDisplay
 	thread                  string
 	VMEnabled               bool
 	ProviderKind            string
@@ -47,6 +48,53 @@ type PrivateChat struct {
 	scope, directory        string
 	inputs                  map[string]PrivateFile
 	inputBytes, outputBytes int
+}
+
+// The private display exists only during an active turn. The provider
+// callback runs on another goroutine while the worker holds chat.mu.
+type privateDisplay struct {
+	mu         sync.Mutex
+	thread, id string
+	emit       func(PrivateUpdate)
+}
+
+func (d *privateDisplay) attach(thread string, emit func(PrivateUpdate)) func() {
+	d.mu.Lock()
+	d.thread, d.emit = thread, emit
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.thread, d.id, d.emit = "", "", nil
+	}
+}
+
+func (d *privateDisplay) begin(thread string) (func(string), func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if thread == "" || d.thread != thread || d.emit == nil || d.id != "" {
+		return nil, nil
+	}
+	id := NewID()
+	d.id = id
+	remaining := 512 << 10
+	return func(text string) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.id == id && remaining > 0 {
+				remaining -= len(text)
+				if remaining >= 0 && text != "" {
+					d.emit(PrivateUpdate{Type: "preview", ID: id, Text: text})
+				}
+			}
+		}, func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.id == id {
+				d.id = ""
+				d.emit(PrivateUpdate{Type: "discard", ID: id})
+			}
+		}
 }
 
 type PrivateFile struct {
@@ -203,7 +251,7 @@ func (chat *PrivateChat) start(ctx context.Context, model domain.LanguageModel) 
 	if err != nil {
 		return err
 	}
-	client, err := codexproxy.StartSession(chat.ctx, codexproxy.Session{Temporary: true, Side: true, Provider: provider, Model: model})
+	client, err := codexproxy.StartSession(chat.ctx, codexproxy.Session{Temporary: true, Side: true, Provider: provider, Model: model, PrivatePreview: chat.preview.begin})
 	if err != nil {
 		return err
 	}
@@ -324,6 +372,10 @@ func (chat *PrivateChat) attempt(ctx context.Context, text string, emit func(Pri
 	setTurnEffort(params, chat.effort)
 	var answer string
 	var streamed int
+	if chat.ProviderKind == "redpill" {
+		detach := chat.preview.attach(chat.thread, emit)
+		defer detach()
+	}
 	var toolBytes int
 	reusable, err := chat.client.InterruptibleTurn(ctx, chat.ctx, chat.thread, params, func(ctx context.Context, msg codexproxy.Message) error {
 		var event struct {

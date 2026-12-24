@@ -12,7 +12,8 @@ filesystem. Only the worker has a loopback-only network namespace. The
 worker accepts one restricted launch description and streams JSON-RPC
 over the same socket. Private launches require tmpfs and disabled swap.
 The native test harness builds a separate fixture with a connected socket.
-The image never enables this feature.
+The image never enables this feature. The worker disables its bundled skill catalog
+for both new turns and history sessions. Sandbox instructions remain in effect.
 
 The server opens GPUI at the root URL and at /app/ in a browser with WebGPU or WebGL2. **Alle Funktionen** opens /classic/ on the same origin. The GPUI app supports initial account setup, password
 login, OIDC entry and logout. Both views use the same session, access checks, GraphQL
@@ -64,8 +65,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   web tools, limits search to its command envelope and enforces provider
   retention options on both application and Codex calls. It changes review
   effort only for requests identified as guardian reviews. The host supplies bounded HTTP lines
-  and retains credentials, cancellation and error redaction. The RedPill
-  preview continues to use the verified SDK transport.
+  and retains credentials, cancellation and error redaction. Only the SDK's authenticated
+  text fragments reach the live RedPill display. Private previews require
+  an active turn on the matching private thread and socket. Every attempt
+  discards its preview before Codex receives the verified result. Internal
+  reviews and side conversations have no display. Chat Completions tools
+  omit the question RPC where the session cannot answer it.
 - The native Humanizer policy evaluates user prompts, answers and corrections
   in Rust. It reuses the regex crate already locked for GPUI. The server verifies
   who supplied each instruction. For an active goal one SQLite statement reads
@@ -212,6 +217,8 @@ make dev
 Run `make engine` before invoking Go commands directly. Rerun it after
 editing the Rust engine. `make web` rebuilds GPUI under `frontend/dist/app`.
 Run it after a standalone Vite build, which replaces the output directory.
+During local UI development, run the Vite server alongside `make dev`.
+It forwards the compiled Rust modules and API connections to port 8080.
 Vite builds the portable viewer with the same Rust toolchain, wasm-bindgen,
 gzip and OpenSSL. Its CSP pins the bootstrap by hash. Offline documents
 use the browser's built-in gzip support and make no network requests on open.

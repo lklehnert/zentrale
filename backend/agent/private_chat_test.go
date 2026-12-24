@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
 )
 
@@ -81,6 +82,71 @@ func TestPrivatePolicyAndIsolation(t *testing.T) {
 	chat.Close()
 	if len(chat.inputs) != 0 {
 		t.Fatal("input not released")
+	}
+}
+
+func TestPrivateDisplayClosesWithItsTurn(t *testing.T) {
+	var d privateDisplay
+	var events []PrivateUpdate
+	receive := func(event PrivateUpdate) { events = append(events, event) }
+	detach := d.attach("thread", receive)
+	if write, _ := d.begin("sibling"); write != nil {
+		t.Fatal("sibling preview")
+	}
+	old, discard := d.begin("thread")
+	old("draft")
+	detach()
+	defer d.attach("thread", receive)()
+	write, closeDisplay := d.begin("thread")
+	old("expired")
+	discard()
+	write("new")
+	closeDisplay()
+	if len(events) != 3 || events[1].Text != "new" || events[0].ID == events[1].ID || events[2].Type != "discard" || events[2].ID != events[1].ID {
+		t.Fatal(events)
+	}
+}
+
+func TestPrivateRedPillStream(t *testing.T) {
+	seen := codextest.RedPill(t, true)
+	t.Setenv("TMPDIR", "/dev/shm")
+	engine, _ := testEngine(t, providers.New())
+	user := addTestChatUser(t, engine, "private-stream")
+	engine.acquireVPN = func() (func(), error) { return func() {}, nil }
+	if err := engine.Store.Patch("provider", "main-provider", map[string]any{"kind": "redpill", "credential": "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.SavePrivateChatSettings(PrivateChatSettings{Model: domain.ModelChoice{ProviderID: "main-provider", ModelID: "test"}, SearchProvider: "off"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	chat, err := engine.OpenPrivateChat(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chat.Close()
+	inbox := NewPrivateInbox()
+	inbox.Submit("1", "synthetic question", nil)
+	id := ""
+	var discarded atomic.Bool
+	verified := false
+	answer, err := chat.Ask(ctx, inbox, func(u PrivateUpdate) {
+		switch u.Type {
+		case "preview":
+			id = u.ID
+			seen(u.Text)
+		case "discard":
+			discarded.Store(u.ID != "" && u.ID == id)
+		case "message":
+			verified = discarded.Load() && u.Text == "verified result"
+		case "retry":
+			t.Error("private preview failed")
+			cancel()
+		}
+	})
+	if err != nil || !verified || answer != "verified result" {
+		t.Fatal(err, verified, discarded.Load())
 	}
 }
 

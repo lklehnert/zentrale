@@ -41,6 +41,13 @@ pub enum Update {
         #[serde(default)]
         more: bool,
     },
+    Preview {
+        id: String,
+        text: String,
+    },
+    Discard {
+        id: String,
+    },
     Delta {
         id: String,
         text: String,
@@ -196,11 +203,23 @@ impl Session {
                 }
                 self.busy = more;
             }
-            Update::Delta { id, text } => {
-                let row = self.item("assistant", &id);
+            Update::Discard { id } => {
+                let key = format!("preview/{}/{id}", self.turn);
+                self.chat.messages.retain(|m| m.id != key);
+            }
+            Update::Preview { ref id, ref text } | Update::Delta { ref id, ref text } => {
+                let key = if matches!(frame, Update::Preview { .. }) {
+                    "preview"
+                } else {
+                    "assistant"
+                };
+                let row = self.item(key, id);
+                if key == "preview" {
+                    row.role = "assistant".into();
+                }
                 row.streaming = true;
                 row.formatted.take();
-                row.content.push_str(&text);
+                row.content.push_str(text);
             }
             Update::Message { id, text } => {
                 let row = self.item("assistant", &id);
@@ -319,6 +338,33 @@ impl Session {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn provisional_text_is_never_promoted_by_a_reused_id_or_done_frame() {
+        let mut s = Session::default();
+        for update in [
+            json!({"type":"message","id":"same","text":"confirmed"}),
+            json!({"type":"preview","id":"same","text":"provisional"}),
+            json!({"type":"preview","id":"same","text":" here"}),
+        ] {
+            s.receive(serde_json::from_value(update).unwrap()).unwrap();
+        }
+        let m = &s.chat.messages[0];
+        assert!(m.role == "assistant" && m.streaming && m.content == "provisional here");
+        s.receive(Update::Discard { id: "same".into() }).unwrap();
+        assert_eq!(s.chat.messages.len(), 1);
+        s.receive(Update::Preview {
+            id: "pending".into(),
+            text: "discard me".into(),
+        })
+        .unwrap();
+        s.receive(Update::Done {
+            text: "confirmed".into(),
+            more: false,
+        })
+        .unwrap();
+        assert_eq!(s.chat.messages.len(), 1);
+        assert_eq!(s.chat.messages[0].content, "confirmed");
+    }
     #[test]
     fn failed_preview_cannot_replace_a_prior_turn_or_leave_a_tool_running() {
         let mut s = Session::default();

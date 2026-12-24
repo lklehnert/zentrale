@@ -275,11 +275,17 @@ fn chat_result(result: Result<String, crate::chat::Failure>) -> ChatResult {
 }
 
 #[no_mangle]
-extern "C" fn zentrale_chat_request(raw: Text, main: Text, reviewer: Text) -> ChatResult {
+extern "C" fn zentrale_chat_request(
+    raw: Text,
+    main: Text,
+    reviewer: Text,
+    side: bool,
+) -> ChatResult {
     chat_result(crate::chat::request(
         raw.read().unwrap_or_default(),
         main.read().unwrap_or_default(),
         reviewer.read().unwrap_or_default(),
+        side,
     ))
 }
 
