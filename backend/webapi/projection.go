@@ -9,7 +9,7 @@ import (
 )
 
 // Select top-level resource fields in SQL. A message list requesting only IDs
-// must not load every model reasoning payload from DuckDB into Go memory.
+// must not load every model reasoning payload from SQLite into Go memory.
 func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
 	selected := map[string]bool{}
 	visited := map[string]bool{}

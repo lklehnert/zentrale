@@ -10,6 +10,7 @@ import (
 
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/datastore"
+	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
 )
 
@@ -125,6 +126,66 @@ func BenchmarkConversationBootstrapLargeHistory(b *testing.B) {
 		}
 	}
 	b.ReportMetric(float64(f.engine.Store.ReadQueryCount()-before)/float64(b.N), "readSQL/op")
+}
+
+func TestConversationSidebarPagesAfterAccessAndKeepsDirectory(t *testing.T) {
+	f := bootstrapFixture(t)
+	seedBootstrapHistory(t, f, 3, 0, 0)
+	var writes []datastore.ResourceWrite
+	for n := range 212 {
+		id := fmt.Sprintf("chat-%03d", n)
+		owner := domain.InitialUserID
+		if n >= 210 {
+			owner = "someone-else"
+		}
+		writes = append(writes, datastore.ResourceWrite{Kind: "agent", ID: id, Value: domain.Agent{
+			ID: id, ChatOwnerID: owner, Role: "main", ChatPinned: n%2 == 0,
+			ChatUpdatedAt: time.Date(2030, 1, 1, 1, n, 0, 0, time.UTC).Format(time.RFC3339),
+		}})
+	}
+	if err := f.engine.Store.SaveResources(writes); err != nil {
+		t.Fatal(err)
+	}
+	data := requireData(t, f.query(t, `query{
+		sidebar:conversationDirectory(sidebar:true){id chatPinned}
+		all:conversationDirectory{id}
+	}`, nil))
+	sidebar := data["sidebar"].([]any)
+	if len(sidebar) != 200 || len(data["all"].([]any)) != 213 {
+		t.Fatal("filtering lost history or included foreign chats")
+	}
+	for i, row := range sidebar {
+		want := fmt.Sprintf("chat-%03d", 208+i/100-2*(i%100))
+		entry := row.(map[string]any)
+		if entry["id"] != want || entry["chatPinned"] != (i < 100) {
+			t.Fatalf("row %d: wanted %s, got %v", i, want, entry)
+		}
+	}
+}
+
+func BenchmarkConversationGPUI(b *testing.B) {
+	f := bootstrapFixture(b)
+	seedBootstrapHistory(b, f, 300, 3000, 1000)
+	f.engine.Close()
+	for _, item := range []struct{ field, query string }{
+		{"conversationDirectory", `query { conversationDirectory(sidebar:true) { id name projectId role status chatPinned } }`},
+		{"recentMessages", `query { recentMessages(agentId:"history-agent-0000") {
+			id role content toolName attachments{id name} activities{name arguments content justification}
+			change{path patch notice} changes{path patch notice}
+		} }`},
+	} {
+		b.Run(item.field, func(b *testing.B) {
+			b.ReportAllocs()
+			before := f.engine.Store.ReadQueryCount()
+			for range b.N {
+				rows := requireData(b, f.query(b, item.query, nil))[item.field].([]any)
+				if len(rows) == 0 || item.field == "recentMessages" && len(rows) != 100 {
+					b.Fatal("unexpected page size", len(rows))
+				}
+			}
+			b.ReportMetric(float64(f.engine.Store.ReadQueryCount()-before)/float64(b.N), "readSQL/op")
+		})
+	}
 }
 
 func BenchmarkConversationSmallListsLargeHistory(b *testing.B) {

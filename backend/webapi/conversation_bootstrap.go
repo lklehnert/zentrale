@@ -23,8 +23,10 @@ func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
 	})
 	return &graphql.Field{
 		Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(entry))),
+		Args: graphql.FieldConfigArgument{"sidebar": {Type: graphql.Boolean}},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			return builder.server.Store.ConversationDirectory(state(params.Context).user.ID)
+			sidebar, _ := params.Args["sidebar"].(bool)
+			return builder.server.Store.ConversationDirectory(state(params.Context).user.ID, sidebar)
 		}),
 	}
 }

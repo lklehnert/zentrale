@@ -21,19 +21,28 @@ func (engine *Engine) codexReviewer(record domain.Agent, providerID string) (dom
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.ModelChoice{}, err
 	}
-	if override.ProviderID == providerID && override.ModelID != "" {
-		if owner, err := engine.modelChoiceOwner(record, providerID); err == nil {
-			if choice, err := engine.resolveScopedChoice(modelScope(record), owner, override, "approver"); err == nil {
-				return choice, nil
+	owner, errOwner := engine.modelChoiceOwner(record, providerID)
+	if errOwner != nil && providerID != "" {
+		return domain.ModelChoice{}, errOwner
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		if record.ApproverID != "" {
+			if reviewer, e := engine.familyApprover(record); e == nil {
+				override = agentModelChoice(reviewer)
 			}
+		} else {
+			defaults, e := engine.EffectiveModelDefaults(modelScope(record), owner)
+			if e != nil {
+				return domain.ModelChoice{}, e
+			}
+			override = defaults.Approver
 		}
 	}
-	// Old conversations with an explicit reviewer retain it when available.
-	if errors.Is(err, sql.ErrNoRows) && record.ApproverID != "" {
-		if reviewer, e := engine.familyApprover(record); e == nil && reviewer.ProviderID == providerID {
-			if _, e := engine.validateModelChoice(agentModelChoice(reviewer)); e == nil {
-				return agentModelChoice(reviewer), nil
-			}
+	// A conversation override (including an explicit reset) takes precedence.
+	// Recheck grants before reusing a saved model after a policy change.
+	if override.ProviderID == providerID && override.ModelID != "" {
+		if choice, err := engine.resolveScopedChoice(modelScope(record), owner, override, "approver"); err == nil {
+			return choice, nil
 		}
 	}
 	main, err := engine.recordModelChoice(record)

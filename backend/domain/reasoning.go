@@ -53,6 +53,9 @@ func ResolveModelReasoningLevel(kind string, model LanguageModel, requested, rol
 }
 
 func resolveReasoningLevel(levels []string, requested, role string) string {
+	if role == "approver" && requested == "" {
+		requested = "low"
+	}
 	if len(levels) == 0 {
 		// Unknown capabilities are not evidence that reasoning is unsupported.
 		// Keep an explicit user override; automatic defaults remain conservative.
@@ -66,9 +69,6 @@ func resolveReasoningLevel(levels []string, requested, role string) string {
 	}
 	if requested == "" {
 		requested = "xhigh"
-		if role == "approver" {
-			requested = "medium"
-		}
 	}
 	if requested == "regular" || requested == "default" {
 		requested = "medium"
@@ -83,8 +83,5 @@ func resolveReasoningLevel(levels []string, requested, role string) string {
 	}
 	// Binary models have no regular level. Prefer the lower supported effort
 	// rather than a provider default which may silently run at maximum effort.
-	if requested == "medium" {
-		return levels[0]
-	}
 	return levels[0]
 }

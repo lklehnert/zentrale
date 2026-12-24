@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS resources (
     PRIMARY KEY(kind, id)
 );
 CREATE INDEX IF NOT EXISTS resource_parent ON resources(kind,parent_id,created_at,id);
+CREATE INDEX IF NOT EXISTS conversation_main ON resources(parent_id,created_at,id)
+    WHERE kind='agent' AND data->>'role'='main';
 CREATE INDEX IF NOT EXISTS resource_usage_provider_day ON resources(json_extract(data,'$.providerId'),created_at)
     WHERE kind='usage';
 CREATE INDEX IF NOT EXISTS resource_owner ON resources(parent_id,kind);

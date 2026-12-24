@@ -12,7 +12,7 @@ pub fn guidance(names: &str, private: bool, mail: bool, web: bool, configured_we
             "Temporary chat. No durable memory. Use VM networking only for required downloads.",
         );
     } else if mail {
-        lines.push("Reply briefly by email. Include any necessary question in the final answer.");
+        lines.push("Keep the final answer concise. Include any necessary question there.");
     } else {
         lines.push("For substantial work use the native create_goal tool early, keep it current and finish after delivery. After context compaction, check the latest request and pick up the remaining work.");
     }
@@ -43,7 +43,8 @@ mod tests {
         let private = guidance("run_code deliver_file", true, false, false, false);
         assert!(private.contains("Temporary"));
         assert!(!private.contains("web"));
-        assert_eq!(guidance("", false, true, false, false).lines().count(), 1);
+        let mail = guidance("", false, true, false, false);
+        assert!(mail.contains("Keep the final answer concise") && !mail.contains("email"));
         let plain = guidance("attachment_read", false, false, true, false);
         assert!(plain.len() + BASE.len() < 460);
         for omitted in [

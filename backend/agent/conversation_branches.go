@@ -120,7 +120,7 @@ func (engine *Engine) BranchConversation(ctx context.Context, userID, agentID, m
 	}
 
 	branch := domain.Agent{
-		ID: branchID, ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID,
+		ID: branchID, ProjectID: source.ProjectID, ChatOwnerID: source.ChatOwnerID, RequireVPN: source.RequireVPN,
 		Name: source.Name, ChatNamed: source.ChatNamed, Role: "main", Status: "idle",
 		ProviderID: source.ProviderID, ModelID: source.ModelID, ReasoningLevel: source.ReasoningLevel,
 		BranchParentID: source.ID, BranchRootID: source.BranchRootID,

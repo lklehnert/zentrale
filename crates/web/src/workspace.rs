@@ -15,7 +15,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
 
-const INDEX: &str = "{chats:conversationDirectory{id name projectId role status chatPinned}}";
+const INDEX: &str = "{chats:conversationDirectory(sidebar:true){id name projectId role status chatPinned}}";
 macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
@@ -486,7 +486,7 @@ impl Workspace {
                 continue;
             }
             list = list.child(section(label));
-            for item in rows.take(100) {
+            for item in rows {
                 let route = if item.project_id.is_empty() {
                     Route::Chat(item.id.clone())
                 } else {

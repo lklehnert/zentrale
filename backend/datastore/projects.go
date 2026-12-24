@@ -33,29 +33,45 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 
 // ConversationDirectory returns only navigation metadata. The palette searches
 // the whole accessible directory, independent of sidebar history pages.
-func (i *Instance) ConversationDirectory(userID string) ([]map[string]any, error) {
+func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[string]any, error) {
 	if userID == "" {
 		return nil, errors.New("invalid conversation listing")
 	}
 
-	const query = `WITH visible_projects AS (
+	agentScan := ""
+	agentFilter := ""
+	if sidebar {
+		agentScan = " INDEXED BY conversation_main"
+		agentFilter = " AND a.data->>'role'='main'"
+	}
+	query := `WITH visible_projects AS (
 		SELECT id, coalesce(data->>'name', '') AS name FROM resources
 		WHERE kind='project' AND ` + projectMembership + `
 	), conversations AS (
 		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at AS touched, a.data->>'status' AS status,
             a.data->>'role' AS role, 0 AS pinned
-		FROM visible_projects AS p JOIN resources AS a ON a.kind='agent' AND a.parent_id=p.id
+		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
 		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
 		UNION ALL
 		SELECT a.id, a.data->>'name', '', '', coalesce(a.data->>'chatUpdatedAt',a.created_at),
-            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0) FROM resources AS a
+            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0) FROM resources AS a` + agentScan + `
 		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
 			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
 			AND coalesce(a.data->>'projectId', '')=''
-	)
-	SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name,
+	)`
+	// Limit both sections independently. Navigation must never truncate the
+	// search palette, which also includes historical delegated agents.
+	page := "conversations"
+	if sidebar {
+		query += `, sidebar AS (
+			SELECT *,row_number() OVER (PARTITION BY pinned ORDER BY touched DESC,id DESC) AS position
+			FROM conversations
+		)`
+		page = "sidebar WHERE position<=100"
+	}
+	query += ` SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name,
         'role',coalesce(role,''),'status',coalesce(status,''),'chatPinned',json(case when pinned=1 then 'true' else 'false' end))
-    FROM conversations ORDER BY pinned DESC,touched DESC,id DESC`
+    FROM ` + page + ` ORDER BY pinned DESC,touched DESC,id DESC`
 	return i.queryResources(query, domain.InitialUserID, userID, userID, userID)
 }
 

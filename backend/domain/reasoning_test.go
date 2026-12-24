@@ -4,7 +4,7 @@ import "testing"
 
 func TestDiscoveredAliasReasoningCapabilities(t *testing.T) {
 	model := LanguageModel{ID: "codex-auto-review", ReasoningLevels: []string{"low", "medium", "high"}}
-	for _, requested := range []string{"", "default", "regular", "medium"} {
+	for _, requested := range []string{"default", "regular", "medium"} {
 		if got := ResolveModelReasoningLevel("openai", model, requested, "approver"); got != "medium" {
 			t.Fatalf("approver %q changed to %q", requested, got)
 		}
@@ -21,12 +21,12 @@ func TestDiscoveredAliasReasoningCapabilities(t *testing.T) {
 func TestReasoningDefaultsAndFallbacks(t *testing.T) {
 	for _, tc := range []struct{ kind, model, requested, role, want string }{
 		{"openai", "gpt-5.4", "", "main", "xhigh"},
-		{"openai", "gpt-5.4", "", "approver", "medium"},
+		{"openai", "gpt-5.4", "", "approver", "low"},
 		{"openai", "gpt-5.4", "regular", "main", "medium"},
 		{"openai", "gpt-5.4", "default", "main", "medium"},
 		{"openai", "o3", "xhigh", "main", "high"},
 		{"anthropic", "claude-sonnet-4-6", "xhigh", "main", "high"},
-		{"anthropic", "claude-sonnet-4-6", "", "approver", "medium"},
+		{"anthropic", "claude-sonnet-4-6", "", "approver", "low"},
 		{"gemini", "gemini-3-pro-preview", "medium", "approver", "low"},
 		{"gemini", "gemini-3-flash-preview", "medium", "approver", "medium"},
 		{"litellm", "custom-chat-model", "xhigh", "main", "xhigh"},
