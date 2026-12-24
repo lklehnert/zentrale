@@ -124,6 +124,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     && CGO_ENABLED=1 go build -tags duckdb_import -trimpath -ldflags="-s -w" -o /out/import-duckdb ./cmd/import-duckdb \
     && gzip -n -6 /out/import-duckdb
 
+# Compile the integration test with the same native bridge and libc as the
+# server. The isolated production worker remains a static Go binary.
+FROM backend AS worker-test
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go test -c -o /out/codexproxy.test ./codexproxy
+FROM scratch AS worker-test-export
+COPY --from=worker-test /out/codexproxy.test /
+
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libatomic1 gzip \

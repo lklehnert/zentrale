@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,31 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
-
-	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providers"
 )
-
-type Session struct {
-	Directory        string
-	HistoryDirectory string
-	Side             bool
-	Temporary        bool
-	DisableGoals     bool
-	MCPHandler       http.Handler
-	MCPServers       []string
-	Provider         domain.Provider
-	Model            domain.LanguageModel
-	ReviewerModelID  string
-	Relay            string
-	CacheKey         string
-	EnableWeb        bool
-
-	// Verified but discarded generations never reach Codex's usage events.
-	RejectedToolUsage func(providers.Result) error
-	// One transient display per inference attempt, including corrections.
-	BeginPreview func() (appendText func(string), discard func())
-}
 
 func codexBinary() string {
 	binary := os.Getenv("ZENTRALE_CODEX_BINARY")
@@ -47,6 +22,15 @@ func codexBinary() string {
 	}
 	return binary
 }
+
+type webProvider uint8
+
+const (
+	webFallback webProvider = iota
+	webOpenAIResponses
+	webCodexSearch
+	webOpenRouter
+)
 
 // A worker only gets a local capability, never a Provider, its upstream
 // address, its credentials or an arbitrary executable/environment.
@@ -62,14 +46,6 @@ type launch struct {
 	Bridge                                     string
 }
 
-func (session Session) websocket() bool {
-	p := session.Provider
-	endpoint, err := url.Parse(p.BaseURL)
-	return err == nil && p.Kind == "openai" && (p.ResponsesTransport == "websocket" ||
-		p.ResponsesTransport != "http" && endpoint.Scheme == "https" &&
-			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
-}
-
 // Fail closed during rolling upgrades. A legacy worker would ignore the
 // Temporary field and could put a private session on a disk-backed /tmp.
 func launchVersion(temporary bool) string {
@@ -77,29 +53,6 @@ func launchVersion(temporary bool) string {
 		return Version() + "-tmpfs-v1"
 	}
 	return Version()
-}
-
-func StartSession(ctx context.Context, session Session) (*Client, error) {
-	if err := providers.Validate(&session.Provider); err != nil {
-		return nil, err
-	}
-	spec := launch{
-		Version: launchVersion(session.Temporary), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
-		Relay: session.Relay, ModelID: session.Model.ID, ReviewerModelID: session.ReviewerModelID,
-		Web: session.webProvider(), Websocket: session.websocket(), Buffered: providers.UsesChatBridge(session.Provider.Kind),
-		Temporary: session.Temporary, Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
-	}
-	stop, err := serveSession(ctx, session, &spec)
-	if err != nil {
-		return nil, err
-	}
-	client, err := start(ctx, spec)
-	if err != nil {
-		stop()
-		return nil, err
-	}
-	client.closeEndpoint = stop
-	return client, nil
 }
 
 // History is read in the same isolated worker, without a model or tool capability.

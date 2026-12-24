@@ -23,7 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 test "$("${compose[@]}" config --services)" = zentrale
-(cd backend && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/codexproxy.test" ./codexproxy)
+docker buildx build --target worker-test-export --output "type=local,dest=$RUNNER_TEMP" .
 "${compose[@]}" up -d
 app=$("${compose[@]}" ps -q zentrale)
 docker exec -i --user 10001:10001 "$app" python3 -I - <<'PY'

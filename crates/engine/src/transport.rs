@@ -119,12 +119,6 @@ extern "C" fn zentrale_filename(name: Text) -> *mut c_char {
     }
 }
 
-#[no_mangle]
-extern "C" fn zentrale_free_string(s: *mut c_char) {
-    // SAFETY: the adapter releases each non-null filename once.
-    unsafe { drop(CString::from_raw(s)) };
-}
-
 #[repr(C)]
 struct Update {
     status: Text,
@@ -241,4 +235,52 @@ extern "C" fn zentrale_free(data: *mut c_char) {
         // SAFETY: the caller returns a string allocated by owned() exactly once.
         unsafe { drop(CString::from_raw(data)) }
     }
+}
+
+#[repr(C)]
+pub struct ChatResult {
+    status: u16,
+    body: *mut c_char,
+    tool: *mut c_char,
+}
+
+fn chat_result(result: Result<String, crate::chat::Failure>) -> ChatResult {
+    match result {
+        Ok(body) => ChatResult {
+            status: 200,
+            body: CString::new(body).unwrap_or_default().into_raw(),
+            tool: std::ptr::null_mut(),
+        },
+        Err(e) => ChatResult {
+            status: e.status,
+            body: owned(e.message),
+            tool: e.tool.as_deref().map_or(std::ptr::null_mut(), owned),
+        },
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_chat_request(raw: Text, main: Text, reviewer: Text) -> ChatResult {
+    chat_result(crate::chat::request(
+        raw.read().unwrap_or_default(),
+        main.read().unwrap_or_default(),
+        reviewer.read().unwrap_or_default(),
+    ))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_chat_response(
+    model: Text,
+    data: Text,
+    tools: Text,
+    id: Text,
+    stream: bool,
+) -> ChatResult {
+    chat_result(crate::chat::response(
+        model.read().unwrap_or_default(),
+        data.read().unwrap_or_default(),
+        tools.read().unwrap_or_default(),
+        id.read().unwrap_or_default(),
+        stream,
+    ))
 }

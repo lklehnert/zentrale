@@ -287,10 +287,6 @@ jobs:
       - name: Install locked browser test dependencies
         working-directory: frontend
         run: npm ci --ignore-scripts
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
       - name: Exercise worker isolation and provider routing
         run: bash .github/scripts/test-codex-worker.sh
       - name: Check WireGuard routing and inbound web access

@@ -12,7 +12,7 @@ size_t zentrale_max_files(void);
 Limit zentrale_attachments(const int64_t *sizes, size_t count);
 Transfer zentrale_attachment(Text, bool, bool, bool, int64_t);
 char *zentrale_filename(Text);
-void zentrale_free_string(char *);
+void zentrale_free(char *);
 static Text text(_GoString_ s) { return (Text){_GoStringPtr(s), _GoStringLen(s)}; }
 static char *filename(_GoString_ s) { return zentrale_filename(text(s)); }
 static Transfer transfer(_GoString_ id, bool upload, bool download, bool chat, int64_t size) {
@@ -53,7 +53,7 @@ func attachmentFilename(name string) (string, error) {
 	if result == nil {
 		return "", errors.New("invalid attachment filename")
 	}
-	defer C.zentrale_free_string(result)
+	defer C.zentrale_free(result)
 	return C.GoString(result), nil
 }
 

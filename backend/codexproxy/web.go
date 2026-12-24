@@ -1,15 +1,8 @@
+//go:build cgo
+
 package codexproxy
 
 import "strings"
-
-type webProvider uint8
-
-const (
-	webFallback webProvider = iota
-	webOpenAIResponses
-	webCodexSearch
-	webOpenRouter
-)
 
 const openRouterURL = "https://openrouter.ai/api/v1"
 

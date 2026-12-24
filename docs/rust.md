@@ -39,6 +39,13 @@ necessary.
   form calls the same Rust function before submitting. The server validates
   requests again after applying defaults, including strict YAML imports.
   SSH authentication, key ownership checks and remote probes run on the server.
+- `crates/engine/src/chat.rs` translates Responses requests and verified
+  Chat Completions replies. It checks the session model, advertised tools,
+  call IDs and arguments, then emits a JSON response or a complete event
+  stream. The host still authenticates requests and provider replies,
+  records discarded usage and can request one corrected generation before
+  retrying the turn. The isolated production worker has no dependency on
+  the provider adapter, the native library or the database package.
 - A persistent short chat and a project agent share a worker retry loop.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.

@@ -51,8 +51,7 @@ func TestChatBridgeRejectsUnscopedRequestsAndUnverifiedOutput(t *testing.T) {
 }
 
 func TestChatToolRoundTrip(t *testing.T) {
-	var request wireObject
-	if err := json.Unmarshal([]byte(`{"model":"one","instructions":"rules","input":[
+	request, _, err := translateRequest([]byte(`{"model":"one","instructions":"rules","input":[
  {"type":"message","role":"developer","content":[{"type":"input_text","text":"dev"}]},
  {"type":"message","role":"user","content":[{"type":"input_text","text":"pic"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]},
  {"type":"additional_tools","tools":[{"type":"custom","name":"apply_patch"}]},
@@ -60,15 +59,13 @@ func TestChatToolRoundTrip(t *testing.T) {
  {"type":"function_call_output","call_id":"read","output":[{"type":"input_text","text":"content"}]}],
  "tools":[{"type":"namespace","name":"files","tools":[{"type":"function","name":"read","parameters":{"type":"object"}}]}],
  "text":{"format":{"type":"json_schema","name":"review","schema":{"type":"object"}}},"reasoning":{"effort":"high"}
- }`), &request); err != nil {
-		t.Fatal(err)
-	}
-	body, tools, err := translateRequest(request)
+ }`), "one", "")
+	body, tools := request.Chat, request.Tools
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages := body["messages"].([]wireObject)
-	if len(tools) != 2 || messages[1]["role"] != "system" || messages[4]["content"] != "content" || body["reasoning_effort"] != "high" || wireMap(body["response_format"])["json_schema"] == nil {
+	messages := wireArray(body["messages"])
+	if len(tools) != 2 || wireMap(messages[1])["role"] != "system" || wireMap(messages[4])["content"] != "content" || body["reasoning_effort"] != "high" || wireMap(body["response_format"])["json_schema"] == nil {
 		t.Fatal(body)
 	}
 	var result wireObject
@@ -78,32 +75,39 @@ func TestChatToolRoundTrip(t *testing.T) {
  "usage":{"prompt_tokens":12,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":7}}}`), &result); err != nil {
 		t.Fatal(err)
 	}
-	response, err := translateResponse("one", result, tools)
+	raw, err := translateResponse("one", result, tools, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	items := response["output"].([]wireObject)
-	if items[0]["input"] != "patch" || items[0]["type"] != "custom_tool_call" || items[1]["namespace"] != "files" || items[1]["name"] != "read" || wireMap(response["usage"])["total_tokens"] != float64(21) {
+	var response wireObject
+	if err := json.Unmarshal([]byte(raw), &response); err != nil {
+		t.Fatal(err)
+	}
+	items := wireArray(response["output"])
+	if wireMap(items[0])["input"] != "patch" || wireMap(items[0])["type"] != "custom_tool_call" || wireMap(items[1])["namespace"] != "files" || wireMap(items[1])["name"] != "read" || wireMap(response["usage"])["total_tokens"] != float64(21) {
 		t.Fatal(response)
 	}
-	if _, err := translateResponse("one", result, nil); err == nil {
+	if _, err := translateResponse("one", result, nil, false); err == nil {
 		t.Error("accepted a tool outside the session")
 	}
 }
 
 func TestChatGoalHistory(t *testing.T) {
 	goal := wireObject{"type": "function_call_output", "namespace": "agent", "name": "goal_objective", "output": "Saved objective"}
-	request := wireObject{"input": []any{goal, wireObject{"role": "user", "content": "Continue"}}}
-	body, _, err := translateRequest(request)
+	request := wireObject{"model": "one", "input": []any{goal, wireObject{"role": "user", "content": "Continue"}}}
+	raw, _ := json.Marshal(request)
+	translated, _, err := translateRequest(raw, "one", "")
+	body := translated.Chat
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages := body["messages"].([]wireObject)
-	if len(messages) != 2 || messages[0]["role"] != "user" || messages[0]["content"] != "Saved objective" || messages[1]["content"] != "Continue" {
+	messages := wireArray(body["messages"])
+	if len(messages) != 2 || wireMap(messages[0])["role"] != "user" || wireMap(messages[0])["content"] != "Saved objective" || wireMap(messages[1])["content"] != "Continue" {
 		t.Fatal(messages)
 	}
 	goal["namespace"] = "other"
-	if _, _, err := translateRequest(request); err == nil {
+	raw, _ = json.Marshal(request)
+	if _, _, err := translateRequest(raw, "one", ""); err == nil {
 		t.Fatal("accepted an unrelated tool result without a call ID")
 	}
 }
@@ -329,9 +333,19 @@ message = {"role":"assistant","content":"goal-carried" if seen else "stage-one"}
 
 func TestChatToolArgumentEncodings(t *testing.T) {
 	for _, args := range []any{`{"input":"a\\b"}`, `"{\"input\":\"a\\\\b\"}"`, wireObject{"input": `a\b`}} {
-		text, parsed := toolArguments(args)
-		if !json.Valid([]byte(text)) || parsed["input"] != `a\b` {
-			t.Fatalf("argument conversion lost data: %q %+v", text, parsed)
+		request, _, err := translateRequest([]byte(`{"model":"one","input":"test","tools":[{"type":"function","name":"read"}]}`), "one", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := wireObject{"id": "id", "function": wireObject{"name": "read", "arguments": args}}
+		raw, err := translateResponse("one", wireObject{"choices": []any{wireObject{"message": wireObject{"tool_calls": []any{call}}}}}, request.Tools, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct{ Output []struct{ Arguments string } }
+		var parsed wireObject
+		if json.Unmarshal([]byte(raw), &reply) != nil || len(reply.Output) != 1 || json.Unmarshal([]byte(reply.Output[0].Arguments), &parsed) != nil || parsed["input"] != `a\b` {
+			t.Fatalf("argument conversion lost data: %s", raw)
 		}
 	}
 }
@@ -366,9 +380,9 @@ func TestChatToolCorrection(t *testing.T) {
 				calls, text := test.bad, "private-content"
 				if attempts > 1 {
 					data, _ := json.Marshal(body)
-					messages := body["messages"].([]wireObject)
-					if attempts > 2 || provider.Kind != "redpill" || body["model"] != "one" || body["stream"] != false || len(body["tools"].([]wireObject)) != 2 ||
-						strings.Contains(string(data), "private-") || messages[len(messages)-1]["role"] != "system" {
+					messages := wireArray(body["messages"])
+					if attempts > 2 || provider.Kind != "redpill" || body["model"] != "one" || body["stream"] != false || len(wireArray(body["tools"])) != 2 ||
+						strings.Contains(string(data), "private-") || wireMap(messages[len(messages)-1])["role"] != "system" {
 						t.Fatal("unsafe or unbounded correction")
 					}
 					if !test.failAgain {

@@ -1,10 +1,11 @@
+//go:build cgo
+
 package codexproxy
 
 import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,58 @@ import (
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/ramdir"
 )
+
+type Session struct {
+	Directory        string
+	HistoryDirectory string
+	Side             bool
+	Temporary        bool
+	DisableGoals     bool
+	MCPHandler       http.Handler
+	MCPServers       []string
+	Provider         domain.Provider
+	Model            domain.LanguageModel
+	ReviewerModelID  string
+	Relay            string
+	CacheKey         string
+	EnableWeb        bool
+
+	// Verified but discarded generations never reach Codex's usage events.
+	RejectedToolUsage func(providers.Result) error
+	// One transient display per inference attempt, including corrections.
+	BeginPreview func() (appendText func(string), discard func())
+}
+
+func (session Session) websocket() bool {
+	p := session.Provider
+	endpoint, err := url.Parse(p.BaseURL)
+	return err == nil && p.Kind == "openai" && (p.ResponsesTransport == "websocket" ||
+		p.ResponsesTransport != "http" && endpoint.Scheme == "https" &&
+			(endpoint.Host == "api.openai.com" || endpoint.Host == "chatgpt.com"))
+}
+
+func StartSession(ctx context.Context, session Session) (*Client, error) {
+	if err := providers.Validate(&session.Provider); err != nil {
+		return nil, err
+	}
+	spec := launch{
+		Version: launchVersion(session.Temporary), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
+		Relay: session.Relay, ModelID: session.Model.ID, ReviewerModelID: session.ReviewerModelID,
+		Web: session.webProvider(), Websocket: session.websocket(), Buffered: providers.UsesChatBridge(session.Provider.Kind),
+		Temporary: session.Temporary, Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
+	}
+	stop, err := serveSession(ctx, session, &spec)
+	if err != nil {
+		return nil, err
+	}
+	client, err := start(ctx, spec)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	client.closeEndpoint = stop
+	return client, nil
+}
 
 type chatCompletion func(context.Context, domain.Provider, map[string]any) (map[string]any, error)
 
@@ -123,21 +176,17 @@ func localResponses(token string, websocket, webSearch bool, serve http.HandlerF
 func chatHandler(session Session, token string, complete chatCompletion) http.Handler {
 	return localResponses(token, false, false, func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
-		var request wireObject
-		if err != nil || json.Unmarshal(raw, &request) != nil {
+		if err != nil {
 			http.Error(w, "Invalid Responses request", http.StatusBadRequest)
 			return
 		}
-		model := wireText(request["model"])
-		if model == "" || model != session.Model.ID && model != session.ReviewerModelID {
-			http.Error(w, "Invalid model for session", http.StatusForbidden)
-			return
-		}
-		chat, tools, err := translateRequest(request)
+		request, status, err := translateRequest(raw, session.Model.ID, session.ReviewerModelID)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), status)
 			return
 		}
+		chat, tools := request.Chat, request.Tools
+		model := wireText(chat["model"])
 		// Native reviews, summaries and other internal requests must never
 		// appear in chat, even if they run on the same model. Require a main
 		// turn's Zentrale tools and exclude structured output and subagents.
@@ -146,7 +195,7 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 		attempt := complete
 		if session.BeginPreview != nil && session.Provider.Kind == "redpill" &&
 			!session.Side && !session.Temporary && model == session.Model.ID && model != session.ReviewerModelID &&
-			request["stream"] == true && chat["response_format"] == nil && (shortChat || project) &&
+			request.Stream && chat["response_format"] == nil && (shortChat || project) &&
 			r.Header.Get("X-OpenAI-Subagent") == "" {
 			attempt = func(ctx context.Context, provider domain.Provider, body wireObject) (wireObject, error) {
 				appendText, discard := session.BeginPreview()
@@ -154,7 +203,7 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 				return complete(providers.WithChatPreview(ctx, appendText), provider, body)
 			}
 		}
-		response, err := attempt.response(r.Context(), session, chat, tools)
+		response, err := attempt.response(r.Context(), session, request)
 		if err != nil {
 			var failure *providers.HTTPError
 			if errors.As(err, &failure) {
@@ -164,18 +213,19 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 			}
 			return
 		}
-		if request["stream"] != true {
+		if request.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+		} else {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(response)
-			return
 		}
-		writeChatEvents(w, response)
+		_, _ = io.WriteString(w, response)
 	})
 }
 
 // Request one correction only for a verified reply rejected before any item
 // reached Codex. Never retry transport, authentication or verification errors.
-func (complete chatCompletion) response(ctx context.Context, session Session, chat wireObject, tools chatTools) (wireObject, error) {
+func (complete chatCompletion) response(ctx context.Context, session Session, request chatRequest) (string, error) {
+	chat, tools := request.Chat, request.Tools
 	model := wireText(chat["model"])
 	if chat["tool_choice"] == "none" {
 		tools = nil
@@ -185,11 +235,11 @@ func (complete chatCompletion) response(ctx context.Context, session Session, ch
 		if err != nil {
 			var failure *providers.HTTPError
 			if errors.As(err, &failure) && failure.Status >= 400 && failure.Status <= 599 {
-				return nil, failure
+				return "", failure
 			}
-			return nil, errors.New("Provider request failed. Check the API key, model access and any required attestation.")
+			return "", errors.New("Provider request failed. Check the API key, model access and any required attestation.")
 		}
-		response, err := translateResponse(model, result, tools)
+		response, err := translateResponse(model, result, tools, request.Stream)
 		var invalid *toolCallError
 		if !errors.As(err, &invalid) {
 			return response, err
@@ -202,14 +252,14 @@ func (complete chatCompletion) response(ctx context.Context, session Session, ch
 		// corrected reply would inflate Codex's context window estimate.
 		if session.RejectedToolUsage != nil && model == session.Model.ID && result["usage"] != nil {
 			if err := session.RejectedToolUsage(providers.ChatUsage(result)); err != nil {
-				return nil, errors.New("could not record provider usage")
+				return "", errors.New("could not record provider usage")
 			}
 		}
 		if attempt == 2 || ctx.Err() != nil || len(tools) == 0 {
-			return nil, invalid
+			return "", invalid
 		}
 		// Use a fixed diagnostic, never raw model text or arguments as instructions.
-		chat["messages"] = append(chat["messages"].([]wireObject), wireObject{
+		chat["messages"] = append(wireArray(chat["messages"]), wireObject{
 			"role": "system",
 			"content": "The last reply was discarded before execution (" + invalid.reason + "). " +
 				"Provide a corrected reply. Use only the exact function names listed for this request. " +
@@ -217,37 +267,4 @@ func (complete chatCompletion) response(ctx context.Context, session Session, ch
 				"Escape quotes, backslashes and newlines in strings. Split long commands into smaller steps.",
 		})
 	}
-}
-
-// Send no text or executable tool call to Codex until the complete reply has passed
-// the provider's authentication, decryption and receipt checks.
-func writeChatEvents(w http.ResponseWriter, response wireObject) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	sequence := 0
-	event := func(name string, fields wireObject) {
-		fields["type"] = name
-		fields["sequence_number"] = sequence
-		sequence++
-		data, _ := json.Marshal(fields)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
-	}
-
-	event("response.created", wireObject{"response": wireObject{
-		"id": response["id"], "status": "in_progress",
-		"model": response["model"], "output": []any{},
-	}})
-	for i, item := range response["output"].([]wireObject) {
-		if item["type"] == "message" {
-			event("response.output_item.added", wireObject{"output_index": i, "item": wireObject{
-				"id": item["id"], "type": "message", "role": "assistant",
-				"status": "in_progress", "content": []any{},
-			}})
-			event("response.output_text.delta", wireObject{
-				"item_id": item["id"], "output_index": i, "content_index": 0,
-				"delta": item["content"].([]wireObject)[0]["text"],
-			})
-		}
-		event("response.output_item.done", wireObject{"output_index": i, "item": item})
-	}
-	event("response.completed", wireObject{"response": response})
 }
