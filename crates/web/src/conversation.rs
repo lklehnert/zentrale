@@ -127,8 +127,40 @@ impl Instruction {
 
 #[derive(Deserialize)]
 pub struct Attachment {
+    #[serde(default, rename = "mimeType")]
+    pub mime_type: String,
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Preview {
+    Image(&'static str),
+    Text,
+    Pdf,
+}
+
+impl Attachment {
+    // The host sniffs the bytes. A filename never authorizes rendering.
+    pub fn preview(&self, private: bool) -> Option<Preview> {
+        match self.mime_type.split(';').next()?.trim() {
+            "image/png" => Some(Preview::Image("image/png")),
+            "image/jpeg" => Some(Preview::Image("image/jpeg")),
+            "image/gif" => Some(Preview::Image("image/gif")),
+            "image/webp" => Some(Preview::Image("image/webp")),
+            // The embedded PDF viewer has its own persistent history.
+            "application/pdf" if !private => Some(Preview::Pdf),
+            mime if mime.starts_with("text/")
+                || matches!(
+                    mime,
+                    "application/json" | "application/xml" | "image/svg+xml"
+                ) =>
+            {
+                Some(Preview::Text)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -412,6 +444,30 @@ mod tests {
         assert_eq!(item.display_name(), "Neuer Chat");
         item.chat_named = true;
         assert_eq!(item.display_name(), "New chat");
+    }
+
+    #[test]
+    fn previews_use_detected_type_only() {
+        let file = |mime: &str| Attachment {
+            id: "abc".into(),
+            name: "private.png".into(),
+            mime_type: mime.into(),
+        };
+        for private in [true, false] {
+            assert_eq!(
+                file("text/html; charset=utf-8").preview(private),
+                Some(Preview::Text)
+            );
+            assert_eq!(file("image/svg+xml").preview(private), Some(Preview::Text));
+            assert_eq!(
+                file("image/png").preview(private),
+                Some(Preview::Image("image/png"))
+            );
+            assert_eq!(file("application/zip").preview(private), None);
+            assert_eq!(file("").preview(private), None);
+        }
+        assert_eq!(file("application/pdf").preview(true), None);
+        assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
     }
 
     #[test]

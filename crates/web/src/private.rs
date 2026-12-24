@@ -67,6 +67,8 @@ pub enum Update {
 
 #[derive(Deserialize)]
 pub struct Transfer {
+    #[serde(default, rename = "mimeType")]
+    pub mime_type: String,
     pub name: String,
     pub data: String,
 }
@@ -207,6 +209,7 @@ impl Session {
                         attachments: vec![Attachment {
                             id,
                             name: file.name,
+                            mime_type: file.mime_type,
                         }],
                         ..Default::default()
                     },

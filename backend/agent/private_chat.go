@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -49,8 +50,9 @@ type PrivateChat struct {
 }
 
 type PrivateFile struct {
-	Name string `json:"name"`
-	Data []byte `json:"data"`
+	Name     string `json:"name"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     []byte `json:"data"`
 }
 
 type PrivateUpdate struct {
@@ -457,7 +459,7 @@ func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]
 				return err
 			}
 			chat.outputBytes += len(data)
-			emit(PrivateUpdate{Type: "file", File: &PrivateFile{Name: path.Base(filename), Data: data}})
+			emit(PrivateUpdate{Type: "file", File: &PrivateFile{Name: path.Base(filename), MimeType: http.DetectContentType(data), Data: data}})
 			return nil
 		})
 		return "Delivered", err

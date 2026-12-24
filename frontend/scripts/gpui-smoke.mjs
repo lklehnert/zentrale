@@ -100,8 +100,10 @@ try {
     "## Kurze Übersicht\n\n**Alle** Ergebnisse mit `Code` und [Link](https://example.test/bericht).\n\n| Messung | Zeit |\n| --- | --- |\n| Abfragen | 1 ms |\n\n```rust\nlet antwort = 42;\n```\n\n![Bild](https://example.test/image.png)";
   let effort;
   let privateSources = [];
+  let deliver;
   await page.routeWebSocket("**/private-chat", (socket) => {
     const reply = (v) => socket.send(JSON.stringify(v));
+    deliver = reply;
     socket.onMessage((raw) => {
       const item = JSON.parse(String(raw));
       if (item.type === "activity") return;
@@ -216,6 +218,24 @@ try {
       "let antwort = 42;",
       { timeout: 1200 },
     );
+  }).toPass({ timeout: 8000 });
+  await page.keyboard.press("Escape");
+  const literal = '<img src="https://example.test/no"> Test äöü';
+  deliver({
+    type: "file",
+    file: {
+      name: "private.html",
+      mimeType: "text/html; charset=utf-8",
+      data: Buffer.from(literal).toString("base64"),
+    },
+  });
+  await expect(async () => {
+    await page.mouse.move(640, 350);
+    await page.mouse.wheel(0, 1200);
+    await click(320, 578);
+    await expect(page.locator("#controls pre")).toHaveText(literal, {
+      timeout: 1200,
+    });
   }).toPass({ timeout: 8000 });
   expect(outbound).toEqual([]);
   await page.keyboard.press("Escape");

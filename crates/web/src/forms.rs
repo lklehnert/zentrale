@@ -104,6 +104,13 @@ impl Form {
         self
     }
 
+    pub fn preview(self, tag: &str) -> Element {
+        let target = append(&self.controls, tag, "");
+        target.set_class_name("preview");
+        self.save();
+        target
+    }
+
     pub fn note(self, text: &str) -> Self {
         append(&self.controls, "p", text);
         self

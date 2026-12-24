@@ -1,5 +1,6 @@
 mod actions;
 mod commands;
+mod files;
 mod machines;
 mod models;
 pub(super) mod private_chat;
@@ -22,7 +23,7 @@ macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
             $prefix,
-            "{id role content toolName attachments{id name}
+            "{id role content toolName attachments{id name mimeType}
             activities{name arguments content justification}
             change{path patch notice} changes{path patch notice}}",
             $suffix
@@ -888,7 +889,18 @@ impl Render for Workspace {
             }
             for file in &m.attachments {
                 let (owner, key, name) = (id.to_owned(), file.id.clone(), file.name.clone());
-                row = row.child(div().id(SharedString::from(key.clone())).child(button(
+                let mut actions = div()
+                    .id(SharedString::from(key.clone()))
+                    .flex()
+                    .flex_wrap()
+                    .gap_2();
+                if let Some(kind) = file.preview(private.is_some()) {
+                    let (owner, key, name) = (owner.clone(), key.clone(), name.clone());
+                    actions = actions.child(button("Ansehen", false, cx, move |this| {
+                        this.preview_file(&owner, &key, &name, kind)
+                    }));
+                }
+                row = row.child(actions.child(button(
                     format!("Download · {}", file.name),
                     false,
                     cx,

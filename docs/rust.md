@@ -101,7 +101,10 @@ necessary.
   machine grants, retention, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
-The GPUI view is a German-language preview. Use the full UI for file previews,
+The GPUI view is a German-language preview. GPUI previews images and plain text in both chat types. It uses the packaged PDF viewer
+for regular chats. Private files stay on the owning socket, with HTML and SVG
+shown as text and PDFs offered for download only.
+Use the full UI for Office and GAEB previews,
 advanced administration, terminals and editors.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
