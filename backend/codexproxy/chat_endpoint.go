@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,8 +30,7 @@ type Session struct {
 	Side             bool
 	Temporary        bool
 	DisableGoals     bool
-	MCPHandler       http.Handler
-	MCPServers       []string
+	MCP              map[string]http.Handler
 	Provider         domain.Provider
 	Model            domain.LanguageModel
 	ReviewerModelID  string
@@ -63,7 +63,7 @@ func StartSession(ctx context.Context, session Session) (*Client, error) {
 		Version: launchVersion(session.Temporary), Directory: session.Directory, HistoryDirectory: session.HistoryDirectory,
 		Relay: session.Relay, ModelID: session.Model.ID, ReviewerModelID: session.ReviewerModelID,
 		Web: session.webProvider(), Websocket: session.websocket(), Buffered: providers.UsesChatBridge(session.Provider.Kind),
-		Temporary: session.Temporary, Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: session.MCPServers,
+		Temporary: session.Temporary, Side: session.Side, DisableGoals: session.DisableGoals, MCPServers: slices.Sorted(maps.Keys(session.MCP)),
 	}
 	stop, err := serveSession(ctx, session, &spec)
 	if err != nil {
@@ -110,22 +110,22 @@ func serveSession(ctx context.Context, session Session, spec *launch) (func(), e
 		return nil, fmt.Errorf("provider %s requires a Codex Responses API endpoint", provider.Kind)
 	}
 	var handler http.Handler = model
-	if session.MCPHandler != nil {
+	if len(session.MCP) > 0 {
 		spec.MCPKey = rand.Text()
-		tools := http.StripPrefix("/mcp", session.MCPHandler)
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			name, ok := strings.CutPrefix(r.URL.Path, "/mcp/")
 			if !ok {
 				model.ServeHTTP(w, r)
 				return
 			}
-			if !slices.Contains(session.MCPServers, name) || !authorized(r, spec.MCPKey) {
+			tools := session.MCP[name]
+			if tools == nil || !authorized(r, spec.MCPKey) {
 				http.Error(w, "Unauthorized", http.StatusUnauthorized)
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 			r.Header.Del("Authorization")
-			tools.ServeHTTP(w, r)
+			http.StripPrefix("/mcp", tools).ServeHTTP(w, r)
 		})
 	}
 	return serveSessionSocket(ctx, spec, handler)

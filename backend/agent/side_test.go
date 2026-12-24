@@ -101,7 +101,7 @@ func testNativeSideFork(t *testing.T, mode string) {
 	if err := parent.Call(t.Context(), "thread/start", map[string]any{
 		"environments": []string{},
 		"historyMode":  mode,
-		"dynamicTools": []map[string]any{codexToolSpec(providers.Tool{Name: "attachment_restore", Schema: objectSchema(nil)})},
+		"dynamicTools": []providers.Tool{{Name: "attachment_restore", Schema: objectSchema(nil)}},
 	}, &started); err != nil {
 		t.Fatal(err)
 	}

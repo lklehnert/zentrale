@@ -19,9 +19,9 @@ import (
 )
 
 type Tool struct {
-	Name        string
-	Description string
-	Schema      map[string]any
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Schema      map[string]any `json:"inputSchema"`
 }
 
 type Call struct {

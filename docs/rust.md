@@ -35,6 +35,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   streaming and history restoration. It limits new provider threads and side
   conversations to a bounded dialogue. SQLite reads the boundary and dialogue
   in one snapshot, including only file names and IDs from attachment metadata.
+- The worker gets only the tools registered for its current session.
+  Its authenticated MCP endpoints use the same tool definitions as Codex
+  dynamic tools. The Rust dispatcher in `crates/engine/src/mcp.rs` serves
+  stateless JSON requests from the bundled worker. It accepts a tool call
+  only for a declared name with a request ID and the required arguments.
+  Approval and capability checks also run before the tool executes.
 - The native HTTP module in `crates/engine/src/http.rs` resolves browser
   requests for the application shells, GPUI, Office, PDF and PWA assets.
   It selects the file, security policy, caching and compressed representation.

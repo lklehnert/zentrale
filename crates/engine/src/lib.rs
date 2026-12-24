@@ -18,6 +18,8 @@ mod humanizer;
 mod inference;
 #[cfg(not(target_arch = "wasm32"))]
 mod instructions;
+#[cfg(not(target_arch = "wasm32"))]
+mod mcp;
 pub mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod outbound;

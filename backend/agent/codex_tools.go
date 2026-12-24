@@ -26,10 +26,6 @@ import (
 
 const codexQuestionPrefix = "codex-question-"
 
-func codexToolSpec(tool providers.Tool) map[string]any {
-	return map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.Schema}
-}
-
 func (engine *Engine) codexTools(record domain.Agent, providerSearch, providerFetch bool) []providers.Tool {
 	var tools []providers.Tool
 	if record.ChatOwnerID == "" {
@@ -245,15 +241,13 @@ func (turn *codexTurnProjection) waitForAnswers(ctx context.Context, questions [
 
 func configureSession(settings map[string]any, tools []providers.Tool, temporary, mail, web, configured bool, extra ...string) {
 	names := make([]string, len(tools))
-	specs := make([]map[string]any, len(tools))
 	for i, tool := range tools {
 		names[i] = tool.Name
-		specs[i] = codexToolSpec(tool)
 	}
 	base := C.zentrale_base()
 	settings["baseInstructions"] = C.GoStringN(base.ptr, C.int(base.len))
 	rules := C.zentrale_guidance(strings.Join(names, " "), C.bool(temporary), C.bool(mail), C.bool(web), C.bool(configured))
 	defer C.zentrale_free(rules)
 	settings["developerInstructions"] = strings.TrimSpace(C.GoString(rules) + "\n" + strings.Join(extra, "\n"))
-	settings["dynamicTools"] = specs
+	settings["dynamicTools"] = append([]providers.Tool{}, tools...)
 }

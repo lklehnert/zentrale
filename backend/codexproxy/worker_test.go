@@ -272,14 +272,13 @@ func TestWorkerBridgeLimitsDestinationsAndCredentials(t *testing.T) {
 	defer upstream.Close()
 	s := Session{
 		Provider: domain.Provider{Kind: "openai", BaseURL: upstream.URL + "/v1", Credential: "upstream"},
-		CacheKey: "bound", MCPServers: []string{"workspace"},
-		MCPHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		CacheKey: "bound", MCP: map[string]http.Handler{"workspace": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tools.Add(1)
 			if r.URL.Path != "/workspace" || r.Header.Get("Authorization") != "" {
 				t.Error("tool received wrong path or credentials")
 			}
 			w.WriteHeader(http.StatusNoContent)
-		}),
+		})},
 	}
 	var spec launch
 	stop, err := serveSession(t.Context(), s, &spec)

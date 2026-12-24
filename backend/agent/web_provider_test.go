@@ -146,7 +146,7 @@ func TestWebProviderReplacesNativeSearch(t *testing.T) {
 				t.Fatal(err)
 			}
 			hosted, _ := session.ProviderWebTools()
-			if hosted != (cfg.Provider == "auto") || hosted == slices.Contains(session.MCPServers, "research") {
+			if hosted != (cfg.Provider == "auto") || hosted == (session.MCP["research"] != nil) {
 				t.Fatalf("incorrect routing %s %s", p.Kind, cfg.Provider)
 			}
 		}

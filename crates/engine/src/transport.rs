@@ -275,6 +275,42 @@ fn chat_result(result: Result<String, crate::chat::Failure>) -> ChatResult {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_tool_request(
+    server: Text,
+    catalog: Text,
+    version: Text,
+    body: Text,
+) -> ChatResult {
+    use crate::mcp::Action;
+    match crate::mcp::dispatch(
+        server.read().unwrap_or_default(),
+        catalog.read().unwrap_or_default(),
+        version.read().unwrap_or("invalid"),
+        body.read().unwrap_or_default(),
+    ) {
+        Action::Reply(status, body) => ChatResult {
+            status,
+            body: owned(&body),
+            tool: std::ptr::null_mut(),
+        },
+        Action::Call(name, body) => ChatResult {
+            status: 200,
+            body: owned(&body),
+            tool: owned(&name),
+        },
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_tool_result(id: Text, result: Text, failed: bool) -> *mut c_char {
+    owned(&crate::mcp::result(
+        id.read().unwrap_or_default(),
+        result.read().unwrap_or_default(),
+        failed,
+    ))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_chat_request(
     raw: Text,
     main: Text,

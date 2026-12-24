@@ -2,7 +2,6 @@ package codexproxy
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -12,7 +11,6 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type githubReviewModel func(context.Context, providers.Request) (providers.Result, error)
@@ -28,21 +26,18 @@ func TestGitHubWriteUsesCodexApproval(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			var writes, reviews atomic.Int32
-			server := mcp.NewServer(&mcp.Implementation{Name: "github-fixture", Version: "1"}, nil)
-			server.AddTool(&mcp.Tool{
-				Name:        "write_repository",
-				InputSchema: json.RawMessage(`{"type":"object","properties":{"repository":{"type":"string"},"method":{"type":"string"},"path":{"type":"string"}}}`),
-			}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			field := map[string]any{"type": "string"}
+			spec := providers.Tool{Name: "write_repository", Schema: map[string]any{"type": "object", "properties": map[string]any{"repository": field, "method": field, "path": field}}}
+			mcpHTTP := ToolEndpoint("github", []providers.Tool{spec}, func(_ context.Context, name string, args map[string]any) (any, error) {
+				if name != "write_repository" || args["repository"] != "fixture/repo" {
+					t.Error("wrong GitHub tool request")
+				}
 				if reviews.Load() == 0 {
 					t.Error("GitHub write ran before Codex reviewed it")
 				}
 				writes.Add(1)
-				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "updated fixture"}}}, nil
+				return "updated fixture", nil
 			})
-			mcpHTTP := mcp.NewStreamableHTTPHandler(
-				func(*http.Request) *mcp.Server { return server },
-				&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-			)
 
 			baseURL := codextest.Responses(t, githubReviewModel(func(_ context.Context, request providers.Request) (providers.Result, error) {
 				if strings.Contains(request.System, "user_authorization") {
@@ -59,8 +54,8 @@ func TestGitHubWriteUsesCodexApproval(t *testing.T) {
 			}))
 			client, err := StartSession(ctx, Session{
 				Directory: testChatHome(t), CacheKey: "github-review", Model: domain.LanguageModel{ID: "test"},
-				Provider:   domain.Provider{Kind: "openai", BaseURL: baseURL},
-				MCPHandler: mcpHTTP, MCPServers: []string{"github"},
+				Provider: domain.Provider{Kind: "openai", BaseURL: baseURL},
+				MCP:      map[string]http.Handler{"github": mcpHTTP},
 			})
 			if err != nil {
 				t.Fatal(err)

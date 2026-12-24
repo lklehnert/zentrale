@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/lklehnert/zentrale/codexproxy"
@@ -28,7 +27,7 @@ func TestGitHubToolsAreScopedToPrivateProjectSources(t *testing.T) {
 	if err := engine.codexMCP(record, &session, nil, webConfig{Provider: "auto"}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(session.MCPServers, "github") {
+	if session.MCP["github"] == nil {
 		t.Fatal("Codex was not offered the GitHub tool")
 	}
 	if _, err := engine.githubTool(t.Context(), projectID, "write_repository", map[string]any{
