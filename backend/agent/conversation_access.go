@@ -5,6 +5,8 @@ package agent
 #include <stdbool.h>
 bool zentrale_target(_GoString_ user, bool admin, bool granted, _GoString_ owner);
 char *zentrale_repositories(_GoString_ old, _GoString_ url, bool remove, bool writable);
+bool zentrale_git_path(_GoString_ path);
+char *zentrale_review(_GoString_ request, bool writable);
 void zentrale_free(char *);
 */
 import "C"
@@ -109,4 +111,14 @@ func editRepository(previous []domain.Repository, address string, remove, writab
 		return nil, err
 	}
 	return sources, nil
+}
+
+func validGitReviewPath(path string) bool { return bool(C.zentrale_git_path(path)) }
+
+func (request WorkspaceGitRequest) validate(writable bool) error {
+	if failure := C.zentrale_review(JSON(request), C.bool(writable)); failure != nil {
+		defer C.zentrale_free(failure)
+		return errors.New(C.GoString(failure))
+	}
+	return nil
 }

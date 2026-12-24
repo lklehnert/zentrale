@@ -7,6 +7,7 @@ mod models;
 pub(super) mod private_chat;
 mod providers;
 mod response;
+mod review;
 mod settings;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;

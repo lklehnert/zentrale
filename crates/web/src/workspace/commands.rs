@@ -66,6 +66,7 @@ impl Workspace {
             ),
             Command("/rename", "Unterhaltung umbenennen", Self::rename),
             Command("/activity", "Werkzeuge und Änderungen", Self::activity),
+            Command("/diff", "Git-Änderungen prüfen", Self::review),
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
         ];

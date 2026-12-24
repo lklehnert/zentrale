@@ -27,6 +27,20 @@ class WorkspaceChangesTest(unittest.TestCase):
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.repo, check=True, stdout=subprocess.DEVNULL)
 
+    def test_chat_discovers_only_local_trees_and_forbids_writes(self):
+        (self.repo / "settings.txt").write_text("chat edit")
+        self.git("init", "--quiet", "-b", "main", "nested")
+        (self.repo / "nested" / "new.txt").write_text("nested edit")
+        (self.repo / "link").symlink_to(self.repo / "nested", target_is_directory=True)
+        listing = changes(self.repo, None, {})
+        self.assertEqual([repo["path"] for repo in listing["repositories"]], [".", "nested"])
+        self.assertFalse(any(repo["canPush"] for repo in listing["repositories"]))
+        diff = changes(self.repo, None, {"path": "nested/new.txt"})["diff"]
+        self.assertIn("+nested edit", diff["patch"])
+        for action in ("commit", "push"):
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                changes(self.repo, None, {"action": action})
+
     def test_lists_worktree_and_reads_literal_paths_against_head(self):
         settings = self.repo / "settings.txt"
         settings.write_text("staged\n")

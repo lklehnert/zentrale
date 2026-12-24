@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -57,30 +55,40 @@ type WorkspaceChanges struct {
 	Error        string                 `json:"error,omitempty"`
 }
 
-// Read the actual worktree on its bound machine, without preparing sources or
-// creating a task worktree. Git runs inside the existing project VM boundary.
+// The API has already checked conversation access. Standalone workspaces
+// can only be inspected here. SSH writes require the agent's repository grant.
 func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, request WorkspaceGitRequest) (WorkspaceChanges, error) {
-	var result WorkspaceChanges
-	if !validGitReviewPath(request.Path) || !validGitReviewPath(request.Selected) || !validGitReviewPath(request.Repository) {
-		return result, errors.New("invalid Git path")
-	}
-	if request.Action != "" {
-		if request.Action != "commit" && request.Action != "push" {
-			return result, errors.New("invalid Git action")
-		}
-		if request.Path != "" || request.Repository == "" || len(request.Revision) != 64 {
-			return result, errors.New("invalid Git action target")
-		}
-		if request.Action == "commit" && (strings.TrimSpace(request.Message) == "" ||
-			len(request.Message) > 4000 || strings.ContainsRune(request.Message, 0)) {
-			return result, errors.New("enter a commit message of up to 4000 bytes")
-		}
-	}
 	var record domain.Agent
-	if err := engine.Store.Load("agent", agentID, &record); err != nil ||
-		record.ProjectID == "" || record.Role == "approver" {
-		return result, errors.New("project workspace is unavailable")
+	if err := engine.Store.Load("agent", agentID, &record); err != nil || record.ID != agentID || record.Role == "approver" {
+		return WorkspaceChanges{}, errors.New("workspace is unavailable")
 	}
+	if err := request.validate(record.ProjectID != ""); err != nil {
+		return WorkspaceChanges{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	release := engine.useEnvironment(agentID)
+	defer release()
+	if record.ProjectID == "" {
+		if record.RequireVPN {
+			done, err := engine.protect()
+			if err != nil {
+				return WorkspaceChanges{}, err
+			}
+			defer done()
+		}
+		var raw string
+		err := engine.withConversationVM(ctx, record, &shortChatShellTurn{inspect: true}, func(ctx context.Context, connection *remote.Connection, machine domain.Machine, scope, dir string) error {
+			var err error
+			raw, err = remote.InspectChat(ctx, connection, machine, scope, dir, request.command(".", nil))
+			return err
+		})
+		if err != nil {
+			return WorkspaceChanges{}, err
+		}
+		return readWorkspaceChanges(raw, agentID)
+	}
+	var result WorkspaceChanges
 	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
 		return result, err
 	}
@@ -127,10 +135,6 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	release := engine.useEnvironment(agentID)
-	defer release()
 	connection, err := engine.Remote.Connector.Dial(ctx, machineID)
 	if err != nil {
 		return result, fmt.Errorf("connect to the project workspace: %w", err)
@@ -141,8 +145,7 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 	if err != nil {
 		return result, err
 	}
-	harness := "python3 -I -c " + remote.Quote(workspaceChangesScript) + " " +
-		remote.Quote(root) + " " + remote.Quote(JSON(repositories)) + " " + remote.Quote(JSON(request))
+	harness := request.command(root, repositories)
 	guest := "exec " + harness
 	if request.Action == "" {
 		// The Fedora guest launcher supports user namespaces. The tooling
@@ -167,6 +170,16 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 	if err != nil {
 		return result, err
 	}
+	return readWorkspaceChanges(raw, agentID)
+}
+
+func (request WorkspaceGitRequest) command(root string, repositories map[string]bool) string {
+	return "/usr/bin/python3 -I -c " + remote.Quote(workspaceChangesScript) + " " +
+		remote.Quote(root) + " " + remote.Quote(JSON(repositories)) + " " + remote.Quote(JSON(request))
+}
+
+func readWorkspaceChanges(raw, agentID string) (WorkspaceChanges, error) {
+	var result WorkspaceChanges
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		return result, errors.New("invalid working tree response")
 	}
@@ -176,16 +189,8 @@ func (engine *Engine) WorkspaceChanges(ctx context.Context, agentID string, requ
 			continue
 		}
 		diff.ID = fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(JSON(diff))))
-		diff.AgentID = record.ID
+		diff.AgentID = agentID
 		diff.CreatedAt = now
 	}
 	return result, nil
-}
-
-func validGitReviewPath(value string) bool {
-	if value == "" {
-		return true
-	}
-	return len(value) <= 4096 && !strings.ContainsRune(value, 0) && !path.IsAbs(value) &&
-		path.Clean(value) == value && value != ".." && !strings.HasPrefix(value, "../")
 }

@@ -23,6 +23,7 @@ var errShortChatVMUnavailable = errors.New("the short-chat MicroVM is unavailabl
 
 // Access is serialized by the short-chat owner's VM operation lock.
 type shortChatShellTurn struct {
+	inspect           bool
 	recoveryAttempted bool
 	unavailable       bool
 }
@@ -109,9 +110,11 @@ type workspaceAction func(context.Context, *remote.Connection, domain.Machine, s
 func (engine *Engine) withConversationVM(request context.Context, chat domain.Agent, turn *shortChatShellTurn, run workspaceAction) (failure error) {
 	ctx, cancel := context.WithTimeout(request, 5*time.Minute)
 	defer cancel()
-	ctx = remote.WithStartupProgress(ctx, func(phase string) {
-		_ = engine.setToolRunPhase(ctx, chat.ID, phase)
-	})
+	if !turn.inspect {
+		ctx = remote.WithStartupProgress(ctx, func(phase string) {
+			_ = engine.setToolRunPhase(ctx, chat.ID, phase)
+		})
+	}
 	scope, directory := engine.shortChatWorkspace(chat)
 	operation := engine.shortChatOperation(scope)
 	remote.ReportStartupPhase(ctx, "waiting_runtime")
@@ -142,11 +145,14 @@ func (engine *Engine) withConversationVM(request context.Context, chat domain.Ag
 		slog.Warn("short-chat MicroVM expiration failed", "chat", chat.ID, "error", err)
 		return errShortChatVMUnavailable
 	}
-	placement, _, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
+	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
 	if err != nil {
 		return err
 	}
 
+	if turn.inspect && !pinned {
+		return errors.New("no existing workspace for this conversation")
+	}
 	remote.ReportStartupPhase(ctx, "connecting")
 	var connection *remote.Connection
 	var machine domain.Machine

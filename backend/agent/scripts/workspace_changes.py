@@ -222,6 +222,19 @@ def initial_diffs(files, repositories, heads, selected):
 
 def changes(workspace, names, request):
     root = workspace.resolve(strict=True)
+    if names is None:
+        # The guest mounts only this conversation. Never follow a link to
+        # discover another checkout or use discovery as write authorization.
+        if request.get("action"):
+            raise ValueError("This workspace is read-only.")
+        names = {".": True}
+        with os.scandir(root) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 4096 or len(names) > 32:
+                    raise ValueError("Too many entries to inspect the workspace.")
+                if (entry.name != ".zentrale-tmp" and entry.is_dir(follow_symlinks=False)
+                        and (Path(entry.path) / ".git").exists()):
+                    names[entry.name] = True
     repositories = {}
     for name in names:
         repo = (root / name).resolve()
@@ -229,7 +242,7 @@ def changes(workspace, names, request):
                 and read_git(repo, "rev-parse", "--show-toplevel") == str(repo)):
             repositories[name] = repo
     if not repositories:
-        raise ValueError("No Git working tree is available in this project.")
+        raise ValueError("No Git working tree is available in this workspace.")
 
     result = {"files": [], "repositories": [], "truncated": False, "diff": None}
     requested = request.get("path", "")

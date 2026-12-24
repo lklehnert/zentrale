@@ -99,7 +99,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 - GPUI renders headings, formatted text, lists, quotations, links, tables
   and code in both chat types. Use /activity to inspect tool calls in the
   loaded history. File changes preserve both line numbers across pages of
-  80 lines. Regular chats also offer /jobs and /usage for request costs,
+  80 lines. Use /diff to inspect an existing checkout in a regular chat.
+  The VM exposes only that chat's directory, mounted read-only and offline.
+  Older workspaces retain revision-checked commit and push actions for editors.
+  Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. The Rust client uses `pulldown-cmark` with
   the default HTML and CLI features disabled. It renders HTML as inert text
   and never loads remote images automatically. The live preview enables

@@ -35,13 +35,7 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 
 	commandCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	var output string
-	if connection.localShortChatRoot != "" {
-		output, err = runLocalMicroVM(commandCtx, connection, machine, "run", attachments, invocation)
-	} else {
-		command := runMicroVMCommand(machine, invocation)
-		output, err = RunPipe(commandCtx, connection, command, attachments)
-	}
+	output, err := runChatInvocation(commandCtx, connection, machine, invocation, attachments)
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
 			return result, ErrShortChatShellTimeout
@@ -49,6 +43,24 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 		return result, err
 	}
 	return readShortChatShellResult(output)
+}
+
+// InspectChat runs the trusted review helper without a network or writeable
+// host mounts. It cannot create a missing chat directory or read a sibling.
+func InspectChat(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command string) (string, error) {
+	body := chatSandbox(chat, false, true) + "-- " + command
+	invocation, err := stageChat(ctx, connection, machine, scope, chat, body, "", false, false)
+	if err != nil {
+		return "", err
+	}
+	return runChatInvocation(ctx, connection, machine, invocation, nil)
+}
+
+func runChatInvocation(ctx context.Context, connection *Connection, machine domain.Machine, invocation string, input io.Reader) (string, error) {
+	if connection.localShortChatRoot != "" {
+		return runLocalMicroVM(ctx, connection, machine, "run", input, invocation)
+	}
+	return RunPipe(ctx, connection, runMicroVMCommand(machine, invocation), input)
 }
 
 func stageChat(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command, script string, protocol, network bool) (string, error) {
@@ -79,7 +91,7 @@ func stageChat(ctx context.Context, connection *Connection, machine domain.Machi
 // Git and its SSH stream use the same directory boundary as run_code.
 // Only the transport invocation can reach the network. Neither sees a key.
 func StartChatProtocol(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command string, network bool) (*Process, error) {
-	body := chatSandbox(chat, network) + "-- /bin/sh -c " + Quote(command)
+	body := chatSandbox(chat, network, false) + "-- /bin/sh -c " + Quote(command)
 	invocation, err := stageChat(ctx, connection, machine, scope, chat, body, "", true, network)
 	if err != nil {
 		return nil, err
@@ -133,26 +145,31 @@ func shortChatShellCommand(chat string, attachments bool) string {
 		body = "umask 077; tar -xf - -C /tmp/attachments --no-same-owner --no-same-permissions || exit 78\n"
 	}
 	body += "/bin/sh /run/zentrale-command 2>&1\nprintf '" + shortChatExitMarker + "%s\\n' \"$?\"\n"
-	return chatSandbox(chat, true) + "--ro-bind-data \"$ZENTRALE_SHORT_CHAT_SCRIPT_FD\" /run/zentrale-command -- /bin/sh -c " + Quote(body)
+	return chatSandbox(chat, true, false) + "--ro-bind-data \"$ZENTRALE_SHORT_CHAT_SCRIPT_FD\" /run/zentrale-command -- /bin/sh -c " + Quote(body)
 }
 
-func chatSandbox(chat string, network bool) string {
+func chatSandbox(chat string, network, inspect bool) string {
 	directory := Quote(ManagedGuestWorkspace + "/" + chat)
-	share := ""
-	if network {
-		share = "--share-net "
+	share, create, scratch := "", "", "[ ! -L .zentrale-tmp ] || exit 78\n"
+	mounts := "--ro-bind . /home/zentrale/project --tmpfs /tmp "
+	if !inspect {
+		if network {
+			share = "--share-net "
+		}
+		create = "mkdir -p -- " + directory + " && "
+		scratch += "mkdir -p -- .zentrale-tmp || exit 78\n" +
+			"[ ! -L .zentrale-tmp/attachments ] || exit 78\n"
+		mounts = "--bind . /home/zentrale/project --bind .zentrale-tmp /tmp --tmpfs /tmp/attachments "
 	}
 	return "umask 077\n" +
 		"if [ -L " + directory + " ]; then exit 78; fi\n" +
-		"mkdir -p -- " + directory + " && cd -- " + directory + " || exit 78\n" +
-		"[ \"$(pwd -P)\" = " + directory + " ] || exit 78\n" +
-		"[ ! -L .zentrale-tmp ] && mkdir -p -- .zentrale-tmp || exit 78\n" +
-		"[ ! -L .zentrale-tmp/attachments ] || exit 78\n" +
+		create + "cd -- " + directory + " || exit 78\n" +
+		"[ \"$(pwd -P)\" = " + directory + " ] || exit 78\n" + scratch +
 		"exec /usr/bin/bwrap --unshare-all " + share + "--die-with-parent --new-session --clearenv " +
 		"--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt/zentrale /opt/zentrale " +
 		"--symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 " +
 		"--dev /dev --proc /proc " +
 		"--setenv HOME /home/zentrale/project --setenv PATH /usr/local/bin:/opt/zentrale/bin:/home/zentrale/project/.local/bin:/home/zentrale/project/.cargo/bin:/usr/bin:/bin --setenv TMPDIR /tmp " +
-		"--bind . /home/zentrale/project --bind .zentrale-tmp /tmp --tmpfs /tmp/attachments " +
+		mounts +
 		"--tmpfs /home/zentrale/project/.zentrale-tmp --chdir /home/zentrale/project "
 }

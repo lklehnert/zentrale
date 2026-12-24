@@ -412,6 +412,41 @@ try {
     await page.locator("#apply").click();
     await expect(page.getByRole("dialog")).toBeHidden();
   };
+  // An unplaced chat must not provision a VM to read Git status.
+  await command("/diff");
+  await expect(page.getByRole("dialog")).toContainText(
+    "configured machine or pool",
+  );
+  await submitForm();
+  {
+    const review = "**/workspace-changes/" + first.id + "*";
+    const path = "repo/notes #1 & draft.txt";
+    await page.route(review, (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(route.request().method()).toBe("GET");
+      if (params.has("path")) {
+        expect(params.get("path")).toBe(path);
+        return route.fulfill({
+          json: { diff: { path, patch: "+<img src=x>", added: 1, removed: 0 } },
+        });
+      }
+      return route.fulfill({
+        json: {
+          files: [{ repository: "repo", path }],
+          repositories: [{ path: "repo", branch: "main", canPush: true }],
+        },
+      });
+    });
+    await command("/diff");
+    await page.getByRole("button", { name: path }).click();
+    await expect(page.locator("pre.patch")).toContainText("+<img src=x>");
+    await expect(page.locator("pre.patch img")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Push", exact: true }),
+    ).toHaveCount(0);
+    await submitForm();
+    await page.unroute(review);
+  }
   await command("/machine");
   await page
     .locator('[name="target"]')

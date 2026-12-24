@@ -3,7 +3,7 @@ use crate::patch::Coordinates;
 use forms::{append, load, rows, text};
 use web_sys::{Element, HtmlButtonElement};
 
-fn panel(title: &str) -> Element {
+pub(super) fn panel(title: &str) -> Element {
     let body = Form::new(title, "Schließen", "", json!({})).preview("section");
     body.set_class_name("preview activity");
     body
@@ -53,7 +53,7 @@ fn page(parent: &Element, patch: Rc<str>, mut start: usize, mut cursor: Coordina
     more.set_onclick(Some(action.unchecked_ref()));
 }
 
-fn diff(parent: &Element, change: &Value) {
+pub(super) fn diff(parent: &Element, change: &Value) {
     let title = format!(
         "{}   +{}  −{}",
         text(change, "path"),

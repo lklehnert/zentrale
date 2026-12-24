@@ -90,6 +90,9 @@ impl Workspace {
                     .save()
                 }));
         }
+        if !self.chat.archived && self.chat.permission == "reader" && self.chat.agent.is_some() {
+            bar = bar.child(button("Git-Änderungen", false, cx, Self::review));
+        }
         bar.child(button("Bisherige Ansicht", false, cx, |this| {
             this.classic()
         }))

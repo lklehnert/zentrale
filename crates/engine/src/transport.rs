@@ -461,3 +461,18 @@ extern "C" fn zentrale_humanizer(text: Text, context: Text, question: Text, deni
         _ => crate::humanizer::Decision::Withhold as u8,
     }
 }
+
+#[no_mangle]
+extern "C" fn zentrale_git_path(path: Text) -> bool {
+    path.read().is_some_and(crate::access::git_path)
+}
+
+#[no_mangle]
+extern "C" fn zentrale_review(request: Text, writable: bool) -> *mut c_char {
+    let Some(value) = request.read().and_then(|v| serde_json::from_str(v).ok()) else {
+        return owned("invalid Git request");
+    };
+    crate::access::review(&value, writable)
+        .err()
+        .map_or(std::ptr::null_mut(), owned)
+}

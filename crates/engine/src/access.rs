@@ -62,9 +62,74 @@ pub fn repositories(stored: &str, url: &str, remove: bool, writable: bool) -> Op
     serde_json::to_string(&list).ok()
 }
 
+pub fn git_path(path: &str) -> bool {
+    matches!(path, "" | ".")
+        || (path.len() <= 4096
+            && !path.contains('\0')
+            && path.split('/').all(|part| !matches!(part, "" | "." | "..")))
+}
+
+pub fn review(request: &serde_json::Value, writable: bool) -> Result<(), &'static str> {
+    let get = |key: &str| request[key].as_str().unwrap_or_default();
+    if !["path", "selected", "repository"]
+        .iter()
+        .all(|key| git_path(get(key)))
+    {
+        return Err("invalid Git path");
+    }
+    let action = get("action");
+    if action.is_empty() {
+        return Ok(());
+    }
+    if !writable || !matches!(action, "commit" | "push") {
+        return Err("invalid Git action");
+    }
+    let revision = get("revision");
+    if !get("path").is_empty()
+        || get("repository").is_empty()
+        || revision.len() != 64
+        || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("invalid Git action target");
+    }
+    let message = get("message");
+    if action == "commit"
+        && (message.trim().is_empty() || message.len() > 4000 || message.contains('\0'))
+    {
+        return Err("enter a commit message of up to 4000 bytes");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_is_read_only_without_write_access() {
+        use serde_json::json;
+        for path in [
+            "/etc/passwd",
+            "..",
+            "a/../b",
+            "./foo",
+            "folder//file",
+            "f\0",
+        ] {
+            assert!(review(&json!({"path":path}), true).is_err());
+        }
+        assert!(review(&json!({"path":"docs/a [2].txt"}), false).is_ok());
+        let mut r = json!({"action":"commit","repository":".","revision":"a".repeat(64),"message":"subject"});
+        assert!(review(&r, false).is_err());
+        assert!(review(&r, true).is_ok());
+        r["message"] = json!(" ");
+        assert!(review(&r, true).is_err());
+        r["action"] = json!("push");
+        assert!(review(&r, false).is_err());
+        assert!(review(&r, true).is_ok());
+        r["revision"] = json!("x".repeat(64));
+        assert!(review(&r, true).is_err());
+    }
+
     #[test]
     fn personal_machines_are_exclusive() {
         assert!(!target("alice", true, true, "bob"));

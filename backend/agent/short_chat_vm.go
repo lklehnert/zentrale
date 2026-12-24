@@ -162,7 +162,7 @@ func (engine *Engine) verifyShortChatVMOwner(chat domain.Agent) error {
 	var stored domain.Agent
 	if chat.ChatOwnerID == "" || chat.ProjectID != "" ||
 		engine.Store.Load("agent", chat.ID, &stored) != nil ||
-		stored.ChatOwnerID != chat.ChatOwnerID || stored.ExecutionTarget != chat.ExecutionTarget || stored.ProjectID != "" ||
+		stored.ChatOwnerID != chat.ChatOwnerID || stored.ExecutionTarget != chat.ExecutionTarget || stored.RequireVPN != chat.RequireVPN || stored.ProjectID != "" ||
 		stored.Role != "main" || stored.ParentID != "" {
 		return errors.New("short chat is unavailable")
 	}
