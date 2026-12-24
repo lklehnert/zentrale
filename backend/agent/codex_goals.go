@@ -58,6 +58,9 @@ func (turn *codexTurnProjection) syncCodexGoalAction(ctx context.Context, client
 	if local.Status == "cancelled" {
 		return client.Call(ctx, "thread/goal/clear", params, nil)
 	}
+	if native.Goal.Status != "active" && !resumeNativeGoal(native.Goal.Status, local.CodexResumeRequested) {
+		return nil // Let the thread report a completed or blocked goal.
+	}
 	// thread/resume echoes the pre-start state. It is not a request from
 	// the user to pause the durable goal.
 	turn.goal = *native.Goal
@@ -67,6 +70,10 @@ func (turn *codexTurnProjection) syncCodexGoalAction(ctx context.Context, client
 		return client.Call(ctx, "thread/goal/set", params, nil)
 	}
 	return nil
+}
+
+func resumeNativeGoal(status string, requested bool) bool {
+	return status == "paused" || status == "blocked" && requested
 }
 
 // Invoked after turn/start. Both resumed and replacement threads take their
@@ -85,7 +92,7 @@ func (turn *codexTurnProjection) restoreThreadGoal(ctx context.Context) error {
 	// An existing goal in this thread takes precedence, including a goal
 	// already created before a previous session stopped saving its state.
 	if native.Goal == nil || (native.Goal.id(turn.threadID) == local.ID &&
-		(native.Goal.Status == "paused" || (native.Goal.Status == "blocked" && local.CodexResumeRequested))) {
+		resumeNativeGoal(native.Goal.Status, local.CodexResumeRequested)) {
 		if native.Goal == nil {
 			params["objective"] = local.Objective
 		}

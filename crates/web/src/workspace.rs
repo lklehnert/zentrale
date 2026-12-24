@@ -12,6 +12,7 @@ extern "C" {
     fn navigate(path: &str);
     fn editor(agent: &str, left: f32, right: f32);
     fn compose(queue: bool);
+    fn download(agent: &str, file: &str);
 }
 
 const INDEX: &str = "{ projects(limit:500){ id name archived }
@@ -21,11 +22,18 @@ const PROJECT: &str = "query($project:String!, $agent:String) {
     conversationBootstrap(projectId:$project,agentId:$agent) {
       project { id name archived } agents { id name status role }
       agent { id name status role error } agentRunState { phase }
-      messages { id role content toolName } goal { objective status }
+      messages { id role content toolName attachments {id name} } goal { objective status }
+      questions { id title options mode status }
+      agentInputs { id text status deliveredAt }
     }}";
 const CHAT: &str = "query($id:String!) {
     agent(id:$id){ id name status role error } agentRunState(agentId:$id){ phase }
-    messages:recentMessages(agentId:$id){ id role content toolName }}";
+    questions(agentId:$id,limit:500){ id title options mode status }
+    agentInputs(agentId:$id){ id text status deliveredAt }
+    messages:recentMessages(agentId:$id){ id role content toolName attachments {id name} }}";
+const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
+const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
+    answerQuestion(id:$id,answer:$text,status:$status)}";
 const SUBMIT: &str = "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!){
     submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode){id}}";
 const STOP: &str = "mutation($agentId:String!){stopAgent(agentId:$agentId)}";
@@ -45,6 +53,7 @@ struct Workspace {
     route: Route,
     index: Index,
     chat: Conversation,
+    replying: Option<String>,
     live: Option<Frame>,
     error: Option<String>,
     offline: bool,
@@ -60,6 +69,7 @@ impl Workspace {
             "route" => {
                 self.route = Route::parse(data);
                 self.chat = Conversation::default();
+                self.replying = None;
                 self.error = None;
                 self.live = None;
                 self.menu = false;
@@ -88,6 +98,12 @@ impl Workspace {
                 }) {
                     self.live = None;
                 }
+                if !chat
+                    .open_questions()
+                    .any(|q| Some(&q.id) == self.replying.as_ref())
+                {
+                    self.replying = None;
+                }
                 self.chat = chat;
             }
             "frame" => self
@@ -101,7 +117,11 @@ impl Workspace {
             "connected" => self.offline = false,
             "send" => {
                 let args: Value = serde_json::from_str(data)?;
-                if self
+                if let Some(question) = self.replying.clone() {
+                    if args["agentId"] == format!("answer/{question}") {
+                        self.answer(&question, args["text"].as_str().unwrap_or_default());
+                    }
+                } else if self
                     .chat
                     .agent
                     .as_ref()
@@ -150,6 +170,16 @@ impl Workspace {
         navigate(&format!("/{}", self.route.path()));
     }
 
+    fn answer(&mut self, id: &str, text: &str) {
+        let status = if text.is_empty() {
+            "dismissed"
+        } else {
+            "answered"
+        };
+        let args = json!({"id": id, "text": text, "status": status});
+        self.request(ANSWER, &args.to_string());
+    }
+
     fn new_chat(&mut self) {
         self.request("mutation {createShortChat {id}}", "{}");
     }
@@ -159,6 +189,47 @@ impl Workspace {
             let args = json!({"project":project}).to_string();
             self.request(r#"mutation($project:String!){createAgent(projectId:$project,name:"Neue Unterhaltung"){id projectId}}"#, &args);
         }
+    }
+
+    fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = question.id.clone();
+        let mut card =
+            div()
+                .id(SharedString::from(id.clone()))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_shrink_0()
+                .p_4()
+                .rounded_lg()
+                .bg(rgb(TINT))
+                .child(div().text_sm().text_color(rgb(TEAL)).child(
+                    if question.mode == "advisory" {
+                        "Rückfrage · Arbeit läuft weiter"
+                    } else {
+                        "Antwort erforderlich"
+                    },
+                ))
+                .child(question.title.clone());
+        for option in &question.options {
+            let (id, value) = (id.clone(), option.clone());
+            card = card.child(button(value.clone(), false, cx, move |this| {
+                this.answer(&id, &value)
+            }));
+        }
+        let reply = id.clone();
+        card.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(button("Eigene Antwort", true, cx, move |this| {
+                    this.replying = Some(reply.clone())
+                }))
+                .child(button("Verwerfen", false, cx, move |this| {
+                    this.answer(&id, "")
+                })),
+        )
     }
 
     fn row(&self, item: &Item, route: Route, cx: &mut Context<Self>) -> impl IntoElement {
@@ -283,13 +354,15 @@ fn section(label: &'static str) -> impl IntoElement {
 }
 
 fn button(
-    label: &'static str,
+    label: impl Into<SharedString>,
     primary: bool,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
 ) -> impl IntoElement {
+    let label = label.into();
     div()
-        .id(label)
+        .id(label.clone())
+        .max_w_full()
         .flex()
         .items_center()
         .justify_center()
@@ -333,7 +406,11 @@ impl Render for Workspace {
         let id = agent.map(|a| a.id.as_str()).unwrap_or("");
         let archived = self.chat.project.as_ref().is_some_and(|p| p.archived);
         let writable = !archived && agent.is_some_and(|a| a.role == "main");
-        let queue = !narrow && agent.is_some_and(|a| a.status == "running");
+        let reply = self
+            .chat
+            .open_questions()
+            .find(|q| Some(&q.id) == self.replying.as_ref());
+        let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let mut title = agent
             .map(|a| a.name.clone())
             .unwrap_or_else(|| "Unterhaltungen".into());
@@ -473,6 +550,19 @@ impl Render for Workspace {
                 }
                 _ => {}
             }
+            for file in &m.attachments {
+                let (owner, key) = (id.to_string(), file.id.clone());
+                history = history.child(
+                    div()
+                        .id(SharedString::from(format!("{}/{key}", m.id)))
+                        .child(button(
+                            format!("Download · {}", file.name),
+                            false,
+                            cx,
+                            move |_| download(&owner, &key),
+                        )),
+                );
+            }
         }
         if let Some(frame) = &self.live {
             history = history.child(message("Zentrale", &frame.text, false));
@@ -483,11 +573,45 @@ impl Render for Workspace {
         {
             history = history.child(div().px_4().text_color(rgb(0xad402b)).child(e.clone()));
         }
+        if writable {
+            for input in self.chat.agent_inputs.iter().filter(|i| i.waiting()) {
+                let args = json!({"agentId":id, "id":input.id}).to_string();
+                history = history.child(
+                    div()
+                        .id(SharedString::from(input.id.clone()))
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .p_2()
+                        .bg(rgb(TINT))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(format!("Wartet · {}", input.text)),
+                        )
+                        .child(button("Entfernen", false, cx, move |this| {
+                            this.request(CANCEL, &args)
+                        })),
+                );
+            }
+            for question in self.chat.open_questions() {
+                history = history.child(self.question(question, cx));
+            }
+        }
         area = area.child(history);
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let show_editor = writable && !(narrow && sidebar);
+        let target = reply.map(|q| format!("answer/{}", q.id));
         editor(
-            if show_editor { id } else { "" },
+            if show_editor {
+                target.as_deref().unwrap_or(id)
+            } else {
+                ""
+            },
             wide_sidebar + 22.,
             if queue { 226. } else { 118. },
         );
@@ -504,40 +628,50 @@ impl Render for Workspace {
                 _ if agent.is_some_and(|a| a.status == "running") => "Zentrale arbeitet …",
                 _ => "",
             };
-            area = area
-                .child(
-                    div()
-                        .mx_4()
-                        .py_1()
-                        .text_sm()
-                        .text_color(rgb(MUTED))
-                        .child(status),
-                )
-                .child(
-                    div()
-                        .h(px(74.))
-                        .mx_4()
-                        .mb_4()
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .items_center()
-                        .bg(rgb(WHITE))
-                        .border_1()
-                        .border_color(rgb(LINE))
-                        .rounded_lg()
-                        .px_3()
-                        .gap_2()
-                        .when(queue, |d| {
-                            d.child(button("Einreihen", false, cx, |_| compose(true)))
-                        })
-                        .child(button(
-                            if self.busy { "…" } else { "Senden" },
-                            true,
-                            cx,
-                            |_| compose(false),
-                        )),
-                );
+            let hint = div().mx_4().py_1().text_sm().text_color(rgb(MUTED));
+            let hint = if let Some(q) = reply {
+                hint.flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(q.title.clone()),
+                    )
+                    .child(button("Zur Nachricht", false, cx, |this| {
+                        this.replying = None
+                    }))
+            } else {
+                hint.child(status)
+            };
+            area = area.child(hint).child(
+                div()
+                    .h(px(74.))
+                    .mx_4()
+                    .mb_4()
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .items_center()
+                    .bg(rgb(WHITE))
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .rounded_lg()
+                    .px_3()
+                    .gap_2()
+                    .when(queue, |d| {
+                        d.child(button("Einreihen", false, cx, |_| compose(true)))
+                    })
+                    .child(button(
+                        if self.busy { "…" } else { "Senden" },
+                        true,
+                        cx,
+                        |_| compose(false),
+                    )),
+            );
         }
         div()
             .size_full()

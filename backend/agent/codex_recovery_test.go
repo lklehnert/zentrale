@@ -68,7 +68,7 @@ func TestCodexResumesProjectAfterExecutorExit(t *testing.T) {
 		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 4, vmInterrupted: true})
 	})
 	t.Run("stop cancels the retry wait", func(t *testing.T) {
-		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 2, vmInterrupted: true, stopDuringWait: true})
+		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, vmInterrupted: true, stopDuringWait: true})
 	})
 	t.Run("recovers after the App Server exits", func(t *testing.T) {
 		testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, dropAppServer: true})
@@ -96,12 +96,17 @@ func TestConversationRecoversUnknownProviderError(t *testing.T) {
 	}
 }
 
+func TestSteeringWakesAWaitingConversation(t *testing.T) {
+	testCodexExecutorRecovery(t, executorRecoveryCase{interruptions: 1, providerFailure: true, steerDuringWait: true})
+}
+
 type executorRecoveryCase struct {
 	providerFailure bool
 	shortChat       bool
 	interruptions   int32
 	vmInterrupted   bool
 	stopDuringWait  bool
+	steerDuringWait bool
 	followGoal      bool
 	dropAppServer   bool
 }
@@ -209,7 +214,12 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 	if test.shortChat {
 		record = createTestShortChat(t, engine, addTestChatUser(t, engine, "recover-short-chat"))
 	}
+	if test.stopDuringWait || test.steerDuringWait {
+		// Only the new instruction or the stop can end this wait.
+		engine.retryWait = func(time.Duration) <-chan time.Time { return nil }
+	}
 	const prompt = "Continue the fixture project."
+	const steer = "Please include the new instruction."
 	const answer = "Recovered and finished the fixture."
 	const progress = "The first stage is done."
 	var firstThread atomic.Value
@@ -231,7 +241,13 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 		interrupt := step <= initialInterruptions || test.followGoal && step >= initialInterruptions+3
 		if step > 1 && (!test.followGoal || step == initialInterruptions+1) {
 			last := request.Messages[len(request.Messages)-1].Content
-			if !strings.Contains(last, "[Zentrale continuation]") || !strings.Contains(last, prompt) {
+			// A steer supplies the latest input. The original task must
+			// still be present in the resumed thread's history.
+			if test.steerDuringWait {
+				if !strings.Contains(last, steer) || !strings.Contains(JSON(request.Messages), prompt) {
+					t.Errorf("request %d lost the task or the new direction", step)
+				}
+			} else if !strings.Contains(last, "[Zentrale continuation]") || !strings.Contains(last, prompt) {
 				t.Errorf("request %d lost the interrupted work's context", step)
 			}
 		}
@@ -306,6 +322,12 @@ func testCodexExecutorRecovery(t *testing.T, test executorRecoveryCase) {
 	}
 	for range wantExecutions - 1 {
 		waitForPhase("retrying_turn")
+	}
+	if test.steerDuringWait {
+		if err := engine.Prompt(record.ID, steer); err != nil {
+			t.Fatal(err)
+		}
+		wantMessages = []string{prompt, steer, answer}
 	}
 	if test.shortChat {
 		wantExecutions = 0

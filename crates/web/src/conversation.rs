@@ -70,6 +70,40 @@ pub struct Conversation {
     pub agent_run_state: Option<Run>,
     pub goal: Option<Goal>,
     pub project: Option<Item>,
+    pub questions: Vec<Question>,
+    pub agent_inputs: Vec<Instruction>,
+}
+
+#[derive(Deserialize)]
+pub struct Question {
+    pub id: String,
+    pub title: String,
+    pub mode: String,
+    pub status: String,
+    pub options: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instruction {
+    pub id: String,
+    pub text: String,
+    pub status: String,
+    pub delivered_at: String,
+}
+
+impl Instruction {
+    pub fn waiting(&self) -> bool {
+        matches!(self.status.as_str(), "queued" | "pending")
+            || (matches!(self.status.as_str(), "paused" | "blocked")
+                && self.delivered_at.starts_with("0001-"))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +124,7 @@ pub struct Message {
     pub role: String,
     pub content: String,
     pub tool_name: Option<String>,
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Deserialize, Default)]
@@ -106,6 +141,10 @@ pub struct Frame {
 }
 
 impl Conversation {
+    pub fn open_questions(&self) -> impl Iterator<Item = &Question> {
+        self.questions.iter().filter(|q| q.status == "open")
+    }
+
     pub fn receive(&self, visible: &mut Option<Frame>, frame: Frame) {
         if self.agent.as_ref().map(|a| &a.id) != Some(&frame.agent_id)
             || !frame.reasoning.is_empty()
@@ -228,6 +267,42 @@ mod tests {
             },
         );
         assert!(live.is_none());
+    }
+
+    #[test]
+    fn only_open_questions_and_undelivered_instructions_need_actions() {
+        let chat: Conversation = serde_json::from_str(
+            r#"{
+          "messages":[{"attachments":[{"id":"zip","name":"paper.zip"}]}],
+          "questions": [
+            {"id":"1","title":"First","mode":"advisory","status":"answered","options":[]},
+            {"id":"2","title":"Second","mode":"blocking","status":"open","options":["Yes"]}
+          ],
+          "agentInputs": [
+            {"id":"a","text":"pending","status":"pending","deliveredAt":"0001-01-01"},
+            {"id":"b","text":"stopped","status":"paused","deliveredAt":"2026-01-01"},
+            {"id":"c","text":"waiting","status":"blocked","deliveredAt":"0001-01-01"},
+            {"id":"d","text":"queued","status":"queued","deliveredAt":"0001-01-01"}
+          ]
+        }"#,
+        )
+        .unwrap();
+        let questions: Vec<_> = chat.open_questions().map(|q| q.id.as_str()).collect();
+        let waiting: Vec<_> = chat
+            .agent_inputs
+            .iter()
+            .filter(|i| i.waiting())
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(questions, ["2"]);
+        assert_eq!(waiting, ["a", "c", "d"]);
+        let question = chat.open_questions().next().unwrap();
+        assert_eq!(question.mode, "blocking");
+        assert_eq!(question.title, "Second");
+        assert_eq!(question.options, ["Yes"]);
+        assert_eq!(chat.agent_inputs[0].text, "pending");
+        let file = &chat.messages[0].attachments[0];
+        assert_eq!((file.id.as_str(), file.name.as_str()), ("zip", "paper.zip"));
     }
 
     #[test]

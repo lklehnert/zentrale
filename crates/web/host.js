@@ -31,11 +31,26 @@ export function navigate(path) {
   else location.assign(path);
 }
 
+export function download(agent, file) {
+  const link = document.createElement("a");
+  link.href =
+    "/attachments/" +
+    encodeURIComponent(agent) +
+    "/" +
+    encodeURIComponent(file) +
+    "?download=1";
+  link.download = "";
+  link.click();
+}
+
 export function editor(agent, left, right) {
   if (active !== agent) {
     if (active) drafts.set(active, input.value);
     input.value = drafts.get(agent) ?? "";
     active = agent;
+    input.placeholder = active.startsWith("answer/")
+      ? "Eigene Antwort …"
+      : "Nachricht schreiben …";
   }
   input.hidden = !agent;
   input.style.left = left + "px";
@@ -72,11 +87,14 @@ export async function mutate(query, variables) {
     const body = await r.json();
     if (body.errors?.length) throw new Error(body.errors[0].message);
     if (!r.ok || !body.data) throw new Error("HTTP " + r.status);
-    if (body.data.submitInput?.id === args.id && args.id) {
-      if (active === args.agentId && input.value === args.text)
-        input.value = "";
-      if (drafts.get(args.agentId) === args.text) drafts.delete(args.agentId);
-      receipts.delete(args.agentId);
+    if (
+      (body.data.submitInput?.id === args.id && args.id) ||
+      body.data.answerQuestion
+    ) {
+      const owner = args.agentId ?? "answer/" + args.id;
+      if (active === owner && input.value === args.text) input.value = "";
+      if (drafts.get(owner) === args.text) drafts.delete(owner);
+      receipts.delete(owner);
     }
     receive("done", JSON.stringify(body.data));
   } catch (error) {

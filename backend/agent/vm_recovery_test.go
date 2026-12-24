@@ -57,28 +57,23 @@ func TestRepositoryPreparationRecoversAnInterruptedCredentialCleanup(t *testing.
 				return 0
 			})
 			check := engine.CheckAgentConnection(context.Background(), main.ID)
-			wantAttempts := int32(1)
-			if status == 77 {
-				wantAttempts = 2
-			}
-			if check.Connected != (status == 77) || cleanups.Load() != wantAttempts || stops.Load() != 0 {
+			if !check.Connected || cleanups.Load() != 2 || stops.Load() != 0 {
 				t.Fatalf("connected=%v cleanups=%d stops=%d error=%s", check.Connected, cleanups.Load(), stops.Load(), check.Error)
 			}
 		})
 	}
 }
 
-func TestVMPreflightRetriesOnlyRecognizedStartupFailures(t *testing.T) {
+func TestVMPreflightRetriesIndependentlyOfReasonAndExitCode(t *testing.T) {
 	for _, test := range []struct {
 		reason string
 		status int
-		retry  bool
 	}{
-		{"package_install_timeout", 76, true},
-		{"package_install_failed", 76, true},
-		{"startup_timeout", 76, true},
-		{"unknown_failure", 76, false},
-		{"package_install_timeout", 1, false},
+		{"package_install_timeout", 76},
+		{"package_install_failed", 76},
+		{"startup_timeout", 76},
+		{"unknown_failure", 76},
+		{"package_install_timeout", 1},
 	} {
 		t.Run(fmt.Sprintf("%s/exit%d", test.reason, test.status), func(t *testing.T) {
 			var prepares atomic.Int32
@@ -106,11 +101,7 @@ func TestVMPreflightRetriesOnlyRecognizedStartupFailures(t *testing.T) {
 				return 0
 			})
 			check := engine.CheckAgentConnection(context.Background(), main.ID)
-			expected := int32(1)
-			if test.retry {
-				expected = 2
-			}
-			if check.Connected != test.retry || prepares.Load() != expected {
+			if !check.Connected || prepares.Load() != 2 {
 				t.Fatalf("connected=%v prepares=%d error=%s", check.Connected, prepares.Load(), check.Error)
 			}
 		})
