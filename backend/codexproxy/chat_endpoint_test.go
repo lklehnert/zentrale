@@ -252,7 +252,9 @@ func TestRedPillPreviewScopeAndVerificationFailure(t *testing.T) {
 func startFixtureChat(t *testing.T, model string) (context.Context, *Client) {
 	t.Helper()
 	codextest.Require(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	// t.Context is cancelled before cleanup. Keep the socket alive until
+	// client.Close has waited for the worker to flush its home directory.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	t.Cleanup(cancel)
 	dir := t.TempDir()
 	t.Setenv("ZENTRALE_INFERENCE_DIR", dir)
@@ -284,7 +286,7 @@ print(json.dumps({"status":200,"result":{"choices":[{"message":message}],"usage"
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { client.Close() })
+	t.Cleanup(client.Close)
 	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
 	if err != nil || strings.Contains(string(data), "fixture-only-key") || strings.Contains(string(data), "api.lebrel.ai") {
 		t.Fatal("invalid local configuration", err)
