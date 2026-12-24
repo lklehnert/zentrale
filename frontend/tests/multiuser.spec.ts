@@ -186,8 +186,7 @@ test("an admin can configure the short-chat VM target and retention", async ({
   await expect(lifetime).toHaveValue("7");
   await retention.fill("60");
   await lifetime.fill("14");
-  await target.click();
-  await page.getByRole("option", { name: "Zentrale (lokal)" }).click();
+  await target.selectOption({ label: "Zentrale (lokal)" });
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect(dialog).not.toBeVisible();
 
@@ -195,7 +194,7 @@ test("an admin can configure the short-chat VM target and retention", async ({
   await configure.click();
   await expect(retention).toHaveValue("60");
   await expect(lifetime).toHaveValue("14");
-  await expect(target).toContainText("Zentrale (lokal)");
+  await expect(target.locator("option:checked")).toHaveText("Zentrale (lokal)");
   await graphql(
     page.request,
     'mutation{saveShortChatSettings(input:{retentionDays:45,vmLifetimeDays:7,vmTarget:"disabled"}){retentionDays vmLifetimeDays vmTarget}}',

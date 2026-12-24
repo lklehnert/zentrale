@@ -111,12 +111,12 @@ export function Settings({ admin }: { admin: boolean }) {
   );
 }
 
-export function AdminSettings({ oidc }: { oidc: boolean }) {
+export function AdminSettings() {
   const sections: [SettingsSection, ...SettingsSection[]] = [
     {
       id: "accounts",
       label: "Konten",
-      content: <AccountSettings oidc={oidc} />,
+      content: <AccountSettings />,
     },
     { id: "models", label: "Modelle", content: <ModelPresetSettings /> },
     {

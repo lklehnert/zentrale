@@ -42,7 +42,7 @@ export class API {
         clearTimeout(timeout);
       }
     },
-    () => this.notifyListeners(),
+    () => this.invalidateQueries(),
   );
 
   readonly connection = new ConnectionMonitor(
@@ -273,7 +273,7 @@ export class API {
     } else {
       this.reconnectNow();
     }
-    this.notifyListeners();
+    this.invalidateQueries();
   };
 
   reloadWhenReachable = async () => {
@@ -292,7 +292,7 @@ export class API {
     location.reload();
   };
 
-  private notifyListeners() {
+  invalidateQueries() {
     this.version++;
     this.listeners.forEach((fn) => fn());
   }
@@ -367,7 +367,7 @@ export class API {
         // user action, not a live-update fallback or a periodic health probe.
         await this.bootstrapSession();
       }
-      if (options.refresh !== false) this.notifyListeners();
+      if (options.refresh !== false) this.invalidateQueries();
 
       if (options.announce !== false)
         window.dispatchEvent(

@@ -31,11 +31,7 @@ test("admin switches web providers without reusing or revealing API keys", async
   const key = modal.locator('input[type="password"]');
   const save = modal.getByRole("button", { name: "Speichern", exact: true });
   async function select(label: string) {
-    await modal
-      .locator('[data-field="provider"] button:visible')
-      .first()
-      .click();
-    await page.getByRole("option", { name: label, exact: true }).click();
+    await modal.getByLabel("Suchanbieter").selectOption({ label });
   }
   try {
     await open.click();
@@ -53,6 +49,7 @@ test("admin switches web providers without reusing or revealing API keys", async
     });
     await key.fill("fixture-tinfoil");
     await save.click();
+    await expect(modal).toBeHidden();
     await expect(area).toContainText("Tinfoil · TEE");
     await page.setViewportSize({ width: 390, height: 844 });
     await open.click();
@@ -64,6 +61,7 @@ test("admin switches web providers without reusing or revealing API keys", async
     });
     await key.fill("fixture-parallel");
     await save.click();
+    await expect(modal).toBeHidden();
     await expect(area).toContainText("Parallel · EU");
     expect((await request(read)).webSettings).toEqual({
       provider: "parallel",
@@ -74,12 +72,14 @@ test("admin switches web providers without reusing or revealing API keys", async
     await select("Tinfoil · TEE");
     await expect(key).toHaveValue("");
     await save.click();
+    await expect(modal).toBeHidden();
     await expect(area).toContainText("Tinfoil · TEE");
     await open.click();
     await select("Automatisch");
     await modal.getByText("Gespeicherten Parallel-Schlüssel löschen").click();
     await modal.getByText("Gespeicherten Tinfoil-Schlüssel löschen").click();
     await save.click();
+    await expect(modal).toBeHidden();
     await expect(area).toContainText("Automatisch");
     expect((await request(read)).webSettings).toEqual(initial);
   } finally {

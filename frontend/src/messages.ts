@@ -48,13 +48,10 @@ export const english: Record<string, string> = {
     "The stored WireGuard profile and its keys will be deleted.",
   "Privater Kurzchat": "Private short chat",
   "Private Chats konfigurieren": "Configure private chats",
-  "Privates Standardmodell": "Default private model",
-  "Privater Suchanbieter": "Private search provider",
   "Jetzt löschen": "Delete now",
   "Datei anhängen": "Attach file",
   "Private Nachricht": "Private message",
   Suche: "Search",
-  Deaktivieren: "Disable",
   "Für private Chats muss die Administration zuerst ein Standardmodell auswählen.":
     "An administrator must select a default model for private chats first.",
   "Der private Chat ist derzeit nicht verfügbar.":
@@ -70,23 +67,11 @@ export const english: Record<string, string> = {
     "Connect to this share directly without the VPN (including DNS)",
   "Verlauf nur im RAM. Beim Schließen, bei Verbindungsverlust oder nach 30 Minuten ohne Aktivität wird alles verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.":
     "History stays in RAM. Closing the chat, losing the connection or 30 minutes of inactivity discards the session. Model and search providers may process the data you send.",
-  "Dieses Modell wird für private Chats aller Benutzer freigegeben. Ohne Auswahl bleiben private Chats deaktiviert. Es gibt keinen automatischen Anbieterwechsel.":
-    "This model is available for private chats for all users. Private chats stay disabled until a model is selected. Providers never switch automatically.",
   "Websuche und Seitenabruf": "Web search and page retrieval",
   "Websuche konfigurieren": "Configure web search",
   Suchanbieter: "Search provider",
   "Gilt für Kurzchats und Projektagenten ab der nächsten Nachricht. Ein fest gewählter Dienst ersetzt die Websuche des Modells. Bei Fehlern findet kein Anbieterwechsel statt.":
     "Applies to short chats and project agents from the next message. Selecting a service replaces the model’s web search. Errors never switch providers.",
-  "Nutzt die Websuche des Modellanbieters, falls verfügbar. Andernfalls sucht die Zentrale mit den eingerichteten Suchdiensten und ruft Webseiten direkt ab.":
-    "Use the model provider’s web search when available. Otherwise, Zentrale uses the configured search services and retrieves pages directly.",
-  "Parallel verarbeitet Suchanfragen und Seitenabrufe am EU-Endpunkt ohne Speicherung der Inhalte (ZDR). Beim Abruf können URLs die EU verlassen.":
-    "Parallel processes searches and page requests at its EU endpoint with zero data retention (ZDR). Page URLs may leave the EU during retrieval.",
-  "Verschlüsselt bis zur geprüften TEE. Exa erhält gefilterte Suchbegriffe, Context.dev die vollständigen URLs. Der Filter für persönliche Daten gilt nur für Suchbegriffe.":
-    "Encrypted to the verified TEE. Exa receives filtered search terms and Context.dev receives full URLs. Only search terms are screened for personal data.",
-  "Parallel-API-Schlüssel": "Parallel API key",
-  "Tinfoil-API-Schlüssel": "Tinfoil API key",
-  "Gespeicherten Parallel-Schlüssel löschen": "Delete stored Parallel key",
-  "Gespeicherten Tinfoil-Schlüssel löschen": "Delete stored Tinfoil key",
   "Kurzchats per E-Mail": "Short chats by email",
   Deaktiviert: "Disabled",
   "E-Mails von zugelassenen Absendern starten einen privaten Kurzchat. Die Antwort und bereitgestellte Dateien gehen an die Absenderadresse.":
@@ -373,11 +358,6 @@ export const english: Record<string, string> = {
   "Dataset-Uploads erlauben": "Allow dataset uploads",
   "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.":
     "For uploads, enable write-repos and contribute-repos in the Hugging Face app and sign in again.",
-  "Zentrale (lokal)": "Zentrale (local)",
-  "Pool: {name}": "Pool: {name}",
-  "VM-Ziel für Kurzchats": "Short chat VM target",
-  "Die MicroVM startet erst beim ersten Befehl.":
-    "The MicroVM starts with the first command.",
   "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.":
     "Choose where short chats run commands when needed and how long their data is kept.",
   "Datei bereitstellen": "Deliver file",
@@ -576,17 +556,8 @@ export const english: Record<string, string> = {
   "Dateifreigabe wird durchsucht …": "Searching file share …",
   "Wissensbasis wird durchsucht …": "Searching knowledge base …",
   "Systemprompt ergänzen": "Extend system prompt",
-  "Zusätzliche Anweisungen für Kurzchats": "Additional short-chat instructions",
-  "Diese Anweisungen werden dem Systemprompt aller Kurzchats hinzugefügt.":
-    "These instructions are added to the system prompt for all short chats.",
   Wissensbasis: "Knowledge base",
   "Wissensbasis verwalten": "Manage knowledge base",
-  "PDFs mit Text, Markdown und Textdateien werden für alle Kurzchats durchsuchbar.":
-    "PDFs with text, Markdown and plain text files become searchable in all short chats.",
-  "Datei zur Wissensbasis hinzufügen": "Add file to knowledge base",
-  "Die Datei konnte nicht indexiert werden.": "The file could not be indexed.",
-  "Noch keine Nachschlagewerke": "No references yet",
-  "Nachschlagewerk entfernen": "Remove reference",
   "Datei wird gelesen …": "Reading file …",
   "Datei wird bereitgestellt …": "Delivering file …",
   "Text wird umformuliert …": "Rewriting text …",

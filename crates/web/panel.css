@@ -123,3 +123,7 @@ html.dark #panel :is(input, select, textarea, button[type="button"]) {
   border-color: #557266;
 }
 html.dark #panel #problem { color: #ffafac; }
+
+#panel [hidden] { display: none; }
+#panel .document { display: flex; align-items: center; gap: .75rem; margin-block: .6rem; }
+#panel .document a { flex: 1; overflow-wrap: anywhere; text-decoration: underline; }

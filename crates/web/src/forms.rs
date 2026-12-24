@@ -22,6 +22,7 @@ pub(crate) fn panel() -> HtmlDialogElement {
 
 pub fn mount() {
     // All dynamic labels and values go through DOM properties.
+    panel().set_return_value("");
     panel().set_inner_html(include_str!("../panel.html"));
     element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
 }
@@ -35,6 +36,7 @@ thread_local! { static DISMISSED: std::cell::Cell<u64> = const { std::cell::Cell
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = close_panel)]
 pub fn close() {
     DISMISSED.set(DISMISSED.get().wrapping_add(1));
+    let _ = panel().remove_attribute("data-loading");
     panel().close();
     panel().set_oncancel(None);
     element("dismiss")
@@ -59,7 +61,7 @@ pub struct Form {
     action: &'static str,
     query: &'static str,
     variables: Value,
-    controls: Element,
+    pub(crate) controls: Element,
     fields: Vec<(&'static str, &'static str, Vec<Value>)>,
 }
 
@@ -108,19 +110,33 @@ impl Form {
     }
 
     pub fn secondary(self, label: &str, action: impl Fn() + 'static) -> Self {
-        let button: HtmlButtonElement = append(&self.controls, "button", label).unchecked_into();
+        Self::button(&self.controls, label, move || {
+            close();
+            action()
+        });
+        self
+    }
+
+    pub fn button(parent: &Element, label: &str, action: impl Fn() + 'static) {
+        let button: HtmlButtonElement = append(parent, "button", label).unchecked_into();
         button.set_type("button");
         let click = Closure::<dyn Fn()>::new(move || {
             if !element("apply")
                 .unchecked_into::<HtmlButtonElement>()
                 .disabled()
             {
-                close();
                 action()
             }
         });
         button.set_onclick(Some(click.into_js_value().unchecked_ref()));
-        self
+    }
+
+    pub fn control<T: JsCast>(&self, name: &str) -> T {
+        self.controls
+            .query_selector(&format!("[name='{name}']"))
+            .unwrap()
+            .unwrap()
+            .unchecked_into()
     }
 
     pub fn readonly(self, label: &str, key: &str) -> Self {
@@ -164,6 +180,7 @@ impl Form {
         let typ = match kind.trim_end_matches('?') {
             "current-password" | "new-password" => "password",
             "username" | "blank" | "list" => "text",
+            "days" | "tokens" | "cost" => "number",
             other => other,
         };
         for (attr, v) in [
@@ -181,8 +198,17 @@ impl Form {
             input.set_attribute("checked", "").unwrap();
         }
         if typ == "number" {
-            input.set_attribute("min", "0").unwrap();
-            input.set_attribute("step", "any").unwrap();
+            let (min, max, step) = match kind {
+                "days" => ("1", Some("3650"), "1"),
+                "tokens" => ("0", Some("2147483647"), "1"),
+                "cost" => ("0", None, "0.01"),
+                _ => ("0", None, "any"),
+            };
+            input.set_attribute("min", min).unwrap();
+            input.set_attribute("step", step).unwrap();
+            if let Some(max) = max {
+                input.set_attribute("max", max).unwrap();
+            }
         }
 
         let autocomplete = match kind.trim_end_matches('?') {
@@ -320,7 +346,9 @@ impl Form {
                         .collect(),
                 ),
                 "checkbox" => Value::Bool(data.has(name)),
-                "number" | "number?" => Value::Number(raw.parse().map_err(|_| "Ungültige Zahl")?),
+                "number" | "number?" | "days" | "tokens" | "cost" => {
+                    Value::Number(raw.parse().map_err(|_| "Ungültige Zahl")?)
+                }
                 _ => Value::String(raw),
             };
             if name == "confirm" {
@@ -353,20 +381,37 @@ impl Form {
         self.show(|_| {});
     }
 
-    pub fn upload(self, path: &'static str, accept: &str, done: impl Fn(Value) + 'static) {
+    pub fn upload(self, label: &str, path: &'static str, accept: &str, done: impl Fn() + 'static) {
         let picker: web_sys::HtmlInputElement =
             append(&self.controls, "input", "").unchecked_into();
         picker.set_type("file");
-        picker.set_required(true);
+        picker.set_hidden(true);
         picker.set_accept(accept);
+        let change = Closure::<dyn Fn()>::new(|| {
+            let _ = element("fields")
+                .unchecked_into::<HtmlFormElement>()
+                .request_submit();
+        });
+        picker.set_onchange(Some(change.into_js_value().unchecked_ref()));
+        let input = picker.clone();
+        Self::button(&self.controls, label, move || input.click());
         self.execute(
             move |_| {
                 let file = picker.files().and_then(|files| files.item(0));
+                picker.set_value("");
                 async move {
-                    crate::browser::upload(path, &file.ok_or("Bitte eine Datei auswählen.")?).await
+                    let Some(file) = file else {
+                        return Ok(Value::Bool(false));
+                    };
+                    crate::browser::upload(path, &file).await?;
+                    Ok(Value::Bool(true))
                 }
             },
-            done,
+            move |uploaded| {
+                if uploaded == true {
+                    done()
+                }
+            },
         )
     }
 
@@ -409,6 +454,7 @@ impl Form {
         .into_js_value();
         dismiss.set_onclick(Some(cancel.unchecked_ref()));
         panel().set_oncancel(Some(cancel.unchecked_ref()));
+        let mutation = self.query.starts_with("mutation");
         let button: HtmlButtonElement = element("apply").unchecked_into();
         button.set_disabled(false);
         dismiss.set_disabled(false);
@@ -441,6 +487,9 @@ impl Form {
                 dismiss.set_disabled(false);
                 match reply {
                     Ok(data) => {
+                        if mutation {
+                            panel().set_return_value("saved");
+                        }
                         close();
                         done(data)
                     }
@@ -512,11 +561,13 @@ pub async fn account() -> Option<Value> {
 pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static) {
     let location = crate::browser::location();
     let scope = DISMISSED.get();
+    let _ = panel().set_attribute("data-loading", "");
     spawn_local(async move {
         let result = post(query, args).await;
         if scope != DISMISSED.get() || location != crate::browser::location() || panel().open() {
             return;
         }
+        let _ = panel().remove_attribute("data-loading");
         match result {
             Ok(data) => open(data),
             Err(error) => Form::new(

@@ -4,16 +4,6 @@ use super::*;
 use crate::browser::label;
 use forms::{rows, text};
 
-#[wasm_bindgen]
-pub fn workspace_dialog(id: &str, name: &str, share: bool, pending: bool) {
-    forms::mount();
-    if share {
-        members(id.into())
-    } else {
-        archive(id, name, pending)
-    }
-}
-
 impl Workspace {
     pub(super) fn share(&mut self) {
         if let Some(agent) = &self.chat.agent {
@@ -23,7 +13,11 @@ impl Workspace {
 }
 
 pub(super) fn archive(id: &str, name: &str, pending: bool) {
-    let title = format!("{} · {name}", label("Archivieren", "Archive"));
+    let title = if crate::browser::preference("zentrale-locale", "en") {
+        format!("Archive {name}")
+    } else {
+        format!("{name} archivieren")
+    };
     let action = if pending {
         label("Aufräumen wiederholen", "Retry cleanup")
     } else {
@@ -32,12 +26,12 @@ pub(super) fn archive(id: &str, name: &str, pending: bool) {
     Form::new(&title,action,"mutation($id:String!){archiveProject(projectId:$id)}",json!({"id":id}))
         .note(label("Laufende Unterhaltungen und Jobs werden gestoppt. Alle zugehörigen Unterhaltungen bleiben lesbar.",
                     "Running conversations and jobs will stop. All related conversations will remain readable."))
-        .note(label("Wenn alle Git-Arbeitskopien sauber sind, werden die VMs und Daten auf den Fernmaschinen entfernt.",
+        .note(label("Wenn alle Git-Arbeitskopien sauber sind, werden VMs und Projektdaten auf den Fernmaschinen entfernt.",
                     "Once all Git working copies are clean, the VMs and remote data will be removed."))
         .save()
 }
 
-fn members(id: String) {
+pub(super) fn members(id: String) {
     forms::load(
         "query($id:String!){projectMembers(projectId:$id){username name readOnly partial}}",
         json!({"id":id}),

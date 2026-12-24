@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::download_path;
+use forms::append;
 
 pub(super) fn open() {
     Form::new("Wissen und Dienste", "Weiter", "", json!({})).choose(
@@ -20,7 +20,7 @@ pub(super) fn open() {
     );
 }
 
-fn documents(offset: usize) {
+pub(in crate::workspace) fn documents(offset: usize) {
     const PAGE: usize = 25;
     load(
         "query($limit:Int!,$offset:Int!){shortChatDocuments(limit:$limit,offset:$offset){id name size}}",
@@ -32,57 +32,57 @@ fn documents(offset: usize) {
             } else {
                 offset
             };
-            let mut choices = vec![("Datei hinzufügen".to_owned(), Value::Null)];
-            choices.extend(docs.iter().take(PAGE).map(|d| {
-                (
-                    format!("{} · {} Bytes", text(d, "name"), d["size"]),
-                    d.clone(),
-                )
-            }));
+            let mut form=Form::new(label("Wissensbasis","Knowledge base"),label("Schließen","Close"),"",json!({}))
+                .note(label("PDFs mit Text, Markdown und Textdateien sind für alle Benutzer in regulären Chats durchsuchbar.",
+                    "PDFs with text, Markdown and text files are searchable by all users in regular conversations."));
+            if docs.is_empty() {
+                form = form.note(label(
+                    "Noch keine Nachschlagewerke",
+                    "No reference documents yet",
+                ));
+            }
+            for doc in docs.iter().take(PAGE) {
+                let id = text(doc, "id").to_owned();
+                if !valid_id(&id) {
+                    continue;
+                }
+                let name = text(doc, "name").to_owned();
+                let row = append(&form.controls, "div", "");
+                row.set_class_name("document");
+                let link = append(&row, "a", &name);
+                link.set_attribute("href", &format!("/short-chat-knowledge/{id}"))
+                    .unwrap();
+                link.set_attribute("download", &name).unwrap();
+                let kib = doc["size"].as_u64().unwrap_or_default().div_ceil(1024);
+                append(&row, "small", &format!("{kib} KiB"));
+                Form::button(&row, label("Entfernen", "Remove"), move || {
+                    forms::close();
+                    Form::new(
+                        label("Nachschlagewerk entfernen", "Remove reference"),
+                        label("Entfernen", "Remove"),
+                        "mutation($id:String!){deleteShortChatDocument(id:$id)}",
+                        json!({"id":id}),
+                    )
+                    .note(&name)
+                    .on_dismiss(move || documents(offset))
+                    .show(move |_| documents(back))
+                })
+            }
             if offset > 0 {
-                choices.push(("Zurück".to_owned(), json!(offset - PAGE)))
+                form = form.secondary(label("Zurück", "Back"), move || documents(offset - PAGE));
             }
             if docs.len() > PAGE {
-                choices.push(("Weiterblättern".to_owned(), json!(offset + PAGE)))
+                form = form.secondary(label("Weiter", "Next"), move || documents(offset + PAGE));
             }
-            Form::new("Wissensbasis", "Weiter", "", json!({}))
-                .note("Alle Nutzer können in regulären Chats auf diese Dokumente zugreifen.")
-                .choose("Dokument", choices, move |doc| {
-                    if doc.is_null() {
-                        return Form::new("Dokument hinzufügen", "Hochladen", "", json!({}))
-                            .note("PDF mit Text, Markdown oder Textdatei")
-                            .upload("/short-chat-knowledge", ".pdf,.md,.markdown,.txt", |_| {
-                                documents(0)
-                            });
-                    }
-                    if let Some(start) = doc.as_u64() {
-                        return documents(start as usize);
-                    }
-                    let id = text(&doc, "id").to_owned();
-                    if !valid_id(&id) {
-                        return;
-                    }
-                    let name = text(&doc, "name").to_owned();
-
-                    Form::new(&name, "Weiter", "", json!({})).choose(
-                        "Aktion",
-                        pick(&[("Herunterladen", "download"), ("Löschen", "delete")]),
-                        move |action| {
-                            if action == "download" {
-                                download_path(&format!("/short-chat-knowledge/{id}"))
-                            } else if action == "delete" {
-                                Form::new(
-                                    "Dokument für alle löschen?",
-                                    "Löschen",
-                                    "mutation($id:String!){deleteShortChatDocument(id:$id)}",
-                                    json!({"id":id}),
-                                )
-                                .note(&name)
-                                .show(move |_| documents(back))
-                            }
-                        },
-                    );
-                });
+            form.upload(
+                label(
+                    "Datei zur Wissensbasis hinzufügen",
+                    "Add file to knowledge base",
+                ),
+                "/short-chat-knowledge",
+                ".pdf,.md,.markdown,.txt",
+                || documents(0),
+            )
         },
     )
 }

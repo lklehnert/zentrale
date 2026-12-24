@@ -96,7 +96,7 @@ export default function App() {
           {page === "settings" && <Settings admin={admin} />}
           {page === "admin-settings" &&
             (admin ? (
-              <AdminSettings oidc={oidc} />
+              <AdminSettings />
             ) : (
               <Failure message={t("Nur für Administratoren verfügbar.")} />
             ))}

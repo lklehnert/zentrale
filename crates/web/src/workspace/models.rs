@@ -1,4 +1,5 @@
 use super::*;
+use crate::browser::label as tr;
 use forms::{load, rows, text};
 
 const SAVE: &str = "mutation($agent:String!,$role:String!,$choice:ModelChoiceInput!){
@@ -113,7 +114,8 @@ fn picker(data: Value, target: Value, project: String) {
             continue;
         }
         let label = format!(
-            "Katalog · {} · {}",
+            "{} · {} · {}",
+            tr("Katalog", "Catalog"),
             text(provider, "name"),
             trust(text(provider, "kind")).0
         );
@@ -127,64 +129,84 @@ fn picker(data: Value, target: Value, project: String) {
     }
     if private && !text(current, "modelId").is_empty() {
         options.push((
-            "Private Chats deaktivieren".to_owned(),
+            tr("Private Chats deaktivieren", "Disable private chats").to_owned(),
             json!({"disable":true}),
         ));
     }
     let title = match role {
-        "private" => "Private Chats",
+        "private" => tr("Private Chats", "Private chats"),
         "release" => "Modellfreigaben",
         "approver" => "Prüfmodell",
         _ => "Modell",
     };
     if options.is_empty() {
-        actions::inspect(title, "Keine Modelle für diese Auswahl verfügbar.");
+        actions::inspect(
+            title,
+            tr(
+                "Keine Modelle für diese Auswahl verfügbar.",
+                "No models are available for this selection.",
+            ),
+        );
         return;
     }
-    let mut form = Form::new(title, "Weiter", "", json!({}));
+    let mut form = Form::new(title, tr("Weiter", "Next"), "", json!({}));
     if admin {
         form = form
             .note("Gib ein Modell einmal frei. Alle können danach selbst den Denkaufwand wählen.");
     }
     if private {
         form = form.note(
-            "Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich.",
+            tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.", "All private chats use this model. An active VPN tunnel is required. The provider never changes automatically."),
         );
     }
     if !text(current, "modelId").is_empty() {
-        form = form.note(&format!("Aktuell · {}", text(current, "modelId")));
+        form = form.note(&format!(
+            "{} · {}",
+            tr("Aktuell", "Current"),
+            text(current, "modelId")
+        ));
     }
-    form.select("source", "Modell oder Katalog", options, &selection)
-        .show(move |mut args| {
-            let source = args["source"].take();
-            if source["disable"] == true {
-                Form::new(
-                    "Private Chats deaktivieren?",
-                    "Deaktivieren",
-                    PRIVATE,
-                    json!({"choice":{},"search":"off"}),
-                )
+    form.select(
+        "source",
+        tr("Modell oder Katalog", "Model or catalog"),
+        options,
+        &selection,
+    )
+    .show(move |mut args| {
+        let source = args["source"].take();
+        if source["disable"] == true {
+            Form::new(
+                tr("Private Chats deaktivieren?", "Disable private chats?"),
+                tr("Deaktivieren", "Disable"),
+                PRIVATE,
+                json!({"choice":{},"search":"off"}),
+            )
+            .save();
+        } else if source["auto"] == true {
+            let mut vars = target.clone();
+            vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
+            Form::new("Automatische Prüfung", "Übernehmen", SAVE, vars)
+                .note("Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.")
                 .save();
-            } else if source["auto"] == true {
-                let mut vars = target.clone();
-                vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
-                Form::new("Automatische Prüfung", "Übernehmen", SAVE, vars)
-                    .note("Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.")
-                    .save();
-            } else if source["modelId"].is_string() {
-                effort_form(target.clone(), &source);
-            } else {
-                search(&source, &project, target.clone());
-            }
-        });
+        } else if source["modelId"].is_string() {
+            effort_form(target.clone(), &source);
+        } else {
+            search(&source, &project, target.clone());
+        }
+    });
 }
 
 fn search(source: &Value, project: &str, mut target: Value) {
     let filter = json!({"project":project,"provider":source["id"],"offset":0});
     target["kind"] = source["kind"].clone();
-    Form::new("Modellkatalog", "Suchen", "", filter)
-        .field("search", "Name oder ID", "search", "")
-        .show(move |values| catalog(target.clone(), values));
+    Form::new(
+        tr("Modellkatalog", "Model catalog"),
+        tr("Suchen", "Search"),
+        "",
+        filter,
+    )
+    .field("search", tr("Name oder ID", "Name or ID"), "search", "")
+    .show(move |values| catalog(target.clone(), values));
 }
 
 const HUMANIZER: &str = "mutation($input:HumanizerSettingsInput!){setHumanizer(input:$input)}";
@@ -316,7 +338,10 @@ fn catalog(target: Value, filter: Value) {
     load(QUERY, filter.clone(), move |data| {
         let models = rows(&data, "models");
         if models.is_empty() {
-            actions::inspect("Modellkatalog", "Keine Treffer.");
+            actions::inspect(
+                tr("Modellkatalog", "Model catalog"),
+                tr("Keine Treffer.", "No results."),
+            );
             return;
         }
         let assurance = trust(text(&target, "kind")).0;
@@ -330,10 +355,13 @@ fn catalog(target: Value, filter: Value) {
             })
             .collect();
         if models.len() == 100 {
-            options.push(("Weitere Modelle …".to_owned(), Value::Null));
+            options.push((
+                tr("Weitere Modelle …", "More models …").to_owned(),
+                Value::Null,
+            ));
         }
-        Form::new("Modellkatalog", "Weiter", "", json!({})).choose(
-            "Modell",
+        Form::new(tr("Modellkatalog","Model catalog"), tr("Weiter","Next"), "", json!({})).choose(
+            tr("Modell","Model"),
             options,
             move |mut choice| {
                 if choice.is_null() {
@@ -367,12 +395,15 @@ fn catalog(target: Value, filter: Value) {
 pub(super) fn trust(kind: &str) -> (&'static str, u32) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
-        return ("TEE bis zum Gateway", 0x74531b);
+        return (tr("TEE bis zum Gateway", "TEE up to gateway"), 0x74531b);
     }
     if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
-        ("TEE-Prüfung erforderlich", TEAL)
+        (
+            tr("TEE-Prüfung erforderlich", "TEE verification required"),
+            TEAL,
+        )
     } else {
-        ("Kein TEE-Nachweis", 0x9b4424)
+        (tr("Kein TEE-Nachweis", "No TEE proof"), 0x9b4424)
     }
 }
 
@@ -406,13 +437,24 @@ impl Form {
 fn effort_form(mut target: Value, choice: &Value) {
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
     if target["role"] == "private" {
-        Form::new("Private Chats","Speichern",PRIVATE,json!({"choice":target["choice"]}))
-            .note(&format!("{} · {}",text(choice,"modelId"),trust(text(choice,"providerKind")).0))
-            .effort("choice.reasoningLevel","Denkaufwand",choice)
-            .select("search","Websuche",settings::pick(&[("Aus","off"),("Tinfoil · TEE","tinfoil"),("Parallel · EU","parallel")]),&target["search"])
-            .field("key","Suchschlüssel (bei Wechsel erforderlich)","password?","")
-            .note("Tinfoil gibt gefilterte Suchbegriffe an Exa und vollständige URLs an Context.dev weiter. Parallel nutzt den EU-Endpunkt. Aufgerufene Seiten können außerhalb der EU liegen.")
-            .save();
+        Form::new(
+            tr("Private Chats", "Private chats"),
+            tr("Speichern", "Save"),
+            PRIVATE,
+            json!({"choice":target["choice"]}),
+        )
+        .note(&format!(
+            "{} · {}",
+            text(choice, "modelId"),
+            trust(text(choice, "providerKind")).0
+        ))
+        .effort(
+            "choice.reasoningLevel",
+            tr("Denkaufwand", "Reasoning effort"),
+            choice,
+        )
+        .search_service(&target, true)
+        .save();
         return;
     }
     if target["role"] == "release" {

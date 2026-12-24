@@ -520,34 +520,29 @@ try {
     await expect(page.getByRole("dialog")).toBeHidden();
   };
   await service("Wissensbasis");
-  await heading("Dokument hinzufügen");
   const document = {
     name: "Prüfung & Grenzen.md",
     mimeType: "text/markdown",
     buffer: Buffer.from("# Hallo\n\nEine Testdatei.\n"),
   };
   await page.locator("#panel input[type=file]").setInputFiles(document);
-  await heading("Wissensbasis");
+  const fileLink = page.getByRole("link", { name: "Pr_fung___Grenzen.md" });
+  await expect(fileLink).toBeVisible();
   const {
     shortChatDocuments: [doc],
   } = await graphql("{shortChatDocuments{id name size}}");
   expect(doc.name).toBe("Pr_fung___Grenzen.md");
   expect(doc.size).toEqual(document.buffer.length);
-  const selectDocument = async () => {
-    await page.locator("[name=selection]").selectOption({ index: 1 });
-    await heading(doc.name);
-  };
-  await selectDocument();
   const getDocument = page.waitForEvent("download");
-  await submitDialog();
+  await fileLink.click();
   const localDocument = await getDocument;
   expect(localDocument.suggestedFilename()).toBe(doc.name);
   const { readFile } = await import("node:fs/promises");
   expect(await readFile(await localDocument.path())).toEqual(document.buffer);
-  await service("Wissensbasis");
-  await selectDocument();
-  await page.locator("[name=selection]").selectOption({ label: "Löschen" });
-  await heading("Dokument für alle löschen?");
+  await page.getByRole("button", { name: "Entfernen", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Nachschlagewerk entfernen" }),
+  ).toBeVisible();
   await heading("Wissensbasis");
   await page.keyboard.press("Escape");
   expect(
@@ -651,6 +646,15 @@ try {
   await page
     .locator('[name="choice.reasoningLevel"]')
     .selectOption({ label: "medium" });
+  const searchChoice = page.locator('select[name="search"]');
+  await searchChoice.selectOption({ label: "Parallel · EU" });
+  const searchKey = page.locator('input[name="key"]');
+  await searchKey.fill("discard-on-provider-change");
+  await searchChoice.selectOption({ label: "Tinfoil · TEE" });
+  await expect(searchKey).toHaveValue("");
+  await expect(searchKey).toHaveAttribute("required", "");
+  await searchChoice.selectOption({ label: "Aus" });
+  await expect(searchKey).toBeHidden();
   await save.click();
   await expect(page.getByRole("dialog")).toBeHidden();
   const config = async () =>
@@ -928,10 +932,36 @@ try {
   await expect(draft).toHaveAttribute("data-conversation", saved.id);
   // Both entry points use the same Rust dialog. Start with read-only
   // access and remove it through the other client without a page reload.
-  await graphql(
-    'mutation($password:String!){saveUser(input:{username:"guest",role:"user"},password:$password){id}}',
-    { password: randomUUID() },
-  );
+  const other = await context.newPage();
+  other.on("pageerror", (error) => errors.push(error.message));
+  await other.goto("/classic/#/admin-settings/accounts");
+  await other.getByRole("button", { name: "Benutzer hinzufügen" }).click();
+  const panel = other.locator("#panel");
+  await panel.getByLabel("Benutzername").fill("guest");
+  await panel.getByLabel("Passwort").fill(randomUUID());
+  await panel.getByLabel("USD pro Monat").fill("0.25");
+  await panel.getByLabel("Tokens pro Monat").fill("1000");
+  await panel.locator("#apply").click();
+  await expect(panel).toHaveCount(0);
+  await expect(other.getByText("@guest")).toBeVisible();
+  const user = (
+    await graphql("{users{id username monthlyTokenLimit monthlyCostLimit}}")
+  ).users.find((u) => u.username === "guest");
+  expect(user).toMatchObject({
+    monthlyTokenLimit: 1000,
+    monthlyCostLimit: 0.25,
+  });
+  await other.getByRole("button", { name: "Maschinenfreigaben" }).click();
+  await panel.getByRole("checkbox", { name: /Archiv/ }).check();
+  await panel.locator("#apply").click();
+  await expect(panel).toHaveCount(0);
+  expect(
+    (
+      await graphql("query($id:String!){targetGrants(userId:$id)}", {
+        id: user.id,
+      })
+    ).targetGrants,
+  ).toEqual(["machine:" + machine.id]);
   const members = async () =>
     (
       await graphql(
@@ -951,8 +981,6 @@ try {
   expect(await members()).toEqual([
     { username: "guest", readOnly: true, partial: false },
   ]);
-  const other = await context.newPage();
-  other.on("pageerror", (error) => errors.push(error.message));
   await other.goto("/classic/#/projects");
   const actions = other.getByRole("button", {
     name: "Aktionen für Archiv",
@@ -977,7 +1005,7 @@ try {
     .getByRole("menuitem", { name: "Archivieren", exact: true })
     .click();
   await expect(
-    other.getByRole("dialog", { name: "Archivieren · Archiv" }),
+    other.getByRole("dialog", { name: "Archiv archivieren" }),
   ).toContainText("Git-Arbeitskopien");
   await other.keyboard.press("Escape");
   await expect(other.locator("#panel")).toHaveCount(0);

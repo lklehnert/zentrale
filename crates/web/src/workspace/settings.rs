@@ -1,6 +1,9 @@
+mod search;
 mod services;
 use super::*;
+use crate::browser::label;
 use forms::{load, rows, text};
+pub(super) use services::documents;
 
 const MEMORY: &str = "mutation($revision:Int!,$action:String!,$id:String,$text:String){
     updateShortChatMemory(revision:$revision,action:$action,id:$id,text:$text){revision}}";
@@ -133,60 +136,88 @@ fn users() {
                     .iter()
                     .map(|u| (text(u, "username").to_owned(), u.clone())),
             );
-            Form::new("Benutzer", "Weiter", "", json!({})).choose("Konto", options, move |user| {
-                let existing = user["id"].is_string();
-                let mut form =
-                    Form::new("Benutzerkonto", "Speichern", USERS, json!({"input":user}));
-                if !existing {
-                    form = form.field("input.username", "Benutzername", "text", "")
-                } else {
-                    form = form.note(text(&user, "username"))
-                }
-                if oidc && !existing {
-                    form = form.field("oidcSubject", "OIDC Subject", "text", "")
-                } else if !oidc {
-                    form = form.field(
-                        "password",
-                        if existing {
-                            "Neues Passwort (optional)"
-                        } else {
-                            "Passwort"
-                        },
-                        if existing {
-                            "new-password?"
-                        } else {
-                            "new-password"
-                        },
-                        "",
-                    );
-                }
-                if user["id"] != "initial-admin" {
-                    form = form
-                        .select(
-                            "input.role",
-                            "Rolle",
-                            pick(&[("Benutzer", "user"), ("Administrator", "admin")]),
-                            &user["role"],
-                        )
-                        .check("input.disabled", "Deaktiviert", user["disabled"] == true);
-                }
-                form.field("input.name", "Anzeigename", "text", text(&user, "name"))
-                    .field(
-                        "input.monthlyTokenLimit",
-                        "Monatliches Tokenlimit",
-                        "number",
-                        &user["monthlyTokenLimit"].to_string(),
-                    )
-                    .field(
-                        "input.monthlyCostLimit",
-                        "Monatliches Kostenlimit",
-                        "number",
-                        &user["monthlyCostLimit"].to_string(),
-                    )
-                    .save()
-            })
+            Form::new("Benutzer", "Weiter", "", json!({}))
+                .choose("Konto", options, move |user| account(user, oidc))
         },
     )
+}
+
+pub(super) fn account(user: Value, oidc: bool) {
+    let existing = !text(&user, "id").is_empty();
+    let title = if existing {
+        label("Benutzer bearbeiten", "Edit user")
+    } else {
+        label("Benutzer hinzufügen", "Add user")
+    };
+    let mut form = Form::new(
+        title,
+        label("Speichern", "Save"),
+        USERS,
+        json!({"input":user}),
+    );
+    if existing {
+        form = form.note(text(&user, "username"));
+    } else {
+        form = form.field(
+            "input.username",
+            label("Benutzername", "Username"),
+            "text",
+            "",
+        );
+    }
+    if oidc && !existing {
+        form = form.field("oidcSubject", "OpenID Connect Subject (sub)", "text", "");
+    } else if !oidc {
+        let (title, kind) = if existing {
+            (
+                label("Neues Passwort (optional)", "New password (optional)"),
+                "new-password?",
+            )
+        } else {
+            (label("Passwort", "Password"), "new-password")
+        };
+        form = form.field("password", title, kind, "");
+    }
+    if user["id"] != "initial-admin" {
+        form = form.select(
+            "input.role",
+            label("Rolle", "Role"),
+            pick(&[(label("Benutzer", "User"), "user"), ("Admin", "admin")]),
+            &user["role"],
+        );
+        if existing {
+            form = form.check(
+                "input.disabled",
+                label("Konto deaktivieren", "Disable account"),
+                user["disabled"] == true,
+            );
+        }
+    }
+    form.field(
+        "input.name",
+        label("Anzeigename", "Display name"),
+        "blank",
+        text(&user, "name"),
+    )
+    .check(
+        "input.canCreateProjects",
+        label("Darf Projekte erstellen", "Can create projects"),
+        user["canCreateProjects"] == true,
+    )
+    .field(
+        "input.monthlyTokenLimit",
+        label("Tokens pro Monat", "Tokens per month"),
+        "tokens",
+        &user["monthlyTokenLimit"].to_string(),
+    )
+    .field(
+        "input.monthlyCostLimit",
+        label("USD pro Monat", "USD per month"),
+        "cost",
+        &user["monthlyCostLimit"].to_string(),
+    )
+    .note(label("0 bedeutet kein Limit.", "0 means no limit."))
+    .save()
 }
 
 fn keys(personal: bool) {
@@ -222,19 +253,26 @@ fn keys(personal: bool) {
     )
 }
 
-fn system_prompt() {
+pub(super) fn system_prompt() {
     load("{shortChatSystemPrompt}", json!({}), |data| {
         Form::new(
-            "Anweisungen für reguläre Unterhaltungen",
-            "Speichern",
+            label("Systemprompt ergänzen", "Extend system prompt"),
+            label("Speichern", "Save"),
             "mutation($prompt:String!){saveShortChatSystemPrompt(prompt:$prompt)}",
             json!({}),
         )
         .multiline(
             "prompt",
-            "Zusätzlicher Systemprompt",
+            label(
+                "Zusätzliche Anweisungen für Kurzchats",
+                "Additional instructions for chats",
+            ),
             text(&data, "shortChatSystemPrompt"),
         )
+        .note(label(
+            "Diese Anweisungen gelten für alle regulären Unterhaltungen.",
+            "These instructions apply to all regular conversations.",
+        ))
         .save()
     });
 }
@@ -244,7 +282,11 @@ pub(super) fn targets(data: &Value) -> Vec<(String, Value)> {
         .iter()
         .map(|target| {
             let kind = text(target, "kind");
-            let label = if kind == "pool" { "Pool" } else { "Maschine" };
+            let label = if kind == "pool" {
+                "Pool"
+            } else {
+                label("Maschine", "Machine")
+            };
             let id = text(target, "id");
             let name = text(target, "name");
             (
@@ -266,61 +308,87 @@ fn machine_grants() {
             Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Administratoren können alle globalen Maschinen und Pools nutzen. Lege unter Benutzer ein weiteres Konto an.").save();
             return;
         }
-        Form::new("Maschinenfreigaben","Weiter","",json!({})).choose("Benutzer",users,|user|{
-            let args=json!({"id":user["id"]});
-            load("query($id:String!){targets:executionTargets(globalOnly:true){id name kind} grants:targetGrants(userId:$id)}",args.clone(),move |data|{
-                let options=targets(&data);
-                if options.is_empty(){
-                    Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Lege zuerst eine globale Maschine oder einen Pool an.").save();
-                    return;
-                }
-                Form::new(&format!("Maschinen für {}",text(&user,"username")),"Speichern",
-                    "mutation($id:String!,$targets:[String!]!){setTargetGrants(userId:$id,targets:$targets)}",args)
-                    .note("Für Unterhaltungen sind nur Maschinen mit verwalteter MicroVM verfügbar.")
-                    .checks("targets",options,rows(&data,"grants")).save();
-            })
-        })
+        Form::new("Maschinenfreigaben", "Weiter", "", json!({})).choose("Benutzer", users, grants)
     })
 }
 
-fn short_chat_settings() {
+pub(super) fn grants(user: Value) {
+    let args = json!({"id":user["id"]});
+    load(
+        "query($id:String!){targets:executionTargets(globalOnly:true){id name kind} grants:targetGrants(userId:$id)}",
+        args.clone(),
+        move |data| {
+            let options = targets(&data);
+            let title = format!(
+                "{} · @{}",
+                label("Maschinenfreigaben", "Machine access"),
+                text(&user, "username")
+            );
+            if options.is_empty() {
+                Form::new(&title, label("Schließen", "Close"), "", json!({}))
+                    .note(label(
+                        "Keine Maschinen oder Pools eingerichtet.",
+                        "No machines or pools configured.",
+                    ))
+                    .save();
+                return;
+            }
+            Form::new(&title,label("Speichern","Save"),
+            "mutation($id:String!,$targets:[String!]!){setTargetGrants(userId:$id,targets:$targets)}",args)
+            .note(label("Bestehende Arbeitsorte bleiben unverändert. Chats benötigen Maschinen mit verwalteter MicroVM.",
+                        "Existing locations stay unchanged. Chats require machines with a managed microVM."))
+            .checks("targets",options,rows(&data,"grants")).save();
+        },
+    )
+}
+
+pub(super) fn short_chat_settings() {
     load(
         "{shortChatSettings{retentionDays vmLifetimeDays vmTarget} targets:conversationTargets(globalOnly:true){id name kind}}",
         json!({}),
         |data| {
             let settings = &data["shortChatSettings"];
-            let mut choices = pick(&[("Deaktiviert", "disabled"), ("Zentrale (lokal)", "local")]);
+            let mut choices = pick(&[
+                (label("Deaktiviert", "Disabled"), "disabled"),
+                (label("Zentrale (lokal)", "Zentrale (local)"), "local"),
+            ]);
             choices.extend(targets(&data));
-            Form::new("Unterhaltungen","Speichern","mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
-            .select("input.vmTarget","VM-Ziel",choices,&settings["vmTarget"])
-            .field("input.retentionDays","Chat-Aufbewahrung (Tage)","number",&settings["retentionDays"].to_string())
-            .field("input.vmLifetimeDays","VM-Lebensdauer (Tage)","number",&settings["vmLifetimeDays"].to_string())
-            .note("Nach Ablauf werden die betroffenen Chats bzw. Arbeitsdateien gelöscht. Angeheftete Chats bleiben erhalten.").save()
+            let current = &settings["vmTarget"];
+            if !text(settings, "vmTarget").is_empty()
+                && !choices.iter().any(|(_, key)| key == current)
+            {
+                choices.push((
+                    format!(
+                        "{} · {}",
+                        text(settings, "vmTarget"),
+                        label("Nicht verfügbar", "Unavailable")
+                    ),
+                    current.clone(),
+                ));
+            }
+            Form::new(label("Kurzchats konfigurieren","Configure chats"),label("Speichern","Save"),
+                "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
+                .select("input.vmTarget",label("VM-Ziel für Kurzchats","VM target for chats"),choices,current)
+                .note(label("Die MicroVM startet erst beim ersten Befehl.","The microVM starts on the first command."))
+                .field("input.retentionDays",label("Chat-Aufbewahrung (Tage)","Chat retention (days)"),"days",&settings["retentionDays"].to_string())
+                .note(label("Angeheftete Chats bleiben erhalten. Jede Nachricht startet die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist.",
+                            "Pinned chats are kept. Each message restarts the period. At least half the period remains after unpinning."))
+                .field("input.vmLifetimeDays",label("VM-Lebensdauer (Tage)","VM lifetime (days)"),"days",&settings["vmLifetimeDays"].to_string())
+                .note(label("Nach Ablauf werden VMs und Arbeitsdateien gelöscht. Chat-Anhänge bleiben erhalten.",
+                            "VMs and working files are deleted on expiry. Chat attachments are kept.")).save()
         },
     )
 }
 
-fn web_search() {
+pub(super) fn web_search() {
     load(
         "{webSettings{provider parallelKeySet tinfoilKeySet}}",
         json!({}),
         |data| {
-            let s = &data["webSettings"];
-            let label = |name: &str, key: &str| {
-                format!(
-                    "{name} · {}",
-                    if s[key] == true {
-                        "hinterlegt"
-                    } else {
-                        "nicht hinterlegt"
-                    }
-                )
-            };
-            Form::new("Websuche","Speichern","mutation($provider:String!,$parallelKey:String,$tinfoilKey:String){saveWebSettings(provider:$provider,parallelKey:$parallelKey,tinfoilKey:$tinfoilKey){provider}}",json!({}))
-            .select("provider","Suchdienst",pick(&[("Automatisch","auto"),("Parallel","parallel"),("Tinfoil","tinfoil")]),&s["provider"])
-            .field("parallelKey",&label("Parallel","parallelKeySet"),"password?","")
-            .field("tinfoilKey",&label("Tinfoil","tinfoilKeySet"),"password?","")
-            .note("Leere Felder lassen bestehende Schlüssel unverändert.").save()
+            Form::new(label("Websuche konfigurieren","Configure web search"),label("Speichern","Save"),
+            "mutation($provider:String!,$parallelKey:String,$tinfoilKey:String){saveWebSettings(provider:$provider,parallelKey:$parallelKey,tinfoilKey:$tinfoilKey){provider}}",json!({}))
+            .search_service(&data["webSettings"], false)
+            .save()
         },
     )
 }

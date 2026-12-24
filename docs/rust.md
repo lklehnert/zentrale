@@ -165,6 +165,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   and never loads remote images automatically. The live preview enables
   navigation and text selection only after a confirmed message arrives.
 
+- Both clients use the same Rust forms for accounts, target grants,
+  conversation retention, instructions, the knowledge base, private model
+  selection, web search, sharing and archiving. A search provider change
+  discards unsaved credentials. Stored keys can only be cleared explicitly.
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
   releases, personal and global provider accounts, Humanizer destinations, the private model and search provider,

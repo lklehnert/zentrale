@@ -1181,6 +1181,32 @@ impl Render for Workspace {
     }
 }
 
+// The classic shell hosts the same dialog until its remaining pages move.
+#[wasm_bindgen]
+pub fn open_panel(mode: &str, data: &str) -> Result<(), JsValue> {
+    let value: Value = serde_json::from_str(data).map_err(|_| "Invalid dialog data")?;
+    forms::mount();
+    match mode {
+        "share" => sharing::members(forms::text(&value, "id").into()),
+        "archive" => sharing::archive(
+            forms::text(&value, "id"),
+            forms::text(&value, "name"),
+            value["archivePending"] == true,
+        ),
+        "user" => forms::load("{status{oidc}}", json!({}), move |data| {
+            settings::account(value, data["status"]["oidc"] == true)
+        }),
+        "grants" => settings::grants(value),
+        "retention" => settings::short_chat_settings(),
+        "prompt" => settings::system_prompt(),
+        "knowledge" => settings::documents(0),
+        "web" => settings::web_search(),
+        "private" => models::private_settings(),
+        _ => return Err("Unknown dialog".into()),
+    }
+    Ok(())
+}
+
 #[wasm_bindgen]
 pub async fn start() {
     forms::mount();

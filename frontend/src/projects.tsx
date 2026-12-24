@@ -39,7 +39,7 @@ import { SidebarToggle } from "./shell";
 import { RemoteEditor } from "./remote-editor";
 import { Icon } from "./icons";
 import { useSessionUser } from "./session";
-import { WorkspaceDialog } from "./project-sharing";
+import { RustDialog } from "./rust-dialog";
 import {
   ProjectOperationBoundary,
   projectOperationFields,
@@ -360,16 +360,16 @@ export function Projects() {
         )}
       </ResourceList>
       {sharing && (
-        <WorkspaceDialog
+        <RustDialog
           mode="share"
-          project={sharing}
+          value={sharing}
           onClose={() => setSharing(null)}
         />
       )}
       {archiving && (
-        <WorkspaceDialog
+        <RustDialog
           mode="archive"
-          project={archiving}
+          value={archiving}
           onClose={() => setArchiving(null)}
         />
       )}
@@ -516,9 +516,9 @@ export function ProjectView({ projectId }: { projectId: string }) {
           owner &&
           data.project.archivePending &&
           projectDialog === "archive" && (
-            <WorkspaceDialog
+            <RustDialog
               mode="archive"
-              project={data.project}
+              value={data.project}
               onClose={() => setProjectDialog("")}
             />
           )}
