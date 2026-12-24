@@ -12,7 +12,7 @@ import (
 var ErrShortChatMemoryChanged = errors.New("short chat memory changed; reload and try again")
 
 const shortChatMemoryQuery = `SELECT coalesce(m.enabled, 1), coalesce(m.revision, 0), coalesce(m.entries, '[]')
-	FROM users AS u LEFT JOIN short_chat_memory AS m ON m.user_id=u.id WHERE u.id=? AND NOT u.disabled`
+	FROM users AS u LEFT JOIN account_memory AS m ON m.user_id=u.id WHERE u.id=? AND NOT u.disabled`
 
 func scanShortChatMemory(row *sql.Row) (domain.ShortChatMemory, error) {
 	var memory domain.ShortChatMemory
@@ -52,7 +52,7 @@ func (instance *Instance) UpdateShortChatMemory(ctx context.Context, ownerID str
 	if err != nil {
 		return memory, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO short_chat_memory(user_id,enabled,revision,entries) VALUES (?,?,?,?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO account_memory(user_id,enabled,revision,entries) VALUES (?,?,?,?)
 		ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,entries=excluded.entries`,
 		ownerID, memory.Enabled, memory.Revision, string(data))
 	if err != nil {

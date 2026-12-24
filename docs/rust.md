@@ -9,8 +9,8 @@ implementation once both clients use the same Rust code.
 The existing service hosts both frontends on one origin. Open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
 the full interface. The GPUI app supports initial account setup, password
 login, OIDC entry and logout. Both views use the same session, access checks, GraphQL
-mutations, event subscriptions, workspace and database. No data migration is
-necessary.
+mutations, event subscriptions, workspace and database. Upgrading from an
+older release requires a [one-time offline import](getting-started.md#migrate-an-existing-sqlite-installation).
 
 ## What has moved
 
@@ -116,8 +116,11 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The server retains the original SQLite file format. Opening an existing file
-creates partial indexes for main conversations, owners and VM placements.
+Schema 2 separates conversations, transcript entries, work, runtime state,
+billing, models, targets, placements and integrations. Provider-specific
+payloads retain their original JSON. Indexed columns derive from the same
+row. Historical group memberships still protect imported conversations.
+The server checks the application ID and schema version before opening a file.
 Opening a conversation resolves access and its header in a single SQLite
 snapshot, without listing other agents. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search

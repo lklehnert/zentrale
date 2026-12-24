@@ -24,7 +24,7 @@ func (instance *Instance) PreviousCheckoutOrigins(projectID string) ([]string, e
 
 func rememberPreviousCheckout(tx *sql.Tx, projectID string, source *domain.Source) error {
 	var origin string
-	err := tx.QueryRow(`SELECT json_extract(data,'$.url') FROM resources
+	err := tx.QueryRow(`SELECT json_extract(data,'$.url') FROM targets
 		WHERE kind='source' AND parent_id=? AND json_extract(data,'$.projectRoot')=1`, projectID).Scan(&origin)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (origin == "" || (source != nil && source.URL == origin))) {
 		return nil
@@ -34,7 +34,7 @@ func rememberPreviousCheckout(tx *sql.Tx, projectID string, source *domain.Sourc
 	}
 	var encoded string
 	var history []string
-	err = tx.QueryRow(`SELECT data FROM resources WHERE kind=? AND id=?`, checkoutHistoryKind, projectID).Scan(&encoded)
+	err = tx.QueryRow(`SELECT data FROM targets WHERE kind=? AND id=?`, checkoutHistoryKind, projectID).Scan(&encoded)
 	if err == nil {
 		if err := json.Unmarshal([]byte(encoded), &history); err != nil {
 			return err
@@ -49,7 +49,7 @@ func rememberPreviousCheckout(tx *sql.Tx, projectID string, source *domain.Sourc
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
+	_, err = tx.Exec(`INSERT INTO targets(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`, checkoutHistoryKind, projectID, projectID, string(data), resourceCreatedAt())
 	return err
 }
@@ -73,7 +73,7 @@ func (instance *Instance) SaveProjectRepository(project domain.Project, source *
 	}
 
 	if _, err := tx.Exec(
-		`DELETE FROM resources WHERE kind='source' AND parent_id=? AND json_extract(data,'$.projectRoot')=1`,
+		`DELETE FROM targets WHERE kind='source' AND parent_id=? AND json_extract(data,'$.projectRoot')=1`,
 		project.ID,
 	); err != nil {
 		return err
@@ -83,7 +83,7 @@ func (instance *Instance) SaveProjectRepository(project domain.Project, source *
 		if source.BindingID != "" {
 			var keyID int
 			if err := tx.QueryRow(
-				`SELECT CAST(json_extract(data,'$.keyId') AS INTEGER) FROM resources WHERE kind='repository_binding' AND id=?`,
+				`SELECT CAST(json_extract(data,'$.keyId') AS INTEGER) FROM targets WHERE kind='repository_binding' AND id=?`,
 				source.BindingID,
 			).Scan(&keyID); err != nil {
 				return err
@@ -100,7 +100,7 @@ func (instance *Instance) SaveProjectRepository(project domain.Project, source *
 		}
 
 		if _, err := tx.Exec(
-			`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('source',?,?,?,?)`,
+			`INSERT INTO targets(kind,id,parent_id,data,created_at) VALUES ('source',?,?,?,?)`,
 			source.ID,
 			project.ID,
 			string(encoded),
@@ -116,7 +116,7 @@ func (instance *Instance) SaveProjectRepository(project domain.Project, source *
 	}
 
 	if _, err := tx.Exec(
-		`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('project',?,'',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
+		`INSERT INTO shared_workspaces(kind,id,parent_id,data,created_at) VALUES ('project',?,'',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
 		project.ID,
 		string(encoded),
 		resourceCreatedAt(),

@@ -16,10 +16,10 @@ func (i *Instance) ListStatusFields(kind, parentID, status string, limit, offset
 		return nil, errors.New("negative offset")
 	}
 	projection, args := resourceProjection(fields)
-	from := ` FROM resources WHERE `
+	from := ` FROM ` + tableFor(kind) + ` WHERE `
 	if kind == "job" && (status == "running" || status == "waiting") {
 		// Active jobs already have a partial index for startup recovery.
-		from = ` FROM resources INDEXED BY resource_recovery WHERE ` + recoveryResources + ` AND `
+		from = ` FROM work_queue INDEXED BY resource_recovery WHERE ` + recoveryResources + ` AND `
 	}
 	query := `SELECT ` + projection + from + `kind=? AND parent_id=? AND json_extract(data,'$.status')=? ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, kind, parentID, status, limit, offset)

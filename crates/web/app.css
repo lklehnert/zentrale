@@ -153,31 +153,6 @@ body.login #startup {
 body.login {
   background: #eff5f1;
 }
-body.login dialog:has(.preview) {
-  width: min(940px, calc(100vw - 32px));
-  overflow-wrap: anywhere;
-}
-dialog:has(.preview) #dismiss {
-  display: none;
-}
-.preview {
-  display: block;
-  width: 100%;
-  max-height: 65dvh;
-  border: 0;
-  object-fit: contain;
-}
-iframe.preview {
-  height: 65dvh;
-}
-pre.preview {
-  user-select: text;
-  white-space: pre-wrap;
-  overflow: auto;
-  padding: 14px;
-  background: #f3f6f5;
-  font: 14px/1.5 monospace;
-}
-dialog::backdrop {
+body.login dialog::backdrop {
   background: transparent;
 }

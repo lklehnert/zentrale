@@ -27,7 +27,7 @@ func testTranscriptTimestampPrecision(t *testing.T, oldInstant, newInstant strin
 	for _, item := range []struct{ id, instant string }{
 		{"oldest", "2026-01-01 00:00:00.000000000+00:00"}, {"z-old", oldInstant}, {"a-new", newInstant},
 	} {
-		if _, err := store.db.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('message',?,'agent',json_object('id',?),?)`, item.id, item.id, item.instant); err != nil {
+		if _, err := store.db.Exec(`INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES ('message',?,'agent',json_object('id',?),?)`, item.id, item.id, item.instant); err != nil {
 			t.Fatal(err)
 		}
 	}

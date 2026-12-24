@@ -34,10 +34,10 @@ func (i *Instance) RenameSSHKey(id int, name string) error {
 	}
 	keyID := strconv.Itoa(id)
 	if name == "" {
-		_, err = tx.Exec(`DELETE FROM resources WHERE kind='ssh_key_name' AND id=?`, keyID)
+		_, err = tx.Exec(`DELETE FROM targets WHERE kind='ssh_key_name' AND id=?`, keyID)
 	} else {
 		data, _ := json.Marshal(map[string]string{"name": name})
-		_, err = tx.Exec(`INSERT INTO resources(kind,id,data) VALUES('ssh_key_name',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`, keyID, string(data))
+		_, err = tx.Exec(`INSERT INTO targets(kind,id,data) VALUES('ssh_key_name',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`, keyID, string(data))
 	}
 	if err != nil {
 		return err
@@ -49,7 +49,7 @@ func (i *Instance) SSHKeyNames() (map[int]string, error) {
 	if i.Closed() {
 		return nil, errClosed
 	}
-	rows, err := i.readDB().Query(`SELECT id,json_extract(data,'$.name') FROM resources WHERE kind='ssh_key_name'`)
+	rows, err := i.readDB().Query(`SELECT id,json_extract(data,'$.name') FROM targets WHERE kind='ssh_key_name'`)
 	if err != nil {
 		return nil, err
 	}

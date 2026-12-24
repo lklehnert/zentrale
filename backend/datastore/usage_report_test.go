@@ -27,7 +27,7 @@ func TestSharedUsageReportSeeksProviderAndDate(t *testing.T) {
 		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(detail, "resource_usage_provider_day (<expr>=? AND created_at>? AND created_at<?)") {
+		if strings.Contains(detail, "resource_usage_provider_day (provider_id=? AND created_at>? AND created_at<?)") {
 			return
 		}
 		plan = append(plan, detail)
@@ -71,7 +71,7 @@ func TestUsageReportAggregatesExactUTCDaysAndKnownCost(t *testing.T) {
 		if err := store.SaveUsage(usage, chat); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.db.Exec(`UPDATE resources SET created_at=? WHERE kind='usage' AND id=?`, createdAt, id); err != nil {
+		if _, err := store.db.Exec(`UPDATE usage_ledger SET created_at=? WHERE kind='usage' AND id=?`, createdAt, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestUsageReportSurvivesProjectAndChatDeletion(t *testing.T) {
 		if err := store.Load("usage", id, &raw); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.db.QueryRow(`SELECT parent_id FROM resources WHERE kind='usage' AND id=?`, id).Scan(&parent); err != nil {
+		if err := store.db.QueryRow(`SELECT parent_id FROM usage_ledger WHERE kind='usage' AND id=?`, id).Scan(&parent); err != nil {
 			t.Fatal(err)
 		}
 		if raw["agentId"] != nil || raw["traceId"] != nil || parent != "" || store.Load("message", id, &raw) == nil {

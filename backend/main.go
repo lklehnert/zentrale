@@ -28,6 +28,7 @@ func run() error {
 	// The database and its WAL contain account tokens and SSH private keys.
 	syscall.Umask(0077)
 
+	migrate := flag.String("migrate-from", "", "copy a stopped legacy SQLite installation to a new -db path and exit")
 	address := flag.String("addr", "127.0.0.1:8080", "listen address")
 	dbPath := flag.String("db", "zentrale.sqlite", "SQLite database path (local filesystem)")
 	frontend := flag.String("frontend", "frontend/dist", "built frontend directory")
@@ -37,6 +38,16 @@ func run() error {
 		return err
 	}
 	flag.Parse()
+	if *migrate != "" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		counts, err := datastore.ImportSQLite(ctx, *migrate, *dbPath)
+		if err != nil {
+			return err
+		}
+		slog.Info("SQLite migration verified", "tables", counts)
+		return nil
+	}
 	if err := public.validate(); err != nil {
 		return err
 	}

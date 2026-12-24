@@ -11,13 +11,13 @@ import (
 const (
 	projectAgents = "kind='agent' AND (parent_id=? OR json_extract(data,'$.projectId')=?)"
 	projectVMs    = `(json_extract(data,'$.projectId')=? OR json_extract(data,'$.agentId') IN (
-		SELECT id FROM resources WHERE kind='project_deletion_agent' AND parent_id=?))`
+		SELECT id FROM conversations WHERE kind='project_deletion_agent' AND parent_id=?))`
 	deletionRows  = 128
 	deletionBytes = 8 << 20
 )
 
 func (i *Instance) ProjectAgentIDs(id string) ([]string, error) {
-	return queryIDs(i.readDB().Query("SELECT id FROM resources WHERE "+projectAgents, id, id))
+	return queryIDs(i.readDB().Query("SELECT id FROM conversations WHERE "+projectAgents, id, id))
 }
 
 // BeginProjectDeletion atomically hides the project and its agents. The renamed
@@ -39,7 +39,7 @@ func (i *Instance) beginProjectDeletion(id string, includeOrphans bool) error {
 	}
 	defer tx.Rollback()
 
-	result, err := tx.Exec("UPDATE resources SET kind='project_deletion' WHERE kind='project' AND id=?", id)
+	result, err := tx.Exec("UPDATE shared_workspaces SET kind='project_deletion' WHERE kind='project' AND id=?", id)
 	if err != nil {
 		return err
 	}
@@ -52,17 +52,17 @@ func (i *Instance) beginProjectDeletion(id string, includeOrphans bool) error {
 			return sql.ErrNoRows
 		}
 		// Offline cleanup can also remove receipts left without a project row.
-		if _, err := tx.Exec("INSERT INTO resources(kind,id,data) VALUES ('project_deletion',?,'null') ON CONFLICT DO NOTHING", id); err != nil {
+		if _, err := tx.Exec("INSERT INTO shared_workspaces(kind,id,data) VALUES ('project_deletion',?,'null') ON CONFLICT DO NOTHING", id); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec("UPDATE resources SET kind='project_deletion_agent',parent_id=? WHERE "+projectAgents, id, id, id); err != nil {
+	if _, err := tx.Exec("UPDATE conversations SET kind='project_deletion_agent',parent_id=? WHERE "+projectAgents, id, id, id); err != nil {
 		return err
 	}
 	if err := queueVMRemovals(tx, projectVMs, id, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("DELETE FROM resources WHERE kind='microvm' AND "+projectVMs, id, id); err != nil {
+	if _, err := tx.Exec("DELETE FROM placements WHERE kind='microvm' AND "+projectVMs, id, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -73,12 +73,12 @@ func (i *Instance) ProjectDeletionPending(ctx context.Context, id string) (bool,
 		return false, errClosed
 	}
 	var pending bool
-	err := i.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM resources WHERE kind='project_deletion' AND id=?)`, id).Scan(&pending)
+	err := i.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_workspaces WHERE kind='project_deletion' AND id=?)`, id).Scan(&pending)
 	return pending, err
 }
 
 func (i *Instance) PendingProjectDeletions(ctx context.Context) ([]string, error) {
-	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='project_deletion' ORDER BY created_at,id"))
+	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM shared_workspaces WHERE kind='project_deletion' ORDER BY created_at,id"))
 }
 
 // RemoveProject also drains the cleanup synchronously for offline callers.
@@ -96,7 +96,7 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 	if err != nil || !pending {
 		return err
 	}
-	agents, err := queryIDs(i.readDB().QueryContext(ctx, `SELECT id FROM resources WHERE kind='project_deletion_agent' AND parent_id=?`, id))
+	agents, err := queryIDs(i.readDB().QueryContext(ctx, `SELECT id FROM conversations WHERE kind='project_deletion_agent' AND parent_id=?`, id))
 	if err != nil {
 		return err
 	}
@@ -104,22 +104,19 @@ func (i *Instance) PurgeDeletedProject(ctx context.Context, id string) error {
 		if err := i.purgeAgentRows(ctx, agentID); err != nil {
 			return err
 		}
-		if _, err := i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='project_deletion_agent' AND id=? AND parent_id=?", agentID, id); err != nil {
+		if _, err := i.db.ExecContext(ctx, "DELETE FROM conversations WHERE kind='project_deletion_agent' AND id=? AND parent_id=?", agentID, id); err != nil {
 			return err
 		}
 	}
 	// This also finds legacy or orphaned attachments. Walk the table once
 	// outside the writer transaction, then delete just the matching keys.
-	if err := i.purgeProjectRows(ctx, "attachment_blobs", "", "project_id=?", "length(bytes)", id, true); err != nil {
+	if err := i.purgeProjectRows(ctx, "attachments", "", "project_id=?", "length(bytes)", id, true); err != nil {
 		return err
 	}
-	if err := i.purgeProjectRows(ctx, "resources", "resource_owner", "parent_id=?", "length(CAST(data AS BLOB))", id, false); err != nil {
+	if err := i.purgeOwned(ctx, id, "projectId"); err != nil {
 		return err
 	}
-	if err := i.purgeProjectRows(ctx, "resources", "resource_project", "json_extract(data,'$.projectId')=?", "length(CAST(data AS BLOB))", id, false); err != nil {
-		return err
-	}
-	_, err = i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='project_deletion' AND id=?", id)
+	_, err = i.db.ExecContext(ctx, "DELETE FROM shared_workspaces WHERE kind='project_deletion' AND id=?", id)
 	return err
 }
 
@@ -140,27 +137,40 @@ func (i *Instance) purgeAgentRows(ctx context.Context, agentID string) error {
 			return err
 		}
 	}
-	if err := i.purgeProjectRows(ctx, "attachment_blobs", "", "agent_id=?", "length(bytes)", agentID, false); err != nil {
+	if err := i.purgeProjectRows(ctx, "attachments", "", "agent_id=?", "length(bytes)", agentID, false); err != nil {
 		return err
 	}
 	if err := i.purgeProjectRows(ctx, "events", "event_owner", "agent_id=?", "length(CAST(data AS BLOB))", agentID, false); err != nil {
 		return err
 	}
-	if err := i.purgeProjectRows(ctx, "resources", "resource_owner", "parent_id=?", "length(CAST(data AS BLOB))", agentID, false); err != nil {
-		return err
-	}
-	if err := i.purgeProjectRows(ctx, "resources", "resource_agent", "json_extract(data,'$.agentId')=?", "length(CAST(data AS BLOB))", agentID, false); err != nil {
+	if err := i.purgeOwned(ctx, agentID, "agentId"); err != nil {
 		return err
 	}
 	return i.removeCodexState(agentID)
 }
 
+// Billing survives deletion. A mismatched embedded owner is indexed
+// separately for old rows whose grouping key was not their owner.
+func (i *Instance) purgeOwned(ctx context.Context, id, field string) error {
+	const retain = ` AND kind NOT IN ('agent_deletion','project_deletion','project_deletion_agent')`
+	const size = "length(CAST(data AS BLOB))"
+	for _, c := range collections {
+		if c.table == "usage_ledger" {
+			continue
+		}
+		key := "json_extract(data,'$." + field + "')"
+		for _, predicate := range []string{"parent_id=?", key + "=? AND " + key + "<>parent_id"} {
+			if err := i.purgeProjectRows(ctx, c.table, "", predicate+retain, size, id, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // The row and byte limits keep a batch of large messages or BLOBs from
 // monopolizing SQLite's writer. Always take at least one row.
 func (i *Instance) purgeProjectRows(ctx context.Context, table, index, condition, size, owner string, keyset bool) error {
-	if table == "resources" {
-		condition += " AND kind NOT IN ('usage','agent_deletion','project_deletion','project_deletion_agent')"
-	}
 	from := table
 	if index != "" {
 		from += " INDEXED BY " + index

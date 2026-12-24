@@ -17,13 +17,13 @@ func (i *Instance) MachineUse(id string) (string, error) {
 func machineUse(query func(string, ...any) *sql.Row, id string) (string, error) {
 	var use string
 	err := query(`SELECT CASE
- WHEN EXISTS(SELECT 1 FROM resources r, json_each(r.data,'$.machineIds') m
+ WHEN EXISTS(SELECT 1 FROM shared_workspaces r, json_each(r.data,'$.machineIds') m
    WHERE r.kind='project' AND m.value=?) THEN 'project'
- WHEN EXISTS(SELECT 1 FROM resources WHERE kind='job'
+ WHEN EXISTS(SELECT 1 FROM work_queue WHERE kind='job'
    AND json_extract(data,'$.machineId')=? AND json_extract(data,'$.status') IN ('running','stopping')) THEN 'job'
- WHEN EXISTS(SELECT 1 FROM resources WHERE kind='editor_attachment'
+ WHEN EXISTS(SELECT 1 FROM placements WHERE kind='editor_attachment'
    AND json_extract(data,'$.machineId')=?) THEN 'editor'
- WHEN EXISTS(SELECT 1 FROM resources WHERE kind='terminal_attachment'
+ WHEN EXISTS(SELECT 1 FROM placements WHERE kind='terminal_attachment'
    AND json_extract(data,'$.machineId')=?
    AND COALESCE(julianday(json_extract(data,'$.expiresAt')),julianday('now')+1)>julianday('now')) THEN 'terminal'
  ELSE '' END`, id, id, id, id).Scan(&use)

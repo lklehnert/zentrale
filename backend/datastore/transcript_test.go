@@ -55,7 +55,7 @@ func TestTranscriptPaginatesCompletedGoalsWithMessages(t *testing.T) {
 		if err := store.Save("message", id, "agent", domain.Message{ID: id, AgentID: "agent", Role: "assistant", Content: id, CreatedAt: stamp}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.db.Exec(`UPDATE resources SET created_at=? WHERE kind='message' AND id=?`, stamp, id); err != nil {
+		if _, err := store.db.Exec(`UPDATE transcript SET created_at=? WHERE kind='message' AND id=?`, stamp, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +112,7 @@ func BenchmarkTranscriptBeforeLargeHistory(b *testing.B) {
 	if _, err := store.db.Exec(`WITH RECURSIVE sequence(n) AS (
 		VALUES(0) UNION ALL SELECT n+1 FROM sequence WHERE n<69999
 	)
-	INSERT INTO resources(kind,id,parent_id,data,created_at)
+	INSERT INTO transcript(kind,id,parent_id,data,created_at)
 	SELECT 'message', printf('m-%06d',n), 'agent',
 		json_object('id',printf('m-%06d',n),'role','assistant','content','Visible response','wire',?),
 		'2026-01-01 00:00:00.'||printf('%09d',n)||'+00:00'

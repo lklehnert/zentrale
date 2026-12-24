@@ -36,7 +36,7 @@ func TestShortChatsListByLastChangeBeforePaging(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := base.Add(time.Duration(row.minute) * time.Minute).Format(resourceTimeLayout)
-		if _, err := store.db.Exec("UPDATE resources SET created_at=? WHERE kind=? AND id=?", at, row.kind, row.id); err != nil {
+		if _, err := store.db.Exec("UPDATE "+tableFor(row.kind)+" SET created_at=? WHERE kind=? AND id=?", at, row.kind, row.id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestRemoveProjectCascadesAndPreservesOtherResources(t *testing.T) {
 	if err := store.RemoveProject("project"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := store.db.Query(`SELECT kind,id FROM resources ORDER BY kind,id`)
+	rows, err := store.db.Query(allDocuments())
 	if err != nil {
 		t.Fatal(err)
 	}

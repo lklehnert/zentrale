@@ -18,7 +18,7 @@ func (instance *Instance) ConversationBranches(ctx context.Context, source domai
 	if rootID == "" {
 		rootID = source.ID
 	}
-	return queryResourceRows[domain.Agent](ctx, instance, `SELECT data FROM resources
+	return queryResourceRows[domain.Agent](ctx, instance, `SELECT data FROM conversations
 		WHERE kind='agent' AND parent_id=? AND COALESCE(data->>'chatOwnerId','')=?
 		AND data->>'projectId'=? AND data->>'role'='main' AND data->>'parentId'=''
 		AND (id=? OR data->>'branchRootId'=?) ORDER BY created_at,id`,
@@ -31,9 +31,9 @@ type branchMessage struct {
 }
 
 func branchMessages(tx *sql.Tx, sourceID, messageID string) ([]branchMessage, error) {
-	rows, err := tx.Query(`SELECT data,CAST(created_at AS TEXT) FROM resources
+	rows, err := tx.Query(`SELECT data,CAST(created_at AS TEXT) FROM transcript
 		WHERE kind='message' AND parent_id=? AND (created_at,id)<=(
-			SELECT created_at,id FROM resources WHERE kind='message' AND parent_id=? AND id=?
+			SELECT created_at,id FROM transcript WHERE kind='message' AND parent_id=? AND id=?
 		) ORDER BY created_at,id`, sourceID, sourceID, messageID)
 	if err != nil {
 		return nil, err
@@ -136,9 +136,9 @@ func (instance *Instance) CreateConversationBranch(ctx context.Context, source, 
 	}
 	if branch.ChatOwnerID != "" {
 		// A workspace copy is disposable until the branch is visible.
-		query := `DELETE FROM resources WHERE kind='short_chat_cleanup' AND id=?`
+		query := `DELETE FROM placements WHERE kind='short_chat_cleanup' AND id=?`
 		if branch.ExecutionTarget != "" {
-			query = `UPDATE resources SET kind='chat_workspace',parent_id=id,
+			query = `UPDATE placements SET kind='chat_workspace',parent_id=id,
 				id=(data->>'ownerId')||':'||id,
 				data=json_set(data,'$.chatId',id,'$.id',(data->>'ownerId')||':'||id)
 				WHERE kind='short_chat_cleanup' AND id=?`
@@ -181,7 +181,7 @@ func insertBranchResource(tx *sql.Tx, kind, id, parentID, createdAt string, valu
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES(?,?,?,?,?)`, kind, id, parentID, string(data), createdAt)
+	_, err = tx.Exec(`INSERT INTO `+tableFor(kind)+`(kind,id,parent_id,data,created_at) VALUES(?,?,?,?,?)`, kind, id, parentID, string(data), createdAt)
 	return err
 }
 
@@ -198,7 +198,7 @@ func copyBranchAttachments(tx *sql.Tx, source domain.Agent, branchID string, ref
 
 		var raw []byte
 		var size int64
-		if err := tx.QueryRow(`SELECT metadata,length(bytes) FROM attachment_blobs WHERE agent_id=? AND project_id=? AND id=?`, source.ID, source.ProjectID, ref.ID).Scan(&raw, &size); err != nil {
+		if err := tx.QueryRow(`SELECT metadata,length(bytes) FROM attachments WHERE agent_id=? AND project_id=? AND id=?`, source.ID, source.ProjectID, ref.ID).Scan(&raw, &size); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, errors.New("attachment is no longer available in the source conversation")
 			}
@@ -218,8 +218,8 @@ func copyBranchAttachments(tx *sql.Tx, source domain.Agent, branchID string, ref
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`INSERT INTO attachment_blobs(agent_id,project_id,id,metadata,bytes)
-			SELECT ?,project_id,id,?,bytes FROM attachment_blobs WHERE agent_id=? AND project_id=? AND id=?`,
+		if _, err := tx.Exec(`INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
+			SELECT ?,project_id,id,?,bytes FROM attachments WHERE agent_id=? AND project_id=? AND id=?`,
 			branchID, string(metadata), source.ID, source.ProjectID, ref.ID); err != nil {
 			return nil, err
 		}
@@ -237,7 +237,7 @@ func copyBranchTranscriptDetails(tx *sql.Tx, sourceID, branchID string, ids map[
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(`SELECT kind,id,data,CAST(created_at AS TEXT) FROM resources
+	rows, err := tx.Query(`SELECT kind,id,data,CAST(created_at AS TEXT) FROM transcript
 		WHERE kind IN ('file_change','tool_activity') AND parent_id=? ORDER BY kind,id`, sourceID)
 	if err != nil {
 		return err

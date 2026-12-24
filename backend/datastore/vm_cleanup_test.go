@@ -97,7 +97,7 @@ func TestDeletionOutboxIsAtomicAndSurvivesDatabaseReopen(t *testing.T) {
 		}
 	}
 	// Failure after queueing and resource removal must roll both back.
-	if _, err := store.db.Exec("DROP TABLE events"); err != nil {
+	if _, err := store.db.Exec("ALTER TABLE events RENAME TO unavailable_events"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RemoveAgents([]string{"main"}); err == nil {
@@ -110,7 +110,7 @@ func TestDeletionOutboxIsAtomicAndSurvivesDatabaseReopen(t *testing.T) {
 	if err := store.Load("agent", "main", &map[string]any{}); err != nil {
 		t.Fatal("agent escaped rollback", err)
 	}
-	if err := initializeSchema(store.db); err != nil {
+	if _, err := store.db.Exec("ALTER TABLE unavailable_events RENAME TO events"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RemoveAgents([]string{"main"}); err != nil {

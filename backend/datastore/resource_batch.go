@@ -30,7 +30,7 @@ func (i *Instance) AddMessageDetails(agent string, messages []map[string]any, ac
 	var args []any
 	query := "SELECT json_object('position',page.key"
 	if activities {
-		query += `, 'activities',json((SELECT data->'activities' FROM resources
+		query += `, 'activities',json((SELECT data->'activities' FROM transcript
             WHERE kind='tool_activity' AND id=page.value AND parent_id=?
             AND coalesce(nullif(data->>'agentId',''),parent_id)=parent_id))`
 		args = append(args, agent)
@@ -38,8 +38,8 @@ func (i *Instance) AddMessageDetails(agent string, messages []map[string]any, ac
 	if len(fields) != 0 {
 		projection, params := resourceProjection(fields)
 		query += `, 'changes',json((SELECT json_group_array(` + projection + ` ORDER BY id)
-            FROM resources INDEXED BY conversation_changes
-            WHERE kind='file_change' AND parent_id=? AND ` + changeMessage + `=page.value
+            FROM transcript INDEXED BY conversation_changes
+            WHERE kind='file_change' AND parent_id=? AND message_id=page.value
             AND coalesce(nullif(data->>'agentId',''),parent_id)=parent_id))`
 		args = append(args, params...)
 		args = append(args, agent)

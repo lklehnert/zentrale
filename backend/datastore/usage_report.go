@@ -19,18 +19,16 @@ type UsageReportFilter struct {
 }
 
 const usageReportWindow = `WITH usage_window AS (
-	SELECT id, parent_id, data, created_at FROM resources`
+	SELECT id, parent_id, data, created_at FROM usage_ledger`
 
 const usageReportDateFilter = `
 	WHERE kind = 'usage' AND :from_day <= created_at AND created_at < :to_day`
 
 // Use the provider and date index to discard personal usage before reading or
 // aggregating its JSON. An absent provider cannot be verified as shared.
-// Unary + preserves each id value and removes its column affinity so SQLite
-// can seek on the JSON expression, which has no affinity.
 const sharedUsageProviders = `
-	AND json_extract(data,'$.providerId') IN (
-		SELECT +id FROM resources WHERE kind='provider' AND coalesce(data->>'ownerId', '')=''
+	AND provider_id IN (
+		SELECT id FROM model_catalog WHERE kind='provider' AND coalesce(data->>'ownerId', '')=''
 	)`
 
 const usageReportAggregation = `

@@ -9,7 +9,7 @@ import (
 
 func (i *Instance) ListMachines() ([]domain.Machine, error) {
 	return queryResourceRows[domain.Machine](context.Background(), i,
-		"SELECT data FROM resources WHERE kind='machine' ORDER BY created_at,id LIMIT 500")
+		"SELECT data FROM targets WHERE kind='machine' ORDER BY created_at,id LIMIT 500")
 }
 
 func (i *Instance) GetMachine(id string) (*domain.Machine, error) {

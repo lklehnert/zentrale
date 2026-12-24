@@ -74,10 +74,6 @@ func Open(path string) (*Instance, error) {
 				return nil, fmt.Errorf("database %q is not SQLite; import the existing DuckDB into a new SQLite file before starting Zentrale (the original was not changed)", abs)
 			}
 		}
-		if err := os.Chmod(abs, 0600); err != nil {
-			cleanup()
-			return nil, err
-		}
 	} else if !os.IsNotExist(err) {
 		cleanup()
 		return nil, err
@@ -97,7 +93,7 @@ func Open(path string) (*Instance, error) {
 		return nil, createErr
 	}
 	address := url.URL{Scheme: "file", Path: abs}
-	options := url.Values{"_busy_timeout": {"5000"}, "_journal_mode": {"WAL"}, "_foreign_keys": {"on"}, "_txlock": {"immediate"}, "_synchronous": {"FULL"}, "_loc": {"UTC"}}
+	options := url.Values{"_busy_timeout": {"5000"}, "_foreign_keys": {"on"}, "_txlock": {"immediate"}, "_synchronous": {"FULL"}, "_loc": {"UTC"}}
 	db, err := sql.Open("sqlite3", address.String()+"?"+options.Encode())
 	if err != nil {
 		cleanup()
@@ -114,6 +110,17 @@ func Open(path string) (*Instance, error) {
 		_ = db.Close()
 		cleanup()
 		return nil, err
+	}
+	// Set persistent WAL mode only after accepting the application and schema.
+	// An accidental start against a legacy database must not convert that file.
+	var journal string
+	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journal); err != nil || journal != "wal" {
+		_ = db.Close()
+		cleanup()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("SQLite WAL mode unavailable (got %q)", journal)
 	}
 	if temporary == "" {
 		requested = abs

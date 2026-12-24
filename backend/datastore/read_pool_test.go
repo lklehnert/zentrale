@@ -37,7 +37,7 @@ func TestConcurrentReadsAndWriterShareOneWALPool(t *testing.T) {
 				t.Fatal("the application must use a normal multi-connection pool")
 			}
 			var name string
-			if err := store.readDB().QueryRowContext(ctx, `SELECT data->>'name' FROM resources WHERE kind='project' AND id='one'`).Scan(&name); err != nil || name != "Project" {
+			if err := store.readDB().QueryRowContext(ctx, `SELECT data->>'name' FROM shared_workspaces WHERE kind='project' AND id='one'`).Scan(&name); err != nil || name != "Project" {
 				t.Fatalf("read queued behind writer, or opened another database: %q %v", name, err)
 			}
 			read := make(chan error, 1)
@@ -71,7 +71,7 @@ func TestConcurrentReadsAndWriterShareOneWALPool(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE resources SET data=json_object('id','one','name','Committed') WHERE kind='project' AND id='one'`); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE shared_workspaces SET data=json_object('id','one','name','Committed') WHERE kind='project' AND id='one'`); err != nil {
 				t.Fatal(err)
 			}
 			var snapshot map[string]any
@@ -151,7 +151,7 @@ func BenchmarkResourceProjection(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				rows, err := store.readDB().Query("SELECT "+projection+" FROM resources WHERE kind='agent' AND parent_id='p' ORDER BY created_at,id LIMIT 500", args...)
+				rows, err := store.readDB().Query("SELECT "+projection+" FROM conversations WHERE kind='agent' AND parent_id='p' ORDER BY created_at,id LIMIT 500", args...)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -180,18 +180,18 @@ func BenchmarkResourceLookupIndexes(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer store.Close()
-	if _, err := store.db.Exec(`INSERT INTO resources SELECT 'message', 'm'||n, 'agent-'||(n%1000), json_object('id','m'||n,'content','x'), CURRENT_TIMESTAMP FROM (WITH RECURSIVE numbers(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n<99999) SELECT n FROM numbers) t`); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO transcript SELECT 'message', 'm'||n, 'agent-'||(n%1000), json_object('id','m'||n,'content','x'), CURRENT_TIMESTAMP FROM (WITH RECURSIVE numbers(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n<99999) SELECT n FROM numbers) t`); err != nil {
 		b.Fatal(err)
 	}
 	for _, indexed := range []bool{false, true} {
 		if indexed {
-			if _, err := store.db.Exec(`CREATE INDEX lookup_id ON resources(id); CREATE INDEX lookup_parent ON resources(parent_id)`); err != nil {
+			if _, err := store.db.Exec(`CREATE INDEX lookup_id ON transcript(id); CREATE INDEX lookup_parent ON transcript(parent_id)`); err != nil {
 				b.Fatal(err)
 			}
 		}
 		for _, item := range []struct{ name, query string }{
-			{"id", `SELECT data FROM resources WHERE kind='message' AND id='m4242'`},
-			{"parent", `SELECT id FROM resources WHERE kind='message' AND parent_id='agent-242' ORDER BY created_at,id LIMIT 100`},
+			{"id", `SELECT data FROM transcript WHERE kind='message' AND id='m4242'`},
+			{"parent", `SELECT id FROM transcript WHERE kind='message' AND parent_id='agent-242' ORDER BY created_at,id LIMIT 100`},
 		} {
 			b.Run(fmt.Sprintf("%s/indexed=%v", item.name, indexed), func(b *testing.B) {
 				var key int

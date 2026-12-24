@@ -41,7 +41,7 @@ func (i *Instance) SessionSigningKey() ([]byte, error) {
 		return nil, err
 	}
 	if affected == 1 {
-		if _, err := tx.Exec("DELETE FROM user_sessions"); err != nil {
+		if _, err := tx.Exec("DELETE FROM account_sessions"); err != nil {
 			return nil, err
 		}
 	}

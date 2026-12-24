@@ -76,8 +76,16 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 		t.Fatal("failed initialization changed data", retained, err)
 	}
 
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='resources'").Scan(&created); err != nil ||
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='conversations'").Scan(&created); err != nil ||
 		created != 0 {
 		t.Fatal("failed initialization left partial tables", created, err)
 	}
+}
+
+func allDocuments() string {
+	var parts []string
+	for _, c := range collections {
+		parts = append(parts, "SELECT kind,id FROM "+c.table)
+	}
+	return strings.Join(parts, " UNION ALL ")
 }

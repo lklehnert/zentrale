@@ -47,9 +47,9 @@ func (i *Instance) ConfirmRepositoryHostKey(endpoint, previousFingerprint string
 		return err
 	}
 	result, err := i.db.Exec(`
-		INSERT INTO resources(kind,id,parent_id,data,created_at)
+		INSERT INTO targets(kind,id,parent_id,data,created_at)
 		SELECT 'repository_host_key', ?, '', ?, ?
-		WHERE ? = COALESCE((SELECT json_extract(data, '$.fingerprint') FROM resources WHERE kind='repository_host_key' AND id=?), '')
+		WHERE ? = COALESCE((SELECT json_extract(data, '$.fingerprint') FROM targets WHERE kind='repository_host_key' AND id=?), '')
 		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
 		endpoint, string(data), resourceCreatedAt(), previousFingerprint, endpoint,
 	)

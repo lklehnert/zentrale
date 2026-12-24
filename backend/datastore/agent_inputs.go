@@ -45,7 +45,7 @@ func (instance *Instance) ChangeResources(writes []ResourceWrite, removals []Res
 				return err
 			}
 		}
-		if _, err := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", removal.Kind, removal.ID); err != nil {
+		if _, err := tx.Exec("DELETE FROM "+tableFor(removal.Kind)+" WHERE kind=? AND id=?", removal.Kind, removal.ID); err != nil {
 			return err
 		}
 	}
@@ -60,7 +60,7 @@ func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 		}
 
 		if _, err := tx.Exec(
-			`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
+			`INSERT INTO `+tableFor(write.Kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
 			write.Kind,
 			write.ID,
 			write.Parent,
@@ -74,25 +74,25 @@ func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 }
 
 func (instance *Instance) AgentInputs(agentID string) ([]domain.AgentInput, error) {
-	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM resources WHERE kind='agent_input' AND parent_id=?
+	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM work_queue WHERE kind='agent_input' AND parent_id=?
 	    AND json_extract(data,'$.status') NOT IN ('completed','cancelled') ORDER BY created_at,id`, agentID)
 }
 
 func (instance *Instance) RecoverableAgentInputs(agentID string) ([]domain.AgentInput, error) {
-	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM resources INDEXED BY resource_recovery
+	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM work_queue INDEXED BY resource_recovery
 	    WHERE kind='agent_input' AND parent_id=? AND `+recoveryResources+` AND `+resumableInput+` ORDER BY created_at,id`, agentID)
 }
 
 // Keep the receipt order, checking both the indexed and embedded identity.
 // Missing receipts must never import instructions from a different agent.
-const receiptJoin = ` AS src CROSS JOIN resources AS r
+const receiptJoin = ` AS src CROSS JOIN work_queue AS r
     WHERE r.kind='agent_input' AND r.id=src.value AND r.parent_id=?
     AND r.data->>'agentId'=r.parent_id AND r.data->>'id'=r.id ORDER BY src.key`
 
 // Read the active goal and its instructions in the same SQLite snapshot.
 // Cancelled receipts still count if they were delivered before recovery.
 func (i *Instance) ActiveGoalInputs(agentID string) ([]domain.AgentInput, error) {
-	const source = `SELECT data->'sourceInputIds' FROM resources WHERE kind='goal' AND id=?
+	const source = `SELECT data->'sourceInputIds' FROM work_queue WHERE kind='goal' AND id=?
         AND data->>'agentId'=id AND data->>'status'='active'`
 	return queryResourceRows[domain.AgentInput](context.Background(), i,
 		"SELECT r.data FROM json_each(("+source+"))"+receiptJoin, agentID, agentID)

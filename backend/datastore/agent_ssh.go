@@ -10,8 +10,8 @@ const agentSSHKeyPrefix = "agent-ssh/"
 
 // Re-check existence in the INSERT itself. A concurrent chat deletion must
 // not leave a newly generated credential or host key behind.
-const activeAgent = `EXISTS(SELECT 1 FROM resources a WHERE a.kind='agent' AND a.id=? AND (
-    (coalesce(a.data->>'chatOwnerId','')='' AND EXISTS(SELECT 1 FROM resources p WHERE p.kind='project' AND p.id=a.data->>'projectId'))
+const activeAgent = `EXISTS(SELECT 1 FROM conversations a WHERE a.kind='agent' AND a.id=? AND (
+    (coalesce(a.data->>'chatOwnerId','')='' AND EXISTS(SELECT 1 FROM shared_workspaces p WHERE p.kind='project' AND p.id=a.data->>'projectId'))
  OR (coalesce(a.data->>'chatOwnerId','')<>'' AND coalesce(a.data->>'projectId','')='' AND a.data->>'role'='main'
     AND coalesce(a.data->>'parentId','')='')))`
 
@@ -48,7 +48,7 @@ func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]by
 // Keep any host keys supplied before automatic host-key tracking was added.
 func (i *Instance) AgentSSHHostKey(agentID, host string) (string, error) {
 	var key string
-	err := i.readDB().QueryRow(`SELECT json_extract(data,'$.hostKey') FROM resources
+	err := i.readDB().QueryRow(`SELECT json_extract(data,'$.hostKey') FROM targets
 		WHERE (kind='agent_ssh_host' AND id=?)
 		   OR (kind='agent_ssh_target' AND parent_id=? AND substr(id,instr(id,'@')+1)=?)
 		ORDER BY kind,id LIMIT 1`, agentID+"/"+host, agentID, host).Scan(&key)
@@ -64,7 +64,7 @@ func (i *Instance) RememberAgentSSHHostKey(agentID, host, key string) (string, e
 
 func (i *Instance) SetAgentSSHHostKey(agentID, host, key string) error {
 	if key == "" {
-		_, err := i.db.Exec(`DELETE FROM resources
+		_, err := i.db.Exec(`DELETE FROM targets
 			WHERE (kind='agent_ssh_host' AND id=?)
 			   OR (kind='agent_ssh_target' AND parent_id=? AND substr(id,instr(id,'@')+1)=?)`,
 			agentID+"/"+host, agentID, host)
@@ -82,7 +82,7 @@ func (i *Instance) saveAgentSSHHostKey(agentID, host, key string, replace bool) 
 	if replace {
 		conflict = "DO UPDATE SET data=excluded.data"
 	}
-	_, err = i.db.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at)
+	_, err = i.db.Exec(`INSERT INTO targets(kind,id,parent_id,data,created_at)
 		SELECT 'agent_ssh_host',?,?,?,? WHERE `+activeAgent+`
 		ON CONFLICT(kind,id) `+conflict, agentID+"/"+host, agentID, string(data), resourceCreatedAt(), agentID)
 	return err

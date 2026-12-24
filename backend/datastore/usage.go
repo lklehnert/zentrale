@@ -25,7 +25,7 @@ func (instance *Instance) UsageSummary(agentID string) (domain.UsageSummary, err
         coalesce(max((data->>'estimated')),false),
         count(*) FILTER (WHERE NOT coalesce((data->>'costKnown'),false)),
         count(*)
-        FROM resources WHERE kind='usage' AND parent_id=?`, agentID).Scan(
+        FROM usage_ledger WHERE kind='usage' AND parent_id=?`, agentID).Scan(
 		&result.InputTokens,
 		&result.OutputTokens,
 		&result.CachedTokens,
@@ -59,11 +59,11 @@ func (instance *Instance) MessagesBefore(agentID string, limit int, beforeID str
 		limit = 100
 	}
 
-	query := `SELECT data FROM resources WHERE kind='message' AND parent_id=? ORDER BY created_at DESC,id DESC LIMIT ?`
+	query := `SELECT data FROM transcript WHERE kind='message' AND parent_id=? ORDER BY created_at DESC,id DESC LIMIT ?`
 	args := []any{agentID, limit}
 	if beforeID != "" {
-		query = `WITH anchor AS (SELECT created_at,id FROM resources WHERE kind='message' AND parent_id=? AND id=?)
-		SELECT r.data FROM resources r, anchor a WHERE r.kind='message' AND r.parent_id=?
+		query = `WITH anchor AS (SELECT created_at,id FROM transcript WHERE kind='message' AND parent_id=? AND id=?)
+		SELECT r.data FROM transcript r, anchor a WHERE r.kind='message' AND r.parent_id=?
 		AND (r.created_at<a.created_at OR (r.created_at=a.created_at AND r.id<a.id))
 		ORDER BY r.created_at DESC,r.id DESC LIMIT ?`
 		args = []any{agentID, beforeID, agentID, limit}

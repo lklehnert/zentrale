@@ -11,7 +11,7 @@ import (
 
 const projectMembership = `(
 	coalesce(nullif(json_extract(data, '$.ownerId'), ''), ?) = ?
-	OR EXISTS(SELECT 1 FROM json_each(resources.data, '$.memberIds') WHERE value=?)
+	OR EXISTS(SELECT 1 FROM json_each(shared_workspaces.data, '$.memberIds') WHERE value=?)
 )`
 
 // UserProjects pages only projects visible to this account. Filtering before
@@ -26,7 +26,7 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM resources
+	query := `SELECT ` + projection + ` FROM shared_workspaces
 		WHERE kind IN ('project','project_deletion') AND ` + projectMembership + `
 		ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, domain.InitialUserID, userID, userID, limit, offset)
@@ -35,9 +35,9 @@ func (i *Instance) UserProjects(userID string, limit, offset int, fields []strin
 
 // Shared by deep links and the directory. Malformed cross-scope records
 // cannot be made visible by presenting just one of their ownership fields.
-const personalConversation = `a.parent_id='' AND coalesce(a.data->>'projectId','')='' AND a.data->>'chatOwnerId'=?
-    AND a.data->>'role'='main' AND coalesce(a.data->>'parentId','')=''`
-const sharedConversation = `a.parent_id<>'' AND a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId','')=''`
+const personalConversation = `a.parent_id='' AND coalesce(a.data->>'projectId','')='' AND a.owner_id=?
+    AND a.role='main' AND coalesce(a.data->>'parentId','')=''`
+const sharedConversation = `a.parent_id<>'' AND a.data->>'projectId'=p.id AND coalesce(a.owner_id,'')=''`
 
 // ConversationHeader resolves a single conversation and its access scope in
 // one snapshot. A legacy link may name a group without naming a conversation.
@@ -48,12 +48,12 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 		return agent, nil, sql.ErrNoRows
 	}
 	query := `SELECT json_remove(a.data,'$.summary'), p.data
-    FROM resources AS a LEFT JOIN (
-        SELECT id,data FROM resources WHERE kind='project' AND ` + projectMembership + `
+    FROM conversations AS a LEFT JOIN (
+        SELECT id,data FROM shared_workspaces WHERE kind='project' AND ` + projectMembership + `
     ) AS p ON a.parent_id=p.id
     WHERE a.kind='agent' AND a.id=coalesce(nullif(?,''),(
-        SELECT id FROM resources INDEXED BY conversation_main WHERE kind='agent'
-        AND parent_id=? AND data->>'role'='main' ORDER BY created_at,id LIMIT 1))
+        SELECT id FROM conversations INDEXED BY conversation_main WHERE kind='agent'
+        AND parent_id=? AND role='main' ORDER BY created_at,id LIMIT 1))
     AND a.data->>'id'=a.id AND (?='' OR a.parent_id=?)
     AND ((` + personalConversation + `) OR (` + sharedConversation + `))`
 	var raw []byte
@@ -76,13 +76,13 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, *d
 }
 
 // Both views page after the most recent metadata change, input or message.
-// Each lookup seeks to a single row in the resource_parent index.
+// Each lookup seeks to a single row in the corresponding page index.
 const conversationActivity = `max(
 		a.created_at,
 		coalesce(a.data->>'chatUpdatedAt', ''),
-		coalesce((SELECT m.created_at FROM resources AS m
+		coalesce((SELECT m.created_at FROM transcript AS m
 			WHERE m.kind='message' AND m.parent_id=a.id ORDER BY m.created_at DESC LIMIT 1), ''),
-		coalesce((SELECT input.created_at FROM resources AS input
+		coalesce((SELECT input.created_at FROM work_queue AS input
 			WHERE input.kind='agent_input' AND input.parent_id=a.id ORDER BY input.created_at DESC LIMIT 1), '')
 	)`
 
@@ -97,28 +97,28 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 	agentFilter := ""
 	if sidebar {
 		agentScan = " INDEXED BY conversation_main"
-		agentFilter = " AND a.data->>'role'='main'"
+		agentFilter = " AND a.role='main'"
 	}
 	query := `WITH visible_projects AS (
-		SELECT id, coalesce(data->>'name', '') AS name FROM resources
+		SELECT id, coalesce(data->>'name', '') AS name FROM shared_workspaces
 		WHERE kind='project' AND ` + projectMembership + `
-	), conversations AS (
-		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.data->>'status' AS status,
-            a.data->>'role' AS role, 0 AS pinned, 1 AS named
-		FROM visible_projects AS p JOIN resources AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
+	), allowed AS (
+		SELECT a.id, a.title AS name, p.id AS project_id, p.name AS project_name, ` + conversationActivity + ` AS touched, a.state AS status,
+            a.role AS role, 0 AS pinned, 1 AS named
+		FROM visible_projects AS p JOIN conversations AS a` + agentScan + ` ON a.kind='agent' AND a.parent_id=p.id` + agentFilter + `
 		WHERE a.data->>'id'=a.id AND ` + sharedConversation + `
         UNION ALL
-		SELECT a.id, a.data->>'name', '', '', ` + conversationActivity + `,
-            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0),coalesce(a.data->>'chatNamed',0) FROM resources AS a` + agentScan + `
+		SELECT a.id, a.title, '', '', ` + conversationActivity + `,
+            a.state,a.role,a.pinned,coalesce(a.data->>'chatNamed',0) FROM conversations AS a` + agentScan + `
 		WHERE a.kind='agent' AND a.data->>'id'=a.id AND ` + personalConversation + `
 	)`
 	// Limit both sections independently. Navigation must never truncate the
 	// search palette, which also includes historical delegated agents.
-	page := "conversations"
+	page := "allowed"
 	if sidebar {
 		query += `, sidebar AS (
 			SELECT *,row_number() OVER (PARTITION BY pinned ORDER BY touched DESC,id DESC) AS position
-			FROM conversations
+			FROM allowed
 		)`
 		page = "sidebar WHERE position<=100"
 	}
@@ -130,7 +130,7 @@ func (i *Instance) ConversationDirectory(userID string, sidebar bool) ([]map[str
 }
 
 func (i *Instance) ProjectHasModel(projectID, providerID, modelID string) (bool, error) {
-	query := `SELECT EXISTS (SELECT 1 FROM resources WHERE kind='agent' AND parent_id=?
+	query := `SELECT EXISTS (SELECT 1 FROM conversations WHERE kind='agent' AND parent_id=?
 		AND json_extract(data,'$.providerId')=?`
 	args := []any{projectID, providerID}
 	if modelID != "" {
@@ -151,11 +151,11 @@ func (i *Instance) ShortChats(userID string, limit, offset int, fields []string,
 	}
 
 	projection, args := resourceProjection(fields)
-	query := `SELECT ` + projection + ` FROM resources AS a WHERE kind='agent' AND parent_id=''
-		AND json_extract(data, '$.chatOwnerId')=? AND json_extract(data, '$.role')='main'`
+	query := `SELECT ` + projection + ` FROM conversations AS a WHERE kind='agent' AND parent_id=''
+		AND owner_id=? AND role='main'`
 	args = append(args, userID)
 	if pinned != nil {
-		query += ` AND coalesce(json_extract(data, '$.chatPinned'), 0)=?`
+		query += ` AND pinned=?`
 		args = append(args, *pinned)
 	}
 
@@ -174,20 +174,21 @@ func (i *Instance) PatchShortChat(id string, fields map[string]any) error {
 // recent message (or creation time for empty chats) predates the cutoff.
 func (i *Instance) ExpiredShortChats(before, unpinnedBefore time.Time, after string, limit int) ([]map[string]any, error) {
 	cutoff := before.UTC().Format("2006-01-02 15:04:05.000+00:00")
-	const query = `SELECT json_object('id',a.id) FROM resources AS a
+	const query = `SELECT json_object('id',a.id) FROM conversations AS a
 		WHERE a.kind='agent' AND a.parent_id='' AND a.id>?
-		AND coalesce(json_extract(a.data,'$.chatOwnerId'),'')<>''
+		AND coalesce(a.owner_id,'')<>''
 		AND coalesce(json_extract(a.data,'$.projectId'),'')=''
-		AND json_extract(a.data,'$.role')='main'
-		AND coalesce(json_extract(a.data,'$.chatPinned'),0)=0 AND a.created_at<=?
+		AND a.role='main'
+		AND a.pinned=0 AND a.created_at<=?
 		AND coalesce(julianday(json_extract(a.data,'$.chatUnpinnedAt')),0)<=julianday(?)
 		AND NOT EXISTS (
-			SELECT 1 FROM resources AS m WHERE m.parent_id=a.id AND m.created_at>?
-			AND (m.kind='agent_input' OR (m.kind='message' AND json_extract(m.data,'$.role')='user'))
+			SELECT 1 FROM work_queue WHERE kind='agent_input' AND parent_id=a.id AND created_at>?
+            UNION ALL
+            SELECT 1 FROM transcript WHERE kind='message' AND parent_id=a.id AND role='user' AND created_at>?
 		)
 		ORDER BY a.id
 		LIMIT ?`
-	return i.queryResources(query, after, cutoff, unpinnedBefore.UTC().Format(time.RFC3339Nano), cutoff, limit)
+	return i.queryResources(query, after, cutoff, unpinnedBefore.UTC().Format(time.RFC3339Nano), cutoff, cutoff, limit)
 }
 
 func (i *Instance) ShortChatVMExpired(ownerID string, cutoff time.Time) (bool, error) {
@@ -195,15 +196,15 @@ func (i *Instance) ShortChatVMExpired(ownerID string, cutoff time.Time) (bool, e
 	// An empty placement can be retired immediately. An older installation
 	// can have a default per-user placement with no individual receipts.
 	err := i.readDB().QueryRow(`WITH holders(pinned) AS (
-		SELECT coalesce(a.data->>'chatPinned',0) FROM resources a
-		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'role'='main'
-			AND a.data->>'chatOwnerId'=?1
+		SELECT a.pinned FROM conversations a
+		WHERE a.kind='agent' AND a.parent_id='' AND a.role='main'
+			AND a.owner_id=?1
 		UNION ALL
-		SELECT coalesce(a.data->>'chatPinned',0) FROM resources w
-		JOIN resources a ON a.kind='agent' AND a.id=w.parent_id
-		WHERE w.kind='chat_workspace' AND w.data->>'ownerId'=?1
+		SELECT a.pinned FROM placements w
+		JOIN conversations a ON a.kind='agent' AND a.id=w.parent_id
+		WHERE w.kind='chat_workspace' AND w.account_id=?1
 	)
-	SELECT EXISTS(SELECT 1 FROM resources vm WHERE vm.kind='short_chat_vm_placement' AND vm.id=?1
+	SELECT EXISTS(SELECT 1 FROM placements vm WHERE vm.kind='short_chat_vm_placement' AND vm.id=?1
 		AND NOT EXISTS(SELECT 1 FROM holders WHERE pinned=1 OR vm.created_at>?2))`,
 		ownerID, cutoff.UTC().Format("2006-01-02 15:04:05.000+00:00")).Scan(&expired)
 	return expired, err
@@ -212,20 +213,20 @@ func (i *Instance) ShortChatVMExpired(ownerID string, cutoff time.Time) (bool, e
 // A successful whole-VM removal also covers the directories in that exact
 // placement. Drop all its receipts together while the owner lock is held.
 func (i *Instance) RetireChatPlacement(account, member string) error {
-	_, err := i.db.Exec(`DELETE FROM resources WHERE data->>'memberId'=?2 AND (
+	_, err := i.db.Exec(`DELETE FROM placements WHERE member_id=?2 AND (
 		(kind='short_chat_vm_placement' AND id=?1) OR
-		(kind IN ('short_chat_cleanup','chat_workspace') AND data->>'ownerId'=?1))`, account, member)
+		(kind IN ('short_chat_cleanup','chat_workspace') AND account_id=?1))`, account, member)
 	return err
 }
 
 func (i *Instance) ChatWorkspaceHosts() ([]string, error) {
-	return queryIDs(i.readDB().Query(`SELECT DISTINCT data->>'memberId' FROM resources
+	return queryIDs(i.readDB().Query(`SELECT DISTINCT member_id FROM placements
 		WHERE kind IN ('short_chat_vm_placement','short_chat_cleanup','chat_workspace')
-		AND coalesce(data->>'memberId','')<>''`))
+		AND coalesce(member_id,'')<>''`))
 }
 
 func (i *Instance) ShortChatVMOwners() ([]string, error) {
-	return queryIDs(i.readDB().Query(`SELECT id FROM resources WHERE kind='short_chat_vm_placement' ORDER BY id`))
+	return queryIDs(i.readDB().Query(`SELECT id FROM placements WHERE kind='short_chat_vm_placement' ORDER BY id`))
 }
 
 // ProjectActivityCandidates returns only live/recoverable agent rows in the
@@ -236,7 +237,7 @@ func (i *Instance) ProjectActivityCandidates(userID string) ([]map[string]any, e
 	}
 
 	return i.queryResources(`SELECT json_object('id',a.id,'projectId',p.id,'status',json_extract(a.data,'$.status'))
-		FROM resources AS a JOIN resources AS p ON p.kind='project' AND p.id=a.parent_id
+		FROM conversations AS a JOIN shared_workspaces AS p ON p.kind='project' AND p.id=a.parent_id
 		WHERE a.kind='agent' AND json_extract(a.data,'$.status') IN ('running','interrupted')
 		AND coalesce(json_extract(p.data,'$.archived'),0)=0 AND (
 			coalesce(nullif(json_extract(p.data,'$.ownerId'), ''), ?) = ?

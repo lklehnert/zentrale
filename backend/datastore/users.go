@@ -159,7 +159,7 @@ func (instance *Instance) UpdateAccount(account Account, revoke bool) error {
 	}
 
 	if revoke {
-		if _, err := tx.Exec(`DELETE FROM user_sessions WHERE user_id=?`, account.ID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM account_sessions WHERE user_id=?`, account.ID); err != nil {
 			return err
 		}
 	}
@@ -167,17 +167,17 @@ func (instance *Instance) UpdateAccount(account Account, revoke bool) error {
 }
 
 func (instance *Instance) CreateUserSession(tokenHash, userID string, expires time.Time) error {
-	if _, err := instance.db.Exec(`DELETE FROM user_sessions WHERE julianday(expires_at)<=julianday('now')`); err != nil {
+	if _, err := instance.db.Exec(`DELETE FROM account_sessions WHERE julianday(expires_at)<=julianday('now')`); err != nil {
 		return err
 	}
-	_, err := instance.db.Exec(`INSERT INTO user_sessions VALUES (?,?,?)`, tokenHash, userID, expires)
+	_, err := instance.db.Exec(`INSERT INTO account_sessions VALUES (?,?,?)`, tokenHash, userID, expires)
 	return err
 }
 
 func (instance *Instance) SessionUser(tokenHash, issuer string) (domain.User, error) {
 	var user domain.User
 	row := instance.readDB().QueryRow(`SELECT `+userColumns+` FROM users WHERE disabled=0
-		AND oidc_issuer=? AND id=(SELECT user_id FROM user_sessions
+		AND oidc_issuer=? AND id=(SELECT user_id FROM account_sessions
 		WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, issuer, tokenHash)
 	err := scanUser(row, &user)
 	return user, err
@@ -187,13 +187,13 @@ func (instance *Instance) SessionUser(tokenHash, issuer string) (domain.User, er
 // account after the round trip to their external provider.
 func (instance *Instance) UserSessionValid(tokenHash string) (bool, error) {
 	var valid bool
-	err := instance.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM user_sessions s
+	err := instance.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM account_sessions s
 		JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.disabled=0
 		AND julianday(s.expires_at)>julianday('now'))`, tokenHash).Scan(&valid)
 	return valid, err
 }
 
 func (instance *Instance) DeleteUserSession(tokenHash string) error {
-	_, err := instance.db.Exec(`DELETE FROM user_sessions WHERE token_hash=?`, tokenHash)
+	_, err := instance.db.Exec(`DELETE FROM account_sessions WHERE token_hash=?`, tokenHash)
 	return err
 }

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
 )
@@ -100,11 +99,11 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	}
 	defer db.Close()
 	var blob []byte
-	if err := db.QueryRow("SELECT bytes FROM attachment_blobs").Scan(&blob); err != nil || string(blob) != "exact binary" {
+	if err := db.QueryRow("SELECT bytes FROM attachments").Scan(&blob); err != nil || string(blob) != "exact binary" {
 		t.Fatal(blob, err)
 	}
-	var instant time.Time
-	if err := db.QueryRow("SELECT created_at FROM resources WHERE kind='agent'").Scan(&instant); err != nil || instant.UTC().Format(time.RFC3339Nano) != "2026-01-01T00:04:05.123456Z" {
+	var instant string
+	if err := db.QueryRow("SELECT created_at FROM conversations WHERE kind='agent'").Scan(&instant); err != nil || instant != "2026-01-01 00:04:05.123456000+00:00" {
 		t.Fatal(instant, err)
 	}
 	event, err := store.AppendEvent("new", "", "{}")

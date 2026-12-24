@@ -40,7 +40,7 @@ func (i *Instance) Save(kind, id, parent string, value any) error {
 	}
 
 	_, err = i.db.Exec(
-		`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
+		`INSERT INTO `+tableFor(kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
 		kind,
 		id,
 		parent,
@@ -65,7 +65,7 @@ func (i *Instance) LoadFields(kind, id string, value any, fields []string) error
 	projection, args := resourceProjection(fields)
 	args = append(args, kind, id)
 	var data string
-	if err := i.readDB().QueryRow(`SELECT `+projection+` FROM resources WHERE kind=? AND id=?`, args...).Scan(&data); err != nil {
+	if err := i.readDB().QueryRow(`SELECT `+projection+` FROM `+tableFor(kind)+` WHERE kind=? AND id=?`, args...).Scan(&data); err != nil {
 		return err
 	}
 
@@ -101,8 +101,8 @@ func (i *Instance) TargetInventory(ctx context.Context, user string) ([]TargetRo
 		'machines',json((SELECT json_group_array(json_object(
 			'id',m.value->>'id','jumpHostOnly',m.value->'jumpHostOnly',
 			'sandbox',m.value->>'sandbox','microVMCommand',m.value->>'microVMCommand'
-		)) FROM json_each(resources.data,'$.machines') m WHERE m.type='object')))
-		FROM resources WHERE kind IN ('machine','pool')
+		)) FROM json_each(targets.data,'$.machines') m WHERE m.type='object')))
+		FROM targets WHERE kind IN ('machine','pool')
 		AND coalesce(data->>'ownerId','') IN ('',?)
 		ORDER BY kind,created_at,id`
 	return queryResourceRows[TargetRow](ctx, i, query, user)
@@ -126,7 +126,7 @@ func (i *Instance) listFields(kind string, parent *string, limit, offset int, fi
 	}
 
 	projection, args := resourceProjection(fields)
-	q := `SELECT ` + projection + ` FROM resources WHERE kind=?`
+	q := `SELECT ` + projection + ` FROM ` + tableFor(kind) + ` WHERE kind=?`
 	args = append(args, kind)
 
 	if parent != nil {
@@ -152,7 +152,7 @@ func (i *Instance) Remove(kind, id string) error {
 		return errClosed
 	}
 
-	_, err := i.db.Exec(`DELETE FROM resources WHERE kind=? AND id=?`, kind, id)
+	_, err := i.db.Exec(`DELETE FROM `+tableFor(kind)+` WHERE kind=? AND id=?`, kind, id)
 
 	return err
 }
@@ -190,11 +190,11 @@ func (i *Instance) CreateSession(hash string, expires time.Time) error {
 		return errClosed
 	}
 
-	if _, err := i.db.Exec(`DELETE FROM sessions WHERE julianday(expires_at) < julianday('now')`); err != nil {
+	if _, err := i.db.Exec(`DELETE FROM legacy_sessions WHERE julianday(expires_at) < julianday('now')`); err != nil {
 		return err
 	}
 
-	_, err := i.db.Exec(`INSERT INTO sessions VALUES (?,?)`, hash, expires)
+	_, err := i.db.Exec(`INSERT INTO legacy_sessions VALUES (?,?)`, hash, expires)
 
 	return err
 }
@@ -205,7 +205,7 @@ func (i *Instance) SessionValid(hash string) (bool, error) {
 	}
 
 	var ok bool
-	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, hash).Scan(&ok)
+	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM legacy_sessions WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, hash).Scan(&ok)
 
 	return ok, err
 }
@@ -334,8 +334,8 @@ func (i *Instance) DescribeModels(ctx context.Context, choices []domain.ModelCho
 		'$.contextWindow',CASE WHEN m.data->>'contextWindow'>0 THEN m.data->>'contextWindow' END,
 		'$.known',m.id IS NOT NULL AND p.id IS NOT NULL)
 	FROM json_each(?) c
-	LEFT JOIN resources p ON p.kind='provider' AND p.id=c.value->>'providerId' AND c.value->>'modelId'<>''
-	LEFT JOIN resources m ON m.kind='model' AND m.id=(c.value->>'providerId')||':'||(c.value->>'modelId')
+	LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=c.value->>'providerId' AND c.value->>'modelId'<>''
+	LEFT JOIN model_catalog m ON m.kind='model' AND m.id=(c.value->>'providerId')||':'||(c.value->>'modelId')
 	ORDER BY c.key`
 	rows, err := queryResourceRows[map[string]any](ctx, i, q, string(encoded))
 	if err != nil {
@@ -356,7 +356,7 @@ func (i *Instance) DescribeModels(ctx context.Context, choices []domain.ModelCho
 }
 
 func (i *Instance) ModelMetadataOverrides(providerID string) (map[string]domain.ModelMetadata, error) {
-	rows, err := i.readDB().Query(`SELECT id,data FROM resources WHERE kind='model_metadata' AND parent_id=?`, providerID)
+	rows, err := i.readDB().Query(`SELECT id,data FROM model_catalog WHERE kind='model_metadata' AND parent_id=?`, providerID)
 	if err != nil {
 		return nil, err
 	}
@@ -388,11 +388,11 @@ func (i *Instance) ReplaceCollection(kind, parent string, values map[string]any)
 	}
 	defer transaction.Rollback()
 
-	if _, err := transaction.Exec(`DELETE FROM resources WHERE kind=? AND parent_id=?`, kind, parent); err != nil {
+	if _, err := transaction.Exec(`DELETE FROM `+tableFor(kind)+` WHERE kind=? AND parent_id=?`, kind, parent); err != nil {
 		return err
 	}
 
-	insert, err := transaction.Prepare(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)`)
+	insert, err := transaction.Prepare(`INSERT INTO ` + tableFor(kind) + `(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -424,7 +424,7 @@ func (i *Instance) Patch(kind, id string, fields map[string]any) error {
 	}
 
 	result, err := i.db.Exec(
-		`UPDATE resources SET data=json_patch(data,json(?)) WHERE kind=? AND id=?`,
+		`UPDATE `+tableFor(kind)+` SET data=json_patch(data,json(?)) WHERE kind=? AND id=?`,
 		string(encoded),
 		kind,
 		id,
@@ -461,19 +461,19 @@ func (i *Instance) SearchProjectModels(providerID, projectID, search string, lim
 	}
 
 	pattern := "%" + strings.ToLower(search) + "%"
-	query := `SELECT data FROM resources
+	query := `SELECT data FROM model_catalog
   WHERE kind='model' AND parent_id=?
   AND (lower(json_extract(data,'$.name')) LIKE ? OR lower(json_extract(data,'$.id')) LIKE ?)
   AND NOT EXISTS (
-    SELECT 1 FROM resources AS policy
-    WHERE policy.kind='model_policy' AND policy.id=resources.parent_id
+    SELECT 1 FROM model_catalog AS policy
+    WHERE policy.kind='model_policy' AND policy.id=model_catalog.parent_id
       AND json_extract(policy.data,'$.restricted')=1
-      AND json_extract(resources.data,'$.id') NOT IN (SELECT value FROM json_each(policy.data,'$.models'))
+      AND json_extract(model_catalog.data,'$.id') NOT IN (SELECT value FROM json_each(policy.data,'$.models'))
   )`
 	args := []any{providerID, pattern, pattern}
 	if projectID != "" {
 		query += ` AND json_extract(data,'$.id') IN (
-			SELECT json_extract(a.data,'$.modelId') FROM resources AS a
+			SELECT json_extract(a.data,'$.modelId') FROM conversations AS a
 			WHERE a.kind='agent' AND a.parent_id=? AND json_extract(a.data,'$.providerId')=?
 		)`
 		args = append(args, projectID, providerID)

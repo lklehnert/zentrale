@@ -28,10 +28,10 @@ func (i *Instance) SaveShortChatDocument(ctx context.Context, doc ShortChatDocum
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO short_chat_documents(id,name,bytes,size,created_at) VALUES (?,?,?,?,?)`, doc.ID, doc.Name, source, doc.Size, doc.CreatedAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO documents(id,name,bytes,size,created_at) VALUES (?,?,?,?,?)`, doc.ID, doc.Name, source, doc.Size, doc.CreatedAt); err != nil {
 		return err
 	}
-	insert, err := tx.PrepareContext(ctx, `INSERT INTO short_chat_reference_sections(document_id,section,page,text,title) VALUES (?,?,?,?,?)`)
+	insert, err := tx.PrepareContext(ctx, `INSERT INTO document_search(document_id,section,page,text,title) VALUES (?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -50,17 +50,17 @@ func (i *Instance) DeleteShortChatDocument(ctx context.Context, id string) error
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM short_chat_reference_sections WHERE document_id=?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM document_search WHERE document_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM short_chat_documents WHERE id=?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM documents WHERE id=?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (i *Instance) ShortChatDocuments(ctx context.Context, limit, offset int) ([]ShortChatDocument, error) {
-	rows, err := i.readDB().QueryContext(ctx, `SELECT id,name,size,created_at FROM short_chat_documents ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`, min(max(limit, 1), 100), max(offset, 0))
+	rows, err := i.readDB().QueryContext(ctx, `SELECT id,name,size,created_at FROM documents ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`, min(max(limit, 1), 100), max(offset, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -78,18 +78,18 @@ func (i *Instance) ShortChatDocuments(ctx context.Context, limit, offset int) ([
 
 func (i *Instance) HasShortChatDocuments(ctx context.Context) bool {
 	var found bool
-	return i.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM short_chat_documents)`).Scan(&found) == nil && found
+	return i.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM documents)`).Scan(&found) == nil && found
 }
 
 func (i *Instance) ShortChatDocument(ctx context.Context, id string) (string, []byte, error) {
 	var name string
 	var source []byte
-	err := i.readDB().QueryRowContext(ctx, `SELECT name,bytes FROM short_chat_documents WHERE id=?`, id).Scan(&name, &source)
+	err := i.readDB().QueryRowContext(ctx, `SELECT name,bytes FROM documents WHERE id=?`, id).Scan(&name, &source)
 	return name, source, err
 }
 
-const shortChatPassages = `SELECT document_id,name,section,page,text FROM short_chat_reference_sections AS ref
-    JOIN short_chat_documents AS doc ON doc.id=ref.document_id`
+const shortChatPassages = `SELECT document_id,name,section,page,text FROM document_search AS ref
+    JOIN documents AS doc ON doc.id=ref.document_id`
 
 func (i *Instance) ShortChatPassage(ctx context.Context, id string, section int) (ShortChatPassage, error) {
 	var passage ShortChatPassage
@@ -123,8 +123,8 @@ func (i *Instance) SearchShortChatDocuments(ctx context.Context, query string) (
 }
 
 func (i *Instance) searchShortChatPassages(ctx context.Context, expression string) ([]ShortChatPassage, error) {
-	rows, err := i.readDB().QueryContext(ctx, shortChatPassages+` WHERE short_chat_reference_sections MATCH ?
-		ORDER BY length(offsets(short_chat_reference_sections)) DESC, document_id, section LIMIT 6`, expression)
+	rows, err := i.readDB().QueryContext(ctx, shortChatPassages+` WHERE document_search MATCH ?
+		ORDER BY length(offsets(document_search)) DESC, document_id, section LIMIT 6`, expression)
 	if err != nil {
 		return nil, err
 	}

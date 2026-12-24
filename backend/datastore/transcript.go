@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-const transcriptMessage = `SELECT id,id AS resource_id,'message' AS kind,created_at AS instant,false AS goal FROM resources`
+const transcriptMessage = `SELECT id,id AS resource_id,'message' AS kind,created_at AS instant,false AS goal FROM transcript`
 const transcriptGoal = `SELECT 'goal:' || id AS id,id AS resource_id,'goal_history' AS kind,data->>'updatedAt' AS instant,true AS goal
-	FROM resources WHERE kind='goal_history' AND parent_id=:agent
+	FROM transcript WHERE kind='goal_history' AND parent_id=:agent
 	AND data->>'status' IN ('complete','cancelled','superseded')`
 
 // Normal writes use fixed-width UTC timestamps. Imported rows can carry
@@ -53,7 +53,7 @@ func (instance *Instance) transcriptBeforeFields(agentID string, limit int, befo
 	if limit < 1 || limit > 100 {
 		limit = 100
 	}
-	messages := transcriptMessage + ` INDEXED BY resource_parent WHERE kind='message' AND parent_id=:agent`
+	messages := transcriptMessage + ` INDEXED BY transcript_page WHERE kind='message' AND parent_id=:agent`
 	goals := ` UNION ALL ` + transcriptGoal
 	if promptsOnly {
 		messages += ` AND data->>'role'='user' AND trim(data->>'content', char(9,10,13,32))<>''`
@@ -66,7 +66,7 @@ func (instance *Instance) transcriptBeforeFields(agentID string, limit int, befo
 	if beforeID != "" {
 		cursor := transcriptMessage + ` WHERE kind='message' AND parent_id=:agent AND id=:before`
 		if strings.HasPrefix(beforeID, "goal:") {
-			cursor += ` UNION ALL ` + transcriptGoal + ` AND resources.id=substr(:before,6) LIMIT 1`
+			cursor += ` UNION ALL ` + transcriptGoal + ` AND transcript.id=substr(:before,6) LIMIT 1`
 		}
 		query += `anchor AS MATERIALIZED (` + transcriptPositions(cursor) + `), `
 		args = append(args, sql.Named("before", beforeID))
@@ -87,7 +87,7 @@ func (instance *Instance) transcriptBeforeFields(agentID string, limit int, befo
 	projection, projectionArgs := resourceProjection(fields)
 	// Goal snapshots retain their full serialized content as a synthetic message.
 	query += ` SELECT p.id, CASE WHEN p.goal THEN r.data ELSE (` + projection + `) END, p.goal
-		FROM page p JOIN resources r ON r.kind=p.kind AND r.id=p.resource_id
+		FROM page p JOIN transcript r ON r.kind=p.kind AND r.id=p.resource_id
 		ORDER BY p.position DESC,p.id DESC`
 	args = append(args, projectionArgs...)
 	rows, err := instance.readDB().Query(query, args...)

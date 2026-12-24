@@ -35,7 +35,7 @@ func (i *Instance) PruneCodexState() error {
 	if err != nil {
 		return err
 	}
-	agents, err := queryIDs(i.readDB().Query(`SELECT id FROM resources
+	agents, err := queryIDs(i.readDB().Query(`SELECT id FROM conversations
 		WHERE kind IN ('agent','agent_deletion','project_deletion_agent')`))
 	if err != nil {
 		return err
@@ -68,20 +68,20 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE resources INDEXED BY resource_recovery
+	if _, err := tx.Exec(`UPDATE work_queue INDEXED BY resource_recovery
 		SET data=json_set(data,'$.status','cancelled')
 		WHERE ` + recoveryResources + ` AND kind='agent_input' AND data->>'status'='active'
 		AND coalesce(data->>'awaitingCodex',0)=0`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE resources INDEXED BY resource_recovery
+	if _, err := tx.Exec(`UPDATE work_queue INDEXED BY resource_recovery
 		SET data=json_set(data,'$.status','cancelled')
 		WHERE ` + recoveryResources + ` AND kind='agent_input' AND ` + resumableInput + `
-		AND EXISTS (SELECT 1 FROM resources agent WHERE agent.kind='agent' AND agent.id=resources.parent_id
+		AND EXISTS (SELECT 1 FROM conversations agent WHERE agent.kind='agent' AND agent.id=work_queue.parent_id
 			AND agent.data->>'role' IN ('approver','subagent'))`); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE resources SET data=json_set(data,'$.status','withdrawn')
+	if _, err := tx.Exec(`UPDATE work_queue SET data=json_set(data,'$.status','withdrawn')
 		WHERE kind='question' AND id GLOB 'codex-question-*' AND data->>'status'='open'`); err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 }
 
 func (i *Instance) MarkCodexTurnStarting(ctx context.Context, agentID string) error {
-	_, err := i.db.ExecContext(ctx, `UPDATE resources SET data=json_remove(data,'$.awaitingCodex')
+	_, err := i.db.ExecContext(ctx, `UPDATE work_queue SET data=json_remove(data,'$.awaitingCodex')
 		WHERE kind='agent_input' AND parent_id=? AND data->>'status'='active' AND data->>'awaitingCodex'=1`, agentID)
 	return err
 }
@@ -116,7 +116,7 @@ func (i *Instance) ImportCodexActivities(ctx context.Context, agentID, threadID 
 	defer tx.Rollback()
 
 	var current string
-	if err := tx.QueryRowContext(ctx, `SELECT data->>'threadId' FROM resources
+	if err := tx.QueryRowContext(ctx, `SELECT data->>'threadId' FROM runtime
 		WHERE kind=? AND id=?`, codexThreadKind, agentID).Scan(&current); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -135,9 +135,9 @@ func (i *Instance) ImportCodexActivities(ctx context.Context, agentID, threadID 
 		_, suffix, _ := strings.Cut(message.ID, ":")
 		_, itemID, _ := strings.Cut(suffix, ":")
 		// Old live IDs used "codex-tool:<response id>:<item id>".
-		if _, err := tx.ExecContext(ctx, `INSERT INTO resources(kind,id,parent_id,data,created_at)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO transcript(kind,id,parent_id,data,created_at)
 			SELECT 'message',:id,:agent,:data,:at
-			WHERE NOT EXISTS (SELECT 1 FROM resources WHERE kind='message' AND parent_id=:agent
+			WHERE NOT EXISTS (SELECT 1 FROM transcript WHERE kind='message' AND parent_id=:agent
 				AND id GLOB 'codex-tool:*' AND substr(id,12+instr(substr(id,12),':'))=:item)
 			ON CONFLICT(kind,id) DO NOTHING`, sql.Named("id", message.ID), sql.Named("agent", agentID),
 			sql.Named("data", string(data)), sql.Named("at", message.CreatedAt.UTC().Format(resourceTimeLayout)),
@@ -145,7 +145,7 @@ func (i *Instance) ImportCodexActivities(ctx context.Context, agentID, threadID 
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE resources SET data=json_set(data,'$.activityImported',json('true'))
+	if _, err := tx.ExecContext(ctx, `UPDATE runtime SET data=json_set(data,'$.activityImported',json('true'))
 		WHERE kind=? AND id=?`, codexThreadKind, agentID); err != nil {
 		return err
 	}
@@ -166,12 +166,12 @@ func (i *Instance) BindCodexThread(ctx context.Context, agentID, previousID stri
 		return CodexThread{}, err
 	}
 	var persisted []byte
-	err = i.db.QueryRowContext(ctx, `INSERT INTO resources(kind,id,parent_id,data)
-		SELECT ?,id,id,? FROM resources
+	err = i.db.QueryRowContext(ctx, `INSERT INTO runtime(kind,id,parent_id,data)
+		SELECT ?,id,id,? FROM conversations
 		WHERE kind='agent' AND id=? AND data->>'role'='main' AND coalesce(data->>'parentId','')=''
 		ON CONFLICT(kind,id) DO UPDATE SET data=CASE
-			WHEN resources.data->>'threadId'=? THEN excluded.data
-			ELSE resources.data END
+			WHEN runtime.data->>'threadId'=? THEN excluded.data
+			ELSE runtime.data END
 		RETURNING data`, codexThreadKind, string(data), agentID, previousID).Scan(&persisted)
 	if err != nil {
 		return CodexThread{}, err
@@ -190,7 +190,7 @@ func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID strin
 	}
 	if beforeID != "" {
 		var found int
-		if err := i.readDB().QueryRowContext(ctx, `SELECT 1 FROM resources
+		if err := i.readDB().QueryRowContext(ctx, `SELECT 1 FROM transcript
 			WHERE kind='message' AND parent_id=? AND id=? AND data->>'role'='user'`,
 			agentID, beforeID).Scan(&found); err != nil {
 			return nil, fmt.Errorf("locate the first Codex input: %w", err)
@@ -198,17 +198,17 @@ func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID strin
 	}
 	return queryResourceRows[domain.Message](ctx, i, `
 		SELECT data FROM (
-			SELECT data,created_at,id FROM resources
+			SELECT data,created_at,id FROM transcript
 			WHERE kind='message' AND parent_id=:agent AND data->>'role' IN ('user','assistant')
 			AND (coalesce(data->>'content','')<>'' OR json_array_length(data,'$.attachments')>0)
-			AND (:before='' OR (created_at,id)<(SELECT created_at,id FROM resources
+			AND (:before='' OR (created_at,id)<(SELECT created_at,id FROM transcript
 				WHERE kind='message' AND parent_id=:agent AND id=:before))
 			ORDER BY created_at DESC,id DESC LIMIT :limit
 		) ORDER BY created_at,id`, sql.Named("agent", agentID), sql.Named("before", beforeID), sql.Named("limit", max(0, limit)))
 }
 
 func (i *Instance) LatestCodexUserMessage(ctx context.Context, agentID string) (domain.Message, error) {
-	messages, err := queryResourceRows[domain.Message](ctx, i, `SELECT data FROM resources
+	messages, err := queryResourceRows[domain.Message](ctx, i, `SELECT data FROM transcript
 		WHERE kind='message' AND parent_id=? AND data->>'role'='user'
 		ORDER BY created_at DESC,id DESC LIMIT 1`, agentID)
 	if err != nil || len(messages) == 0 {

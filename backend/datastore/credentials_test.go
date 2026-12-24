@@ -37,7 +37,7 @@ func TestCredentialIsEncryptedSeparateAndNameBound(t *testing.T) {
 	}
 
 	var count int
-	if err := store.db.QueryRow("SELECT count(*) FROM resources").Scan(&count); err != nil || count != 0 {
+	if err := store.db.QueryRow("SELECT count(*) FROM (" + allDocuments() + ")").Scan(&count); err != nil || count != 0 {
 		t.Fatal("credential became a queryable JSON resource", count, err)
 	}
 
@@ -96,7 +96,7 @@ func TestCredentialAndPublicProjectionCommitTogether(t *testing.T) {
 
 	// Force the second SQL statement to fail in this isolated test database.
 	// The credential insert must roll back with the failed public write.
-	if _, err := store.db.Exec("DROP TABLE resources"); err != nil {
+	if _, err := store.db.Exec("DROP TABLE integrations"); err != nil {
 		t.Fatal(err)
 	}
 

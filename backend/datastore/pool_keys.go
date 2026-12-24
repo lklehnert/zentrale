@@ -50,7 +50,7 @@ func (instance *Instance) SaveManagedPoolConfiguration(pool domain.Pool, configu
 
 	var previous domain.Pool
 	var data string
-	err = tx.QueryRow(`SELECT data FROM resources WHERE kind='pool' AND id=?`, pool.ID).Scan(&data)
+	err = tx.QueryRow(`SELECT data FROM targets WHERE kind='pool' AND id=?`, pool.ID).Scan(&data)
 	if err == nil {
 		if err := json.Unmarshal([]byte(data), &previous); err != nil {
 			return pool, err
@@ -126,7 +126,7 @@ func (instance *Instance) SaveManagedPoolConfiguration(pool domain.Pool, configu
 	}
 
 	if _, err := tx.Exec(
-		`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('pool',?,'',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
+		`INSERT INTO targets(kind,id,parent_id,data,created_at) VALUES ('pool',?,'',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
 		pool.ID,
 		string(encoded),
 		resourceCreatedAt(),

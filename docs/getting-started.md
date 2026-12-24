@@ -52,8 +52,10 @@ Run **one Zentrale server per data volume**: agents, jobs and event delivery hav
 one application owner. SQLite itself supports concurrent connections; Zentrale
 uses a normal pool with WAL so reads can run alongside writes. Stop the old
 server before starting its replacement. In Coolify, select **Consistent name
-(no rolling updates)**. Keep the data volume on local storage. Existing DuckDB
-installations must run the [one-time import](#import-an-existing-duckdb) first.
+(no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
+[original SQLite format](#migrate-an-existing-sqlite-installation) or
+[DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
+on schema 2.
 
 Agent commands and VMs still run on your configured SSH machines. The Zentrale
 container needs neither privileged mode nor the Docker socket. Additional server
@@ -190,6 +192,46 @@ Accepted prompts and queued messages are persisted before remote setup.
 Reconnecting reloads their state. Agent input receipt IDs prevent duplicate
 delivery when a response is lost and the same submission is retried. Failed
 ordinary configuration writes are not automatically replayed.
+
+## Migrate an existing SQLite installation
+
+Stop the old server and its workers. Back up the entire data volume. Keep the
+original `zentrale.sqlite`, its WAL and any rollback journal, the adjacent
+`.credentials.key` and the `.codex` directory together. Leave the old volume
+offline until verification is complete. A running source can change between
+file copies.
+
+Mount the old volume read-only. Prepare a separate local destination writable
+by UID 10001, with space for the new database, WAL and session files. A pending
+WAL or rollback journal also requires room for a temporary source copy.
+
+```sh
+docker run --rm --network none --user 10001:10001 \
+  -v "$PWD/old:/old:ro" -v "$PWD/new:/data" \
+  --entrypoint /usr/local/bin/zentrale zentrale:local \
+  -migrate-from /old/zentrale.sqlite -db /data/zentrale.sqlite
+```
+
+With a local build the equivalent command is
+
+```sh
+./backend/zentrale -migrate-from old/zentrale.sqlite -db new/zentrale.sqlite
+```
+
+The command runs offline and exits. It refuses to overwrite a database, key
+or session directory. It compares all imported SQLite rows and their IDs,
+rebuilds the document search index, verifies foreign keys, checks database
+integrity and authenticates each encrypted credential with the original key.
+It copies native session files separately. Unknown record types are preserved
+in `extensions`. Unknown tables or columns stop the import for review.
+
+Check the exit status and reported counts. If the import is interrupted, keep
+the source intact and retry in a fresh directory. Copy any other persistent
+volume contents separately, preserving paths and permissions. Mount the new
+volume at `/data` and keep the same database filename so absolute worker paths
+remain valid. Check logins, conversations, files and remote targets before
+accepting writes. For rollback, stop the new instance and restore the old image
+with its original volume. Later writes and remote changes do not flow back.
 
 ## Import an existing DuckDB
 

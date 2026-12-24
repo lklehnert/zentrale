@@ -26,7 +26,7 @@ func (i *Instance) AcceptShortChatEmail(receipt ResourceWrite, writes []Resource
 		return false, err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
+	result, err := tx.Exec(`INSERT INTO integrations(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(kind,id) DO NOTHING`, ShortChatEmailKind, receipt.ID, receipt.Parent, string(data), resourceCreatedAt())
 	if err != nil {
 		return false, err
@@ -47,7 +47,7 @@ func (i *Instance) AcceptShortChatEmail(receipt ResourceWrite, writes []Resource
 
 func (i *Instance) ShortChatEmailReceipts(ctx context.Context, mailbox string) (map[string]bool, [][]byte, error) {
 	rows, err := i.readDB().QueryContext(ctx, `SELECT id, CASE WHEN data->>'status' IN ('processing','ready','sending') THEN data END
-		FROM resources WHERE kind=? AND parent_id=? ORDER BY created_at,id`, ShortChatEmailKind, mailbox)
+		FROM integrations WHERE kind=? AND parent_id=? ORDER BY created_at,id`, ShortChatEmailKind, mailbox)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -73,7 +73,7 @@ func (i *Instance) UpdateShortChatEmail(id, from string, receipt any) (bool, err
 	if err != nil {
 		return false, err
 	}
-	result, err := i.db.Exec(`UPDATE resources SET data=? WHERE kind=? AND id=? AND data->>'status'=?`,
+	result, err := i.db.Exec(`UPDATE integrations SET data=? WHERE kind=? AND id=? AND data->>'status'=?`,
 		string(data), ShortChatEmailKind, id, from)
 	if err != nil {
 		return false, err

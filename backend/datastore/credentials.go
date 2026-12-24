@@ -64,7 +64,7 @@ func (i *Instance) SaveCredentialResource(name string, plaintext []byte, kind, i
 		return err
 	}
 
-	if _, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
+	if _, err := tx.Exec(`INSERT INTO `+tableFor(kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
 		kind, id, parent, string(data), resourceCreatedAt()); err != nil {
 		return err
@@ -106,7 +106,7 @@ func (i *Instance) DeleteCredentialResource(name, kind, id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM resources WHERE kind=? AND id=?`, kind, id); err != nil {
+	if _, err := tx.Exec(`DELETE FROM `+tableFor(kind)+` WHERE kind=? AND id=?`, kind, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM credential_records WHERE name=?`, name); err != nil {

@@ -39,7 +39,8 @@ func retentionTestEngine(t *testing.T) (*Engine, func(string, string, time.Time)
 	t.Cleanup(engine.workers.Wait)
 	return engine, func(kind, id string, when time.Time) {
 		t.Helper()
-		if _, err := db.Exec(`UPDATE resources SET created_at=? WHERE kind=? AND id=?`,
+		table := map[string]string{"agent": "conversations", "message": "transcript", shortChatVMKind: "placements"}[kind]
+		if _, err := db.Exec(`UPDATE `+table+` SET created_at=? WHERE kind=? AND id=?`,
 			when.UTC().Format("2006-01-02 15:04:05.000+00:00"), kind, id); err != nil {
 			t.Fatal(err)
 		}

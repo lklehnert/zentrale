@@ -1,0 +1,263 @@
+package datastore
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+//go:embed testdata/v1.sql
+var priorDDL string
+
+func priorDatabase(t *testing.T, extra string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	source := filepath.Join(root, "old #01.sqlite")
+	db, err := sql.Open("sqlite3", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(priorDDL + `
+        INSERT INTO users (id,username,name,role,password_hash) VALUES
+          ('u','ada','Ada','admin','existing hash'),('r','lea','Lea','user','existing hash');
+        INSERT INTO user_sessions VALUES ('hash','u','2099-01-01');
+        INSERT INTO short_chat_memory VALUES ('u',1,5,'[]');
+        INSERT INTO events(id,type,data) VALUES(90,'old',''),(4,'existing','{}');
+        DELETE FROM events WHERE id=90;
+        INSERT INTO private_ssh_keys(id,x509_data) VALUES(71,x'0100'),(8,x'000102');
+        DELETE FROM private_ssh_keys WHERE id=71;
+        INSERT INTO personal_ssh_keys VALUES(8,'u');
+        INSERT INTO known_ssh_keys VALUES(x'0102');
+        INSERT INTO personal_known_ssh_keys VALUES('u',x'0391');
+        INSERT INTO ssh_key_rotations VALUES(8,x'0102','key','routes');
+        INSERT INTO settings VALUES('installation-id','stable');
+        INSERT INTO sessions VALUES('old','2099-01-01');
+        INSERT INTO short_chat_documents VALUES('doc','Buch',x'00FF',2,'2023-02-01');
+        INSERT INTO short_chat_reference_sections(rowid,document_id,section,page,text,title)
+            VALUES(35,'doc',3,5,'Käfer und Blumen','Buch');
+        INSERT INTO attachment_blobs VALUES('solo','','download','{"id":"download","agentId":"solo","size":3}',x'FF0001');
+        INSERT INTO resources(kind,id,parent_id,data) VALUES
+            ('agent','solo','','{"id":"solo","chatOwnerId":"u","role":"main","chatPinned":true,"requireVpn":true,"executionTarget":"pool:p","repositories":[{"url":"git@example.org:task","readOnly":true}]}'),
+            ('project','shared','','{"id":"shared","ownerId":"u","memberIds":["r"],"readOnlyMemberIds":["r"]}'),
+            ('agent','main','shared','{"id":"main","projectId":"shared","role":"main"}'),
+            ('agent','child','shared','{"id":"child","projectId":"shared","role":"child","parentId":"main"}'),
+            ('agent_input','receipt','solo','{"agentId":"solo","id":"receipt","status":"queued"}'),
+            ('chat_workspace','remote','solo','{"ownerId":"u","chatId":"solo","memberId":"vm"}'),
+            ('short_chat_cleanup','orphan','','{"ownerId":"u","chatId":"deleted","memberId":"vm"}'),
+            ('message','m','solo','{"id":"m","role":"user","content":"Grüße","wire":"opaque"}'),
+            ('file_change','diff','solo','{"messageId":"m","patch":"first"}'),
+            ('tool_activity','m','solo','{"activities":[{"name":"exec"}]}'),
+            ('codex_thread','solo','solo','{"threadId":"native"}'),
+            ('model','model','provider','{"id":"m"}'),
+            ('usage','billed','main','{"id":"billed","providerId":"p"}'),
+            ('machine','vm','','{"id":"vm"}'),
+            ('git_account','git','','{"id":"git"}'),
+            ('unrecognized','future','',' { "opaque": [null, 8, true] } ');
+        UPDATE resources SET created_at='2026-07-14 08:04:12.123456789+00:00' WHERE kind='message';
+    ` + extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Instance{db: db, path: source}
+	if err := old.SetCredential("agent-ssh/solo/hybrid", []byte("historical secret")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(source+".codex/session", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source+".codex/session/rollout.jsonl", []byte("recorded"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return source, filepath.Join(root, "new.sqlite")
+}
+
+func TestImportSQLite(t *testing.T) {
+	src, dest := priorDatabase(t, "")
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts, err := ImportSQLite(t.Context(), src, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(src)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("source changed", err)
+	}
+	if counts["conversations"] != 3 || counts["extensions"] != 1 || counts["resources"] != 16 {
+		t.Fatal(counts)
+	}
+	store, err := Open(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, suffix := range []string{"", ".credentials.key", ".codex/session/rollout.jsonl"} {
+		a, err := os.Stat(src + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.Stat(dest + suffix)
+		if err != nil || b.Mode().Perm()&0077 != 0 || os.SameFile(a, b) {
+			t.Fatal("missing or shared file", suffix, err)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT count(*) FROM sqlite_schema WHERE name='resources'",
+		"SELECT count(*) FROM pragma_foreign_key_check",
+	} {
+		var n int
+		if err := store.db.QueryRow(sql).Scan(&n); err != nil || n != 0 {
+			t.Fatal(sql, n, err)
+		}
+	}
+	if key, err := store.AgentSSHKey("solo", false, false); err != nil || string(key) != "historical secret" {
+		t.Fatal("wrong SSH identity", err)
+	}
+	if n, err := store.AppendEvent("new", "", "{}"); err != nil || n.ID != 91 {
+		t.Fatal("event sequence", err)
+	}
+	if key, err := store.GenerateSSHKey(); err != nil || key.ID != 72 {
+		t.Fatal("key sequence", err)
+	}
+	if _, data, err := store.Attachment("solo", "download"); err != nil || !bytes.Equal(data, []byte{255, 0, 1}) {
+		t.Fatal("blob", err)
+	}
+	if rows, err := store.SearchShortChatDocuments(t.Context(), "Käfer"); err != nil || len(rows) != 1 || rows[0].Page != 5 {
+		t.Fatal("FTS", rows, err)
+	}
+	if a, group, err := store.ConversationHeader("u", "solo", ""); err != nil || group != nil || !a.ChatPinned || !a.RequireVPN || len(a.Repositories) != 1 || !a.Repositories[0].ReadOnly {
+		t.Fatal("chat", err)
+	}
+	for _, id := range []string{"main", "child"} {
+		if _, group, err := store.ConversationHeader("r", id, ""); err != nil || group == nil || group.CanWrite("r") {
+			t.Fatal("read-only access", id, err)
+		}
+	}
+	if _, _, err := store.ConversationHeader("r", "solo", ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("cross-account access")
+	}
+	if rows, err := store.TranscriptBefore("solo", 100, ""); err != nil || len(rows) != 1 || rows[0]["wire"] != "opaque" {
+		t.Fatal("history", err)
+	}
+	if receipts, err := store.RecoverableAgentInputs("solo"); err != nil || len(receipts) != 1 {
+		t.Fatal("queue", err)
+	}
+	if pending, err := store.PendingShortChatCleanup(); err != nil || len(pending) != 1 {
+		t.Fatal("outbox", err)
+	}
+	var raw string
+	if err := store.db.QueryRow("SELECT data FROM extensions WHERE id='future'").Scan(&raw); err != nil || raw != ` { "opaque": [null, 8, true] } ` {
+		t.Fatal("extension changed", err)
+	}
+	if _, err := ImportSQLite(t.Context(), src, dest); err == nil {
+		t.Fatal("overwrote target")
+	}
+}
+
+func TestImportSQLiteFailsClosed(t *testing.T) {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "link", "already current"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			src, dest := priorDatabase(t, map[string]string{
+				"unrecognized table":  "CREATE TABLE other(id TEXT);",
+				"unrecognized column": "ALTER TABLE resources ADD COLUMN secret TEXT;",
+				"already current":     "PRAGMA user_version=2;",
+			}[name])
+			var err error
+			switch name {
+			case "cancelled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "missing key":
+				err = os.Remove(src + ".credentials.key")
+			case "wrong key":
+				err = os.WriteFile(src+".credentials.key", make([]byte, 32), 0600)
+			case "link":
+				err = os.Symlink(src, src+".codex/session/unexpected")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ImportSQLite(ctx, src, dest); err == nil {
+				t.Fatal("partial migration accepted")
+			}
+			for _, suffix := range []string{"", ".credentials.key", ".codex", "-wal", "-shm"} {
+				if _, err := os.Lstat(dest + suffix); !os.IsNotExist(err) {
+					t.Fatal("left partial destination", suffix, err)
+				}
+			}
+		})
+	}
+}
+
+func TestImportSQLiteWithUncheckpointedWAL(t *testing.T) {
+	src, dst := priorDatabase(t, "")
+	writer, err := sql.Open("sqlite3", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO settings VALUES ('late','committed')"); err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.ReadFile(src + "-wal")
+	if err != nil || len(wal) <= 32 {
+		t.Fatal("no WAL frames", err)
+	}
+	if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(src + "-wal")
+	if err != nil || !bytes.Equal(wal, after) {
+		t.Fatal("original WAL changed", err)
+	}
+	store, err := Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got, err := store.Setting("late"); err != nil || got != "committed" {
+		t.Fatal("lost WAL commit", got, err)
+	}
+}
+
+func TestStartupRejectsLegacyAndIncompleteDatabases(t *testing.T) {
+	src, dst := priorDatabase(t, "")
+	if err := os.Chmod(src, 0640); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store, err := Open(src); err == nil {
+		store.Close()
+		t.Fatal("legacy database opened")
+	}
+	after, err := os.ReadFile(src)
+	info, statErr := os.Stat(src)
+	if err != nil || statErr != nil || !bytes.Equal(before, after) || info.Mode().Perm() != 0640 {
+		t.Fatal("legacy database changed", err, statErr)
+	}
+	store, err := Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("DROP TABLE transcript"); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	if store, err := Open(dst); err == nil {
+		store.Close()
+		t.Fatal("replaced missing transcript with an empty table")
+	}
+}

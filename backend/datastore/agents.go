@@ -24,7 +24,7 @@ func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) er
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE resources SET kind='agent_deletion'
+	if _, err := tx.Exec(`UPDATE conversations SET kind='agent_deletion'
 		WHERE kind='agent' AND id IN (SELECT value FROM json_each(?))`, string(targets)); err != nil {
 		return err
 	}
@@ -35,7 +35,7 @@ func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) er
 }
 
 func (i *Instance) PendingAgentDeletions(ctx context.Context) ([]string, error) {
-	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM resources WHERE kind='agent_deletion' ORDER BY created_at,id"))
+	return queryIDs(i.readDB().QueryContext(ctx, "SELECT id FROM conversations WHERE kind='agent_deletion' ORDER BY created_at,id"))
 }
 
 func (i *Instance) ProjectHasDeletedAgents(id string) (bool, error) {
@@ -43,7 +43,7 @@ func (i *Instance) ProjectHasDeletedAgents(id string) (bool, error) {
 		return false, nil
 	}
 	var pending bool
-	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM resources WHERE kind='agent_deletion' AND parent_id=?)`, id).Scan(&pending)
+	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversations WHERE kind='agent_deletion' AND parent_id=?)`, id).Scan(&pending)
 	return pending, err
 }
 
@@ -56,7 +56,7 @@ func (i *Instance) PurgeDeletedAgent(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 	var pending bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM resources WHERE kind='agent_deletion' AND id=?)", id).Scan(&pending); err != nil || !pending {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM conversations WHERE kind='agent_deletion' AND id=?)", id).Scan(&pending); err != nil || !pending {
 		return err
 	}
 	ownedVM := "json_extract(data,'$.agentId')=?"
@@ -66,7 +66,7 @@ func (i *Instance) PurgeDeletedAgent(ctx context.Context, id string) error {
 	if err := queueShortChatRemovals(tx, "(?)", []any{id}); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("DELETE FROM resources WHERE kind='microvm' AND "+ownedVM, id); err != nil {
+	if _, err := tx.Exec("DELETE FROM placements WHERE kind='microvm' AND "+ownedVM, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -75,7 +75,7 @@ func (i *Instance) PurgeDeletedAgent(ctx context.Context, id string) error {
 	if err := i.purgeAgentRows(ctx, id); err != nil {
 		return err
 	}
-	_, err = i.db.ExecContext(ctx, "DELETE FROM resources WHERE kind='agent_deletion' AND id=?", id)
+	_, err = i.db.ExecContext(ctx, "DELETE FROM conversations WHERE kind='agent_deletion' AND id=?", id)
 	return err
 }
 
@@ -94,14 +94,14 @@ func (instance *Instance) WriteAgentRun(owner, status, failure string, state dom
 		return false, err
 	}
 	defer tx.Rollback()
-	update := `UPDATE resources SET data=json_set(data,'$.status',?,'$.error',?) WHERE kind='agent' AND id=?`
+	update := `UPDATE conversations SET data=json_set(data,'$.status',?,'$.error',?) WHERE kind='agent' AND id=?`
 	args := []any{status, failure, state.AgentID}
 	if !begin {
 		if owner == "" {
 			update += ` AND json_extract(data,'$.status') IN ('running','waiting')`
 		} else {
-			update += ` AND EXISTS (SELECT 1 FROM resources worker
-				WHERE worker.kind='agent_worker' AND worker.id=resources.id AND worker.data=json_quote(?))`
+			update += ` AND EXISTS (SELECT 1 FROM work_queue worker
+				WHERE worker.kind='agent_worker' AND worker.id=conversations.id AND worker.data=json_quote(?))`
 			args = append(args, owner)
 		}
 	}
@@ -116,7 +116,7 @@ func (instance *Instance) WriteAgentRun(owner, status, failure string, state dom
 		}
 		return false, err
 	}
-	if _, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('agent_run',?,?,?,?)
+	if _, err := tx.Exec(`INSERT INTO work_queue(kind,id,parent_id,data,created_at) VALUES ('agent_run',?,?,?,?)
 		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
 		state.AgentID, state.AgentID, string(phase), resourceCreatedAt()); err != nil {
 		return false, err
@@ -124,11 +124,11 @@ func (instance *Instance) WriteAgentRun(owner, status, failure string, state dom
 	// Ownership belongs to the local worker, independent of the agent record's
 	// settings and history updates. An empty owner is reserved for recovery.
 	if begin {
-		_, err = tx.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at) VALUES ('agent_worker',?,?,json_quote(?),?)
+		_, err = tx.Exec(`INSERT INTO work_queue(kind,id,parent_id,data,created_at) VALUES ('agent_worker',?,?,json_quote(?),?)
 			ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data`,
 			state.AgentID, state.AgentID, owner, resourceCreatedAt())
 	} else {
-		_, err = tx.Exec(`DELETE FROM resources WHERE kind='agent_worker' AND id=?`, state.AgentID)
+		_, err = tx.Exec(`DELETE FROM work_queue WHERE kind='agent_worker' AND id=?`, state.AgentID)
 	}
 	if err != nil {
 		return false, err
@@ -178,7 +178,7 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 		if err := queueShortChatRemovals(transaction, in, args); err != nil {
 			return err
 		}
-		if _, err := transaction.Exec("DELETE FROM attachment_blobs WHERE agent_id IN "+in, args...); err != nil {
+		if _, err := transaction.Exec("DELETE FROM attachments WHERE agent_id IN "+in, args...); err != nil {
 			return err
 		}
 		if err := detachAgentUsage(transaction, in, args); err != nil {
@@ -193,8 +193,13 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 		}
 
 		all := append(append(append([]any{}, args...), args...), args...)
-		if _, err := transaction.Exec("DELETE FROM resources WHERE kind<>'usage' AND ((kind='agent' AND id IN "+in+") OR parent_id IN "+in+" OR json_extract(data,'$.agentId') IN "+in+")", all...); err != nil {
-			return err
+		for _, c := range collections {
+			if c.table == "usage_ledger" {
+				continue
+			}
+			if _, err := transaction.Exec("DELETE FROM "+c.table+" WHERE (kind='agent' AND id IN "+in+") OR parent_id IN "+in+" OR json_extract(data,'$.agentId') IN "+in, all...); err != nil {
+				return err
+			}
 		}
 		if _, err := transaction.Exec("DELETE FROM events WHERE agent_id IN "+in, args...); err != nil {
 			return err
@@ -207,14 +212,14 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 func queueShortChatRemovals(tx *sql.Tx, in string, args []any) error {
 	// Queue every explicitly used target, including ones no longer selected.
 	// Keep the receipt until remote cleanup succeeds, even after a restart.
-	if _, err := tx.Exec(`UPDATE resources SET kind='short_chat_cleanup',parent_id=''
+	if _, err := tx.Exec(`UPDATE placements SET kind='short_chat_cleanup',parent_id=''
 		WHERE kind='chat_workspace' AND parent_id IN `+in, args...); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data)
+	_, err := tx.Exec(`INSERT INTO placements(kind,id,parent_id,data)
 	 SELECT 'short_chat_cleanup',a.id,'',json_object('id',a.id,'ownerId',vm.id,
 	 'memberId',json_extract(vm.data,'$.memberId'))
-	 FROM resources a JOIN resources vm ON vm.kind='short_chat_vm_placement'
+	 FROM conversations a JOIN placements vm ON vm.kind='short_chat_vm_placement'
 	 AND vm.id=json_extract(a.data,'$.chatOwnerId')
 	 WHERE a.kind IN ('agent','agent_deletion') AND a.id IN `+in+`
 	 AND coalesce(json_extract(a.data,'$.projectId'),'')=''
@@ -224,7 +229,7 @@ func queueShortChatRemovals(tx *sql.Tx, in string, args []any) error {
 }
 
 func (instance *Instance) PendingShortChatCleanup() ([]map[string]any, error) {
-	return instance.queryResources(`SELECT data FROM resources WHERE kind='short_chat_cleanup'
+	return instance.queryResources(`SELECT data FROM placements WHERE kind='short_chat_cleanup'
 	 AND (json_extract(data,'$.retryAt') IS NULL OR julianday(json_extract(data,'$.retryAt'))<=julianday('now'))
 	 ORDER BY created_at,id LIMIT 100`)
 }
@@ -232,13 +237,13 @@ func (instance *Instance) PendingShortChatCleanup() ([]map[string]any, error) {
 // The outbox and logical deletion commit together. Cleanup survives restarts;
 // its ownership fields deliberately do not refer to the deleted resource rows.
 func queueVMRemovals(tx *sql.Tx, condition string, args ...any) error {
-	_, err := tx.Exec(`INSERT INTO resources(kind,id,parent_id,data)
+	_, err := tx.Exec(`INSERT INTO placements(kind,id,parent_id,data)
 	 SELECT 'vm_cleanup',id,'',json_object('id',id,'ownerId',json_extract(data,'$.agentId'),
 	 'targetProjectId',json_extract(data,'$.projectId'),'machineId',json_extract(data,'$.machineId'),
-	 'targetConfiguration',(SELECT target.data FROM resources target WHERE
+	 'targetConfiguration',(SELECT target.data FROM targets target WHERE
 	  (target.kind='machine' AND target.id=json_extract(vm.data,'$.machineId')) OR
 	  (target.kind='pool' AND target.id=substr(json_extract(vm.data,'$.machineId'),1,instr(json_extract(vm.data,'$.machineId'),'/')-1))),
-	 'workspace',json_extract(data,'$.workspace')) FROM resources vm WHERE kind='microvm' AND `+condition+`
+	 'workspace',json_extract(data,'$.workspace')) FROM placements vm WHERE kind='microvm' AND `+condition+`
 	 ON CONFLICT(kind,id) DO NOTHING`, args...)
 	return err
 }
@@ -249,7 +254,7 @@ func (instance *Instance) ProjectMicroVMs(projectID string) (map[string]json.Raw
 	if instance == nil || instance.Closed() {
 		return nil, errClosed
 	}
-	rows, err := instance.readDB().Query(`SELECT id,data FROM resources WHERE kind='microvm'
+	rows, err := instance.readDB().Query(`SELECT id,data FROM placements WHERE kind='microvm'
 	 AND json_extract(data,'$.projectId')=?`, projectID)
 	if err != nil {
 		return nil, err
@@ -270,7 +275,7 @@ func (instance *Instance) PendingVMCleanup() ([]map[string]any, error) {
 	if instance.Closed() {
 		return nil, errClosed
 	}
-	return instance.queryResources(`SELECT data FROM resources WHERE kind='vm_cleanup'
+	return instance.queryResources(`SELECT data FROM placements WHERE kind='vm_cleanup'
 	 AND (json_extract(data,'$.retryAt') IS NULL OR julianday(json_extract(data,'$.retryAt'))<=julianday('now'))
 	 ORDER BY created_at,id LIMIT 100`)
 }
