@@ -1,4 +1,4 @@
-package modelcatalog
+package providers
 
 import (
 	"context"
@@ -10,6 +10,23 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 )
+
+// Exercise the page adapter with a single account-delivered record.
+func decodeModel(p domain.Provider, record map[string]any) (domain.LanguageModel, bool) {
+	rows := []any{record}
+	body, err := json.Marshal(map[string]any{"data": rows, "models": rows})
+	if err != nil {
+		panic(err)
+	}
+	page, err := catalog(p, body)
+	if err != nil {
+		panic(err)
+	}
+	if len(page.Models) == 0 {
+		return domain.LanguageModel{}, false
+	}
+	return page.Models[0], true
+}
 
 func TestAccountDeliveredNativeReviewModelVisibility(t *testing.T) {
 	provider := domain.Provider{ID: "native-account", Kind: "openai", AuthMode: "device"}
@@ -37,7 +54,7 @@ func TestAccountDeliveredNativeReviewModelVisibility(t *testing.T) {
 			if include != test.want {
 				t.Fatalf("included=%v, want %v: %+v", include, test.want, model)
 			}
-			if include && (model.ID != text(record["slug"]) || model.ProviderID != provider.ID) {
+			if include && (model.ID != record["slug"] || model.ProviderID != provider.ID) {
 				t.Fatalf("account/model identity changed: %+v", model)
 			}
 		})

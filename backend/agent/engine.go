@@ -15,7 +15,6 @@ import (
 	"github.com/lklehnert/zentrale/hosted"
 	"github.com/lklehnert/zentrale/huggingface"
 	"github.com/lklehnert/zentrale/internal/keylock"
-	"github.com/lklehnert/zentrale/modelcatalog"
 	"github.com/lklehnert/zentrale/providerlogin"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
@@ -61,7 +60,7 @@ type Engine struct {
 	Remote             *remote.Manager
 	Editors            *remote.Editors
 	Provider           providers.Client
-	Catalog            *modelcatalog.Client
+	Catalog            *providers.HTTPClient
 	AccountLogin       *providerlogin.Client
 	GitForge           *gitforge.Service
 	HuggingFace        *huggingface.Service
@@ -153,7 +152,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 		pendingDeletionWake: make(chan struct{}, 1),
 		catalogRevisions:    make(map[string]uint64),
 		Provider:            providerClient,
-		Catalog:             modelcatalog.New(),
+		Catalog:             providers.New(),
 		AccountLogin:        providerlogin.New(),
 		GitForge:            gitforge.New(store),
 		HuggingFace:         huggingface.New(store),

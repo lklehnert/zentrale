@@ -660,3 +660,19 @@ extern "C" fn zentrale_provider_route(
     };
     crate::outbound::route(kind, url, auth, web, has_key)
 }
+
+#[no_mangle]
+extern "C" fn zentrale_catalog(
+    kind: Text,
+    auth: Text,
+    account: Text,
+    raw: Text,
+    initial: bool,
+) -> *mut c_char {
+    let (Some(k), Some(a), Some(id), Some(s)) =
+        (kind.read(), auth.read(), account.read(), raw.read())
+    else {
+        return std::ptr::null_mut();
+    };
+    crate::catalog::page(k, a, id, s, initial).map_or(std::ptr::null_mut(), |value| owned(&value))
+}

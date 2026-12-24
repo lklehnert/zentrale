@@ -42,6 +42,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   streaming and history restoration. It limits new provider threads and side
   conversations to a bounded dialogue. SQLite reads the boundary and dialogue
   in one snapshot, including only file names and IDs from attachment metadata.
+- `crates/engine/src/catalog.rs` filters each provider page, resolves
+  context windows, prices, supported efforts and the next cursor. Discovery
+  cannot invent model IDs, expose unrelated hidden models or prove a TEE.
+  Discovery and inference share account headers. Catalog credentials stay
+  in the HTTP host and redirects are refused.
 - The worker gets only the tools registered for its current session.
   Its authenticated MCP endpoints use the same tool definitions as Codex
   dynamic tools. The Rust dispatcher in `crates/engine/src/mcp.rs` serves

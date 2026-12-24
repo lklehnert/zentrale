@@ -1,4 +1,4 @@
-package modelcatalog
+package providers
 
 import (
 	"io"

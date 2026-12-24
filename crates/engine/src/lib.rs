@@ -5,6 +5,8 @@ pub mod access;
 mod activity;
 pub mod attachments;
 #[cfg(not(target_arch = "wasm32"))]
+mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
 mod chat;
 pub mod config;
 pub mod effort;

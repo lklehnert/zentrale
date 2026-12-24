@@ -8,6 +8,7 @@ typedef struct { const char *ptr; size_t len; } ProfileText;
 typedef struct { ProfileText auth,billing,url,error; } ProviderDefaults;
 ProviderDefaults zentrale_provider_defaults(_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,bool);
 char *zentrale_provider_catalog(void);
+char *zentrale_catalog(_GoString_,_GoString_,_GoString_,_GoString_,bool);
 unsigned char zentrale_provider_transport(_GoString_);
 bool zentrale_confidential_host(_GoString_);
 void zentrale_free(char *);
@@ -44,4 +45,22 @@ func applyDefaults(cfg *domain.Provider) error {
 		cfg.BaseURL = value(d.url)
 	}
 	return nil
+}
+
+type catalogPage struct {
+	Next, Cursor string
+	Models       []domain.LanguageModel
+}
+
+// The request host keeps the keys. Only the public account ID, provider
+// kind, authentication method and one bounded response cross this boundary.
+func catalog(p domain.Provider, body []byte) (catalogPage, error) {
+	var page catalogPage
+	raw := C.zentrale_catalog(p.Kind, p.AuthMode, p.ID, string(body), C.bool(body == nil))
+	if raw == nil {
+		return page, errors.New("invalid or incomplete model catalog")
+	}
+	defer C.zentrale_free(raw)
+	err := json.Unmarshal([]byte(C.GoString(raw)), &page)
+	return page, err
 }

@@ -1,10 +1,12 @@
-package modelcatalog
+package providers
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -158,5 +160,41 @@ func TestDynamicAndInvalidPricesRemainUnknown(t *testing.T) {
 		if model.PricesKnown || model.InputPrice != 0 {
 			t.Fatalf("invalid price %q became a cost: %+v", value, model)
 		}
+	}
+}
+
+func TestCatalogCannotForwardCredentialsOrFollowProviderURLs(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unexpected follow-up request")
+	}))
+	defer other.Close()
+	type args struct {
+		name     string
+		redirect bool
+	}
+	for _, test := range []args{{"redirect", true}, {"repeated opaque cursor", false}} {
+		t.Run(test.name, func(t *testing.T) {
+			var calls atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if r.URL.Path != "/models" || r.Header.Get("x-api-key") != "test-key" || r.Header.Get("anthropic-version") != "2023-06-01" {
+					t.Error("wrong account headers", r.URL)
+				}
+				if test.redirect {
+					http.Redirect(w, r, other.URL, http.StatusFound)
+					return
+				}
+				cursor := other.URL + "/models?more=1&after_id=bad"
+				if n > 1 && (r.URL.Query().Get("after_id") != cursor || len(r.URL.Query()) != 2) {
+					t.Error("cursor changed request", r.URL)
+				}
+				fmt.Fprintf(w, `{"has_more":true,"last_id":%q,"data":[{"id":"model"}]}`, cursor)
+			}))
+			defer s.Close()
+			models, err := New().List(t.Context(), domain.Provider{BaseURL: s.URL, Kind: "anthropic", Credential: "test-key"})
+			if err == nil || len(models) != 0 || calls.Load() > 2 || (!test.redirect && calls.Load() != 2) {
+				t.Fatal("incomplete account list accepted", models, err, calls.Load())
+			}
+		})
 	}
 }

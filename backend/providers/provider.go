@@ -198,35 +198,11 @@ func (client *HTTPClient) post(
 		req.Header.Set("Accept", "text/event-stream")
 	}
 
-	credential := configuration.Credential
-
-	if configuration.OAuth != nil {
-		credential = configuration.OAuth.AccessToken
-	}
-
-	if configuration.Kind == "anthropic" {
-		req.Header.Set("x-api-key", credential)
-	} else if configuration.Kind == "gemini" {
-		if configuration.AuthMode == "oauth" && configuration.OAuth != nil {
-			req.Header.Set("Authorization", "Bearer "+credential)
-			req.Header.Set("x-goog-user-project", configuration.OAuthProjectID)
-		} else {
-			req.Header.Set("x-goog-api-key", credential)
-		}
-	} else if configuration.Kind != "openai" && credential != "" {
-		req.Header.Set("Authorization", "Bearer "+credential)
-	}
-	if protocol == protocolMessages {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
+	applyAccountHeaders(req.Header, configuration, asString(object["prompt_cache_key"]), protocol == protocolMessages)
 
 	if configuration.Kind == "featherless" {
 		req.Header.Set("HTTP-Referer", "https://github.com/lklehnert/zentrale")
 		req.Header.Set("X-Title", "Zentrale")
-	}
-
-	if configuration.Kind == "openai" {
-		setOpenAIHeaders(req.Header, configuration, asString(object["prompt_cache_key"]))
 	}
 
 	defer req.Body.Close()
@@ -263,17 +239,36 @@ func (client *HTTPClient) post(
 	return result, nil
 }
 
-func setOpenAIHeaders(header http.Header, configuration domain.Provider, key string) {
-	credential := configuration.Credential
-	if configuration.OAuth != nil {
-		credential = configuration.OAuth.AccessToken
-		header.Set("originator", "zentrale")
-		if configuration.OAuth.AccountID != "" {
-			header.Set("ChatGPT-Account-Id", configuration.OAuth.AccountID)
+// applyAccountHeaders authenticates discovery and inference with the same
+// account. Only device inference supplies an explicit conversation key.
+func applyAccountHeaders(header http.Header, p domain.Provider, key string, messages bool) {
+	if messages {
+		header.Set("anthropic-version", "2023-06-01")
+	}
+	credential := p.Credential
+	if p.OAuth != nil {
+		credential = p.OAuth.AccessToken
+	}
+	switch p.Kind {
+	case "anthropic":
+		header.Set("x-api-key", credential)
+		return
+	case "gemini":
+		if p.AuthMode != "oauth" || p.OAuth == nil {
+			header.Set("x-goog-api-key", credential)
+			return
 		}
-		if configuration.AuthMode == "device" && key != "" && len(key) <= 256 && strings.IndexFunc(key, func(c rune) bool { return c < 32 || c > 126 }) == -1 {
-			header.Set("session-id", key)
-			header.Set("thread-id", key)
+		header.Set("x-goog-user-project", p.OAuthProjectID)
+	case "openai":
+		if p.OAuth != nil {
+			header.Set("originator", "zentrale")
+			if p.OAuth.AccountID != "" {
+				header.Set("ChatGPT-Account-Id", p.OAuth.AccountID)
+			}
+			if p.AuthMode == "device" && key != "" && len(key) <= 256 && strings.IndexFunc(key, func(c rune) bool { return c < 32 || c > 126 }) == -1 {
+				header.Set("session-id", key)
+				header.Set("thread-id", key)
+			}
 		}
 	}
 	if credential != "" {
