@@ -704,6 +704,122 @@ try {
   await page.goto(old + "?agent=" + saved.id);
   await expect(page).toHaveURL(canonical);
   await expect(draft).toHaveValue("Gemeinsamer Entwurf");
+  // A changed Git host key needs explicit approval before a retry.
+  const challenge = {
+    host: "gitea.example.test:2222",
+    fingerprint: "SHA256:new-fingerprint",
+    publicKey: "ecdsa-sha2-nistp256 new-public-key",
+    repositorySourceId: "git-root",
+    previousFingerprint: "SHA256:previous-fingerprint",
+  };
+  let attempts = 0;
+  let confirmed = false;
+  let editorStopped = false;
+  await page.context().route("**/graphql", async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    const send = (data) => route.fulfill({ json: { data } });
+    if (query.includes("editorSession(") && confirmed) {
+      expect(variables).toEqual({ id: group.id, agent: saved.id });
+      return send({
+        editorSession: { id: "ready", machineName: "test", sandbox: "microvm" },
+      });
+    }
+    if (query.includes("stopEditor(")) {
+      expect(variables).toEqual({ id: group.id, session: "ready" });
+      editorStopped = true;
+      return send({ stopEditor: true });
+    }
+    if (query.includes("startEditor(")) {
+      expect(query).toContain("repositorySourceId previousFingerprint");
+      expect(variables).toEqual({ id: group.id, agent: saved.id });
+      attempts++;
+      return send({
+        startEditor: confirmed
+          ? {
+              session: {
+                id: "ready",
+                url: "/ide/" + group.id + "/ready/?folder=%2Fsrc",
+              },
+              hostKey: {},
+              error: "",
+            }
+          : {
+              session: {},
+              hostKey: challenge,
+              error: "host key needs confirmation",
+            },
+      });
+    }
+    if (query.includes("trustRepositoryHostKey(")) {
+      expect(variables).toEqual({
+        sourceId: challenge.repositorySourceId,
+        host: challenge.host,
+        publicKey: challenge.publicKey,
+        previousFingerprint: challenge.previousFingerprint,
+      });
+      confirmed = true;
+      return send({ trustRepositoryHostKey: true });
+    }
+    return route.continue();
+  });
+  await page.context().route("**/ide/" + group.id + "/ready/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Editor ready</h1>",
+    }),
+  );
+  await draft.fill("/editor");
+  await draft.press("Enter");
+  const opens = page.context().waitForEvent("page");
+  await page.getByRole("link", { name: /VS Code in neuem Tab/ }).click();
+  const editorTab = await opens;
+  await expect(
+    editorTab.getByText("Git-Host-Schlüssel prüfen", { exact: true }),
+  ).toBeVisible();
+  for (const value of [
+    challenge.host,
+    challenge.fingerprint,
+    challenge.previousFingerprint,
+  ]) {
+    await expect(editorTab.getByText(value, { exact: true })).toBeVisible();
+  }
+  expect(attempts).toBe(1);
+  expect(confirmed).toBe(false);
+  await editorTab
+    .getByRole("button", { name: "Schlüssel vertrauen und erneut verbinden" })
+    .click();
+  await expect(
+    editorTab.getByRole("heading", { name: "Editor ready" }),
+  ).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(new URL(editorTab.url()).searchParams.get("folder")).toBe("/src");
+  await editorTab.close();
+  await page.keyboard.press("Escape");
+  const sessionMenu = async () => {
+    await draft.fill("/editor");
+    await draft.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("microvm");
+  };
+  await sessionMenu();
+  await heading("Webapp-Vorschau");
+  const portInput = page.locator("[name=port]");
+  await portInput.fill("9842");
+  await apply.click();
+  await expect(page.getByRole("alert")).toContainText("9842");
+  await portInput.fill("8050");
+  await apply.click();
+  await expect(
+    page.getByRole("link", { name: /Vorschau öffnen/ }),
+  ).toHaveAttribute("href", "/preview/" + group.id + "/ready/8050/");
+  await page.keyboard.press("Escape");
+  await sessionMenu();
+  await page
+    .locator("[name=selection]")
+    .selectOption({ label: "Editor beenden" });
+  await heading("Editor beenden?");
+  expect(editorStopped).toBe(false);
+  await submitDialog();
+  expect(editorStopped).toBe(true);
   expect(errors).toEqual([]);
 } finally {
   await browser.close();

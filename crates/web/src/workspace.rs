@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod commands;
+mod editor;
 mod export;
 mod files;
 mod machines;
@@ -1158,6 +1159,16 @@ impl Render for Workspace {
 pub async fn start() {
     // Preserve bookmarks for screens that still use the original client.
     let hash = location();
+    if let Some(target) = Editor::parse(&hash) {
+        if let Some(account) = forms::account().await {
+            editor::launch(target, account);
+        }
+        return;
+    }
+    if hash.starts_with("#/editor/") {
+        let _ = crate::browser::window().location().replace("/app/");
+        return;
+    }
     if hash.starts_with("#/")
         && !matches!(hash.as_str(), "#/" | "#/chats")
         && Route::parse(&hash) == Route::Home

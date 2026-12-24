@@ -108,6 +108,9 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   80 lines. Use /diff to inspect an existing checkout in a regular chat.
   The VM exposes only that chat's directory, mounted read-only and offline.
   Older workspaces retain revision-checked commit and push actions for editors.
+  Use /editor there to open VS Code, preview the web application on a selected
+  port or stop a session. The Rust launcher verifies the returned session URL
+  and prompts before trusting a new or rotated SSH host key.
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
   embeds a standalone Rust WebAssembly viewer. Both clients use the same
@@ -130,7 +133,7 @@ The GPUI view currently uses German. GPUI previews images and plain text in both
 for regular chats. Private files stay on the owning socket, with HTML and SVG
 shown as text and PDFs offered for download only.
 Use the full UI for Office and GAEB previews,
-advanced administration, terminals and editors.
+advanced administration and terminals.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Removing the classic client requires matching its remaining
 workflows, including keyboard use, mobile layout and English localization.

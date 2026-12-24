@@ -44,8 +44,8 @@ COPY crates/ crates/
 COPY backend/codexproxy/version backend/codexproxy/version
 
 FROM wasm AS viewer
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=wasm-registry,sharing=locked \
+    --mount=type=cache,target=/src/target,id=wasm-target,sharing=locked \
     sh crates/transcript/build.sh > /viewer.html
 
 FROM node:26-bookworm-slim AS frontend
@@ -56,9 +56,9 @@ COPY frontend/ ./
 COPY --from=viewer /viewer.html /viewer.html
 RUN ZENTRALE_VIEWER=/viewer.html npm run build
 
-FROM wasm AS gpui
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+FROM viewer AS gpui
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=wasm-registry,sharing=locked \
+    --mount=type=cache,target=/src/target,id=wasm-target,sharing=locked \
     cargo test --locked && sh crates/web/build.sh /out
 
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS codex
@@ -105,13 +105,13 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY backend/codexproxy/version backend/codexproxy/version
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
     sh crates/engine/build.sh /out
 
 FROM engine AS worker-build
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
     set -eu; \
     target=$(rustc -vV | sed -n 's/^host: \(.*\)-gnu$/\1-musl/p'); \
     rustup target add "$target"; \

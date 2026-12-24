@@ -1,0 +1,144 @@
+use super::*;
+use crate::browser::{post, window};
+use forms::{load, text};
+use wasm_bindgen_futures::spawn_local;
+
+const SESSION: &str = "query($id:String!,$agent:String!){
+    editorSession(projectId:$id,agentId:$agent){id machineName sandbox}}";
+const START: &str = "mutation($id:String!,$agent:String!){
+    startEditor(projectId:$id,agentId:$agent){session{id url} error
+    hostKey{host fingerprint publicKey ownerId repositorySourceId previousFingerprint}}}";
+const STOP: &str =
+    "mutation($id:String!,$session:String!){stopEditor(projectId:$id,sessionId:$session)}";
+
+impl Workspace {
+    pub(super) fn editor(&mut self) {
+        let Some(a) = self.chat.agent.as_ref() else {
+            return;
+        };
+        if !self.can_write()
+            || self.private.is_some()
+            || !valid_id(&a.id)
+            || !valid_id(&a.project_id)
+        {
+            return;
+        }
+        let (id, agent) = (a.project_id.clone(), a.id.clone());
+        load(SESSION, json!({"id":id,"agent":agent}), move |data| {
+            let s = &data["editorSession"];
+            let session = text(s, "id").to_owned();
+            let running = valid_id(&session);
+            let form = Form::new(
+                "VS Code",
+                if running { "Weiter" } else { "Schließen" },
+                "",
+                json!({}),
+            )
+            .link(
+                "VS Code in neuem Tab öffnen ↗",
+                &format!("/#/editor/{id}?agent={agent}"),
+            );
+            if !running {
+                return form.save();
+            }
+            form.note(text(s, "machineName"))
+                .note(text(s, "sandbox"))
+                .choose(
+                    "Laufende Sitzung",
+                    settings::pick(&[("Webapp-Vorschau", "preview"), ("Editor beenden", "stop")]),
+                    move |action| {
+                        if action == "stop" {
+                            Form::new(
+                                "Editor beenden?",
+                                "Beenden",
+                                STOP,
+                                json!({"id":id,"session":session}),
+                            )
+                            .note("Nicht gespeicherte Änderungen können verloren gehen.")
+                            .save();
+                        } else if action == "preview" {
+                            let base = format!("/preview/{id}/{session}");
+                            Form::new("Webapp-Vorschau", "Weiter", "", json!({}))
+                                .field("port", "Port des Dev-Servers", "number", "1234")
+                                .prepare(|data| match data["port"].as_u64() {
+                                    Some(1..=9841 | 9843..=65535) => Ok(()),
+                                    _ => Err("Wähle einen Port von 1 bis 65535 außer 9842.".into()),
+                                })
+                                .show(move |data| {
+                                    Form::new("Webapp-Vorschau", "Schließen", "", json!({}))
+                                        .link(
+                                            "Vorschau öffnen ↗",
+                                            &format!("{base}/{}/", data["port"]),
+                                        )
+                                        .save()
+                                });
+                        }
+                    },
+                );
+        })
+    }
+}
+
+// This runs in the new tab before initializing the GPUI renderer. A prompt
+// for an unknown host must stay interactive until the user accepts it.
+pub(super) fn launch(target: Editor, account: Value) {
+    let route = location();
+    let status = window()
+        .document()
+        .unwrap()
+        .get_element_by_id("startup")
+        .unwrap();
+    status.set_text_content(Some(
+        "VS Code wird vorbereitet. Der erste Start kann einige Minuten dauern.",
+    ));
+    spawn_local(async move {
+        let result = post(START, json!({"id":target.workspace,"agent":target.agent})).await;
+        if location() != route {
+            return;
+        }
+        status.set_text_content(None);
+        let back = forms::append(&status, "a", "Zur Unterhaltung");
+        let _ = back.set_attribute(
+            "href",
+            &format!(
+                "/app/{}",
+                Route::Legacy(target.workspace.clone(), target.agent.clone()).path()
+            ),
+        );
+        let retry = forms::reload;
+        let problem = match result {
+            Err(error) => error,
+            Ok(data) => {
+                let start = &data["startEditor"];
+                let key = &start["hostKey"];
+                let session = &start["session"];
+                let owner = text(key, "ownerId");
+                if !text(key, "publicKey").is_empty() {
+                    if owner.is_empty() || account["id"] == owner {
+                        return machines::confirm_host(key, retry);
+                    }
+                    "Nur der Inhaber dieses Kontos kann den Hostschlüssel bestätigen.".into()
+                } else if !text(start, "error").is_empty() {
+                    text(start, "error").to_owned()
+                } else if let Some(url) =
+                    target.session_url(text(session, "id"), text(session, "url"))
+                {
+                    let _ = window().location().replace(&url);
+                    return;
+                } else {
+                    "Die Editor-Adresse passt nicht zur Sitzung.".into()
+                }
+            }
+        };
+        Form::new("VS Code", "Erneut versuchen", "", json!({}))
+            .note(&problem)
+            .on_dismiss(move || {
+                let _ = window().location().replace(&format!(
+                    "/{}",
+                    Route::Legacy(target.workspace.clone(), target.agent.clone()).path()
+                ));
+                let _ = window().location().reload();
+            })
+            .show(retry);
+    });
+}

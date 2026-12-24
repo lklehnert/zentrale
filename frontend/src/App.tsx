@@ -12,7 +12,6 @@ import { useI18n } from "./preferences";
 import { Projects, ProjectView } from "./projects";
 import { ApplicationShell } from "./shell";
 import { Failure, Loading } from "./ui";
-import { EditorLauncher } from "./editor-launcher";
 import { ShortChats } from "./short-chats";
 import { OfficePreviews } from "./office-preview";
 import { UsageDashboard } from "./usage-dashboard";
@@ -61,11 +60,9 @@ export default function App() {
   const personal = !admin || params.get("scope") === "personal";
 
   if (page === "editor") {
-    return (
-      <SessionUserContext.Provider value={data?.status.user}>
-        <EditorLauncher projectId={projectId} />
-      </SessionUserContext.Provider>
-    );
+    const target = "/app/" + location.hash;
+    location.replace(target);
+    return null;
   }
 
   if (isBrowserLoginCallback) {

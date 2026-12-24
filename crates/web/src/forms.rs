@@ -74,7 +74,10 @@ impl Form {
     }
 
     pub fn link(self, label: &str, url: &str) -> Self {
-        if url.starts_with("https://") {
+        if url.starts_with("https://")
+            || url.starts_with("/#/editor/")
+            || url.starts_with("/preview/")
+        {
             let link = append(&self.controls, "a", label);
             for (key, value) in [
                 ("href", url),

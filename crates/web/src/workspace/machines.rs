@@ -300,17 +300,7 @@ fn probe(id: &str, owner: String) {
 fn result(id: String, owner: String, check: &Value) {
     let k = &check["hostKey"];
     if !text(k, "publicKey").is_empty() && text(k, "ownerId") == owner {
-        Form::new(
-            "Unbekannter SSH-Host",
-            "Vertrauen und erneut testen",
-            TRUST,
-            json!({"publicKey":k["publicKey"],"trust":"trust","personal":!owner.is_empty()}),
-        )
-        .note(text(k, "host"))
-        .note(text(k, "fingerprint"))
-        .note(text(k, "publicKey"))
-        .note("Vergleiche den Fingerabdruck zuerst mit einer vertrauenswürdigen Quelle.")
-        .show(move |_| probe(&id, owner.clone()));
+        confirm_host(k, move |_| probe(&id, owner.clone()));
         return;
     }
     let sandbox = &check["sandbox"];
@@ -325,4 +315,34 @@ fn result(id: String, owner: String, check: &Value) {
         .note(text(sandbox, "level"))
         .note(text(sandbox, "error"))
         .save()
+}
+
+pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
+    let (title, mutation, args) = if !text(k, "repositorySourceId").is_empty() {
+        ("Git-Host-Schlüssel prüfen",
+        "mutation($sourceId:String!,$host:String!,$publicKey:String!,$previousFingerprint:String!){
+        trustRepositoryHostKey(sourceId:$sourceId,host:$host,publicKey:$publicKey,previousFingerprint:$previousFingerprint)}",
+        json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}))
+    } else {
+        (
+            "Unbekannter SSH-Host",
+            TRUST,
+            json!({"publicKey":k["publicKey"],"trust":"trust","personal":!text(k,"ownerId").is_empty()}),
+        )
+    };
+    let mut form = Form::new(
+        title,
+        "Schlüssel vertrauen und erneut verbinden",
+        mutation,
+        args,
+    )
+    .note(text(k, "host"));
+    let previous = text(k, "previousFingerprint");
+    if !previous.is_empty() {
+        form = form.note("Bisheriger Fingerabdruck").note(previous);
+    }
+    form.note("Vergleiche den neuen Fingerabdruck mit einer vertrauenswürdigen Quelle.")
+        .note(text(k, "fingerprint"))
+        .note(text(k, "publicKey"))
+        .show(retry);
 }

@@ -10,6 +10,42 @@ pub enum Route {
 
 pub use zentrale_engine::attachments::valid_id;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Editor {
+    pub workspace: String,
+    pub agent: String,
+}
+
+impl Editor {
+    pub fn parse(hash: &str) -> Option<Self> {
+        let target = hash.strip_prefix("#/editor/")?;
+        let (workspace, query) = target.split_once('?').unwrap_or((target, ""));
+        let agent = query.strip_prefix("agent=").unwrap_or("");
+        if !valid_id(workspace) || (!query.is_empty() && !valid_id(agent)) {
+            return None;
+        }
+        Some(Self {
+            workspace: workspace.to_owned(),
+            agent: agent.to_owned(),
+        })
+    }
+
+    pub fn session_url(&self, session: &str, path: &str) -> Option<String> {
+        let (prefix, query) = path.split_once('?').unwrap_or((path, ""));
+        if !valid_id(session)
+            || prefix != format!("/ide/{}/{session}/", self.workspace)
+            || query.contains('#')
+            || query.chars().any(char::is_control)
+        {
+            return None;
+        }
+        Some(format!(
+            "{prefix}?{query}{}locale=de&theme=light",
+            if query.is_empty() { "" } else { "&" }
+        ))
+    }
+}
+
 impl Route {
     pub fn parse(hash: &str) -> Self {
         let (path, query) = hash.split_once('?').unwrap_or((hash, ""));
@@ -467,6 +503,34 @@ mod tests {
         }
         assert_eq!(file("application/pdf").preview(true), None);
         assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
+    }
+
+    #[test]
+    fn editor_stays_in_the_selected_session() {
+        let editor = Editor::parse("#/editor/team?agent=work").unwrap();
+        assert_eq!(
+            editor
+                .session_url("session", "/ide/team/session/?folder=%2Fsrc&agent=work")
+                .as_deref(),
+            Some("/ide/team/session/?folder=%2Fsrc&agent=work&locale=de&theme=light")
+        );
+        for path in [
+            "https://example.test/",
+            "//example.test/ide/team/session/",
+            "/ide/other/session/",
+            "/ide/team/session/../other",
+            "/ide/team/session/?#bad",
+        ] {
+            assert!(editor.session_url("session", path).is_none());
+        }
+        for path in [
+            "#/editor/../",
+            " #/editor/x",
+            "#/editor/x?agent=1&agent=2",
+            "#/editor/x?agent=%20",
+        ] {
+            assert!(Editor::parse(path).is_none());
+        }
     }
 
     #[test]

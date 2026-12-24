@@ -64,6 +64,9 @@ impl Workspace {
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
         ]);
+        if agent.is_some_and(|a| !a.project_id.is_empty()) {
+            commands.push(Command("/editor", "VS Code und Vorschau", Self::editor));
+        }
         if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
             commands.extend([
                 Command(
