@@ -184,27 +184,15 @@ func (i *Instance) BindCodexThread(ctx context.Context, agentID, previousID stri
 // CodexChatHistory reads a bounded suffix of human and assistant messages to
 // seed a new thread. Its optional boundary is the first input Codex will receive
 // in turn/start, so the import cannot send that input to the model twice.
-func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID string, limit int) ([]domain.Message, error) {
+func (i *Instance) CodexChatHistory(ctx context.Context, agentID, beforeID string) (json.RawMessage, error) {
 	if i == nil || i.Closed() {
 		return nil, errClosed
 	}
-	if beforeID != "" {
-		var found int
-		if err := i.readDB().QueryRowContext(ctx, `SELECT 1 FROM transcript
-			WHERE kind='message' AND parent_id=? AND id=? AND data->>'role'='user'`,
-			agentID, beforeID).Scan(&found); err != nil {
-			return nil, fmt.Errorf("locate the first Codex input: %w", err)
-		}
+	var history []byte
+	if err := i.readDB().QueryRowContext(ctx, layout.Seed, agentID, beforeID).Scan(&history); err != nil {
+		return nil, fmt.Errorf("read prior dialogue before the first Codex input: %w", err)
 	}
-	return queryResourceRows[domain.Message](ctx, i, `
-		SELECT data FROM (
-			SELECT data,created_at,id FROM transcript
-			WHERE kind='message' AND parent_id=:agent AND data->>'role' IN ('user','assistant')
-			AND (coalesce(data->>'content','')<>'' OR json_array_length(data,'$.attachments')>0)
-			AND (:before='' OR (created_at,id)<(SELECT created_at,id FROM transcript
-				WHERE kind='message' AND parent_id=:agent AND id=:before))
-			ORDER BY created_at DESC,id DESC LIMIT :limit
-		) ORDER BY created_at,id`, sql.Named("agent", agentID), sql.Named("before", beforeID), sql.Named("limit", max(0, limit)))
+	return history, nil
 }
 
 func (i *Instance) LatestCodexUserMessage(ctx context.Context, agentID string) (domain.Message, error) {

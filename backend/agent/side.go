@@ -102,13 +102,13 @@ func (session *SideSession) start(ctx context.Context, focus domain.Agent) error
 		return err
 	}
 	thread, err := engine.Store.CodexThread(session.focusID)
-	var history []domain.Message
+	var history json.RawMessage
 	var historyDirectory string
 	switch {
 	case err == nil:
 		historyDirectory = engine.Store.CodexChatDirectory(session.focusID)
 	case errors.Is(err, sql.ErrNoRows):
-		history, err = engine.Store.CodexChatHistory(ctx, session.focusID, "", 64)
+		history, err = engine.Store.CodexChatHistory(ctx, session.focusID, "")
 		if err != nil {
 			return err
 		}

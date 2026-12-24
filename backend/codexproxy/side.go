@@ -4,9 +4,8 @@ package codexproxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-
-	"github.com/lklehnert/zentrale/domain"
 )
 
 // These are the temporary side-conversation fragments from the pinned Codex
@@ -47,7 +46,7 @@ Do not modify files, source, git state, permissions, configuration, or workspace
 
 // OpenSide performs the same fork and boundary injection as the Codex TUI.
 // Pre-Codex chats have no native parent, so initialize their history once.
-func OpenSide(ctx context.Context, rpc RPC, parent, cwd string, legacy []domain.Message, budget int) (string, error) {
+func OpenSide(ctx context.Context, rpc RPC, parent, cwd string, legacy json.RawMessage, budget int) (string, error) {
 	var reply struct{ Thread struct{ ID string } }
 	policy := sidePolicy + "\n\nProject workspaces in Zentrale side conversations are mounted read-only. Direct requests to change project files to the main conversation."
 	params := map[string]any{
@@ -76,8 +75,9 @@ func OpenSide(ctx context.Context, rpc RPC, parent, cwd string, legacy []domain.
 		return "", err
 	}
 	err := rpc.Call(ctx, "thread/inject_items", map[string]any{
-		"threadId": id, "items": []historyItem{
-			historyMessage("developer", "<side_conversation>\n"+policy+"\n</side_conversation>"), historyMessage("user", sideBoundary),
+		"threadId": id, "items": []any{
+			map[string]any{"type": "message", "role": "developer", "content": []any{map[string]string{"type": "input_text", "text": "<side_conversation>\n" + policy + "\n</side_conversation>"}}},
+			map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": sideBoundary}}},
 		},
 	}, nil)
 	return id, err

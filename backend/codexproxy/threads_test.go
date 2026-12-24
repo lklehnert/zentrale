@@ -13,6 +13,28 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+type historyContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type historyItem struct {
+	Type    string           `json:"type"`
+	Role    string           `json:"role"`
+	Content []historyContent `json:"content"`
+}
+
+func historyMessage(role, text string) historyItem {
+	contentType := "input_text"
+	if role == "assistant" {
+		contentType = "output_text"
+	}
+	return historyItem{
+		Type: "message", Role: role,
+		Content: []historyContent{{Type: contentType, Text: text}},
+	}
+}
+
 type testRPC struct {
 	calls []string
 	items []historyItem
@@ -28,7 +50,7 @@ func (rpc *testRPC) Call(_ context.Context, method string, params, result any) e
 		if rpc.fail {
 			return errors.New("fixture failure before the import completed")
 		}
-		rpc.items = params.(map[string]any)["items"].([]historyItem)
+		return json.Unmarshal(params.(map[string]any)["items"].(json.RawMessage), &rpc.items)
 	}
 	return nil
 }
@@ -39,7 +61,7 @@ func TestMigrationPublishesOnlyACompleteBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	chat := Chat{Record: domain.Agent{ID: "existing", Role: "main"}, ProviderID: "provider", FirstInputID: "next", HistoryBytes: historyBytes}
+	chat := Chat{Record: domain.Agent{ID: "existing", Role: "main"}, ProviderID: "provider", FirstInputID: "next", HistoryBytes: 24 * 1024}
 	if err := store.Save("agent", chat.Record.ID, "", chat.Record); err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +111,15 @@ func TestMigrationPublishesOnlyACompleteBinding(t *testing.T) {
 }
 
 func TestLongHistoryRespectsBudgetAndKeepsRecentMessages(t *testing.T) {
-	items := seedHistory([]domain.Message{
+	rpc := &testRPC{}
+	input, _ := json.Marshal([]domain.Message{
 		{Role: "user", Content: strings.Repeat("Ä", 2048)},
 		{Role: "assistant", Content: "Recent answer"},
-	}, "Prior work", 200)
+	})
+	if err := Seed(t.Context(), rpc, "sample", input, "Prior work", 200); err != nil {
+		t.Fatal(err)
+	}
+	items := rpc.items
 	if len(items) != 3 || items[0].Role != "assistant" || items[1].Role != "user" ||
 		items[2].Content[0].Text != "Recent answer" {
 		t.Fatalf("unexpected long history: %+v", items)
@@ -103,5 +130,44 @@ func TestLongHistoryRespectsBudgetAndKeepsRecentMessages(t *testing.T) {
 	}
 	if size > 200 {
 		t.Fatalf("history exceeded its byte budget: %d", size)
+	}
+}
+
+func TestSeedReadsOnlyDialogue(t *testing.T) {
+	store, err := datastore.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, m := range []domain.Message{
+		{ID: "a", AgentID: "chat", Role: "user", Content: "read", Wire: "sensitive-wire", Attachments: []domain.Attachment{{Name: "Ä.txt", ID: "f", Path: "sensitive-path", MachineID: "sensitive-host"}}},
+		{ID: "b", AgentID: "chat", Role: "assistant", Content: "ok"},
+		{ID: "c", AgentID: "chat", Role: "tool", Content: "sensitive-tool"},
+		{ID: "d", AgentID: "other", Role: "user", Content: "sensitive-other-chat"},
+		{ID: "next", AgentID: "chat", Role: "user", Content: "sensitive-next-input"},
+	} {
+		if err := store.Save("message", m.ID, m.AgentID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := store.ReadQueryCount()
+	raw, err := store.CodexChatHistory(t.Context(), "chat", "next")
+	if err != nil || store.ReadQueryCount()-before != 1 || strings.Contains(string(raw), "sensitive") {
+		t.Fatalf("dialogue %s, error %v", raw, err)
+	}
+	rpc := &testRPC{}
+	if err := Seed(t.Context(), rpc, "trial", raw, "", 1000); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rpc.items, []historyItem{
+		historyMessage("user", "read\n[Historical Zentrale attachment \"Ä.txt\", ID \"f\"]"),
+		historyMessage("assistant", "ok"),
+	}) {
+		t.Fatalf("dialogue: %+v, snapshot: %s", rpc.items, raw)
+	}
+	for _, id := range []string{"d", "b", "absent"} {
+		if _, err := store.CodexChatHistory(t.Context(), "chat", id); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("invalid boundary %q: %v", id, err)
+		}
 	}
 }

@@ -1,6 +1,8 @@
 //! In-process application backend. Storage, timers and the network transport
 //! are provided by the host while the remaining services are migrated.
 pub mod access;
+#[cfg(not(target_arch = "wasm32"))]
+mod activity;
 pub mod attachments;
 #[cfg(not(target_arch = "wasm32"))]
 mod chat;
@@ -21,6 +23,8 @@ pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]
 mod schedule;
+#[cfg(not(target_arch = "wasm32"))]
+mod seed;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage;
 #[cfg(not(target_arch = "wasm32"))]

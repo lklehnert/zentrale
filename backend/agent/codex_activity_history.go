@@ -62,11 +62,8 @@ func (engine *Engine) importCodexActivities(ctx context.Context, agentID, thread
 			if at == 0 || entry.Item.ID == "" || entry.TurnID == "" || entry.Item.Status == "inProgress" {
 				continue
 			}
-			activity := entry.Item.activity()
-			if activity.name != "" {
-				messages = append(messages, activity.message(
-					agentID, codexActivityID(entry.TurnID, entry.Item.ID), time.UnixMilli(at).UTC(), true,
-				))
+			if message, ok := entry.Item.message(agentID, codexActivityID(entry.TurnID, entry.Item.ID), time.UnixMilli(at).UTC(), true); ok {
+				messages = append(messages, message)
 			}
 		}
 		if page.NextCursor == "" {

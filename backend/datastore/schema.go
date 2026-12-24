@@ -15,11 +15,11 @@ import (
 )
 
 type schemaPlan struct {
-	Application, Version             int
-	DDL, ImportGrants, ExportThreads string
-	Upgrades                         map[int]struct{ Before, After string }
-	Tables                           []string
-	Routes                           map[string]string
+	Application, Version                   int
+	DDL, ImportGrants, ExportThreads, Seed string
+	Upgrades                               map[int]struct{ Before, After string }
+	Tables                                 []string
+	Routes                                 map[string]string
 }
 
 // The plan is constant across all connections. There is no native call or

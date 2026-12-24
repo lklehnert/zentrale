@@ -529,3 +529,20 @@ extern "C" fn zentrale_stream_line(
         .line(protocol, (!eof).then_some(line))
         .map_or(std::ptr::null_mut(), |v| owned(&v.to_string()))
 }
+
+#[no_mangle]
+extern "C" fn zentrale_activity(raw: Text, agent: Text, id: Text, done: bool) -> *mut c_char {
+    let (Some(raw), Some(agent), Some(id)) = (raw.read(), agent.read(), id.read()) else {
+        return std::ptr::null_mut();
+    };
+    crate::activity::message(raw, agent, id, done)
+        .map_or(std::ptr::null_mut(), |m| owned(&m.to_string()))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_seed(data: Text, summary: Text, limit: usize) -> *mut c_char {
+    let (Some(data), Some(summary)) = (data.read(), summary.read()) else {
+        return std::ptr::null_mut();
+    };
+    crate::seed::seed(data, summary, limit).map_or(std::ptr::null_mut(), |s| owned(&s))
+}

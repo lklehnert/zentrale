@@ -242,7 +242,7 @@ func TestHumanizerAnswerPermission(t *testing.T) {
 func TestHumanizerCorrectionUsesImmediateContext(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	turn := &codexTurnProjection{engine: engine, record: record}
-	denial := codexActivity{name: humanizerAction, failure: humanizerDenial}.message(record.ID, NewID(), time.Now().UTC(), true)
+	denial := humanizerFailure(t, record.ID, nil)
 	if err := engine.persistMessage(denial); err != nil {
 		t.Fatal(err)
 	}
@@ -269,10 +269,24 @@ func TestHumanizerCorrectionUsesImmediateContext(t *testing.T) {
 	}
 }
 
+func humanizerFailure(t *testing.T, agentID string, args any) domain.Message {
+	t.Helper()
+	raw := JSON(map[string]any{"type": "dynamicToolCall", "tool": humanizerAction, "status": "failed", "arguments": args,
+		"contentItems": []any{map[string]string{"type": "inputText", "text": humanizerDenial}}})
+	var item codexTurnItem
+	if err := json.Unmarshal([]byte(raw), &item); err != nil {
+		t.Fatal(err)
+	}
+	msg, ok := item.message(agentID, NewID(), time.Now().UTC(), true)
+	if !ok {
+		t.Fatal("no Humanizer activity")
+	}
+	return msg
+}
+
 func TestHumanizerActivityKeepsBatchMetadata(t *testing.T) {
 	payload := map[string]any{"network": true, "texts": []string{strings.Repeat("private", 1000), "draft"}}
-	item := codexTurnItem{Type: "dynamicToolCall", Tool: humanizerAction, Status: "failed", Arguments: json.RawMessage(JSON(payload)), ContentItems: []codexTextItem{{Type: "inputText", Text: humanizerDenial}}}
-	message := item.activity().message("agent", "id", time.Now(), true)
+	message := humanizerFailure(t, "agent", payload)
 	var wire struct {
 		Arguments struct {
 			Network  bool

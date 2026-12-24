@@ -118,6 +118,7 @@ pub fn schema() -> Value {
     upgrades.insert(0, json!({"after":defaults}));
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
+        "seed":include_str!("seed.sql"),
         "exportThreads":include_str!("export_threads.sql"),
         "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,

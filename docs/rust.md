@@ -30,6 +30,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   The native library shares the web client’s locked JSON decoder. The Go adapter
   links it into the existing process and owns persistence, authorization,
   cancellation and timers.
+- Rust builds tool activities and file deliveries from the same events during
+  streaming and history restoration. It limits new provider threads and side
+  conversations to a bounded dialogue. SQLite reads the boundary and dialogue
+  in one snapshot, including only file names and IDs from attachment metadata.
 - The native HTTP module in `crates/engine/src/http.rs` resolves browser
   requests for the application shells, GPUI, Office, PDF and PWA assets.
   It selects the file, security policy, caching and compressed representation.

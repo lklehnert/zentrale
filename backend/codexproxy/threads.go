@@ -39,7 +39,7 @@ func OpenChat(ctx context.Context, store *datastore.Instance, rpc RPC, chat Chat
 	}
 	previousID := bound.ThreadID
 
-	history, err := store.CodexChatHistory(ctx, chat.Record.ID, chat.FirstInputID, historyLimit)
+	history, err := store.CodexChatHistory(ctx, chat.Record.ID, chat.FirstInputID)
 	if err != nil {
 		return bound, err
 	}
