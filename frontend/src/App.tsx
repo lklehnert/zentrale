@@ -3,7 +3,6 @@ import { useEffect } from "react";
 
 import { useAPI, useQuery } from "./api";
 import { Authentication } from "./authentication";
-import { BrowserLoginCallback, isBrowserLoginCallback } from "./browser-login";
 import { Keys, Machines, Providers } from "./config";
 import { AdminSettings, Settings } from "./settings";
 import { SESSION_QUERY, SessionUserContext, type SessionData } from "./session";
@@ -63,10 +62,6 @@ export default function App() {
     const target = "/app/editor.html" + location.hash;
     location.replace(target);
     return null;
-  }
-
-  if (isBrowserLoginCallback) {
-    return <BrowserLoginCallback />;
   }
 
   return (

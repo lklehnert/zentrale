@@ -30,6 +30,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/app/": backend,
+      "/oauth/callback": backend,
       "/office-runtime.js": backend,
       "/terminal.js": backend,
       "/graphql": backend,

@@ -96,6 +96,22 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
         return (Redirect, asset);
     }
     let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    // The browser returns cross-site with no application session cookie.
+    // The callback contains no account data. Only its same-origin completion
+    // POST may consume the grant, bound to the session that began sign-in.
+    if name == "oauth/callback" || name.ends_with("/oauth/callback") {
+        asset.path = root.join("app/callback.html");
+        asset.cache = "no-store";
+        asset.policy="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'".into();
+        return (
+            if file(&root, &asset.path) {
+                File
+            } else {
+                Missing
+            },
+            asset,
+        );
+    }
     let app = name.starts_with("app/");
     asset.path = root.join(&relative);
     if let Some(suffix) = name.strip_prefix("office/") {

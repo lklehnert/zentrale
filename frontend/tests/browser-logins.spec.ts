@@ -145,9 +145,12 @@ for (const locale of ["de", "en"]) {
     page,
   }) => {
     const state = await loginFixture(page, locale);
-    await page.goto(
+    const response = await page.goto(
       "/oauth/callback?code=fixture-code&state=provider:login:random-state",
     );
+    expect(response?.headers()["cache-control"]).toBe("no-store");
+    expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+    await expect(page.locator("script[src='/app/callback.js']")).toHaveCount(1);
 
     await expect(page.getByRole("status")).toContainText(
       locale === "de" ? "Anmeldung übermittelt" : "Sign-in submitted",

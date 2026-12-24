@@ -63,6 +63,20 @@ func TestOIDCInstallationRedirectsDirectlyAndDoesNotOfferPasswordLogin(t *testin
 		t.Fatal(err)
 	}
 
+	// A cross-site OAuth redirect arrives without the Strict session
+	// cookie. It gets an inert shell and must never start a second login.
+	if err := os.Mkdir(filepath.Join(frontend, "app"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const callback = "callback shell"
+	if err := os.WriteFile(filepath.Join(frontend, "app/callback.html"), []byte(callback), 0600); err != nil {
+		t.Fatal(err)
+	}
+	returned := httptest.NewRecorder()
+	handler.ServeHTTP(returned, httptest.NewRequest(http.MethodGet, "/oauth/callback?code=unused", nil))
+	if returned.Code != http.StatusOK || returned.Body.String() != callback || returned.Header().Get("Location") != "" || returned.Header().Get("Referrer-Policy") != "no-referrer" || returned.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("OAuth return unexpectedly entered the OIDC flow: %d %v", returned.Code, returned.Header())
+	}
 	guest := httptest.NewRecorder()
 	handler.ServeHTTP(guest, httptest.NewRequest(http.MethodGet, "/", nil))
 	location, err := url.Parse(guest.Header().Get("Location"))

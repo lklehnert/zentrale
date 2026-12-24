@@ -413,3 +413,45 @@ pub fn receipt_id() -> Result<String, String> {
         .map_err(|_| "Keine sichere Nachrichten-ID verfügbar")?;
     Ok(format!("{:032x}", u128::from_be_bytes(id)))
 }
+
+// The callback never opens a chat, socket, or history entry.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn complete_login(params: web_sys::UrlSearchParams) {
+    let win = window();
+    let doc = win.document().unwrap();
+    let find = |selector: &str| doc.query_selector(selector).unwrap().unwrap();
+    let lang = label("de", "en");
+    doc.document_element()
+        .unwrap()
+        .set_attribute("lang", lang)
+        .unwrap();
+    find("h1").set_text_content(Some(label("Browser-Anmeldung", "Browser sign-in")));
+    let unique = |key: &str, limit: usize| {
+        params.get(key).filter(|s| {
+            params.get_all(key).length() == 1 && !s.is_empty() && s.encode_utf16().count() <= limit
+        })
+    };
+    let ok=match (unique("code",4096),unique("state",1024)){
+        (Some(code),Some(state)) if !params.has("error") && win.location().pathname().unwrap_or_default().ends_with("/oauth/callback")=>{
+            post("mutation($state:String!,$code:String!){completeBrowserLogin(state:$state,code:$code)}",serde_json::json!({"state":state,"code":code})).await
+                .is_ok_and(|data|data["completeBrowserLogin"]==true)
+        }
+        _=>false,
+    };
+    let message = find("p");
+    message
+        .set_attribute("role", if ok { "status" } else { "alert" })
+        .unwrap();
+    message.set_text_content(Some(if ok{
+        label("Anmeldung übermittelt. Kehre zum ursprünglichen Fenster zurück.","Sign-in submitted. Return to the original window.")
+    } else {
+        label("Diese Anmeldung konnte nicht abgeschlossen werden. Starte sie im ursprünglichen Fenster erneut.","Sign-in could not be completed. Start again in the original window.")
+    }));
+    let button = find("button").unchecked_into::<web_sys::HtmlButtonElement>();
+    button.set_text_content(Some(label("Fenster schließen", "Close window")));
+    button.set_hidden(false);
+    let close = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
+        let _ = win.close();
+    });
+    button.set_onclick(Some(close.into_js_value().unchecked_ref()));
+}
