@@ -1,6 +1,7 @@
 package datastore
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 
@@ -73,40 +74,37 @@ func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 }
 
 func (instance *Instance) AgentInputs(agentID string) ([]domain.AgentInput, error) {
-	return instance.agentInputs(agentID, `SELECT data FROM resources WHERE kind='agent_input' AND parent_id=?
-	    AND json_extract(data,'$.status') NOT IN ('completed','cancelled') ORDER BY created_at,id`)
+	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM resources WHERE kind='agent_input' AND parent_id=?
+	    AND json_extract(data,'$.status') NOT IN ('completed','cancelled') ORDER BY created_at,id`, agentID)
 }
 
 func (instance *Instance) RecoverableAgentInputs(agentID string) ([]domain.AgentInput, error) {
-	return instance.agentInputs(agentID, `SELECT data FROM resources INDEXED BY resource_recovery
-	    WHERE kind='agent_input' AND parent_id=? AND `+recoveryResources+` AND `+resumableInput+` ORDER BY created_at,id`)
+	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM resources INDEXED BY resource_recovery
+	    WHERE kind='agent_input' AND parent_id=? AND `+recoveryResources+` AND `+resumableInput+` ORDER BY created_at,id`, agentID)
 }
 
-func (instance *Instance) agentInputs(agentID, query string) ([]domain.AgentInput, error) {
-	if instance == nil || instance.Closed() {
-		return nil, errClosed
-	}
+// Keep the receipt order, checking both the indexed and embedded identity.
+// Missing receipts must never import instructions from a different agent.
+const receiptJoin = ` AS src CROSS JOIN resources AS r
+    WHERE r.kind='agent_input' AND r.id=src.value AND r.parent_id=?
+    AND r.data->>'agentId'=r.parent_id AND r.data->>'id'=r.id ORDER BY src.key`
 
-	rows, err := instance.readDB().Query(query, agentID)
+// Read the active goal and its instructions in the same SQLite snapshot.
+// Cancelled receipts still count if they were delivered before recovery.
+func (i *Instance) ActiveGoalInputs(agentID string) ([]domain.AgentInput, error) {
+	const source = `SELECT data->'sourceInputIds' FROM resources WHERE kind='goal' AND id=?
+        AND data->>'agentId'=id AND data->>'status'='active'`
+	return queryResourceRows[domain.AgentInput](context.Background(), i,
+		"SELECT r.data FROM json_each(("+source+"))"+receiptJoin, agentID, agentID)
+}
+
+func (i *Instance) InputReceipts(agentID string, ids []string) ([]domain.AgentInput, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	inputs := []domain.AgentInput{}
-	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-
-		var input domain.AgentInput
-		if err := json.Unmarshal([]byte(data), &input); err != nil {
-			return nil, err
-		}
-
-		inputs = append(inputs, input)
-	}
-
-	return inputs, rows.Err()
+	return queryResourceRows[domain.AgentInput](context.Background(), i, "SELECT r.data FROM json_each(?)"+receiptJoin, string(list), agentID)
 }

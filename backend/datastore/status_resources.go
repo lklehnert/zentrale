@@ -1,9 +1,6 @@
 package datastore
 
-import (
-	"encoding/json"
-	"errors"
-)
+import "errors"
 
 // ListStatusFields filters before projection/pagination so opening a chat never
 // transfers old answered questions or completed job output to the application.
@@ -26,22 +23,5 @@ func (i *Instance) ListStatusFields(kind, parentID, status string, limit, offset
 	}
 	query := `SELECT ` + projection + from + `kind=? AND parent_id=? AND json_extract(data,'$.status')=? ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, kind, parentID, status, limit, offset)
-	rows, err := i.readDB().Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []map[string]any{}
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var row map[string]any
-		if err := json.Unmarshal([]byte(raw), &row); err != nil {
-			return nil, err
-		}
-		result = append(result, row)
-	}
-	return result, rows.Err()
+	return i.queryResources(query, args...)
 }

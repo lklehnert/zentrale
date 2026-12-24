@@ -79,9 +79,6 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 					return nil, nil
 				}
 			}
-			if original == "goal" && source["projectId"] == "" {
-				return nil, nil
-			}
 			if id == "" {
 				if original == "recentMessages" || original == "agentInputs" {
 					return []any{}, nil

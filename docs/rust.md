@@ -46,6 +46,11 @@ necessary.
   records discarded usage and can request one corrected generation before
   retrying the turn. The isolated production worker has no dependency on
   the provider adapter, the native library or the database package.
+- The native Humanizer policy evaluates user prompts, answers and corrections
+  in Rust. It reuses the regex crate already locked for GPUI. The server verifies
+  who supplied each instruction. For an active goal one SQLite statement reads
+  its receipts in order. A later delivered withdrawal still applies after
+  worker recovery. A short reply needs a matching prior question.
 - A persistent short chat and a project agent share a worker retry loop.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.
@@ -72,8 +77,10 @@ necessary.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
   Regular chats support pinning, rename, branching, edited prompts, model
-  selection and transcript pagination. Historical project conversations keep
-  their membership and read-only checks. Creating a conversation in GPUI
+  selection, native goal display, cancellation and transcript pagination.
+  The GPUI route is `#/chats/<agent-id>`. Old project links resolve to the
+  same URL after access checks. Historical conversations retain their group
+  membership and read-only restrictions. Creating a conversation in GPUI
   creates one independent agent. Private chats have a dedicated socket,
   temporary activity history and no persistent drafts or recovery records.
   Stream snapshots can arrive before the first GraphQL result. The client
@@ -99,9 +106,14 @@ Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
 The server retains the original SQLite file format. Opening an existing file
-creates a partial index for main conversations. The GPUI sidebar asks for
+creates partial indexes for main conversations, owners and VM placements.
+Opening a conversation resolves access and its header in a single SQLite
+snapshot, without listing other agents. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search
-still sees all authorized entries. The execution picker reads the machine and pool inventory in one query. A model policy, including all its model and provider labels, levels and limits, reads catalog metadata from one SQLite snapshot. For a reproducible local measurement run
+still sees all authorized entries. The execution picker reads the machine
+and pool inventory in one query. A model policy reads catalog metadata for
+all labels, levels and limits from one SQLite snapshot.
+For a reproducible local measurement run
 `go test -run '^$' -bench '^BenchmarkConversationGPUI$' -benchmem ./webapi`
 from `backend` after building the engine. This includes the authenticated HTTP
 request and decoding its response.

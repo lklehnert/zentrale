@@ -1,12 +1,8 @@
 package datastore
 
-import (
-	"encoding/json"
+import "github.com/lklehnert/zentrale/domain"
 
-	"github.com/lklehnert/zentrale/domain"
-)
-
-// Aggregate in DuckDB: totals must include the entire history, regardless of the
+// Aggregate in SQLite. totals must include the entire history, regardless of the
 // batch currently displayed in the browser.
 func (instance *Instance) UsageSummary(agentID string) (domain.UsageSummary, error) {
 	var result domain.UsageSummary
@@ -72,26 +68,5 @@ func (instance *Instance) MessagesBefore(agentID string, limit int, beforeID str
 		ORDER BY r.created_at DESC,r.id DESC LIMIT ?`
 		args = []any{agentID, beforeID, agentID, limit}
 	}
-	rows, err := instance.readDB().Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	result := []map[string]any{}
-	for rows.Next() {
-		var encoded string
-		if err := rows.Scan(&encoded); err != nil {
-			return nil, err
-		}
-
-		var message map[string]any
-		if err := json.Unmarshal([]byte(encoded), &message); err != nil {
-			return nil, err
-		}
-
-		result = append(result, message)
-	}
-
-	return result, rows.Err()
+	return instance.queryResources(query, args...)
 }

@@ -14,38 +14,15 @@ import (
 var errBranchMessageUnavailable = errors.New("choose a user message from this conversation")
 
 func (instance *Instance) ConversationBranches(ctx context.Context, source domain.Agent) ([]domain.Agent, error) {
-	if instance == nil || instance.Closed() {
-		return nil, errClosed
-	}
-
 	rootID := source.BranchRootID
 	if rootID == "" {
 		rootID = source.ID
 	}
-	rows, err := instance.readDB().QueryContext(ctx, `SELECT data FROM resources
+	return queryResourceRows[domain.Agent](ctx, instance, `SELECT data FROM resources
 		WHERE kind='agent' AND parent_id=? AND COALESCE(data->>'chatOwnerId','')=?
 		AND data->>'projectId'=? AND data->>'role'='main' AND data->>'parentId'=''
 		AND (id=? OR data->>'branchRootId'=?) ORDER BY created_at,id`,
 		source.ProjectID, source.ChatOwnerID, source.ProjectID, rootID, rootID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	branches := []domain.Agent{}
-	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		var branch domain.Agent
-		if err := json.Unmarshal(data, &branch); err != nil {
-			return nil, err
-		}
-		branches = append(branches, branch)
-	}
-
-	return branches, rows.Err()
 }
 
 type branchMessage struct {

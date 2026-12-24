@@ -132,12 +132,32 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		t.Fatalf("unpin did not return chat to history: %v", history)
 	}
 
+	// Native Codex goals belong to the conversation. Account administrators
+	// have no implicit access to a user's goal, receipts or cancellation.
+	goal := domain.Goal{ID: "goal", AgentID: chatID, Status: "active", Objective: "User task"}
+	if err := admin.engine.Store.Save("goal", chatID, chatID, goal); err != nil {
+		t.Fatal(err)
+	}
 	for _, field := range []string{"goal", "goalHistory", "goalReviews"} {
 		query := `query($id:String!){` + field + `(agentId:$id){__typename}}`
 		requireData(t, admin.query(t, query, map[string]any{"id": "private-agent"}))
-		reject(&bob, query, variables)
+		requireData(t, bob.query(t, query, variables))
+		reject(admin, query, variables)
+		reject(&bob, query, map[string]any{"id": "private-agent"})
 	}
-	reject(&bob, `mutation($id:String!){cancelGoal(agentId:$id,goalId:"goal")}`, variables)
+	const cancel = `mutation($id:String!){cancelGoal(agentId:$id,goalId:"goal")}`
+	const inspect = `query($id:String!){conversation(id:$id){goal{id status objective}}}`
+	reject(admin, cancel, variables)
+	reject(admin, inspect, variables)
+	checkGoal := func(status string) {
+		data := requireData(t, bob.query(t, inspect, variables))["conversation"].(map[string]any)["goal"].(map[string]any)
+		if data["objective"] != goal.Objective || data["status"] != status {
+			t.Fatal("unexpected chat goal", data)
+		}
+	}
+	checkGoal("active")
+	requireData(t, bob.query(t, cancel, variables))
+	checkGoal("cancelled")
 	reject(&bob, `mutation($id:String!){createAgent(projectId:$id,name:"Child"){id}}`, variables)
 
 	for _, method := range []string{http.MethodHead, http.MethodGet} {

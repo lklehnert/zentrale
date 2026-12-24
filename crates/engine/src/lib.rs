@@ -9,6 +9,8 @@ pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
+mod humanizer;
+#[cfg(not(target_arch = "wasm32"))]
 mod instructions;
 pub mod models;
 pub mod provider;

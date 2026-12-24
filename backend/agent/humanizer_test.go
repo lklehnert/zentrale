@@ -336,6 +336,36 @@ func TestHumanizerConsentCarriesAcrossGoalTurns(t *testing.T) {
 	}
 }
 
+func TestHumanizerReceiptsAreScopedAndReadTogether(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	turn := &codexTurnProjection{engine: engine, record: record}
+	goal := domain.Goal{ID: "task", Status: "active", AgentID: record.ID}
+	var writes []datastore.ResourceWrite
+	for n := range 160 {
+		input := domain.AgentInput{ID: NewID(), AgentID: record.ID, Text: "Weiter", DeliveredAt: time.Now().UTC()}
+		if n == 0 {
+			input.Text = "Nutze den Humanizer."
+		}
+		if n == 40 {
+			input.Text = "Bitte ohne Humanizer."
+		}
+		if n == 159 {
+			input.Text = "Nutze den Humanizer."
+			input.AgentID = "other"
+		}
+		goal.SourceInputIDs = append(goal.SourceInputIDs, input.ID)
+		writes = append(writes, agentInputWrite(record.ID, input))
+	}
+	if err := engine.Store.SaveResources(append(writes, goalWrites(goal)...)); err != nil {
+		t.Fatal(err)
+	}
+	before := engine.Store.ReadQueryCount()
+	got, err := turn.humanizerPermissionForGoal()
+	if queries := engine.Store.ReadQueryCount() - before; got != humanizerWithheld || err != nil || queries != 1 {
+		t.Fatalf("got %v in %d queries: %v", got, queries, err)
+	}
+}
+
 func TestHumanizerGoalAfterInterruptedDelivery(t *testing.T) {
 	engine, record := testEngine(t, nil)
 	if err := engine.Store.SetSetting("humanizer", JSON(domain.HumanizerSettings{SpaceURL: "https://example.test"})); err != nil {

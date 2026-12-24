@@ -437,3 +437,11 @@ extern "C" fn zentrale_model_policy(
         .and_then(|(old, change)| crate::models::policy(old, change, enabled, default))
         .map_or(std::ptr::null_mut(), |s| owned(&s))
 }
+
+#[no_mangle]
+extern "C" fn zentrale_humanizer(text: Text, context: Text, question: Text, denial: Text) -> u8 {
+    match (text.read(), context.read(), question.read(), denial.read()) {
+        (Some(t), Some(c), Some(q), Some(d)) => crate::humanizer::decide(t, c, q, d) as u8,
+        _ => crate::humanizer::Decision::Withhold as u8,
+    }
+}

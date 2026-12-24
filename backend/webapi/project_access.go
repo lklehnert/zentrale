@@ -91,16 +91,8 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	server.agentResourceField(mutations["stopJob"], "job", true)
 	server.agentResourceField(mutations["answerQuestion"], "question", true)
 
-	for _, name := range []string{"goal", "goalHistory", "goalReviews"} {
-		guardField(queries[name], "agentId", func(user domain.User, id string) error {
-			return server.projectAgentAccess(user, id, false)
-		})
-	}
-	guardField(mutations["cancelGoal"], "agentId", func(user domain.User, id string) error {
-		return server.projectAgentAccess(user, id, true)
-	})
-
 	for _, name := range []string{
+		"goal", "goalHistory", "goalReviews",
 		"agentInputs", "agentRunState", "agentRemovalBusy", "messages", "notes", "questions",
 		"approvals", "usage", "jobs", "inferenceTraces", "usageSummary", "recentMessages", "conversationModels",
 	} {
@@ -113,7 +105,7 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 		server.projectField(mutations[name], "projectId", false, true, true)
 	}
 	for _, name := range []string{
-		"prompt", "submitInput", "cancelInput", "resumeInputs", "stopAgent", "renameAgent", "prepareAgent", "setConversationModel",
+		"prompt", "submitInput", "cancelInput", "cancelGoal", "resumeInputs", "stopAgent", "renameAgent", "prepareAgent", "setConversationModel",
 	} {
 		server.projectField(mutations[name], "agentId", true, true, false)
 	}
