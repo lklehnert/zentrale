@@ -1,10 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
+const source = process.argv[2];
 const schema = JSON.parse(
-  readFileSync(
-    process.argv[2] ?? new URL("../schema.json", import.meta.url),
-    "utf8",
-  ),
+  source
+    ? readFileSync(source, "utf8")
+    : execFileSync("go", ["run", "./cmd/schema"], {
+        cwd: new URL("../../backend/", import.meta.url),
+        encoding: "utf8",
+      }),
 ).__schema;
 
 const scalar = {

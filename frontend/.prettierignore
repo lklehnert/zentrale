@@ -3,6 +3,5 @@ dist/
 public/pdfjs/
 test-results/
 playwright-report/
-schema.json
 package-lock.json
 artifacts/

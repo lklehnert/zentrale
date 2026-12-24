@@ -55,7 +55,10 @@ server before starting its replacement. In Coolify, select **Consistent name
 (no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
 [original SQLite format](#migrate-an-existing-sqlite-installation) or
 [DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
-on schema 3. Databases created by schema 2 on the rewrite branch upgrade automatically in one transaction.
+on schema 4. Databases created by schemas 2 and 3 on the rewrite branch upgrade
+automatically in one transaction. The new defaults store one execution target,
+the retention period and the VM lifetime. Import retains the original settings
+for comparison and rejects conflicting execution targets.
 
 Agent commands and VMs still run on your configured SSH machines. The Zentrale
 container needs neither privileged mode nor the Docker socket. Additional server

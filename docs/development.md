@@ -20,8 +20,9 @@ npm run dev
 ```
 
 Vite proxies GraphQL, events, and editor routes to the backend. `make generate`
-regenerates the frontend schema and TypeScript types from Go. Edit the source
-types rather than generated files.
+regenerates the classic client's TypeScript types directly from the backend.
+Only the type declarations are checked in. To inspect the raw GraphQL schema
+run `go run -C backend ./cmd/schema` after building the native engine.
 
 ## Encrypted inference SDKs
 

@@ -20,6 +20,18 @@ CREATE TABLE IF NOT EXISTS personal_known_ssh_keys (
     PRIMARY KEY(owner_id,x509_data)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS conversation_defaults (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    retention INTEGER CHECK(retention BETWEEN 1 AND 3650),
+    lifetime INTEGER CHECK(lifetime BETWEEN 1 AND 3650),
+    target TEXT NOT NULL DEFAULT 'disabled' CHECK(
+        target IN ('disabled','local') OR
+        ((target GLOB 'machine:?*' OR target GLOB 'pool:?*') AND instr(target,'/')=0))
+) STRICT;
+CREATE VIEW IF NOT EXISTS conversation_settings AS
+    SELECT coalesce(retention,45) AS retention_days, coalesce(lifetime,7) AS lifetime_days, target
+    FROM conversation_defaults WHERE id=1;
+
 CREATE TABLE IF NOT EXISTS credential_records (name TEXT PRIMARY KEY, ciphertext BLOB NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS legacy_sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL);
 CREATE TABLE IF NOT EXISTS users (

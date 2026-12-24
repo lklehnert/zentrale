@@ -60,8 +60,8 @@ func (engine *Engine) SetConversationTarget(owner, id, target string) error {
 	})
 }
 
-func (engine *Engine) chatExecution(chat domain.Agent) (shortChatExecutionSettings, error) {
-	settings, err := engine.shortChatExecutionSettings()
+func (engine *Engine) chatExecution(chat domain.Agent) (ShortChatSettings, error) {
+	settings, err := engine.ShortChatSettings()
 	target := chat.ExecutionTarget
 	if err != nil || target == "" {
 		return settings, err
@@ -78,8 +78,8 @@ func (engine *Engine) chatExecution(chat domain.Agent) (shortChatExecutionSettin
 	if !engine.CanUseTarget(user.User, kind, id) {
 		return settings, denied
 	}
-	err = engine.setShortChatVMTarget(&settings, target, user.ID)
-	return settings, err
+	settings.VMTarget = target
+	return settings, engine.validateChatTarget(settings, user.ID)
 }
 
 func (engine *Engine) SetConversationRepository(owner, id, address string, remove, writable bool) error {

@@ -77,7 +77,7 @@ func (i *Instance) importGrants(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, layout.ImportGrants); err != nil {
+	if _, err := tx.ExecContext(ctx, layout.ImportGrants+layout.ImportDefaults); err != nil {
 		return err
 	}
 	for _, scope := range []string{"chat", "project"} {

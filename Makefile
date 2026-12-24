@@ -34,7 +34,6 @@ test-editor:
 	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_editor.py'
 
 generate:
-	cd backend && go run ./cmd/schema > ../frontend/schema.json
 	cd frontend && npm run generate
 
 format:

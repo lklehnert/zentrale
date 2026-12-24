@@ -15,10 +15,10 @@ import (
 )
 
 type schemaPlan struct {
-	Application, Version int
-	DDL, ImportGrants    string
-	Tables               []string
-	Routes               map[string]string
+	Application, Version              int
+	DDL, ImportGrants, ImportDefaults string
+	Tables                            []string
+	Routes                            map[string]string
 }
 
 // The plan is constant across all connections. There is no native call or
@@ -61,7 +61,7 @@ func initializeSchema(db *sql.DB) error {
 		if existing {
 			return fmt.Errorf("incompatible development database schema; migrate to a new file with -migrate-from OLD -db NEW")
 		}
-	} else if (version != 2 && version != layout.Version) || application != layout.Application {
+	} else if (version < 2 || version > layout.Version) || application != layout.Application {
 		return fmt.Errorf("unsupported SQLite application or schema version %d", version)
 	} else if err := checkTables(tx, version); err != nil {
 		return err
@@ -72,6 +72,11 @@ func initializeSchema(db *sql.DB) error {
 	if version == 2 {
 		if _, err := tx.Exec("INSERT INTO conversation_grants SELECT * FROM imported_members"); err != nil {
 			return fmt.Errorf("migrate conversation permissions: %w", err)
+		}
+	}
+	if version < 4 {
+		if _, err := tx.Exec(layout.ImportDefaults); err != nil {
+			return fmt.Errorf("migrate conversation defaults: %w", err)
 		}
 	}
 	if version != layout.Version {
@@ -106,6 +111,9 @@ func checkTables(tx *sql.Tx, version int) error {
 		"SELECT agent_id,project_id,id,metadata,bytes FROM attachments LIMIT 0",
 		"SELECT id,name,bytes,size,created_at FROM documents LIMIT 0",
 		"SELECT document_id, section, page, text, title FROM document_search LIMIT 0",
+	}
+	if version >= 4 {
+		queries = append(queries, "SELECT id,retention,lifetime,target FROM conversation_defaults LIMIT 0")
 	}
 	if version >= 3 {
 		queries = append(queries, "SELECT conversation_id,user_id,workspace_id,permission FROM conversation_grants LIMIT 0")

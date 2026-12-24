@@ -167,10 +167,12 @@ func TestImportSQLite(t *testing.T) {
 }
 
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "link", "already current"} {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "ambiguous target", "invalid retention", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
+				"ambiguous target":    `INSERT INTO settings VALUES ('short_chat_execution','{"local":true,"machineId":"m"}');`,
+				"invalid retention":   `INSERT INTO settings VALUES ('short_chat_execution','{"retentionDays":-1}');`,
 				"invalid policy":      "INSERT INTO settings VALUES ('model_presets:chat','{broken');",
 				"unrecognized table":  "CREATE TABLE other(id TEXT);",
 				"unrecognized column": "ALTER TABLE resources ADD COLUMN secret TEXT;",
@@ -433,4 +435,55 @@ func TestImportTargetGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+func TestConversationDefaultsUpgrade(t *testing.T) {
+	for _, tt := range []struct {
+		name, raw, upgrade string
+		want               ShortChatSettings
+	}{
+		{"import", `{"retentionDays":90,"poolId":"east"}`, "", ShortChatSettings{90, 7, "pool:east"}},
+		{"v2", `{"local":true,"vmLifetimeDays":30}`, "DROP TABLE conversation_grants; PRAGMA user_version=2;", ShortChatSettings{45, 30, "local"}},
+		{"v3", `{"machineId":"atlas","local":false,"poolId":"","retentionDays":0}`, "PRAGMA user_version=3;", ShortChatSettings{45, 7, "machine:atlas"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "existing.sqlite")
+			if tt.upgrade == "" {
+				src, dst := priorDatabase(t, "INSERT INTO settings VALUES('short_chat_execution','"+tt.raw+"')")
+				if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+					t.Fatal(err)
+				}
+				path = dst
+			} else {
+				store, err := Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = store.SetSetting("short_chat_execution", tt.raw); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = store.db.Exec("DROP VIEW conversation_settings; DROP TABLE conversation_defaults;" + tt.upgrade); err != nil {
+					t.Fatal(err)
+				}
+				if err = store.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			var raw string
+			if err = store.db.QueryRow("SELECT value FROM imported_settings WHERE name='short_chat_execution'").Scan(&raw); err != nil || raw != tt.raw {
+				t.Fatalf("lost original settings: %q, %v", raw, err)
+			}
+			if err = store.SaveConversationSettings(ShortChatSettings{3651, 7, "disabled"}); err == nil {
+				t.Fatal("excessive retention accepted")
+			}
+			if got, err := store.ConversationSettings(); err != nil || got != tt.want {
+				t.Fatalf("got %+v (%v), want %+v", got, err, tt.want)
+			}
+		})
+	}
 }

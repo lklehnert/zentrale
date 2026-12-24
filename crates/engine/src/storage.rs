@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -93,7 +93,7 @@ pub fn schema() -> Value {
     ddl.push_str(include_str!("indexes.sql"));
     ddl.push_str(include_str!("conversations.sql"));
     ddl.push_str(include_str!("grants.sql"));
-    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "importGrants":include_str!("import_grants.sql"), "tables":tables, "routes":routes})
+    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "importGrants":include_str!("import_grants.sql"), "importDefaults":include_str!("import_defaults.sql"), "tables":tables, "routes":routes})
 }
 
 #[cfg(test)]

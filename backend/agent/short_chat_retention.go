@@ -13,7 +13,7 @@ const shortChatDay = 24 * time.Hour
 
 func (engine *Engine) pruneShortChats(ctx context.Context, now time.Time) {
 	settings, err := engine.ShortChatSettings()
-	if err != nil || settings.RetentionDays < 1 || settings.RetentionDays > maxShortChatDays {
+	if err != nil {
 		return
 	}
 

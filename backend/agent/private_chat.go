@@ -84,7 +84,7 @@ func (engine *Engine) OpenPrivateChat(ctx context.Context, owner string) (*Priva
 	if err != nil {
 		return nil, err
 	}
-	execution, err := engine.shortChatExecutionSettings()
+	execution, err := engine.ShortChatSettings()
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +404,7 @@ func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]
 	if !chat.VMEnabled {
 		return nil, errors.New("tool disabled")
 	}
-	settings, err := chat.engine.shortChatExecutionSettings()
+	settings, err := chat.engine.ShortChatSettings()
 	if err != nil || !settings.enabled() {
 		return nil, errors.New("execution disabled")
 	}

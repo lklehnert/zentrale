@@ -52,8 +52,8 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if _, err := engine.deliverShortChatFile(ctx, chat, "files/result.txt"); err == nil {
 		t.Fatal("delivery was allowed while short-chat execution was disabled")
 	}
-	settings := shortChatExecutionSettings{MachineID: project.MachineIDs[0]}
-	if err := engine.Store.SetSetting("short_chat_execution", JSON(settings)); err != nil {
+	machineID := project.MachineIDs[0]
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{VMTarget: "machine:" + machineID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := engine.deliverShortChatFile(ctx, chat, "files/result.txt"); !errors.Is(err, errShortChatFileNotFound) || reads.Load() != 0 {
@@ -63,7 +63,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 	if _, err := engine.SaveShortChatSettings(ShortChatSettings{RetentionDays: 60, VMLifetimeDays: 14}); err != nil {
 		t.Fatal(err)
 	}
-	placement := shortChatVMPlacement{TargetMachineID: settings.MachineID, MemberID: settings.MachineID, Stopped: true}
+	placement := shortChatVMPlacement{TargetMachineID: machineID, MemberID: machineID, Stopped: true}
 	if err := engine.Store.Save(shortChatVMKind, owner, "", placement); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		ID: "delivery", Role: "tool", ToolName: domain.DeliverFileTool,
 		Content: JSON(map[string]any{"result": file}), Attachments: []domain.Attachment{file.Attachment},
 	}})
-	if stored, ok, err := engine.loadShortChatPlacement(owner, settings.MachineID, ""); err != nil || !ok || stored != placement {
+	if stored, ok, err := engine.loadShortChatPlacement(owner, machineID, ""); err != nil || !ok || stored != placement {
 		t.Fatalf("delivery changed VM placement or stopped state: %+v, %t, %v", stored, ok, err)
 	}
 
