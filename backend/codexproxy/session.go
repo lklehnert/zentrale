@@ -169,12 +169,11 @@ func (session launch) configuration(ctx context.Context, binary, baseURL string)
 	if standaloneSupported {
 		webMode = "live"
 	}
-	chatFeatures := ""
-	if session.Side {
-		chatFeatures = fmt.Sprintf("goals = false\nmulti_agent_v2 = false\nview_image = %t\n[agents]\nenabled = false\n", session.Relay != "")
-	} else if session.DisableGoals {
-		chatFeatures = "goals = false\n"
+	chatFeatures := fmt.Sprintf("multi_agent_v2 = false\nview_image = %t\n", session.Relay != "")
+	if session.Side || session.DisableGoals {
+		chatFeatures += "goals = false\n"
 	}
+	chatFeatures += "[agents]\nenabled = false\n"
 	config := fmt.Sprintf(`%smodel = %s
 model_provider = "zentrale"
 approval_policy = "on-request"

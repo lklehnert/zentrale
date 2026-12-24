@@ -47,6 +47,8 @@ pub struct Item {
     pub role: String,
     pub archived: bool,
     pub chat_pinned: bool,
+    pub require_vpn: bool,
+    pub project_id: String,
     pub read_only_member_ids: Vec<String>,
     pub owner_id: String,
     pub error: Option<String>,
@@ -55,8 +57,6 @@ pub struct Item {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Index {
-    pub projects: Vec<Item>,
-    pub pinned: Vec<Item>,
     pub chats: Vec<Item>,
 }
 
@@ -64,7 +64,7 @@ pub struct Index {
 #[serde(default, rename_all = "camelCase")]
 pub struct Conversation {
     pub agent: Option<Item>,
-    pub agents: Vec<Item>,
+    pub conversation_models: serde_json::Value,
     pub messages: Vec<Message>,
     #[serde(skip)]
     pub more: bool,
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn both_conversation_types_use_the_same_transcript() {
         let index:Index=serde_json::from_str(r#"{"projects":[{"id":"p","name":"Demo"}],"chats":[{"id":"a","status":"running"}],"pinned":[]}"#).unwrap();
-        assert_eq!(index.projects[0].name, "Demo");
+        assert_eq!(index.chats[0].id, "a");
         assert_eq!(index.chats[0].status, "running");
         let chat:Conversation=serde_json::from_str(r#"{"agent":{"id":"a","name":"Demo"},"messages":[{"id":"m","role":"user","content":"one"}],"agentRunState":{"phase":"retrying_turn"}}"#).unwrap();
         assert_eq!(chat.agent_run_state.unwrap().phase, "retrying_turn");

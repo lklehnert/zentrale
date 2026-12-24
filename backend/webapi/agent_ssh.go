@@ -21,13 +21,16 @@ func (server *Server) agentSSHAccess(c echo.Context) error {
 	}
 	id := c.Param("agent")
 	var record domain.Agent
-	if err := server.Store.Load("agent", id, &record); err != nil || record.ProjectID == "" || record.ChatOwnerID != "" {
+	if server.Store.Load("agent", id, &record) != nil {
 		return echo.ErrNotFound
 	}
-	if err := server.projectAccess(user, record.ProjectID, false, false); err != nil {
-		return echo.ErrNotFound
+	canEdit := ownsShortChat(user, record)
+	if !canEdit {
+		if record.ChatOwnerID != "" || record.ProjectID == "" || server.projectAccess(user, record.ProjectID, false, false) != nil {
+			return echo.ErrNotFound
+		}
+		canEdit = server.projectAccess(user, record.ProjectID, true, true) == nil
 	}
-	canEdit := server.projectAccess(user, record.ProjectID, true, true) == nil
 	var compatible bool
 	if r.Method == http.MethodPost {
 		if !canEdit {

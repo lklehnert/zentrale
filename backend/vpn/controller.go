@@ -51,6 +51,7 @@ type Controller struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	legacy bool
+	leases int
 }
 
 var errUnavailable = errors.New("WireGuard controller unavailable")
@@ -203,6 +204,9 @@ func (c *Controller) Change(ctx context.Context, action, profile string) (VPNSet
 	if err := ctx.Err(); err != nil {
 		return VPNSettings{}, err
 	}
+	if c.leases != 0 && action != "probe" {
+		return VPNSettings{}, errors.New("WireGuard is in use by protected conversations")
+	}
 	if len(profile) > 16384 {
 		return VPNSettings{}, errors.New("invalid WireGuard profile")
 	}
@@ -293,4 +297,21 @@ func (c *Controller) persist(cfg config) error {
 		return err
 	}
 	return c.store.SetCredential(credential, raw)
+}
+
+// Acquire pins the active kill-switch policy. A disconnect can block traffic
+// but cannot switch a protected turn to direct routing. Only administrators
+// change the container policy. A conversation never toggles a global route.
+func (c *Controller) Acquire() (func(), error) {
+	if c == nil {
+		return nil, errUnavailable
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	status, err := c.command("status", "")
+	if err != nil || status.State != "active" {
+		return nil, errUnavailable
+	}
+	c.leases++
+	return sync.OnceFunc(func() { c.mu.Lock(); c.leases--; c.mu.Unlock() }), nil
 }

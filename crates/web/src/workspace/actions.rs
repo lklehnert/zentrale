@@ -114,7 +114,7 @@ impl Workspace {
         }))
     }
 
-    fn rename(&mut self) {
+    pub(super) fn rename(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };
@@ -128,7 +128,7 @@ impl Workspace {
         .save()
     }
 
-    fn pin(&mut self) {
+    pub(super) fn pin(&mut self) {
         if let Some(agent) = &self.chat.agent {
             self.request(
                 "mutation($id:String!,$pinned:Boolean!){setShortChatPinned(id:$id,pinned:$pinned)}",
@@ -302,7 +302,11 @@ impl Workspace {
     }
 
     pub(super) fn details(&self, id: &str) {
-        let Some(item) = self.chat.messages.iter().find(|m| m.id == id) else {
+        let chat = self
+            .private
+            .as_ref()
+            .map_or(&self.chat, |p| &p.session.chat);
+        let Some(item) = chat.messages.iter().find(|m| m.id == id) else {
             return;
         };
         let mut parts = vec![item.content.as_str()];

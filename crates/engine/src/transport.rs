@@ -284,3 +284,92 @@ extern "C" fn zentrale_chat_response(
         stream,
     ))
 }
+
+#[no_mangle]
+extern "C" fn zentrale_base() -> Text {
+    Text::reply(crate::instructions::BASE)
+}
+
+#[no_mangle]
+extern "C" fn zentrale_guidance(
+    names: Text,
+    private: bool,
+    mail: bool,
+    web: bool,
+    configured: bool,
+) -> *mut c_char {
+    owned(&crate::instructions::guidance(
+        names.read().unwrap_or(""),
+        private,
+        mail,
+        web,
+        configured,
+    ))
+}
+
+#[repr(C)]
+pub struct ProviderDefaults {
+    auth: Text,
+    billing: Text,
+    url: Text,
+    error: Text,
+}
+
+#[no_mangle]
+extern "C" fn zentrale_provider_defaults(
+    kind: Text,
+    auth: Text,
+    billing: Text,
+    transport: Text,
+    url: Text,
+    client: Text,
+    project: Text,
+    has_tokens: bool,
+) -> ProviderDefaults {
+    use crate::provider::{defaults, Settings};
+    let read = || {
+        Some(Settings {
+            kind: kind.read()?,
+            auth: auth.read()?,
+            billing: billing.read()?,
+            transport: transport.read()?,
+            url: url.read()?,
+            client: client.read()?,
+            project: project.read()?,
+            has_tokens,
+        })
+    };
+    let (a, b, u, e) = match read()
+        .ok_or("invalid provider settings")
+        .and_then(|v| defaults(&v))
+    {
+        Ok(d) => (d.auth, d.billing, d.url, ""),
+        Err(e) => ("", "", "", e),
+    };
+    ProviderDefaults {
+        auth: Text::reply(a),
+        billing: Text::reply(b),
+        url: Text::reply(u),
+        error: Text::reply(e),
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_provider_catalog() -> *mut c_char {
+    owned(&crate::provider::kinds().to_string())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_provider_transport(kind: Text) -> u8 {
+    use crate::provider::{profile, Transport};
+    match kind.read().and_then(profile).map(|p| p.transport) {
+        Some(Transport::Chat) => 1,
+        Some(Transport::Encrypted) => 2,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_confidential_host(host: Text) -> bool {
+    host.read().is_none_or(crate::provider::confidential)
+}

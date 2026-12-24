@@ -6,6 +6,9 @@ mod chat;
 pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+#[cfg(not(target_arch = "wasm32"))]
+mod instructions;
+pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]
 mod schedule;

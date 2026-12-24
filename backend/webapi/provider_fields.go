@@ -9,7 +9,7 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providerlogin"
+	"github.com/lklehnert/zentrale/providers"
 )
 
 func (builder *schemaBuilder) providerQueries() graphql.Fields {
@@ -225,50 +225,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 	queries["providerKinds"] = &graphql.Field{
 		Type: graphql.NewList(methodType),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			kinds := []any{}
-			for _, entry := range []struct{ id, name string }{
-				{"openai", "OpenAI"},
-				{"anthropic", "Anthropic"},
-				{"openrouter", "OpenRouter"},
-				{"commandcode", "Command Code MOAT"},
-				{"featherless", "Featherless"},
-				{"redpill", "RedPill"},
-				{"lebrel", "Lebrel"},
-				{"computecheap", "Compute Cheap"},
-				{"nearai", "NEAR AI"},
-				{"privatemode", "Privatemode"},
-				{"modal", "Modal"},
-				{"replicate", "Replicate"},
-				{"fal", "fal.ai"},
-
-				{
-					"opencode",
-					"OpenCode",
-				},
-				{
-					"mistral",
-					"Mistral",
-				},
-				{
-					"litellm",
-					"LiteLLM",
-				},
-				{
-					"gemini",
-					"Google / Gemini",
-				},
-			} {
-				kinds = append(
-					kinds,
-					map[string]any{
-						"id":          entry.id,
-						"name":        entry.name,
-						"authMethods": providerlogin.SupportedMethods(entry.id),
-					},
-				)
-			}
-
-			return kinds, nil
+			return providers.Kinds()
 		}),
 	}
 

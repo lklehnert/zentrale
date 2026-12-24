@@ -50,6 +50,7 @@ type runningJob struct {
 // lifecycle transitions; mu protects only the short-lived in-memory registries.
 // mu is never held while a provider request or remote command is running.
 type Engine struct {
+	acquireVPN         func() (func(), error)
 	installationID     string
 	projectReadiness   sync.Map
 	terminalGates      keylock.Group
@@ -122,14 +123,18 @@ type Engine struct {
 }
 
 func New(store *datastore.Instance, providerClient providers.Client) (*Engine, error) {
-	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}), time.After)
+	return NewWithVPN(store, providerClient, nil)
+}
+
+func NewWithVPN(store *datastore.Instance, providerClient providers.Client, acquire func() (func(), error)) (*Engine, error) {
+	engine, err := newEngine(store, providerClient, remote.NewManager(&remote.Connector{Store: store}), time.After, acquire)
 	if err == nil {
 		engine.workers.Go(engine.superviseShortChatEmail)
 	}
 	return engine, err
 }
 
-func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager, retryWait func(time.Duration) <-chan time.Time) (*Engine, error) {
+func newEngine(store *datastore.Instance, providerClient providers.Client, remoteManager *remote.Manager, retryWait func(time.Duration) <-chan time.Time, acquire func() (func(), error)) (*Engine, error) {
 	installationID, _, err := store.InstallationIdentity()
 	if err != nil {
 		return nil, err
@@ -138,6 +143,7 @@ func newEngine(store *datastore.Instance, providerClient providers.Client, remot
 	hostedClient := hosted.NewWithPredictionStore(store)
 	engine := &Engine{
 		retryWait:           retryWait,
+		acquireVPN:          acquire,
 		installationID:      installationID,
 		Store:               store,
 		connections:         make(map[string]*agentConnection),

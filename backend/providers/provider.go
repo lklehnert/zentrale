@@ -16,7 +16,6 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/hosted"
 	"github.com/lklehnert/zentrale/netguard"
-	"github.com/lklehnert/zentrale/providerlogin"
 )
 
 type Tool struct {
@@ -108,92 +107,12 @@ func (client *HTTPClient) httpForProvider(provider domain.Provider) *http.Client
 	return client.HTTP
 }
 
-var defaults = map[string]string{
-	"redpill":      "https://api.redpill.ai/v1",
-	"lebrel":       "https://api.lebrel.ai/v1",
-	"computecheap": "https://inference.compute.cheap/v1",
-	"nearai":       "https://cloud-api.near.ai/v1",
-	"privatemode":  "https://api.privatemode.ai/v1",
-	"openai":       "https://api.openai.com/v1",
-	"anthropic":    "https://api.anthropic.com/v1",
-	"openrouter":   "https://openrouter.ai/api/v1",
-	"commandcode":  "https://api.commandcode.ai/inference/v1",
-	"featherless":  "https://api.featherless.ai/v1",
-	"opencode":     "https://opencode.ai/zen/v1",
-	"mistral":      "https://api.mistral.ai/v1",
-	"replicate":    hosted.ReplicateURL,
-	"fal":          hosted.FalURL,
-	"gemini":       "https://generativelanguage.googleapis.com/v1beta",
-}
-
 func Validate(configuration *domain.Provider) error {
-	if configuration.ResponsesTransport != "" && configuration.ResponsesTransport != "auto" && configuration.ResponsesTransport != "http" && configuration.ResponsesTransport != "websocket" {
-		return errors.New("responses transport must be auto, http or websocket")
-	}
-	switch configuration.Kind {
-	case "openai", "anthropic", "openrouter", "commandcode", "opencode", "mistral", "litellm", "gemini", "featherless", "modal", "replicate", "fal":
-	default:
-		if !UsesChatBridge(configuration.Kind) {
-			return errors.New("unsupported provider")
-		}
-	}
-
-	if configuration.AuthMode == "" {
-		configuration.AuthMode = "api"
-	}
-
-	supported := false
-
-	for _, method := range providerlogin.SupportedMethods(configuration.Kind) {
-		supported = supported || method == configuration.AuthMode
-	}
-
-	if !supported {
-		return errors.New("unsupported provider authentication method")
-	}
-
-	if configuration.BaseURL == "" {
-		if configuration.AuthMode == "device" && configuration.Kind == "openai" {
-			configuration.BaseURL = "https://chatgpt.com/backend-api/codex"
-		}
-
-		if configuration.BaseURL == "" {
-			configuration.BaseURL = defaults[configuration.Kind]
-		}
-	}
-
-	if UsesChatBridge(configuration.Kind) && (configuration.BaseURL != defaults[configuration.Kind] || configuration.ResponsesTransport == "websocket" || configuration.OAuth != nil) {
-		return errors.New("this provider requires its official endpoint and API key")
-	}
-
-	if configuration.BillingMode == "" {
-		configuration.BillingMode = "metered"
-
-		if configuration.AuthMode == "device" {
-			configuration.BillingMode = "fixed"
-		}
-	}
-
-	if configuration.BillingMode != "metered" && configuration.BillingMode != "fixed" {
-		return errors.New("billing mode must be metered or fixed")
+	if err := applyDefaults(configuration); err != nil {
+		return err
 	}
 	if hosted.Kind(configuration.Kind) {
 		return hosted.ValidateProvider(configuration)
-	}
-
-	if configuration.AuthMode == "oauth" {
-		if configuration.BaseURL != defaults["gemini"] {
-			return errors.New("Google OAuth only supports the official Gemini API endpoint")
-		}
-
-		if configuration.BillingMode != "metered" {
-			return errors.New("Google API OAuth uses metered API billing, not a consumer subscription")
-		}
-
-		if configuration.OAuthClientID == "" || configuration.OAuthProjectID == "" ||
-			strings.ContainsAny(configuration.OAuthClientID+configuration.OAuthProjectID, "\r\n\x00") {
-			return errors.New("Google OAuth client ID and API project are required")
-		}
 	}
 
 	u, err := url.Parse(configuration.BaseURL)
@@ -209,7 +128,7 @@ func Validate(configuration *domain.Provider) error {
 
 	// Do not accidentally configure a plain OpenAI-compatible connection to a
 	// service that needs application-layer encryption.
-	if !encryptedProvider(configuration.Kind) && confidentialHost(u.Hostname()) {
+	if !EncryptedProvider(configuration.Kind) && confidentialHost(u.Hostname()) {
 		return errors.New("select the matching encrypted provider for this endpoint")
 	}
 
@@ -247,7 +166,7 @@ func (client *HTTPClient) post(
 	started := time.Now()
 	requestContext, activity := watchProviderActivity(ctx, client.idleTimeout)
 	defer activity.close()
-	if encryptedProvider(configuration.Kind) {
+	if EncryptedProvider(configuration.Kind) {
 		if endpoint != "/chat/completions" || protocol != protocolChatCompletions {
 			return nil, errors.New("unsupported encrypted inference protocol")
 		}

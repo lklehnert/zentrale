@@ -13,6 +13,12 @@ import (
 func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields) {
 	server := builder.server
 	chatType := builder.output(reflect.TypeFor[domain.Agent]())
+	mutations["setConversationVPN"] = &graphql.Field{Type: graphql.Boolean, Args: graphql.FieldConfigArgument{
+		"id": {Type: graphql.NewNonNull(graphql.String)}, "required": {Type: graphql.NewNonNull(graphql.Boolean)},
+	}, Resolve: authenticated(func(p graphql.ResolveParams) (any, error) {
+		err := server.Engine.SetConversationVPN(state(p.Context).user.ID, p.Args["id"].(string), p.Args["required"].(bool))
+		return err == nil, err
+	})}
 	queries["shortChatSettings"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[agent.ShortChatSettings]()),
 		Resolve: adminOnly(func(_ graphql.ResolveParams) (any, error) {

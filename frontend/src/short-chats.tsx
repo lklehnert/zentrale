@@ -94,6 +94,8 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
       ? {
           ...choice,
           providerName: privateProvider.name,
+          providerKind: null,
+          reasoningLevels: model?.reasoningLevels ?? null,
           displayName: model?.name || choice.modelId,
           contextWindow: model?.contextWindow ?? null,
         }

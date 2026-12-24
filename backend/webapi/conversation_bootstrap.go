@@ -16,6 +16,9 @@ func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
 			"name":        {Type: graphql.NewNonNull(graphql.String)},
 			"projectId":   {Type: graphql.NewNonNull(graphql.String)},
 			"projectName": {Type: graphql.NewNonNull(graphql.String)},
+			"status":      {Type: graphql.NewNonNull(graphql.String)},
+			"role":        {Type: graphql.NewNonNull(graphql.String)},
+			"chatPinned":  {Type: graphql.NewNonNull(graphql.Boolean)},
 		},
 	})
 	return &graphql.Field{

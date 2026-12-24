@@ -264,6 +264,18 @@
             }
           },
           {
+            "name": "requireVpn",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "role",
             "type": {
               "kind": "NON_NULL",
@@ -1034,6 +1046,18 @@
       {
         "fields": [
           {
+            "name": "chatPinned",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "Boolean",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "id",
             "type": {
               "kind": "NON_NULL",
@@ -1071,6 +1095,30 @@
           },
           {
             "name": "projectName",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "role",
+            "type": {
+              "kind": "NON_NULL",
+              "name": null,
+              "ofType": {
+                "kind": "SCALAR",
+                "name": "String",
+                "ofType": null
+              }
+            }
+          },
+          {
+            "name": "status",
             "type": {
               "kind": "NON_NULL",
               "name": null,
@@ -4411,6 +4459,14 @@
             }
           },
           {
+            "name": "providerKind",
+            "type": {
+              "kind": "SCALAR",
+              "name": "String",
+              "ofType": null
+            }
+          },
+          {
             "name": "providerName",
             "type": {
               "kind": "SCALAR",
@@ -4427,6 +4483,22 @@
                 "kind": "SCALAR",
                 "name": "String",
                 "ofType": null
+              }
+            }
+          },
+          {
+            "name": "reasoningLevels",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
               }
             }
           }
@@ -5197,6 +5269,14 @@
           },
           {
             "name": "setConversationModel",
+            "type": {
+              "kind": "SCALAR",
+              "name": "Boolean",
+              "ofType": null
+            }
+          },
+          {
+            "name": "setConversationVPN",
             "type": {
               "kind": "SCALAR",
               "name": "Boolean",

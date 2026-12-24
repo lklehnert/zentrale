@@ -45,45 +45,6 @@ impl Workspace {
             })
     }
 
-    pub(super) fn new_project(&mut self) {
-        load("{projectTargets{id kind name}}", json!({}), |data| {
-            let targets = rows(&data, "projectTargets");
-            if targets.is_empty() {
-                Form::new("Projekt anlegen", "Schließen", "", json!({}))
-                    .note("Keine Maschine und kein Pool freigegeben.")
-                    .save();
-                return;
-            }
-            let options = targets.iter().map(|t| {
-                let mut project = json!({"managedWorkspace":true});
-                project[if t["kind"] == "pool" {
-                    "poolIds"
-                } else {
-                    "machineIds"
-                }] = json!([t["id"]]);
-                (
-                    format!("{} · {}", text(t, "name"), text(t, "kind")),
-                    project,
-                )
-            });
-            Form::new(
-                "Neues Projekt",
-                "Projekt anlegen",
-                "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
-                json!({}),
-            )
-            .select("input", "Arbeitsumgebung", options, &Value::Null)
-            .field("input.name", "Projektname", "text", "")
-            .field("input.emoji", "Emoji (optional)", "text?", "")
-            .note("Zentrale verwaltet das Arbeitsverzeichnis auf dem ausgewählten Ziel.")
-            .show(|data| {
-                navigate(
-                    &Route::Project(text(&data["saveProject"], "id").into(), String::new()).path(),
-                )
-            });
-        })
-    }
-
     pub(super) fn share(&mut self) {
         let Some(p) = &self.chat.project else { return };
         let id = p.id.clone();

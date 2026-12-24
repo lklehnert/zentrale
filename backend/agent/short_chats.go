@@ -16,7 +16,7 @@ import (
 const maxChatTextBytes = 64 << 10
 const defaultShortChatName = "New chat"
 const shareSearchToolName = "share_search"
-const domainShareSearchHelp = "DomainShare combines all search terms with AND. Each term must match a word prefix in the name, path, or indexed content of the same file. Run separate queries for alternatives."
+const domainShareSearchHelp = "DomainShare combines all search terms with AND. Prefixes match name, path or indexed text."
 
 func (engine *Engine) CreateShortChat(ownerID, name string) (domain.Agent, error) {
 	return engine.CreateShortChatWithModel(ownerID, name, domain.ModelChoice{})

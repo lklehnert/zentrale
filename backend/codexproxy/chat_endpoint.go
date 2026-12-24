@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ type Session struct {
 	Provider         domain.Provider
 	Model            domain.LanguageModel
 	ReviewerModelID  string
+	ReviewerEffort   string
 	Relay            string
 	CacheKey         string
 	EnableWeb        bool
@@ -179,6 +181,19 @@ func chatHandler(session Session, token string, complete chatCompletion) http.Ha
 		if err != nil {
 			http.Error(w, "Invalid Responses request", http.StatusBadRequest)
 			return
+		}
+		if session.reviewRequest(r) {
+			var fields wireObject
+			if json.Unmarshal(raw, &fields) != nil || fields == nil {
+				http.Error(w, "Invalid review request", 400)
+				return
+			}
+			session.configureReview(fields)
+			raw, err = json.Marshal(fields)
+			if err != nil {
+				http.Error(w, "Invalid review request", 400)
+				return
+			}
 		}
 		request, status, err := translateRequest(raw, session.Model.ID, session.ReviewerModelID)
 		if err != nil {

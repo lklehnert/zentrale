@@ -361,7 +361,7 @@ func TestScopedModelSettings(t *testing.T) {
 	rejectSettings(t, bob, personal, personalHigh)
 	requireData(t, admin.query(t, personal, personalHigh))
 	options := requireData(t, bob.query(t, `{shortChatModelOptions{presets{modelId displayName providerName} defaults{main{reasoningLevel displayName}}}}`, nil))["shortChatModelOptions"].(map[string]any)
-	if len(options["presets"].([]any)) != 2 || options["defaults"].(map[string]any)["main"].(map[string]any)["reasoningLevel"] != "low" {
+	if len(options["presets"].([]any)) != 1 || options["defaults"].(map[string]any)["main"].(map[string]any)["reasoningLevel"] != "low" {
 		t.Fatal("draft received incorrect released choices", options)
 	}
 	for _, value := range options["presets"].([]any) {
@@ -388,7 +388,7 @@ func TestScopedModelSettings(t *testing.T) {
 	vars := map[string]any{"id": chat}
 	data := requireData(t, bob.query(t, available, vars))
 	main := data["conversationModels"].(map[string]any)["main"].(map[string]any)
-	if len(data["conversationModelPresets"].([]any)) != 2 || main["reasoningLevel"] != "low" || main["displayName"] != "Example chat-model" || main["providerName"] != "Example Provider" {
+	if len(data["conversationModelPresets"].([]any)) != 1 || main["reasoningLevel"] != "low" || main["displayName"] != "Example chat-model" || main["providerName"] != "Example Provider" {
 		t.Fatal("chat received incorrect scope or default", data)
 	}
 	rejectSettings(t, admin, available, vars)
@@ -399,10 +399,17 @@ func TestScopedModelSettings(t *testing.T) {
 	rejectSettings(t, bob, choose, map[string]any{"id": chat, "choice": wrongLevel})
 	requireData(t, bob.query(t, choose, map[string]any{"id": chat, "choice": high}))
 	requireData(t, admin.query(t, policy, map[string]any{"scope": "chat", "presets": []domain.ModelChoice{low}, "defaults": defaults}))
-	if got, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || got.Main != low {
-		t.Fatalf("removed override did not fall back: %+v %v", got, err)
+	if got, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || got.Main != high {
+		t.Fatalf("changing a default revoked a supported personal level: %+v %v", got, err)
 	}
-	rejectSettings(t, bob, choose, map[string]any{"id": chat, "choice": high})
+	requireData(t, bob.query(t, choose, map[string]any{"id": chat, "choice": high}))
+	implicit := low
+	implicit.ReasoningLevel = ""
+	requireData(t, bob.query(t, choose, map[string]any{"id": chat, "choice": implicit}))
+	current := requireData(t, bob.query(t, available, vars))["conversationModels"].(map[string]any)
+	if current["main"].(map[string]any)["reasoningLevel"] != "low" {
+		t.Fatal("did not apply the per-model default", current)
+	}
 }
 
 func TestVPNSettingsAreAdminOnly(t *testing.T) {

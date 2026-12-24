@@ -12,8 +12,6 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
-const humanizerInstructions = `Use humanize_text only when the user explicitly requests or permits the external Humanizer in a message or an answer to a clarification. That permission covers the requested passages and batches for this turn or active goal until withdrawn. Do not ask again or display a send preview. Without permission, work without the Humanizer. If clarification is necessary, ask a normal, brief question about using the Humanizer, without including the text.`
-
 const humanizerDenial = "Humanizer use is not authorized for this request. No text was sent. Continue without it and respect any refusal"
 
 const humanizerResumeHint = "[Zentrale] The user's messages for this active goal currently authorize humanize_text within their requested scope. If requested rewrites are still pending after an earlier permission denial, call humanize_text with network=true on the next unfinished batch now. Do not infer a current outage from an old denial, repeat successful batches or override later user instructions."

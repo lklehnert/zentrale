@@ -13,7 +13,7 @@ func TestShortChatUsesCustomInstructionsAndReferences(t *testing.T) {
 	const additional = "Prefer product terminology."
 	const reference = "The ventilation setting is called Air Exchange."
 	provider := providerFunction(func(_ context.Context, request providers.Request) (providers.Result, error) {
-		if !strings.Contains(request.System, "private Zentrale chat") || !strings.Contains(request.System, additional) {
+		if !strings.Contains(request.System, "use the native create_goal tool early") || strings.Contains(request.System, "private Zentrale chat") || !strings.Contains(request.System, additional) {
 			t.Error("inference did not receive both built-in and additional instructions")
 		}
 		var search, read bool

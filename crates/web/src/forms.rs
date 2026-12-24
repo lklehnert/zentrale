@@ -22,8 +22,9 @@ fn append(parent: &Element, tag: &str, text: &str) -> Element {
     child
 }
 
-fn close() {
+pub fn close() {
     panel().close();
+    element("heading").set_text_content(None);
     element("controls").set_text_content(None);
     element("fields")
         .unchecked_into::<HtmlFormElement>()

@@ -77,7 +77,7 @@ func newAPIFixture(t testing.TB) *apiFixture {
 		t.Fatal(err)
 	}
 
-	engine, err := agent.New(store, echoProvider{})
+	engine, err := agent.NewWithVPN(store, echoProvider{}, func() (func(), error) { return func() {}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

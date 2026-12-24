@@ -25,10 +25,14 @@ func TestPrivatePolicyAndIsolation(t *testing.T) {
 	if _, err := engine.SavePrivateChatSettings(settings, ""); err == nil {
 		t.Fatal("wrong provider key reused")
 	}
+	if _, err := engine.OpenPrivateChat(t.Context(), user); err != ErrVPNRequired {
+		t.Fatal("private session started without a tunnel", err)
+	}
 	settings.SearchProvider = "auto"
 	if _, err := engine.SavePrivateChatSettings(settings, "bad"); err == nil {
 		t.Fatal("automatic search allowed")
 	}
+	engine.acquireVPN = func() (func(), error) { return func() {}, nil }
 	chat, err := engine.OpenPrivateChat(t.Context(), user)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +101,7 @@ func TestPrivateNativeCodex(t *testing.T) {
 	if _, err := engine.SavePrivateChatSettings(PrivateChatSettings{Model: domain.ModelChoice{ProviderID: "main-provider", ModelID: "test"}, SearchProvider: "off"}, ""); err != nil {
 		t.Fatal(err)
 	}
+	engine.acquireVPN = func() (func(), error) { return func() {}, nil }
 	chat, err := engine.OpenPrivateChat(t.Context(), user)
 	if err != nil {
 		t.Fatal(err)

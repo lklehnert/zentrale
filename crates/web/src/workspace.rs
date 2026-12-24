@@ -1,6 +1,8 @@
 mod actions;
+mod commands;
 mod machines;
 mod models;
+pub(super) mod private_chat;
 mod settings;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
@@ -13,9 +15,7 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
 
-const INDEX: &str = "{ projects(limit:500){ id name archived }
-    pinned:shortChats(limit:100,offset:0,pinned:true){ id name status }
-    chats:shortChats(limit:100,offset:0,pinned:false){ id name status } }";
+const INDEX: &str = "{chats:conversationDirectory{id name projectId role status chatPinned}}";
 macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
@@ -34,7 +34,7 @@ pub const OLDER: &str = transcript!(
 const PROJECT: &str = transcript!(
     "query($project:String!, $agent:String) {
     conversationBootstrap(projectId:$project,agentId:$agent) {
-      project { id name archived ownerId readOnlyMemberIds } agents { id name status role }
+      project { id name archived ownerId readOnlyMemberIds }
       agent { id name status role error } agentRunState { phase }
       messages ",
     "goal { id objective status }
@@ -44,7 +44,7 @@ const PROJECT: &str = transcript!(
 );
 const CHAT: &str = transcript!(
     "query($id:String!) {
-    agent(id:$id){ id name status role error chatPinned } agentRunState(agentId:$id){ phase }
+    agent(id:$id){ id name status role error chatPinned requireVpn }\n    conversationModels(agentId:$id){main{modelId reasoningLevel providerKind}} agentRunState(agentId:$id){ phase }
     questions(agentId:$id,limit:500){ id title options mode status }
     agentInputs(agentId:$id){ id text status deliveredAt attachments {id name} }
     messages:recentMessages(agentId:$id)",
@@ -74,6 +74,7 @@ struct Workspace {
     route: Route,
     index: Index,
     chat: Conversation,
+    private: Option<private_chat::PrivateChat>,
     replying: Option<String>,
     live: Streams,
     error: Option<String>,
@@ -87,13 +88,18 @@ struct Workspace {
     loading_page: bool,
     actions: bool,
     settings_open: bool,
+    command: String,
     scroll: ScrollHandle,
 }
 
 impl Workspace {
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
+            Event::Private(owner, action) => self.private_event(owner, action)?,
+            Event::Command(prefix) => self.command = prefix,
             Event::Route => {
+                self.command.clear();
+                self.end_private();
                 self.web
                     .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
                 self.generation += 1;
@@ -166,7 +172,7 @@ impl Workspace {
                     "response_reset" => self.live = Streams::default(),
                     _ => return Ok(()),
                 }
-                if follow {
+                if follow && self.private.is_none() {
                     self.scroll.scroll_to_bottom();
                 }
             }
@@ -183,10 +189,22 @@ impl Workspace {
             }
             Event::Submit(queue) => self.compose(queue),
             Event::Selected(owner, files) => {
-                if self.pending.is_some() || !valid_id(&owner) || files.is_empty() {
+                if self.pending.is_some() || files.is_empty() {
                     return Ok(());
                 }
-                let draft = self.uploads.entry(owner).or_default();
+                let draft = if let Some(p) = &mut self.private {
+                    if owner != p.owner || !p.session.vm || p.locked() {
+                        return Ok(());
+                    }
+                    if files.len() != 1 || !p.uploads.is_empty() {
+                        return Err("Eine Datei pro privater Nachricht möglich.".into());
+                    }
+                    &mut p.uploads
+                } else if valid_id(&owner) {
+                    self.uploads.entry(owner).or_default()
+                } else {
+                    return Ok(());
+                };
                 let sizes = draft
                     .iter()
                     .map(|u| &u.file)
@@ -222,12 +240,6 @@ impl Workspace {
                 self.error = None;
                 if let Some(id) = result["createShortChat"]["id"].as_str() {
                     navigate(&Route::Chat(id.into()).path());
-                } else if let Some(task) = result.get("createAgent") {
-                    if let (Some(project), Some(agent)) =
-                        (task["projectId"].as_str(), task["id"].as_str())
-                    {
-                        navigate(&Route::Project(project.into(), agent.into()).path());
-                    }
                 } else if let Some(id) = result["submitInput"]["id"].as_str()
                     && args["id"] == id
                     && let Some(owner) = args["agentId"].as_str()
@@ -277,6 +289,13 @@ impl Workspace {
     }
 
     fn compose(&mut self, queue: bool) {
+        if self.run_command() {
+            return;
+        }
+        if self.private.is_some() {
+            self.send_private(false);
+            return;
+        }
         let (owner, text) = self.web.draft();
         if self.pending.is_some() || self.offline || owner.is_empty() {
             return;
@@ -337,6 +356,7 @@ impl Workspace {
     }
 
     fn account(&mut self) {
+        self.end_private();
         let user = self.account["username"].as_str().unwrap_or("").to_owned();
         Form::new(&user, "Abmelden", "mutation{logout}", json!({}))
             .note(
@@ -364,14 +384,8 @@ impl Workspace {
     }
 
     fn new_chat(&mut self) {
+        self.end_private();
         self.request("mutation {createShortChat {id}}", json!({}));
-    }
-
-    fn new_task(&mut self) {
-        if let Route::Project(project, _) = &self.route {
-            let args = json!({"project":project});
-            self.request(r#"mutation($project:String!){createAgent(projectId:$project,name:"Neue Unterhaltung"){id projectId}}"#, args);
-        }
     }
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
@@ -416,7 +430,7 @@ impl Workspace {
     }
 
     fn row(&self, item: &Item, route: Route, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = route == self.route;
+        let active = self.private.is_none() && route == self.route;
         let path = route.path();
         div()
             .id(SharedString::from(path.clone()))
@@ -446,6 +460,7 @@ impl Workspace {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.menu = false;
+                this.end_private();
                 navigate(&path);
                 cx.notify()
             }))
@@ -460,31 +475,24 @@ impl Workspace {
             .min_h_0()
             .overflow_y_scroll()
             .gap_1();
-        for (label, items, projects) in [
-            ("Angeheftet", &self.index.pinned, false),
-            ("Projekte", &self.index.projects, true),
-            ("Kurzchats", &self.index.chats, false),
-        ] {
-            if items.is_empty() {
+        for (pinned, label) in [(true, "Angeheftet"), (false, "Unterhaltungen")] {
+            let mut rows = self
+                .index
+                .chats
+                .iter()
+                .filter(|item| item.chat_pinned == pinned && item.role == "main")
+                .peekable();
+            if rows.peek().is_none() {
                 continue;
             }
             list = list.child(section(label));
-            for item in items.iter().filter(|i| !i.archived) {
-                let route = if projects {
-                    Route::Project(item.id.clone(), String::new())
-                } else {
+            for item in rows.take(100) {
+                let route = if item.project_id.is_empty() {
                     Route::Chat(item.id.clone())
+                } else {
+                    Route::Project(item.project_id.clone(), item.id.clone())
                 };
                 list = list.child(self.row(item, route, cx));
-                if projects && matches!(&self.route,Route::Project(id,_) if *id==item.id) {
-                    for agent in self.chat.agents.iter().filter(|a| a.role == "main") {
-                        list = list.child(div().pl_4().child(self.row(
-                            agent,
-                            Route::Project(item.id.clone(), agent.id.clone()),
-                            cx,
-                        )));
-                    }
-                }
             }
         }
         div()
@@ -517,20 +525,12 @@ impl Workspace {
                     .child(div().text_xl().child("Zentrale")),
             )
             .child(button("+  Neuer Chat", true, cx, Self::new_chat))
-            .when(self.chat.project.is_some() && self.can_write(), |d| {
-                d.child(button("+  Projektaufgabe", false, cx, Self::new_task))
+            .when(!self.settings_open && self.private.is_none(), |d| {
+                d.child(button("Privater Chat", false, cx, Self::start_private))
             })
             .when(self.settings_open, |d| d.child(self.settings(cx)))
             .when(!self.settings_open, |d| {
-                d.child(
-                    list.child(section("Verwalten"))
-                        .child(button("Alle Unterhaltungen", false, cx, Self::directory))
-                        .when(
-                            self.account["role"] == "admin"
-                                || self.account["canCreateProjects"] == true,
-                            |d| d.child(button("+ Projekt", false, cx, Self::new_project)),
-                        ),
-                )
+                d.child(list.child(button("Alle Unterhaltungen", false, cx, Self::directory)))
             })
             .child(button(
                 if self.settings_open {
@@ -540,7 +540,10 @@ impl Workspace {
                 },
                 false,
                 cx,
-                |this| this.settings_open = !this.settings_open,
+                |this| {
+                    this.end_private();
+                    this.settings_open = !this.settings_open
+                },
             ))
             .child(button(
                 format!(
@@ -614,19 +617,26 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < px(740.);
         let sidebar = !narrow || self.menu;
-        let agent = self.chat.agent.as_ref();
-        let id = agent.map(|a| a.id.as_str()).unwrap_or("");
-        let archived = self.chat.project.as_ref().is_some_and(|p| p.archived);
+        let private = self.private.as_ref();
+        let chat = private.map_or(&self.chat, |p| &p.session.chat);
+        let agent = chat.agent.as_ref();
+        let id = private
+            .map(|p| p.owner.as_str())
+            .or_else(|| agent.map(|a| a.id.as_str()))
+            .unwrap_or("");
+        let archived = chat.project.as_ref().is_some_and(|p| p.archived);
         let writable = self.can_write() && agent.is_some_and(|a| a.role == "main");
-        let reply = self
-            .chat
+        let reply = chat
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
         let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let mut title = agent
             .map(|a| a.name.clone())
             .unwrap_or_else(|| "Unterhaltungen".into());
-        if let Some(p) = &self.chat.project {
+        if private.is_some() {
+            title = "Privater Chat".into();
+        }
+        if let Some(p) = &chat.project {
             title = format!("{}  /  {title}", p.name);
         }
         let mut header = div()
@@ -642,14 +652,51 @@ impl Render for Workspace {
         if narrow {
             header = header.child(button("Menü", false, cx, |this| this.menu = !this.menu));
         }
+        let main = &chat.conversation_models["main"];
+        let (kind, model, vpn) = if let Some(p) = private {
+            (
+                p.session.provider_kind.as_str(),
+                p.session.model.as_str(),
+                true,
+            )
+        } else {
+            (
+                forms::text(main, "providerKind"),
+                forms::text(main, "modelId"),
+                agent.is_some_and(|a| a.require_vpn),
+            )
+        };
+        let (security, color) = models::trust(kind);
+        let caption = format!(
+            "{}{} · {}",
+            if vpn { "VPN · " } else { "" },
+            security,
+            model
+        );
         header = header.child(
             div()
+                .flex()
+                .flex_col()
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_ellipsis()
-                .text_lg()
-                .child(title),
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_lg()
+                        .child(title),
+                )
+                .when(!model.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_xs()
+                            .text_color(rgb(color))
+                            .child(caption),
+                    )
+                }),
         );
         if let Some(a) = agent {
             let action = match a.status.as_str() {
@@ -664,12 +711,24 @@ impl Render for Workspace {
                 }));
             }
         }
-        header = header.child(button(
-            if self.actions { "Schließen" } else { "Mehr" },
-            false,
-            cx,
-            |this| this.actions = !this.actions,
-        ));
+        if let Some(p) = private {
+            if p.session.busy {
+                header = header.child(button("Stoppen", false, cx, Self::stop_private));
+            }
+            header = header.child(button(
+                if narrow { "Löschen" } else { "Jetzt löschen" },
+                false,
+                cx,
+                Self::end_private,
+            ));
+        } else {
+            header = header.child(button(
+                if self.actions { "Schließen" } else { "Mehr" },
+                false,
+                cx,
+                |this| this.actions = !this.actions,
+            ));
+        }
         let mut area = div()
             .flex()
             .flex_col()
@@ -678,20 +737,16 @@ impl Render for Workspace {
             .min_w_0()
             .child(header)
             .when(self.actions, |d| d.child(self.toolbar(cx)));
-        if self.offline || self.error.is_some() {
-            area = area.child(
-                div()
-                    .bg(rgb(0xffeed9))
-                    .px_5()
-                    .py_3()
-                    .child(if self.offline {
-                        "Verbindung unterbrochen. Neuer Versuch läuft …".into()
-                    } else {
-                        self.error.clone().unwrap_or_default()
-                    }),
-            );
+        if (private.is_none() && self.offline) || self.error.is_some() {
+            area = area.child(div().bg(rgb(0xffeed9)).px_5().py_3().child(
+                if self.offline && private.is_none() {
+                    "Verbindung unterbrochen. Neuer Versuch läuft …".into()
+                } else {
+                    self.error.clone().unwrap_or_default()
+                },
+            ));
         }
-        if let Some(goal) = &self.chat.goal {
+        if let Some(goal) = &chat.goal {
             area = area.child(
                 div()
                     .px_5()
@@ -714,17 +769,39 @@ impl Render for Workspace {
             .px(if narrow { px(8.) } else { px(32.) })
             .py_4()
             .gap_2();
-        let live = self.live.visible(&self.chat);
-        if self.chat.messages.is_empty() && live.is_none() {
+        let live = self.live.visible(chat);
+        if let Some(p) = private {
+            let info = if p.session.model.is_empty() {
+                "Verbindung wird aufgebaut …".to_owned()
+            } else {
+                format!(
+                    "{} · Suche {}\nVerlauf und Dateien werden beim Schließen, bei Verbindungsverlust oder nach 30 Minuten Inaktivität verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.",
+                    p.session.model,
+                    if p.session.search == "off" {
+                        "aus"
+                    } else {
+                        p.session.search.as_str()
+                    }
+                )
+            };
+            history = history.child(
+                div()
+                    .flex_shrink_0()
+                    .p_3()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child(info),
+            );
+        } else if chat.messages.is_empty() && live.is_none() {
             let welcome = self.route == Route::Home;
             let info = if welcome {
-                "Wähle ein Projekt oder einen Kurzchat aus dem Menü."
+                "Wähle eine Unterhaltung oder beginne eine neue."
             } else if writable {
                 "Schreibe die erste Nachricht."
             } else if archived {
-                "Dieses Projekt ist archiviert."
-            } else if self.chat.project.is_some() {
-                "Dieses Projekt hat noch keine Unterhaltung."
+                "Diese Unterhaltung ist archiviert."
+            } else if chat.project.is_some() {
+                "Noch keine Unterhaltung vorhanden."
             } else {
                 "Unterhaltung wird geladen …"
             };
@@ -743,15 +820,11 @@ impl Render for Workspace {
                     }))
                     .child(div().text_color(rgb(MUTED)).child(info))
                     .when(welcome, |d| {
-                        d.child(button("Neuen Kurzchat starten", true, cx, Self::new_chat))
-                    })
-                    .when(
-                        self.can_write() && agent.is_none() && self.chat.project.is_some(),
-                        |d| d.child(button("Projektaufgabe anlegen", true, cx, Self::new_task)),
-                    ),
+                        d.child(button("Neue Unterhaltung", true, cx, Self::new_chat))
+                    }),
             );
         }
-        if self.chat.more {
+        if chat.more {
             history = history.child(button(
                 if self.loading_page {
                     "Wird geladen …"
@@ -765,7 +838,7 @@ impl Render for Workspace {
         }
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
-        for m in self.chat.messages.iter().rev() {
+        for m in chat.messages.iter().rev() {
             let mut row = div()
                 .id(SharedString::from(m.id.clone()))
                 .flex()
@@ -805,12 +878,20 @@ impl Render for Workspace {
                 }));
             }
             for file in &m.attachments {
-                let (owner, key) = (id.to_owned(), file.id.clone());
+                let (owner, key, name) = (id.to_owned(), file.id.clone(), file.name.clone());
                 row = row.child(div().id(SharedString::from(key.clone())).child(button(
                     format!("Download · {}", file.name),
                     false,
                     cx,
-                    move |_| download(&owner, &key),
+                    move |this| {
+                        if let Some(p) = &this.private {
+                            if p.owner == owner {
+                                p.save(&key, &name)
+                            }
+                        } else {
+                            download(&owner, &key)
+                        }
+                    },
                 )));
             }
             if branchable && m.role == "user" {
@@ -840,7 +921,7 @@ impl Render for Workspace {
             history = history.child(div().px_4().text_color(rgb(0xad402b)).child(e.clone()));
         }
         if writable {
-            for input in self.chat.agent_inputs.iter().filter(|i| i.waiting()) {
+            for input in chat.agent_inputs.iter().filter(|i| i.waiting()) {
                 let args = json!({"agentId":id, "id":input.id});
                 history = history.child(
                     div()
@@ -864,22 +945,24 @@ impl Render for Workspace {
                         })),
                 );
             }
-            for question in self.chat.open_questions() {
+            for question in chat.open_questions() {
                 history = history.child(self.question(question, cx));
             }
         }
         area = area.child(history);
         let wide_sidebar = if sidebar { SIDE } else { 0. };
-        let show_editor = writable && !(narrow && sidebar);
+        let editable = writable || private.is_some_and(|p| !p.session.model.is_empty());
+        let show_editor = editable && !(narrow && sidebar);
+        let allow_file = reply.is_none() && private.is_none_or(|p| p.session.vm);
         let target = reply.map(|q| format!("answer/{}", q.id));
         self.web.editor(
-            if show_editor {
+            if editable {
                 target.as_deref().unwrap_or(id)
             } else {
                 ""
             },
             wide_sidebar
-                + if reply.is_some() {
+                + if !allow_file {
                     22.
                 } else if narrow {
                     76.
@@ -887,11 +970,16 @@ impl Render for Workspace {
                     122.
                 },
             if queue { 226. } else { 118. },
+            show_editor,
+            private.is_some_and(|p| p.locked()),
         );
         if show_editor {
-            if let Some(files) = self
-                .uploads
-                .get(id)
+            if !self.command.is_empty() && reply.is_none() {
+                area = area.child(self.commands(cx));
+            }
+            if let Some(files) = private
+                .map(|p| &p.uploads)
+                .or_else(|| self.uploads.get(id))
                 .filter(|files| !files.is_empty() && reply.is_none())
             {
                 let mut tray = div()
@@ -924,7 +1012,11 @@ impl Render for Workspace {
                                     .child(file.size_label()),
                             )
                             .child(button("Entfernen", false, cx, move |this| {
-                                if this.pending.is_none()
+                                if let Some(p) = &mut this.private {
+                                    if owner == p.owner && !p.locked() {
+                                        p.uploads.retain(|file| file.id != file_id);
+                                    }
+                                } else if this.pending.is_none()
                                     && let Some(files) = this.uploads.get_mut(&owner)
                                 {
                                     files.retain(|file| file.id != file_id);
@@ -935,8 +1027,7 @@ impl Render for Workspace {
                 }
                 area = area.child(tray);
             }
-            let phase = self
-                .chat
+            let phase = chat
                 .agent_run_state
                 .as_ref()
                 .map(|r| r.phase.as_str())
@@ -944,7 +1035,11 @@ impl Render for Workspace {
             let status = match phase {
                 "retrying_turn" => "Unterbrochen · neuer Versuch folgt automatisch",
                 "waiting_pool" => "Wartet auf einen freien Rechner",
-                _ if agent.is_some_and(|a| a.status == "running") => "Zentrale arbeitet …",
+                _ if private.is_some_and(|p| p.session.busy)
+                    || agent.is_some_and(|a| a.status == "running") =>
+                {
+                    "Zentrale arbeitet …"
+                }
                 _ => "",
             };
             let hint = div().mx_4().py_1().text_sm().text_color(rgb(MUTED));
@@ -981,7 +1076,7 @@ impl Render for Workspace {
                     .rounded_lg()
                     .px_3()
                     .gap_2()
-                    .when(reply.is_none(), |d| {
+                    .when(allow_file, |d| {
                         d.child(button(
                             if narrow { "+" } else { "+ Datei" },
                             false,

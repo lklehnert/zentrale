@@ -8,9 +8,12 @@ import (
 
 const agentSSHKeyPrefix = "agent-ssh/"
 
-const activeProjectAgent = `EXISTS(SELECT 1 FROM resources a JOIN resources p
-	ON p.kind='project' AND p.id=json_extract(a.data,'$.projectId')
-	WHERE a.kind='agent' AND a.id=? AND coalesce(json_extract(a.data,'$.chatOwnerId'),'')='')`
+// Re-check existence in the INSERT itself. A concurrent chat deletion must
+// not leave a newly generated credential or host key behind.
+const activeAgent = `EXISTS(SELECT 1 FROM resources a WHERE a.kind='agent' AND a.id=? AND (
+    (coalesce(a.data->>'chatOwnerId','')='' AND EXISTS(SELECT 1 FROM resources p WHERE p.kind='project' AND p.id=a.data->>'projectId'))
+ OR (coalesce(a.data->>'chatOwnerId','')<>'' AND coalesce(a.data->>'projectId','')='' AND a.data->>'role'='main'
+    AND coalesce(a.data->>'parentId','')='')))`
 
 func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]byte, error) {
 	name := agentSSHKeyPrefix + agentID + "/hybrid"
@@ -36,7 +39,7 @@ func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]by
 	ciphertext := box.Seal(nil, nil, key, []byte("zentrale/credential/v1/"+name))
 	// A concurrent first read keeps the key that was published first.
 	if _, err := i.db.Exec(`INSERT INTO credential_records(name,ciphertext)
-		SELECT ?,? WHERE `+activeProjectAgent+` ON CONFLICT(name) DO NOTHING`, name, ciphertext, agentID); err != nil {
+		SELECT ?,? WHERE `+activeAgent+` ON CONFLICT(name) DO NOTHING`, name, ciphertext, agentID); err != nil {
 		return nil, err
 	}
 	return i.Credential(name)
@@ -80,7 +83,7 @@ func (i *Instance) saveAgentSSHHostKey(agentID, host, key string, replace bool) 
 		conflict = "DO UPDATE SET data=excluded.data"
 	}
 	_, err = i.db.Exec(`INSERT INTO resources(kind,id,parent_id,data,created_at)
-		SELECT 'agent_ssh_host',?,?,?,? WHERE `+activeProjectAgent+`
+		SELECT 'agent_ssh_host',?,?,?,? WHERE `+activeAgent+`
 		ON CONFLICT(kind,id) `+conflict, agentID+"/"+host, agentID, string(data), resourceCreatedAt(), agentID)
 	return err
 }

@@ -26,7 +26,8 @@ func TestCodexUsesConfiguredReviewerModel(t *testing.T) {
 	}{
 		{"bundled model alias", "openai/gpt-6.2-sol", "openai/gpt-6-luna", "openai/gpt-6-luna", false},
 		{"unbundled ChatGPT model", "gpt-6.3-astra", "codex-auto-review", "codex-auto-review", true},
-		{"unbundled model with custom reviewer", "example/latest", "openai/gpt-6-luna", "example/latest", false},
+		{"unbundled model with custom reviewer", "example/latest", "openai/gpt-6-luna", "openai/gpt-6-luna", false},
+		{"same model", "example/latest", "", "example/latest", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			testCodexReviewerModel(t, test.main, test.reviewer, test.wantReviewer, test.device)
@@ -54,6 +55,9 @@ func testCodexReviewerModel(t *testing.T, model, reviewer, wantReviewer string, 
 		if reviewing.Load() {
 			wantModel = wantReviewer
 			reviews.Add(1)
+			if request.Reasoning.Effort != "low" {
+				t.Errorf("review used %q, want low", request.Reasoning.Effort)
+			}
 			id = "review"
 			output = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"This is a fixed fixture."}`
 		} else {
@@ -110,7 +114,7 @@ func testCodexReviewerModel(t *testing.T, model, reviewer, wantReviewer string, 
 	}
 	client, err := StartSession(ctx, Session{
 		Directory: directory, Provider: provider,
-		Model: domain.LanguageModel{ID: model}, ReviewerModelID: reviewer, CacheKey: "test", Relay: relay,
+		Model: domain.LanguageModel{ID: model}, ReviewerModelID: reviewer, ReviewerEffort: "low", CacheKey: "test", Relay: relay,
 	})
 	if err != nil {
 		t.Fatal(err)

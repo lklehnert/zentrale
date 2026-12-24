@@ -1,0 +1,312 @@
+use super::*;
+use crate::{
+    browser::{Notify, window},
+    private::{Session, Update},
+};
+use web_sys::{CloseEvent, FileReader, HtmlAnchorElement, MessageEvent, WebSocket, js_sys::Date};
+
+pub enum Action {
+    Frame(String),
+    Closed(String),
+    Read,
+    Discard,
+}
+
+const IDLE_MS: i32 = 30 * 60 * 1000;
+const EVENTS: [&str; 5] = ["pointerdown", "wheel", "keydown", "touchmove", "input"];
+
+pub(super) struct PrivateChat {
+    pub owner: String,
+    pub session: Session,
+    pub uploads: Vec<Upload>,
+    pub reader: Option<FileReader>,
+    socket: WebSocket,
+    notify: Rc<dyn Fn(Action)>,
+    activity: Closure<dyn Fn()>,
+    expire: Closure<dyn Fn()>,
+    discard: Closure<dyn Fn()>,
+    timer: Rc<std::cell::Cell<i32>>,
+}
+
+impl PrivateChat {
+    fn open(sender: Notify) -> Result<Self, String> {
+        let id = format!("private/{}", receipt_id()?);
+        let owner = id.clone();
+        let notify: Rc<dyn Fn(Action)> =
+            Rc::new(move |action| sender(Event::Private(id.clone(), action)));
+        let socket =
+            WebSocket::new("/private-chat").map_err(|_| "Privater Chat nicht verfügbar")?;
+        let emit = notify.clone();
+        let message = Closure::<dyn Fn(MessageEvent)>::new(move |e: MessageEvent| {
+            if let Some(data) = e.data().as_string() {
+                emit(Action::Frame(data))
+            }
+        });
+        let emit = notify.clone();
+        let closed = Closure::<dyn Fn(CloseEvent)>::new(move |e: CloseEvent| {
+            emit(Action::Closed(e.reason()))
+        });
+        socket.set_onmessage(Some(message.into_js_value().unchecked_ref()));
+        socket.set_onclose(Some(closed.into_js_value().unchecked_ref()));
+        let emit = notify.clone();
+        let discard = Closure::<dyn Fn()>::new(move || emit(Action::Discard));
+        let _ =
+            window().add_event_listener_with_callback("pagehide", discard.as_ref().unchecked_ref());
+        let last = Rc::new(std::cell::Cell::new(Date::now()));
+        let timer = Rc::new(std::cell::Cell::new(0));
+        let emit = notify.clone();
+        let expire = Closure::<dyn Fn()>::new({
+            let last = last.clone();
+            move || {
+                if Date::now() - last.get() >= f64::from(IDLE_MS) {
+                    emit(Action::Discard)
+                }
+            }
+        });
+        let callback = expire.as_ref().clone();
+        let _ = window()
+            .document()
+            .unwrap()
+            .add_event_listener_with_callback("visibilitychange", callback.unchecked_ref());
+        let activity = Closure::<dyn Fn()>::new({
+            let socket = socket.clone();
+            let timer = timer.clone();
+            let emit = notify.clone();
+            let last_sent = std::cell::Cell::new(0.);
+            move || {
+                let now = Date::now();
+                if now - last.get() >= f64::from(IDLE_MS) {
+                    emit(Action::Discard);
+                    return;
+                }
+                last.set(now);
+                window().clear_timeout_with_handle(timer.get());
+                if let Ok(handle) = window().set_timeout_with_callback_and_timeout_and_arguments_0(
+                    callback.unchecked_ref(),
+                    IDLE_MS + 1,
+                ) {
+                    timer.set(handle)
+                }
+                if now - last_sent.get() >= 1000. && socket.ready_state() == WebSocket::OPEN {
+                    last_sent.set(now);
+                    let _ = socket.send_with_str(r#"{"type":"activity"}"#);
+                }
+            }
+        });
+        for event in EVENTS {
+            let _ =
+                window().add_event_listener_with_callback(event, activity.as_ref().unchecked_ref());
+        }
+        let _ = activity
+            .as_ref()
+            .unchecked_ref::<web_sys::js_sys::Function>()
+            .call0(&JsValue::NULL);
+        Ok(Self {
+            owner,
+            socket,
+            notify,
+            activity,
+            expire,
+            discard,
+            timer,
+            session: Session::default(),
+            reader: None,
+            uploads: vec![],
+        })
+    }
+
+    pub fn locked(&self) -> bool {
+        self.session.stopping || self.reader.is_some()
+    }
+
+    fn send(&self, value: Value) -> Result<(), &'static str> {
+        if self.socket.ready_state() == WebSocket::OPEN
+            && self.socket.send_with_str(&value.to_string()).is_ok()
+        {
+            return Ok(());
+        }
+        Err("Der private Chat wurde getrennt.")
+    }
+
+    fn submit(&mut self, text: String, ready: bool) -> Result<bool, String> {
+        if self.session.stopping || self.session.model.is_empty() || text.trim().is_empty() {
+            return Ok(false);
+        }
+        if text.len() > 64000 {
+            return Err("Maximal 64.000 Byte pro privater Nachricht.".into());
+        }
+        let id = receipt_id()?;
+        let mut frame =
+            json!({"id":id,"type":if self.session.busy{"steer"}else{"question"},"text":text});
+        let mut name = None;
+        if let Some(file) = self.uploads.first() {
+            const FAILED: &str = "Anhang konnte nicht gelesen werden.";
+            if !ready {
+                if self.reader.is_some() {
+                    return Ok(false);
+                }
+                let reader = FileReader::new().map_err(|_| FAILED)?;
+                let emit = self.notify.clone();
+                let done = Closure::<dyn Fn()>::new(move || emit(Action::Read));
+                reader.set_onloadend(Some(done.into_js_value().unchecked_ref()));
+                reader.read_as_data_url(&file.file).map_err(|_| FAILED)?;
+                self.reader = Some(reader);
+                return Ok(false);
+            }
+            let Some(reader) = self.reader.take() else {
+                return Ok(false);
+            };
+            let url = reader
+                .result()
+                .ok()
+                .and_then(|v| v.as_string())
+                .ok_or(FAILED)?;
+            let (_, data) = url.split_once(',').ok_or(FAILED)?;
+            name = Some(file.file.name());
+            frame["file"] = json!({"name":name,"data":data});
+        } else if ready {
+            return Ok(false);
+        }
+        self.send(frame)?;
+        self.uploads.clear();
+        self.session.sent(&id, text, name);
+        Ok(true)
+    }
+
+    fn abort_read(&mut self) {
+        if let Some(reader) = self.reader.take() {
+            reader.set_onloadend(None);
+            reader.abort();
+        }
+    }
+
+    pub(super) fn save(&self, key: &str, name: &str) {
+        let Some(data) = self.session.files.get(key) else {
+            return;
+        };
+        let link: HtmlAnchorElement = window()
+            .document()
+            .unwrap()
+            .create_element("a")
+            .unwrap()
+            .unchecked_into();
+        link.set_download(name);
+        link.set_href(&format!("data:application/octet-stream;base64,{data}"));
+        link.click();
+    }
+}
+
+impl Drop for PrivateChat {
+    fn drop(&mut self) {
+        self.abort_read();
+        self.socket.set_onmessage(None);
+        self.socket.set_onclose(None);
+        let _ = self.socket.close();
+        window().clear_timeout_with_handle(self.timer.get());
+        let _ = window()
+            .remove_event_listener_with_callback("pagehide", self.discard.as_ref().unchecked_ref());
+        let _ = window()
+            .document()
+            .unwrap()
+            .remove_event_listener_with_callback(
+                "visibilitychange",
+                self.expire.as_ref().unchecked_ref(),
+            );
+        for event in EVENTS {
+            let _ = window()
+                .remove_event_listener_with_callback(event, self.activity.as_ref().unchecked_ref());
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn start_private(&mut self) {
+        if self.pending.is_some() || self.private.is_some() {
+            return;
+        }
+        match PrivateChat::open(self.web.notify.clone().unwrap()) {
+            Ok(session) => {
+                self.private = Some(session);
+                self.command.clear();
+                self.actions = false;
+                self.settings_open = false;
+                self.menu = false;
+                self.error = None;
+                self.scroll = ScrollHandle::default();
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(super) fn end_private(&mut self) {
+        if self.private.take().is_some() {
+            self.command.clear();
+            forms::close();
+            self.web.editor("", 0., 0., false, false);
+            self.error = None;
+            self.menu = false;
+            self.scroll = ScrollHandle::default();
+        }
+    }
+
+    pub(super) fn stop_private(&mut self) {
+        if let Some(p) = &mut self.private {
+            p.abort_read();
+            if !p.session.stopping && p.send(json!({"type":"cancel"})).is_ok() {
+                p.session.stopping = true;
+            }
+        }
+    }
+
+    pub(super) fn send_private(&mut self, ready: bool) {
+        let Some(p) = &mut self.private else { return };
+        let (owner, text) = self.web.draft();
+        if owner != p.owner {
+            return;
+        }
+        match p.submit(text.clone(), ready) {
+            Ok(true) => {
+                self.web.clear(&p.owner, &text);
+                self.error = None;
+                self.scroll.scroll_to_bottom()
+            }
+            Ok(false) => (),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(super) fn private_event(
+        &mut self,
+        owner: String,
+        action: Action,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let Some(p) = self.private.as_mut().filter(|p| p.owner == owner) else {
+            return Ok(());
+        };
+        match action {
+            Action::Read => self.send_private(true),
+            Action::Closed(reason) => {
+                let ready = !p.session.model.is_empty();
+                self.end_private();
+                return Err(match reason.as_str() {
+                    "unconfigured" => "Für private Chats ist noch kein Modell eingerichtet.",
+                    "vpn" => "Private Chats benötigen eine aktive VPN-Verbindung.",
+                    _ if ready => "Verbindung getrennt. Der private Chat wurde gelöscht.",
+                    _ => "Privater Chat nicht verfügbar.",
+                }
+                .into());
+            }
+            Action::Discard => self.end_private(),
+            Action::Frame(raw) => {
+                let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
+                let frame = serde_json::from_str::<Update>(&raw)
+                    .map_err(|_| "Ungültige private Antwort")?;
+                p.session.receive(frame)?;
+                if follow {
+                    self.scroll.scroll_to_bottom()
+                }
+            }
+        }
+        Ok(())
+    }
+}

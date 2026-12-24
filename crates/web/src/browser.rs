@@ -17,12 +17,14 @@ pub enum Event {
     Reconnect,
     Message(String),
     Submit(bool),
+    Command(String),
+    Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),
     Finished(Result<Value, String>),
 }
 
-type Notify = Rc<dyn Fn(Event)>;
+pub type Notify = Rc<dyn Fn(Event)>;
 
 pub fn window() -> Window {
     web_sys::window().expect("browser window")
@@ -56,10 +58,18 @@ pub fn download(agent: &str, file: &str) {
     link.click();
 }
 
-async fn request_json(path: &str, content_type: &str, body: &JsValue) -> Result<Value, String> {
+pub(super) async fn request_json(
+    path: &str,
+    content_type: &str,
+    body: &JsValue,
+) -> Result<Value, String> {
     let options = RequestInit::new();
-    options.set_method("POST");
-    options.set_body(body);
+    if body.is_undefined() {
+        options.set_method("GET")
+    } else {
+        options.set_method("POST");
+        options.set_body(body);
+    }
     options.set_redirect(RequestRedirect::Error);
     let request =
         Request::new_with_str_and_init(path, &options).map_err(|_| "Ungültige Anfrage")?;
@@ -160,7 +170,7 @@ impl Upload {
 
 #[derive(Default)]
 pub struct Browser {
-    notify: Option<Notify>,
+    pub notify: Option<Notify>,
     socket: Option<WebSocket>,
     backoff: i32,
     active: String,
@@ -181,6 +191,22 @@ impl Browser {
             }
         });
         input().set_onkeydown(Some(key.into_js_value().unchecked_ref()));
+        let sender = notify.clone();
+        let selecting = Cell::new(false);
+        let change = Closure::<dyn Fn()>::new(move || {
+            let value = input().value();
+            let prefix = value.strip_prefix('/').filter(|v| {
+                v.len() <= 24 && v.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+            });
+            if selecting.replace(prefix.is_some()) || prefix.is_some() {
+                sender(Event::Command(if prefix.is_some() {
+                    value
+                } else {
+                    String::new()
+                }));
+            }
+        });
+        input().set_oninput(Some(change.into_js_value().unchecked_ref()));
         spawn_local(async move {
             if let Some(startup) = window().document().unwrap().get_element_by_id("startup") {
                 startup.remove();
@@ -264,6 +290,7 @@ impl Browser {
             }
         });
         let input = picker();
+        input.set_multiple(!self.active.starts_with("private/"));
         input.set_onchange(Some(changed.into_js_value().unchecked_ref()));
         input.click();
     }
@@ -294,10 +321,10 @@ impl Browser {
         });
     }
 
-    pub fn editor(&mut self, owner: &str, left: f32, right: f32) {
+    pub fn editor(&mut self, owner: &str, left: f32, right: f32, visible: bool, locked: bool) {
         let input = input();
         if self.active != owner {
-            if !self.active.is_empty() {
+            if !self.active.is_empty() && !self.active.starts_with("private/") {
                 let text = input.value();
                 if text.is_empty() {
                     self.drafts.remove(&self.active);
@@ -309,11 +336,20 @@ impl Browser {
             input.set_placeholder(if owner.starts_with("answer/") {
                 "Eigene Antwort …"
             } else {
-                "Nachricht schreiben …"
+                "Nachricht oder / für Befehle …"
             });
+            let private = owner.starts_with("private/");
+            for (key, enabled, disabled) in [
+                ("autocomplete", "on", "off"),
+                ("autocorrect", "on", "off"),
+                ("spellcheck", "true", "false"),
+            ] {
+                let _ = input.set_attribute(key, if private { disabled } else { enabled });
+            }
             self.active = owner.into();
         }
-        input.set_hidden(owner.is_empty());
+        input.set_hidden(!visible || owner.is_empty());
+        input.set_read_only(locked);
         let style = input.style();
         let _ = style.set_property("left", &format!("{left}px"));
         let _ = style.set_property("width", &format!("calc(100% - {}px)", left + right));

@@ -467,7 +467,7 @@ func TestCodexHumanizerPermission(t *testing.T) {
 	}
 	useCodexTestProvider(t, engine, providerFunction(func(_ context.Context, req providers.Request) (providers.Result, error) {
 		step := requests.Add(1)
-		if !strings.Contains(req.System, humanizerInstructions) {
+		if !strings.Contains(req.System, "Use humanize_text only for user-authorized passages") {
 			t.Errorf("missing current Humanizer policy at step %d", step)
 		}
 		last := req.Messages[len(req.Messages)-1]

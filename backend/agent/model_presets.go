@@ -47,6 +47,9 @@ func (engine *Engine) storedModelPresetPolicy(scope string) (ModelPresetPolicy, 
 		return policy, err
 	}
 	err = decode(encoded, &policy)
+	if err == nil {
+		policy.Presets = uniqueModels(policy.Presets, policy.Defaults.Main)
+	}
 	return policy, err
 }
 
@@ -73,9 +76,7 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 			return err
 		}
 		resolved[choice] = normalized
-		if !slices.Contains(unique, normalized) {
-			unique = append(unique, normalized)
-		}
+		unique = append(unique, normalized)
 	}
 	if choice, ok := resolved[policy.Defaults.Main]; ok {
 		policy.Defaults.Main = choice
@@ -83,7 +84,7 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 	if choice, ok := resolved[policy.Defaults.Approver]; ok {
 		policy.Defaults.Approver = choice
 	}
-	policy.Configured, policy.Presets = true, unique
+	policy.Configured, policy.Presets = true, uniqueModels(unique, policy.Defaults.Main)
 	if err := validatePresetDefaults(policy, policy.Defaults); err != nil {
 		return err
 	}
@@ -94,9 +95,40 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 	return nil
 }
 
+// Access is granted to a provider/model pair. The effort on a release is
+// the initial selection only. Legacy lists may contain one row per effort.
+func sameModel(a, b domain.ModelChoice) bool {
+	return a.ProviderID == b.ProviderID && a.ModelID == b.ModelID
+}
+
+func presetIndex(choices []domain.ModelChoice, c domain.ModelChoice) int {
+	return slices.IndexFunc(choices, func(item domain.ModelChoice) bool { return sameModel(item, c) })
+}
+
+func Released(choices []domain.ModelChoice, c domain.ModelChoice) bool {
+	return presetIndex(choices, c) >= 0
+}
+
+func uniqueModels(choices []domain.ModelChoice, main domain.ModelChoice) []domain.ModelChoice {
+	seen := make(map[[2]string]bool, len(choices))
+	result := make([]domain.ModelChoice, 0, len(choices))
+	for _, c := range choices {
+		key := [2]string{c.ProviderID, c.ModelID}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if sameModel(c, main) && main.ReasoningLevel != "" {
+			c.ReasoningLevel = main.ReasoningLevel
+		}
+		result = append(result, c)
+	}
+	return result
+}
+
 func validatePresetDefaults(policy ModelPresetPolicy, defaults domain.ModelDefaults) error {
 	for _, choice := range []domain.ModelChoice{defaults.Main, defaults.Approver} {
-		if choice != (domain.ModelChoice{}) && !slices.Contains(policy.Presets, choice) {
+		if choice != (domain.ModelChoice{}) && !Released(policy.Presets, choice) {
 			return errors.New("a default must be one of the released model presets")
 		}
 	}
@@ -191,7 +223,7 @@ func (engine *Engine) personalModelDefault(policy ModelPresetPolicy, userID stri
 	if owner != "" {
 		return engine.normalizeReasoning(choice, role)
 	}
-	if !slices.Contains(policy.Presets, choice) && (policy.Configured || choice != policy.Defaults.Main && choice != policy.Defaults.Approver) {
+	if !Released(policy.Presets, choice) && (policy.Configured || !sameModel(choice, policy.Defaults.Main) && !sameModel(choice, policy.Defaults.Approver)) {
 		return choice, errors.New("a default must be one of the released model presets")
 	}
 	return choice, nil
@@ -202,8 +234,8 @@ func (engine *Engine) requireModelPreset(scope string, choice domain.ModelChoice
 	if err != nil {
 		return err
 	}
-	if policy.Configured && !slices.Contains(policy.Presets, choice) {
-		return errors.New("this model and thinking level are not enabled for this type of conversation")
+	if policy.Configured && !Released(policy.Presets, choice) {
+		return errors.New("this model is not enabled for this conversation")
 	}
 	return nil
 }
@@ -251,14 +283,19 @@ func (engine *Engine) resolveScopedChoiceWithDefaults(scope, userID string, choi
 	if _, err := engine.validateModelChoice(choice); err != nil {
 		return choice, err
 	}
-	if err := engine.requireModelPreset(scope, choice); err != nil {
-		return choice, err
+	index := presetIndex(policy.Presets, choice)
+	if index < 0 {
+		return choice, errors.New("this model is not enabled for this conversation")
+	}
+	requested := choice.ReasoningLevel
+	if requested == "" && role != "approver" {
+		choice.ReasoningLevel = policy.Presets[index].ReasoningLevel
 	}
 	normalized, err := engine.normalizeReasoning(choice, role)
-	if err != nil || normalized != choice {
-		return choice, errors.New("the released thinking level is no longer supported by this model")
+	if err == nil && requested != "" && requested != "default" && requested != "regular" && normalized.ReasoningLevel != requested {
+		return choice, errors.New("the model does not support this thinking level")
 	}
-	return choice, nil
+	return normalized, err
 }
 
 func (engine *Engine) recordModelChoice(record domain.Agent) (domain.ModelChoice, error) {

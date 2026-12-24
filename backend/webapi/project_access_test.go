@@ -91,13 +91,25 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		return data
 	}
 	checkSSHAccess(bob.client, sshPath, http.StatusNotFound)
-	checkSSHAccess(bob.client, admin.server.URL+"/agent-ssh/"+chatID, http.StatusNotFound)
+	chatSSH := admin.server.URL + "/agent-ssh/" + chatID
+	checkSSHAccess(admin.client, chatSSH, http.StatusNotFound)
+	public := checkSSHAccess(bob.client, chatSSH, http.StatusOK)
+	if public["canEdit"] != true || public["publicKey"] == "" || public["publicKey"] != checkSSHAccess(bob.client, chatSSH, http.StatusOK)["publicKey"] {
+		t.Fatal("missing or unstable conversation identity")
+	}
 	sshAccess := checkSSHAccess(admin.client, sshPath, http.StatusOK)
 	key, _ := sshAccess["publicKey"].(string)
-	if !strings.HasPrefix(key, "ssh-mldsa44-ed25519 ") || sshAccess["canEdit"] != true {
+	if key == public["publicKey"] || !strings.HasPrefix(key, "ssh-mldsa44-ed25519 ") || sshAccess["canEdit"] != true {
 		t.Fatal("expected a public hybrid key and owner access")
 	}
 
+	const protect = `mutation($id:String!){setConversationVPN(id:$id,required:true)}`
+	reject(admin, protect, variables)
+	requireData(t, bob.query(t, protect, variables))
+	secured := requireData(t, bob.query(t, `query($id:String!){agent(id:$id){requireVpn}}`, variables))
+	if secured["agent"].(map[string]any)["requireVpn"] != true {
+		t.Fatal("missing VPN policy")
+	}
 	const pinMutation = `mutation($id:String!){setShortChatPinned(id:$id,pinned:true)}`
 	reject(admin, pinMutation, variables)
 	reject(&bob, pinMutation, map[string]any{"id": chat["approverId"]})

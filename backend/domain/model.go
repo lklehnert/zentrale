@@ -277,6 +277,7 @@ type Agent struct {
 	ApproverID     string `json:"approverId"`
 	Name           string `json:"name"`
 	ChatOwnerID    string `json:"chatOwnerId,omitempty"` // Set only for a standalone short chat.
+	RequireVPN     bool   `json:"requireVpn,omitempty"`
 	ChatPinned     bool   `json:"chatPinned"`
 	ChatNamed      bool   `json:"chatNamed,omitempty"` // A standalone chat was explicitly named.
 	ChatUnpinnedAt string `json:"chatUnpinnedAt,omitempty"`

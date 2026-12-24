@@ -100,6 +100,8 @@ func (builder *schemaBuilder) output(goType reflect.Type) graphql.Output {
 	}
 
 	if goType == reflect.TypeFor[domain.ModelChoice]() {
+		fields["providerKind"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelCapability(true)}
+		fields["reasoningLevels"] = &graphql.Field{Type: graphql.NewList(graphql.NewNonNull(graphql.String)), Resolve: builder.modelCapability(false)}
 		fields["displayName"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelChoiceName("model")}
 		fields["providerName"] = &graphql.Field{Type: graphql.String, Resolve: builder.modelChoiceName("provider")}
 	}

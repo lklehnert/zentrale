@@ -45,6 +45,9 @@ func (server *Server) privateChat(request echo.Context) error {
 	chat, err := server.Engine.OpenPrivateChat(ctx, user.ID)
 	if err != nil {
 		reason := "unavailable"
+		if errors.Is(err, agent.ErrVPNRequired) {
+			reason = "vpn"
+		}
 		if errors.Is(err, agent.ErrPrivateModelMissing) {
 			reason = "unconfigured"
 		}
@@ -82,7 +85,7 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		return valid() && conn.WriteJSON(value) == nil
 	}
-	if !send(map[string]any{"type": "ready", "model": chat.Settings().Model.ModelID, "search": chat.Settings().SearchProvider, "vm": chat.VMEnabled}) {
+	if !send(map[string]any{"type": "ready", "model": chat.Settings().Model.ModelID, "providerKind": chat.ProviderKind, "search": chat.Settings().SearchProvider, "vm": chat.VMEnabled}) {
 		return
 	}
 	idle := time.NewTimer(timeout)

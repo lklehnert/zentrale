@@ -194,9 +194,11 @@ export function PrivateChat({ close }: { close: () => void }) {
         return;
       }
       setError(
-        event.reason === "unconfigured"
-          ? "Für private Chats muss die Administration zuerst ein Standardmodell auswählen."
-          : "Der private Chat ist derzeit nicht verfügbar.",
+        event.reason === "vpn"
+          ? "Private Chats benötigen eine aktive VPN-Verbindung."
+          : event.reason === "unconfigured"
+            ? "Für private Chats muss die Administration zuerst ein Standardmodell auswählen."
+            : "Der private Chat ist derzeit nicht verfügbar.",
       );
     };
     let timer: number;

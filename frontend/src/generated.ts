@@ -22,6 +22,7 @@ export type Agent = {
   projectId: string;
   providerId: string;
   reasoningLevel: string;
+  requireVpn: boolean;
   role: string;
   status: string;
   summary: string;
@@ -97,10 +98,13 @@ export type ConversationBootstrap = {
   sandboxStatus: SandboxStatus | null;
 };
 export type ConversationDirectoryEntry = {
+  chatPinned: boolean;
   id: string;
   name: string;
   projectId: string;
   projectName: string;
+  role: string;
+  status: string;
 };
 export type EditorSession = {
   agentId: string;
@@ -427,8 +431,10 @@ export type ModelChoice = {
   displayName: string | null;
   modelId: string;
   providerId: string;
+  providerKind: string | null;
   providerName: string | null;
   reasoningLevel: string;
+  reasoningLevels: Array<string> | null;
 };
 export type ModelChoiceInput = {
   modelId?: string | null;
@@ -528,6 +534,7 @@ export type Mutation = {
   saveWebSettings: WebSettings | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
+  setConversationVPN: boolean | null;
   setHumanizer: boolean | null;
   setModelDefaults: boolean | null;
   setModelPresetPolicy: boolean | null;

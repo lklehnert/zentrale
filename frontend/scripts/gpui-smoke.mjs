@@ -88,6 +88,71 @@ try {
   await expect(draft).toHaveValue(text);
   expect(uploads).toHaveLength(0);
 
+  // Private data is confined to this socket, even with a regular file and
+  // draft already selected. Codex may update a tool after steering.
+  const sent = [];
+  await page.routeWebSocket("**/private-chat", (socket) => {
+    const reply = (v) => socket.send(JSON.stringify(v));
+    socket.onMessage((raw) => {
+      const item = JSON.parse(String(raw));
+      if (item.type === "activity") return;
+      sent.push(item);
+      reply({ type: "accepted", id: item.id });
+      const final = item.type === "steer";
+      reply({
+        type: "tool",
+        id: "t",
+        activity: {
+          name: "run_code",
+          arguments: '{"command":"echo xyz"}',
+          content: final
+            ? '{"result":"private-test-result"}'
+            : '{"status":"running"}',
+        },
+      });
+      if (final) {
+        reply({ type: "message", id: "a", text: "Fertig" });
+        reply({ type: "done", text: "Fertig" });
+      }
+    });
+    reply({ type: "ready", model: "m", search: "off", vm: true });
+  });
+  const click = async (x, y) => page.mouse.click(x, y, { delay: 100 });
+  await expect(async () => {
+    await click(133, 138);
+    await expect(draft).toHaveAttribute("spellcheck", "false", {
+      timeout: 1500,
+    });
+  }).toPass({ timeout: 10000 });
+  await expect(draft).toHaveValue("");
+  await draft.fill("private-test");
+  await draft.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  const privatePicker = page.waitForEvent("filechooser");
+  await click(328, 680);
+  await (
+    await privatePicker
+  ).setFiles({
+    name: "private.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("abc"),
+  });
+  await draft.fill("change");
+  await draft.press("Enter");
+  await expect
+    .poll(() => sent.map((v) => v.type))
+    .toEqual(["question", "steer"]);
+  expect(sent[1].file).toEqual({ name: "private.txt", data: "YWJj" });
+  await expect(draft).toHaveValue("");
+  await expect(async () => {
+    await click(1062, 33);
+    await expect(draft).toHaveValue(text, { timeout: 1500 });
+  }).toPass({ timeout: 10000 });
+  expect(uploads).toHaveLength(0);
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+  ).not.toContain("private-test");
+
   // The host never receives a connection attempt. The first, invalid
   // configuration must be rejected in the browser without a request.
   await graphql("mutation{generateSSHKey(personal:true){id}}");

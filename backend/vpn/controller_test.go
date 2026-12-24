@@ -152,3 +152,40 @@ func TestFailedActivationRemainsBlocked(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestProtectedConversationsPinTheTunnel(t *testing.T) {
+	db, err := datastore.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c := mockController(t, db)
+	if _, err := c.Acquire(); err == nil {
+		t.Fatal("acquired inactive tunnel")
+	}
+	if _, err := c.Change(t.Context(), "enable", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.Acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first()
+	first()
+	for _, op := range []string{"disable", "enable", "delete", "save"} {
+		if _, err := c.Change(t.Context(), op, "replacement"); err == nil {
+			t.Fatal(op)
+		}
+	}
+	second()
+	if _, err := c.Change(t.Context(), "disable", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Acquire(); err == nil {
+		t.Fatal("unprotected connection after disable")
+	}
+}

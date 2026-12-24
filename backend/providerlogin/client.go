@@ -58,19 +58,6 @@ func New() *Client {
 	}
 }
 
-func SupportedMethods(kind string) []string {
-	switch kind {
-	case "openai":
-		return []string{"api", "device"}
-	case "openrouter":
-		return []string{"api", "browser"}
-	case "gemini":
-		return []string{"api", "oauth"}
-	default:
-		return []string{"api"}
-	}
-}
-
 func (client *Client) Begin(ctx context.Context, provider domain.Provider) (Transaction, error) {
 	switch {
 	case provider.Kind == "openai" && provider.AuthMode == "device":

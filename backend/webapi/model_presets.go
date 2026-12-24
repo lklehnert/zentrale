@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
-	"slices"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
@@ -83,7 +82,7 @@ func (server *Server) selectableModelPresets(scope string, user domain.User) ([]
 
 	presets := []domain.ModelChoice{}
 	for _, choice := range []domain.ModelChoice{policy.Defaults.Main, policy.Defaults.Approver} {
-		if choice.ModelID != "" && !slices.Contains(presets, choice) {
+		if choice.ModelID != "" && !agent.Released(presets, choice) {
 			presets = append(presets, choice)
 		}
 	}
@@ -118,8 +117,8 @@ func (server *Server) requireSelectableModel(scope string, user domain.User, pro
 			}
 			continue
 		}
-		if presets != nil && !slices.Contains(presets, choice) {
-			return errors.New("select a released model and thinking level")
+		if presets != nil && !agent.Released(presets, choice) {
+			return errors.New("select a released model")
 		}
 	}
 	return nil
@@ -140,7 +139,7 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			}
 
 			defaults, err := server.Engine.EffectiveModelDefaults(agent.ChatModels, user.ID)
-			if defaults.Main.ModelID != "" && !slices.Contains(presets, defaults.Main) {
+			if defaults.Main.ModelID != "" && !agent.Released(presets, defaults.Main) {
 				presets = append([]domain.ModelChoice{defaults.Main}, presets...)
 			}
 			return mapOf(agent.ModelPresetPolicy{Presets: presets, Defaults: defaults}), err
@@ -217,5 +216,39 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			err = server.Engine.SavePersonalModelDefaults(params.Args["scope"].(string), state(params.Context).user.ID, defaults)
 			return err == nil, err
 		}),
+	}
+}
+
+// Project only capabilities for an already accessible model choice. Provider
+// credentials and account configuration stay outside the GraphQL projection.
+func (builder *schemaBuilder) modelCapability(kindOnly bool) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (any, error) {
+		source, _ := p.Source.(map[string]any)
+		providerID, _ := source["providerId"].(string)
+		modelID, _ := source["modelId"].(string)
+		if providerID == "" || modelID == "" {
+			return nil, nil
+		}
+		var provider domain.Provider
+		if err := builder.server.Store.LoadFields("provider", providerID, &provider, []string{"kind"}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if kindOnly {
+			return provider.Kind, nil
+		}
+		var model domain.LanguageModel
+		if err := builder.server.Store.LoadFields("model", providerID+":"+modelID, &model, []string{"reasoningLevels"}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		if len(model.ReasoningLevels) > 0 {
+			return model.ReasoningLevels, nil
+		}
+		return domain.ReasoningLevels(provider.Kind, modelID), nil
 	}
 }

@@ -42,17 +42,20 @@ func (i *Instance) ConversationDirectory(userID string) ([]map[string]any, error
 		SELECT id, coalesce(data->>'name', '') AS name FROM resources
 		WHERE kind='project' AND ` + projectMembership + `
 	), conversations AS (
-		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at
+		SELECT a.id, a.data->>'name' AS name, p.id AS project_id, p.name AS project_name, a.created_at AS touched, a.data->>'status' AS status,
+            a.data->>'role' AS role, 0 AS pinned
 		FROM visible_projects AS p JOIN resources AS a ON a.kind='agent' AND a.parent_id=p.id
 		WHERE a.data->>'projectId'=p.id AND coalesce(a.data->>'chatOwnerId', '')=''
 		UNION ALL
-		SELECT a.id, a.data->>'name', '', '', a.created_at FROM resources AS a
+		SELECT a.id, a.data->>'name', '', '', coalesce(a.data->>'chatUpdatedAt',a.created_at),
+            a.data->>'status',a.data->>'role',coalesce(a.data->>'chatPinned',0) FROM resources AS a
 		WHERE a.kind='agent' AND a.parent_id='' AND a.data->>'chatOwnerId'=?
 			AND a.data->>'role'='main' AND coalesce(a.data->>'parentId', '')=''
 			AND coalesce(a.data->>'projectId', '')=''
 	)
-	SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name)
-	FROM conversations ORDER BY created_at DESC, id DESC`
+	SELECT json_object('id', id, 'name', coalesce(name, ''), 'projectId', project_id, 'projectName', project_name,
+        'role',coalesce(role,''),'status',coalesce(status,''),'chatPinned',json(case when pinned=1 then 'true' else 'false' end))
+    FROM conversations ORDER BY pinned DESC,touched DESC,id DESC`
 	return i.queryResources(query, domain.InitialUserID, userID, userID, userID)
 }
 

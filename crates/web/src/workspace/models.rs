@@ -4,8 +4,8 @@ use forms::{load, rows, text};
 const SAVE: &str = "mutation($agent:String!,$role:String!,$choice:ModelChoiceInput!){
     setConversationModel(agentId:$agent,role:$role,choice:$choice)}";
 const CHOICES:&str="query($id:String!,$project:String!) {
-    conversationModels(agentId:$id){main{modelId providerId reasoningLevel} approver{modelId providerId reasoningLevel}}
-    conversationModelPresets(agentId:$id){modelId providerId reasoningLevel displayName providerName}
+    conversationModels(agentId:$id){main{modelId providerId providerKind reasoningLevel reasoningLevels} approver{modelId providerId providerKind reasoningLevel reasoningLevels}}
+    conversationModelPresets(agentId:$id){modelId providerId reasoningLevel reasoningLevels providerKind displayName providerName}
     modelProviders(projectId:$project,includePersonal:true){id name personal}}";
 
 impl Workspace {
@@ -27,15 +27,21 @@ impl Workspace {
                 let current = &data["conversationModels"][role];
                 let presets = &data["conversationModelPresets"];
                 let mut options = vec![];
-                if role == "main" {
+                {
                     for choice in rows(&data, "conversationModelPresets") {
+                        if role == "approver"
+                            && choice["providerId"]
+                                != data["conversationModels"]["main"]["providerId"]
+                        {
+                            continue;
+                        }
                         let label = format!(
                             "{} · {} · {}",
                             text(choice, "providerName"),
                             text(choice, "modelId"),
-                            text(choice, "reasoningLevel")
+                            trust(text(choice, "providerKind")).0
                         );
-                        options.push((label,json!({"providerId":choice["providerId"],"modelId":choice["modelId"],"reasoningLevel":choice["reasoningLevel"]})));
+                        options.push((label, choice.clone()));
                     }
                 }
                 for provider in rows(&data, "modelProviders") {
@@ -44,7 +50,7 @@ impl Workspace {
                     {
                         continue;
                     }
-                    if role == "main" && !presets.is_null() && provider["personal"] != true {
+                    if !presets.is_null() && provider["personal"] != true {
                         continue;
                     }
                     options.push((
@@ -68,10 +74,10 @@ impl Workspace {
                             catalog(target.clone(),json!({"project":project,"provider":provider,"search":values["query"],"offset":0}));
                         });
                     }else{
-                        let mut values=target.clone();
-                        values["choice"]=args["source"].clone();
-                        Form::new("Modell übernehmen?","Übernehmen",SAVE,values)
-                            .note(text(&args["source"],"modelId")).save();
+                        let choice=&args["source"];
+                        let mut selected=choice.clone();
+                        if role=="approver" {selected["reasoningLevel"]=json!("low");}
+                        effort_form(target.clone(),&selected);
                     }
                 });
             },
@@ -98,11 +104,81 @@ fn catalog(target: Value, filter: Value) {
                     catalog(target.clone(),next);
                     return;
                 }
-                let mut args=target.clone();
-                args["choice"]=json!({"providerId":filter["provider"],"modelId":model["id"]});
-                let levels=std::iter::once(("Standard".to_string(),json!("default"))).chain(
-                    rows(model,"reasoningLevels").iter().filter(|v|*v!="default").map(|v|(v.as_str().unwrap_or("").to_string(),v.clone())));
-                Form::new(text(model,"id"),"Übernehmen",SAVE,args).select("choice.reasoningLevel","Denkaufwand",levels,&json!("default")).save()
+                let mut choice=model.clone();
+                choice["modelId"]=model["id"].clone();
+                choice["providerId"]=filter["provider"].clone();
+                choice["reasoningLevel"]=if target["role"]=="approver"{json!("low")}else{json!("default")};
+                effort_form(target.clone(),&choice);
             });
         })
+}
+
+pub(super) fn trust(kind: &str) -> (&'static str, u32) {
+    use zentrale_engine::provider::{Transport, profile};
+    if kind == "redpill" {
+        return ("TEE am Gateway", 0x74531b);
+    }
+    if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
+        ("TEE-Prüfung erforderlich", TEAL)
+    } else {
+        ("Kein TEE-Nachweis", 0x9b4424)
+    }
+}
+
+fn effort_form(mut target: Value, choice: &Value) {
+    let levels = rows(choice, "reasoningLevels");
+    let mut options: Vec<_> = levels
+        .iter()
+        .filter_map(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+        .map(|level| (level.to_string(), json!(level)))
+        .collect();
+    let current = text(choice, "reasoningLevel");
+    if options.is_empty() {
+        options.extend(
+            ["default", "low", "medium", "high", "xhigh"]
+                .into_iter()
+                .map(|l| (l.to_string(), json!(l))),
+        );
+    }
+    let initial = options
+        .iter()
+        .find(|(_, v)| v == current)
+        .unwrap_or(&options[0])
+        .1
+        .clone();
+    target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
+    let title = if target["role"] == "approver" {
+        "Automatische Prüfung"
+    } else {
+        "Denkaufwand"
+    };
+    Form::new(title, "Übernehmen", SAVE, target)
+        .note(text(choice, "modelId"))
+        .select("choice.reasoningLevel", "Stufe", options, &initial)
+        .save();
+}
+
+impl Workspace {
+    pub(super) fn thinking(&self) {
+        let Some(agent) = &self.chat.agent else {
+            return;
+        };
+        let agent = agent.id.clone();
+        load(
+            "query($id:String!){conversationModels(agentId:$id){main{modelId providerId reasoningLevel reasoningLevels}}}",
+            json!({"id":agent}),
+            move |data| {
+                let model = &data["conversationModels"]["main"];
+                if text(model, "modelId").is_empty() {
+                    super::actions::inspect(
+                        "Denkaufwand",
+                        "Wähle zuerst mit /model ein Modell aus.",
+                    );
+                    return;
+                }
+                effort_form(json!({"agent":agent,"role":"main"}), model)
+            },
+        );
+    }
 }

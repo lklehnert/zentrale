@@ -96,7 +96,7 @@ func newTestEngine(store *datastore.Instance, provider providers.Client) (*Engin
 	// Recovery can resume turns before the constructor returns. Configure the
 	// test SSH transport before starting any recovery work.
 	manager := remote.NewManager(&remote.Connector{Store: store, NativeSessionsForTests: true})
-	return newEngine(store, provider, manager, func(delay time.Duration) <-chan time.Time { return time.After(min(delay, 30*time.Millisecond)) })
+	return newEngine(store, provider, manager, func(delay time.Duration) <-chan time.Time { return time.After(min(delay, 30*time.Millisecond)) }, nil)
 }
 
 func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent) {

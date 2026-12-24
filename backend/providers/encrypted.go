@@ -10,29 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 )
-
-func UsesChatBridge(kind string) bool { return kind == "computecheap" || encryptedProvider(kind) }
-
-func encryptedProvider(kind string) bool {
-	switch kind {
-	case "redpill", "nearai", "privatemode", "lebrel":
-		return true
-	}
-	return false
-}
-
-func confidentialHost(host string) bool {
-	switch strings.TrimSuffix(strings.ToLower(host), ".") {
-	case "api.redpill.ai", "api.lebrel.ai", "attested.lebrel.ai", "cloud-api.near.ai", "api.privatemode.ai":
-		return true
-	}
-	return false
-}
 
 // Each request has its own SDK state. Keys and messages only cross anonymous
 // pipes, never argv, the environment, a log, or a network-accessible sidecar.

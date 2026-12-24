@@ -32,7 +32,7 @@ func TestGoogleOAuthInferenceUsesBearerAndQuotaProject(t *testing.T) {
 	client.HTTP = &http.Client{Transport: googleInferenceTransport{testing: t}}
 	result, err := client.Complete(context.Background(), Request{
 		Config: domain.Provider{
-			Kind: "gemini", AuthMode: "oauth", BaseURL: defaults["gemini"], BillingMode: "metered",
+			Kind: "gemini", AuthMode: "oauth", BaseURL: "https://generativelanguage.googleapis.com/v1beta", BillingMode: "metered",
 			OAuthClientID: "own-app", OAuthProjectID: "api-project",
 			OAuth: &domain.OAuthTokens{AccessToken: "private-access"},
 		},
@@ -47,7 +47,7 @@ func TestGoogleOAuthInferenceUsesBearerAndQuotaProject(t *testing.T) {
 func TestGoogleOAuthRejectsCustomEndpointAndSubscriptionBilling(t *testing.T) {
 	for _, test := range []struct{ name, endpoint, billing string }{
 		{"custom endpoint", "https://other.example/v1beta", "metered"},
-		{"consumer subscription", defaults["gemini"], "fixed"},
+		{"consumer subscription", "https://generativelanguage.googleapis.com/v1beta", "fixed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			configuration := domain.Provider{

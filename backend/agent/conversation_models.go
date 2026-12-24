@@ -16,28 +16,32 @@ func (engine *Engine) conversationModelTarget(agentID string) (domain.Agent, err
 }
 
 func (engine *Engine) codexReviewer(record domain.Agent, providerID string) (domain.ModelChoice, error) {
-	if record.ChatOwnerID != "" {
-		return domain.ModelChoice{}, nil
-	}
-	var choice domain.ModelChoice
-	err := engine.Store.Load("codex_reviewer", record.ID, &choice)
-	if errors.Is(err, sql.ErrNoRows) {
-		if reviewer, err := engine.familyApprover(record); record.ApproverID != "" && err == nil {
-			choice = agentModelChoice(reviewer)
-		} else if policy, err := engine.ModelPresetPolicy(ProjectModels); err == nil {
-			choice = policy.Defaults.Approver
-		}
-	}
+	var override domain.ModelChoice
+	err := engine.Store.Load("codex_reviewer", record.ID, &override)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return domain.ModelChoice{}, err
 	}
-	if choice.ProviderID != providerID || choice.ModelID == "" {
+	if override.ProviderID == providerID && override.ModelID != "" {
+		if owner, err := engine.modelChoiceOwner(record, providerID); err == nil {
+			if choice, err := engine.resolveScopedChoice(modelScope(record), owner, override, "approver"); err == nil {
+				return choice, nil
+			}
+		}
+	}
+	// Old conversations with an explicit reviewer retain it when available.
+	if errors.Is(err, sql.ErrNoRows) && record.ApproverID != "" {
+		if reviewer, e := engine.familyApprover(record); e == nil && reviewer.ProviderID == providerID {
+			if _, e := engine.validateModelChoice(agentModelChoice(reviewer)); e == nil {
+				return agentModelChoice(reviewer), nil
+			}
+		}
+	}
+	main, err := engine.recordModelChoice(record)
+	if err != nil || main.ModelID == "" || main.ProviderID != providerID {
 		return domain.ModelChoice{}, nil
 	}
-	if _, err := engine.validateModelChoice(choice); err != nil {
-		return domain.ModelChoice{}, nil
-	}
-	return choice, nil
+	main.ReasoningLevel = "low"
+	return engine.normalizeReasoning(main, "approver")
 }
 
 func (engine *Engine) ConversationModels(agentID string) (domain.ModelDefaults, error) {
@@ -67,9 +71,6 @@ func (engine *Engine) SetConversationModel(agentID, role string, choice domain.M
 		return errAgentRemoving
 	}
 	if role == "approver" {
-		if target.ChatOwnerID != "" {
-			return errors.New("the reviewer model can be overridden in project conversations")
-		}
 		if choice == (domain.ModelChoice{}) {
 			return engine.saveCodexReviewer(target.ID, choice)
 		}
@@ -80,11 +81,14 @@ func (engine *Engine) SetConversationModel(agentID, role string, choice domain.M
 		if choice.ProviderID != main.ProviderID {
 			return errors.New("the Codex reviewer uses the conversation's provider connection")
 		}
-		if _, err := engine.validateModelChoice(choice); err != nil {
+		owner, err := engine.modelChoiceOwner(target, choice.ProviderID)
+		if err != nil {
 			return err
 		}
-		// The catalog entry selects the model. Codex chooses its review effort.
-		choice.ReasoningLevel = ""
+		choice, err = engine.resolveScopedChoice(modelScope(target), owner, choice, role)
+		if err != nil {
+			return err
+		}
 		return engine.saveCodexReviewer(target.ID, choice)
 	}
 	if choice.ProviderID == "" || choice.ModelID == "" {

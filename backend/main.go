@@ -84,7 +84,7 @@ func run() error {
 		}
 	}
 
-	engine, err := agent.New(store, providers.New())
+	engine, err := agent.NewWithVPN(store, providers.New(), tunnel.Acquire)
 	if err != nil {
 		return err
 	}
