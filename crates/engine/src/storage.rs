@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -124,20 +124,22 @@ pub fn schema() -> Value {
     let defaults = include_str!("import_defaults.sql");
     let mut upgrades = BTreeMap::new();
     let invites = include_str!("import_recipients.sql");
+    let retire = include_str!("retire_recipients.sql");
     for version in 2..VERSION {
         let mut before = include_str!("upgrade_grants.sql").to_owned();
-        // v5+ stores the authoritative grants. Rebuilding them would undo
-        // individual revocations. v6 also already has typed invitations.
+        // From v5 onwards grants are authoritative. Replaying a historical
+        // recipient list would silently reverse per-chat revocations.
         let mut after = String::new();
         if version < 5 {
             before.push_str("DROP TABLE IF EXISTS conversation_grants;");
-            after.push_str(invites);
-            after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs WHERE permission='owner';");
-        } else if version == 5 {
-            before.push_str("CREATE TEMP TABLE previous_grants AS SELECT * FROM conversation_grants; DELETE FROM conversation_grants;");
-            after.push_str(invites);
-            after.push_str("DELETE FROM conversation_grants; INSERT INTO conversation_grants SELECT * FROM previous_grants; DROP TABLE previous_grants;");
         }
+        if version < 6 {
+            after.push_str(invites);
+        }
+        if version < 5 {
+            after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs;");
+        }
+        after.push_str(retire);
         if version < 4 {
             after.push_str(defaults);
         }
@@ -153,7 +155,7 @@ pub fn schema() -> Value {
         "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
-        "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),
+        "importGrants":format!("{invites}INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs WHERE permission<>'owner';{retire}{}{defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,
     })
 }

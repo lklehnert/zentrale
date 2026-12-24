@@ -65,6 +65,9 @@ impl Workspace {
             Command("/jobs", "Aufträge", Self::jobs),
         ]);
         if agent.is_some_and(|a| !a.project_id.is_empty()) {
+            if self.chat.permission == "owner" {
+                commands.push(Command("/share", "Freigaben verwalten", Self::share));
+            }
             commands.push(Command("/editor", "VS Code und Vorschau", Self::editor));
             commands.push(Command("/terminal", "VM-Terminal öffnen", Self::terminal));
         }

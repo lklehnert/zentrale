@@ -1,6 +1,6 @@
 //! Native controls provide IME, autofill, keyboard navigation and a focus
 //! trap over the GPUI canvas. The Rust form owns its fields and action.
-use crate::browser::{post, window};
+use crate::browser::{label, post, window};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -8,11 +8,22 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlDialogElement, HtmlFormElement};
 
 fn element(id: &str) -> Element {
-    window().document().unwrap().get_element_by_id(id).unwrap()
+    panel().query_selector(&format!("#{id}")).unwrap().unwrap()
 }
 
 pub(crate) fn panel() -> HtmlDialogElement {
-    element("panel").unchecked_into()
+    window()
+        .document()
+        .unwrap()
+        .get_element_by_id("panel")
+        .unwrap()
+        .unchecked_into()
+}
+
+pub fn mount() {
+    // All dynamic labels and values go through DOM properties.
+    panel().set_inner_html(include_str!("../panel.html"));
+    element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
 }
 
 pub use zentrale_transcript::dom::{append, rows, text};
@@ -21,6 +32,7 @@ pub use zentrale_transcript::dom::{append, rows, text};
 // a private socket that was closed without a change of URL.
 thread_local! { static DISMISSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = close_panel)]
 pub fn close() {
     DISMISSED.set(DISMISSED.get().wrapping_add(1));
     panel().close();
@@ -398,6 +410,8 @@ impl Form {
         dismiss.set_onclick(Some(cancel.unchecked_ref()));
         panel().set_oncancel(Some(cancel.unchecked_ref()));
         let button: HtmlButtonElement = element("apply").unchecked_into();
+        button.set_disabled(false);
+        dismiss.set_disabled(false);
         button.set_text_content(Some(self.action));
         let done = Rc::new(done);
         let submit = Closure::<dyn Fn(Event)>::new(move |e: Event| {
@@ -415,10 +429,14 @@ impl Form {
             element("problem").set_text_content(None);
             button.set_disabled(true);
             dismiss.set_disabled(true);
+            let scope = DISMISSED.get();
             let request = submit_request(args);
             let (button, dismiss, done) = (button.clone(), dismiss.clone(), done.clone());
             spawn_local(async move {
                 let reply = request.await;
+                if scope != DISMISSED.get() {
+                    return;
+                }
                 button.set_disabled(false);
                 dismiss.set_disabled(false);
                 match reply {
@@ -501,9 +519,14 @@ pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static
         }
         match result {
             Ok(data) => open(data),
-            Err(error) => Form::new("Anfrage fehlgeschlagen", "Schließen", "", json!({}))
-                .note(&error)
-                .save(),
+            Err(error) => Form::new(
+                label("Anfrage fehlgeschlagen", "Request failed"),
+                label("Schließen", "Close"),
+                "",
+                json!({}),
+            )
+            .note(&error)
+            .save(),
         }
     })
 }

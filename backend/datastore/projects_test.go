@@ -589,3 +589,87 @@ func TestWorkspaceRightsFollowChatGrantsAcrossUpgrade(t *testing.T) {
 		t.Fatal("wrong common permission", access, err)
 	}
 }
+
+func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v7.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { store.Close() }()
+	if _, err = store.db.Exec(`
+        INSERT INTO users(id,username,name,role,password_hash) VALUES ('u','user','User','user','hash');
+        INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','team','{"id":"team","ownerId":"owner"}');
+        INSERT INTO conversations(kind,id,parent_id,data) VALUES
+          ('agent','one','team','{"id":"one","projectId":"team"}'),
+          ('agent','two','team','{"id":"two","projectId":"team"}');
+        INSERT INTO conversation_grants VALUES ('one','u','reader'),('two','u','editor'),('two','partial','editor');
+        INSERT INTO conversation_recipients VALUES ('team','u','editor'),('team','partial','editor'),('team','former','editor');
+        PRAGMA user_version=7;`); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(id, user, permission string) {
+		t.Helper()
+		_, access, err := store.AgentAccess(user, id, false)
+		if access.Permission != permission || (permission == "" && !errors.Is(err, sql.ErrNoRows)) || (permission != "" && err != nil) {
+			t.Fatal(id, user, permission, access, err)
+		}
+	}
+	add := func(id string) {
+		t.Helper()
+		if err := store.Save("agent", id, "team", domain.Agent{ID: id, ProjectID: "team", Role: "main"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err = store.db.QueryRow("SELECT json_array_length(value) FROM imported_settings WHERE name='historical-recipients'").Scan(&n); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if err = store.db.QueryRow("SELECT count(*) FROM conversation_recipients").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	add("three")
+	want("three", "u", "reader")
+	want("three", "partial", "")
+	want("three", "former", "")
+	want("two", "partial", "editor")
+	want("two", "u", "editor")
+	rows, err := store.Recipients("team", "owner")
+	if err != nil || len(rows) != 1 || rows[0]["partial"] != true {
+		t.Fatal(rows, err)
+	}
+	if err = store.SetRecipient("team", "partial", ""); err != nil {
+		t.Fatal(err)
+	}
+	want("two", "partial", "")
+	if err = store.SetRecipient("team", "u", "editor"); err != nil {
+		t.Fatal(err)
+	}
+	want("one", "u", "editor")
+	want("three", "u", "editor")
+	rows, err = store.Recipients("team", "owner")
+	if err != nil || len(rows) != 1 || rows[0]["partial"] != false {
+		t.Fatal(rows, err)
+	}
+	if _, err = store.db.Exec("DELETE FROM conversations WHERE parent_id='team'"); err != nil {
+		t.Fatal(err)
+	}
+	add("again")
+	want("again", "u", "editor")
+	want("again", "partial", "")
+	want("again", "former", "")
+	if err = store.SetRecipient("team", "u", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.db.Exec("UPDATE conversations SET kind='agent_deletion' WHERE id='again'"); err != nil {
+		t.Fatal(err)
+	}
+	add("after")
+	want("after", "u", "")
+	want("after", "owner", "owner")
+}

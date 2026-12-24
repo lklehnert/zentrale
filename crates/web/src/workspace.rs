@@ -12,6 +12,7 @@ mod providers;
 mod response;
 mod review;
 mod settings;
+mod sharing;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
@@ -1182,6 +1183,7 @@ impl Render for Workspace {
 
 #[wasm_bindgen]
 pub async fn start() {
+    forms::mount();
     // Preserve bookmarks for screens that still use the original client.
     let hash = location();
     if let Some(target) = Editor::parse(&hash) {

@@ -73,22 +73,12 @@ impl Workspace {
             && !self.chat.archived
             && self.chat.permission == "owner"
         {
-            let args = json!({"id":agent.project_id});
-            let note = format!(
-                "»{}« archivieren und die Arbeitsumgebung freigeben? Alle zugehörigen Unterhaltungen bleiben lesbar.",
-                self.chat.workspace_name
-            );
+            let id = agent.project_id.clone();
+            let name = self.chat.workspace_name.clone();
             bar = bar
                 .child(button("Teilen", false, cx, Self::share))
                 .child(button("Archivieren", false, cx, move |_| {
-                    Form::new(
-                        "Arbeitsumgebung archivieren?",
-                        "Archivieren",
-                        "mutation($id:String!){archiveProject(projectId:$id)}",
-                        args.clone(),
-                    )
-                    .note(&note)
-                    .save()
+                    sharing::archive(&id, &name, false)
                 }));
         }
         if !self.chat.archived && self.chat.permission == "reader" && self.chat.agent.is_some() {

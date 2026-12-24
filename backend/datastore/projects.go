@@ -53,26 +53,25 @@ func (i *Instance) HasRecipients(id string, editorsOnly bool) (bool, error) {
 	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversations a
         JOIN conversation_grants g ON g.conversation_id=a.id
         WHERE a.kind='agent' AND a.parent_id=?1 AND g.permission<>'owner' AND (g.permission='editor' OR NOT ?2)
-        UNION ALL SELECT 1 FROM conversation_recipients
+        UNION ALL SELECT 1 FROM conversation_shares
         WHERE group_id=?1 AND (permission='editor' OR NOT ?2))`, id, editorsOnly).Scan(&shared)
 	return shared, err
 }
 
 func (i *Instance) Recipients(id, owner string) ([]map[string]any, error) {
 	return i.queryResources(`SELECT json_object('name',u.name,'username',u.username,
-        'readOnly',json(iif(r.permission='reader','true','false')))
-        FROM conversation_recipients r JOIN users u ON u.id=r.user_id
+        'readOnly',json(iif(r.permission='reader','true','false')),'partial',json(iif(r.partial,'true','false')))
+        FROM conversation_shares r JOIN users u ON u.id=r.user_id
         JOIN workspace_access g ON g.kind='project' AND g.group_id=r.group_id AND g.permission='owner'
         WHERE r.group_id=? AND g.user_id=? AND r.user_id<>g.user_id ORDER BY u.username`, id, owner)
 }
 
 func (i *Instance) SetRecipient(id, user, permission string) error {
 	if permission == "" {
-		_, err := i.db.Exec("DELETE FROM conversation_recipients WHERE group_id=? AND user_id=?", id, user)
+		_, err := i.db.Exec("DELETE FROM conversation_shares WHERE group_id=? AND user_id=?", id, user)
 		return err
 	}
-	_, err := i.db.Exec(`INSERT INTO conversation_recipients(group_id,user_id,permission) VALUES (?,?,?)
-      ON CONFLICT(group_id,user_id) DO UPDATE SET permission=excluded.permission`, id, user, permission)
+	_, err := i.db.Exec(`INSERT INTO conversation_shares(group_id,user_id,permission) VALUES (?,?,?)`, id, user, permission)
 	return err
 }
 

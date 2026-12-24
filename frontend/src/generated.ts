@@ -669,6 +669,7 @@ export type ProjectInput = {
 };
 export type ProjectMember = {
   name: string;
+  partial: boolean;
   readOnly: boolean;
   username: string;
 };

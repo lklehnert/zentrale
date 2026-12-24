@@ -12,6 +12,7 @@ type ProjectMember struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	ReadOnly bool   `json:"readOnly"`
+	Partial  bool   `json:"partial"`
 }
 
 func (builder *schemaBuilder) projectMemberFields(queries, mutations graphql.Fields) {

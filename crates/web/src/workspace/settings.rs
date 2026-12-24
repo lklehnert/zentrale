@@ -63,36 +63,6 @@ impl Workspace {
                     }))
             })
     }
-
-    pub(super) fn share(&mut self) {
-        let Some(agent) = &self.chat.agent else {
-            return;
-        };
-        let id = agent.project_id.clone();
-        load(
-            "query($id:String!){projectMembers(projectId:$id){username name readOnly}}",
-            json!({"id":id}),
-            move |data| {
-                let mut options = vec![("Mitglied hinzufügen".to_owned(), json!({}))];
-                options.extend(rows(&data, "projectMembers").iter().map(|m| {
-                    let mode = if m["readOnly"] == true {
-                        "Lesen"
-                    } else {
-                        "Bearbeiten"
-                    };
-                    (format!("{} · {mode}", text(m, "username")), m.clone())
-                }));
-                Form::new("Zugehörige Unterhaltungen teilen","Weiter","",json!({})).choose("Mitglied",options,move|user|{
-                let name=text(&user,"username");
-                let mut form=Form::new("Zugriff auf alle zugehörigen Unterhaltungen","Speichern",
-                    "mutation($id:String!,$username:String!,$add:Boolean!,$readOnly:Boolean!){setProjectMember(projectId:$id,username:$username,add:$add,readOnly:$readOnly)}",json!({"id":id,"username":name,"add":true}));
-                if name.is_empty(){form=form.field("username","Benutzername","text","")}
-                else{form=form.note(name).check("add","Zugriff beibehalten",true)}
-                form.check("readOnly","Nur lesen",name.is_empty()||user["readOnly"]==true).save();
-            })
-            },
-        )
-    }
 }
 
 fn memory() {

@@ -48,10 +48,11 @@ const browser = await chromium.launch({
   ],
 });
 try {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     baseURL: "http://127.0.0.1:" + port,
     viewport: { width: 1140, height: 736 },
   });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   async function graphql(query, variables) {
@@ -925,6 +926,62 @@ try {
   await expect(page).toHaveURL(canonical);
   await expect(draft).toBeVisible();
   await expect(draft).toHaveAttribute("data-conversation", saved.id);
+  // Both entry points use the same Rust dialog. Start with read-only
+  // access and remove it through the other client without a page reload.
+  await graphql(
+    'mutation($password:String!){saveUser(input:{username:"guest",role:"user"},password:$password){id}}',
+    { password: randomUUID() },
+  );
+  const members = async () =>
+    (
+      await graphql(
+        "query($id:String!){projectMembers(projectId:$id){username readOnly partial}}",
+        { id: group.id },
+      )
+    ).projectMembers;
+  await draft.fill("/share");
+  await draft.press("Enter");
+  await page.locator("#apply").click();
+  await page.locator('#panel [name="username"]').fill("guest");
+  await expect(
+    page.locator('#panel select[name="mode"] option:checked'),
+  ).toHaveText("Nur lesen");
+  await page.locator("#apply").click();
+  await expect(page.locator("#panel")).toBeHidden();
+  expect(await members()).toEqual([
+    { username: "guest", readOnly: true, partial: false },
+  ]);
+  const other = await context.newPage();
+  other.on("pageerror", (error) => errors.push(error.message));
+  await other.goto("/classic/#/projects");
+  const actions = other.getByRole("button", {
+    name: "Aktionen für Archiv",
+    exact: true,
+  });
+  await actions.click();
+  await other
+    .getByRole("menuitem", { name: "Mitglieder", exact: true })
+    .click();
+  await other
+    .locator('#panel select[name="selection"]')
+    .selectOption({ index: 1 });
+  await other.locator("#apply").click();
+  await other
+    .locator('#panel select[name="mode"]')
+    .selectOption({ label: "Zugriff entfernen" });
+  await other.locator("#apply").click();
+  await expect(other.locator("#panel")).toHaveCount(0);
+  expect(await members()).toEqual([]);
+  await actions.click();
+  await other
+    .getByRole("menuitem", { name: "Archivieren", exact: true })
+    .click();
+  await expect(
+    other.getByRole("dialog", { name: "Archivieren · Archiv" }),
+  ).toContainText("Git-Arbeitskopien");
+  await other.keyboard.press("Escape");
+  await expect(other.locator("#panel")).toHaveCount(0);
+  await other.close();
   await draft.fill("Gemeinsamer Entwurf");
   await page.goto(url);
   await expect(draft).toHaveValue("");

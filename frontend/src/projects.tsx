@@ -39,7 +39,7 @@ import { SidebarToggle } from "./shell";
 import { RemoteEditor } from "./remote-editor";
 import { Icon } from "./icons";
 import { useSessionUser } from "./session";
-import { ProjectAccess, ProjectArchive } from "./project-sharing";
+import { WorkspaceDialog } from "./project-sharing";
 import {
   ProjectOperationBoundary,
   projectOperationFields,
@@ -360,10 +360,15 @@ export function Projects() {
         )}
       </ResourceList>
       {sharing && (
-        <ProjectAccess project={sharing} onClose={() => setSharing(null)} />
+        <WorkspaceDialog
+          mode="share"
+          project={sharing}
+          onClose={() => setSharing(null)}
+        />
       )}
       {archiving && (
-        <ProjectArchive
+        <WorkspaceDialog
+          mode="archive"
           project={archiving}
           onClose={() => setArchiving(null)}
         />
@@ -511,7 +516,8 @@ export function ProjectView({ projectId }: { projectId: string }) {
           owner &&
           data.project.archivePending &&
           projectDialog === "archive" && (
-            <ProjectArchive
+            <WorkspaceDialog
+              mode="archive"
               project={data.project}
               onClose={() => setProjectDialog("")}
             />
