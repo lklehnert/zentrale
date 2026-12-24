@@ -201,7 +201,7 @@ func (engine *Engine) writeShortChatAttachments(output io.Writer, chatID string,
 	archive := tar.NewWriter(output)
 	for _, attachment := range attachments {
 		name, err := attachmentFilename(attachment.Name)
-		if err != nil || !inputIDPattern.MatchString(attachment.ID) {
+		if err != nil || !validInputID(attachment.ID) {
 			return errors.New("invalid chat attachment name or ID")
 		}
 		_, data, err := engine.Store.Attachment(chatID, attachment.ID)

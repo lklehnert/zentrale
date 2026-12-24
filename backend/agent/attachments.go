@@ -24,7 +24,7 @@ var attachmentScript string
 // UserAttachmentTarget applies the same main-agent API boundary as submitInput.
 func (engine *Engine) UserAttachmentTarget(agentID string) (domain.Agent, error) {
 	var record domain.Agent
-	if !inputIDPattern.MatchString(agentID) {
+	if !validInputID(agentID) {
 		return record, errors.New("invalid agent ID")
 	}
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {
@@ -73,7 +73,7 @@ func (engine *Engine) uploadAttachment(ctx context.Context, agentID, id, name st
 func (engine *Engine) receiveAttachment(ctx context.Context, agentID, id, name string, expectedSize int64, read func() ([]byte, error)) (domain.Attachment, error) {
 	var result domain.Attachment
 
-	if !inputIDPattern.MatchString(id) {
+	if !validInputID(id) {
 		return result, errors.New("invalid attachment ID")
 	}
 
@@ -316,7 +316,7 @@ func (engine *Engine) inputAttachments(record domain.Agent, ids []string) ([]dom
 	attachments := make([]domain.Attachment, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
-		if !inputIDPattern.MatchString(id) || seen[id] {
+		if !validInputID(id) || seen[id] {
 			return nil, errors.New("invalid or duplicate attachment ID")
 		}
 		seen[id] = true

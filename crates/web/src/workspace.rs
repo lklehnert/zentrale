@@ -1,5 +1,8 @@
+mod actions;
+mod models;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
+use crate::forms::{self, Form};
 use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -11,19 +14,40 @@ use zentrale_engine::attachments::{self, Limit};
 const INDEX: &str = "{ projects(limit:500){ id name archived }
     pinned:shortChats(limit:100,offset:0,pinned:true){ id name status }
     chats:shortChats(limit:100,offset:0,pinned:false){ id name status } }";
-const PROJECT: &str = "query($project:String!, $agent:String) {
+macro_rules! transcript {
+    ($prefix:literal,$suffix:literal) => {
+        concat!(
+            $prefix,
+            "{id role content toolName attachments{id name}
+            activities{name arguments content justification}
+            change{path patch notice} changes{path patch notice}}",
+            $suffix
+        )
+    };
+}
+pub const OLDER: &str = transcript!(
+    "query($id:String!,$before:String!){messages:recentMessages(agentId:$id,beforeId:$before)",
+    "}"
+);
+const PROJECT: &str = transcript!(
+    "query($project:String!, $agent:String) {
     conversationBootstrap(projectId:$project,agentId:$agent) {
-      project { id name archived } agents { id name status role }
+      project { id name archived ownerId readOnlyMemberIds } agents { id name status role }
       agent { id name status role error } agentRunState { phase }
-      messages { id role content toolName attachments {id name} } goal { objective status }
+      messages ",
+    "goal { id objective status }
       questions { id title options mode status }
       agentInputs { id text status deliveredAt attachments {id name} }
-    }}";
-const CHAT: &str = "query($id:String!) {
-    agent(id:$id){ id name status role error } agentRunState(agentId:$id){ phase }
+    }}"
+);
+const CHAT: &str = transcript!(
+    "query($id:String!) {
+    agent(id:$id){ id name status role error chatPinned } agentRunState(agentId:$id){ phase }
     questions(agentId:$id,limit:500){ id title options mode status }
     agentInputs(agentId:$id){ id text status deliveredAt attachments {id name} }
-    messages:recentMessages(agentId:$id){ id role content toolName attachments {id name} }}";
+    messages:recentMessages(agentId:$id)",
+    "}"
+);
 const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
 const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
     answerQuestion(id:$id,answer:$text,status:$status)}";
@@ -44,6 +68,7 @@ const SIDE: f32 = 264.;
 
 #[derive(Default)]
 struct Workspace {
+    account: Value,
     route: Route,
     index: Index,
     chat: Conversation,
@@ -57,6 +82,8 @@ struct Workspace {
     web: Browser,
     generation: u64,
     menu: bool,
+    loading_page: bool,
+    actions: bool,
     scroll: ScrollHandle,
 }
 
@@ -72,6 +99,8 @@ impl Workspace {
                 self.replying = None;
                 self.error = None;
                 self.menu = false;
+                self.actions = false;
+                self.loading_page = false;
                 self.scroll = ScrollHandle::default();
                 self.watch();
             }
@@ -86,7 +115,7 @@ impl Workspace {
             Event::Disconnected => {
                 self.offline = true;
                 self.live = Streams::default();
-                self.web.reconnect();
+                self.web.reconnect(self.account["id"].clone());
             }
             Event::Reconnect => self.web.open()?,
             Event::Message(raw) => {
@@ -123,7 +152,7 @@ impl Workspace {
                         {
                             self.replying = None;
                         }
-                        self.chat = chat;
+                        self.chat.replace_recent(chat);
                     }
                     "response" | "response_preview" => {
                         if let Some(data) = event["data"].as_str() {
@@ -135,6 +164,17 @@ impl Workspace {
                 }
                 if follow {
                     self.scroll.scroll_to_bottom();
+                }
+            }
+            Event::Page(generation, before, result) => {
+                if generation != self.generation {
+                    return Ok(());
+                }
+                self.loading_page = false;
+                let page: Conversation = serde_json::from_value(result?)?;
+                let count = page.messages.len();
+                if self.chat.append_page(&before, page.messages) && count > 0 {
+                    self.scroll.scroll_to_top_of_item(count.saturating_sub(1));
                 }
             }
             Event::Submit(queue) => self.compose(queue),
@@ -267,10 +307,38 @@ impl Workspace {
                     return;
                 }
             };
+            if let Err(message) = zentrale_engine::receipt::admit(
+                &id,
+                mode,
+                &text,
+                ids.as_array().map_or(0, Vec::len),
+            ) {
+                self.error = Some(message.to_owned());
+                return;
+            }
             *receipt = json!({"id":id,"text":text,"agentId":owner,"mode":mode,"attachmentIds":ids});
         }
         let args = receipt.clone();
         self.request(SUBMIT, args);
+    }
+
+    fn older(&mut self) {
+        if !self.loading_page
+            && self.chat.more
+            && let (Some(agent), Some(oldest)) = (&self.chat.agent, self.chat.messages.last())
+        {
+            self.loading_page = true;
+            self.web.older(self.generation, &agent.id, &oldest.id);
+        }
+    }
+
+    fn account(&mut self) {
+        let user = self.account["username"].as_str().unwrap_or("").to_owned();
+        Form::new(&user, "Abmelden", "mutation{logout}", json!({}))
+            .note(
+                "Die Sitzung wird in diesem Browser beendet. Ungesendete Entwürfe gehen verloren.",
+            )
+            .show(forms::reload);
     }
 
     fn classic(&self) {
@@ -283,6 +351,10 @@ impl Workspace {
         } else {
             "answered"
         };
+        if let Err(message) = zentrale_engine::receipt::validate_answer(status, text) {
+            self.error = Some(message.to_owned());
+            return;
+        }
         let args = json!({"id": id, "text": text, "status": status});
         self.request(ANSWER, args);
     }
@@ -441,11 +513,23 @@ impl Workspace {
                     .child(div().text_xl().child("Zentrale")),
             )
             .child(button("+  Neuer Chat", true, cx, Self::new_chat))
-            .when(
-                self.chat.project.as_ref().is_some_and(|p| !p.archived),
-                |d| d.child(button("+  Projektaufgabe", false, cx, Self::new_task)),
+            .when(self.chat.project.is_some() && self.can_write(), |d| {
+                d.child(button("+  Projektaufgabe", false, cx, Self::new_task))
+            })
+            .child(
+                list.child(section("Verwalten"))
+                    .child(button("Alle Unterhaltungen", false, cx, Self::directory))
+                    .child(button("Git-Identität", false, cx, Self::identity)),
             )
-            .child(list)
+            .child(button(
+                format!(
+                    "Konto · {}",
+                    self.account["username"].as_str().unwrap_or("")
+                ),
+                false,
+                cx,
+                Self::account,
+            ))
             .child(button("Alle Funktionen", false, cx, |this| this.classic()))
     }
 }
@@ -512,7 +596,7 @@ impl Render for Workspace {
         let agent = self.chat.agent.as_ref();
         let id = agent.map(|a| a.id.as_str()).unwrap_or("");
         let archived = self.chat.project.as_ref().is_some_and(|p| p.archived);
-        let writable = !archived && agent.is_some_and(|a| a.role == "main");
+        let writable = self.can_write() && agent.is_some_and(|a| a.role == "main");
         let reply = self
             .chat
             .open_questions()
@@ -559,14 +643,20 @@ impl Render for Workspace {
                 }));
             }
         }
-        header = header.child(button("Öffnen", false, cx, |this| this.classic()));
+        header = header.child(button(
+            if self.actions { "Schließen" } else { "Mehr" },
+            false,
+            cx,
+            |this| this.actions = !this.actions,
+        ));
         let mut area = div()
             .flex()
             .flex_col()
             .flex_1()
             .h_full()
             .min_w_0()
-            .child(header);
+            .child(header)
+            .when(self.actions, |d| d.child(self.toolbar(cx)));
         if self.offline || self.error.is_some() {
             area = area.child(
                 div()
@@ -635,42 +725,89 @@ impl Render for Workspace {
                         d.child(button("Neuen Kurzchat starten", true, cx, Self::new_chat))
                     })
                     .when(
-                        !archived && agent.is_none() && self.chat.project.is_some(),
+                        self.can_write() && agent.is_none() && self.chat.project.is_some(),
                         |d| d.child(button("Projektaufgabe anlegen", true, cx, Self::new_task)),
                     ),
             );
         }
-        for m in &self.chat.messages {
+        if self.chat.more {
+            history = history.child(button(
+                if self.loading_page {
+                    "Wird geladen …"
+                } else {
+                    "Ältere Nachrichten"
+                },
+                false,
+                cx,
+                Self::older,
+            ));
+        }
+        let branchable =
+            writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
+        for m in self.chat.messages.iter().rev() {
+            let mut row = div()
+                .id(SharedString::from(m.id.clone()))
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_1()
+                .min_w_0();
             match m.role.as_str() {
-                "user" => history = history.child(message("Du", &m.content, true)),
-                "assistant" => history = history.child(message("Zentrale", &m.content, false)),
-                "tool" => {
-                    history =
-                        history.child(div().px_4().py_1().text_sm().text_color(rgb(MUTED)).child(
-                            format!(
-                                "›  {}",
-                                m.tool_name
-                                    .as_deref()
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or("Werkzeug")
-                            ),
-                        ))
+                "user" => row = row.child(message("Du", &m.content, true)),
+                "assistant" if !m.content.is_empty() => {
+                    row = row.child(message("Zentrale", &m.content, false))
+                }
+                "goal" => {
+                    if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
+                        row = row.child(message(
+                            &format!("Ziel · {}", goal.status),
+                            &goal.objective,
+                            false,
+                        ));
+                    }
                 }
                 _ => {}
             }
+            if m.role == "tool"
+                || !m.activities.is_empty()
+                || !m.changes.is_empty()
+                || m.change.is_some()
+            {
+                let key = m.id.clone();
+                let label = m
+                    .tool_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Aktivitäten und Änderungen");
+                row = row.child(button(format!("›  {label}"), false, cx, move |this| {
+                    this.details(&key)
+                }));
+            }
             for file in &m.attachments {
-                let (owner, key) = (id.to_string(), file.id.clone());
-                history = history.child(
+                let (owner, key) = (id.to_owned(), file.id.clone());
+                row = row.child(div().id(SharedString::from(key.clone())).child(button(
+                    format!("Download · {}", file.name),
+                    false,
+                    cx,
+                    move |_| download(&owner, &key),
+                )));
+            }
+            if branchable && m.role == "user" {
+                let (fork, edit) = (m.id.clone(), m.id.clone());
+                row = row.child(
                     div()
-                        .id(SharedString::from(format!("{}/{key}", m.id)))
-                        .child(button(
-                            format!("Download · {}", file.name),
-                            false,
-                            cx,
-                            move |_| download(&owner, &key),
-                        )),
+                        .flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(button("Abzweigen", false, cx, move |this| {
+                            this.branch(&fork, false)
+                        }))
+                        .child(button("Bearbeiten", false, cx, move |this| {
+                            this.branch(&edit, true)
+                        })),
                 );
             }
+            history = history.child(row);
         }
         if let Some(frame) = live {
             history = history.child(message("Zentrale", &frame.text, false));
@@ -871,19 +1008,25 @@ impl Render for Workspace {
 }
 
 #[wasm_bindgen(start)]
-pub fn start() {
+pub async fn start() {
+    let Some(account) = forms::account().await else {
+        return;
+    };
     gpui_platform::web_init();
-    gpui_platform::single_threaded_web().run(|cx: &mut App| {
+    gpui_platform::single_threaded_web().run(move |cx: &mut App| {
         cx.text_system()
             .add_fonts(vec![Cow::Borrowed(
                 include_bytes!("../Ubuntu-Regular.ttf").as_slice(),
             )])
             .expect("embedded Ubuntu font");
-        cx.open_window(Default::default(), |_, cx| {
+        cx.open_window(Default::default(), move |_, cx| {
             cx.new(|cx| {
                 let entity = cx.weak_entity();
                 let app = cx.to_async();
-                let mut workspace = Workspace::default();
+                let mut workspace = Workspace {
+                    account,
+                    ..Default::default()
+                };
                 workspace.web.connect(Rc::new(move |event| {
                     let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
                         if let Err(e) = this.receive(event) {

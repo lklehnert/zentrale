@@ -3,6 +3,7 @@
 pub mod attachments;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]
 mod schedule;
 #[cfg(not(target_arch = "wasm32"))]

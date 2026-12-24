@@ -279,13 +279,11 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		}
 
 		if runError != nil && engine.ctx.Err() == nil {
-			status := "blocked"
-
+			event := inputEvent(blockInputs)
 			if errors.Is(runError, context.Canceled) {
-				status = "paused"
+				event = pauseInputs
 			}
-
-			_ = engine.setInputStatus(agentID, status, "active", "pending")
+			_ = engine.parkInputs(agentID, event)
 		}
 
 		// Keep the running pin while remote teardown runs, but let unrelated

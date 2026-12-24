@@ -2,6 +2,8 @@
 //! request data survives this call. The caller releases the owned reply once.
 use crate::attachments::{self, Limit, Transfer};
 use crate::http::{self, Body};
+use crate::receipt::{self, Event, Receipt};
+use crate::schedule::{Delivery, Inbox};
 use std::ffi::CString;
 use std::os::raw::c_char;
 use std::path::Path;
@@ -13,6 +15,17 @@ pub struct Text {
 }
 
 impl Text {
+    fn reply(value: &'static str) -> Self {
+        Self {
+            ptr: if value.is_empty() {
+                std::ptr::null()
+            } else {
+                value.as_ptr()
+            },
+            len: value.len(),
+        }
+    }
+
     fn read(&self) -> Option<&str> {
         if self.len == 0 {
             return Some("");
@@ -111,4 +124,81 @@ extern "C" fn zentrale_filename(name: Text) -> *mut c_char {
 extern "C" fn zentrale_free_string(s: *mut c_char) {
     // SAFETY: the adapter releases each non-null filename once.
     unsafe { drop(CString::from_raw(s)) };
+}
+
+#[repr(C)]
+struct Update {
+    status: Text,
+    delivered: bool,
+    awaiting: bool,
+}
+
+#[no_mangle]
+extern "C" fn zentrale_valid_id(id: Text) -> bool {
+    attachments::valid_id(id.read().unwrap_or_default())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_queue_capacity() -> usize {
+    receipt::CAPACITY
+}
+
+#[repr(C)]
+struct Admission {
+    status: Text,
+    error: Text,
+}
+
+#[no_mangle]
+extern "C" fn zentrale_admit(id: Text, mode: Text, prompt: Text, files: usize) -> Admission {
+    let result = receipt::admit(
+        id.read().unwrap_or_default(),
+        mode.read().unwrap_or_default(),
+        prompt.read().unwrap_or_default(),
+        files,
+    );
+    match result {
+        Ok(status) => Admission {
+            status: Text::reply(status),
+            error: Text::reply(""),
+        },
+        Err(error) => Admission {
+            status: Text::reply(""),
+            error: Text::reply(error),
+        },
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_answer(status: Text, answer: Text) -> Text {
+    let result = receipt::validate_answer(
+        status.read().unwrap_or_default(),
+        answer.read().unwrap_or_default(),
+    );
+    Text::reply(result.err().unwrap_or_default())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_transition(
+    status: Text,
+    delivered: bool,
+    awaiting: bool,
+    event: Event,
+) -> Update {
+    let state = Receipt {
+        status: status.read().unwrap_or_default(),
+        delivered,
+        awaiting,
+    };
+    let next = state.change(event).unwrap_or_default();
+    Update {
+        status: Text::reply(next.status),
+        delivered: next.delivered,
+        awaiting: next.awaiting,
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_observe(inbox: &mut Inbox, status: Text, awaiting: bool) -> Delivery {
+    inbox.observe(status.read().unwrap_or_default(), awaiting)
 }

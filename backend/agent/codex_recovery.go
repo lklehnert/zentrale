@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 	"github.com/lklehnert/zentrale/remote"
@@ -66,12 +65,8 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool,
 	if err != nil {
 		return 0, err
 	}
-	var writes []datastore.ResourceWrite
 	plan := planInputs(inputs, activeGoal, false, attempt)
-	for _, input := range plan.dispatched {
-		input.Status = "cancelled"
-		writes = append(writes, agentInputWrite(agentID, input))
-	}
+	writes := inputChanges(agentID, inputs, interruptInputs)
 	var delay time.Duration
 	if recover {
 		delay = plan.delay

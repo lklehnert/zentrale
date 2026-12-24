@@ -32,18 +32,9 @@ func (engine *Engine) AnswerQuestion(id, answer, status, owner string) error {
 		return errors.New("question is already closed")
 	}
 
-	if status != "answered" && status != "dismissed" && status != "withdrawn" {
-		return errors.New("invalid question state")
+	if err := validateAnswer(status, answer); err != nil {
+		return err
 	}
-
-	if status == "answered" && strings.TrimSpace(answer) == "" {
-		return errors.New("answer is required")
-	}
-
-	if len(answer) > 100000 || strings.ContainsRune(answer, 0) {
-		return errors.New("answer must contain at most 100000 bytes without NUL")
-	}
-
 	q.Status = status
 	q.Answer = answer
 	if owner == "" {

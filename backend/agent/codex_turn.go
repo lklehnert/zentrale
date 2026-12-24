@@ -225,7 +225,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 			break
 		}
 	}
-	client.Steering = &codexproxy.TurnSteering{Wake: wake, Deliver: projection.steer}
+	client.Steering = &codexproxy.TurnSteering{Session: sessionContext, Wake: wake, Deliver: projection.steer}
 	if !session.DisableGoals {
 		client.Steering.AfterStart = projection.restoreThreadGoal
 	}
@@ -266,7 +266,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 	if err := client.Turn(ctx, thread.ThreadID, params, projection.handle); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := sessionContext.Err(); err != nil {
 		return err
 	}
 	if err := projection.completeResponse(true); err != nil {
@@ -288,7 +288,7 @@ When asked to do work, use commentary for progress updates and keep working whil
 		if err != nil || !started {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
+		if err := sessionContext.Err(); err != nil {
 			return err
 		}
 		if err := projection.completeResponse(false); err != nil {
@@ -532,13 +532,7 @@ func (engine *Engine) persistCodexCompletion(record domain.Agent, message domain
 	if err != nil {
 		return err
 	}
-	var writes []datastore.ResourceWrite
-	for _, input := range inputs {
-		if input.Status == "active" {
-			input.Status = "completed"
-			writes = append(writes, agentInputWrite(record.ID, input))
-		}
-	}
+	writes := inputChanges(record.ID, inputs, completeInputs)
 	inputCompleted := len(writes) != 0
 	if record.ChatOwnerID != "" {
 		write, err := engine.shortChatEmailAnswer(inputs, message)

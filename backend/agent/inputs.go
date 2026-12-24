@@ -3,7 +3,6 @@ package agent
 import (
 	"database/sql"
 	"errors"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,8 +14,6 @@ import (
 )
 
 const cyberPolicyPhase = "cyber_policy"
-
-var inputIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 
 type agentStopRecord struct {
 	AgentID   string `json:"agentId"`
@@ -48,16 +45,12 @@ func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string,
 		return domain.AgentInput{}, errAgentRemoving
 	}
 
-	if !inputIDPattern.MatchString(id) || (strings.TrimSpace(text) == "" && len(attachmentIDs) == 0) || len(text) > 100000 {
-		return domain.AgentInput{}, errors.New("instruction must contain 1–100000 bytes and a valid receipt ID")
+	status, err := admitInput(id, mode, text, len(attachmentIDs))
+	if err != nil {
+		return domain.AgentInput{}, err
 	}
-
-	if mode != "steer" && mode != "queue" {
-		return domain.AgentInput{}, errors.New("input mode must be steer or queue")
-	}
-
 	var previous domain.AgentInput
-	err := engine.Store.Load("agent_input", id, &previous)
+	err = engine.Store.Load("agent_input", id, &previous)
 	if err == nil {
 		if previous.AgentID != agentID || previous.Text != text || previous.Mode != mode || !slices.Equal(previous.AttachmentIDs, attachmentIDs) {
 			return domain.AgentInput{}, errors.New("receipt ID already belongs to another input")
@@ -99,14 +92,8 @@ func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string,
 		return previous, err
 	}
 
-	if len(inputs) >= 100 {
+	if len(inputs) >= queueCapacity {
 		return previous, errors.New("message queue is full (100 pending messages)")
-	}
-
-	status := "pending"
-
-	if mode == "queue" {
-		status = "queued"
 	}
 
 	input := domain.AgentInput{
@@ -209,8 +196,9 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 	messages := []domain.Message{}
 	ids := make([]string, 0, len(selected))
 	for _, input := range selected {
-		input.Status, input.DeliveredAt = "active", time.Now().UTC()
-		input.AwaitingCodex = true
+		if !transition(&input, deliverInput) {
+			return false, errors.New("input is already being processed")
+		}
 		writes = append(writes, agentInputWrite(agentID, input))
 		if input.Continuation {
 			continue
@@ -269,22 +257,13 @@ func userInputMessage(input domain.AgentInput) domain.Message {
 	}
 }
 
-func (engine *Engine) setInputStatus(agentID, to string, from ...string) error {
+func (engine *Engine) parkInputs(agentID string, event inputEvent) error {
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {
 		return err
 	}
 
-	writes := []datastore.ResourceWrite{}
-	for _, input := range inputs {
-		if !slices.Contains(from, input.Status) {
-			continue
-		}
-
-		input.Status = to
-		writes = append(writes, agentInputWrite(agentID, input))
-	}
-
+	writes := inputChanges(agentID, inputs, event)
 	if len(writes) == 0 {
 		return nil
 	}
@@ -333,11 +312,9 @@ func (engine *Engine) CancelInput(agentID, id string) error {
 		return nil
 	}
 
-	if !input.DeliveredAt.IsZero() {
+	if !transition(&input, cancelInput) {
 		return errors.New("input is already being processed")
 	}
-
-	input.Status = "cancelled"
 
 	if err := engine.Store.Save("agent_input", id, agentID, input); err != nil {
 		return err
@@ -417,20 +394,7 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool
 		writes = append(writes, continuationInputWrite(record))
 	}
 
-	for _, input := range inputs {
-		if input.Status != "blocked" && input.Status != "paused" {
-			continue
-		}
-
-		input.Status = "active"
-
-		if input.DeliveredAt.IsZero() {
-			input.Status = "pending"
-		}
-
-		writes = append(writes, agentInputWrite(agentID, input))
-	}
-
+	writes = append(writes, inputChanges(agentID, inputs, resumeInputs)...)
 	if err := engine.Store.SaveResources(writes); err != nil {
 		return err
 	}

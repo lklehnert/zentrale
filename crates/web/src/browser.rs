@@ -18,12 +18,13 @@ pub enum Event {
     Message(String),
     Submit(bool),
     Selected(String, Vec<File>),
+    Page(u64, String, Result<Value, String>),
     Finished(Result<Value, String>),
 }
 
 type Notify = Rc<dyn Fn(Event)>;
 
-fn window() -> Window {
+pub fn window() -> Window {
     web_sys::window().expect("browser window")
 }
 
@@ -71,7 +72,7 @@ async fn request_json(path: &str, content_type: &str, body: &JsValue) -> Result<
         .map_err(|_| "Verbindung unterbrochen")?
         .unchecked_into();
     if response.status() == 401 {
-        let _ = window().location().replace("/");
+        let _ = window().location().reload();
         return Err("Anmeldung erforderlich".into());
     }
     let text = JsFuture::from(response.text().map_err(|_| "Keine Antwort")?)
@@ -88,7 +89,7 @@ async fn request_json(path: &str, content_type: &str, body: &JsValue) -> Result<
     Ok(result)
 }
 
-async fn post(query: &str, variables: Value) -> Result<Value, String> {
+pub async fn post(query: &str, variables: Value) -> Result<Value, String> {
     let body = json!({"query":query,"variables":variables});
     let mut result = request_json(
         "/graphql",
@@ -213,16 +214,17 @@ impl Browser {
         self.backoff = 1000;
     }
 
-    pub fn reconnect(&mut self) {
+    pub fn reconnect(&mut self, account: Value) {
         self.socket = None;
         let delay = self.backoff.max(1000);
         self.backoff = (delay * 2).min(30000);
         let notify = self.notify.clone().unwrap();
         spawn_local(async move {
-            if let Ok(status) = post("{status{authenticated}}", json!({})).await
-                && status["status"]["authenticated"] == false
+            if let Ok(status) = post("{status{authenticated user{id}}}", json!({})).await
+                && (status["status"]["authenticated"] == false
+                    || status["status"]["user"]["id"] != account)
             {
-                let _ = window().location().replace("/");
+                let _ = window().location().reload();
                 return;
             }
             let retry = Closure::once_into_js(move || notify(Event::Reconnect));
@@ -264,6 +266,16 @@ impl Browser {
         let input = picker();
         input.set_onchange(Some(changed.into_js_value().unchecked_ref()));
         input.click();
+    }
+
+    pub fn older(&self, generation: u64, agent: &str, before: &str) {
+        let notify = self.notify.clone().unwrap();
+        let args = json!({"id":agent, "before":before});
+        let before = before.to_owned();
+        spawn_local(async move {
+            let page = post(crate::workspace::OLDER, args).await;
+            notify(Event::Page(generation, before, page));
+        });
     }
 
     pub fn mutate(&self, query: &'static str, variables: Value, files: Vec<Upload>) {

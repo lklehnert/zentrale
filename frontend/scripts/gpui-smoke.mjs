@@ -31,19 +31,29 @@ try {
   }
 
   expect((await graphql("{status{needsSetup}}")).status.needsSetup).toBe(true);
-  await graphql(
-    'mutation($password:String!){setup(password:$password,commitIdentity:{name:"Browser Test",email:"browser@example.test"})}',
-    { password: randomUUID() },
-  );
+  const wasm = page.waitForResponse((r) => r.url().endsWith(".wasm"));
+  await page.goto("/app/");
+  const headers = (await wasm).headers();
+  expect(headers["content-type"]).toBe("application/wasm");
+  expect(headers["content-encoding"]).toBe("gzip");
+  const password = randomUUID();
+  await page.locator('[name="password"]').fill(password);
+  await page.locator('[name="confirm"]').fill("different");
+  await page.locator('[name="identity.name"]').fill("Browser Test");
+  await page.locator('[name="identity.email"]').fill("browser@example.test");
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.getByRole("alert")).toContainText("stimmen nicht überein");
+  await page.locator('[name="confirm"]').fill(password);
+  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
+  expect(
+    (await graphql("{commitIdentity{name email}}")).commitIdentity,
+  ).toEqual({ name: "Browser Test", email: "browser@example.test" });
   const { createShortChat: first } = await graphql(
     "mutation{createShortChat{id}}",
   );
   const url = "/app/#/chats/" + first.id;
-  const wasm = page.waitForResponse((r) => r.url().endsWith(".wasm"));
   await page.goto(url);
-  const headers = (await wasm).headers();
-  expect(headers["content-type"]).toBe("application/wasm");
-  expect(headers["content-encoding"]).toBe("gzip");
   const draft = page.getByRole("textbox", { name: "Nachricht" });
   await expect(draft).toBeVisible({ timeout: 30000 });
   await expect(page.locator("canvas")).toBeVisible();
@@ -62,12 +72,12 @@ try {
   // The text area is visible just before the first canvas frame is drawn.
   await expect(async () => {
     const chooser = page.waitForEvent("filechooser", { timeout: 1500 });
-    await page.mouse.click(336, 684);
+    await page.mouse.click(336, 684, { delay: 75 });
     await (await chooser).setFiles(file);
   }).toPass({ timeout: 10000 });
 
   // The new-chat action is drawn on GPUI's canvas.
-  await page.mouse.click(128, 92);
+  await page.mouse.click(128, 92, { delay: 75 });
   await page.waitForURL(
     (u) => u.hash.startsWith("#/chats/") && !u.hash.endsWith(first.id),
   );

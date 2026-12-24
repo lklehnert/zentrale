@@ -15,6 +15,29 @@ pub enum Delivery {
     Queued,
 }
 
+impl Inbox {
+    // The host iterates in persistent order. Collect all steering inputs and
+    // retain only the oldest queued input until we see the complete snapshot.
+    pub fn observe(&mut self, status: &str, awaiting: bool) -> Delivery {
+        match status {
+            "pending" => {
+                self.pending = true;
+                Delivery::Pending
+            }
+            "queued" if !self.queued => {
+                self.queued = true;
+                Delivery::Queued
+            }
+            "active" => {
+                self.awaiting_dispatch |= awaiting;
+                self.dispatched |= !awaiting;
+                Delivery::Idle
+            }
+            _ => Delivery::Idle,
+        }
+    }
+}
+
 #[derive(Debug)]
 #[repr(C)]
 pub struct Plan {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
 	"github.com/lklehnert/zentrale/datastore"
@@ -48,7 +47,7 @@ func (turn *codexTurnProjection) steer(ctx context.Context, turnID string) error
 			// The turn may have ended while input was being prepared. Codex
 			// rejected the admission, so the existing worker can send it next.
 			engine.configMu.Lock()
-			input.Status, input.DeliveredAt = "pending", time.Time{}
+			transition(&input, rejectInput)
 			restore := engine.Store.ChangeResources(
 				[]datastore.ResourceWrite{agentInputWrite(agentID, input)},
 				[]datastore.ResourceDelete{{Kind: "message", ID: message.ID}},
@@ -96,7 +95,7 @@ func (engine *Engine) claimSteeringInput(ctx context.Context, input *domain.Agen
 	if err := engine.Store.Load("agent_input", input.ID, input); err != nil {
 		return domain.Message{}, false, err
 	}
-	if input.Status != "pending" {
+	if !transition(input, steerInput) {
 		return domain.Message{}, false, nil
 	}
 	var existing domain.Message
@@ -108,7 +107,6 @@ func (engine *Engine) claimSteeringInput(ctx context.Context, input *domain.Agen
 	}
 	// Preserve the original user message if the process dies after dispatch.
 	// Neither RPC I/O nor attachment preparation holds the configuration lock.
-	input.Status, input.DeliveredAt, input.AwaitingCodex = "active", time.Now().UTC(), false
 	message := userInputMessage(*input)
 	err := engine.Store.SaveResources([]datastore.ResourceWrite{
 		agentInputWrite(input.AgentID, *input),

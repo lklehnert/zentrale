@@ -46,6 +46,9 @@ pub struct Item {
     pub status: String,
     pub role: String,
     pub archived: bool,
+    pub chat_pinned: bool,
+    pub read_only_member_ids: Vec<String>,
+    pub owner_id: String,
     pub error: Option<String>,
 }
 
@@ -63,6 +66,8 @@ pub struct Conversation {
     pub agent: Option<Item>,
     pub agents: Vec<Item>,
     pub messages: Vec<Message>,
+    #[serde(skip)]
+    pub more: bool,
     pub agent_run_state: Option<Run>,
     pub goal: Option<Goal>,
     pub project: Option<Item>,
@@ -100,9 +105,12 @@ impl Instruction {
     }
 
     pub fn waiting(&self) -> bool {
-        matches!(self.status.as_str(), "queued" | "pending")
-            || (matches!(self.status.as_str(), "paused" | "blocked")
-                && self.delivered_at.starts_with("0001-"))
+        zentrale_engine::receipt::Receipt {
+            status: &self.status,
+            delivered: !self.delivered_at.starts_with("0001-"),
+            awaiting: false,
+        }
+        .waiting()
     }
 }
 
@@ -114,6 +122,8 @@ pub struct Attachment {
 
 #[derive(Deserialize)]
 pub struct Goal {
+    #[serde(default)]
+    pub id: String,
     pub objective: String,
     pub status: String,
 }
@@ -130,6 +140,9 @@ pub struct Message {
     pub role: String,
     pub content: String,
     pub tool_name: Option<String>,
+    pub activities: Vec<serde_json::Value>,
+    pub changes: Vec<serde_json::Value>,
+    pub change: Option<serde_json::Value>,
     pub attachments: Vec<Attachment>,
 }
 
@@ -147,6 +160,29 @@ pub struct Frame {
 }
 
 impl Conversation {
+    // The API orders pages newest first by its database cursor, including
+    // imported rows with timezone offsets. Only reverse at display time.
+    pub fn replace_recent(&mut self, mut fresh: Self) {
+        fresh.more = fresh.messages.len() == 100;
+        if fresh.more
+            && self.agent.as_ref().map(|a| &a.id) == fresh.agent.as_ref().map(|a| &a.id)
+            && let Some(last) = fresh.messages.last()
+            && let Some(index) = self.messages.iter().position(|m| m.id == last.id)
+        {
+            fresh.messages.extend(self.messages.drain(index + 1..));
+            fresh.more = self.more;
+        }
+        *self = fresh;
+    }
+
+    pub fn append_page(&mut self, cursor: &str, page: Vec<Message>) -> bool {
+        if self.messages.last().is_none_or(|m| m.id != cursor) {
+            return false;
+        }
+        self.more = page.len() == 100;
+        self.messages.extend(page);
+        true
+    }
     pub fn open_questions(&self) -> impl Iterator<Item = &Question> {
         self.questions.iter().filter(|q| q.status == "open")
     }
@@ -201,8 +237,9 @@ mod tests {
         let chat:Conversation=serde_json::from_str(r#"{"agent":{"id":"a","name":"Demo"},"messages":[{"id":"m","role":"user","content":"one"}],"agentRunState":{"phase":"retrying_turn"}}"#).unwrap();
         assert_eq!(chat.agent_run_state.unwrap().phase, "retrying_turn");
         assert!(chat.goal.is_none());
-        let project:Conversation=serde_json::from_str(r#"{"agent":{"id":"b"},"messages":[{"id":"n","role":"user","content":"one"}],"goal":{"status":"active","objective":"Demo"}}"#).unwrap();
+        let project:Conversation=serde_json::from_str(r#"{"agent":{"id":"b"},"messages":[{"id":"n","role":"user","content":"one"}],"goal":{"id":"g","status":"active","objective":"Demo"}}"#).unwrap();
         let goal = project.goal.unwrap();
+        assert_eq!(goal.id, "g");
         assert_eq!(
             (goal.objective.as_str(), goal.status.as_str()),
             ("Demo", "active")
@@ -309,6 +346,46 @@ mod tests {
         assert_eq!(chat.agent_inputs[3].label(), "paper.zip · readme.md");
         let file = &chat.messages[0].attachments[0];
         assert_eq!((file.id.as_str(), file.name.as_str()), ("zip", "paper.zip"));
+    }
+
+    #[test]
+    fn history_uses_stable_cursors_and_updates_recent_rows() {
+        let page = |a: usize, b: usize| {
+            (a..b)
+                .rev()
+                .map(|v| Message {
+                    id: v.to_string(),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut chat = Conversation::default();
+        chat.replace_recent(Conversation {
+            messages: page(2, 102),
+            ..Default::default()
+        });
+        assert!(chat.more);
+        assert!(chat.append_page("2", page(0, 2)));
+        assert!(!chat.append_page("2", page(0, 2)));
+        chat.replace_recent(Conversation {
+            messages: page(4, 104),
+            ..Default::default()
+        });
+        assert!(!chat.more);
+        assert_eq!(chat.messages.len(), 104);
+        assert!(
+            chat.messages
+                .iter()
+                .rev()
+                .enumerate()
+                .all(|(i, m)| m.id == i.to_string())
+        );
+        chat.replace_recent(Conversation {
+            messages: page(300, 400),
+            ..Default::default()
+        });
+        assert_eq!(chat.messages.len(), 100);
+        assert!(chat.more);
     }
 
     #[test]

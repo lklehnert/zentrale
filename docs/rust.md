@@ -6,9 +6,9 @@ remain in the build during the transition so existing workflows stay usable.
 As each operation moves, keep its behavior tests and remove its old
 implementation once both clients use the same Rust code.
 
-The existing service hosts both frontends on one origin. Sign in at `/` and
-open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
-the full interface. Both views use the same session, access checks, GraphQL
+The existing service hosts both frontends on one origin. Open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
+the full interface. The GPUI app supports initial account setup, password
+login, OIDC entry and logout. Both views use the same session, access checks, GraphQL
 mutations, event subscriptions, workspace and database. No data migration is
 necessary.
 
@@ -17,6 +17,9 @@ necessary.
 - `crates/engine` uses the same receipt snapshot for queue delivery, worker
   recovery and startup after a service restart. It decides when to continue
   interrupted work and how long to wait between attempts.
+  Rust also validates input and question payloads and controls the
+  receipt transitions for delivery, steering, rejection, cancellation, pause,
+  blocking, resumption and completion. GPUI shares these rules.
   The native library uses the Rust standard library alone. The Go adapter
   links it into the existing process and owns persistence, authorization,
   cancellation and timers.
@@ -38,6 +41,9 @@ necessary.
   Stop requests, trust decisions, policy rejections and enforced limits
   require intervention. The worker resumes the conversation with saved
   context. It never directly replays a shell command or background job.
+  If a workspace exits while a turn completes, the reader has up to 250 ms
+  to collect final notifications from its still-live session. User stop,
+  shutdown, new tool calls and a subsequent turn end the drain immediately.
 - `crates/web` renders projects, short chats and their conversations with
   GPUI. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
   isolation and message IDs. The browser only needs the Wasm loader and
@@ -48,12 +54,14 @@ necessary.
   Retrying an unchanged draft reuses its message ID and confirmed uploads.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
+  Both types of conversation support rename, branching and edited prompts,
+  model selection, job inspection and transcript pagination. Project owners
+  can archive projects. Short chats can be pinned and unpinned.
   Stream snapshots can arrive before the first GraphQL result. The client
   keeps in-progress text per chat and discards it on verification failure
   or disconnect.
 
-The GPUI view is a German-language preview. Use the full UI for account setup,
-advanced model selection, file previews, full tool details, older messages,
+The GPUI view is a German-language preview. Use the full UI for file previews,
 project administration, terminal, editor, private chats and other settings.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Replacing the default UI requires matching the existing
@@ -75,7 +83,7 @@ Run `make engine` before invoking Go commands directly. Rerun it after
 editing the Rust engine. `make web` rebuilds GPUI under `frontend/dist/app`.
 Run it after a standalone Vite build, which replaces the output directory.
 The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
-a fresh in-memory test instance. This test sets up an account, creates two
+a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file
 round trip using Chromium.
 The server uses the same gzip handling for GPUI and Office. The build stores

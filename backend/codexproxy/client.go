@@ -47,6 +47,9 @@ type readResult struct {
 // TurnSteering wakes the chat worker when it has a new instruction for the
 // active native turn. Deliver runs on the same worker as the RPC event handler.
 type TurnSteering struct {
+	// Session lives until the user stops the worker. Its workspace can die
+	// independently while the App Server is delivering a completed turn.
+	Session context.Context
 	Wake    <-chan struct{}
 	Deliver func(ctx context.Context, turnID string) error
 	// AfterStart runs once the explicit turn has been admitted. Activating
@@ -300,18 +303,38 @@ func (client *Client) watchTurnCompletion(threadID string, result *turnResult, h
 
 func (client *Client) drainTurn(ctx context.Context, turnID string, result *turnResult) error {
 	var wake <-chan struct{}
+	session := ctx
 	if client.Steering != nil && turnID != "" {
 		wake = client.Steering.Wake
+		if client.Steering.Session != nil {
+			session = client.Steering.Session
+		}
 	}
+	done := ctx.Done()
+	var deadline <-chan time.Time
 	for result.Turn.Status == "" {
 		select {
-		case <-ctx.Done():
+		case <-done:
+			// A later goal step can lose its executor before the preceding
+			// turn/completed reaches the reader. Drain notifications only.
+			// A user stop or shutdown always preempts this grace period.
+			if session.Err() != nil {
+				return ctx.Err()
+			}
+			done, wake, deadline = session.Done(), nil, time.After(250*time.Millisecond)
+		case <-deadline:
 			return ctx.Err()
 		case <-wake:
+			if ctx.Err() != nil {
+				continue
+			}
 			if err := client.Steering.Deliver(ctx, turnID); err != nil {
 				return err
 			}
 		case incoming, ok := <-client.receive:
+			if ctx.Err() != nil && (session.Err() != nil || !ok || incoming.err != nil || len(incoming.message.ID) != 0 || incoming.message.Method == "turn/started") {
+				return ctx.Err()
+			}
 			if !ok {
 				return ErrAppServerClosed
 			}
@@ -322,6 +345,9 @@ func (client *Client) drainTurn(ctx context.Context, turnID string, result *turn
 				return err
 			}
 		}
+	}
+	if ctx.Err() != nil && result.Turn.Status != "completed" {
+		return ctx.Err()
 	}
 	return nil
 }

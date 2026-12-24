@@ -106,13 +106,7 @@ func (engine *Engine) CancelGoal(agentID, goalID string) error {
 		return err
 	}
 
-	for _, input := range inputs {
-		if input.Status == "active" || input.Status == "blocked" || input.Status == "paused" {
-			input.Status = "cancelled"
-			writes = append(writes, agentInputWrite(agentID, input))
-		}
-	}
-
+	writes = append(writes, inputChanges(agentID, inputs, cancelGoalInputs)...)
 	if err := engine.Store.SaveResources(writes); err != nil {
 		return err
 	}
