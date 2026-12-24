@@ -40,6 +40,7 @@ type Entry =
   | { type: "tool"; id: string; activity: ToolActivity }
   | { type: "error" };
 type Update =
+  | { type: "retry" | "resuming" }
   | ({ type: "ready" } & Info)
   | { type: "accepted" | "rejected"; id: string; more?: boolean }
   | { type: "message" | "delta"; id: string; text: string }
@@ -56,6 +57,8 @@ function upsert(entries: Entry[], index: number, item: Entry): Entry[] {
 
 function updateEntries(entries: Entry[], update: Update): Entry[] {
   switch (update.type) {
+    case "retry":
+      return entries.filter((item) => item.type !== "assistant" || item.final);
     case "accepted":
     case "rejected":
       return entries.map((item) =>
@@ -152,6 +155,7 @@ export function PrivateChat({ close }: { close: () => void }) {
   const [messages, setMessages] = useState<Entry[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [file, setFile] = useState<File>();
   const viewport = useTranscriptViewport(false, true);
   const sequence = useRef(0);
@@ -180,6 +184,7 @@ export function PrivateChat({ close }: { close: () => void }) {
         setInfo(message);
         return;
       }
+      setRetrying(message.type === "retry");
       setMessages((entries) => updateEntries(entries, message));
       if (message.type === "accepted") setBusy(true);
       if (message.type === "rejected") setBusy(Boolean(message.more));
@@ -420,7 +425,15 @@ export function PrivateChat({ close }: { close: () => void }) {
             }
           })}
         </ol>
-        {busy && <WorkingIndicator />}
+        {busy && (
+          <WorkingIndicator
+            label={
+              retrying
+                ? t("Unterbrochen, neuer Versuch folgt automatisch …")
+                : undefined
+            }
+          />
+        )}
       </ChatTranscript>
       <ChatComposer
         ref={viewport.composer}

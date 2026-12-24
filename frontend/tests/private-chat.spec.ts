@@ -109,12 +109,15 @@ for (const width of [390, 1280]) {
           reply({ type: "accepted", id: item.id });
           reply({ type: "delta", id: "a", text: "Zwischenstand" });
           reply({ type: "message", id: "a", text: "Zwischenstand" });
+          reply({ type: "delta", id: "lost", text: "Verworfener Entwurf" });
           reply({
             type: "tool",
             id: "t",
             activity: { ...activity, content: '{"status":"running"}' },
           });
+          reply({ type: "retry" });
         } else if (item.type === "steer") {
+          reply({ type: "resuming" });
           expect(item.text).toBe("private-test\nÄnderung");
           expect(item.file?.name).toBe("private-test.txt");
           reply({ type: "accepted", id: item.id });
@@ -159,6 +162,8 @@ for (const width of [390, 1280]) {
     await expect(page.getByText("Zwischenstand", { exact: true })).toHaveCount(
       1,
     );
+    await expect(page.getByText(/Unterbrochen, neuer Versuch/)).toBeVisible();
+    await expect(page.getByText("Verworfener Entwurf")).toHaveCount(0);
     const call = page.getByRole("button", { name: /Befehl ausführen/ });
     await expect(call).toContainText("Arbeitet");
     await expect(input).toBeEditable();

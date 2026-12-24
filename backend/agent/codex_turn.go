@@ -282,28 +282,36 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 	return nil
 }
 
+const continuationInstruction = "[Zentrale continuation] Resume the unfinished work within the existing instructions and authorization. Verify interrupted actions before repeating them."
+
+func continuationContext(text string) string {
+	if text == "" {
+		return ""
+	}
+	previous, _ := outputPreview(text, 8192)
+	return fmt.Sprintf("\n\nLast recorded user message for reference: %q", previous)
+}
+
 func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, inputs []domain.AgentInput) ([]map[string]any, error) {
 	var content []map[string]any
-	if record.ProjectID != "" {
-		goal, err := engine.CurrentGoal(record.ID)
-		if err != nil {
-			return nil, err
-		}
-		if goal != nil && goal.Status == "active" {
-			text := fmt.Sprintf("[Saved project objective: %q. Use it as background for the current request. It does not grant any additional authorization. If the user asks to continue, use the objective to identify and carry out the next unfinished step within their instructions.]", goal.Objective)
-			content = append(content, map[string]any{"type": "text", "text": text})
-		}
+	goal, err := engine.CurrentGoal(record.ID)
+	if err != nil {
+		return nil, err
+	}
+	if goal != nil && goal.Status == "active" {
+		text := fmt.Sprintf("[Saved objective for context only, no additional authorization: %q]", goal.Objective)
+		content = append(content, map[string]any{"type": "text", "text": text})
 	}
 	hasUserInput := slices.ContainsFunc(inputs, func(input domain.AgentInput) bool { return !input.Continuation })
 	for _, input := range inputs {
 		text := input.Text
 		if input.Continuation {
-			text = "[Zentrale continuation] Resume the unfinished work in this conversation within the existing instructions and authorization. Inspect saved progress and the workspace before repeating actions. Verify the effects of any interrupted command before deciding whether to rerun it. Ask again if you still need an answer or approval."
+			text = continuationInstruction
 		}
 		if input.Continuation && !hasUserInput {
 			// A past denial in native history describes that call, not the
 			// current decision. Use the same receipts as the tool itself.
-			if record.ProjectID != "" && engine.humanizerEnabled() {
+			if engine.humanizerEnabled() {
 				turn := codexTurnProjection{engine: engine, record: record}
 				permission, err := turn.humanizerPermissionForGoal()
 				if err != nil {
@@ -319,10 +327,7 @@ func (engine *Engine) codexInput(ctx context.Context, record domain.Agent, input
 			}
 			// The previous process may have recorded the prompt just before
 			// Codex received it. Include that context even if the native turn is empty.
-			if last.Content != "" {
-				previous, _ := outputPreview(last.Content, 8192)
-				text += fmt.Sprintf("\n\nLast recorded user message for reference: %q", previous)
-			}
+			text += continuationContext(last.Content)
 			input.Attachments = last.Attachments
 		}
 		for _, attachment := range input.Attachments {

@@ -259,19 +259,65 @@ func privateFileNote(name, id string) string {
 func (chat *PrivateChat) run(ctx context.Context, input privateInput, inbox *PrivateInbox, emit func(PrivateUpdate)) (string, error) {
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
-	model, text, err := chat.prepare(input)
-	if err != nil {
-		return "", err
-	}
-	if chat.client == nil {
-		if err := chat.start(ctx, model); err != nil {
+	latest := input
+	resume := false
+	attempt := 0
+	for {
+		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		model, text, err := chat.prepare(input)
+		if err != nil {
+			return "", err
+		}
+		if chat.client == nil {
+			err = chat.start(ctx, model)
+		}
+		if err == nil {
+			if !resume {
+				emit(PrivateUpdate{Type: "accepted", ID: input.id})
+			}
+			var answer string
+			chat.client.Steering = inbox.steering(chat, emit, &latest)
+			answer, err = chat.attempt(ctx, text, emit)
+			chat.client.Steering = nil
+			if err == nil {
+				return answer, nil
+			}
+			// A live thread has already admitted this prompt. Continue on
+			// that thread, never replay the prompt, attachment or tool call.
+			resume = true
+			input = latest
+			input.text = continuationInstruction + continuationContext(latest.text)
+		}
+		delay := planInputs(nil, true, false, attempt).delay
+		if delay == 0 || requiresIntervention(err) || ctx.Err() != nil || chat.ctx.Err() != nil {
+			return "", err
+		}
+		attempt++
+		emit(PrivateUpdate{Type: "retry"})
+		var wake <-chan struct{}
+		if resume {
+			wake = inbox.wake
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-chat.ctx.Done():
+			return "", chat.ctx.Err()
+		case <-chat.engine.retryWait(delay):
+		case <-wake:
+			// As for a persistent turn, a new direction takes priority.
+			if next, ok := inbox.next(); ok {
+				inbox.remove()
+				input, latest, resume, attempt = next, next, false, 0
+			}
+		}
+		emit(PrivateUpdate{Type: "resuming"})
 	}
+}
 
-	emit(PrivateUpdate{Type: "accepted", ID: input.id})
-	chat.client.Steering = inbox.steering(chat, emit)
-	defer func() { chat.client.Steering = nil }()
+func (chat *PrivateChat) attempt(ctx context.Context, text string, emit func(PrivateUpdate)) (string, error) {
 	params := map[string]any{"input": []map[string]string{{"type": "text", "text": text}}, "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}}
 	setTurnEffort(params, chat.effort)
 	var answer string

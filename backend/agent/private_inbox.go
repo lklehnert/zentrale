@@ -69,9 +69,22 @@ func (in *PrivateInbox) remove() {
 	}
 	in.pending[0] = privateInput{}
 	in.pending = in.pending[1:]
+	// A buffered submit signal must describe an input still in the queue.
+	// In particular, a retry must not wake itself on its own first prompt.
+	if len(in.pending) == 0 {
+		select {
+		case <-in.wake:
+		default:
+		}
+	} else {
+		select {
+		case in.wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
-func (in *PrivateInbox) steering(chat *PrivateChat, emit func(PrivateUpdate)) *codexproxy.TurnSteering {
+func (in *PrivateInbox) steering(chat *PrivateChat, emit func(PrivateUpdate), latest *privateInput) *codexproxy.TurnSteering {
 	rejected := false
 	return &codexproxy.TurnSteering{Wake: in.wake, Deliver: func(ctx context.Context, turnID string) error {
 		for !rejected {
@@ -96,6 +109,7 @@ func (in *PrivateInbox) steering(chat *PrivateChat, emit func(PrivateUpdate)) *c
 				rejected = true
 				return nil
 			}
+			*latest = input
 			in.remove()
 			emit(PrivateUpdate{Type: "accepted", ID: input.id})
 		}

@@ -107,8 +107,10 @@ session. Only the administrator's configuration and credentials persist.
 Open **Private short chat** in a new chat. The browser keeps messages in memory
 and uses a dedicated authenticated WebSocket. Closing it, navigating away,
 losing the connection, stopping the backend or 30 minutes without user input
-discards the session. Model output and heartbeats do not renew it. Interrupted
-regular chats and project conversations can resume. A private socket keeps
+discards the session. Model output, retry waits and heartbeats do not renew it.
+Temporary failures use the regular backoff within the live session. Stopping
+a turn cancels its retry, and losing the private thread ends the session.
+Only regular conversations can recover after a restart. A private socket keeps
 tool activity and steering acknowledgements only until the session ends.
 The GPUI client can adjust thinking and request a session-specific SSH public
 key. When local VM execution is enabled it can also add and remove repositories.

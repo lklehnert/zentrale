@@ -140,7 +140,9 @@ try {
             : '{"status":"running"}',
         },
       });
+      if (!final) reply({ type: "retry" });
       if (final) {
+        reply({ type: "resuming" });
         reply({ type: "delta", id: "a", text: "Laufender Entwurf" });
         reply({ type: "message", id: "a", text: result });
         reply({ type: "done", text: result });

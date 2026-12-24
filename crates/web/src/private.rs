@@ -60,6 +60,8 @@ pub enum Update {
         #[serde(default)]
         more: bool,
     },
+    Retry,
+    Resuming,
     Error,
 }
 
@@ -210,11 +212,20 @@ impl Session {
                     },
                 );
             }
+            Update::Retry => {
+                self.chat.messages.retain(|m| !m.streaming);
+                self.chat.agent_run_state = Some(crate::conversation::Run {
+                    phase: "retrying_turn".into(),
+                });
+            }
+            Update::Resuming => self.chat.agent_run_state = None,
             Update::Done { more } => {
+                self.chat.agent_run_state = None;
                 self.busy = more;
                 self.stopping = false;
             }
             Update::Error => {
+                self.chat.agent_run_state = None;
                 self.chat.messages.retain(|m| !m.streaming);
                 self.busy = false;
                 self.stopping = false;
@@ -242,6 +253,17 @@ mod tests {
             .unwrap();
         let latest = &s.chat.messages[0];
         assert!(latest.streaming);
+        s.receive(Update::Retry).unwrap();
+        assert_eq!(
+            s.chat.agent_run_state.as_ref().unwrap().phase,
+            "retrying_turn"
+        );
+        assert!(s.busy && !s.chat.messages.iter().any(|m| m.streaming));
+        s.receive(Update::Resuming).unwrap();
+        assert!(s.chat.agent_run_state.is_none());
+        s.receive(event(json!({"type":"delta","id":"a","text":"Sta"})))
+            .unwrap();
+        let latest = &s.chat.messages[0];
         latest
             .formatted
             .get_or_init(|| crate::markdown::parse(&latest.content));

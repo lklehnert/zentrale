@@ -3,9 +3,13 @@ package agent
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"io"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
@@ -119,6 +123,108 @@ func TestPrivateNativeCodex(t *testing.T) {
 	rows, err := engine.Store.ShortChats(user, 10, 0, []string{"id"}, nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("private chat persisted", rows, err)
+	}
+}
+
+func TestPrivateNativeRecovery(t *testing.T) {
+	t.Setenv("TMPDIR", "/dev/shm")
+	engine, _ := testEngine(t, providers.New())
+	user := addTestChatUser(t, engine, "private-retry")
+	var requests atomic.Int32
+	var delays []time.Duration
+	engine.retryWait = func(delay time.Duration) <-chan time.Time {
+		delays = append(delays, delay)
+		if len(delays) == 1 {
+			return time.After(time.Millisecond)
+		}
+		return nil // Only a steering input or cancellation can wake these waits.
+	}
+	useCodexTestProvider(t, engine, providerFunction(func(_ context.Context, req providers.Request) (providers.Result, error) {
+		last := req.Messages[len(req.Messages)-1].Content
+		switch requests.Add(1) {
+		case 1:
+			if !strings.Contains(last, "original marker") {
+				t.Error("missing original prompt")
+			}
+		case 2:
+			if !strings.Contains(last, continuationInstruction) || !strings.Contains(last, "original marker") {
+				t.Error("missing continuation context")
+			}
+		case 3:
+			if !strings.Contains(last, "updated direction") || strings.Contains(last, continuationInstruction) {
+				t.Error("steering did not take priority")
+			}
+			return providers.Result{Text: "recovered"}, nil
+		case 4:
+		default:
+			t.Error("replayed a cancelled turn")
+		}
+		return providers.Result{}, errors.New("unclassified provider error")
+	}))
+	engine.acquireVPN = func() (func(), error) { return func() {}, nil }
+	if _, err := engine.SavePrivateChatSettings(PrivateChatSettings{Model: domain.ModelChoice{ProviderID: "main-provider", ModelID: "test"}, SearchProvider: "off"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := engine.OpenPrivateChat(t.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chat.Close()
+	in := NewPrivateInbox()
+	in.Submit("a", "original marker", nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+	defer cancel()
+	var accepted []string
+	retries := 0
+	answer, err := chat.Ask(ctx, in, func(frame PrivateUpdate) {
+		switch frame.Type {
+		case "accepted":
+			accepted = append(accepted, frame.ID)
+		case "retry":
+			retries++
+			if retries == 2 {
+				in.Submit("b", "updated direction", nil)
+			}
+		}
+	})
+	if err != nil || answer != "recovered" || !slices.Equal(accepted, []string{"a", "b"}) || !slices.Equal(delays, []time.Duration{time.Second, 5 * time.Second}) || in.Pending() {
+		t.Fatalf("answer=%q err=%v accepted=%v delays=%v", answer, err, accepted, delays)
+	}
+	in.Submit("c", "cancel during wait", nil)
+	_, err = chat.Ask(ctx, in, func(frame PrivateUpdate) {
+		if frame.Type == "retry" {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || requests.Load() != 4 || len(delays) != 3 || delays[2] != time.Second {
+		t.Fatal("cancel failed", err, delays)
+	}
+	for _, kind := range []string{"agent_input", "message", "agent_run", "goal", "job"} {
+		rows, err := engine.Store.List(kind, nil, 10, 0)
+		if err != nil || len(rows) != 0 {
+			t.Fatal("private retry wrote durable history", kind, err)
+		}
+	}
+}
+
+func TestPrivateInboxOnlyWakesForPendingMessages(t *testing.T) {
+	in := NewPrivateInbox()
+	in.Submit("1", "one", nil)
+	in.Submit("2", "two", nil)
+	<-in.wake
+	in.remove()
+	select {
+	case <-in.wake:
+	default:
+		t.Fatal("second instruction lost its wakeup")
+	}
+	in.Submit("3", "three", nil)
+	in.remove()
+	in.remove()
+	select {
+	case <-in.wake:
+		t.Fatal("consumed prompts wake the next retry")
+	default:
 	}
 }
 

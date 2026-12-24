@@ -131,7 +131,7 @@ jobs:
         shell: bash
         timeout-minutes: 5
         run: |
-          go test -run '^$' -bench '^BenchmarkConversation(BootstrapLargeHistory|SmallListsLargeHistory)$' -benchtime=3x -count=1 -timeout=4m ./webapi | tee "$RUNNER_TEMP/bootstrap-benchmark.txt"
+          go test -run '^$' -bench '^BenchmarkConversation(BootstrapLargeHistory|SmallListsLargeHistory|GPUI)$' -benchtime=3x -count=1 -timeout=4m ./webapi | tee "$RUNNER_TEMP/bootstrap-benchmark.txt"
           while IFS= read -r line; do
             case "$line" in
               BenchmarkConversation*) printf '::notice title=Conversation query benchmark::%s\n' "$line" ;;

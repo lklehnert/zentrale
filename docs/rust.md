@@ -51,10 +51,13 @@ necessary.
   who supplied each instruction. For an active goal one SQLite statement reads
   its receipts in order. A later delivered withdrawal still applies after
   worker recovery. A short reply needs a matching prior question.
-- A persistent short chat and a project agent share a worker retry loop.
+- Regular chats, private sessions and older conversations use the same Rust
+  retry schedule.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.
-  Exhaustion leaves a resumable input. Retries can incur provider charges.
+  Regular chats retain a resumable input after exhaustion. Private retries
+  stay in memory, reuse the active thread and end on disconnect or expiry.
+  Retries can incur provider charges.
   Stop requests, trust decisions, policy rejections and enforced limits
   require intervention. The worker resumes the conversation with saved
   context. It never directly replays a shell command or background job.
