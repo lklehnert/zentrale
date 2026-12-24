@@ -15,7 +15,7 @@ pub(crate) fn panel() -> HtmlDialogElement {
     element("panel").unchecked_into()
 }
 
-fn append(parent: &Element, tag: &str, text: &str) -> Element {
+pub(crate) fn append(parent: &Element, tag: &str, text: &str) -> Element {
     let child = window().document().unwrap().create_element(tag).unwrap();
     child.set_text_content(Some(text));
     parent.append_child(&child).unwrap();

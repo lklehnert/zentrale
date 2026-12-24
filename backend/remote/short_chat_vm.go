@@ -13,10 +13,6 @@ var shortChatScopePattern = regexp.MustCompile(`^shortchat-[a-f0-9]{56}$`)
 var shortChatDirectoryPattern = regexp.MustCompile(`^chat-[a-f0-9]{64}$`)
 var shortChatInstallationPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-func ShortChatMachine(machine domain.Machine) (domain.Machine, error) {
-	return ChatMachineFor(machine, "")
-}
-
 func ChatMachineFor(machine domain.Machine, owner string) (domain.Machine, error) {
 	if machine.JumpHostOnly || machine.OwnerID != "" && machine.OwnerID != owner {
 		return domain.Machine{}, errors.New("shared short chats require a global execution target")

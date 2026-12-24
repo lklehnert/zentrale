@@ -156,3 +156,39 @@ body.login {
 body.login dialog::backdrop {
   background: transparent;
 }
+
+.activity { overflow: auto; font-size: 14px; user-select: text; }
+.activity details { border-top: 1px solid #dce5e0; padding: 12px 0; }
+.activity summary { font-weight: 550; cursor: pointer; }
+.activity pre {
+  overflow: auto;
+  padding: 12px;
+  background: #f3f6f5;
+  white-space: pre-wrap;
+  font: 13px/1.55 monospace;
+  border-radius: 6px;
+}
+.activity pre.patch { white-space: pre; padding: 8px 0; }
+.patch span { display: block; min-width: 100%; width: max-content; }
+.patch span::before {
+  content: attr(data-lines);
+  display: inline-block;
+  color: #64716e;
+  min-width: 13ch;
+  margin-right: 1.2em;
+  user-select: none;
+}
+.patch .added { background: #dbf6e5; color: #0e4d32; }
+.patch .removed { background: #ffe2db; color: #792d1e; }
+.patch .metadata { color: #305b86; background: #e4effa; }
+.patch button { margin: 10px 12px; }
+.activity dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding: 16px;
+  background: #f3f6f5;
+  border-radius: 10px;
+}
+.activity dd { text-align: right; font-variant-numeric: tabular-nums; }
+.activity h2 { font-size: 14px; margin: 20px 0 8px; }

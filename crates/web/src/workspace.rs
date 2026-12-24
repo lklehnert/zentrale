@@ -1,4 +1,5 @@
 mod actions;
+mod activity;
 mod commands;
 mod files;
 mod machines;
@@ -25,7 +26,7 @@ macro_rules! transcript {
             $prefix,
             "{id role content toolName attachments{id name mimeType}
             activities{name arguments content justification}
-            change{path patch notice} changes{path patch notice}}",
+            change{path patch notice added removed truncated} changes{path patch notice added removed truncated}}",
             $suffix
         )
     };
@@ -886,7 +887,7 @@ impl Render for Workspace {
                     .filter(|s| !s.is_empty())
                     .unwrap_or("Aktivitäten und Änderungen");
                 row = row.child(button(format!("›  {label}"), false, cx, move |this| {
-                    this.details(&key)
+                    this.details(Some(&key))
                 }));
             }
             for file in &m.attachments {

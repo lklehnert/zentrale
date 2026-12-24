@@ -339,6 +339,11 @@ impl Browser {
                 "Nachricht oder / für Befehle …"
             });
             let private = owner.starts_with("private/");
+            if crate::conversation::valid_id(owner) {
+                let _ = input.set_attribute("data-conversation", owner);
+            } else {
+                let _ = input.remove_attribute("data-conversation");
+            }
             for (key, enabled, disabled) in [
                 ("autocomplete", "on", "off"),
                 ("autocorrect", "on", "off"),

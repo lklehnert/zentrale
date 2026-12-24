@@ -44,7 +44,7 @@ of [Sortsys GAEB](https://github.com/stuck-lehnert/sortsys/tree/916c90de73c3fc84
 under AGPL-3.0-only.
 
 Open **[localhost:8080](http://localhost:8080)**. Set up your login, connect a model
-provider and an SSH machine, then create a project and start a conversation.
+provider and an SSH machine, then start a conversation. Use /machine to choose an execution target and /add-repo to connect a repository.
 
 Zentrale is in early development. See the [setup guide](docs/getting-started.md)
 for remote prerequisites and server configuration.

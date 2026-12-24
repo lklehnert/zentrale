@@ -22,6 +22,11 @@ impl Workspace {
                 "Privaten Chat löschen",
                 Self::end_private,
             )];
+            list.push(Command(
+                "/activity",
+                "Werkzeuge und Änderungen",
+                Self::activity,
+            ));
             if !chat.session.busy && !chat.session.model.is_empty() {
                 list.push(Command(
                     "/ssh",
@@ -60,6 +65,9 @@ impl Workspace {
                 Self::identity_key,
             ),
             Command("/rename", "Unterhaltung umbenennen", Self::rename),
+            Command("/activity", "Werkzeuge und Änderungen", Self::activity),
+            Command("/usage", "Verbrauch und Diagnose", Self::usage),
+            Command("/jobs", "Aufträge", Self::jobs),
         ];
         if agent.project_id.is_empty() {
             commands.extend(Self::git_commands());

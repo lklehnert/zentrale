@@ -301,7 +301,7 @@ jobs:
           # before running the browser checks against its new volume.
           previous="$RUNNER_TEMP/old.sqlite"
           python3 - "$previous" <<'PY'
-          import pathlib, sqlite3, sys
+          import json, pathlib, sqlite3, sys
           db = sqlite3.connect(sys.argv[1])
           db.executescript(pathlib.Path("backend/datastore/testdata/v1.sql").read_text())
           db.executescript("""
@@ -309,6 +309,10 @@ jobs:
               ('agent','legacy-chat','','{"id":"legacy-chat","role":"main","chatOwnerId":"initial-admin","chatPinned":true}'),
               ('message','m','legacy-chat','{"id":"m","agentId":"legacy-chat","role":"user","content":"Before migration"}');
           """)
+          patch = "@@ -8 +18,87 @@\n-old\n" + "".join(f"+line {n}\n" for n in range(86)) + "+<img src=x>\n"
+          change = dict(id="d", agentId="legacy-chat", messageId="m", path="test.txt", patch=patch, added=87, removed=1)
+          db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('file_change','d','legacy-chat',?)", (json.dumps(change),))
+          db.commit()
           db.close()
           PY
           chmod 0444 "$previous"

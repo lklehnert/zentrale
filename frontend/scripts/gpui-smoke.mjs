@@ -59,6 +59,30 @@ try {
       'query{recentMessages(agentId:"legacy-chat"){id content}}',
     );
     expect(recentMessages).toEqual([{ id: "m", content: "Before migration" }]);
+    await page.goto("/#/chats/legacy-chat");
+    const composer = page.getByRole("textbox", { name: "Nachricht" });
+    await expect(composer).toBeVisible({ timeout: 30000 });
+    await composer.fill("/activity");
+    await composer.press("Enter");
+    const patch = page.locator("#controls .patch");
+    await expect(patch.locator("span")).toHaveCount(80);
+    await expect(patch.locator(".removed")).toHaveAttribute(
+      "data-lines",
+      /^\s*8\s*$/,
+    );
+    await patch.getByRole("button", { name: "Weitere Zeilen" }).click();
+    await expect(patch.locator(".added")).toHaveCount(87);
+    await expect(patch.locator(".added").last()).toHaveAttribute(
+      "data-lines",
+      /^\s*104$/,
+    );
+    await expect(patch).toContainText("<img src=x>");
+    await expect(patch.locator("img")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await composer.fill("/usage");
+    await composer.press("Enter");
+    await expect(page.getByRole("dialog")).toContainText("Letzte Modellrunden");
+    await page.keyboard.press("Escape");
   }
   const { createShortChat: first } = await graphql(
     "mutation{createShortChat{id}}",
@@ -68,6 +92,7 @@ try {
   const draft = page.getByRole("textbox", { name: "Nachricht" });
   await expect(draft).toBeVisible({ timeout: 30000 });
   await expect(page.locator("canvas")).toBeVisible();
+  await expect(draft).toHaveAttribute("data-conversation", first.id);
   const text = "Entwurf im ersten Gespräch";
   await draft.fill(text);
   const uploads = [];
@@ -220,6 +245,15 @@ try {
     .toEqual(["question", "steer"]);
   expect(sent[1].file).toEqual({ name: "private.txt", data: "YWJj" });
   await expect(draft).toHaveValue("");
+  await draft.fill("/activity");
+  await draft.press("Enter");
+  await expect(page.locator("#controls summary")).toHaveText("run_code");
+  await page.locator("#controls summary").click();
+  await expect(page.getByRole("dialog")).toContainText("private-test-result");
+  await expect(page.getByRole("dialog")).not.toContainText(
+    '"status":"running"',
+  );
+  await page.keyboard.press("Escape");
   // Rich text stays local. A code selection includes no Markdown fences.
   await page.mouse.move(650, 430);
   await page.mouse.wheel(0, 1200);
@@ -485,6 +519,7 @@ try {
   await page.goto(old);
   await expect(page).toHaveURL(canonical);
   await expect(draft).toBeVisible();
+  await expect(draft).toHaveAttribute("data-conversation", saved.id);
   await draft.fill("Gemeinsamer Entwurf");
   await page.goto(url);
   await expect(draft).toHaveValue("");

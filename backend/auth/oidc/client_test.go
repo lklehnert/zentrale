@@ -382,7 +382,7 @@ func TestAuthorizationCodeFlow(t *testing.T) {
 	}
 
 	identity, err, response := callTestCallback(client, callback, cookie)
-	want := Identity{Issuer: m.config.Issuer, Subject: "stable-user-id", PreferredUsername: "example", Name: "Ada Example"}
+	want := Identity{ReturnPath: "/", Issuer: m.config.Issuer, Subject: "stable-user-id", PreferredUsername: "example", Name: "Ada Example"}
 	if err != nil || identity != want {
 		t.Fatalf("callback returned %#v, %v; want %#v", identity, err, want)
 	}
@@ -410,7 +410,7 @@ func TestCodeFlowWithoutDisplayClaims(t *testing.T) {
 	callback.Del("iss") // The response issuer parameter is optional, unlike the ID-token claim.
 
 	identity, err, _ := callTestCallback(client, callback, cookie)
-	want := Identity{Issuer: m.config.Issuer, Subject: "stable-user-id"}
+	want := Identity{ReturnPath: "/", Issuer: m.config.Issuer, Subject: "stable-user-id"}
 	if err != nil || identity != want {
 		t.Fatalf("callback without display claims returned %#v, %v", identity, err)
 	}

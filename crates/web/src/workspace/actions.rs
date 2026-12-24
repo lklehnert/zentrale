@@ -32,7 +32,8 @@ impl Workspace {
         if let Some(agent) = &self.chat.agent {
             bar = bar
                 .child(button("Zweige", false, cx, Self::branches))
-                .child(button("Aufträge", false, cx, Self::jobs));
+                .child(button("Aufträge", false, cx, Self::jobs))
+                .child(button("Verbrauch", false, cx, Self::usage));
             if self.can_write() && agent.role == "main" {
                 bar = bar
                     .child(button("Umbenennen", false, cx, Self::rename))
@@ -188,7 +189,7 @@ impl Workspace {
         )
     }
 
-    fn jobs(&mut self) {
+    pub(super) fn jobs(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };
@@ -276,41 +277,6 @@ impl Workspace {
                     .select("agent", "Unterhaltung", options, &Value::Null)
                     .show(|d| open(text(&d["agent"], "id")));
             },
-        );
-    }
-
-    pub(super) fn details(&self, id: &str) {
-        let chat = self
-            .private
-            .as_ref()
-            .map_or(&self.chat, |p| &p.session.chat);
-        let Some(item) = chat.messages.iter().find(|m| m.id == id) else {
-            return;
-        };
-        let mut parts = vec![item.content.as_str()];
-        for action in &item.activities {
-            for field in ["name", "arguments", "justification", "content"] {
-                let value = text(action, field);
-                if !value.is_empty() {
-                    parts.push(value)
-                }
-            }
-        }
-        for change in item
-            .changes
-            .iter()
-            .chain(item.change.iter().filter(|_| item.changes.is_empty()))
-        {
-            for field in ["path", "patch", "notice"] {
-                parts.push(text(change, field))
-            }
-        }
-        inspect(
-            item.tool_name
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Details"),
-            &parts.join("\n\n"),
         );
     }
 }
