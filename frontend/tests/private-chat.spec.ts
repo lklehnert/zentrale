@@ -134,6 +134,7 @@ for (const width of [390, 1280]) {
           reply({ type: "message", id: "b", text: "Letzte Antwort" });
           reply({ type: "done", text: "Letzte Antwort" });
         } else if (item.type === "cancel") {
+          reply({ type: "delta", id: "b", text: "private-test-unverified" });
           reply({ type: "error" });
         }
       });
@@ -197,6 +198,10 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: "Stoppen" }).click();
     await expect(input).toBeEditable();
     await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByText("private-test-unverified")).toHaveCount(0);
+    await expect(page.getByText("Letzte Antwort", { exact: true })).toHaveCount(
+      1,
+    );
     expect(outbound).toEqual(["question", "steer", "question", "cancel"]);
     await page.getByRole("button", { name: "Jetzt löschen" }).click();
     await expect(open).toBeVisible();

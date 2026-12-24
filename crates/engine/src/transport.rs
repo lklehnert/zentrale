@@ -78,6 +78,21 @@ extern "C" fn zentrale_release(reply: Reply) {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_private_input(
+    id: Text,
+    text: Text,
+    name: Text,
+    size: i64,
+    queued: usize,
+    bytes: i64,
+) -> bool {
+    let (Some(id), Some(text), Some(name)) = (id.read(), text.read(), name.read()) else {
+        return false;
+    };
+    receipt::admit_private(id, text, name, size, queued, bytes)
+}
+
+#[no_mangle]
 extern "C" fn zentrale_file_limit() -> i64 {
     attachments::MAX_FILE
 }

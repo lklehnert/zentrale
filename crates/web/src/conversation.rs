@@ -215,6 +215,8 @@ pub struct Message {
     pub formatted: std::cell::OnceCell<Vec<crate::markdown::Block>>,
     #[serde(skip)]
     pub streaming: bool,
+    #[serde(skip)]
+    pub delivery: Option<crate::private::Delivery>,
     pub id: String,
     pub role: String,
     pub content: String,

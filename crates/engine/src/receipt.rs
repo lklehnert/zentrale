@@ -1,6 +1,6 @@
 //! Durable instructions use the same states in storage, the scheduler and GPUI.
 //! Hosts provide the clock and commit each change together with its message.
-use crate::attachments::valid_id;
+use crate::attachments::{self, valid_id};
 
 pub const MAX_TEXT: usize = 100_000;
 pub const CAPACITY: usize = 100;
@@ -14,6 +14,30 @@ pub fn admit(id: &str, mode: &str, text: &str, files: usize) -> Result<&'static 
         "queue" => Ok("queued"),
         _ => Err("input mode must be steer or queue"),
     }
+}
+
+/// One temporary socket can buffer at most 16 inputs and 25 MiB of
+/// attachment data. The file remains with the host for the life of the turn.
+pub fn admit_private(
+    id: &str,
+    text: &str,
+    name: &str,
+    size: i64,
+    queued: usize,
+    bytes: i64,
+) -> bool {
+    queued < 16
+        && id.len() <= 80
+        && !text.trim().is_empty()
+        && text.len() <= 64_000
+        && match size {
+            -1 => name.is_empty(),
+            0..=attachments::MAX_FILE => {
+                (0..=attachments::MAX_FILE - size).contains(&bytes)
+                    && attachments::filename(name).is_some()
+            }
+            _ => false,
+        }
 }
 
 pub fn validate_answer(status: &str, text: &str) -> Result<(), &'static str> {
@@ -99,6 +123,16 @@ impl<'a> Receipt<'a> {
 #[cfg(test)]
 mod tests {
     use super::{Event::*, *};
+    #[test]
+    fn temporary_budget_includes_queued_bytes() {
+        let max = attachments::MAX_FILE;
+        assert!(admit_private("", &"ü".repeat(32_000), "", -1, 15, max));
+        assert!(admit_private("id", "ok", "a.txt", 7, 1, max - 7));
+        assert!(!admit_private("id", "ok", "a.txt", 7, 1, max - 6));
+        assert!(!admit_private("id", "ok", "../a", 7, 1, 0));
+        assert!(!admit_private("id", "ok", "", -1, 16, 0));
+        assert!(!admit_private("id", "  ", "a", 0, 0, 0));
+    }
 
     #[test]
     fn admission_is_bounded_in_bytes_and_allows_file_only_messages() {

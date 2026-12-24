@@ -103,6 +103,9 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   membership and read-only restrictions. Creating a conversation in GPUI
   creates one independent agent. Private chats have a dedicated socket,
   temporary activity history and no persistent drafts or recovery records.
+  GPUI and the classic view use one Rust session for expiry, steering, file
+  reads, tool results and cancellation. The native server checks the same
+  input limits. A reused response ID only updates its own turn.
   Stream snapshots can arrive before the first GraphQL result. The client
   keeps in-progress text per chat and discards it on verification failure
   or disconnect.

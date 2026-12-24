@@ -866,7 +866,21 @@ impl Render for Workspace {
                 .gap_1()
                 .min_w_0();
             match m.role.as_str() {
-                "user" => row = row.child(message("Du", &m.content, true)),
+                "user" => {
+                    row = row.child(message("Du", &m.content, true));
+                    if let Some(delivery) = &m.delivery {
+                        if let Some((name, _)) = &delivery.file {
+                            row = row.child(format!("Anhang · {name}"));
+                        }
+                        match delivery.status {
+                            "pending" => row = row.child("Wird gesendet …"),
+                            "rejected" => {
+                                row = row.child("Die Nachricht konnte nicht gesendet werden.")
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 "assistant" if !m.content.is_empty() => {
                     let blocks = m
                         .formatted

@@ -1,3 +1,4 @@
+mod view;
 use super::*;
 use crate::{
     browser::{Notify, window},
@@ -35,8 +36,25 @@ impl PrivateChat {
         let owner = id.clone();
         let notify: Rc<dyn Fn(Action)> =
             Rc::new(move |action| sender(Event::Private(id.clone(), action)));
-        let socket =
-            WebSocket::new("/private-chat").map_err(|_| "Privater Chat nicht verfügbar")?;
+        Self::connect(owner, "/private-chat", notify)
+    }
+
+    fn connect(owner: String, path: &str, notify: Rc<dyn Fn(Action)>) -> Result<Self, String> {
+        let url = web_sys::Url::new_with_base(path, &window().location().origin().unwrap())
+            .map_err(|_| "Ungültige Adresse")?;
+        if url.origin() != window().location().origin().unwrap()
+            || !url.pathname().ends_with("/private-chat")
+            || !url.search().is_empty()
+            || !url.hash().is_empty()
+        {
+            return Err("Ungültige Adresse".into());
+        }
+        url.set_protocol(if url.protocol() == "https:" {
+            "wss:"
+        } else {
+            "ws:"
+        });
+        let socket = WebSocket::new(&url.href()).map_err(|_| "Privater Chat nicht verfügbar")?;
         let emit = notify.clone();
         let message = Closure::<dyn Fn(MessageEvent)>::new(move |e: MessageEvent| {
             if let Some(data) = e.data().as_string() {
@@ -143,10 +161,16 @@ impl PrivateChat {
         if self.session.stopping || self.session.model.is_empty() || text.trim().is_empty() {
             return Ok(false);
         }
-        if text.len() > 64000 {
-            return Err("Maximal 64.000 Byte pro privater Nachricht.".into());
-        }
         let id = receipt_id()?;
+        let (name, size) = self.uploads.first().map_or_else(
+            || (String::new(), -1),
+            |u| (u.file.name(), u.file.size() as i64),
+        );
+        if (size >= 0 && !self.session.vm)
+            || !zentrale_engine::receipt::admit_private(&id, &text, &name, size, 0, 0)
+        {
+            return Err("Maximal 64.000 Byte Text und 25 MiB pro Datei.".into());
+        }
         let mut frame =
             json!({"id":id,"type":if self.session.busy{"steer"}else{"question"},"text":text});
         let mut name = None;
@@ -173,8 +197,8 @@ impl PrivateChat {
                 .and_then(|v| v.as_string())
                 .ok_or(FAILED)?;
             let (_, data) = url.split_once(',').ok_or(FAILED)?;
-            name = Some(file.file.name());
-            frame["file"] = json!({"name":name,"data":data});
+            name = Some((file.file.name(), file.file.size() as u64));
+            frame["file"] = json!({"name":file.file.name(),"data":data});
         } else if ready {
             return Ok(false);
         }
@@ -182,6 +206,13 @@ impl PrivateChat {
         self.uploads.clear();
         self.session.sent(&id, text, name);
         Ok(true)
+    }
+
+    fn stop(&mut self) {
+        self.abort_read();
+        if !self.session.stopping && self.send(json!({"type":"cancel"})).is_ok() {
+            self.session.stopping = true;
+        }
     }
 
     fn abort_read(&mut self) {
@@ -262,10 +293,7 @@ impl Workspace {
 
     pub(super) fn stop_private(&mut self) {
         if let Some(p) = &mut self.private {
-            p.abort_read();
-            if !p.session.stopping && p.send(json!({"type":"cancel"})).is_ok() {
-                p.session.stopping = true;
-            }
+            p.stop();
         }
     }
 

@@ -58,6 +58,8 @@ pub enum Update {
     },
     Done {
         #[serde(default)]
+        text: String,
+        #[serde(default)]
         more: bool,
     },
     Retry,
@@ -71,6 +73,11 @@ pub struct Transfer {
     pub mime_type: String,
     pub name: String,
     pub data: String,
+}
+
+pub struct Delivery {
+    pub file: Option<(String, u64)>,
+    pub status: &'static str,
 }
 
 #[derive(Default)]
@@ -87,19 +94,23 @@ pub struct Session {
     pub busy: bool,
     pub stopping: bool,
     pub files: HashMap<String, String>,
+    pub changed: Option<usize>,
+    turn: u64,
 }
 
 impl Session {
-    pub fn sent(&mut self, id: &str, mut content: String, file: Option<String>) {
-        if let Some(name) = file {
-            content.push_str(&format!("\nAnhang · {name}"));
-        }
+    pub fn sent(&mut self, id: &str, content: String, file: Option<(String, u64)>) {
+        self.changed = Some(0);
         self.busy = true;
         self.chat.messages.insert(
             0,
             Message {
                 id: format!("user/{id}"),
                 role: "user".into(),
+                delivery: Some(Delivery {
+                    file,
+                    status: "pending",
+                }),
                 content,
                 ..Default::default()
             },
@@ -107,7 +118,7 @@ impl Session {
     }
 
     fn item(&mut self, role: &str, key: &str) -> &mut Message {
-        let id = format!("{role}/{key}");
+        let id = format!("{role}/{}/{key}", self.turn);
         let messages = &mut self.chat.messages;
         let index = messages.iter().position(|m| m.id == id).unwrap_or_else(|| {
             messages.insert(
@@ -120,10 +131,19 @@ impl Session {
             );
             0
         });
+        self.changed = Some(index);
         &mut messages[index]
     }
 
+    fn delivery(&mut self, id: &str) -> Option<&mut Delivery> {
+        let id = format!("user/{id}");
+        let idx = self.chat.messages.iter().position(|m| m.id == id)?;
+        self.changed = Some(idx);
+        self.chat.messages[idx].delivery.as_mut()
+    }
+
     pub fn receive(&mut self, frame: Update) -> Result<(), &'static str> {
+        self.changed = None;
         match frame {
             Update::Ready {
                 model,
@@ -165,21 +185,16 @@ impl Session {
                 self.effort = effort;
             }
             Update::Accepted { id } => {
-                if self
-                    .chat
-                    .messages
-                    .iter()
-                    .any(|m| m.id == format!("user/{id}"))
-                {
+                if let Some(d) = self.delivery(&id) {
+                    d.status = "accepted";
                     self.busy = true;
                 }
             }
             Update::Rejected { id, more } => {
+                if let Some(d) = self.delivery(&id) {
+                    d.status = "rejected"
+                }
                 self.busy = more;
-                self.item("user", &id)
-                    .content
-                    .push_str("\n· Nicht übernommen");
-                return Err("Diese Nachricht wurde nicht übernommen.");
             }
             Update::Delta { id, text } => {
                 let row = self.item("assistant", &id);
@@ -222,14 +237,75 @@ impl Session {
                 });
             }
             Update::Resuming => self.chat.agent_run_state = None,
-            Update::Done { more } => {
+            Update::Done { more, text } => {
+                // Older servers only attached the verified answer to "done".
+                // A tool or a subsequent input may already precede it in the list.
+                if !text.is_empty() {
+                    let prefix = format!("assistant/{}/", self.turn);
+                    let last = self
+                        .chat
+                        .messages
+                        .iter_mut()
+                        .find(|m| m.id.starts_with(&prefix));
+                    match last {
+                        Some(row) if row.streaming => {
+                            row.streaming = false;
+                            row.formatted.take();
+                            row.content = text;
+                        }
+                        Some(row) if row.content == text => {}
+                        _ => {
+                            self.chat.messages.insert(
+                                0,
+                                Message {
+                                    id: format!("done/{}", self.chat.messages.len()),
+                                    role: "assistant".into(),
+                                    content: text,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+                self.chat.messages.retain(|m| !m.streaming);
+                if !more {
+                    for d in self
+                        .chat
+                        .messages
+                        .iter_mut()
+                        .filter_map(|m| m.delivery.as_mut())
+                        .filter(|d| d.status == "pending")
+                    {
+                        d.status = "accepted";
+                    }
+                }
                 self.chat.agent_run_state = None;
+                self.turn += 1;
                 self.busy = more;
                 self.stopping = false;
             }
             Update::Error => {
                 self.chat.agent_run_state = None;
                 self.chat.messages.retain(|m| !m.streaming);
+                for m in &mut self.chat.messages {
+                    if let Some(d) = m.delivery.as_mut().filter(|d| d.status == "pending") {
+                        d.status = "rejected"
+                    }
+                    for activity in &mut m.activities {
+                        let Some(value) = activity["content"]
+                            .as_str()
+                            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                        else {
+                            continue;
+                        };
+                        let result = value.get("result").unwrap_or(&value);
+                        if result.get("job").unwrap_or(result)["status"] == "running" {
+                            activity["content"] =
+                                Value::String(r#"{"error":"Abgebrochen"}"#.into());
+                        }
+                    }
+                }
+                self.turn += 1;
                 self.busy = false;
                 self.stopping = false;
                 return Err("Antwort abgebrochen oder nicht verfügbar.");
@@ -243,6 +319,37 @@ impl Session {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn failed_preview_cannot_replace_a_prior_turn_or_leave_a_tool_running() {
+        let mut s = Session::default();
+        for update in [
+            json!({"type":"message","id":"same","text":"confirmed"}),
+            json!({"type":"done","text":"confirmed"}),
+            json!({"type":"delta","id":"same","text":"temporary"}),
+            json!({"type":"tool","id":"t","activity":{"content":r#"{"result":{"job":{"status":"running"}}}"#}}),
+        ] {
+            s.receive(serde_json::from_value(update).unwrap()).unwrap()
+        }
+        s.sent("steer", "pending".into(), None);
+        assert!(s.receive(Update::Error).is_err());
+        assert_eq!(s.chat.messages.len(), 3);
+        assert_eq!(
+            s.chat.messages[0].delivery.as_ref().unwrap().status,
+            "rejected"
+        );
+        assert_eq!(
+            s.chat.messages[1].activities[0]["content"],
+            r#"{"error":"Abgebrochen"}"#
+        );
+        assert_eq!(s.chat.messages[2].content, "confirmed");
+        s.receive(Update::Done {
+            more: false,
+            text: "confirmed".into(),
+        })
+        .unwrap();
+        assert_eq!(s.chat.messages.len(), 4);
+    }
+
     #[test]
     fn interleaved_updates_keep_the_order_and_replace_results() {
         let mut s = Session::default();
@@ -274,7 +381,7 @@ mod tests {
             json!({"type":"tool","id":"t","activity":{"name":"run_code","content":"running"}}),
         ))
         .unwrap();
-        s.sent("2", "change".into(), Some("params.txt".into()));
+        s.sent("2", "change".into(), Some(("params.txt".into(), 3)));
         s.receive(event(json!({"type":"message","id":"a","text":"Start"})))
             .unwrap();
         s.receive(event(
@@ -288,7 +395,17 @@ mod tests {
         assert_eq!(s.chat.messages[2].content, "Start");
         assert!(!s.chat.messages[2].streaming && s.chat.messages[2].formatted.get().is_none());
         assert_eq!(s.chat.messages[1].activities[0]["content"], "result");
-        assert!(s.chat.messages[0].content.contains("params.txt"));
+        assert_eq!(
+            s.chat.messages[0]
+                .delivery
+                .as_ref()
+                .unwrap()
+                .file
+                .as_ref()
+                .unwrap()
+                .0,
+            "params.txt"
+        );
         assert!(s.chat.agent.is_none());
         s.receive(event(
             json!({"type":"file","file":{"name":"out","data":"YWJj"}}),

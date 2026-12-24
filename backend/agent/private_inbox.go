@@ -1,9 +1,16 @@
 package agent
 
+/*
+#include "libzentrale_engine.h"
+#include <stdbool.h>
+#include <stdint.h>
+bool zentrale_private_input(_GoString_,_GoString_,_GoString_,int64_t,size_t,int64_t);
+*/
+import "C"
+
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 
 	"github.com/lklehnert/zentrale/codexproxy"
@@ -28,19 +35,17 @@ func NewPrivateInbox() *PrivateInbox {
 }
 
 func (in *PrivateInbox) Submit(id, text string, file *PrivateFile) bool {
-	if strings.TrimSpace(text) == "" || len(text) > 64000 || len(id) > 80 {
-		return false
+	name, size := "", -1
+	if file != nil {
+		name, size = file.Name, len(file.Data)
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if len(in.pending) >= 16 {
+	if !C.zentrale_private_input(id, text, name, C.int64_t(size), C.size_t(len(in.pending)), C.int64_t(in.bytes)) {
 		return false
 	}
 	if file != nil {
-		if len(file.Name) > 1024 || int64(in.bytes+len(file.Data)) > int64(MaxAttachmentBytes) {
-			return false
-		}
-		in.bytes += len(file.Data)
+		in.bytes += size
 	}
 	in.pending = append(in.pending, privateInput{id: id, token: NewID(), text: text, file: file})
 	select {
