@@ -1067,6 +1067,7 @@ impl Render for Workspace {
                                     .text_color(rgb(MUTED))
                                     .child(file.size_label()),
                             )
+                            .children(self.draft_preview(file, cx))
                             .child(button("Entfernen", false, cx, move |this| {
                                 if let Some(p) = &mut this.private {
                                     if owner == p.owner && !p.locked() {

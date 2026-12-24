@@ -172,6 +172,7 @@ pub enum Preview {
     Image(&'static str),
     Text,
     Pdf,
+    Gaeb,
     Office(&'static str),
 }
 
@@ -188,11 +189,15 @@ impl Attachment {
     // Inline image and text display uses the detected type. Office files
     // always go through the isolated converter, even when labeled as ZIP.
     pub fn preview(&self, private: bool) -> Option<Preview> {
-        match self.mime_type.split(';').next()?.trim() {
+        Self::kind(&self.name, &self.mime_type, private)
+    }
+    pub fn kind(name: &str, mime: &str, private: bool) -> Option<Preview> {
+        match mime.split(';').next()?.trim() {
             "image/png" => Some(Preview::Image("image/png")),
             "image/jpeg" => Some(Preview::Image("image/jpeg")),
             "image/gif" => Some(Preview::Image("image/gif")),
             "image/webp" => Some(Preview::Image("image/webp")),
+            mime if crate::gaeb::matches(name, mime) => Some(Preview::Gaeb),
             // The embedded PDF viewer has its own persistent history.
             "application/pdf" if !private => Some(Preview::Pdf),
             mime if mime.starts_with("text/")
@@ -203,7 +208,7 @@ impl Attachment {
             {
                 Some(Preview::Text)
             }
-            _ if !private => office_editor(&self.name).map(Preview::Office),
+            _ if !private => office_editor(name).map(Preview::Office),
             _ => None,
         }
     }
@@ -515,6 +520,14 @@ mod tests {
             );
             assert_eq!(file("application/zip").preview(private), None);
             assert_eq!(file("").preview(private), None);
+            assert_eq!(
+                Attachment::kind("Angebot.x84", "text/plain", private),
+                Some(Preview::Gaeb)
+            );
+            assert_eq!(
+                Attachment::kind("Angebot.x84.html", "text/html", private),
+                Some(Preview::Text)
+            );
         }
         let workbook = Attachment {
             name: "Tabelle.XLSX".into(),

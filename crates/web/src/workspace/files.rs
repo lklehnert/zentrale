@@ -1,7 +1,9 @@
 use super::*;
 use crate::browser::window;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{RequestInit, RequestRedirect, Response, UrlSearchParams, js_sys::Uint8Array};
+use web_sys::{
+    File, RequestInit, RequestRedirect, Response, Url, UrlSearchParams, js_sys::Uint8Array,
+};
 
 // Decode at most 192 KiB, even when the file is a large log.
 const LIMIT: usize = 192 * 1024;
@@ -15,80 +17,144 @@ fn text(bytes: &[u8], truncated: bool) -> String {
     content
 }
 
-fn private_text(data: &str) -> Option<String> {
-    let slice = data.get(..data.len().min(LIMIT / 3 * 4))?;
-    let raw = window().atob(slice).ok()?;
-    let bytes = raw.chars().map(|c| c as u8).collect::<Vec<_>>();
-    Some(text(&bytes, data.len() > slice.len()))
+enum Source {
+    Delivered(String),
+    Draft(File),
+    Private(String),
 }
 
-async fn read_text(path: &str) -> Option<String> {
-    let options = RequestInit::new();
-    options.set_redirect(RequestRedirect::Error);
-    let response: Response = JsFuture::from(window().fetch_with_str_and_init(path, &options))
-        .await
-        .ok()?
-        .dyn_into()
-        .ok()?;
-    if !response.ok() {
-        return None;
+struct LocalUrl(String);
+
+impl Drop for LocalUrl {
+    fn drop(&mut self) {
+        let _ = Url::revoke_object_url(&self.0);
     }
-    let bytes = Uint8Array::new(&JsFuture::from(response.array_buffer().ok()?).await.ok()?);
-    Some(text(
-        &bytes.subarray(0, LIMIT as u32).to_vec(),
-        bytes.length() as usize > LIMIT,
-    ))
 }
 
-impl Workspace {
-    pub(super) fn preview_file(&self, owner: &str, id: &str, name: &str, kind: Preview) {
-        let data = match &self.private {
-            Some(chat) if chat.owner == owner => {
-                let Some(data) = chat.session.files.get(id) else {
-                    return;
-                };
-                Some(data)
+impl Source {
+    fn url(&self, kind: Preview) -> Option<String> {
+        match self {
+            Self::Delivered(path) => Some(path.clone()),
+            Self::Draft(file) => {
+                let url = Url::create_object_url_with_blob(file).ok()?;
+                release_on_close(LocalUrl(url.clone()));
+                Some(url)
             }
-            None if valid_id(owner) && valid_id(id) => None,
-            _ => return,
+            Self::Private(data) => match kind {
+                Preview::Image(mime) => Some(format!("data:{mime};base64,{data}")),
+                _ => None,
+            },
+        }
+    }
+
+    async fn read(self, limit: usize) -> Option<(Vec<u8>, bool)> {
+        let promise = match self {
+            Self::Private(data) => {
+                let slice = data.get(..data.len().min(limit.div_ceil(3) * 4))?;
+                let raw = window().atob(slice).ok()?;
+                let mut bytes = raw
+                    .chars()
+                    .map(|c| c as u8)
+                    .take(limit + 1)
+                    .collect::<Vec<_>>();
+                let truncated = data.len() > slice.len() || bytes.len() > limit;
+                bytes.truncate(limit);
+                return Some((bytes, truncated));
+            }
+            Self::Draft(file) => file
+                .slice_with_f64_and_f64(0., (limit + 1) as f64)
+                .ok()?
+                .array_buffer(),
+            Self::Delivered(path) => {
+                let options = RequestInit::new();
+                options.set_redirect(RequestRedirect::Error);
+                let response: Response =
+                    JsFuture::from(window().fetch_with_str_and_init(&path, &options))
+                        .await
+                        .ok()?
+                        .dyn_into()
+                        .ok()?;
+                if !response.ok() {
+                    return None;
+                }
+                response.array_buffer().ok()?
+            }
         };
+        let bytes = Uint8Array::new(&JsFuture::from(promise).await.ok()?);
+        Some((
+            bytes.subarray(0, limit as u32).to_vec(),
+            bytes.length() as usize > limit,
+        ))
+    }
+
+    fn show(self, name: &str, kind: Preview) {
         let panel = Form::new(name, "Schließen", "", json!({}));
-        let path = format!("/attachments/{owner}/{id}");
         match kind {
-            Preview::Image(mime) => {
-                let image = panel.preview("img");
-                let src = match data {
-                    Some(encoded) => format!("data:{mime};base64,{encoded}"),
-                    None => path,
-                };
-                let _ = image.set_attribute("alt", name);
-                let _ = image.set_attribute("src", &src);
-            }
-            Preview::Text => {
-                let output = panel.preview("pre");
-                if let Some(data) = data {
-                    output.set_text_content(Some(private_text(data).as_deref().unwrap_or(ERROR)));
+            Preview::Image(_) | Preview::Pdf => {
+                let Some(url) = self.url(kind) else { return };
+                if kind == Preview::Pdf {
+                    let params = UrlSearchParams::new().unwrap();
+                    params.set("file", &url);
+                    let frame = panel.preview("iframe");
+                    let _ = frame.set_attribute("title", name);
+                    let _ = frame.set_attribute(
+                        "src",
+                        &format!("/pdfjs/web/viewer.html?{}", params.to_string()),
+                    );
                 } else {
-                    output.set_text_content(Some("Wird geladen …"));
-                    spawn_local(async move {
-                        let value = read_text(&format!("{path}?download=1")).await;
-                        if output.is_connected() {
-                            output.set_text_content(Some(value.as_deref().unwrap_or(ERROR)));
-                        }
-                    });
+                    let image = panel.preview("img");
+                    let _ = image.set_attribute("alt", name);
+                    let _ = image.set_attribute("src", &url);
                 }
             }
-            Preview::Pdf if data.is_none() => {
-                let params = UrlSearchParams::new().unwrap();
-                params.set("file", &format!("{path}?download=1"));
-                let frame = panel.preview("iframe");
-                let _ = frame.set_attribute("title", name);
-                let _ = frame.set_attribute(
-                    "src",
-                    &format!("/pdfjs/web/viewer.html?{}", params.to_string()),
-                );
+            Preview::Text | Preview::Gaeb => {
+                let output = if kind == Preview::Text {
+                    panel.preview("pre")
+                } else {
+                    let host = panel.preview("div");
+                    host.set_class_name("preview activity");
+                    host
+                };
+                output.set_text_content(Some("Wird geladen …"));
+                let name = name.to_owned();
+                spawn_local(async move {
+                    let data = self
+                        .read(if kind == Preview::Text {
+                            LIMIT
+                        } else {
+                            20 * 1024 * 1024
+                        })
+                        .await;
+                    if !output.is_connected() {
+                        return;
+                    }
+                    if let Some((bytes, truncated)) = data {
+                        if kind == Preview::Text {
+                            output.set_text_content(Some(&text(&bytes, truncated)));
+                            return;
+                        }
+                        if !truncated
+                            && let Ok(viewer) = crate::gaeb::GaebViewer::new(
+                                output.clone(),
+                                &name,
+                                &bytes,
+                                true,
+                                None,
+                            )
+                        {
+                            release_on_close(viewer);
+                            return;
+                        }
+                    }
+                    output.set_text_content(Some(ERROR));
+                });
             }
-            Preview::Office(editor) if data.is_none() => {
+            Preview::Office(editor) => {
+                let source = match self {
+                    Self::Delivered(path) => path.into(),
+                    Self::Draft(file) => file.into(),
+                    Self::Private(_) => return,
+                };
                 let frame = panel
                     .preview("iframe")
                     .unchecked_into::<web_sys::HtmlIFrameElement>();
@@ -123,17 +189,57 @@ impl Workspace {
                     },
                 );
                 if let Ok(viewer) = result {
-                    viewer.open(name.into(), format!("{path}?download=1").into());
-                    let release = Closure::once_into_js(move || {
-                        forms::panel().set_onclose(None);
-                        drop(viewer);
-                    });
-                    forms::panel().set_onclose(Some(release.unchecked_ref()));
+                    viewer.open(name.into(), source);
+                    release_on_close(viewer);
                 } else {
                     forms::close();
                 }
             }
-            Preview::Pdf | Preview::Office(_) => {}
         }
+    }
+}
+
+fn release_on_close(viewer: impl 'static + Sized) {
+    let release = Closure::once_into_js(move || {
+        forms::panel().set_onclose(None);
+        drop(viewer);
+    });
+    forms::panel().set_onclose(Some(release.unchecked_ref()));
+}
+
+impl Workspace {
+    pub(super) fn preview_file(&self, owner: &str, id: &str, name: &str, kind: Preview) {
+        let source = match &self.private {
+            Some(chat) if chat.owner == owner => {
+                let Some(data) = chat.session.files.get(id) else {
+                    return;
+                };
+                Source::Private(data.clone())
+            }
+            None if valid_id(owner) && valid_id(id) => {
+                let query = if matches!(kind, Preview::Image(_)) {
+                    ""
+                } else {
+                    "?download=1"
+                };
+                Source::Delivered(format!("/attachments/{owner}/{id}{query}"))
+            }
+            _ => return,
+        };
+        source.show(name, kind);
+    }
+    pub(super) fn draft_preview(
+        &self,
+        upload: &Upload,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let file = upload.file.clone();
+        let kind = Attachment::kind(&file.name(), &file.type_(), self.private.is_some())?;
+        let owner = self.private.as_ref().map(|chat| chat.owner.clone());
+        Some(button("Ansehen", false, cx, move |w| {
+            if w.private.as_ref().map(|chat| &chat.owner) == owner.as_ref() {
+                Source::Draft(file.clone()).show(&file.name(), kind)
+            }
+        }))
     }
 }

@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { readGaeb } from "../src/gaeb/read";
 import { hasGaebRoot, previewType } from "../src/file-preview-type";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
@@ -57,41 +56,13 @@ function dFile(phase: string) {
   );
 }
 
-test("D86 permits a T0 preamble and an empty tenth-of-cent field", () => {
-  const lines = [
-    record("T0", {}, 1),
-    record("70", { 2: "Export" }, 2),
-    record("T1", { 2: "Hinweis" }, 3),
-    record("T9", {}, 4),
-    record("00", { 10: "86L", 62: "1122PPP0090" }, 5),
-    record("21", { 2: "0202001", 23: "00000950000", 34: "m\xfc" }, 6),
-    record("23", { 2: "0202001", 12: "0000000900", 24: "000000855000" }, 7),
-    record("25", { 2: "Aushub" }, 8),
-    record("26", { 5: "Aushub f\x81r Baugrube" }, 9),
-    record("99", { 2: "000000855000", 21: "1900", 25: "000001017450" }, 10),
-  ];
-  const parse = (rows: string[]) =>
-    readGaeb(Buffer.from(rows.join("\r\n"), "latin1"));
+// Native parser tests in crates/web/src/gaeb/tests.rs cover exact decimal
+// strings, fixed-width preambles, CP850, RTF, nesting and invalid records.
+test("D86 and the early exchange phases are previewable", () => {
   expect(previewType("Beispiel.D86")).toBe("gaeb");
-  expect(parse(lines)).toMatchObject({
-    phase: "86",
-    net: "0000008550.00",
-    vat: "19.00",
-    gross: "0000010174.50",
-    entries: [
-      {
-        oz: "02.02.001",
-        title: "Aushub",
-        description: "Aushub für Baugrube",
-        unit: "m³",
-        price: "00000009.00",
-        amount: "0000008550.00",
-      },
-    ],
-  });
-  expect(() => parse(lines.filter((row) => !row.startsWith("T9")))).toThrow();
-  expect(() => parse(["70bad", ...lines.slice(4)])).toThrow();
-  expect(() => parse([lines[0], "70bad", ...lines.slice(2)])).toThrow();
+  for (const phase of ["81", "82", "83"])
+    for (const prefix of ["D", "P", "X"])
+      expect(previewType("a." + prefix + phase, "text/plain")).toBe("gaeb");
 });
 
 function pFile(phase: string) {
@@ -108,41 +79,6 @@ function pFile(phase: string) {
     [Langtext]{\\rtf1\\ansi Abbauen.\\par Entsorgen.}[end]#end[Beschreibung]
     #end[Position]#end[LVBereich]#end[LV]#end[Vergabe]#end[GAEB]9|15`);
 }
-for (const phase of ["81", "82", "83"]) {
-  test(
-    "GAEB 90 and 2000 retain addresses, nested item numbers, and text in DA " +
-      phase,
-    () => {
-      for (const prefix of ["D", "P", "X"])
-        expect(previewType("a." + prefix + phase, "text/plain")).toBe("gaeb");
-      const d = readGaeb(dFile(phase));
-      expect(d.phase).toBe(phase);
-      expect(d.parties[1].names).toEqual(["Müller GmbH"]);
-      expect(d.entries[2]).toMatchObject({
-        oz: "01.02.0010A",
-        title: "Wände einrüsten",
-        qty: "00000012.500",
-        unit: "m²",
-        description: "Anschlüsse schützen.",
-      });
-      if (phase === "82")
-        expect(d.entries[2]).toMatchObject({
-          price: "00000012.340",
-          amount: "0000000154.25",
-        });
-      else expect(d.entries[2].price).toBeUndefined();
-      const p = readGaeb(pFile(phase));
-      expect(p.phase).toBe(phase);
-      expect(p.parties[0].address).toEqual(["Talweg 7", "01234 Musterstadt"]);
-      expect(p.entries[1]).toMatchObject({
-        oz: "01.0010",
-        title: "Zäune",
-        description: "Abbauen.\nEntsorgen.",
-      });
-    },
-  );
-}
-
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <GAEB xmlns="http://www.gaeb.de/GAEB_DA_XML/DA82/3.3">
  <GAEBInfo><Version>3.3</Version><Date>2026-03-08</Date></GAEBInfo>

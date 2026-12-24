@@ -17,6 +17,7 @@ import {
   FullscreenDownload,
   FullscreenLoading,
 } from "./fullscreen-dialog";
+import { loadRust } from "./rust";
 import { fileError, useFileDownload } from "./file-download";
 import { ImagePreviewContent } from "./image-preview";
 import { CodePreview } from "./code-preview";
@@ -124,6 +125,42 @@ export function ConversationFiles({
   );
 }
 
+function GaebPreview({ name, bytes }: { name: string; bytes: Uint8Array }) {
+  const { t, numberLocale } = useI18n();
+  const translate = useEffectEvent((label: string) => t(label));
+  const host = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let viewer: { free(): void } | undefined;
+    loadRust()
+      .then(({ GaebViewer }) => {
+        if (!cancelled && host.current)
+          viewer = new GaebViewer(
+            host.current,
+            name,
+            bytes,
+            numberLocale === "de-DE",
+            translate,
+          );
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      viewer?.free();
+    };
+  }, [name, bytes, numberLocale]);
+  return failed ? (
+    <p role="alert" className="p-4 text-sm text-danger">
+      {t("Diese GAEB-Datei ist ungültig oder wird nicht unterstützt.")}
+    </p>
+  ) : (
+    <div ref={host} />
+  );
+}
+
 function FilePreviewDialog({
   path,
   line,
@@ -143,7 +180,7 @@ function FilePreviewDialog({
   const format = attachment?.format ?? previewType(path);
   const name = attachment?.name ?? path.split("/").at(-1) ?? path;
   const [preview, setPreview] = useState<{
-    gaeb?: ReactNode;
+    gaeb?: Uint8Array;
     text?: string;
     image?: string;
     error?: string;
@@ -171,19 +208,8 @@ function FilePreviewDialog({
           return;
         }
       }
-      const [{ GaebPreview, readGaeb }, bytes] = await Promise.all([
-        import("./gaeb/preview"),
-        file.arrayBuffer(),
-      ]);
-      if (request.signal.aborted) return;
-      try {
-        const document = readGaeb(new Uint8Array(bytes));
-        setPreview({ gaeb: <GaebPreview document={document} name={name} /> });
-      } catch {
-        setPreview({
-          error: "Diese GAEB-Datei ist ungültig oder wird nicht unterstützt.",
-        });
-      }
+      const bytes = await file.arrayBuffer();
+      if (!request.signal.aborted) setPreview({ gaeb: new Uint8Array(bytes) });
     }
     void (async () => {
       try {
@@ -283,7 +309,7 @@ function FilePreviewDialog({
         ) : image ? (
           <ImagePreviewContent name={name} src={image} />
         ) : preview.gaeb ? (
-          preview.gaeb
+          <GaebPreview name={name} bytes={preview.gaeb} />
         ) : preview.text === "" ? (
           <p className="p-4 text-sm text-muted">{t("Leere Datei.")}</p>
         ) : preview.text !== undefined ? (

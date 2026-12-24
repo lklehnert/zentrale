@@ -171,7 +171,11 @@ Both clients use the Rust Office session controller and a local converter.
 Only the sandboxed, read-only editor frame receives the converted document.
 Private files stay on the owning socket. HTML and SVG appear as text, and
 PDF and Office files are available for download only.
-Use the full UI for GAEB previews and advanced administration.
+The same Rust viewer opens GAEB 90, 2000 and DA XML files in both interfaces.
+GPUI can preview a draft before sending it. Private GAEB previews use only local data.
+It parses prices as decimal text and rebuilds a restricted set of text and
+image elements. Private sessions never send a file to a viewer service.
+Use the full UI for advanced administration.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Removing the classic client requires matching its remaining
 workflows, including keyboard use, mobile layout and English localization.

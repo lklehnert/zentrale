@@ -138,11 +138,18 @@ try {
     mimeType: "application/octet-stream",
     buffer: workbook(),
   };
+  const bill = {
+    name: "Preise.X84",
+    mimeType: "application/xml",
+    buffer: Buffer.from(
+      '<GAEB><Award><DP>84</DP><AwardInfo><Cur>EUR</Cur></AwardInfo><BoQ><BoQInfo><Name>Ausbau</Name></BoQInfo><BoQBody><Itemlist><Item RNoPart="1"><Qty>1.0</Qty><IT>121.49</IT><Description><OutlTxt>Wände</OutlTxt><DetailTxt><p><strong>Innenputz</strong><img src="https://example.test/never"/></p></DetailTxt></Description></Item></Itemlist></BoQBody></BoQ></Award></GAEB>',
+    ),
+  };
   // The text area is visible just before the first canvas frame is drawn.
   await expect(async () => {
     const chooser = page.waitForEvent("filechooser", { timeout: 1500 });
     await page.mouse.click(336, 684, { delay: 75 });
-    await (await chooser).setFiles(file);
+    await (await chooser).setFiles([file, bill]);
   }).toPass({ timeout: 10000 });
 
   // The new-chat action is drawn on GPUI's canvas.
@@ -356,6 +363,15 @@ try {
     mimeType: "text/plain",
     buffer: Buffer.from("abc"),
   });
+  await expect(async () => {
+    await click(981, 589);
+    await expect(page.locator("#controls pre")).toHaveText("abc", {
+      timeout: 1200,
+    });
+  }).toPass({ timeout: 8000 });
+  expect(sent).toHaveLength(1);
+  expect(uploads).toHaveLength(0);
+  await page.keyboard.press("Escape");
   await draft.fill("change");
   await draft.press("Enter");
   await expect
@@ -401,6 +417,32 @@ try {
     });
   }).toPass({ timeout: 8000 });
   expect(outbound).toEqual([]);
+  await page.keyboard.press("Escape");
+  const privateReads = [];
+  const fileRequest = (r) => {
+    if (r.url().includes("/attachments/")) privateReads.push(r.url());
+  };
+  page.on("request", fileRequest);
+  deliver({
+    type: "file",
+    file: {
+      name: bill.name,
+      mimeType: bill.mimeType,
+      data: bill.buffer.toString("base64"),
+    },
+  });
+  await expect(async () => {
+    await page.mouse.move(640, 350);
+    await page.mouse.wheel(0, 1200);
+    await click(320, 578);
+    await expect(page.locator("#controls .gaeb")).toContainText("Innenputz", {
+      timeout: 1200,
+    });
+  }).toPass({ timeout: 8000 });
+  await expect(page.locator("#controls img")).toHaveCount(0);
+  expect(outbound).toEqual([]);
+  expect(privateReads).toEqual([]);
+  page.off("request", fileRequest);
   await page.keyboard.press("Escape");
   await expect(async () => {
     await click(1062, 33);
@@ -749,9 +791,9 @@ try {
   expect(receipt.data?.submitInput.id).toBeTruthy();
   await expect(draft).toHaveValue("");
   const { attachmentIds } = response.request().postDataJSON().variables;
-  expect(attachmentIds).toHaveLength(1);
+  expect(attachmentIds).toHaveLength(2);
   const path = "/attachments/" + first.id + "/" + attachmentIds[0];
-  expect(uploads).toHaveLength(1);
+  expect(uploads).toHaveLength(2);
   expect(uploads[0].pathname).toBe(path);
   expect(uploads[0].searchParams.get("name")).toBe(file.name);
   // The receipt confirms submission. The worker appends to history asynchronously.
@@ -768,6 +810,7 @@ try {
     )
     .toEqual([
       { id: attachmentIds[0], name: file.name, size: file.buffer.length },
+      { id: attachmentIds[1], name: bill.name, size: bill.buffer.length },
     ]);
   const download = await page.request.get(path + "?download=1");
   expect(download.ok()).toBe(true);
@@ -826,6 +869,16 @@ try {
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(frame).toHaveCount(0);
+    const gaeb = page.getByRole("table", { name: "Leistungsverzeichnis" });
+    await expect(async () => {
+      await click(326, 257);
+      await expect(gaeb).toBeVisible({ timeout: 1200 });
+    }).toPass({ timeout: 10000 });
+    await expect(gaeb).toContainText("121,49 €");
+    await expect(gaeb.locator("strong")).toHaveText("Innenputz");
+    await expect(gaeb.locator("img")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(gaeb).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 809 });
   }
   // Old links resolve through membership checks, then use the same chat and

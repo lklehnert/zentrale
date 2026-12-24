@@ -1,0 +1,37 @@
+.gaeb{margin:auto;box-sizing:border-box;max-width:64rem;padding:clamp(12px,3vw,32px);font:14px/1.5 system-ui;overflow-wrap:anywhere;user-select:text;font-variant-numeric:tabular-nums}
+.gaeb h2,.gaeb h3,.gaeb p{margin:0;font:inherit}
+.gaeb h2{font-size:19px;font-weight:600}
+.gaeb address,.gaeb-text{font-style:normal;white-space:pre-line;overflow:auto}
+.gaeb small,.gaeb header>p{display:block;opacity:.76}
+.gaeb-flow{display:flex;flex-wrap:wrap;gap:12px 28px}
+.gaeb-flow:not(:empty),.gaeb>small{margin-top:16px}
+.gaeb-flow>div{flex:1 1 11rem;min-width:0}
+.gaeb-bar,.gaeb-bar>div{display:flex;align-items:center;gap:5px}
+.gaeb-bar{position:sticky;top:0;z-index:2;background:var(--color-background,#fff);padding:6px 0;margin-top:16px}
+.gaeb-bar>div,.gaeb-bar h3,.gaeb-bar input{flex:1;min-width:0}
+.gaeb-bar h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
+.gaeb-bar input[hidden]{display:none!important}
+.gaeb .gaeb-bar input{width:auto;margin:0;padding:8px}
+.gaeb-bar span{margin-left:auto}
+.gaeb button{color:inherit;background:transparent;cursor:pointer;min-height:36px;border:0;padding:4px 8px;font:inherit}
+.gaeb-bar button{font-size:22px;min-width:36px;border-radius:6px}
+.gaeb button:hover,.gaeb td.gaeb-group{background:color-mix(in srgb,currentColor 6%,transparent)}
+.gaeb section{overflow:auto}
+.gaeb table{width:100%;border-collapse:collapse;font-size:14px}
+.gaeb th,.gaeb td{padding:9px 7px;text-align:right;vertical-align:top}
+.gaeb th,.gaeb tbody{border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.gaeb th:first-child,.gaeb td:first-child,.gaeb .gaeb-title{text-align:left}
+.gaeb .gaeb-title{width:45%}
+.gaeb-title button{text-align:left;width:100%;display:block;padding:0;min-height:28px}
+.gaeb-title button:after{content:"⌄";float:right;opacity:.65}
+.gaeb-title button[aria-expanded=true]:after{transform:rotate(180deg)}
+.gaeb-title button[aria-expanded=true],.gaeb-group{font-weight:550}
+.gaeb-group>span:nth-child(2){float:right;margin-left:10px}
+.gaeb-text table{width:auto}
+.gaeb-text table :is(td,th){border:1px solid;padding:5px}
+.gaeb strong,.gaeb-bold{font-weight:700}
+.gaeb-italic{font-style:italic}
+.gaeb-underline{text-decoration:underline}
+.gaeb ol,.gaeb ul{padding-left:22px;list-style:revert}
+.gaeb img{max-height:20rem;max-width:100%;object-fit:contain}
+@media(max-width:640px){.gaeb table{font-size:12px}.gaeb td,.gaeb th{padding:7px 3px}.gaeb .gaeb-title{width:auto;font-size:14px}.gaeb td:last-child:not(:first-child){white-space:nowrap}}
