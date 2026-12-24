@@ -182,12 +182,12 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 6 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 7 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 through 5 in a transaction. Retention and
+row. The server upgrades schemas 2 through 6 in a transaction. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per
@@ -197,7 +197,10 @@ The migration converts historical membership arrays once into typed invitations
 and removes the arrays. Only the owner can list recipients. An invitation to a
 shared filesystem applies to the conversations using it. Changes and revocations
 update the affected grants in the same transaction. Normal metadata writes can
-no longer grant access. Schema 5 upgrades preserve per-conversation revocations.
+no longer grant access. Upgrades from schemas 5 and 6 preserve per-conversation revocations.
+When a shared environment contains chats, only the rights common to all
+of them permit operations on it. Invitations seed new conversations and
+support empty environments. They cannot reopen an existing conversation.
 Older links and paginated lists select only conversations visible to the caller.
 A terminal, editor, preview or direct file download in a legacy shared filesystem
 can expose files from all of its chats. These operations require write access

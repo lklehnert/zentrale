@@ -495,8 +495,11 @@ func TestSharedEnvironmentRequiresAllConversationGrants(t *testing.T) {
 		check("member", "b", false)
 		check("member", "", false)
 		check("u", "a", true)
-		if _, access, err := store.ConversationHeader("member", "b", "g"); err != nil || !access.CanWrite() {
-			t.Fatal(access, err)
+		if _, access, err := store.AgentAccess("member", "b", false); err != nil || !access.CanWrite() {
+			t.Fatal("lost individual grant", access, err)
+		}
+		if _, access, err := store.ConversationHeader("member", "b", "g"); err != nil || access.Permission != "reader" || access.CanWrite() {
+			t.Fatal("composer offers shell access despite missing shared rights", access, err)
 		}
 	}
 	agent, _, err := store.ConversationHeader("member", "", "g")
@@ -509,5 +512,80 @@ func TestSharedEnvironmentRequiresAllConversationGrants(t *testing.T) {
 		if err != nil || len(page) != 1 || page[0]["id"] != want || store.ReadQueryCount()-before != 1 {
 			t.Fatal(page, err)
 		}
+	}
+}
+
+func TestWorkspaceRightsFollowChatGrantsAcrossUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v6.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { store.Close() }()
+	if _, err := store.db.Exec(`
+        INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','team','{"id":"team","ownerId":"owner"}');
+        INSERT INTO conversation_recipients VALUES ('team','u','editor');
+        INSERT INTO conversations(kind,id,parent_id,data) VALUES
+          ('agent','a','team','{"id":"a","projectId":"team","role":"main"}'),
+          ('agent','b','team','{"id":"b","projectId":"team","role":"main"}');
+        UPDATE conversation_grants SET permission='reader' WHERE conversation_id='a' AND user_id='u';
+        PRAGMA user_version=6;`); err != nil {
+		t.Fatal(err)
+	}
+	open := func() {
+		t.Helper()
+		store.Close()
+		reopened, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store = reopened
+	}
+	check := func(want string) {
+		t.Helper()
+		start := store.ReadQueryCount()
+		group, access, err := store.AgentAccess("u", "b", true)
+		if group != "team" || access.Permission != want || (want == "" && !errors.Is(err, sql.ErrNoRows)) || (want != "" && err != nil) || store.ReadQueryCount()-start != 1 {
+			t.Fatal("wrong file access", group, access, err)
+		}
+		_, access, _, err = store.WorkspaceForUser("u", "team", false)
+		if access.Permission != want || (err == nil) != (want != "") {
+			t.Fatal("wrong metadata access", access, err)
+		}
+		rows, err := store.UserProjects("u", 10, 0, []string{"id"})
+		if err != nil || (len(rows) > 0) != (want != "") || len(rows) > 0 && rows[0]["permission"] != want {
+			t.Fatal("wrong listing", rows, err)
+		}
+		if _, access, err = store.AgentAccess("u", "b", false); err != nil || access.Permission != "editor" {
+			t.Fatal("lost access to transcript", access, err)
+		}
+		if _, access, err = store.AgentAccess("u", "a", false); access.Permission != want || (err == nil) != (want != "") {
+			t.Fatal("wrong individual permission", access, err)
+		}
+	}
+	open()
+	check("reader")
+	if _, err := store.db.Exec("DELETE FROM conversation_grants WHERE conversation_id='a' AND user_id='u'"); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if err := store.Patch("project", "team", map[string]any{"ownerId": "next", "name": "renamed"}); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	open()
+	check("")
+	if group, access, err := store.AgentAccess("next", "b", true); err != nil || group != "team" || access.Permission != "owner" {
+		t.Fatal(access, err)
+	}
+	if _, _, err := store.AgentAccess("owner", "b", true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("old owner still has access", err)
+	}
+	// No original invitation is needed for an actual grant to count.
+	if _, err := store.db.Exec("INSERT INTO conversation_grants VALUES ('a','direct','reader'),('b','direct','editor')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, access, err := store.AgentAccess("direct", "b", true); err != nil || access.Permission != "reader" {
+		t.Fatal("wrong common permission", access, err)
 	}
 }

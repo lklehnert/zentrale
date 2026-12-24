@@ -20,7 +20,7 @@ type schemaPlan struct {
 	DDL, ImportGrants, ExportThreads, Seed, Environment string
 	Upgrades                                            map[int]struct{ Before, After string }
 	Tables                                              []string
-	Validate, Choice                                    string
+	Validate, Choice, Access, Header                    string
 	Sources                                             []struct {
 		Name, Target string
 		Duck         bool

@@ -28,6 +28,20 @@ func (i *Instance) WorkspaceForUser(user, id string, includeDeleting bool) (doma
 	return p, access, deleting, err
 }
 
+// AgentAccess does not load the transcript or decode agent settings on
+// every event. Shared operations require a grant for every affected chat.
+func (i *Instance) AgentAccess(user, agent string, shared bool) (string, ConversationAccess, error) {
+	var group string
+	var access ConversationAccess
+	var permission sql.NullString
+	err := i.readDB().QueryRow(layout.Access, user, agent, shared).Scan(&group, &permission, &access.Archived)
+	if err == nil && !permission.Valid {
+		err = sql.ErrNoRows
+	}
+	access.Permission = permission.String
+	return group, access, err
+}
+
 func (i *Instance) EnvironmentAccess(user, group, agent string) (ConversationAccess, error) {
 	var access ConversationAccess
 	err := i.readDB().QueryRow(layout.Environment, user, group, agent).Scan(&access.Permission, &access.Archived)
@@ -36,8 +50,11 @@ func (i *Instance) EnvironmentAccess(user, group, agent string) (ConversationAcc
 
 func (i *Instance) HasRecipients(id string, editorsOnly bool) (bool, error) {
 	var shared bool
-	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_recipients
-        WHERE group_id=? AND (permission='editor' OR NOT ?))`, id, editorsOnly).Scan(&shared)
+	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversations a
+        JOIN conversation_grants g ON g.conversation_id=a.id
+        WHERE a.kind='agent' AND a.parent_id=?1 AND g.permission<>'owner' AND (g.permission='editor' OR NOT ?2)
+        UNION ALL SELECT 1 FROM conversation_recipients
+        WHERE group_id=?1 AND (permission='editor' OR NOT ?2))`, id, editorsOnly).Scan(&shared)
 	return shared, err
 }
 
@@ -99,17 +116,8 @@ func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, Co
 	if user == "" || (id == "" && legacy == "") {
 		return agent, access, sql.ErrNoRows
 	}
-	const query = `SELECT json_remove(a.data,'$.summary'),
-        a.permission,
-        coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name',''),coalesce(a.workspace->>'directory','')
-    ` + conversationAccess + ` AND a.id=coalesce(nullif(?2,''),(
-        SELECT c.id FROM conversations c INDEXED BY conversation_main
-        JOIN conversation_grants r ON r.conversation_id=c.id AND r.user_id=?1
-        WHERE c.kind='agent' AND c.valid_owner=1 AND c.parent_id=?3 AND c.role='main'
-        ORDER BY c.created_at,c.id LIMIT 1))
-    AND (?3='' OR a.parent_id=?3)`
 	var raw []byte
-	if err := i.readDB().QueryRow(query, user, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
+	if err := i.readDB().QueryRow(layout.Header, user, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
 		return agent, access, err
 	}
 	err := json.Unmarshal(raw, &agent)

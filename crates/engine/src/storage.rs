@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -126,17 +126,17 @@ pub fn schema() -> Value {
     let invites = include_str!("import_recipients.sql");
     for version in 2..VERSION {
         let mut before = include_str!("upgrade_grants.sql").to_owned();
-        if version == 5 {
-            before.push_str(
-                "CREATE TEMP TABLE previous_grants AS SELECT * FROM conversation_grants;",
-            );
-        }
-        before.push_str("DROP TABLE IF EXISTS conversation_grants;");
-        let mut after = invites.to_owned();
-        if version == 5 {
-            after.push_str("DELETE FROM conversation_grants; INSERT INTO conversation_grants SELECT * FROM previous_grants; DROP TABLE previous_grants;");
-        } else {
+        // v5+ stores the authoritative grants. Rebuilding them would undo
+        // individual revocations. v6 also already has typed invitations.
+        let mut after = String::new();
+        if version < 5 {
+            before.push_str("DROP TABLE IF EXISTS conversation_grants;");
+            after.push_str(invites);
             after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs WHERE permission='owner';");
+        } else if version == 5 {
+            before.push_str("CREATE TEMP TABLE previous_grants AS SELECT * FROM conversation_grants; DELETE FROM conversation_grants;");
+            after.push_str(invites);
+            after.push_str("DELETE FROM conversation_grants; INSERT INTO conversation_grants SELECT * FROM previous_grants; DROP TABLE previous_grants;");
         }
         if version < 4 {
             after.push_str(defaults);
@@ -149,6 +149,8 @@ pub fn schema() -> Value {
         "sources":sources(), "validate":include_str!("validate.sql"),
         "seed":include_str!("seed.sql"),
         "choice":include_str!("choice.sql"),
+        "access":include_str!("access.sql"),
+        "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
         "importGrants":format!("{invites}{}{defaults}",include_str!("import_grants.sql")),

@@ -151,17 +151,19 @@ func (server *Server) environmentAccess(user domain.User, group, id string) erro
 }
 
 func (server *Server) agentAccess(user domain.User, id string, write bool) error {
-	return server.conversationAccess(user, id, write, false)
-}
-func (server *Server) projectAgentAccess(user domain.User, id string, write bool) error {
-	return server.conversationAccess(user, id, write, true)
-}
-func (server *Server) conversationAccess(user domain.User, id string, write, workspace bool) error {
-	agent, access, err := server.Store.ConversationHeader(user.ID, id, "")
-	if err != nil || workspace && agent.ProjectID == "" {
+	group, access, err := server.Store.AgentAccess(user.ID, id, write)
+	if err != nil {
 		return errProjectUnavailable
 	}
-	return server.checkAccess(access, agent.ProjectID, write)
+	return server.checkAccess(access, group, write)
+}
+
+func (server *Server) projectAgentAccess(user domain.User, id string, write bool) error {
+	group, access, err := server.Store.AgentAccess(user.ID, id, true)
+	if err != nil || group == "" {
+		return errProjectUnavailable
+	}
+	return server.checkAccess(access, group, write)
 }
 
 func (server *Server) checkAccess(access datastore.ConversationAccess, group string, write bool) error {

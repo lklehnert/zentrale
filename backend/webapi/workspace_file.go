@@ -17,6 +17,14 @@ import (
 
 func (server *Server) workspaceChanges(c echo.Context) error {
 	r := c.Request()
+	user, ok := server.Auth.User(server.token(r))
+	if !ok {
+		return echo.ErrUnauthorized
+	}
+	group, access, err := server.Store.AgentAccess(user.ID, c.Param("agent"), true)
+	if err != nil || server.checkAccess(access, group, r.Method == http.MethodPost) != nil {
+		return echo.ErrNotFound
+	}
 	c.Response().Header().Set("Cache-Control", "private, no-store")
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return echo.ErrForbidden
