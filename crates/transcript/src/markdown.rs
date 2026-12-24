@@ -55,6 +55,59 @@ fn web_link(url: &str) -> Option<String> {
     .then(|| url.to_owned())
 }
 
+pub(crate) fn parser(input: &str, extra: Options) -> Parser<'_> {
+    Parser::new_ext(
+        input,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | extra,
+    )
+}
+
+// CommonMark handles explicit links. Keep bare addresses clickable in prose
+// without linking text in code, literal HTML or an existing link label.
+pub(crate) fn addresses(text: &str, mut emit: impl FnMut(&str, Option<String>)) {
+    let mut offset = 0;
+    let mut start = 0;
+    for part in text.split_inclusive(char::is_whitespace) {
+        let word = part
+            .trim_end()
+            .trim_start_matches(['(', '[', '{'])
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ']', '}']);
+        let word = if word.ends_with(')') && word.matches(')').count() > word.matches('(').count() {
+            &word[..word.len() - 1]
+        } else {
+            word
+        };
+        let url = if word.starts_with("www.") && word[4..].contains('.') {
+            web_link(&format!("https://{word}"))
+        } else if let Some((user, domain)) = word.split_once('@')
+            && !user.is_empty()
+            && user
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".+-_".contains(&c))
+            && domain.contains('.')
+            && domain
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+        {
+            Some(format!("mailto:{word}"))
+        } else {
+            web_link(word)
+        };
+        if url.is_some() {
+            let at = start + part.len() - part.trim_start_matches(['(', '[', '{']).len();
+            if offset < at {
+                emit(&text[offset..at], None);
+            }
+            emit(word, url);
+            offset = at + word.len();
+        }
+        start += part.len();
+    }
+    if offset < text.len() {
+        emit(&text[offset..], None);
+    }
+}
+
 pub fn parse(input: &str) -> Vec<Block> {
     parse_links(input, |_| None)
 }
@@ -67,9 +120,7 @@ pub(crate) fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -
     let mut quotes = 0usize;
     let mut style = Style::default();
     let mut styles = Vec::new();
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    for event in Parser::new_ext(input, options) {
+    for event in parser(input, Options::empty()) {
         current.indent = lists.len().saturating_sub(1).min(6);
         current.quote = quotes > 0;
         match event {
@@ -133,6 +184,17 @@ pub(crate) fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -
                 | TagEnd::Image
                 | TagEnd::Strikethrough,
             ) => style = styles.pop().unwrap_or_default(),
+            Text(ref text)
+                if current.code.is_none()
+                    && style.link.is_none()
+                    && (text.contains("://") || text.contains("www.")) =>
+            {
+                addresses(text, |part, url| {
+                    let mut span = style.clone();
+                    span.link = url.filter(|u| !u.starts_with("mailto:")).map(Into::into);
+                    current.push(part, &span)
+                })
+            }
             Text(text) | InlineHtml(text) | Html(text) => current.push(&text, &style),
             Code(text) => current.push(
                 &text,

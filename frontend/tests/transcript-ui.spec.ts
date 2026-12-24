@@ -171,6 +171,52 @@ test("agent replies render TeX without interpreting code or prices", async ({
   ).toBeVisible();
 });
 
+test("structured Markdown stays local and footnotes keep the current chat", async ({
+  page,
+}) => {
+  const reply = [
+    "Siehe https://example.test/bericht und [Details](javascript:alert(1)).",
+    "",
+    "- [x] geprüft",
+    "- [ ] offen",
+    "",
+    "| Name | Ergebnis |",
+    "|---|---|",
+    "| Versuch | ~~alt~~ |",
+    "",
+    "Handbuch[^7]",
+    "",
+    "[^7]: Verweis",
+    "",
+    '<img src="https://example.test/external">',
+  ].join("\n");
+  const remote: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("example.test")) remote.push(r.url());
+  });
+  await fixture(page, [message("structure", "assistant", reply, 1)]);
+  await expect(
+    page.getByRole("link", { name: "https://example.test/bericht" }),
+  ).toHaveAttribute("href", "https://example.test/bericht");
+  await expect(
+    page.getByRole("link", { name: "Details", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator("li input[disabled][type=checkbox]")).toHaveCount(
+    2,
+  );
+  await expect(
+    page.locator("table th").filter({ hasText: "Ergebnis" }),
+  ).toBeVisible();
+  await expect(page.locator("table td del")).toHaveText("alt");
+  const before = page.url();
+  await page.locator("sup button").click();
+  expect(page.url()).toBe(before);
+  await expect(
+    page.locator("aside").filter({ hasText: "Verweis" }),
+  ).toBeVisible();
+  expect(remote).toEqual([]);
+});
+
 test("missing terminal and highlighter chunks leave the conversation usable", async ({
   page,
 }) => {

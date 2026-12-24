@@ -12,3 +12,9 @@ mod private;
 mod terminal;
 #[cfg(target_arch = "wasm32")]
 mod workspace;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn markup(source: &str, math: bool, line: usize) -> String {
+    serde_json::to_string(&zentrale_transcript::markup::tokens(source, math, line)).unwrap()
+}

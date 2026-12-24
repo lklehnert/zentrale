@@ -1,123 +1,27 @@
 import { Link } from "@heroui/react";
-import type { Root } from "hast";
 import {
-  isValidElement,
+  createElement,
+  Fragment,
+  lazy,
   memo,
+  Suspense,
   useContext,
-  useMemo,
+  useId,
   type ReactNode,
 } from "react";
-import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
-
 import { useI18n } from "./preferences";
 import { AttachmentLink, AttachmentLinks } from "./attachment-list";
 import { FileLink } from "./file-link";
 import { CodeSnippet } from "./code-snippet";
 import { MessageMath } from "./message-math";
-import { mathClass, remarkMessageMath } from "./message-math-syntax";
+import { loadRust } from "./rust";
 import {
   WorkspaceFileContext,
   workspaceFileURL,
   workspaceLink,
 } from "./workspace-file-links";
 
-function CodeBlock({
-  children,
-  copyDisabled,
-}: {
-  children?: ReactNode;
-  copyDisabled?: boolean;
-}) {
-  const { t } = useI18n();
-  const code = isValidElement<{ children?: ReactNode; className?: string }>(
-    children,
-  )
-    ? children.props
-    : undefined;
-  const text = String(code?.children ?? "").replace(/\n$/, "");
-  const language = code?.className?.replace("language-", "") || t("Code");
-
-  return (
-    <CodeSnippet text={text} label={language} copyDisabled={copyDisabled} />
-  );
-}
-
-const markdownPlugins = [remarkGfm];
-const responsePlugins = [remarkGfm, remarkMessageMath];
-
-const components: Components = {
-  span: ({ className, children }) =>
-    className === mathClass && typeof children === "string" ? (
-      <MessageMath source={children} />
-    ) : (
-      <span className={className}>{children}</span>
-    ),
-  h1: ({ children }) => (
-    <h3 className="pt-2 text-lg font-medium">{children}</h3>
-  ),
-  h2: ({ children }) => (
-    <h3 className="pt-2 text-base font-medium">{children}</h3>
-  ),
-  h3: ({ children }) => <h4 className="pt-2 font-medium">{children}</h4>,
-  h4: ({ children }) => <h4 className="font-medium">{children}</h4>,
-  ul: ({ children }) => (
-    <ul className="list-disc space-y-1 pl-5">{children}</ul>
-  ),
-  ol: ({ children }) => (
-    <ol className="list-decimal space-y-1 pl-5">{children}</ol>
-  ),
-  blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-border pl-4 text-muted">
-      {children}
-    </blockquote>
-  ),
-  pre: CodeBlock,
-  code: ({ children, className }) => (
-    <code
-      className={
-        className || "rounded bg-default px-1 py-0.5 font-mono text-[0.9em]"
-      }
-    >
-      {children}
-    </code>
-  ),
-  table: function MarkdownTable({ children }) {
-    const { t } = useI18n();
-    return (
-      <div
-        role="region"
-        aria-label={t("Tabelle aus der Agentenantwort")}
-        tabIndex={0}
-        className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:ring-2 focus-visible:ring-focus"
-      >
-        <table className="w-full text-left text-sm">{children}</table>
-      </div>
-    );
-  },
-  th: ({ children }) => (
-    <th className="border-b border-border bg-default px-3 py-2 font-medium">
-      {children}
-    </th>
-  ),
-  td: ({ children }) => (
-    <td className="border-b border-border px-3 py-2 align-top">{children}</td>
-  ),
-};
-
 const linkStyle = "inline break-all text-sm underline underline-offset-4";
-
-// Keep the normal layout without exposing navigation, file requests or
-// clipboard actions before the final receipt has been checked.
-const previewComponents: Components = {
-  ...components,
-  a: ({ children }) => <span className={linkStyle}>{children}</span>,
-  img: function PreviewImage({ alt }) {
-    const { t } = useI18n();
-    return <span className={linkStyle}>{alt || t("Bild öffnen")}</span>;
-  },
-  pre: ({ children }) => <CodeBlock copyDisabled>{children}</CodeBlock>,
-};
 
 function MessageLink({
   href,
@@ -157,6 +61,13 @@ function MessageLink({
       </FileLink>
     );
   }
+  // Workspace paths (including line suffixes) were resolved above.
+  if (
+    !href ||
+    /[\x00-\x1f\x7f\\]/.test(href) ||
+    (/^[^/?#]*:/.test(href) && !/^(?:https?|mailto|irc|ircs|xmpp):/i.test(href))
+  )
+    return <>{children}</>;
   return (
     <Link
       href={href}
@@ -169,87 +80,228 @@ function MessageLink({
   );
 }
 
-function markSourceLine(line: number) {
-  return (tree: Root) => {
-    if (line > (tree.position?.end.line ?? 0)) return;
-    const index = tree.children.findIndex(
-      (node) =>
-        node.type === "element" && (node.position?.end.line ?? 0) >= line,
-    );
-    const block = tree.children[index];
-    if (block?.type !== "element") return;
-    tree.children[index] = {
-      type: "element",
-      tagName: "div",
-      properties: { dataLine: line, className: ["rounded", "bg-accent-soft"] },
-      children: [block],
-    };
-  };
-}
-
-export const MessageMarkdown = memo(function MessageMarkdown({
-  content,
-  documentPath,
-  line,
-  renderMath = false,
-  preview = false,
-}: {
+type Props = {
   content: string;
   documentPath?: string;
   line?: number;
   renderMath?: boolean;
   preview?: boolean;
-}) {
-  const files = useContext(WorkspaceFileContext);
-  const renderers = useMemo<Components>(() => {
-    return {
-      ...components,
-      a: ({ href, children }) => (
-        <MessageLink href={href} documentPath={documentPath}>
-          {children}
-        </MessageLink>
-      ),
-      img: function ImageLink({ alt, src }) {
-        const { t } = useI18n();
-        const location =
-          files && documentPath && workspaceLink(src, files, documentPath);
-        if (location) {
-          const url = workspaceFileURL(
-            files.projectId,
-            files.agentId,
-            location.path,
+};
+type Token = [string, string, boolean];
+const styles: Record<string, string> = {
+  ul: "list-disc space-y-1 pl-5",
+  ol: "list-decimal space-y-1 pl-5",
+  blockquote: "border-l-2 border-border pl-4 text-muted",
+  th: "border-b border-border bg-default px-3 py-2 font-medium",
+  td: "border-b border-border px-3 py-2 align-top",
+};
+
+// The Rust parser emits a closed set of structural tags. Raw HTML is text.
+// Keep browser-specific actions on confirmed answers only.
+function PlainText({ content }: Props) {
+  return <span className="whitespace-pre-wrap">{content}</span>;
+}
+const RichText = lazy(async () => {
+  const rust = await loadRust().catch(() => null);
+  if (!rust) return { default: PlainText };
+  const { markup } = rust;
+  function Body({ content, documentPath, line, renderMath, preview }: Props) {
+    const { t } = useI18n();
+    const files = useContext(WorkspaceFileContext);
+    const id = useId();
+    const tokens: Token[] = JSON.parse(
+      markup(content, !!renderMath, line ?? 0),
+    );
+    let i = 0;
+    function element(
+      tag: string,
+      value: string,
+      nodes: ReactNode[],
+    ): ReactNode {
+      const children = nodes.length === 1 ? nodes[0] : nodes;
+      switch (tag) {
+        case "text":
+          return value;
+        case "heading":
+          return value === "h1" || value === "h2" ? (
+            <h3
+              className={
+                value === "h1"
+                  ? "pt-2 text-lg font-medium"
+                  : "pt-2 text-base font-medium"
+              }
+            >
+              {children}
+            </h3>
+          ) : (
+            <h4 className="pt-2 font-medium">{children}</h4>
           );
+        case "math":
+          return <MessageMath source={value} />;
+        case "code":
           return (
-            <img
-              src={`${url}&preview=image`}
-              alt={alt ?? ""}
-              loading="lazy"
-              decoding="async"
-              className="h-auto max-w-full"
+            <code className="rounded bg-default px-1 py-0.5 font-mono text-[0.9em]">
+              {value}
+            </code>
+          );
+        case "pre":
+          return (
+            <CodeSnippet
+              text={nodes.join("").replace(/\n$/, "")}
+              label={value || t("Code")}
+              copyDisabled={preview}
             />
           );
+        case "thead":
+          return (
+            <thead>
+              <tr>{children}</tr>
+            </thead>
+          );
+        case "table":
+          return (
+            <div
+              role="region"
+              aria-label={t("Tabelle aus der Agentenantwort")}
+              tabIndex={0}
+              className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <table className="w-full text-left text-sm">
+                {nodes[0]}
+                <tbody>{nodes.slice(1)}</tbody>
+              </table>
+            </div>
+          );
+        case "br":
+          return (
+            <>
+              <br />
+              {"\n"}
+            </>
+          );
+        case "hr":
+          return <hr />;
+        case "task":
+          return <input type="checkbox" disabled checked={value === "true"} />;
+        case "footnote":
+          return (
+            <aside id={id + value}>
+              <sup>{value}</sup> {children}
+            </aside>
+          );
+        case "reference":
+          return (
+            <sup>
+              {preview ? (
+                value
+              ) : (
+                <button
+                  type="button"
+                  className={linkStyle}
+                  onClick={() =>
+                    document
+                      .getElementById(id + value)
+                      ?.scrollIntoView({ block: "center" })
+                  }
+                >
+                  {value}
+                </button>
+              )}
+            </sup>
+          );
+        case "img":
+        case "a": {
+          const label = nodes.length
+            ? children
+            : tag === "img"
+              ? t("Bild öffnen")
+              : value;
+          if (preview) return <span className={linkStyle}>{label}</span>;
+          if (tag === "img" && files && documentPath) {
+            const location = workspaceLink(value, files, documentPath);
+            if (location)
+              return (
+                <img
+                  src={
+                    workspaceFileURL(
+                      files.projectId,
+                      files.agentId,
+                      location.path,
+                    ) + "&preview=image"
+                  }
+                  alt={typeof label === "string" ? label : ""}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-auto max-w-full"
+                />
+              );
+          }
+          return (
+            <MessageLink href={value} documentPath={documentPath}>
+              {label}
+            </MessageLink>
+          );
         }
-        return (
-          <MessageLink href={src} documentPath={documentPath}>
-            {alt || t("Bild öffnen")}
-          </MessageLink>
+        default:
+          return createElement(
+            tag,
+            {
+              className: styles[tag],
+              start: tag === "ol" ? Number(value) : undefined,
+            },
+            children,
+          );
+      }
+    }
+    function parse(root = false): ReactNode[] {
+      const nodes: ReactNode[] = [];
+      while (i < tokens.length) {
+        const index = i;
+        const [tag, value, marked] = tokens[i++];
+        if (tag === "/") break;
+        // Block and hard breaks must survive text selection and copy.
+        if (root && nodes.length) nodes.push("\n");
+        if (tag === "text" && !marked) {
+          nodes.push(value);
+          continue;
+        }
+        const leaf = [
+          "text",
+          "math",
+          "code",
+          "task",
+          "reference",
+          "br",
+          "hr",
+        ].includes(tag);
+        const child = element(tag, value, leaf ? [] : parse());
+        nodes.push(
+          marked ? (
+            <div
+              key={index}
+              data-line={line}
+              className="rounded bg-accent-soft"
+            >
+              {child}
+            </div>
+          ) : (
+            <Fragment key={index}>{child}</Fragment>
+          ),
         );
-      },
-    };
-  }, [files, documentPath]);
+      }
+      return nodes;
+    }
+    return <>{parse(true)}</>;
+  }
+  return { default: Body };
+});
+
+export const MessageMarkdown = memo(function MessageMarkdown(props: Props) {
   return (
     <div className="min-w-0 space-y-3 break-words text-sm leading-7 whitespace-normal [overflow-wrap:anywhere]">
-      <Markdown
-        remarkPlugins={renderMath ? responsePlugins : markdownPlugins}
-        rehypePlugins={line ? [[markSourceLine, line]] : undefined}
-        components={preview ? previewComponents : renderers}
-        urlTransform={(href) =>
-          defaultUrlTransform(href) ||
-          (files && workspaceLink(href, files, documentPath) ? `./${href}` : "")
-        }
-      >
-        {content}
-      </Markdown>
+      <Suspense fallback={<PlainText {...props} />}>
+        <RichText {...props} />
+      </Suspense>
     </div>
   );
 });

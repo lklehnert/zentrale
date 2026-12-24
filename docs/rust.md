@@ -134,12 +134,13 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
   embeds a standalone Rust WebAssembly viewer. Both clients use the same
-  viewer. It shares Markdown, tool output and diff rendering with GPUI.
+  packager and viewer. It shares Markdown, tool output and diff rendering with GPUI.
   Each thread must have its own access grant. Revoked or unrelated branches
   are excluded.
   Regular chats also offer /jobs and /usage for request costs,
-  token accounting, cache coverage and per-attempt diagnostics. The Rust client uses `pulldown-cmark` with
-  the default HTML and CLI features disabled. It renders HTML as inert text
+  token accounting, cache coverage and per-attempt diagnostics. Both clients use the Rust Markdown parser in `crates/transcript`.
+  The classic adapter connects its structural events to interactive file links,
+  syntax highlighting and the local formula renderer. It renders HTML as inert text
   and never loads remote images automatically. The live preview enables
   navigation and text selection only after a confirmed message arrives.
 
