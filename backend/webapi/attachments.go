@@ -31,23 +31,42 @@ func (server *Server) attachment(requestContext echo.Context) error {
 	if !server.Auth.Valid(server.token(r)) {
 		return echo.NewHTTPError(http.StatusUnauthorized, "authentication required")
 	}
-	if _, err := server.Engine.UserAttachmentTarget(requestContext.Param("agent")); err != nil {
+	owner, err := server.Engine.UserAttachmentTarget(requestContext.Param("agent"))
+	if err != nil {
 		return echo.NewHTTPError(http.StatusForbidden, "attachment target rejected")
 	}
-	if r.Method == http.MethodGet {
-		if r.URL.Query().Get("download") == "1" {
-			return server.downloadAttachment(requestContext)
-		}
-
-		metadata, data, err := server.Engine.AttachmentImage(requestContext.Param("agent"), requestContext.Param("id"))
-		if err != nil {
-			return echo.NewHTTPError(http.StatusNotFound, "image not found")
-		}
-		return requestContext.Blob(http.StatusOK, metadata.MimeType, data)
-	}
-	if r.ContentLength > agent.MaxAttachmentBytes {
+	id := requestContext.Param("id")
+	action := agent.AttachmentRequest(id, r.Method == http.MethodPost, r.URL.Query().Get("download") == "1", owner.ChatOwnerID != "", r.ContentLength)
+	switch action {
+	case agent.InvalidAttachment:
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid attachment ID")
+	case agent.AttachmentTooLarge:
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "attachment exceeds 25 MiB")
+	case agent.Upload:
+		return server.uploadAttachment(requestContext)
+	case agent.Download, agent.Preview:
+		metadata, data, err := server.Engine.ReadAttachment(owner, id, action == agent.Preview)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+		}
+		if action == agent.Preview {
+			return requestContext.Blob(http.StatusOK, metadata.MimeType, data)
+		}
+		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": metadata.Name})
+		if disposition == "" {
+			disposition = "attachment"
+		}
+		headers := requestContext.Response().Header()
+		headers.Set("Content-Disposition", disposition)
+		headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		return requestContext.Blob(http.StatusOK, "application/octet-stream", data)
+	default:
+		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
 	}
+}
+
+func (server *Server) uploadAttachment(requestContext echo.Context) error {
+	r := requestContext.Request()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	// Interrupt a stalled raw body read even if the client stops sending data.
@@ -67,20 +86,4 @@ func (server *Server) attachment(requestContext echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 	return requestContext.JSON(http.StatusOK, metadata)
-}
-
-func (server *Server) downloadAttachment(requestContext echo.Context) error {
-	metadata, data, err := server.Engine.DownloadAttachment(requestContext.Param("agent"), requestContext.Param("id"))
-	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
-	}
-
-	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": metadata.Name})
-	if disposition == "" {
-		disposition = "attachment"
-	}
-	headers := requestContext.Response().Header()
-	headers.Set("Content-Disposition", disposition)
-	headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	return requestContext.Blob(http.StatusOK, "application/octet-stream", data)
 }

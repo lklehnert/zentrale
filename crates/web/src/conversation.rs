@@ -8,12 +8,7 @@ pub enum Route {
     Project(String, String),
 }
 
-pub fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-}
+pub use zentrale_engine::attachments::valid_id;
 
 impl Route {
     pub fn parse(hash: &str) -> Self {
@@ -89,11 +84,21 @@ pub struct Question {
 pub struct Instruction {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     pub status: String,
     pub delivered_at: String,
 }
 
 impl Instruction {
+    pub fn label(&self) -> String {
+        std::iter::once(self.text.trim())
+            .chain(self.attachments.iter().map(|file| file.name.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
     pub fn waiting(&self) -> bool {
         matches!(self.status.as_str(), "queued" | "pending")
             || (matches!(self.status.as_str(), "paused" | "blocked")
@@ -281,7 +286,8 @@ mod tests {
             {"id":"a","text":"pending","status":"pending","deliveredAt":"0001-01-01"},
             {"id":"b","text":"stopped","status":"paused","deliveredAt":"2026-01-01"},
             {"id":"c","text":"waiting","status":"blocked","deliveredAt":"0001-01-01"},
-            {"id":"d","text":"queued","status":"queued","deliveredAt":"0001-01-01"}
+            {"id":"d","text":"","status":"queued","deliveredAt":"0001-01-01",
+                "attachments":[{"id":"a","name":"paper.zip"},{"id":"b","name":"readme.md"}]}
           ]
         }"#,
         )
@@ -299,7 +305,8 @@ mod tests {
         assert_eq!(question.mode, "blocking");
         assert_eq!(question.title, "Second");
         assert_eq!(question.options, ["Yes"]);
-        assert_eq!(chat.agent_inputs[0].text, "pending");
+        assert_eq!(chat.agent_inputs[0].label(), "pending");
+        assert_eq!(chat.agent_inputs[3].label(), "paper.zip · readme.md");
         let file = &chat.messages[0].attachments[0];
         assert_eq!((file.id.as_str(), file.name.as_str()), ("zip", "paper.zip"));
     }

@@ -1,12 +1,13 @@
 //! Browser I/O for the GPUI workspace. All state belongs to this page.
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    HtmlAnchorElement, HtmlTextAreaElement, KeyboardEvent, MessageEvent, Request, RequestInit,
-    Response, WebSocket, Window,
+    File, HtmlAnchorElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MessageEvent,
+    Request, RequestInit, RequestRedirect, Response, UrlSearchParams, WebSocket, Window,
 };
 
 pub enum Event {
@@ -16,6 +17,7 @@ pub enum Event {
     Reconnect,
     Message(String),
     Submit(bool),
+    Selected(String, Vec<File>),
     Finished(Result<Value, String>),
 }
 
@@ -53,17 +55,16 @@ pub fn download(agent: &str, file: &str) {
     link.click();
 }
 
-async fn post(query: &str, variables: Value) -> Result<Value, String> {
+async fn request_json(path: &str, content_type: &str, body: &JsValue) -> Result<Value, String> {
     let options = RequestInit::new();
     options.set_method("POST");
-    options.set_body(&JsValue::from_str(
-        &json!({"query":query,"variables":variables}).to_string(),
-    ));
+    options.set_body(body);
+    options.set_redirect(RequestRedirect::Error);
     let request =
-        Request::new_with_str_and_init("/graphql", &options).map_err(|_| "Ungültige Anfrage")?;
+        Request::new_with_str_and_init(path, &options).map_err(|_| "Ungültige Anfrage")?;
     request
         .headers()
-        .set("Content-Type", "application/json")
+        .set("Content-Type", content_type)
         .map_err(|_| "Ungültige Anfrage")?;
     let response: Response = JsFuture::from(window().fetch_with_request(&request))
         .await
@@ -76,15 +77,84 @@ async fn post(query: &str, variables: Value) -> Result<Value, String> {
     let text = JsFuture::from(response.text().map_err(|_| "Keine Antwort")?)
         .await
         .map_err(|_| "Unvollständige Antwort")?;
-    let mut result: Value = serde_json::from_str(&text.as_string().unwrap_or_default())
+    let result: Value = serde_json::from_str(&text.as_string().unwrap_or_default())
         .map_err(|_| format!("HTTP {}", response.status()))?;
+    if !response.ok() {
+        return Err(result["message"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("HTTP {}", response.status())));
+    }
+    Ok(result)
+}
+
+async fn post(query: &str, variables: Value) -> Result<Value, String> {
+    let body = json!({"query":query,"variables":variables});
+    let mut result = request_json(
+        "/graphql",
+        "application/json",
+        &JsValue::from_str(&body.to_string()),
+    )
+    .await?;
     if let Some(message) = result["errors"][0]["message"].as_str() {
         return Err(message.into());
     }
-    if !response.ok() || result["data"].is_null() {
-        return Err(format!("HTTP {}", response.status()));
+    if result["data"].is_null() {
+        return Err("Keine Antwort erhalten".into());
     }
     Ok(result["data"].take())
+}
+
+// Files stay as browser-backed blobs. Only their immutable receipt IDs enter
+// the message. Keep successful uploads across a lost mutation acknowledgement.
+#[derive(Clone)]
+pub struct Upload {
+    pub id: String,
+    pub file: File,
+    acknowledged: Rc<Cell<bool>>,
+}
+
+impl Upload {
+    pub fn size_label(&self) -> String {
+        let size = self.file.size();
+        if size < 1024. {
+            format!("{size} B")
+        } else if size < 1_048_576. {
+            format!("{:.1} KiB", size / 1024.)
+        } else {
+            format!("{:.1} MiB", size / 1_048_576.)
+        }
+    }
+
+    pub fn new(file: File) -> Result<Self, String> {
+        Ok(Self {
+            id: receipt_id()?,
+            file,
+            acknowledged: Default::default(),
+        })
+    }
+
+    async fn persist(&self, agent: &str) -> Result<(), String> {
+        if self.acknowledged.get() {
+            return Ok(());
+        }
+        if !crate::conversation::valid_id(agent) {
+            return Err("Ungültige Unterhaltung".into());
+        }
+        let query = UrlSearchParams::new().map_err(|_| "Ungültiger Dateiname")?;
+        query.set("name", &self.file.name());
+        let url = format!("/attachments/{agent}/{}?{}", self.id, query.to_string());
+        let metadata = request_json(&url, "application/octet-stream", &self.file).await?;
+        if metadata["id"] != self.id
+            || metadata["agentId"] != agent
+            || metadata["name"] != self.file.name()
+            || metadata["size"].as_u64() != Some(self.file.size() as u64)
+        {
+            return Err("Ungültige Upload-Bestätigung".into());
+        }
+        self.acknowledged.set(true);
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -172,9 +242,42 @@ impl Browser {
         }
     }
 
-    pub fn mutate(&self, query: &'static str, variables: Value) {
+    pub fn pick_files(&self) {
+        let notify = self.notify.clone().unwrap();
+        let owner = self.active.clone();
+        let picker = || {
+            window()
+                .document()
+                .unwrap()
+                .get_element_by_id("files")
+                .unwrap()
+                .unchecked_into::<HtmlInputElement>()
+        };
+        let changed = Closure::<dyn Fn()>::new(move || {
+            let input = picker();
+            if let Some(list) = input.files() {
+                let selected = (0..list.length()).filter_map(|i| list.get(i)).collect();
+                input.set_value("");
+                notify(Event::Selected(owner.clone(), selected));
+            }
+        });
+        let input = picker();
+        input.set_onchange(Some(changed.into_js_value().unchecked_ref()));
+        input.click();
+    }
+
+    pub fn mutate(&self, query: &'static str, variables: Value, files: Vec<Upload>) {
         let notify = self.notify.clone().unwrap();
         spawn_local(async move {
+            for file in files {
+                if let Err(e) = file
+                    .persist(variables["agentId"].as_str().unwrap_or_default())
+                    .await
+                {
+                    notify(Event::Finished(Err(format!("{} · {e}", file.file.name()))));
+                    return;
+                }
+            }
             notify(Event::Finished(post(query, variables).await));
         });
     }

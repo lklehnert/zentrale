@@ -49,6 +49,22 @@ try {
   await expect(page.locator("canvas")).toBeVisible();
   const text = "Entwurf im ersten Gespräch";
   await draft.fill(text);
+  const uploads = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/attachments/"))
+      uploads.push(new URL(request.url()));
+  });
+  const file = {
+    name: "Daten & März #1.zip",
+    mimeType: "application/zip",
+    buffer: Buffer.from("504b0506" + "00".repeat(18), "hex"),
+  };
+  // The text area is visible just before the first canvas frame is drawn.
+  await expect(async () => {
+    const chooser = page.waitForEvent("filechooser", { timeout: 1500 });
+    await page.mouse.click(336, 684);
+    await (await chooser).setFiles(file);
+  }).toPass({ timeout: 10000 });
 
   // The new-chat action is drawn on GPUI's canvas.
   await page.mouse.click(128, 92);
@@ -60,6 +76,7 @@ try {
   await page.goBack();
   await expect(page).toHaveURL(url);
   await expect(draft).toHaveValue(text);
+  expect(uploads).toHaveLength(0);
   await page.setViewportSize({ width: 390, height: 809 });
   await draft.press("Shift+Enter");
   await expect(draft).toHaveValue(text + "\n");
@@ -69,9 +86,27 @@ try {
       r.request().postData()?.includes("submitInput"),
   );
   await draft.press("Enter");
-  const receipt = await (await submitted).json();
+  const response = await submitted;
+  const receipt = await response.json();
   expect(receipt.data?.submitInput.id).toBeTruthy();
   await expect(draft).toHaveValue("");
+  const { attachmentIds } = response.request().postDataJSON().variables;
+  expect(attachmentIds).toHaveLength(1);
+  const path = "/attachments/" + first.id + "/" + attachmentIds[0];
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].pathname).toBe(path);
+  expect(uploads[0].searchParams.get("name")).toBe(file.name);
+  const { recentMessages } = await graphql(
+    "query($id:String!){recentMessages(agentId:$id){attachments{id name size}}}",
+    { id: first.id },
+  );
+  expect(recentMessages.flatMap((m) => m.attachments)).toEqual([
+    { id: attachmentIds[0], name: file.name, size: file.buffer.length },
+  ]);
+  const download = await page.request.get(path + "?download=1");
+  expect(download.ok()).toBe(true);
+  expect(download.headers()["content-disposition"]).toMatch(/^attachment/);
+  expect(await download.body()).toEqual(file.buffer);
   expect(errors).toEqual([]);
 } finally {
   await browser.close();

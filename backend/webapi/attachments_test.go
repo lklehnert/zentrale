@@ -62,7 +62,11 @@ func TestAttachmentAPIAuthOriginScopeBinaryRetryAndRasterPreview(t *testing.T) {
 		request("POST", "/attachments/"+target+"/id?name=file", "", nil, 404)
 	}
 	request("POST", "/attachments/main/id?name=..%2Fescape", "", nil, 400)
-	request("POST", "/attachments/main/id?name=file", "", bytes.Repeat([]byte{'x'}, agent.MaxAttachmentBytes+1), 413)
+	for _, id := range []string{"delivered-id", "invalid.id", strings.Repeat("x", 129)} {
+		request("POST", "/attachments/main/"+id+"?name=file", "", nil, 400)
+		request("GET", "/attachments/main/"+id+"?download=1", "", nil, 404)
+	}
+	request("POST", "/attachments/main/id?name=file", "", bytes.Repeat([]byte{'x'}, int(agent.MaxAttachmentBytes)+1), 413)
 
 	// This project has no machine. Uploads and previews must still work.
 	data := []byte("\x89PNG\r\n\x1a\n\x00\xffbinary")

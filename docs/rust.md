@@ -26,6 +26,11 @@ necessary.
   The existing Go HTTP transport streams the response and handles sign-in.
   The two languages communicate in memory through `transport.rs` and
   `backend/webapi/browser.go`. No additional service or remote API is involved.
+- The native server and GPUI use `crates/engine/src/attachments.rs` to validate
+  filenames and enforce the same limits of 30 files, 25 MiB per file and
+  100 MiB per message. Rust decides which upload, download or preview request
+  is valid. Go still authenticates the request, checks conversation access,
+  bounds the incoming stream, verifies image signatures and saves the bytes.
 - A persistent short chat and a project agent share a worker retry loop.
   A failed attempt waits 1, 5, 10, 30, 90 or 300 seconds. A completed turn
   resets the schedule. A new steering message can interrupt a wait.
@@ -37,7 +42,10 @@ necessary.
   GPUI. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
   isolation and message IDs. The browser only needs the Wasm loader and
   generated bindings. It uses a browser text area for keyboard and IME input. Enter sends,
-  Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues the text.
+  Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues a message.
+  Selected files stay in the conversation draft until submission. The client
+  uploads them before sending the message, which can contain files alone.
+  Retrying an unchanged draft reuses its message ID and confirmed uploads.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
   Stream snapshots can arrive before the first GraphQL result. The client
@@ -68,7 +76,8 @@ editing the Rust engine. `make web` rebuilds GPUI under `frontend/dist/app`.
 Run it after a standalone Vite build, which replaces the output directory.
 The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account, creates two
-chats and checks draft isolation, navigation and submission using Chromium.
+chats and checks draft isolation, navigation, submission and a binary file
+round trip using Chromium.
 The server uses the same gzip handling for GPUI and Office. The build stores
 one compressed WebAssembly file. The server decodes it for identity requests.
 The WebAssembly build uses [single-threaded GPUI](https://github.com/zed-industries/gpui/blob/main/docs/src/platforms/web.md)

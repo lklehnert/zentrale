@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 
@@ -19,31 +18,8 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-const (
-	MaxAttachmentBytes       = 25 * 1024 * 1024
-	maxAttachmentsPerMessage = 30
-)
-
-var errTooManyAttachments = fmt.Errorf("at most %d attachments per message", maxAttachmentsPerMessage)
-
 //go:embed scripts/attachment.py
 var attachmentScript string
-
-var safeAttachmentCharacters = regexp.MustCompile(`[^A-Za-z0-9._-]`)
-
-func attachmentFilename(name string) (string, error) {
-	if name == "" || len(name) > 255 || strings.ContainsAny(name, "/\\\x00\r\n") || name == "." || name == ".." {
-		return "", errors.New("invalid attachment filename")
-	}
-	filename := safeAttachmentCharacters.ReplaceAllString(name, "_")
-	if len(filename) > 200 {
-		filename = filename[:200]
-	}
-	if strings.HasPrefix(filename, ".") {
-		filename = "file-" + filename
-	}
-	return filename, nil
-}
 
 // UserAttachmentTarget applies the same main-agent API boundary as submitInput.
 func (engine *Engine) UserAttachmentTarget(agentID string) (domain.Agent, error) {
@@ -80,7 +56,7 @@ func rasterMIME(data []byte) string {
 // UploadAttachment persists a bounded stream on Zentrale without contacting the
 // VM. The agent stages referenced uploads when preparing a model request.
 func (engine *Engine) UploadAttachment(ctx context.Context, agentID, id, name, _ string, source io.Reader) (domain.Attachment, error) {
-	if strings.HasPrefix(id, domain.DeliveredAttachmentPrefix) {
+	if AttachmentRequest(id, true, false, false, -1) != Upload {
 		return domain.Attachment{}, errors.New("invalid attachment ID")
 	}
 	return engine.uploadAttachment(ctx, agentID, id, name, -1, source)
@@ -128,7 +104,7 @@ func (engine *Engine) receiveAttachment(ctx context.Context, agentID, id, name s
 		return result, err
 	}
 
-	if len(data) > MaxAttachmentBytes {
+	if int64(len(data)) > MaxAttachmentBytes {
 		return result, errors.New("attachment exceeds 25 MiB")
 	}
 	if expectedSize >= 0 && int64(len(data)) != expectedSize {
@@ -282,35 +258,24 @@ func (engine *Engine) runAttachmentOperation(ctx context.Context, connection *re
 	return output, level, err
 }
 
-func (engine *Engine) AttachmentImage(agentID, id string) (domain.Attachment, []byte, error) {
+func (engine *Engine) DownloadAttachment(agentID, id string) (domain.Attachment, []byte, error) {
 	record, err := engine.UserAttachmentTarget(agentID)
-	if err != nil {
-		return domain.Attachment{}, nil, err
+	if err != nil || AttachmentRequest(id, false, true, record.ChatOwnerID != "", 0) != Download {
+		return domain.Attachment{}, nil, errors.New("attachment not found in this conversation")
 	}
-	attachment, data, err := engine.Store.Attachment(agentID, id)
-	if err != nil {
-		return attachment, nil, err
-	}
-	if attachment.AgentID != agentID || attachment.ID != id || attachment.ProjectID != record.ProjectID || rasterMIME(data) == "" || rasterMIME(data) != attachment.MimeType {
-		return attachment, nil, errors.New("not a raster image in this scope")
-	}
-	return attachment, data, nil
+	return engine.ReadAttachment(record, id, false)
 }
 
-func (engine *Engine) DownloadAttachment(agentID, id string) (domain.Attachment, []byte, error) {
-	unavailable := errors.New("attachment not found in this conversation")
-	record, err := engine.UserAttachmentTarget(agentID)
-	if err != nil || (record.ChatOwnerID == "" && strings.HasPrefix(id, domain.DeliveredAttachmentPrefix)) {
-		return domain.Attachment{}, nil, unavailable
+// ReadAttachment is called with an authorized main agent. A preview must
+// have both matching stored metadata and a recognized raster signature.
+func (engine *Engine) ReadAttachment(record domain.Agent, id string, preview bool) (domain.Attachment, []byte, error) {
+	file, data, err := engine.Store.Attachment(record.ID, id)
+	if err != nil || file.AgentID != record.ID || file.ID != id || file.ProjectID != record.ProjectID ||
+		file.Size != int64(len(data)) || file.Size > MaxAttachmentBytes ||
+		(preview && (file.MimeType == "" || rasterMIME(data) != file.MimeType)) {
+		return domain.Attachment{}, nil, errors.New("attachment not found in this conversation")
 	}
-
-	attachment, data, err := engine.Store.Attachment(agentID, id)
-	if err != nil || attachment.AgentID != agentID || attachment.ID != id || attachment.ProjectID != record.ProjectID ||
-		attachment.Size != int64(len(data)) || len(data) > MaxAttachmentBytes {
-		return domain.Attachment{}, nil, unavailable
-	}
-
-	return attachment, data, nil
+	return file, data, nil
 }
 
 func (engine *Engine) restoreMessageAttachment(ctx context.Context, current domain.Agent, metadata domain.Attachment) (domain.Attachment, []byte, error) {
@@ -355,32 +320,11 @@ func (engine *Engine) inputAttachments(record domain.Agent, ids []string) ([]dom
 			return nil, errors.New("invalid or duplicate attachment ID")
 		}
 		seen[id] = true
-		attachment, data, err := engine.Store.Attachment(record.ID, id)
+		attachment, _, err := engine.ReadAttachment(record, id, false)
 		if err != nil {
-			return nil, errors.New("attachment not found in agent scope")
-		}
-		if attachment.AgentID != record.ID || attachment.ProjectID != record.ProjectID || attachment.Size != int64(len(data)) || attachment.Size > MaxAttachmentBytes {
-			return nil, errors.New("attachment scope or size mismatch")
+			return nil, err
 		}
 		attachments = append(attachments, attachment)
 	}
 	return attachments, validateAttachmentSizes(attachments)
-}
-
-func validateAttachmentSizes(attachments []domain.Attachment) error {
-	if len(attachments) > maxAttachmentsPerMessage {
-		return errTooManyAttachments
-	}
-
-	var total int64
-	for _, attachment := range attachments {
-		if attachment.Size < 0 || attachment.Size > MaxAttachmentBytes {
-			return errors.New("attachment exceeds 25 MiB")
-		}
-		total += attachment.Size
-	}
-	if total > 100*1024*1024 {
-		return errors.New("attachments exceed 100 MiB per message")
-	}
-	return nil
 }

@@ -1,5 +1,6 @@
 //! Synchronous adapter for the existing net/http transport. No borrowed
 //! request data survives this call. The caller releases the owned reply once.
+use crate::attachments::{self, Limit, Transfer};
 use crate::http::{self, Body};
 use std::ffi::CString;
 use std::os::raw::c_char;
@@ -62,4 +63,52 @@ extern "C" fn zentrale_release(reply: Reply) {
         // SAFETY: all four strings were created by owned() in zentrale_route.
         unsafe { drop(CString::from_raw(s)) };
     }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_file_limit() -> i64 {
+    attachments::MAX_FILE
+}
+
+#[no_mangle]
+extern "C" fn zentrale_max_files() -> usize {
+    attachments::MAX_FILES
+}
+
+#[no_mangle]
+extern "C" fn zentrale_attachments(sizes: *const i64, count: usize) -> Limit {
+    if count > attachments::MAX_FILES {
+        return Limit::Count;
+    }
+    if count == 0 {
+        return Limit::Allowed;
+    }
+    // SAFETY: the adapter borrows a contiguous slice of count int64s for this call.
+    let sizes = unsafe { std::slice::from_raw_parts(sizes, count) };
+    attachments::check(sizes.iter().copied())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_attachment(
+    id: Text,
+    upload: bool,
+    download: bool,
+    chat: bool,
+    size: i64,
+) -> Transfer {
+    attachments::request(id.read().unwrap_or_default(), upload, download, chat, size)
+}
+
+#[no_mangle]
+extern "C" fn zentrale_filename(name: Text) -> *mut c_char {
+    match name.read().and_then(attachments::filename) {
+        Some(name) => owned(&name),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_free_string(s: *mut c_char) {
+    // SAFETY: the adapter releases each non-null filename once.
+    unsafe { drop(CString::from_raw(s)) };
 }

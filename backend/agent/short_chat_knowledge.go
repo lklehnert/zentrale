@@ -53,7 +53,7 @@ func (engine *Engine) AddShortChatDocument(ctx context.Context, name string, sou
 	if err != nil {
 		return doc, err
 	}
-	if len(data) > MaxAttachmentBytes {
+	if int64(len(data)) > MaxAttachmentBytes {
 		return doc, errors.New("file exceeds 25 MiB")
 	}
 	var text string

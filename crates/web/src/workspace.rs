@@ -1,4 +1,4 @@
-use crate::browser::{Browser, Event, download, location, navigate, receipt_id};
+use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value, json};
@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
+use zentrale_engine::attachments::{self, Limit};
 
 const INDEX: &str = "{ projects(limit:500){ id name archived }
     pinned:shortChats(limit:100,offset:0,pinned:true){ id name status }
@@ -16,18 +17,19 @@ const PROJECT: &str = "query($project:String!, $agent:String) {
       agent { id name status role error } agentRunState { phase }
       messages { id role content toolName attachments {id name} } goal { objective status }
       questions { id title options mode status }
-      agentInputs { id text status deliveredAt }
+      agentInputs { id text status deliveredAt attachments {id name} }
     }}";
 const CHAT: &str = "query($id:String!) {
     agent(id:$id){ id name status role error } agentRunState(agentId:$id){ phase }
     questions(agentId:$id,limit:500){ id title options mode status }
-    agentInputs(agentId:$id){ id text status deliveredAt }
+    agentInputs(agentId:$id){ id text status deliveredAt attachments {id name} }
     messages:recentMessages(agentId:$id){ id role content toolName attachments {id name} }}";
 const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
 const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
     answerQuestion(id:$id,answer:$text,status:$status)}";
-const SUBMIT: &str = "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!){
-    submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode){id}}";
+const SUBMIT: &str =
+    "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!,$attachmentIds:[String!]){
+    submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode,attachmentIds:$attachmentIds){id}}";
 const STOP: &str = "mutation($agentId:String!){stopAgent(agentId:$agentId)}";
 const RESUME: &str = "mutation($agentId:String!){resumeInputs(agentId:$agentId)}";
 
@@ -51,6 +53,7 @@ struct Workspace {
     offline: bool,
     pending: Option<Value>,
     receipts: HashMap<String, Value>,
+    uploads: HashMap<String, Vec<Upload>>,
     web: Browser,
     generation: u64,
     menu: bool,
@@ -135,6 +138,40 @@ impl Workspace {
                 }
             }
             Event::Submit(queue) => self.compose(queue),
+            Event::Selected(owner, files) => {
+                if self.pending.is_some() || !valid_id(&owner) || files.is_empty() {
+                    return Ok(());
+                }
+                let draft = self.uploads.entry(owner).or_default();
+                let sizes = draft
+                    .iter()
+                    .map(|u| &u.file)
+                    .chain(&files)
+                    .map(|file| file.size() as i64);
+                match attachments::check(sizes) {
+                    Limit::Count => return Err("Höchstens 30 Dateien pro Nachricht".into()),
+                    Limit::File => return Err("Eine Datei darf höchstens 25 MiB groß sein".into()),
+                    Limit::Total => {
+                        return Err(
+                            "Alle Dateien zusammen dürfen höchstens 100 MiB groß sein".into()
+                        );
+                    }
+                    Limit::Allowed => {}
+                }
+                if files
+                    .iter()
+                    .any(|f| attachments::filename(&f.name()).is_none())
+                {
+                    return Err("Ungültiger Dateiname".into());
+                }
+                draft.extend(
+                    files
+                        .into_iter()
+                        .map(Upload::new)
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+                self.error = None;
+            }
             Event::Finished(result) => {
                 let args = self.pending.take().unwrap_or_default();
                 let result = result?;
@@ -154,6 +191,7 @@ impl Workspace {
                     self.web
                         .clear(owner, args["text"].as_str().unwrap_or_default());
                     self.receipts.remove(owner);
+                    self.uploads.remove(owner);
                 } else if result["answerQuestion"] == true
                     && let Some(id) = args["id"].as_str()
                 {
@@ -182,16 +220,25 @@ impl Workspace {
         }
         self.pending = Some(args.clone());
         self.error = None;
-        self.web.mutate(query, args);
+        let files = if query == SUBMIT {
+            args["agentId"]
+                .as_str()
+                .and_then(|owner| self.uploads.get(owner))
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.web.mutate(query, args, files);
     }
 
     fn compose(&mut self, queue: bool) {
         let (owner, text) = self.web.draft();
-        if self.pending.is_some() || self.offline || owner.is_empty() || text.trim().is_empty() {
+        if self.pending.is_some() || self.offline || owner.is_empty() {
             return;
         }
         if let Some(id) = self.replying.clone() {
-            if owner == format!("answer/{id}") {
+            if owner == format!("answer/{id}") && !text.trim().is_empty() {
                 self.answer(&id, &text);
             }
             return;
@@ -200,8 +247,19 @@ impl Workspace {
             return;
         }
         let mode = if queue { "queue" } else { "steer" };
+        let ids: Vec<_> = self
+            .uploads
+            .get(owner)
+            .into_iter()
+            .flatten()
+            .map(|f| &f.id)
+            .collect();
+        if text.trim().is_empty() && ids.is_empty() {
+            return;
+        }
+        let ids = json!(ids);
         let receipt = self.receipts.entry(owner.into()).or_default();
-        if receipt["text"] != text || receipt["mode"] != mode {
+        if receipt["text"] != text || receipt["mode"] != mode || receipt["attachmentIds"] != ids {
             let id = match receipt_id() {
                 Ok(id) => id,
                 Err(e) => {
@@ -209,7 +267,7 @@ impl Workspace {
                     return;
                 }
             };
-            *receipt = json!({"id":id,"text":text,"agentId":owner,"mode":mode});
+            *receipt = json!({"id":id,"text":text,"agentId":owner,"mode":mode,"attachmentIds":ids});
         }
         let args = receipt.clone();
         self.request(SUBMIT, args);
@@ -641,7 +699,7 @@ impl Render for Workspace {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .child(format!("Wartet · {}", input.text)),
+                                .child(format!("Wartet · {}", input.label())),
                         )
                         .child(button("Entfernen", false, cx, move |this| {
                             this.request(CANCEL, args.clone())
@@ -662,10 +720,63 @@ impl Render for Workspace {
             } else {
                 ""
             },
-            wide_sidebar + 22.,
+            wide_sidebar
+                + if reply.is_some() {
+                    22.
+                } else if narrow {
+                    76.
+                } else {
+                    122.
+                },
             if queue { 226. } else { 118. },
         );
         if show_editor {
+            if let Some(files) = self
+                .uploads
+                .get(id)
+                .filter(|files| !files.is_empty() && reply.is_none())
+            {
+                let mut tray = div()
+                    .id("files")
+                    .max_h(px(134.))
+                    .flex_shrink_0()
+                    .mx_4()
+                    .overflow_y_scroll();
+                for file in files {
+                    let (owner, file_id) = (id.to_owned(), file.id.clone());
+                    tray = tray.child(
+                        div()
+                            .id(SharedString::from(file_id.clone()))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .py_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(file.file.name()),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child(file.size_label()),
+                            )
+                            .child(button("Entfernen", false, cx, move |this| {
+                                if this.pending.is_none()
+                                    && let Some(files) = this.uploads.get_mut(&owner)
+                                {
+                                    files.retain(|file| file.id != file_id);
+                                    this.error = None;
+                                }
+                            })),
+                    );
+                }
+                area = area.child(tray);
+            }
             let phase = self
                 .chat
                 .agent_run_state
@@ -712,6 +823,19 @@ impl Render for Workspace {
                     .rounded_lg()
                     .px_3()
                     .gap_2()
+                    .when(reply.is_none(), |d| {
+                        d.child(button(
+                            if narrow { "+" } else { "+ Datei" },
+                            false,
+                            cx,
+                            |this| {
+                                if this.pending.is_none() {
+                                    this.web.pick_files();
+                                }
+                            },
+                        ))
+                    })
+                    .child(div().flex_1())
                     .when(queue, |d| {
                         d.child(button("Einreihen", false, cx, |this| this.compose(true)))
                     })

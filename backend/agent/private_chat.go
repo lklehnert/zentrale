@@ -192,7 +192,7 @@ func (chat *PrivateChat) Ask(ctx context.Context, text string, file *PrivateFile
 	}
 	if file != nil {
 		name, err := attachmentFilename(file.Name)
-		if err != nil || !chat.VMEnabled || len(chat.inputs) >= 32 || len(file.Data)+chat.inputBytes > MaxAttachmentBytes {
+		if err != nil || !chat.VMEnabled || len(chat.inputs) >= 32 || int64(len(file.Data)+chat.inputBytes) > MaxAttachmentBytes {
 			return "", errors.New("invalid private file")
 		}
 		id := NewID()

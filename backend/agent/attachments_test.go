@@ -308,7 +308,7 @@ func TestAttachmentValidationLimitsAndScope(t *testing.T) {
 		t.Fatal("cancelled upload accepted")
 	}
 	// No remote handshake is permitted for oversized bodies.
-	large := strings.NewReader(strings.Repeat("x", MaxAttachmentBytes+1))
+	large := strings.NewReader(strings.Repeat("x", int(MaxAttachmentBytes)+1))
 	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err := engine.UploadAttachment(ctx, record.ID, "large", "large", "application/octet-stream", large); err == nil || !strings.Contains(err.Error(), "25 MiB") {
