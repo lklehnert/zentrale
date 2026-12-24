@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Batch<T> = { items: T[]; hasMore: boolean; showMore: () => void };
 
@@ -11,10 +11,17 @@ export function useBatch<T>(
 
   useEffect(() => setVisibleCount(batchSize), [filterKey, batchSize]);
 
+  // Keep the observer attached during unrelated transcript updates. Rearm
+  // it when a new page is rendered, even if the boundary stays visible.
+  const showMore = useCallback(
+    () => setVisibleCount(visibleCount + batchSize),
+    [visibleCount, batchSize],
+  );
+
   return {
     items: items.slice(0, visibleCount),
     hasMore: visibleCount < items.length,
-    showMore: () => setVisibleCount((count) => count + batchSize),
+    showMore,
   };
 }
 
@@ -28,8 +35,8 @@ export function MoreButton({
     if (!batch.hasMore || !sentinel.current) return;
     let requested = false;
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting && !requested) {
+      (entries) => {
+        if (!requested && entries.some((entry) => entry.isIntersecting)) {
           requested = true;
           batch.showMore();
         }
@@ -43,5 +50,13 @@ export function MoreButton({
     return null;
   }
 
-  return <div ref={sentinel} aria-hidden="true" className="h-px" />;
+  // Measure just inside the last rendered item. An animating disclosure can
+  // clip a marker placed exactly at the lower edge of its content.
+  return (
+    <div
+      ref={sentinel}
+      aria-hidden="true"
+      className="relative -top-1 h-px pointer-events-none"
+    />
+  );
 }

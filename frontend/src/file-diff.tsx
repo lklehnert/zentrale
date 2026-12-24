@@ -1,6 +1,6 @@
 import { Accordion } from "@heroui/react";
-import { MoreButton } from "./batches";
-import { useMemo, useState } from "react";
+import { MoreButton, useBatch } from "./batches";
+import { useMemo } from "react";
 
 import type { FileChange } from "./generated";
 import { DiffStats, diffTone } from "./diff-presentation";
@@ -87,11 +87,11 @@ export function FileDiffContent({
   activeLine?: DiffLine;
 }) {
   const { t } = useI18n();
-  const [visibleLines, setVisibleLines] = useState(80);
   const lines = useMemo(() => patchLines(change.patch), [change.patch]);
+  const batch = useBatch(lines, change.patch, 80);
   const metadataOnly = !lines.length && Boolean(change.patch.trim());
   const renderRows = (highlighted?: SyntaxToken[][]) =>
-    lines.slice(0, visibleLines).map((line, index) => (
+    batch.items.map((line, index) => (
       <tr
         key={index}
         className={`${diffTone[line.kind]} ${activeLine && line.oldLine === activeLine.oldLine && line.newLine === activeLine.newLine ? "outline-1 -outline-offset-1 outline-accent" : ""}`}
@@ -186,12 +186,7 @@ export function FileDiffContent({
           {change.patch}
         </pre>
       )}
-      <MoreButton
-        batch={{
-          hasMore: visibleLines < lines.length,
-          showMore: () => setVisibleLines((count) => count + 80),
-        }}
-      />
+      <MoreButton batch={batch} />
       {(change.notice ||
         change.truncated ||
         (!lines.length && !metadataOnly)) && (

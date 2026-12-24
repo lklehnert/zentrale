@@ -1,7 +1,7 @@
 import { Button } from "@heroui/react";
 import { useEffect, useState } from "react";
 
-import { MoreButton } from "./batches";
+import { MoreButton, useBatch } from "./batches";
 import { DiffStats, diffTone } from "./diff-presentation";
 import { useI18n } from "./preferences";
 import { SourceCode } from "./syntax";
@@ -57,7 +57,6 @@ export function CodeSnippet({
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [visiblePatchLines, setVisiblePatchLines] = useState(80);
   const [formatted, setFormatted] = useState<{
     source: string;
     text: string;
@@ -79,6 +78,7 @@ export function CodeSnippet({
   const display =
     formatJavaScript && formatted?.source === text ? formatted.text : text;
   const patch = highlightPatch ? describePatch(text) : undefined;
+  const batch = useBatch(patch?.lines ?? [], text, 80);
   const layout = patch
     ? "py-2 overflow-x-auto whitespace-pre!"
     : wrap
@@ -116,16 +116,14 @@ export function CodeSnippet({
       >
         {patch ? (
           <code className="block w-max min-w-full">
-            {patch.lines
-              .slice(0, visiblePatchLines)
-              .map(({ line, kind }, index) => (
-                <span
-                  key={index}
-                  className={`block min-h-6 px-3 ${diffTone[kind]}`}
-                >
-                  {line}
-                </span>
-              ))}
+            {batch.items.map(({ line, kind }, index) => (
+              <span
+                key={index}
+                className={`block min-h-6 px-3 ${diffTone[kind]}`}
+              >
+                {line}
+              </span>
+            ))}
           </code>
         ) : (
           <code>
@@ -133,14 +131,7 @@ export function CodeSnippet({
           </code>
         )}
       </pre>
-      {patch && (
-        <MoreButton
-          batch={{
-            hasMore: visiblePatchLines < patch.lines.length,
-            showMore: () => setVisiblePatchLines((count) => count + 80),
-          }}
-        />
-      )}
+      {patch && <MoreButton batch={batch} />}
       {failed && (
         <p role="status" className="px-4 pb-3 text-xs text-muted">
           {t(
