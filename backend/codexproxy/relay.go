@@ -2,7 +2,6 @@ package codexproxy
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"os"
@@ -50,21 +49,4 @@ func Relay(ctx context.Context, stream executorStream) (string, func(), error) {
 		_ = os.Remove(directory)
 	}
 	return address, closeRelay, nil
-}
-
-func ConnectRelay(address string, input io.Reader, output io.Writer) error {
-	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: address, Net: "unix"})
-	if err != nil {
-		return err
-	}
-	defer connection.Close()
-	go func() {
-		_, _ = io.Copy(connection, input)
-		_ = connection.CloseWrite()
-	}()
-	_, err = io.Copy(output, connection)
-	if errors.Is(err, net.ErrClosed) {
-		return nil
-	}
-	return err
 }

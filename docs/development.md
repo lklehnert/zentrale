@@ -299,7 +299,7 @@ CPU VM tests do not demonstrate working physical GPU passthrough.
 
 ### Codex App Server
 
-The [worker](../backend/cmd/codex-worker/main.go) runs the pinned Codex
+The [worker](../crates/worker/src/bin/codex-worker.rs) runs the pinned Codex
 App Server in the same container as the backend. The [launcher](../deploy/wireguard/runtime.py)
 creates private PID, mount and network namespaces and a minimal chroot with
 static binaries, private procfs and a tmpfs `/tmp`. Only Codex state and the

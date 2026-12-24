@@ -59,6 +59,7 @@ RUN set -eu; \
     rustup target add wasm32-unknown-unknown
 COPY Cargo.lock Cargo.toml ./
 COPY crates/ crates/
+COPY backend/codexproxy/version backend/codexproxy/version
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo test --locked && sh crates/web/build.sh /out
@@ -101,18 +102,24 @@ WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY backend/ ./
-FROM backend-source AS worker-build
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/codex-worker ./cmd/codex-worker
 
 FROM rust:1.100.1-slim-bookworm AS engine
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
+COPY backend/codexproxy/version backend/codexproxy/version
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     sh crates/engine/build.sh /out
+
+FROM engine AS worker-build
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    set -eu; \
+    target=$(rustc -vV | sed -n 's/^host: \(.*\)-gnu$/\1-musl/p'); \
+    rustup target add "$target"; \
+    cargo build --locked --release --target "$target" -p zentrale-worker; \
+    cp "target/$target/release/codex-worker" "target/$target/release/share-dialer" /out/
 
 FROM backend-source AS backend
 COPY --from=engine /out/ ./agent/
@@ -120,12 +127,11 @@ COPY --from=engine /out/ ./agent/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/zentrale . \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/share-dialer ./cmd/share-dialer \
     && CGO_ENABLED=1 go build -C cmd/import-duckdb -mod=readonly -tags duckdb_import -trimpath -ldflags="-s -w" -o /out/import-duckdb . \
     && gzip -n -6 /out/import-duckdb
 
 # Compile the integration test with the same native bridge and libc as the
-# server. The isolated production worker remains a static Go binary.
+# server. The isolated production worker remains a static Rust binary.
 FROM backend AS worker-test
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
@@ -159,7 +165,7 @@ RUN ln -sf /opt/zentrale-inference/python/cpython-3.13.18-*/bin/python3.13 /usr/
 COPY deploy/humanizer/modal_app.py deploy/humanizer/batch_runtime.py /opt/zentrale-modal-app/
 COPY deploy/wireguard/start.py /opt/zentrale/wireguard.py
 COPY deploy/wireguard/runtime.py /opt/zentrale/runtime.py
-COPY --from=backend /out/share-dialer /opt/zentrale/direct/share-dialer
+COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer
 COPY --from=worker-build /out/codex-worker /opt/zentrale/worker/codex-worker
 COPY --from=codex /archives/ /opt/zentrale/
 COPY --from=backend /out/zentrale /usr/local/bin/zentrale

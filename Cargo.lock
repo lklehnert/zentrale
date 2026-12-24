@@ -5854,6 +5854,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zentrale-worker"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "zerocopy"
 version = "0.8.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"

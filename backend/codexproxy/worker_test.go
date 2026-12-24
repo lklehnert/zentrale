@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,30 +61,6 @@ func TestWorkerUnavailableNeverExecutesLocally(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(socketDirectory()); err != nil || len(entries) != 0 {
 		t.Fatal("leaked session socket", entries, err)
-	}
-}
-
-func TestWorkerRejectsOutOfScopeLaunches(t *testing.T) {
-	root := "/data/zentrale.sqlite.codex"
-	valid := launch{Version: Version(), Directory: filepath.Join(root, strings.Repeat("a", 64)), Token: "local", Bridge: filepath.Join(root, ".api-test"), Relay: filepath.Join(root, ".vm-test", "stdio")}
-	if err := valid.validate(root); err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range []func(*launch){
-		func(s *launch) { s.Version = "wrong" },
-		func(s *launch) { s.Directory = "/data" },
-		func(s *launch) { s.HistoryDirectory = "/tmp" },
-		func(s *launch) { s.Bridge = "/tmp/.api-test" },
-		func(s *launch) { s.Bridge = root + "/.api-foo/../.worker.sock" },
-		func(s *launch) { s.Relay = "/var/run/docker.sock" },
-		func(s *launch) { s.HistoryOnly = true },
-		func(s *launch) { s.Side = true },
-	} {
-		other := valid
-		change(&other)
-		if other.validate(root) == nil {
-			t.Errorf("accepted invalid worker request: %+v", other)
-		}
 	}
 }
 
@@ -307,11 +284,7 @@ func TestWorkerBridgeLimitsDestinationsAndCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	endpoint, err := forwardSession(t.Context(), spec.Bridge)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := bridgeClient(t, spec.Bridge)
 	for _, tc := range []struct {
 		method, path, key string
 		status            int
@@ -328,7 +301,7 @@ func TestWorkerBridgeLimitsDestinationsAndCredentials(t *testing.T) {
 		{"CONNECT", "/responses", spec.Token, 404},
 		{"POST", "/responses", spec.Token, 502},
 	} {
-		req, err := http.NewRequestWithContext(t.Context(), tc.method, endpoint+tc.path, nil)
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, "http://127.0.0.1"+tc.path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,20 +323,10 @@ func TestWorkerBridgeLimitsDestinationsAndCredentials(t *testing.T) {
 	}
 }
 
-func TestWorkerTemporaryCapabilities(t *testing.T) {
-	root := "/data/zentrale.sqlite.codex"
-	t.Setenv(WorkerSocketEnv, root+"/.worker.sock")
-	valid := launch{Version: launchVersion(true), Temporary: true, Side: true, Token: "temporary", Bridge: "/private-ipc/.api-test", Web: webFallback}
-	if err := valid.validate(root); err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range []func(*launch){
-		func(s *launch) { s.Version = Version() }, func(s *launch) { s.Side = false }, func(s *launch) { s.HistoryDirectory = filepath.Join(root, strings.Repeat("a", 64)) }, func(s *launch) { s.Bridge = root + "/.api-test" }, func(s *launch) { s.Relay = root + "/.vm-test/stdio" },
-	} {
-		other := valid
-		change(&other)
-		if other.validate(root) == nil {
-			t.Fatalf("accepted %+v", other)
-		}
-	}
+func bridgeClient(t *testing.T, path string) *http.Client {
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

@@ -6,6 +6,14 @@ remain in the build during the transition so existing workflows stay usable.
 As each operation moves, keep its behavior tests and remove its old
 implementation once both clients use the same Rust code.
 
+The isolated Codex worker and the direct dialer are Rust programs in
+`crates/worker`. The image builds both for musl and runs each in its own
+filesystem. Only the worker has a loopback-only network namespace. The
+worker accepts one restricted launch description and streams JSON-RPC
+over the same socket. Private launches require tmpfs and disabled swap.
+The native test harness builds a separate fixture with a connected socket.
+The image never enables this feature.
+
 The existing service hosts both frontends on one origin. Open `/app/` in a browser with WebGPU or WebGL2. Use **Alle Funktionen** for
 the full interface. The GPUI app supports initial account setup, password
 login, OIDC entry and logout. Both views use the same session, access checks, GraphQL

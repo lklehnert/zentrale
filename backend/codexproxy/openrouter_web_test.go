@@ -139,19 +139,16 @@ func TestResponsesPrivacyWithoutWebTools(t *testing.T) {
 			}
 			defer closeEndpoint()
 			token := spec.Token
-			endpoint, err := forwardSession(t.Context(), spec.Bridge)
-			if err != nil {
-				t.Fatal(err)
-			}
+			client := bridgeClient(t, spec.Bridge)
 			if token == "account" {
 				t.Fatal("upstream credential exposed to App Server")
 			}
-			req, err := http.NewRequest("POST", endpoint+"/responses", strings.NewReader(`{"tools":[{"type":"function"}],"store":true,"provider":{"zdr":false},"no-log":false}`))
+			req, err := http.NewRequest("POST", "http://127.0.0.1/responses", strings.NewReader(`{"tools":[{"type":"function"}],"store":true,"provider":{"zdr":false},"no-log":false}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

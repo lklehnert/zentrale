@@ -44,6 +44,7 @@ deploy/inference/venv
 backend/zentrale
 backend/agent/libzentrale_engine.a
 backend/agent/libzentrale_engine.h
+backend/agent/codex-worker-fixture
 frontend/dist
 frontend/public/pdfjs
 frontend/public/office

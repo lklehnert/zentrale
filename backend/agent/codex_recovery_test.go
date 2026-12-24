@@ -21,16 +21,6 @@ import (
 	"github.com/lklehnert/zentrale/remote"
 )
 
-func TestMain(m *testing.M) {
-	if len(os.Args) == 3 && os.Args[1] == "codex-exec-relay" {
-		if err := codexproxy.ConnectRelay(os.Args[2], os.Stdin, os.Stdout); err != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
 func TestConversationBackoff(t *testing.T) {
 	for _, err := range []error{
 		errors.New("Bad Request"), errors.New("502 Bad Gateway"),
