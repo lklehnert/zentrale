@@ -142,7 +142,7 @@ func TestPrivateSocketSteersActiveCodexAndReportsToolsOnlyToItsOwner(t *testing.
 		}
 	}))
 	defer unblock()
-	requireData(t, f.query(t, `mutation{savePrivateChatSettings(input:{model:{providerId:"side-provider",modelId:"model"},searchProvider:"parallel"},key:"synthetic-private-key"){searchProvider}}`, nil))
+	requireData(t, f.query(t, `mutation{savePrivateChatSettings(input:{model:{providerId:"side-provider",modelId:"model"},searchProvider:"parallel"},searchKey:"synthetic-private-key"){searchProvider}}`, nil))
 	c, _, err := websocket.DefaultDialer.Dial(strings.Replace(f.server.URL, "http", "ws", 1)+"/private-chat", headers)
 	if err != nil {
 		t.Fatal(err)

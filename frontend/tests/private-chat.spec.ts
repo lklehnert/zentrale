@@ -165,13 +165,11 @@ for (const width of [390, 1280]) {
     await input.fill("private-test");
     await input.press("Shift+Enter");
     await input.pressSequentially("Änderung");
-    await page
-      .locator("[data-chat-composer] input[type=file]")
-      .setInputFiles({
-        name: "private-test.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("private-test"),
-      });
+    await page.locator("[data-chat-composer] input[type=file]").setInputFiles({
+      name: "private-test.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("private-test"),
+    });
     await page.getByRole("button", { name: "Nachricht senden" }).click();
     await expect(page.getByText("Letzte Antwort", { exact: true })).toHaveCount(
       1,
