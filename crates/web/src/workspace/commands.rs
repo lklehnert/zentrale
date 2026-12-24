@@ -188,38 +188,6 @@ impl Workspace {
         );
     }
 
-    fn add_repository(&mut self) {
-        if let Some(chat) = &self.private {
-            edit_repository(None, Some(chat.control()), None);
-        } else if let Some(agent) = &self.chat.agent {
-            edit_repository(Some(&agent.id), None, None);
-        }
-    }
-
-    fn remove_repository(&mut self) {
-        if let Some(chat) = &self.private {
-            let sources = chat
-                .session
-                .repositories
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            edit_repository(None, Some(chat.control()), Some(sources));
-        } else if let Some(agent) = &self.chat.agent {
-            let id = agent.id.clone();
-            forms::load(
-                "query($id:String!){agent(id:$id){repositories{url readOnly}}}",
-                json!({"id":id}),
-                move |data| {
-                    edit_repository(
-                        Some(&id),
-                        None,
-                        Some(forms::rows(&data["agent"], "repositories")),
-                    );
-                },
-            );
-        }
-    }
-
     fn identity_key(&mut self) {
         if let Some(chat) = &self.private {
             chat.control()(json!({"type":"ssh"}));
@@ -295,40 +263,5 @@ pub(super) fn show_keys(
         if args["compatible"] == true {
             generate()
         }
-    });
-}
-
-fn edit_repository(id: Option<&str>, send: Option<Rc<dyn Fn(Value)>>, sources: Option<&[Value]>) {
-    const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable:Boolean!){
-        setConversationRepository(id:$id,url:$url,remove:$remove,writable:$writable)}";
-    let query = if send.is_some() { "" } else { SAVE };
-    let args = json!({"id":id,"remove":sources.is_some(),"writable":false});
-    let form = if let Some(repos) = sources {
-        if repos.is_empty() {
-            actions::inspect("Git-Quellen", "Diese Unterhaltung hat keine Git-Quellen.");
-            return;
-        }
-        let options = repos.iter().map(|repo| {
-            let mode = if repo["readOnly"] == true {
-                "Lesen"
-            } else {
-                "Lesen und Schreiben"
-            };
-            (
-                format!("{} · {mode}", forms::text(repo, "url")),
-                repo["url"].clone(),
-            )
-        });
-        Form::new("Git-Quelle entfernen","Entfernen",query,args)
-            .select("url","Quelle",options,&Value::Null)
-            .note("Lokale Dateien bleiben erhalten. Einen hinterlegten öffentlichen Schlüssel kannst du beim Git-Anbieter löschen.")
-    } else {
-        Form::new("Git-Quelle hinzufügen","Speichern",query,args)
-            .field("url","SSH-Adresse oder öffentliche HTTPS-Adresse","text","")
-            .check("writable","Push über SSH erlauben",false)
-            .note("Mit /ssh erhältst du den öffentlichen Schlüssel für dieses Repository. Für Git braucht die Unterhaltung eine Ausführungsumgebung.")
-    };
-    form.show(move|data|if let Some(send)=&send{
-        send(json!({"type":"repository","text":data["url"],"remove":data["remove"],"writable":data["writable"]}));
     });
 }

@@ -22,6 +22,13 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 
 ## What has moved
 
+- In both chat types, `/add-repo` accepts an address or searches a linked
+  GitHub, GitLab, Gitea or Forgejo account. Browsing uses the user's account.
+  Only the selected address and access mode go to the agent. To grant SSH
+  access, register the key from `/ssh` with the host. Push is off by default.
+  In a private chat, changes go through the live socket and disappear with
+  the session. Keys registered at a Git host must be removed there.
+
 - `crates/engine` uses the same receipt snapshot for queue delivery, worker
   recovery and startup after a service restart. It decides when to continue
   interrupted work and how long to wait between attempts.

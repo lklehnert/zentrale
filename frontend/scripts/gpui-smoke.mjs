@@ -244,9 +244,92 @@ try {
   await expect(page.getByRole("dialog")).toContainText("compatible-demo");
   await expect(page.getByRole("dialog")).toContainText("ephemeral-demo");
   await page.keyboard.press("Escape");
-  await draft.fill("/add-repo");
-  await draft.press("Enter");
-  await page.locator('[name="url"]').fill("git@example.test:demo/private.git");
+  // Account browsing supplies only an address. The selected private
+  // repository is sent to the ephemeral socket, never to a mutation.
+  let privateBrowse = true;
+  const gitQuery = async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("gitConnections{")) {
+      expect(query).not.toMatch(/clientId|privateNetwork|clientSecret/);
+      return route.fulfill({
+        json: {
+          data: {
+            gitConnections: [
+              {
+                id: "forge",
+                kind: "forgejo",
+                name: "Werkstatt",
+                connected: true,
+                userName: "demo",
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (query.includes("gitRepositories(")) {
+      expect(variables).toEqual({
+        id: "forge",
+        search: "demo",
+        offset: variables.offset,
+      });
+      const more = variables.offset === 0;
+      const name = more ? "first" : privateBrowse ? "private" : "regular";
+      return route.fulfill({
+        json: {
+          data: {
+            repos: {
+              items: [
+                {
+                  fullName: "demo/" + name,
+                  sshUrl: "git@example.test:demo/" + name + ".git",
+                  private: true,
+                },
+              ],
+              hasMore: more,
+              nextOffset: 50,
+            },
+          },
+        },
+      });
+    }
+    if (privateBrowse) expect(query).not.toContain("setConversationRepository");
+    return route.fallback();
+  };
+  const gitSelection = async (name) => {
+    await draft.fill("/add-repo");
+    await draft.press("Enter");
+    await page.getByRole("button", { name: "Git-Konto durchsuchen" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Git-Konto", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Git-Verbindungen verwalten" }),
+    ).toHaveCount(privateBrowse ? 0 : 1);
+    await page.locator("#apply").click();
+    await page.locator("[name=search]").fill("demo");
+    await expect(
+      page.getByRole("button", { name: "Liste aktualisieren" }),
+    ).toHaveCount(privateBrowse ? 0 : 1);
+    await expect(
+      page.getByRole("button", { name: "Repository erstellen" }),
+    ).toHaveCount(privateBrowse ? 0 : 1);
+    await page.locator("#apply").click();
+    await page
+      .locator("[name=selection]")
+      .selectOption({ label: "Weitere Ergebnisse …" });
+    await page.locator("#apply").click();
+    await expect(page.locator("[name=selection]")).toContainText(
+      "demo/" + name,
+    );
+    await page.locator("#apply").click();
+    await expect(page.locator("[name=url]")).toHaveValue(
+      "git@example.test:demo/" + name + ".git",
+    );
+    await expect(page.locator("[name=writable]")).not.toBeChecked();
+  };
+  await page.route("**/graphql", gitQuery);
+  await gitSelection("private");
   await page.locator("#apply").click();
   await expect.poll(() => privateSources.length).toBe(1);
   await draft.fill("/remove-repo");
@@ -254,6 +337,8 @@ try {
   await expect(page.locator('[name="url"]')).toContainText("demo/private.git");
   await page.locator("#apply").click();
   await expect.poll(() => privateSources.length).toBe(0);
+  await page.unroute("**/graphql", gitQuery);
+  privateBrowse = false;
   await draft.fill("/thinking");
   await draft.press("Enter");
   await page.locator('[name="effort"]').selectOption({ label: "low" });
@@ -595,6 +680,39 @@ try {
   await page
     .locator('[name="target"]')
     .selectOption({ label: "Testmaschine · Maschine" });
+  await submitForm();
+  await command("/add-repo");
+  await page.getByRole("button", { name: "Git-Konto durchsuchen" }).click();
+  await page
+    .getByRole("button", { name: "Git-Verbindungen verwalten" })
+    .click();
+  await page
+    .locator("[name=selection]")
+    .selectOption({ label: "Forgejo hinzufügen" });
+  await heading("Git-Verbindung einrichten");
+  await expect(page.getByText(/weitreichenden Zugriff/)).toBeVisible();
+  await field("name").fill("Testkonto");
+  await field("baseUrl").fill("https://git.example.test");
+  await field("clientId").fill("fixture-id");
+  await field("clientSecret").fill("fake-client-secret");
+  await heading("Gespeichert");
+  await submitDialog();
+  const accounts = (await graphql("{gitConnections{kind configured clientId}}"))
+    .gitConnections;
+  expect(accounts).toContainEqual({
+    kind: "forgejo",
+    configured: true,
+    clientId: "fixture-id",
+  });
+  await page.route("**/graphql", gitQuery);
+  await gitSelection("regular");
+  await page.locator("[name=writable]").check();
+  await submitForm();
+  await page.unroute("**/graphql", gitQuery);
+  await command("/remove-repo");
+  await expect(page.locator("[name=url]")).toContainText(
+    "demo/regular.git · Lesen und Schreiben",
+  );
   await submitForm();
   for (const url of ["https://example.test/a", "git@example.test:org/b.git"]) {
     await command("/add-repo");

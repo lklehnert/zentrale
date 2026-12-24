@@ -17,7 +17,12 @@ pub(crate) fn panel() -> HtmlDialogElement {
 
 pub use zentrale_transcript::dom::{append, rows, text};
 
+// An async picker must not reopen after leaving its conversation, including
+// a private socket that was closed without a change of URL.
+thread_local! { static DISMISSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
 pub fn close() {
+    DISMISSED.set(DISMISSED.get().wrapping_add(1));
     panel().close();
     panel().set_oncancel(None);
     element("dismiss")
@@ -87,6 +92,22 @@ impl Form {
                 link.set_attribute(key, value).unwrap();
             }
         }
+        self
+    }
+
+    pub fn secondary(self, label: &str, action: impl Fn() + 'static) -> Self {
+        let button: HtmlButtonElement = append(&self.controls, "button", label).unchecked_into();
+        button.set_type("button");
+        let click = Closure::<dyn Fn()>::new(move || {
+            if !element("apply")
+                .unchecked_into::<HtmlButtonElement>()
+                .disabled()
+            {
+                close();
+                action()
+            }
+        });
+        button.set_onclick(Some(click.into_js_value().unchecked_ref()));
         self
     }
 
@@ -472,9 +493,10 @@ pub async fn account() -> Option<Value> {
 
 pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static) {
     let location = crate::browser::location();
+    let scope = DISMISSED.get();
     spawn_local(async move {
         let result = post(query, args).await;
-        if location != crate::browser::location() || panel().open() {
+        if scope != DISMISSED.get() || location != crate::browser::location() || panel().open() {
             return;
         }
         match result {

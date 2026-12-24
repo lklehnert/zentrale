@@ -253,6 +253,7 @@ impl Workspace {
                 json!({}),
             )
             .identity(&data["commitIdentity"])
+            .secondary("Git-Verbindungen", git::settings)
             .save()
         })
     }

@@ -4,6 +4,7 @@ mod commands;
 mod editor;
 mod export;
 mod files;
+mod git;
 mod machines;
 mod models;
 pub(super) mod private_chat;

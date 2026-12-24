@@ -226,7 +226,7 @@ fn sign_in(id: Value) {
     );
 }
 
-fn login_result(data: Value) {
+pub(super) fn login_result(data: Value) {
     let login = &data["login"];
     match text(login, "status") {
         "connected" => {
@@ -247,13 +247,22 @@ fn login_result(data: Value) {
             return;
         }
     }
-    let browser = login["method"] == "browser";
-    let query = if browser {
+    let git = login["connectionId"].is_string();
+    let browser = !git && login["method"] == "browser";
+    let query = if git {
+        "query($account:String!,$id:String!){login:gitLogin(connectionId:$account,loginId:$id){id connectionId method status verificationUrl userCode error}}"
+    } else if browser {
         "mutation($id:String!,$code:String!){login:pollProviderLogin(id:$id,code:$code){id method status verificationUrl userCode error}}"
     } else {
         "query($id:String!){login:providerLogin(id:$id){id method status verificationUrl userCode error}}"
     };
-    let args = json!({"id":login["id"]});
+    let mut args = json!({"id":login["id"]});
+    let cancel = if git {
+        args["account"] = login["connectionId"].clone();
+        "mutation($account:String!,$id:String!){cancelGitLogin(connectionId:$account,loginId:$id)}"
+    } else {
+        "mutation($id:String!){cancelProviderLogin(id:$id)}"
+    };
     let mut form = Form::new(
         "Beim Anbieter anmelden",
         if browser {
@@ -280,7 +289,7 @@ fn login_result(data: Value) {
     form.on_dismiss(move || {
         let vars = args.clone();
         spawn_local(async move {
-            let _ = post("mutation($id:String!){cancelProviderLogin(id:$id)}", vars).await;
+            let _ = post(cancel, vars).await;
         });
     })
     .show(login_result);
