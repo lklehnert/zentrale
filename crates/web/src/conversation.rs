@@ -144,15 +144,24 @@ impl Conversation {
     pub fn open_questions(&self) -> impl Iterator<Item = &Question> {
         self.questions.iter().filter(|q| q.status == "open")
     }
+}
 
-    pub fn receive(&self, visible: &mut Option<Frame>, frame: Frame) {
-        if self.agent.as_ref().map(|a| &a.id) != Some(&frame.agent_id)
-            || !frame.reasoning.is_empty()
-            || self.messages.iter().any(|m| m.id == frame.id)
-        {
+// A socket sends current snapshots before the first GraphQL result, and
+// keeps sending changes when the user switches conversations.
+#[derive(Default)]
+pub struct Streams(std::collections::HashMap<String, Frame>);
+
+impl Streams {
+    pub fn visible(&self, thread: &Conversation) -> Option<&Frame> {
+        let frame = self.0.get(&thread.agent.as_ref()?.id)?;
+        (!thread.messages.iter().any(|m| m.id == frame.id)).then_some(frame)
+    }
+
+    pub fn receive(&mut self, frame: Frame) {
+        if !frame.reasoning.is_empty() || frame.agent_id.is_empty() || frame.id.is_empty() {
             return;
         }
-        let previous = visible.as_mut().filter(|v| v.id == frame.id);
+        let previous = self.0.get_mut(&frame.agent_id).filter(|v| v.id == frame.id);
         if previous
             .as_ref()
             .is_some_and(|v| v.revision > frame.revision)
@@ -161,10 +170,10 @@ impl Conversation {
         }
         if frame.status != "running" {
             if previous.is_some() {
-                *visible = None;
+                self.0.remove(&frame.agent_id);
             }
         } else if frame.snapshot {
-            *visible = Some(frame);
+            self.0.insert(frame.agent_id.clone(), frame);
         } else if let Some(old) = previous {
             if old.revision.checked_add(1) == Some(frame.revision) {
                 old.text.push_str(&frame.delta);
@@ -204,7 +213,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let mut live = None;
+        let mut live = Streams::default();
         let frame = |revision| Frame {
             id: "m".into(),
             agent_id: "a".into(),
@@ -212,61 +221,50 @@ mod tests {
             status: "running".into(),
             ..Default::default()
         };
-        thread.receive(
-            &mut live,
-            Frame {
-                text: "Hi".into(),
-                snapshot: true,
-                ..frame(1)
-            },
-        );
-        thread.receive(
-            &mut live,
-            Frame {
-                delta: "!".into(),
-                ..frame(2)
-            },
-        );
-        thread.receive(
-            &mut live,
-            Frame {
-                delta: "duplicate".into(),
-                ..frame(2)
-            },
-        );
-        thread.receive(
-            &mut live,
-            Frame {
-                agent_id: "b".into(),
-                snapshot: true,
-                ..frame(3)
-            },
-        );
-        thread.receive(
-            &mut live,
-            Frame {
-                reasoning: "text".into(),
-                snapshot: true,
-                ..frame(3)
-            },
-        );
-        thread.receive(
-            &mut live,
-            Frame {
-                delta: "gap".into(),
-                ..frame(4)
-            },
-        );
-        assert_eq!(live.unwrap().text, "Hi!");
-        let mut live = Some(frame(2));
-        thread.receive(
-            &mut live,
-            Frame {
-                status: "discarded".into(),
-                ..frame(3)
-            },
-        );
-        assert!(live.is_none());
+        live.receive(Frame {
+            text: "Hi".into(),
+            snapshot: true,
+            ..frame(1)
+        });
+        live.receive(Frame {
+            delta: "!".into(),
+            ..frame(2)
+        });
+        live.receive(Frame {
+            delta: "duplicate".into(),
+            ..frame(2)
+        });
+        live.receive(Frame {
+            agent_id: "b".into(),
+            text: "Other thread".into(),
+            snapshot: true,
+            ..frame(3)
+        });
+        live.receive(Frame {
+            reasoning: "text".into(),
+            snapshot: true,
+            ..frame(3)
+        });
+        live.receive(Frame {
+            delta: "gap".into(),
+            ..frame(4)
+        });
+        assert!(live.visible(&Conversation::default()).is_none());
+        assert_eq!(live.visible(&thread).unwrap().text, "Hi!");
+        let other = Conversation {
+            agent: Some(Item {
+                id: "b".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(live.visible(&other).unwrap().text, "Other thread");
+        live.receive(Frame {
+            status: "discarded".into(),
+            ..frame(3)
+        });
+        assert!(live.visible(&thread).is_none());
+        assert_eq!(live.visible(&other).unwrap().text, "Other thread");
     }
 
     #[test]

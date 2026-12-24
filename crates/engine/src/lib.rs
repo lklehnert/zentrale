@@ -1,6 +1,14 @@
-//! Conversation scheduling. The host owns the transaction, clock and effects.
-//! Inputs are facts about saved work. Neither the conversation kind nor an
-//! error message participates in scheduling.
+//! Pure conversation scheduling. The host owns the transaction, clock and effects.
+//! No decision depends on a provider's error text or a conversation type.
+
+#[derive(Default, Clone, Copy)]
+#[repr(C)]
+pub struct Inbox {
+    pub pending: bool,
+    pub queued: bool,
+    pub awaiting_dispatch: bool,
+    pub dispatched: bool,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -10,34 +18,41 @@ pub enum Delivery {
     Queued,
 }
 
-/// Steers can join a turn. Only an idle conversation takes a queued input.
-#[no_mangle]
-pub extern "C" fn zentrale_delivery(pending: bool, active: bool, queued: bool) -> Delivery {
-    match (pending, active, queued) {
-        (true, _, _) => Delivery::Pending,
-        (false, false, true) => Delivery::Queued,
-        _ => Delivery::Idle,
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 #[repr(C)]
-pub struct Recovery {
+pub struct Plan {
+    pub delivery: Delivery,
+    pub resume: bool,
     pub continuation: bool,
     pub delay_seconds: u32,
 }
 
-/// Zero delay parks the work for manual resumption. Never resubmit a receipt
-/// already consumed by the worker, even on the last automatic attempt.
+/// Compute both normal delivery and recovery from the same receipt snapshot.
+/// A new instruction takes precedence over an implicit continuation. A queue
+/// entry waits behind interrupted work. An acknowledged stop blocks recovery
+/// before the host calls this function. A stale stopped status can only be
+/// superseded by an accepted instruction, never by a queue alone.
 #[no_mangle]
-pub extern "C" fn zentrale_recovery(
+pub extern "C" fn zentrale_schedule(
+    inbox: Inbox,
+    unfinished: bool,
+    stopped: bool,
     attempt: u32,
-    undelivered: bool,
-    interrupted: bool,
-    active_goal: bool,
-) -> Recovery {
-    let continuation = !undelivered && (interrupted || active_goal);
-    let delay_seconds = if undelivered || continuation {
+) -> Plan {
+    let active = inbox.awaiting_dispatch || inbox.dispatched;
+    let delivery = if inbox.pending {
+        Delivery::Pending
+    } else if inbox.queued && !active && !stopped && !unfinished {
+        Delivery::Queued
+    } else {
+        Delivery::Idle
+    };
+
+    let ready = inbox.pending || inbox.awaiting_dispatch;
+    let continuation = !ready && !stopped && (inbox.dispatched || unfinished);
+    let resume = ready || continuation || delivery == Delivery::Queued;
+    // At exhaustion, retain the receipt so the user can resume it manually.
+    let delay_seconds = if ready || continuation {
         [1, 5, 10, 30, 90, 300]
             .get(attempt as usize)
             .copied()
@@ -45,7 +60,9 @@ pub extern "C" fn zentrale_recovery(
     } else {
         0
     };
-    Recovery {
+    Plan {
+        delivery,
+        resume,
         continuation,
         delay_seconds,
     }
@@ -56,32 +73,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn steer_preempts_queue_without_starting_two_turns() {
-        use Delivery::*;
-        assert_eq!(zentrale_delivery(true, true, true), Pending);
-        assert_eq!(zentrale_delivery(false, true, true), Idle);
-        assert_eq!(zentrale_delivery(false, false, true), Queued);
-        assert_eq!(zentrale_delivery(false, false, false), Idle);
+    fn steers_preempt_recovery_and_the_queue() {
+        let queued = Inbox {
+            queued: true,
+            ..Inbox::default()
+        };
+        let interrupted = Inbox {
+            dispatched: true,
+            ..queued
+        };
+        let steer = Inbox {
+            pending: true,
+            ..interrupted
+        };
+        assert_eq!(
+            zentrale_schedule(queued, false, false, 0).delivery,
+            Delivery::Queued
+        );
+        assert!(!zentrale_schedule(queued, false, true, 0).resume);
+        for (inbox, lost_worker) in [(interrupted, false), (queued, true)] {
+            let plan = zentrale_schedule(inbox, lost_worker, false, 0);
+            assert_eq!(plan.delivery, Delivery::Idle);
+            assert!(plan.resume && plan.continuation);
+        }
+        let plan = zentrale_schedule(steer, true, false, 0);
+        assert_eq!(plan.delivery, Delivery::Pending);
+        assert!(plan.resume && !plan.continuation);
     }
 
     #[test]
-    fn retry_never_duplicates_a_receipt_or_drops_a_goal() {
-        for attempt in 0..=6 {
-            let delay = zentrale_recovery(attempt, true, false, false).delay_seconds;
-            assert_eq!(delay == 0, attempt == 6);
-            for undelivered in [false, true] {
-                for interrupted in [false, true] {
+    fn recovery_never_duplicates_a_receipt_or_drops_a_goal() {
+        for (attempt, delay) in [1, 5, 10, 30, 90, 300, 0, 0].into_iter().enumerate() {
+            for awaiting_dispatch in [false, true] {
+                for dispatched in [false, true] {
                     for goal in [false, true] {
-                        let plan = zentrale_recovery(attempt, undelivered, interrupted, goal);
-                        assert_eq!(plan.continuation, !undelivered && (interrupted || goal));
+                        let inbox = Inbox {
+                            awaiting_dispatch,
+                            dispatched,
+                            ..Inbox::default()
+                        };
+                        let plan = zentrale_schedule(inbox, goal, false, attempt as u32);
                         assert_eq!(
-                            plan.delay_seconds,
-                            if undelivered || interrupted || goal {
-                                delay
-                            } else {
-                                0
-                            }
+                            plan.continuation,
+                            !awaiting_dispatch && (dispatched || goal)
                         );
+                        assert_eq!(plan.resume, awaiting_dispatch || dispatched || goal);
+                        assert_eq!(plan.delay_seconds, if plan.resume { delay } else { 0 });
                     }
                 }
             }

@@ -54,7 +54,7 @@ struct Workspace {
     index: Index,
     chat: Conversation,
     replying: Option<String>,
-    live: Option<Frame>,
+    live: Streams,
     error: Option<String>,
     offline: bool,
     busy: bool,
@@ -71,7 +71,6 @@ impl Workspace {
                 self.chat = Conversation::default();
                 self.replying = None;
                 self.error = None;
-                self.live = None;
                 self.menu = false;
                 self.scroll = ScrollHandle::default();
                 match &self.route {
@@ -92,12 +91,6 @@ impl Workspace {
                     .map(Value::take)
                     .unwrap_or(value);
                 let chat: Conversation = serde_json::from_value(body)?;
-                if self.live.as_ref().is_some_and(|frame| {
-                    chat.messages.iter().any(|m| m.id == frame.id)
-                        || chat.agent.as_ref().map(|a| &a.id) != Some(&frame.agent_id)
-                }) {
-                    self.live = None;
-                }
                 if !chat
                     .open_questions()
                     .any(|q| Some(&q.id) == self.replying.as_ref())
@@ -106,13 +99,11 @@ impl Workspace {
                 }
                 self.chat = chat;
             }
-            "frame" => self
-                .chat
-                .receive(&mut self.live, serde_json::from_str(data)?),
-            "reset" => self.live = None,
+            "frame" => self.live.receive(serde_json::from_str(data)?),
+            "reset" => self.live = Streams::default(),
             "offline" => {
                 self.offline = true;
-                self.live = None;
+                self.live = Streams::default();
             }
             "connected" => self.offline = false,
             "send" => {
@@ -496,7 +487,8 @@ impl Render for Workspace {
             .px(if narrow { px(8.) } else { px(32.) })
             .py_4()
             .gap_2();
-        if self.chat.messages.is_empty() && self.live.is_none() {
+        let live = self.live.visible(&self.chat);
+        if self.chat.messages.is_empty() && live.is_none() {
             let welcome = self.route == Route::Home;
             let info = if welcome {
                 "Wähle ein Projekt oder einen Kurzchat aus dem Menü."
@@ -564,7 +556,7 @@ impl Render for Workspace {
                 );
             }
         }
-        if let Some(frame) = &self.live {
+        if let Some(frame) = live {
             history = history.child(message("Zentrale", &frame.text, false));
         }
         if let Some(e) = agent

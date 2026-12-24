@@ -43,6 +43,7 @@ deploy/inference/venv
 **/*.tsbuildinfo
 backend/zentrale
 backend/agent/libzentrale_engine.a
+backend/agent/libzentrale_engine.h
 frontend/dist
 frontend/public/pdfjs
 frontend/public/office

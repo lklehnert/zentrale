@@ -67,24 +67,15 @@ func (engine *Engine) settleInterruptedCodexInputs(agentID string, recover bool,
 		return 0, err
 	}
 	var writes []datastore.ResourceWrite
-	awaitingDispatch, interrupted := false, false
-	for _, input := range inputs {
-		if input.Status != "active" {
-			continue
-		}
-		if input.AwaitingCodex {
-			awaitingDispatch = true
-			continue
-		}
+	plan := planInputs(inputs, activeGoal, false, attempt)
+	for _, input := range plan.dispatched {
 		input.Status = "cancelled"
-		interrupted = true
 		writes = append(writes, agentInputWrite(agentID, input))
 	}
 	var delay time.Duration
 	if recover {
-		var continuation bool
-		continuation, delay = recoveryPlan(attempt, awaitingDispatch, interrupted, activeGoal)
-		if continuation {
+		delay = plan.delay
+		if plan.continuation {
 			writes = append(writes, continuationInputWrite(record))
 		}
 	}

@@ -174,7 +174,7 @@ func (engine *Engine) deliverInputs(agentID string) (bool, error) {
 		return false, err
 	}
 
-	selected := nextInputs(inputs)
+	selected := planInputs(inputs, false, false, 0).delivery
 	if len(selected) == 0 {
 		return false, nil
 	}
@@ -567,11 +567,8 @@ func (engine *Engine) recoverInputs() error {
 		}
 
 		status := stringArg(value, "status")
-		ready := slices.ContainsFunc(inputs, func(input domain.AgentInput) bool {
-			return input.Status == "pending" || input.Status == "active" && input.AwaitingCodex
-		})
-		continuation := status == "interrupted" && !ready
-		if !ready && !continuation && (status == "stopped" || len(inputs) == 0) {
+		plan := planInputs(inputs, status == "interrupted", status == "stopped", 0)
+		if !plan.resume {
 			continue
 		}
 
@@ -579,7 +576,7 @@ func (engine *Engine) recoverInputs() error {
 		if err := engine.Store.Load("agent", id, &record); err != nil {
 			return err
 		}
-		if continuation {
+		if plan.continuation {
 			if err := engine.Store.SaveResources([]datastore.ResourceWrite{continuationInputWrite(record)}); err != nil {
 				return err
 			}

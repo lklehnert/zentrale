@@ -53,7 +53,8 @@ func TestConversationBackoff(t *testing.T) {
 		}
 	}
 	for i, seconds := range []int{1, 5, 10, 30, 90, 300, 0} {
-		continuation, delay := recoveryPlan(i, false, true, false)
+		plan := planInputs(nil, true, false, i)
+		continuation, delay := plan.continuation, plan.delay
 		if !continuation || delay != time.Duration(seconds)*time.Second {
 			t.Fatalf("attempt %d gave %v, %v", i, continuation, delay)
 		}

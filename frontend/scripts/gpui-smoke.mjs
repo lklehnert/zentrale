@@ -39,7 +39,11 @@ try {
     "mutation{createShortChat{id}}",
   );
   const url = "/app/#/chats/" + first.id;
+  const wasm = page.waitForResponse((r) => r.url().endsWith(".wasm"));
   await page.goto(url);
+  const headers = (await wasm).headers();
+  expect(headers["content-type"]).toBe("application/wasm");
+  expect(headers["content-encoding"]).toBe("gzip");
   const draft = page.getByRole("textbox", { name: "Nachricht" });
   await expect(draft).toBeVisible({ timeout: 30000 });
   await expect(page.locator("canvas")).toBeVisible();

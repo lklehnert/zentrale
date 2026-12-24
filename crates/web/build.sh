@@ -11,4 +11,5 @@ cargo build --locked --release --target "$target" -p zentrale-web
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "${CARGO_TARGET_DIR:-target}/$target/release/zentrale_web.wasm"
+gzip -n -9 -f "$out/zentrale_web_bg.wasm"
 cp crates/web/index.html crates/web/app.css crates/web/host.js crates/web/start.js "$out/"

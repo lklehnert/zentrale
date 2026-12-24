@@ -8,8 +8,9 @@ necessary.
 
 ## What has moved
 
-- `crates/engine` decides when a conversation can take work from the queue,
-  whether recovery needs a continuation and how long to wait between attempts.
+- `crates/engine` uses the same receipt snapshot for queue delivery, worker
+  recovery and startup after a service restart. It decides when to continue
+  interrupted work and how long to wait between attempts.
   The native library uses the Rust standard library alone. The Go adapter
   links it into the existing process and owns persistence, authorization,
   cancellation and timers.
@@ -25,7 +26,9 @@ necessary.
   Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues the text.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
-  Live text is transient and discarded on verification failure or disconnect.
+  Stream snapshots can arrive before the first GraphQL result. The client
+  keeps in-progress text per chat and discards it on verification failure
+  or disconnect.
 
 The GPUI view is a German-language preview. Use the full UI for account setup,
 advanced model selection, file previews, full tool details, older messages,
@@ -52,6 +55,8 @@ Run it after a standalone Vite build, which replaces the output directory.
 The container job runs `node frontend/scripts/gpui-smoke.mjs 18082` against
 a fresh in-memory test instance. This test sets up an account, creates two
 chats and checks draft isolation, navigation and submission using Chromium.
+The server uses the same gzip handling for GPUI and Office. The build stores
+one compressed WebAssembly file. The server decodes it for identity requests.
 The WebAssembly build uses [single-threaded GPUI](https://github.com/zed-industries/gpui/blob/main/docs/src/platforms/web.md)
 on stable Rust. Cargo.lock pins the dependency graph. The Docker build verifies
 the wasm-bindgen CLI archive before extracting it.
