@@ -704,6 +704,51 @@ try {
   await page.goto(old + "?agent=" + saved.id);
   await expect(page).toHaveURL(canonical);
   await expect(draft).toHaveValue("Gemeinsamer Entwurf");
+  // Resume the same PTY after a dropped connection. Confirmed keystrokes
+  // must not be replayed. Byte cursors count the UTF-8 output on the wire.
+  const transports = [];
+  const input = [];
+  const output = Buffer.from("größer\r\n");
+  let terminalClosed = false;
+  await page.routeWebSocket("**/terminal/**", (socket) => {
+    const target = new URL(socket.url());
+    expect(target.pathname).toBe("/terminal/" + group.id);
+    expect(target.searchParams.get("agent")).toBe(saved.id);
+    expect(target.searchParams.get("cursor")).toBe(
+      String(transports.length ? output.length : 0),
+    );
+    const session = target.searchParams.get("session");
+    if (transports.length) expect(session).toBe(transports[0]);
+    transports.push(session);
+    socket.onMessage((raw) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === "close") terminalClosed = true;
+      if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }));
+      if (frame.type === "input") {
+        const data = Buffer.from(frame.data, "base64").toString();
+        input.push([data, frame.sequence]);
+        if (data === "z" && transports.length === 1) {
+          socket.close();
+          return;
+        }
+      }
+      if (frame.sequence)
+        socket.send(JSON.stringify({ type: "ack", sequence: frame.sequence }));
+    });
+    socket.send(JSON.stringify({ type: "status", status: "ready" }));
+    if (transports.length === 1) socket.send(output);
+  });
+  await draft.fill("/terminal");
+  await draft.press("Enter");
+  const terminal = page.getByRole("dialog", { name: "VM-Terminal" });
+  await expect(terminal.locator("output")).toHaveText("Verbunden");
+  await expect(terminal.getByRole("group")).toContainText("größer");
+  await page.keyboard.type("az");
+  await expect.poll(() => input.map((item) => item[0]).join("")).toBe("azz");
+  expect(input[1]).toEqual(input[2]);
+  expect(transports).toHaveLength(2);
+  await terminal.getByRole("button", { name: "Schließen" }).click();
+  await expect.poll(() => terminalClosed).toBe(true);
   // A changed Git host key needs explicit approval before a retry.
   const challenge = {
     host: "gitea.example.test:2222",

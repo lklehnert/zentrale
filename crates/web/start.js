@@ -1,4 +1,4 @@
-import init from "./zentrale_web.js";
+import init, { start } from "./zentrale_web.js";
 
 if (window.top === window && window.isSecureContext && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("/pwa-sw.js").catch(console.warn);
@@ -6,6 +6,7 @@ if (window.top === window && window.isSecureContext && "serviceWorker" in naviga
 
 try {
   await init();
+  await start();
 } catch (error) {
   console.error(error);
   document.querySelector("#startup").firstChild.textContent =

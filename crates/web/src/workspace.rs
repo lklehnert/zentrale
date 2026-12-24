@@ -99,6 +99,15 @@ impl Workspace {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
             Event::Route => {
+                if let Some(dialog) = crate::browser::window()
+                    .document()
+                    .unwrap()
+                    .get_element_by_id("terminal")
+                {
+                    dialog
+                        .unchecked_into::<web_sys::HtmlDialogElement>()
+                        .close();
+                }
                 self.command.clear();
                 self.end_private();
                 self.web
@@ -1155,7 +1164,7 @@ impl Render for Workspace {
     }
 }
 
-#[wasm_bindgen(start)]
+#[wasm_bindgen]
 pub async fn start() {
     // Preserve bookmarks for screens that still use the original client.
     let hash = location();

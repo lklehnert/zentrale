@@ -66,6 +66,7 @@ impl Workspace {
         ]);
         if agent.is_some_and(|a| !a.project_id.is_empty()) {
             commands.push(Command("/editor", "VS Code und Vorschau", Self::editor));
+            commands.push(Command("/terminal", "VM-Terminal öffnen", Self::terminal));
         }
         if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
             commands.extend([

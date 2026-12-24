@@ -9,6 +9,14 @@ export default defineConfig({
     // Serve fonts as files, including small Noto Emoji subsets. The app's
     // self-only font policy intentionally does not allow data: URLs.
     assetsInlineLimit: 0,
+    rolldownOptions: {
+      input: { index: "index.html", terminal: "src/terminal-screen.ts" },
+      preserveEntrySignatures: "exports-only",
+      output: {
+        entryFileNames: (chunk) =>
+          chunk.name === "terminal" ? "terminal.js" : "assets/[name]-[hash].js",
+      },
+    },
   },
   server: {
     proxy: {

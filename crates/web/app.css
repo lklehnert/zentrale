@@ -184,3 +184,17 @@ body.login dialog::backdrop {
 body.dark, body.dark dialog { color-scheme: dark; background: #17241f; color: #eef7f3; }
 body.dark a { color: #8de1c7; }
 body.dark #problem { color: #ffafac; }
+
+#terminal[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+}
+#terminal form { display: flex; padding: 8px; align-items: center; gap: 12px; }
+#terminal output { flex: 1; overflow-wrap: anywhere; max-height: 25vh; overflow-y: auto; }
+#terminal section { flex: 1; min-height: 0; width: 100%; }

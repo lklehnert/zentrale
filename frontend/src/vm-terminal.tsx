@@ -1,6 +1,4 @@
-import { WTerm } from "@wterm/dom";
 import { useEffect, useRef, useState } from "react";
-import "@wterm/dom/css";
 
 import {
   FullscreenDialog,
@@ -11,13 +9,7 @@ import {
 import { useAPI } from "./api";
 import { useI18n } from "./preferences";
 import { RepositoryConnection } from "./repository-connection";
-import {
-  TerminalHeartbeat,
-  TerminalInputQueue,
-  terminalConnectionError,
-  terminalHeartbeatInterval,
-} from "./terminal-connection";
-import { loadTerminalCore } from "./terminal-core";
+import { mountTerminal, isMacOptionInput } from "./terminal-screen";
 import {
   isTerminalStartupPhase,
   terminalStartupLabels,
@@ -25,37 +17,6 @@ import {
 } from "./terminal-startup";
 
 type State = "starting" | "ready" | "closed" | "error";
-
-function isMacOptionInput(event: KeyboardEvent): boolean {
-  if (!event.altKey || event.ctrlKey || event.metaKey) return false;
-  // Karabiner's Neo2 rule also starts a dead-key sequence with this
-  // chord. Browsers can identify the key as PageDown instead of Dead.
-  return (
-    event.key === "Dead" ||
-    (event.key === "PageDown" && event.shiftKey) ||
-    /^[^\p{C}]$/u.test(event.key)
-  );
-}
-
-function terminalURL(
-  projectId: string,
-  agentId: string,
-  cols: number,
-  rows: number,
-) {
-  const preview =
-    (globalThis as typeof globalThis & { __ZENTRALE_PREVIEW_BASE__?: string })
-      .__ZENTRALE_PREVIEW_BASE__ ?? "/";
-  const url = new URL(
-    `${preview.replace(/\/?$/, "/")}terminal/${encodeURIComponent(projectId)}`,
-    location.origin,
-  );
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  if (agentId) url.searchParams.set("agent", agentId);
-  url.searchParams.set("cols", String(Math.min(500, Math.max(2, cols))));
-  url.searchParams.set("rows", String(Math.min(300, Math.max(2, rows))));
-  return url;
-}
 
 export default function VMTerminal({
   projectId,
@@ -99,253 +60,31 @@ export default function VMTerminal({
   useEffect(() => {
     const element = host.current;
     if (!element) return;
-    let disposed = false;
-    let ready = false;
-    let opened = false;
-    let established = false;
-    let finished = false;
-    const sessionId = crypto.randomUUID();
-    let cursor = 0;
-    const input = new TerminalInputQueue();
-    const diagnosis = new AbortController();
-    let socket: WebSocket | undefined;
-    let terminal: WTerm | undefined;
-    let resizeFrame = 0;
-    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let disconnectedAt: number | undefined;
-    let retryDelay = 500;
-    const heartbeat = new TerminalHeartbeat(performance.now());
-    const stopHeartbeat = () => clearInterval(heartbeatTimer);
-    const encoder = new TextEncoder();
-    const fail = (message: string) => {
-      if (disposed || finished) return;
-      finished = true;
-      ready = false;
-      stopHeartbeat();
-      clearTimeout(retryTimer);
-      setError(message);
-      setState("error");
-      socket?.close();
-    };
-    const reconnect = () => {
-      if (disposed || finished || retryTimer) return;
-      ready = false;
-      stopHeartbeat();
-      disconnectedAt ??= performance.now();
-      if (performance.now() - disconnectedAt >= 14 * 60 * 1000) {
-        fail("Terminal-Verbindung wurde unerwartet unterbrochen.");
-        return;
-      }
-      setState("starting");
-      setStartupPhase("connecting");
-      retryTimer = setTimeout(() => {
-        retryTimer = undefined;
-        connect();
-      }, retryDelay);
-      retryDelay = Math.min(5000, retryDelay * 2);
-    };
-    const probe = () => {
-      if (disposed || finished || socket?.readyState !== WebSocket.OPEN) return;
-      if (!heartbeat.check(performance.now(), document.hidden)) {
-        socket.close();
-        reconnect();
-        return;
-      }
-      try {
-        socket.send(JSON.stringify({ type: "ping" }));
-      } catch {
-        socket.close();
-        reconnect();
-      }
-    };
-    const resume = () => {
-      if (document.hidden) return;
-      heartbeat.acknowledge(performance.now());
-      probe();
-    };
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("pageshow", resume);
-    const sendPending = () => {
-      const current = socket;
-      if (!ready || current?.readyState !== WebSocket.OPEN) return;
-      try {
-        input.send((frame) => current.send(frame));
-      } catch {
-        current.close();
-        reconnect();
-      }
-    };
-    const send = (frame: Record<string, unknown>) => {
-      if (!established || disposed || finished) return;
-      if (!input.enqueue(frame)) {
-        fail("Zu viele ausstehende Terminal-Eingaben. Verbindung beendet.");
-        return;
-      }
-      sendPending();
-    };
-    const sendBytes = (bytes: Uint8Array) => {
-      for (
-        let offset = 0;
-        !finished && offset < bytes.byteLength;
-        offset += 16384
-      ) {
-        const chunk = bytes.subarray(offset, offset + 16384);
-        send({
-          type: "input",
-          encoding: "base64",
-          data: btoa(String.fromCharCode(...chunk)),
-        });
-      }
-    };
-    const sendResize = () => {
-      if (!ready || disposed || !terminal) return;
-      send({
-        type: "resize",
-        cols: Math.min(500, Math.max(2, terminal.cols)),
-        rows: Math.min(300, Math.max(2, terminal.rows)),
-      });
-    };
-    const connect = () => {
-      const screen = terminal;
-      if (disposed || finished || !screen) return;
-      const url = terminalURL(projectId, agentId, screen.cols, screen.rows);
-      url.searchParams.set("session", sessionId);
-      url.searchParams.set("cursor", String(cursor));
-      const current = new WebSocket(url);
-      socket = current;
-      current.binaryType = "arraybuffer";
-      current.onopen = () => {
-        if (disposed || current !== socket) return;
-        opened = true;
-        heartbeat.acknowledge(performance.now());
-        stopHeartbeat();
-        heartbeatTimer = setInterval(probe, terminalHeartbeatInterval);
-        probe();
-      };
-      current.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
-        if (disposed || finished || current !== socket) return;
-        if (event.data instanceof ArrayBuffer) {
-          cursor += event.data.byteLength;
-          screen.write(new Uint8Array(event.data));
-          return;
-        }
-        try {
-          const message = JSON.parse(event.data);
-          if (message.type === "pong") {
-            heartbeat.acknowledge(performance.now());
-          } else if (message.type === "ack") {
-            if (!input.acknowledge(message.sequence)) {
-              fail("Ungültige Antwort der Terminal-Verbindung.");
-              return;
-            }
-            sendPending();
-          } else if (message.type === "status" && message.status === "ready") {
-            established = true;
-            ready = true;
-            disconnectedAt = undefined;
-            retryDelay = 500;
-            setState("ready");
-            input.resume();
-            sendPending();
-            screen.fit();
-            sendResize();
-            screen.focus();
-          } else if (
-            message.type === "status" &&
-            !ready &&
-            isTerminalStartupPhase(message.status)
-          ) {
-            setStartupPhase(message.status);
-          } else if (message.type === "error") {
-            fail(
-              typeof message.message === "string"
-                ? message.message
-                : "Terminal-Verbindung fehlgeschlagen.",
-            );
-          } else if (message.type === "exit") {
-            if (!Number.isInteger(message.code)) {
-              fail("Terminal-Verbindung wurde unerwartet unterbrochen.");
-              return;
-            }
-            finished = true;
-            ready = false;
-            stopHeartbeat();
-            setExitCode(message.code);
-            setState("closed");
-            current.close();
-          }
-        } catch {
-          fail("Ungültige Antwort der Terminal-Verbindung.");
-        }
-      };
-      current.onerror = () => {
-        if (disposed || finished || current !== socket) return;
-        if (opened) {
-          current.close();
-          reconnect();
-          return;
-        }
-        fail("Terminal-Verbindung fehlgeschlagen.");
-        void terminalConnectionError(url, diagnosis.signal, api.fetch).then(
-          (message) => {
-            if (!disposed) setError(message);
-          },
-        );
-      };
-      current.onclose = () => {
-        if (!disposed && !finished && current === socket) reconnect();
-      };
-    };
     element.classList.toggle("theme-light", themeRef.current === "light");
     setState("starting");
     setStartupPhase("starting");
     setError("");
     setExitCode(undefined);
-    void (async () => {
-      const core = await loadTerminalCore();
-      if (disposed) return;
-      terminal = new WTerm(element, {
-        core,
-        autoResize: true,
-        scrollbackLines: 2000,
-        webmcp: false,
-        onData: (data) => sendBytes(encoder.encode(data)),
-        onBinary: sendBytes,
-        onResize: () => {
-          cancelAnimationFrame(resizeFrame);
-          resizeFrame = requestAnimationFrame(sendResize);
-        },
-      });
-      await terminal.init();
-      if (!disposed) {
-        element
-          .querySelector("textarea")
-          ?.setAttribute("aria-label", inputLabel.current);
-        terminal.fit();
-        connect();
-      }
-    })().catch(() => fail("Terminal konnte nicht initialisiert werden."));
-    return () => {
-      disposed = true;
-      diagnosis.abort();
-      stopHeartbeat();
-      clearTimeout(retryTimer);
-      document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("pageshow", resume);
-      ready = false;
-      cancelAnimationFrame(resizeFrame);
-      if (socket) {
-        if (socket.readyState === WebSocket.OPEN)
-          socket.send(JSON.stringify({ type: "close" }));
-        socket.onopen = null;
-        socket.onmessage = null;
-        socket.onerror = null;
-        socket.onclose = null;
-        socket.close();
-      }
-      terminal?.destroy();
-    };
+    return mountTerminal(
+      element,
+      projectId,
+      agentId,
+      inputLabel.current,
+      (event, detail) => {
+        if (event === "phase") {
+          if (isTerminalStartupPhase(detail)) setStartupPhase(detail);
+          setState("starting");
+        } else if (event === "ready") setState("ready");
+        else if (event === "closed") {
+          setExitCode(Number(detail));
+          setState("closed");
+        } else if (event === "error") {
+          setError(detail);
+          setState("error");
+        }
+      },
+      api.fetch,
+    );
   }, [api, projectId, agentId, attempt]);
 
   const status =
