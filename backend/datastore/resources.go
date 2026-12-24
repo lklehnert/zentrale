@@ -85,29 +85,6 @@ func (i *Instance) ListFields(
 	return i.listFields(kind, parent, limit, offset, fields, nil, false)
 }
 
-type TargetRow struct {
-	domain.Machine
-	Kind     string
-	Machines []domain.Machine
-}
-
-// Only the fields required for placement leave SQLite. Pool credentials,
-// hosts, SSH routes and private key identifiers are never part of the list.
-func (i *Instance) TargetInventory(ctx context.Context, user string) ([]TargetRow, error) {
-	const query = `SELECT json_object(
-		'kind',kind,'id',id,'name',data->>'name','ownerId',data->>'ownerId',
-		'jumpHostOnly',data->'jumpHostOnly','sandbox',data->>'sandbox',
-		'microVMCommand',data->>'microVMCommand',
-		'machines',json((SELECT json_group_array(json_object(
-			'id',m.value->>'id','jumpHostOnly',m.value->'jumpHostOnly',
-			'sandbox',m.value->>'sandbox','microVMCommand',m.value->>'microVMCommand'
-		)) FROM json_each(targets.data,'$.machines') m WHERE m.type='object')))
-		FROM targets WHERE kind IN ('machine','pool')
-		AND coalesce(data->>'ownerId','') IN ('',?)
-		ORDER BY kind,created_at,id`
-	return queryResourceRows[TargetRow](ctx, i, query, user)
-}
-
 func (i *Instance) ScopedResourceFields(kind, ownerID string, includeGlobal bool, limit, offset int, fields []string) ([]map[string]any, error) {
 	return i.listFields(kind, nil, limit, offset, fields, &ownerID, includeGlobal)
 }

@@ -10,27 +10,20 @@ void zentrale_free(char *);
 import "C"
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
 )
 
-func HasTarget(user domain.User, grants []string, kind, id, owner string) bool {
-	return !user.Disabled && bool(C.zentrale_target(user.ID, C.bool(user.IsAdmin()), C.bool(slices.Contains(grants, kind+":"+id)), owner))
+func HasTarget(user domain.User, owner string, granted bool) bool {
+	return !user.Disabled && bool(C.zentrale_target(user.ID, C.bool(user.IsAdmin()), C.bool(granted), owner))
 }
 
-func (engine *Engine) TargetGrants(userID string) ([]string, error) {
-	grants := []string{}
-	encoded, err := engine.Store.Setting("project_targets:" + userID)
-	if err != nil || encoded == "" {
-		return grants, err
-	}
-	err = json.Unmarshal([]byte(encoded), &grants)
-	return grants, err
+func (engine *Engine) CanUseTarget(user domain.User, kind, id string) bool {
+	owner, granted, err := engine.Store.TargetAccess(user.ID, kind, id)
+	return err == nil && HasTarget(user, owner, granted)
 }
 
 // Only the owner can change a running agent's future capabilities.
@@ -82,14 +75,7 @@ func (engine *Engine) chatExecution(chat domain.Agent) (shortChatExecutionSettin
 	if err != nil || user.Disabled {
 		return settings, denied
 	}
-	grants, err := engine.TargetGrants(user.ID)
-	if err != nil {
-		return settings, err
-	}
-	var row struct {
-		OwnerID string `json:"ownerId"`
-	}
-	if engine.Store.LoadFields(kind, id, &row, []string{"ownerId"}) != nil || !HasTarget(user.User, grants, kind, id, row.OwnerID) {
+	if !engine.CanUseTarget(user.User, kind, id) {
 		return settings, denied
 	}
 	err = engine.setShortChatVMTarget(&settings, target, user.ID)

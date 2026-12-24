@@ -5553,6 +5553,14 @@
             }
           },
           {
+            "name": "setTargetGrants",
+            "type": {
+              "kind": "SCALAR",
+              "name": "Boolean",
+              "ofType": null
+            }
+          },
+          {
             "name": "setup",
             "type": {
               "kind": "SCALAR",
@@ -7436,6 +7444,18 @@
             }
           },
           {
+            "name": "executionTargets",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "OBJECT",
+                "name": "ExecutionTarget",
+                "ofType": null
+              }
+            }
+          },
+          {
             "name": "fileShares",
             "type": {
               "kind": "LIST",
@@ -7941,6 +7961,22 @@
               "kind": "OBJECT",
               "name": "Status",
               "ofType": null
+            }
+          },
+          {
+            "name": "targetGrants",
+            "type": {
+              "kind": "LIST",
+              "name": null,
+              "ofType": {
+                "kind": "NON_NULL",
+                "name": null,
+                "ofType": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                }
+              }
             }
           },
           {

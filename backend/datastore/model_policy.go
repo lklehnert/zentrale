@@ -37,20 +37,20 @@ func (i *Instance) SaveModelPolicy(scope string, policy domain.ModelPresetPolicy
 		return err
 	}
 	defer tx.Rollback()
-	if err := writePolicy(tx, scope, policy, nil); err != nil {
+	if err := writePolicy(tx, scope, policy); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func writePolicy(tx *sql.Tx, scope string, policy domain.ModelPresetPolicy, original *string) error {
+func writePolicy(tx *sql.Tx, scope string, policy domain.ModelPresetPolicy) error {
 	defaults, err := json.Marshal(policy.Defaults)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`INSERT INTO model_policies(scope,configured,defaults,imported) VALUES(?,?,?,?)
+	if _, err = tx.Exec(`INSERT INTO model_policies(scope,configured,defaults) VALUES(?,?,?)
         ON CONFLICT(scope) DO UPDATE SET configured=excluded.configured,defaults=excluded.defaults`,
-		scope, policy.Configured, string(defaults), original); err != nil {
+		scope, policy.Configured, string(defaults)); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("DELETE FROM model_releases WHERE scope=?", scope); err != nil {
@@ -71,16 +71,19 @@ func writePolicy(tx *sql.Tx, scope string, policy domain.ModelPresetPolicy, orig
 
 // Run only in the unpublished destination. Use the same Rust merge rules as
 // the editor, preserving the original bytes even for duplicate effort grants.
-func (i *Instance) importModelPolicies(ctx context.Context) error {
+func (i *Instance) importGrants(ctx context.Context) error {
 	tx, err := i.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, layout.ImportGrants); err != nil {
+		return err
+	}
 	for _, scope := range []string{"chat", "project"} {
 		key := "model_presets:" + scope
 		var raw string
-		err := tx.QueryRow("SELECT value FROM settings WHERE name=?", key).Scan(&raw)
+		err := tx.QueryRow("SELECT value FROM imported_settings WHERE name=?", key).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -94,10 +97,7 @@ func (i *Instance) importModelPolicies(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := writePolicy(tx, scope, policy, &raw); err != nil {
-			return err
-		}
-		if _, err := tx.Exec("DELETE FROM settings WHERE name=?", key); err != nil {
+		if err := writePolicy(tx, scope, policy); err != nil {
 			return err
 		}
 	}

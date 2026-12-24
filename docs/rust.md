@@ -123,15 +123,17 @@ billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
 row. Historical group memberships still protect imported conversations.
 Model releases are unique per scope, provider and model. A default effort
-is a preference on that row. The importer keeps a read-only copy of each
-original policy alongside the normalized rows. An empty configured policy
+is a preference on that row. The importer preserves the original
+documents separately in `imported_settings`. An empty configured policy
 still denies access to all shared models after a restart.
 The server checks the application ID and schema version before opening a file.
 Opening a conversation resolves access and its header in a single SQLite
 snapshot, without listing other agents. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search
-still sees all authorized entries. The execution picker reads the machine
-and pool inventory in one query. A model policy reads catalog metadata for
+still sees all authorized entries. The execution picker reads targets and the current account’s grants
+in one query. Deleting a target, making it personal or restricting it to use as
+a jump host revokes its grants. Imported settings retain the original lists,
+including obsolete references that no longer authorize access. A model policy reads catalog metadata for
 all labels, levels and limits from one SQLite snapshot.
 For a reproducible local measurement run
 `go test -run '^$' -bench '^BenchmarkConversationGPUI$' -benchmem ./webapi`

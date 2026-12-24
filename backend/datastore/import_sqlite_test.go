@@ -329,7 +329,7 @@ func TestImportModelPolicies(t *testing.T) {
 	defer s.Close()
 	check()
 	var raw string
-	if err := s.db.QueryRow("SELECT imported FROM model_policies WHERE scope='chat'").Scan(&raw); err != nil || raw != original {
+	if err := s.db.QueryRow("SELECT value FROM imported_settings WHERE name='model_presets:chat'").Scan(&raw); err != nil || raw != original {
 		t.Fatal("lost original policy", err)
 	}
 }
@@ -370,4 +370,67 @@ func TestImportSQLiteLeavesWorkerIPCBehind(t *testing.T) {
 	if data, err := os.ReadFile(destination + ".codex/session/rollout.jsonl"); err != nil || string(data) != "recorded" {
 		t.Fatal("missing history", err)
 	}
+}
+
+func TestImportTargetGrants(t *testing.T) {
+	const original = `["machine:vm","pool:farm","machine:gone","machine:vm","machine:jump","machine:personal"]`
+	src, dst := priorDatabase(t, `INSERT INTO settings VALUES ('project_targets:u','`+original+`'),('project_targets:removed','["machine:vm"]');
+    INSERT INTO resources(kind,id,data) VALUES
+        ('pool','farm','{"id":"farm"}'),
+        ('machine','jump','{"id":"jump","jumpHostOnly":true}'),
+        ('machine','personal','{"id":"personal","ownerId":"r"}');`)
+	if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var raw string
+	if err := store.db.QueryRow("SELECT value FROM imported_settings WHERE name='project_targets:u'").Scan(&raw); err != nil || raw != original {
+		t.Fatal("missing original grant list", err)
+	}
+	check := func(expected ...string) {
+		t.Helper()
+		grants, err := store.TargetGrants("u")
+		if err != nil || !reflect.DeepEqual(grants, expected) {
+			t.Fatal(grants, expected, err)
+		}
+	}
+	check("machine:vm", "pool:farm")
+	if _, yes, err := store.TargetAccess("u", "machine", "vm"); !yes || err != nil {
+		t.Fatal("missing active grant", err)
+	}
+	if _, yes, err := store.TargetAccess("r", "machine", "vm"); yes || err != nil {
+		t.Fatal("grant crossed account boundary", err)
+	}
+	for _, grant := range []string{"machine:gone", "machine:personal", "machine:jump", "source:vm"} {
+		if err := store.SaveTargetGrants("u", []string{"machine:vm", grant}); err == nil {
+			t.Fatal("accepted", grant)
+		}
+		check("machine:vm", "pool:farm")
+	}
+	if err := store.DropMachine("vm"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddMachine(domain.Machine{ID: "vm"}); err != nil {
+		t.Fatal(err)
+	}
+	check("pool:farm")
+	if err := store.Patch("pool", "farm", map[string]any{"ownerId": "r"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Patch("pool", "farm", map[string]any{"ownerId": ""}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := store.SaveTargetGrants("u", []string{"machine:vm", "machine:vm"}); err != nil {
+		t.Fatal(err)
+	}
+	check("machine:vm")
+	if err := store.Patch("machine", "vm", map[string]any{"jumpHostOnly": true}); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

@@ -74,8 +74,8 @@ func importDatabase(ctx context.Context, source, destination string, copyData fu
 	if err != nil {
 		return nil, err
 	}
-	if err := store.importModelPolicies(ctx); err != nil {
-		return nil, fmt.Errorf("migrate model releases: %w", err)
+	if err := store.importGrants(ctx); err != nil {
+		return nil, fmt.Errorf("migrate grants: %w", err)
 	}
 	key, err := readCredentialKey(source + ".credentials.key")
 	if err != nil && (!os.IsNotExist(err) || counts["credential_records"] != 0) {

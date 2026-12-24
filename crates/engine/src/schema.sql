@@ -73,8 +73,7 @@ CREATE INDEX IF NOT EXISTS event_owner ON events(agent_id,id);
 CREATE TABLE IF NOT EXISTS model_policies (
     scope TEXT PRIMARY KEY CHECK(scope IN ('chat','project')),
     configured INTEGER NOT NULL CHECK(configured IN (0,1)),
-    defaults TEXT NOT NULL CHECK(json_valid(defaults) AND json_type(defaults)='object'),
-    imported TEXT
+    defaults TEXT NOT NULL CHECK(json_valid(defaults) AND json_type(defaults)='object')
 ) STRICT;
 CREATE TABLE IF NOT EXISTS model_releases (
     scope TEXT NOT NULL REFERENCES model_policies(scope) ON DELETE CASCADE,
@@ -85,3 +84,16 @@ CREATE TABLE IF NOT EXISTS model_releases (
     PRIMARY KEY(scope,provider_id,model_id),
     UNIQUE(scope,position)
 ) STRICT;
+
+-- Old encodings are preserved for auditing, never consulted for authorization.
+CREATE TABLE IF NOT EXISTS imported_settings (
+    name TEXT PRIMARY KEY, value TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS target_grants (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('machine','pool')),
+    target_id TEXT NOT NULL,
+    PRIMARY KEY(user_id,kind,target_id),
+    FOREIGN KEY(kind,target_id) REFERENCES targets(kind,id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS granted_target ON target_grants(kind,target_id);

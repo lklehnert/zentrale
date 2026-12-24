@@ -293,14 +293,14 @@ fn machine_grants() {
         }
         Form::new("Maschinenfreigaben","Weiter","",json!({})).choose("Benutzer",users,|user|{
             let args=json!({"id":user["id"]});
-            load("query($id:String!){targets:projectTargets(globalOnly:true){id name kind} grants:projectTargetGrants(userId:$id)}",args.clone(),move |data|{
+            load("query($id:String!){targets:executionTargets(globalOnly:true){id name kind} grants:targetGrants(userId:$id)}",args.clone(),move |data|{
                 let options=targets(&data);
                 if options.is_empty(){
                     Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Lege zuerst eine globale Maschine oder einen Pool an.").save();
                     return;
                 }
                 Form::new(&format!("Maschinen für {}",text(&user,"username")),"Speichern",
-                    "mutation($id:String!,$targets:[String!]!){setProjectTargetGrants(userId:$id,targets:$targets)}",args)
+                    "mutation($id:String!,$targets:[String!]!){setTargetGrants(userId:$id,targets:$targets)}",args)
                     .note("Für Unterhaltungen sind nur Maschinen mit verwalteter MicroVM verfügbar.")
                     .checks("targets",options,rows(&data,"grants")).save();
             })

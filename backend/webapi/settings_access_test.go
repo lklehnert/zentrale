@@ -116,10 +116,10 @@ func TestConversationTargetInventory(t *testing.T) {
 		name := fmt.Sprintf("custom-%d", n)
 		save("machine", name, domain.Machine{ID: name, OwnerID: id, MicroVMCommand: "custom"})
 	}
-	requireData(t, admin.query(t, `mutation($id:String!){setProjectTargetGrants(userId:$id,targets:["pool:shared"])}`, map[string]any{"id": id}))
+	requireData(t, admin.query(t, `mutation($id:String!){setTargetGrants(userId:$id,targets:["pool:shared"])}`, map[string]any{"id": id}))
 	before := store.ReadQueryCount()
 	got := requireData(t, bob.query(t, `{conversationTargets{id kind}}`, nil))["conversationTargets"].([]any)
-	if n := store.ReadQueryCount() - before; n > 4 {
+	if n := store.ReadQueryCount() - before; n > 3 {
 		t.Fatalf("inventory costs %d queries", n)
 	}
 	if len(got) != 2 || got[0].(map[string]any)["id"] != "personal" || got[1].(map[string]any)["id"] != "shared" {

@@ -266,7 +266,7 @@ func TestConversationCapabilitiesStayWithOwnerAndRespectGrants(t *testing.T) {
 	args := map[string]any{"id": id, "target": "machine:mine"}
 	rejectSettings(t, admin, choose, args)
 	requireData(t, bob.query(t, choose, args))
-	if err := store.SetSetting("project_targets:"+owner, `["pool:farm","machine:shared"]`); err != nil {
+	if err := store.SaveTargetGrants(owner, []string{"pool:farm", "machine:shared"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"machine:shared", "pool:farm"} {
@@ -288,7 +288,7 @@ func TestConversationCapabilitiesStayWithOwnerAndRespectGrants(t *testing.T) {
 		t.Fatal(data)
 	}
 	rejectSettings(t, admin, read, map[string]any{"id": id})
-	if err := store.SetSetting("project_targets:"+owner, "[]"); err != nil {
+	if err := store.SaveTargetGrants(owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	rejectSettings(t, bob, choose, map[string]any{"id": id, "target": "pool:farm"})

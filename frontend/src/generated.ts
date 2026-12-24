@@ -565,6 +565,7 @@ export type Mutation = {
   setProjectMember: boolean | null;
   setProjectTargetGrants: boolean | null;
   setShortChatPinned: boolean | null;
+  setTargetGrants: boolean | null;
   setup: boolean | null;
   setupModalHumanizer: Provider | null;
   startEditor: EditorStartResult | null;
@@ -752,6 +753,7 @@ export type Query = {
   conversationModels: ModelDefaults | null;
   conversationTargets: Array<ExecutionTarget | null> | null;
   editorSession: EditorSession | null;
+  executionTargets: Array<ExecutionTarget | null> | null;
   fileShares: Array<FileShareConfig | null> | null;
   gitConnections: Array<GitConnection | null> | null;
   gitLogin: GitLogin | null;
@@ -801,6 +803,7 @@ export type Query = {
   sources: Array<Source | null> | null;
   sshKeys: Array<SSHKey | null> | null;
   status: Status | null;
+  targetGrants: Array<string> | null;
   trustedKeys: Array<SSHKey | null> | null;
   usage: Array<Usage | null> | null;
   usageReport: Array<UsageReportRow>;

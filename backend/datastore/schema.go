@@ -16,7 +16,7 @@ import (
 
 type schemaPlan struct {
 	Application, Version int
-	DDL                  string
+	DDL, ImportGrants    string
 	Tables               []string
 	Routes               map[string]string
 }
@@ -86,7 +86,9 @@ func checkTables(tx *sql.Tx) error {
 		"SELECT key_id,replacement,old_public,routes FROM ssh_key_rotations LIMIT 0",
 		"SELECT owner_id,x509_data FROM personal_known_ssh_keys LIMIT 0",
 		"SELECT name,value FROM settings LIMIT 0",
-		"SELECT scope,configured,defaults,imported FROM model_policies LIMIT 0",
+		"SELECT scope,configured,defaults FROM model_policies LIMIT 0",
+		"SELECT user_id,kind,target_id FROM target_grants LIMIT 0",
+		"SELECT name,value FROM imported_settings LIMIT 0",
 		"SELECT scope,position,provider_id,model_id,default_effort FROM model_releases LIMIT 0",
 		"SELECT state,recoverable FROM work_queue LIMIT 0",
 		"SELECT name,ciphertext FROM credential_records LIMIT 0",

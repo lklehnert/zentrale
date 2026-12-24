@@ -173,7 +173,7 @@ func TestCodexStartsShortChatVMOnlyForAnActualCommand(t *testing.T) {
 	if _, err := engine.SaveShortChatSettings(ShortChatSettings{VMTarget: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.Store.SetSetting("project_targets:"+owner, JSON([]string{target})); err != nil {
+	if err := engine.Store.SaveTargetGrants(owner, []string{target}); err != nil {
 		t.Fatal(err)
 	}
 	if err := engine.SetConversationTarget(owner, chat.ID, target); err != nil {
@@ -189,7 +189,7 @@ func TestCodexStartsShortChatVMOnlyForAnActualCommand(t *testing.T) {
 		placement.MemberID != project.MachineIDs[0] || placement.UsedAt.IsZero() {
 		t.Fatalf("shell did not save its VM placement: %+v, %v", placement, err)
 	}
-	if err := engine.Store.SetSetting("project_targets:"+owner, "[]"); err != nil {
+	if err := engine.Store.SaveTargetGrants(owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := engine.runShortChatShell(t.Context(), chat, &shortChatShellTurn{}, map[string]any{"command": "echo denied"}); err == nil || stages.Load() != 1 {

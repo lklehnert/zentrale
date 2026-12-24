@@ -84,7 +84,7 @@ pub fn schema() -> Value {
 ").unwrap();
     }
     ddl.push_str(include_str!("indexes.sql"));
-    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "tables":tables, "routes":routes})
+    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "importGrants":include_str!("import_grants.sql"), "tables":tables, "routes":routes})
 }
 
 #[cfg(test)]
