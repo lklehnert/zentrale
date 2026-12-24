@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sync"
 )
 
 type schemaPlan struct {
@@ -19,7 +20,12 @@ type schemaPlan struct {
 	DDL, ImportGrants, ExportThreads, Seed, Environment string
 	Upgrades                                            map[int]struct{ Before, After string }
 	Tables                                              []string
-	Routes                                              map[string]string
+	Validate                                            string
+	Sources                                             []struct {
+		Name, Target string
+		Duck         bool
+	}
+	Routes map[string]string
 }
 
 // The plan is constant across all connections. There is no native call or
@@ -72,6 +78,9 @@ func initializeSchema(db *sql.DB) error {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	if version != layout.Version {
+		if err := checkTables(tx, layout.Version); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", layout.Application, layout.Version)); err != nil {
 			return err
 		}
@@ -79,46 +88,36 @@ func initializeSchema(db *sql.DB) error {
 	return tx.Commit()
 }
 
+// Ask the linked SQLite library to canonicalize the current DDL once.
+// This connection owns no application data and closes before returning.
+var expectedSchema = sync.OnceValues(func() (string, error) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(layout.DDL); err != nil {
+		return "", err
+	}
+	var catalog string
+	err = db.QueryRow(`SELECT json_group_array(json_array(type,name,sql))
+        FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL AND (type<>'index' OR sql LIKE 'CREATE UNIQUE INDEX%')`).Scan(&catalog)
+	return catalog, err
+})
+
 func checkTables(tx *sql.Tx, version int) error {
-	// CREATE IF NOT EXISTS does not validate pre-existing column layouts.
-	queries := []string{
-		"SELECT id,x509_data,purpose,purpose_id FROM private_ssh_keys LIMIT 0",
-		"SELECT x509_data FROM known_ssh_keys LIMIT 0",
-		"SELECT key_id,owner_id FROM personal_ssh_keys LIMIT 0",
-		"SELECT key_id,replacement,old_public,routes FROM ssh_key_rotations LIMIT 0",
-		"SELECT owner_id,x509_data FROM personal_known_ssh_keys LIMIT 0",
-		"SELECT name,value FROM settings LIMIT 0",
-		"SELECT scope,configured,defaults FROM model_policies LIMIT 0",
-		"SELECT user_id,kind,target_id FROM target_grants LIMIT 0",
-		"SELECT name,value FROM imported_settings LIMIT 0",
-		"SELECT scope,position,provider_id,model_id,default_effort FROM model_releases LIMIT 0",
-		"SELECT state,recoverable FROM work_queue LIMIT 0",
-		"SELECT valid_owner,named,updated_at FROM conversations LIMIT 0",
-		"SELECT name,ciphertext FROM credential_records LIMIT 0",
-		"SELECT token_hash,expires_at FROM legacy_sessions LIMIT 0",
-		"SELECT " + accountColumns + " FROM users LIMIT 0",
-		"SELECT token_hash,user_id,expires_at FROM account_sessions LIMIT 0",
-		"SELECT user_id,enabled,revision,entries FROM account_memory LIMIT 0",
-		"SELECT id,type,agent_id,data,created_at FROM events LIMIT 0",
-		"SELECT agent_id,project_id,id,metadata,bytes FROM attachments LIMIT 0",
-		"SELECT id,name,bytes,size,created_at FROM documents LIMIT 0",
-		"SELECT document_id, section, page, text, title FROM document_search LIMIT 0",
+	catalog, err := expectedSchema()
+	if err != nil {
+		return err
 	}
-	if version >= 4 {
-		queries = append(queries, "SELECT id,retention,lifetime,target FROM conversation_defaults LIMIT 0")
+	var bad string
+	err = tx.QueryRow(layout.Validate, catalog, version, layout.Version).Scan(&bad)
+	if err == sql.ErrNoRows {
+		return nil
 	}
-	if version >= 5 {
-		queries = append(queries, "SELECT conversation_id,user_id,permission FROM conversation_grants LIMIT 0")
-	} else if version >= 3 {
-		queries = append(queries, "SELECT conversation_id,user_id,workspace_id,permission FROM conversation_grants LIMIT 0")
+	if err != nil {
+		return err
 	}
-	for _, table := range layout.Tables {
-		queries = append(queries, "SELECT kind,id,parent_id,data,created_at FROM "+table+" LIMIT 0")
-	}
-	for _, query := range queries {
-		if _, err := tx.Exec(query); err != nil {
-			return fmt.Errorf("incompatible development database schema; no data was changed: %w", err)
-		}
-	}
-	return nil
+	return fmt.Errorf("incompatible development database schema; missing or changed %s", bad)
 }

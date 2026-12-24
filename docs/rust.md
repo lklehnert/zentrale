@@ -189,7 +189,12 @@ Model releases are unique per scope, provider and model. A default effort
 is a preference on that row. The importer preserves the original
 documents separately in `imported_settings`. An empty configured policy
 still denies access to all shared models after a restart.
-The server checks the application ID and schema version before opening a file.
+At startup the server checks the application ID and schema version and
+compares stored tables against a clean in-memory copy of the Rust schema.
+It checks views, triggers and unique indexes before serving a current database.
+A missing permission table stops startup without creating an empty replacement.
+An ordinary missing index can be rebuilt. SQLite and DuckDB imports use the
+same source mapping and derive column names from the new schema.
 Opening a conversation resolves access and its header in a single SQLite
 snapshot, without listing other agents. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search

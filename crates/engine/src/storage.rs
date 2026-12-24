@@ -61,6 +61,34 @@ const DOMAINS: &[(&str, &str, &str)] = &[
     ("extensions", "", ""),
 ];
 
+// Source order follows foreign keys. Both importers read column names
+// from the destination schema and route historical resources by kind.
+fn sources() -> Value {
+    let mut entries = Vec::new();
+    for (name, target, duck) in [
+        ("private_ssh_keys", "", true),
+        ("known_ssh_keys", "", true),
+        ("personal_ssh_keys", "", false),
+        ("ssh_key_rotations", "", false),
+        ("personal_known_ssh_keys", "", false),
+        ("settings", "", true),
+        ("credential_records", "", true),
+        ("sessions", "legacy_sessions", true),
+        ("users", "", false),
+        ("user_sessions", "account_sessions", false),
+        ("short_chat_memory", "account_memory", false),
+        ("attachment_blobs", "attachments", true),
+        ("short_chat_documents", "documents", false),
+        ("short_chat_reference_sections", "document_search", false),
+        ("events", "", true),
+        ("resources", "conversations", true),
+    ] {
+        let target = if target.is_empty() { name } else { target };
+        entries.push(json!({"name":name,"target":target,"duck":duck}));
+    }
+    Value::Array(entries)
+}
+
 pub fn schema() -> Value {
     let mut ddl = String::from(include_str!("schema.sql"));
     let mut tables = Vec::new();
@@ -118,6 +146,7 @@ pub fn schema() -> Value {
     upgrades.insert(0, json!({"after":defaults}));
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
+        "sources":sources(), "validate":include_str!("validate.sql"),
         "seed":include_str!("seed.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),

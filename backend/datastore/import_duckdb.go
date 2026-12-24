@@ -34,24 +34,22 @@ func copyDuckDB(ctx context.Context, source string, store *Instance) (map[string
 		return nil, err
 	}
 	defer tx.Rollback()
-	tables := []struct{ name, columns string }{
-		{"private_ssh_keys", "id,x509_data,purpose,purpose_id"},
-		{"known_ssh_keys", "x509_data"}, {"settings", "name,value"},
-		{"credential_records", "name,ciphertext"}, {"sessions", "token_hash,expires_at"},
-		{"attachment_blobs", "agent_id,project_id,id,metadata,bytes"},
-		{"resources", "kind,id,parent_id,data,created_at"},
-		{"events", "id,type,agent_id,data,created_at"},
-	}
 	counts := map[string]int64{}
-	for _, table := range tables {
-		columns := strings.Split(table.columns, ",")
+	for _, table := range layout.Sources {
+		if !table.Duck {
+			continue
+		}
+		columns, err := importColumns(ctx, tx, "main", table.Target)
+		if err != nil {
+			return nil, err
+		}
 		projection := append([]string(nil), columns...)
 		for n, column := range columns {
 			if column == "data" || column == "metadata" {
 				projection[n] = "CAST(" + column + " AS VARCHAR)"
 			}
 		}
-		rows, err := snapshot.QueryContext(ctx, "SELECT "+strings.Join(projection, ",")+" FROM "+table.name)
+		rows, err := snapshot.QueryContext(ctx, "SELECT "+strings.Join(projection, ",")+" FROM "+table.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -77,8 +75,8 @@ func copyDuckDB(ctx context.Context, source string, store *Instance) (map[string
 						values[n] = instant.UTC()
 					}
 				}
-				target := destinationTable(table.name)
-				if table.name == "resources" {
+				target := table.Target
+				if table.Name == "resources" {
 					kind, ok := values[0].(string)
 					if !ok {
 						return fmt.Errorf("invalid resource kind")
@@ -91,7 +89,7 @@ func copyDuckDB(ctx context.Context, source string, store *Instance) (map[string
 				statement := statements[target]
 				if statement == nil {
 					var err error
-					statement, err = tx.PrepareContext(ctx, "INSERT INTO "+target+" ("+table.columns+") VALUES ("+strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",")+")")
+					statement, err = tx.PrepareContext(ctx, "INSERT INTO "+target+" ("+strings.Join(columns, ",")+") VALUES ("+strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",")+")")
 					if err != nil {
 						return err
 					}
@@ -100,12 +98,12 @@ func copyDuckDB(ctx context.Context, source string, store *Instance) (map[string
 				if _, err := statement.ExecContext(ctx, values...); err != nil {
 					return err
 				}
-				counts[table.name]++
+				counts[table.Name]++
 			}
 			return rows.Err()
 		}()
 		if copyErr != nil {
-			return nil, fmt.Errorf("copy %s: %w", table.name, copyErr)
+			return nil, fmt.Errorf("copy %s: %w", table.Name, copyErr)
 		}
 	}
 	// Preserve sequence high-water marks even if the highest record was deleted.

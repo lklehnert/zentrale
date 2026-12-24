@@ -168,7 +168,7 @@ func TestImportSQLite(t *testing.T) {
 }
 
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "ambiguous target", "malformed permissions", "invalid retention", "link", "already current"} {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "generated column", "substituted view", "invalid policy", "ambiguous target", "malformed permissions", "invalid retention", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
@@ -177,6 +177,8 @@ func TestImportSQLiteFailsClosed(t *testing.T) {
 				"invalid retention":     `INSERT INTO settings VALUES ('short_chat_execution','{"retentionDays":-1}');`,
 				"invalid policy":        "INSERT INTO settings VALUES ('model_presets:chat','{broken');",
 				"unrecognized table":    "CREATE TABLE other(id TEXT);",
+				"generated column":      "ALTER TABLE resources ADD COLUMN secret TEXT AS (id);",
+				"substituted view":      "DROP TABLE known_ssh_keys; CREATE VIEW known_ssh_keys AS SELECT NULL AS x509_data WHERE 0;",
 				"unrecognized column":   "ALTER TABLE resources ADD COLUMN secret TEXT;",
 				"already current":       "PRAGMA user_version=2;",
 			}[name])

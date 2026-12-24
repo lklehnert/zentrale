@@ -12,32 +12,6 @@ import (
 	"strings"
 )
 
-// These are the tables in the last unversioned SQLite format, in dependency
-// order. FTS shadow tables are rebuilt from their logical rows.
-var legacyTables = []string{
-	"private_ssh_keys", "known_ssh_keys", "personal_ssh_keys", "ssh_key_rotations", "personal_known_ssh_keys",
-	"settings", "credential_records", "sessions", "users", "user_sessions", "short_chat_memory",
-	"attachment_blobs", "short_chat_documents", "short_chat_reference_sections", "events", "resources",
-}
-
-func destinationTable(name string) string {
-	switch name {
-	case "sessions":
-		return "legacy_sessions"
-	case "user_sessions":
-		return "account_sessions"
-	case "short_chat_memory":
-		return "account_memory"
-	case "attachment_blobs":
-		return "attachments"
-	case "short_chat_documents":
-		return "documents"
-	case "short_chat_reference_sections":
-		return "document_search"
-	}
-	return name
-}
-
 // ImportSQLite runs before startup. A server never upgrades a database in
 // place and never sees the new path until all SQL and file checks have passed.
 func ImportSQLite(ctx context.Context, source, destination string) (map[string]int64, error) {
@@ -99,30 +73,17 @@ func copySQLite(ctx context.Context, source string, store *Instance) (map[string
 
 	// Reject extra or missing tables, including user-defined views, instead
 	// of reporting success while omitting unrecognized data.
-	names, err := queryIDs(tx.QueryContext(ctx, `SELECT name FROM pragma_table_list
-        WHERE schema='prior' AND type<>'shadow' AND name NOT GLOB 'sqlite_*'`))
-	if err != nil {
+	var count, unsupported int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE type NOT IN ('table','virtual'))
+        FROM pragma_table_list WHERE schema='prior' AND type<>'shadow' AND name NOT GLOB 'sqlite_*'`).Scan(&count, &unsupported); err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, name := range names {
-		seen[name] = true
-	}
-	for _, name := range legacyTables {
-		if !seen[name] {
-			return nil, fmt.Errorf("unsupported source schema: missing %s", name)
-		}
-		delete(seen, name)
-	}
-	if len(seen) != 0 {
-		return nil, errors.New("source contains unrecognized tables or views")
+	if unsupported != 0 || count != len(layout.Sources) {
+		return nil, errors.New("source contains missing or unrecognized tables or views")
 	}
 	counts := map[string]int64{}
-	for _, src := range legacyTables {
-		dst := destinationTable(src)
-		if src == "resources" {
-			dst = "conversations"
-		}
+	for _, table := range layout.Sources {
+		src, dst := table.Name, table.Target
 		if err := matchColumns(ctx, tx, src, dst); err != nil {
 			return nil, err
 		}
@@ -159,16 +120,18 @@ func copySQLite(ctx context.Context, source string, store *Instance) (map[string
 	return counts, nil
 }
 
-func visibleColumns(ctx context.Context, tx *sql.Tx, schema, table string) ([]string, error) {
-	return queryIDs(tx.QueryContext(ctx, "SELECT name FROM pragma_table_xinfo(?,?) WHERE hidden=0 ORDER BY cid", table, schema))
+func importColumns(ctx context.Context, tx *sql.Tx, schema, table string) ([]string, error) {
+	// Include unexpected generated columns in a source mismatch. The current
+	// schema derives its own indexes and receives only the stored payload.
+	return queryIDs(tx.QueryContext(ctx, "SELECT name FROM pragma_table_xinfo(?,?) WHERE hidden=0 OR (? AND hidden>1) ORDER BY cid", table, schema, schema == "prior"))
 }
 
 func matchColumns(ctx context.Context, tx *sql.Tx, source, target string) error {
-	prior, err := visibleColumns(ctx, tx, "prior", source)
+	prior, err := importColumns(ctx, tx, "prior", source)
 	if err != nil {
 		return err
 	}
-	current, err := visibleColumns(ctx, tx, "main", target)
+	current, err := importColumns(ctx, tx, "main", target)
 	if err != nil {
 		return err
 	}
@@ -181,7 +144,7 @@ func matchColumns(ctx context.Context, tx *sql.Tx, source, target string) error 
 // Preserve row IDs too, including FTS document numbers. Comparing by rowid
 // avoids sorting the full history or collecting BLOBs in application memory.
 func copyAndCompare(ctx context.Context, tx *sql.Tx, src, dst, filter string, args ...any) (int64, error) {
-	columns, err := visibleColumns(ctx, tx, "main", dst)
+	columns, err := importColumns(ctx, tx, "main", dst)
 	if err != nil {
 		return 0, err
 	}

@@ -82,6 +82,42 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 	}
 }
 
+func TestRejectDamagedGrantSchemaBeforeRepair(t *testing.T) {
+	for name, change := range map[string]string{
+		"lost recipients":    "DROP TABLE conversation_recipients",
+		"wrong primary key":  "DROP TABLE conversation_recipients; CREATE TABLE conversation_recipients(group_id TEXT,user_id TEXT,permission TEXT)",
+		"weakened view":      "DROP VIEW authorized_conversations; CREATE VIEW authorized_conversations AS SELECT *, 'owner' AS permission FROM active_conversations",
+		"missing revocation": "DROP TRIGGER grant_revoke",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "broken.sqlite")
+			store, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = store.db.Exec("DROP INDEX resource_recovery;" + change); err != nil {
+				t.Fatal(err)
+			}
+			if err = store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if reopened, err := Open(path); err == nil {
+				reopened.Close()
+				t.Fatal("accepted damaged grants")
+			}
+			db, err := sql.Open("sqlite3", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var n int
+			if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='resource_recovery'").Scan(&n); err != nil || n != 0 {
+				t.Fatal("failed startup changed schema", n, err)
+			}
+		})
+	}
+}
+
 func allDocuments() string {
 	var parts []string
 	for _, table := range layout.Tables {
