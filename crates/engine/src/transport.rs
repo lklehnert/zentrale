@@ -426,6 +426,22 @@ extern "C" fn zentrale_level(level: Text) -> bool {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_copy_history(source: Text, target: Text) -> *mut c_char {
+    let Some((source, target)) = source.read().zip(target.read()) else {
+        return owned("invalid session path");
+    };
+    match crate::history::copy(Path::new(source), Path::new(target)) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(err) => owned(&err.to_string()),
+    }
+}
+
+#[no_mangle]
+extern "C" fn zentrale_storage() -> *mut c_char {
+    owned(&crate::storage::schema().to_string())
+}
+
+#[no_mangle]
 extern "C" fn zentrale_model_policy(
     old: Text,
     change: Text,

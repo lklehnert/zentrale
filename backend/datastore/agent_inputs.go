@@ -80,7 +80,7 @@ func (instance *Instance) AgentInputs(agentID string) ([]domain.AgentInput, erro
 
 func (instance *Instance) RecoverableAgentInputs(agentID string) ([]domain.AgentInput, error) {
 	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM work_queue INDEXED BY resource_recovery
-	    WHERE kind='agent_input' AND parent_id=? AND `+recoveryResources+` AND `+resumableInput+` ORDER BY created_at,id`, agentID)
+	    WHERE kind='agent_input' AND parent_id=? AND recoverable=1 ORDER BY created_at,id`, agentID)
 }
 
 // Keep the receipt order, checking both the indexed and embedded identity.

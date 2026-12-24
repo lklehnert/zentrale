@@ -19,7 +19,7 @@ func (i *Instance) ListStatusFields(kind, parentID, status string, limit, offset
 	from := ` FROM ` + tableFor(kind) + ` WHERE `
 	if kind == "job" && (status == "running" || status == "waiting") {
 		// Active jobs already have a partial index for startup recovery.
-		from = ` FROM work_queue INDEXED BY resource_recovery WHERE ` + recoveryResources + ` AND `
+		from = ` FROM work_queue INDEXED BY resource_recovery WHERE recoverable=1 AND `
 	}
 	query := `SELECT ` + projection + from + `kind=? AND parent_id=? AND json_extract(data,'$.status')=? ORDER BY created_at,id LIMIT ? OFFSET ?`
 	args = append(args, kind, parentID, status, limit, offset)

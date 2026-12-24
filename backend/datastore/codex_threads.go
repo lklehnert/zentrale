@@ -70,13 +70,13 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE work_queue INDEXED BY resource_recovery
 		SET data=json_set(data,'$.status','cancelled')
-		WHERE ` + recoveryResources + ` AND kind='agent_input' AND data->>'status'='active'
+		WHERE recoverable=1 AND kind='agent_input' AND state='active'
 		AND coalesce(data->>'awaitingCodex',0)=0`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE work_queue INDEXED BY resource_recovery
 		SET data=json_set(data,'$.status','cancelled')
-		WHERE ` + recoveryResources + ` AND kind='agent_input' AND ` + resumableInput + `
+		WHERE recoverable=1 AND kind='agent_input'
 		AND EXISTS (SELECT 1 FROM conversations agent WHERE agent.kind='agent' AND agent.id=work_queue.parent_id
 			AND agent.data->>'role' IN ('approver','subagent'))`); err != nil {
 		return err
@@ -90,7 +90,7 @@ func (i *Instance) CloseInterruptedCodexWork() error {
 
 func (i *Instance) MarkCodexTurnStarting(ctx context.Context, agentID string) error {
 	_, err := i.db.ExecContext(ctx, `UPDATE work_queue SET data=json_remove(data,'$.awaitingCodex')
-		WHERE kind='agent_input' AND parent_id=? AND data->>'status'='active' AND data->>'awaitingCodex'=1`, agentID)
+		WHERE kind='agent_input' AND parent_id=? AND state='active' AND data->>'awaitingCodex'=1`, agentID)
 	return err
 }
 

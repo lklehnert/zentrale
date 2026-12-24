@@ -67,3 +67,21 @@ CREATE TABLE IF NOT EXISTS events (
     created_at TIMESTAMP NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f+00:00','now'))
 );
 CREATE INDEX IF NOT EXISTS event_owner ON events(agent_id,id);
+
+-- An empty configured policy revokes access. Missing policy means inherit.
+-- The original imported document is retained only for lossless recovery.
+CREATE TABLE IF NOT EXISTS model_policies (
+    scope TEXT PRIMARY KEY CHECK(scope IN ('chat','project')),
+    configured INTEGER NOT NULL CHECK(configured IN (0,1)),
+    defaults TEXT NOT NULL CHECK(json_valid(defaults) AND json_type(defaults)='object'),
+    imported TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS model_releases (
+    scope TEXT NOT NULL REFERENCES model_policies(scope) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position>=0),
+    provider_id TEXT NOT NULL CHECK(provider_id<>''),
+    model_id TEXT NOT NULL CHECK(model_id<>''),
+    default_effort TEXT NOT NULL,
+    PRIMARY KEY(scope,provider_id,model_id),
+    UNIQUE(scope,position)
+) STRICT;

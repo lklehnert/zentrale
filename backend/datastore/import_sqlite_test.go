@@ -6,9 +6,13 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/lklehnert/zentrale/domain"
 )
 
 //go:embed testdata/v1.sql
@@ -163,10 +167,11 @@ func TestImportSQLite(t *testing.T) {
 }
 
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "link", "already current"} {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "invalid policy", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
+				"invalid policy":      "INSERT INTO settings VALUES ('model_presets:chat','{broken');",
 				"unrecognized table":  "CREATE TABLE other(id TEXT);",
 				"unrecognized column": "ALTER TABLE resources ADD COLUMN secret TEXT;",
 				"already current":     "PRAGMA user_version=2;",
@@ -259,5 +264,110 @@ func TestStartupRejectsLegacyAndIncompleteDatabases(t *testing.T) {
 	if store, err := Open(dst); err == nil {
 		store.Close()
 		t.Fatal("replaced missing transcript with an empty table")
+	}
+}
+
+func TestImportModelPolicies(t *testing.T) {
+	const original = ` { "configured":true, "presets":[
+        {"providerId":"p","modelId":"m","reasoningLevel":"low"},
+        {"providerId":"p","modelId":"m","reasoningLevel":"high"},
+        {"providerId":"q","modelId":"m","reasoningLevel":"medium"}],
+        "defaults":{"main":{"providerId":"p","modelId":"m","reasoningLevel":"high"},
+        "approver":{"providerId":"p","modelId":"m","reasoningLevel":"low"}}, "extra":42 } `
+	src, dst := priorDatabase(t, `INSERT INTO settings VALUES
+        ('model_presets:chat','`+original+`'),
+        ('model_presets:project','{"configured":true,"presets":[]}');`)
+	if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	primary := domain.ModelChoice{ProviderID: "p", ModelID: "m", ReasoningLevel: "high"}
+	reviewer := primary
+	reviewer.ReasoningLevel = "low"
+	expect := domain.ModelPresetPolicy{
+		Configured: true,
+		Presets:    []domain.ModelChoice{primary, {ProviderID: "q", ModelID: "m", ReasoningLevel: "medium"}},
+		Defaults:   domain.ModelDefaults{Main: primary, Approver: reviewer},
+	}
+	check := func() {
+		t.Helper()
+		actual, err := s.ModelPolicy("chat")
+		if err != nil || !reflect.DeepEqual(actual, expect) {
+			t.Fatal("grants changed", actual, err)
+		}
+		if project, err := s.ModelPolicy("project"); err != nil || !project.Configured || project.Presets == nil || len(project.Presets) != 0 {
+			t.Fatal("empty grant lost", project, err)
+		}
+	}
+	check()
+	if old, err := s.Setting("model_presets:chat"); err != nil || old != "" {
+		t.Fatal("two active policies", err)
+	}
+	bad := expect
+	bad.Defaults.Main = reviewer
+	bad.Presets = append(bad.Presets, reviewer)
+	if err := s.SaveModelPolicy("chat", bad); err == nil {
+		t.Fatal("duplicate provider/model accepted")
+	}
+	check()
+	expect.Presets = []domain.ModelChoice{}
+	expect.Defaults = domain.ModelDefaults{}
+	if err := s.SaveModelPolicy("chat", expect); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check()
+	var raw string
+	if err := s.db.QueryRow("SELECT imported FROM model_policies WHERE scope='chat'").Scan(&raw); err != nil || raw != original {
+		t.Fatal("lost original policy", err)
+	}
+}
+
+func TestImportSQLiteLeavesWorkerIPCBehind(t *testing.T) {
+	source, destination := priorDatabase(t, "")
+	const temp = "session/tmp/arg0-linux/codex-arg0ABCDEF"
+	if err := os.MkdirAll(filepath.Join(source+".codex", temp), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"applypatch", "apply_patch", "codex-linux-sandbox"} {
+		if err := os.Symlink("/not/a/worker", filepath.Join(source+".codex", temp, alias)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Use a short path for the UNIX socket even on deeply nested CI hosts.
+	root, err := os.MkdirTemp("", "ipc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	sock, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(root, "sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	if err := os.Rename(filepath.Join(root, "sock"), source+".codex/.api-socket"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportSQLite(t.Context(), source, destination); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".api-socket", temp + "/apply_patch", temp + "/applypatch", temp + "/codex-linux-sandbox"} {
+		if _, err := os.Lstat(filepath.Join(destination+".codex", name)); !os.IsNotExist(err) {
+			t.Fatal("copied worker artifact", name, err)
+		}
+	}
+	if data, err := os.ReadFile(destination + ".codex/session/rollout.jsonl"); err != nil || string(data) != "recorded" {
+		t.Fatal("missing history", err)
 	}
 }

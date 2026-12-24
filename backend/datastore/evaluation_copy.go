@@ -30,8 +30,8 @@ func (i *Instance) PrepareEvaluationCopy() error {
 				return
 			}
 		}
-		for _, c := range collections {
-			if _, err := tx.Exec(`DELETE FROM ` + c.table + ` WHERE kind IN ('agent','agent_ssh_host','agent_ssh_target','agent_input','job','job_output','job_completion','microvm','vm_cleanup','editor_attachment','terminal_attachment','agent_run','policy_handover_ledger','goal','question','mcp_server','tool_activity','message','agent_stop','job_stop','provider_login','git_login','huggingface_login')`); err != nil {
+		for _, table := range layout.Tables {
+			if _, err := tx.Exec(`DELETE FROM ` + table + ` WHERE kind IN ('agent','agent_ssh_host','agent_ssh_target','agent_input','job','job_output','job_completion','microvm','vm_cleanup','editor_attachment','terminal_attachment','agent_run','policy_handover_ledger','goal','question','mcp_server','tool_activity','message','agent_stop','job_stop','provider_login','git_login','huggingface_login')`); err != nil {
 				i.identityError = err
 				return
 			}

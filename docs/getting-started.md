@@ -222,7 +222,9 @@ The command runs offline and exits. It refuses to overwrite a database, key
 or session directory. It compares all imported SQLite rows and their IDs,
 rebuilds the document search index, verifies foreign keys, checks database
 integrity and authenticates each encrypted credential with the original key.
-It copies native session files separately. Unknown record types are preserved
+It copies native session files separately, omitting Unix sockets and temporary
+Codex command aliases. Unexpected links or devices stop the import.
+Unknown record types are preserved
 in `extensions`. Unknown tables or columns stop the import for review.
 
 Check the exit status and reported counts. If the import is interrupted, keep

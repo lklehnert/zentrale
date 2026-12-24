@@ -6,10 +6,6 @@ import (
 	"errors"
 )
 
-// Early diffs used the message ID as their own key. New messages can own
-// several named files. Use exactly the same expression for the index and seek.
-const changeMessage = `coalesce(nullif(data->>'messageId',''),id)`
-
 // AddMessageDetails fetches the requested parts of one transcript page in a
 // single snapshot. Only the message IDs in the page can trigger index seeks.
 func (i *Instance) AddMessageDetails(agent string, messages []map[string]any, activities bool, fields []string) error {

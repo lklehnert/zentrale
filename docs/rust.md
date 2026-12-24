@@ -116,10 +116,16 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-Schema 2 separates conversations, transcript entries, work, runtime state,
+The Rust engine defines schema 2 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Go host applies that schema in one transaction on a fresh database.
+The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
 row. Historical group memberships still protect imported conversations.
+Model releases are unique per scope, provider and model. A default effort
+is a preference on that row. The importer keeps a read-only copy of each
+original policy alongside the normalized rows. An empty configured policy
+still denies access to all shared models after a restart.
 The server checks the application ID and schema version before opening a file.
 Opening a conversation resolves access and its header in a single SQLite
 snapshot, without listing other agents. The GPUI sidebar asks for

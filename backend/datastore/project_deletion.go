@@ -154,13 +154,13 @@ func (i *Instance) purgeAgentRows(ctx context.Context, agentID string) error {
 func (i *Instance) purgeOwned(ctx context.Context, id, field string) error {
 	const retain = ` AND kind NOT IN ('agent_deletion','project_deletion','project_deletion_agent')`
 	const size = "length(CAST(data AS BLOB))"
-	for _, c := range collections {
-		if c.table == "usage_ledger" {
+	for _, table := range layout.Tables {
+		if table == "usage_ledger" {
 			continue
 		}
 		key := "json_extract(data,'$." + field + "')"
 		for _, predicate := range []string{"parent_id=?", key + "=? AND " + key + "<>parent_id"} {
-			if err := i.purgeProjectRows(ctx, c.table, "", predicate+retain, size, id, false); err != nil {
+			if err := i.purgeProjectRows(ctx, table, "", predicate+retain, size, id, false); err != nil {
 				return err
 			}
 		}

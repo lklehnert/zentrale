@@ -1,12 +1,18 @@
 package datastore
 
+/*
+#include "../agent/libzentrale_engine.h"
+char *zentrale_copy_history(_GoString_ source, _GoString_ target);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -68,6 +74,9 @@ func importDatabase(ctx context.Context, source, destination string, copyData fu
 	if err != nil {
 		return nil, err
 	}
+	if err := store.importModelPolicies(ctx); err != nil {
+		return nil, fmt.Errorf("migrate model releases: %w", err)
+	}
 	key, err := readCredentialKey(source + ".credentials.key")
 	if err != nil && (!os.IsNotExist(err) || counts["credential_records"] != 0) {
 		return nil, fmt.Errorf("original credential key required: %w", err)
@@ -84,8 +93,12 @@ func importDatabase(ctx context.Context, source, destination string, copyData fu
 			_ = os.RemoveAll(destination + ".codex")
 		}
 	}()
-	if err := copyCodexState(ctx, oldState, newState); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if failure := C.zentrale_copy_history(oldState, newState); failure != nil {
+		defer C.zentrale_free(failure)
+		return nil, fmt.Errorf("copy native conversations: %s", C.GoString(failure))
 	}
 	var busy, frames, written int
 	if err := store.db.QueryRowContext(ctx, "PRAGMA main.wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
@@ -145,44 +158,6 @@ func syncImportFile(path string) error {
 	}
 	defer file.Close()
 	return file.Sync()
-}
-
-// A clone must have its own session files and locks. Never follow links out
-// of the installation or include the worker's transient listening socket.
-func copyCodexState(ctx context.Context, source, destination string) error {
-	info, err := os.Lstat(source)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return errors.New("invalid Codex state directory")
-	}
-	return filepath.WalkDir(source, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		name, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		if name == "." || name == ".worker.sock" && d.Type()&os.ModeSocket != 0 {
-			return nil
-		}
-		dest := filepath.Join(destination, name)
-		if d.IsDir() {
-			return os.Mkdir(dest, 0700)
-		}
-		if !d.Type().IsRegular() {
-			return errors.New("unexpected special file in Codex state")
-		}
-		return copyPrivateFile(path, dest)
-	})
 }
 
 func copyPrivateFile(path, dest string) error {

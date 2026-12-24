@@ -84,8 +84,8 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 
 func allDocuments() string {
 	var parts []string
-	for _, c := range collections {
-		parts = append(parts, "SELECT kind,id FROM "+c.table)
+	for _, table := range layout.Tables {
+		parts = append(parts, "SELECT kind,id FROM "+table)
 	}
 	return strings.Join(parts, " UNION ALL ")
 }

@@ -283,7 +283,7 @@ func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
 		}
 	}
 	policy := agent.ModelPresetPolicy{Configured: true, Presets: presets, Defaults: domain.ModelDefaults{Main: presets[0]}}
-	if err := store.SetSetting("model_presets:chat", agent.JSON(policy)); err != nil {
+	if err := store.SaveModelPolicy(agent.ChatModels, policy); err != nil {
 		t.Fatal(err)
 	}
 	const query = `{modelPresetPolicy(scope:"chat"){presets{modelId displayName providerKind providerName reasoningLevels contextWindow} defaults{main{displayName providerKind}}}}`

@@ -1,0 +1,104 @@
+//! The native engine owns the SQLite schema and the mapping from historical
+//! document types. Only these static names are ever used as SQL identifiers.
+//! The host obtains one plan at startup and executes it in a transaction.
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
+const VERSION: u32 = 2;
+
+// Keep opaque provider fields intact. Derive searchable attributes at write
+// time so updating a document and its indexes is one atomic operation.
+const DOMAINS: &[(&str, &str, &str)] = &[
+    ("conversations", "agent agent_deletion project_deletion_agent", "
+        owner_id TEXT AS (data->>'chatOwnerId') STORED,
+        role TEXT AS (data->>'role') STORED,
+        title TEXT AS (data->>'name') STORED,
+        state TEXT AS (data->>'status') STORED,
+        pinned INTEGER AS (coalesce(data->>'chatPinned',0)) STORED,
+        vpn INTEGER AS (coalesce(data->>'requireVpn',0)) STORED,
+        target TEXT AS (data->>'executionTarget') STORED,"),
+    ("transcript", "message file_change tool_activity goal_history", "
+        conversation_id TEXT AS (parent_id),
+        role TEXT AS (data->>'role') STORED,
+        message_id TEXT AS (CASE WHEN kind='file_change' THEN coalesce(nullif(data->>'messageId',''),id) ELSE id END),"),
+    ("work_queue", "agent_input agent_stop goal job job_stop job_completion job_output agent_worker agent_run question approval goal_review", "
+        conversation_id TEXT AS (parent_id),
+        state TEXT AS (data->>'status') STORED,
+        recoverable INTEGER AS (
+            CASE kind
+                WHEN 'job' THEN state IN ('running','waiting')
+                WHEN 'agent_input' THEN state IN ('pending','queued','active')
+                WHEN 'goal' THEN state='active'
+                WHEN 'agent_stop' THEN data->>'requested'=1
+                ELSE 0 END),"),
+    ("runtime", "codex_thread codex_reviewer policy_handover_ledger mcp_server inference_trace plan note", "
+        conversation_id TEXT AS (parent_id),"),
+    ("usage_ledger", "usage", "
+        provider_id TEXT AS (data->>'providerId') STORED,
+        model_id TEXT AS (data->>'modelId') STORED,
+        billed_to TEXT AS (data->>'$.attribution.userId') STORED,"),
+    ("model_catalog", "provider model model_policy model_metadata provider_login", "
+        owner_id TEXT AS (data->>'ownerId') STORED,"),
+    ("targets", "pool machine source repository_binding repository_host_key repository_checkout_history ssh_key_name agent_ssh_host agent_ssh_target", "
+        owner_id TEXT AS (data->>'ownerId') STORED,"),
+    ("placements", "microvm chat_workspace short_chat_vm_placement short_chat_cleanup vm_cleanup terminal_attachment editor_attachment", "
+        member_id TEXT AS (data->>'memberId') STORED,
+        account_id TEXT AS (data->>'ownerId') STORED,"),
+    ("integrations", "short_chat_email git_account git_login huggingface_login file_share", "
+        owner_id TEXT AS (data->>'ownerId') STORED,"),
+    ("shared_workspaces", "project project_deletion project_storage project_workspace project_move project_maintenance", "
+        owner_id TEXT AS (data->>'ownerId') STORED,
+        archived INTEGER AS (coalesce(data->>'archived',0)) STORED,"),
+    ("extensions", "", ""),
+];
+
+pub fn schema() -> Value {
+    let mut ddl = String::from(include_str!("schema.sql"));
+    let mut tables = Vec::new();
+    let mut routes = BTreeMap::new();
+    for &(table, names, attributes) in DOMAINS {
+        tables.push(table);
+        for kind in names.split_ascii_whitespace() {
+            assert!(routes.insert(kind, table).is_none());
+        }
+        let allowed = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" CHECK(kind IN ('{}'))", names.replace(' ', "','"))
+        };
+        write!(ddl, "
+    CREATE TABLE IF NOT EXISTS {table} (
+        kind TEXT NOT NULL{allowed},
+        id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL CHECK(json_valid(data)),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f+00:00','now')),
+        {attributes}
+        PRIMARY KEY(kind,id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS {table}_page ON {table}(kind,parent_id,created_at,id);
+    CREATE INDEX IF NOT EXISTS {table}_parent ON {table}(parent_id);
+    CREATE INDEX IF NOT EXISTS {table}_agent ON {table}(json_extract(data,'$.agentId')) WHERE json_extract(data,'$.agentId') IS NOT NULL AND json_extract(data,'$.agentId')<>parent_id;
+    CREATE INDEX IF NOT EXISTS {table}_scope ON {table}(json_extract(data,'$.projectId')) WHERE json_extract(data,'$.projectId') IS NOT NULL AND json_extract(data,'$.projectId')<>parent_id;
+").unwrap();
+    }
+    ddl.push_str(include_str!("indexes.sql"));
+    json!({"application":APPLICATION, "version":VERSION, "ddl":ddl, "tables":tables, "routes":routes})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_known_types_have_sql_routes() {
+        let plan = schema();
+        assert_eq!(plan["routes"]["agent"], "conversations");
+        assert_eq!(plan["routes"]["message"], "transcript");
+        assert_eq!(plan["routes"]["agent_input"], "work_queue");
+        assert!(plan["routes"]["unrecognized"].is_null());
+        for table in plan["routes"].as_object().unwrap().values() {
+            assert!(plan["tables"].as_array().unwrap().contains(table));
+        }
+    }
+}

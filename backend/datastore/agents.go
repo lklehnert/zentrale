@@ -193,11 +193,11 @@ func removeAgents(transaction *sql.Tx, ids []string) error {
 		}
 
 		all := append(append(append([]any{}, args...), args...), args...)
-		for _, c := range collections {
-			if c.table == "usage_ledger" {
+		for _, table := range layout.Tables {
+			if table == "usage_ledger" {
 				continue
 			}
-			if _, err := transaction.Exec("DELETE FROM "+c.table+" WHERE (kind='agent' AND id IN "+in+") OR parent_id IN "+in+" OR json_extract(data,'$.agentId') IN "+in, all...); err != nil {
+			if _, err := transaction.Exec("DELETE FROM "+table+" WHERE (kind='agent' AND id IN "+in+") OR parent_id IN "+in+" OR json_extract(data,'$.agentId') IN "+in, all...); err != nil {
 				return err
 			}
 		}

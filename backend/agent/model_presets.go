@@ -1,13 +1,5 @@
 package agent
 
-/*
-#include "libzentrale_engine.h"
-#include <stdbool.h>
-char *zentrale_model_policy(_GoString_ old, _GoString_ change, bool enabled, bool selected);
-void zentrale_free(char *);
-*/
-import "C"
-
 import (
 	"errors"
 	"slices"
@@ -20,11 +12,7 @@ const (
 	ProjectModels = "project"
 )
 
-type ModelPresetPolicy struct {
-	Configured bool                 `json:"configured"`
-	Presets    []domain.ModelChoice `json:"presets"`
-	Defaults   domain.ModelDefaults `json:"defaults"`
-}
+type ModelPresetPolicy = domain.ModelPresetPolicy
 
 func modelScope(record domain.Agent) string {
 	if record.ChatOwnerID != "" {
@@ -50,22 +38,7 @@ func (engine *Engine) storedModelPresetPolicy(scope string) (ModelPresetPolicy, 
 	if !validModelScope(scope) {
 		return policy, errors.New("invalid model scope")
 	}
-	encoded, err := engine.Store.Setting("model_presets:" + scope)
-	if err != nil || encoded == "" {
-		return policy, err
-	}
-	return releasePolicy(encoded, "", false, false)
-}
-
-func releasePolicy(raw, change string, enabled, selected bool) (ModelPresetPolicy, error) {
-	var out ModelPresetPolicy
-	result := C.zentrale_model_policy(raw, change, C.bool(enabled), C.bool(selected))
-	if result == nil {
-		return out, errors.New("invalid model policy")
-	}
-	defer C.zentrale_free(result)
-	err := decode(C.GoString(result), &out)
-	return out, err
+	return engine.Store.ModelPolicy(scope)
 }
 
 // Merge one administrator's change into the latest policy under configMu.
@@ -88,7 +61,7 @@ func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, select
 			return err
 		}
 	}
-	policy, err = releasePolicy(JSON(policy), JSON(choice), enabled, selected)
+	policy, err = domain.ReleasePolicy(JSON(policy), JSON(choice), enabled, selected)
 	if err != nil {
 		return err
 	}
@@ -124,7 +97,7 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 		}
 		*choice = normalized
 	}
-	policy, err := releasePolicy(JSON(policy), "", false, false)
+	policy, err := domain.ReleasePolicy(JSON(policy), "", false, false)
 	if err != nil {
 		return err
 	}
@@ -139,7 +112,7 @@ func (engine *Engine) storeReleases(scope string, policy ModelPresetPolicy) erro
 	if err := validatePresetDefaults(policy, policy.Defaults); err != nil {
 		return err
 	}
-	if err := engine.Store.SetSetting("model_presets:"+scope, JSON(policy)); err != nil {
+	if err := engine.Store.SaveModelPolicy(scope, policy); err != nil {
 		return err
 	}
 	engine.Emit("model_defaults", "", nil)
