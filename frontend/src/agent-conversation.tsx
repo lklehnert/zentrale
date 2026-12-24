@@ -17,6 +17,7 @@ import {
   structured,
 } from "./activity-values";
 import type { Goal, Message, ToolActivity } from "./generated";
+import { ChatEntry, UserBubble, UserText } from "./chat-layout";
 import { AgentGoal } from "./agent-goal";
 import {
   ProjectDirectory,
@@ -256,34 +257,52 @@ function CodeModeActivities({
   const { t } = useI18n();
   return (
     <ol aria-label={t("Ausgeführte Werkzeuge")}>
-      {activities.map((activity, index) => {
-        const id = `${parentId}-step-${index}`;
-        return (
-          <ToolEntry
-            key={id}
-            message={{
-              id,
-              toolName: activity.name,
-              content: activity.content,
-              change: null,
-              changes: [],
-              activities: [],
-            }}
-            call={{
-              id,
-              name: activity.name,
-              providerTool: activity.name,
-              arguments: parseJSON(activity.arguments),
-              wire: "",
-              network: activity.network,
-              justification: activity.justification,
-            }}
-            hasParentChanges={hasChanges}
-            onInspect={onInspect}
-          />
-        );
-      })}
+      {activities.map((activity, index) => (
+        <ToolActivityEntry
+          key={index}
+          id={`${parentId}-step-${index}`}
+          activity={activity}
+          hasChanges={hasChanges}
+          onInspect={onInspect}
+        />
+      ))}
     </ol>
+  );
+}
+
+export function ToolActivityEntry({
+  id,
+  activity,
+  hasChanges = false,
+  onInspect,
+}: {
+  id: string;
+  activity: ToolActivity;
+  hasChanges?: boolean;
+  onInspect?: (wire: string) => void;
+}) {
+  return (
+    <ToolEntry
+      message={{
+        id,
+        toolName: activity.name,
+        content: activity.content,
+        change: null,
+        changes: [],
+        activities: [],
+      }}
+      call={{
+        id,
+        name: activity.name,
+        providerTool: activity.name,
+        arguments: parseJSON(activity.arguments),
+        wire: "",
+        network: activity.network,
+        justification: activity.justification,
+      }}
+      hasParentChanges={hasChanges}
+      onInspect={onInspect}
+    />
   );
 }
 
@@ -329,11 +348,7 @@ const MessageContent = memo(function MessageContent({
     if (feedback.kind === "user_question_answer") {
       return <QuestionExchange value={feedback} />;
     }
-    return message.content ? (
-      <p className="whitespace-pre-wrap break-words leading-7 [overflow-wrap:anywhere]">
-        {message.content}
-      </p>
-    ) : null;
+    return <UserText content={message.content} />;
   }
 
   if (!message.content) return null;
@@ -616,35 +631,20 @@ export const AgentConversation = memo(function AgentConversation({
                 const renderBubble = (
                   content: ReactNode = <MessageContent message={message} />,
                 ) => (
-                  <div
-                    data-slot="user-message-bubble"
-                    className="ml-auto w-fit max-w-full rounded-3xl bg-surface-secondary px-5 py-3"
-                  >
+                  <UserBubble>
                     {content}
                     {attachments}
-                  </div>
+                  </UserBubble>
                 );
 
                 return (
-                  <li
+                  <ChatEntry
+                    role={message.role}
                     key={message.id}
-                    data-message-id={message.id}
-                    className={
-                      user
-                        ? "my-6 ml-auto w-fit min-w-0 max-w-[90%] first:mt-0"
-                        : compactEvent
-                          ? "min-w-0 py-0.5"
-                          : "min-w-0 py-5"
-                    }
+                    id={message.id}
+                    compact={compactEvent}
+                    time={<MessageTime message={message} />}
                   >
-                    <div className="sr-only">
-                      {message.role !== "event" && (
-                        <span>{t(user ? "Du" : "Agent")}</span>
-                      )}
-                      <span className="sr-only">
-                        <MessageTime message={message} />
-                      </span>
-                    </div>
                     {user ? (
                       renderUserMessage ? (
                         renderUserMessage(message, renderBubble)
@@ -668,7 +668,7 @@ export const AgentConversation = memo(function AgentConversation({
                         {t("Schrittdetails")}
                       </Button>
                     )}
-                  </li>
+                  </ChatEntry>
                 );
               }}
             </VirtualTranscriptItem>

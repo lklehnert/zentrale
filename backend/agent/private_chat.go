@@ -48,9 +48,12 @@ type PrivateFile struct {
 }
 
 type PrivateUpdate struct {
-	Type string       `json:"type"`
-	Text string       `json:"text,omitempty"`
-	File *PrivateFile `json:"file,omitempty"`
+	ID       string               `json:"id,omitempty"`
+	Activity *domain.ToolActivity `json:"activity,omitempty"`
+	More     bool                 `json:"more,omitempty"`
+	Type     string               `json:"type"`
+	Text     string               `json:"text,omitempty"`
+	File     *PrivateFile         `json:"file,omitempty"`
 }
 
 func (engine *Engine) OpenPrivateChat(ctx context.Context, owner string) (*PrivateChat, error) {
@@ -173,38 +176,58 @@ func (chat *PrivateChat) start(ctx context.Context, model domain.LanguageModel) 
 	return nil
 }
 
-func (chat *PrivateChat) Ask(ctx context.Context, text string, file *PrivateFile, emit func(PrivateUpdate)) (string, error) {
-	chat.mu.Lock()
-	defer chat.mu.Unlock()
+// Both the initial question and every steering input pass the same access,
+// model, attachment and configuration checks. Only the RPC worker touches
+// the temporary workspace and the file map.
+func (chat *PrivateChat) prepare(input privateInput) (domain.LanguageModel, string, error) {
+	text, file := input.text, input.file
 	if err := chat.ctx.Err(); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(text) == "" || len(text) > 64000 {
-		return "", errors.New("invalid private message")
+		return domain.LanguageModel{}, "", err
 	}
 	model, err := chat.authorize()
 	if err != nil {
-		return "", err
+		return domain.LanguageModel{}, "", err
 	}
 	current, err := chat.engine.privateChatConfig()
 	if err != nil || current != chat.cfg {
-		return "", errors.New("private configuration changed, reopen the chat")
+		return domain.LanguageModel{}, "", errors.New("private configuration changed, reopen the chat")
 	}
 	if file != nil {
-		name, err := attachmentFilename(file.Name)
-		if err != nil || !chat.VMEnabled || len(chat.inputs) >= 32 || len(file.Data)+chat.inputBytes > MaxAttachmentBytes {
-			return "", errors.New("invalid private file")
+		if ready, ok := chat.inputs[input.token]; ok {
+			return model, text + privateFileNote(ready.Name, input.token), nil
 		}
-		id := NewID()
+		name, err := attachmentFilename(file.Name)
+		if err != nil || !chat.VMEnabled || len(chat.inputs) >= 32 || int64(len(file.Data)+chat.inputBytes) > int64(MaxAttachmentBytes) {
+			return domain.LanguageModel{}, "", errors.New("invalid private file")
+		}
+		id := input.token
 		chat.inputs[id] = PrivateFile{Name: name, Data: file.Data}
 		chat.inputBytes += len(file.Data)
-		text += "\n[Private file for run_code: " + name + ", attachment ID: " + id + "]"
+		text += privateFileNote(name, id)
+	}
+	return model, text, nil
+}
+
+func privateFileNote(name, id string) string {
+	return "\n[Private file for run_code: " + name + ", attachment ID: " + id + "]"
+}
+
+func (chat *PrivateChat) run(ctx context.Context, input privateInput, inbox *PrivateInbox, emit func(PrivateUpdate)) (string, error) {
+	chat.mu.Lock()
+	defer chat.mu.Unlock()
+	model, text, err := chat.prepare(input)
+	if err != nil {
+		return "", err
 	}
 	if chat.client == nil {
 		if err := chat.start(ctx, model); err != nil {
 			return "", err
 		}
 	}
+
+	emit(PrivateUpdate{Type: "accepted", ID: input.id})
+	chat.client.Steering = inbox.steering(chat, emit)
+	defer func() { chat.client.Steering = nil }()
 	params := map[string]any{"input": []map[string]string{{"type": "text", "text": text}}, "sandboxPolicy": map[string]any{"type": "readOnly", "networkAccess": false}}
 	switch effort := chat.cfg.Model.ReasoningLevel; effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
@@ -212,11 +235,12 @@ func (chat *PrivateChat) Ask(ctx context.Context, text string, file *PrivateFile
 	}
 	var answer string
 	var streamed int
+	var toolBytes int
 	reusable, err := chat.client.InterruptibleTurn(ctx, chat.ctx, chat.thread, params, func(ctx context.Context, msg codexproxy.Message) error {
 		var event struct {
-			ThreadID, Delta, Tool, Namespace string
-			Arguments                        map[string]any
-			Item                             struct{ Type, Text string }
+			ThreadID, ItemID, Delta, Tool, Namespace string
+			Arguments                                map[string]any
+			Item                                     struct{ ID, Type, Text string }
 		}
 		if json.Unmarshal(msg.Params, &event) != nil || event.ThreadID != chat.thread {
 			return chat.client.Reject(msg)
@@ -227,21 +251,21 @@ func (chat *PrivateChat) Ask(ctx context.Context, text string, file *PrivateFile
 			if streamed > 512<<10 {
 				return errors.New("private response too long")
 			}
-			emit(PrivateUpdate{Type: "delta", Text: event.Delta})
+			emit(PrivateUpdate{Type: "delta", ID: event.ItemID, Text: event.Delta})
 		case "item/completed":
 			if event.Item.Type == "agentMessage" {
 				answer = event.Item.Text
+				if len(answer) > 512<<10 {
+					return errors.New("private response too long")
+				}
+				emit(PrivateUpdate{Type: "message", ID: event.Item.ID, Text: answer})
 			}
 		case "item/tool/call":
 			if event.Namespace != "" || len(msg.ID) == 0 {
 				return chat.client.Reject(msg)
 			}
-			result, err := chat.tool(ctx, event.Tool, event.Arguments, emit)
-			output := "Tool unavailable or failed. Do not retry using another service."
-			if err == nil {
-				output = JSON(result)
-			}
-			return chat.client.Reply(msg.ID, map[string]any{"success": err == nil, "contentItems": []map[string]string{{"type": "inputText", "text": output}}})
+			output, ok := chat.callTool(ctx, event.Tool, event.Arguments, &toolBytes, emit)
+			return chat.client.Reply(msg.ID, map[string]any{"success": ok, "contentItems": []map[string]string{{"type": "inputText", "text": output}}})
 		default:
 			return chat.client.Reject(msg)
 		}
@@ -254,6 +278,34 @@ func (chat *PrivateChat) Ask(ctx context.Context, text string, file *PrivateFile
 		err = errors.New("invalid private response")
 	}
 	return answer, err
+}
+
+// Tool activity travels only on the owning socket. Keep large files on
+// the file channel, bound diagnostic payloads and never expose raw errors.
+func (chat *PrivateChat) callTool(ctx context.Context, name string, args map[string]any, used *int, emit func(PrivateUpdate)) (string, bool) {
+	const unavailable = "Tool unavailable or failed. Do not retry using another service."
+	const omitted = `{"result":"…"}`
+	bounded := func(value string) string {
+		if len(value) > 128<<10 || *used+len(value) > 512<<10 {
+			return omitted
+		}
+		*used += len(value)
+		return value
+	}
+	id := NewID()
+	arguments := bounded(JSON(args))
+	update := func(content string) {
+		emit(PrivateUpdate{Type: "tool", ID: id, Activity: &domain.ToolActivity{Name: name, Arguments: arguments, Content: content, Network: name == "web_search" || name == "web_read"}})
+	}
+	update(`{"status":"running"}`)
+	result, err := chat.tool(ctx, name, args, emit)
+	if err != nil {
+		update(`{"error":"Fehlgeschlagen"}`)
+		return unavailable, false
+	}
+	output := JSON(result)
+	update(bounded(`{"result":` + output + "}"))
+	return output, true
 }
 
 func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]any, emit func(PrivateUpdate)) (any, error) {

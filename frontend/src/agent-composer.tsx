@@ -8,8 +8,12 @@ import { useI18n } from "./preferences";
 import { Failure, useAction } from "./ui";
 import { AttachmentList } from "./attachment-list";
 import { AgentInbox } from "./agent-inbox";
-import { ChatInput, ChatInputBar } from "./chat-input";
-import { Icon } from "./icons";
+import {
+  ChatComposer,
+  ChatAttachmentPicker,
+  ChatInput,
+  ChatInputBar,
+} from "./chat-input";
 import { useComposerAttachments } from "./composer-attachments";
 import { SideConversation } from "./side-conversation";
 import { composerCommand } from "./composer-commands";
@@ -66,7 +70,6 @@ export const AgentComposer = memo(function AgentComposer({
     agentId,
     draftKey ? `zentrale:draft-files:${user?.id ?? ""}:${draftKey}` : null,
   );
-  const picker = useRef<HTMLInputElement>(null);
   const sending = useRef(false);
   const createdChatId = useRef("");
   const mounted = useRef(true);
@@ -174,6 +177,13 @@ export const AgentComposer = memo(function AgentComposer({
       isReadOnly={!shortChat && action.busy}
       label={t(shortChat ? "Nachricht" : "Aufgabe oder neue Instruktion")}
       onPaste={attachments.paste}
+      onSend={
+        commandsOpen
+          ? undefined
+          : () => {
+              if (hasMessage) void send();
+            }
+      }
       onKeyDown={(event) => {
         if (
           event.nativeEvent.isComposing ||
@@ -186,9 +196,6 @@ export const AgentComposer = memo(function AgentComposer({
 
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
           history.navigate(event);
-        } else if (event.key === "Enter" && !event.shiftKey) {
-          event.preventDefault();
-          if (hasMessage) void send();
         } else if (
           !shortChat &&
           event.key === "Tab" &&
@@ -207,126 +214,95 @@ export const AgentComposer = memo(function AgentComposer({
 
   return (
     <>
-      <form
+      <ChatComposer
+        following={following}
+        latest={latest}
         ref={composerRef}
         onDrop={attachments.drop}
         onDragEnter={attachments.dragEnter}
         onDragLeave={attachments.dragLeave}
         onDragOver={attachments.dragOver}
-        className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
         onSubmit={(event) => {
           event.preventDefault();
           void send();
         }}
       >
-        <div className="relative mx-auto max-w-5xl">
-          <Failure message={action.error} />
-          <Failure message={t(attachments.error)} />
-          {(attachments.restoring || attachments.saving) && (
-            <p role="status" className="mb-2 text-sm text-muted">
-              {t(
-                attachments.restoring
-                  ? "Anhänge werden geladen …"
-                  : "Anhänge werden gespeichert …",
-              )}
-            </p>
-          )}
-          {attachments.dragging && (
-            <p
-              role="status"
-              className="mb-3 rounded-lg border-2 border-dashed border-accent bg-accent-soft p-3 text-center text-sm"
-            >
-              {t("Dateien hier ablegen")}
-            </p>
-          )}
-          <AttachmentList
-            agentId={agentId}
-            attachments={attachments.items}
-            draft={{
-              disabled: attachments.restoring || attachments.uploading,
-              onRemove: attachments.remove,
-              progress: attachments.uploading
-                ? attachments.progress
-                : undefined,
-            }}
-          />
-          {attachments.uploading && (
-            <div className="mb-2 flex items-center justify-between gap-3 text-xs">
-              <p role="status">
-                {t("Anhänge werden hochgeladen …")} {attachments.progress}/
-                {attachments.items.length}
-              </p>
-              <Button variant="ghost" size="sm" onPress={attachments.cancel}>
-                {t("Upload abbrechen")}
-              </Button>
-            </div>
-          )}
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            className="hidden"
-            aria-label={t("Dateien auswählen")}
-            onChange={(event) => {
-              attachments.add(Array.from(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
-          {!onShortChatStarted && (
-            <AgentInbox
-              agentId={agentId}
-              inputs={inputs}
-              onEdit={(text, files = []) => {
-                editPrompt(prompt ? prompt + "\n" + text : text);
-                attachments.restore(files);
-              }}
-            />
-          )}
-          {!following && (
-            <Button
-              isIconOnly
-              size="sm"
-              aria-label={t("Zu neuesten Einträgen ↓")}
-              className="absolute -top-10 right-1.5 size-8 min-h-8 min-w-8 rounded-full border border-border bg-surface text-muted shadow-none"
-              variant="secondary"
-              onPress={latest}
-            >
-              <Icon name="down" className="size-3.5" />
-            </Button>
-          )}
-          <ChatInputBar
-            sendLabel={t("Nachricht senden")}
-            isSendDisabled={
-              !hasMessage || attachments.restoring || attachments.uploading
-            }
-            isSending={action.busy}
-          >
-            <Button
-              isIconOnly
-              variant="ghost"
-              className="min-h-11 min-w-11 shrink-0"
-              aria-label={t("Dateien anhängen")}
-              isDisabled={
-                attachments.restoring || attachments.uploading || action.busy
-              }
-              onPress={() => picker.current?.click()}
-            >
-              <Icon name="attachment" />
-            </Button>
-            {shortChat ? (
-              renderInput()
-            ) : (
-              <ComposerCommandMenu
-                value={prompt}
-                onChange={editPrompt}
-                onCommand={(name) => void send("steer", `/${name}`)}
-              >
-                {renderInput}
-              </ComposerCommandMenu>
+        <Failure message={action.error} />
+        <Failure message={t(attachments.error)} />
+        {(attachments.restoring || attachments.saving) && (
+          <p role="status" className="mb-2 text-sm text-muted">
+            {t(
+              attachments.restoring
+                ? "Anhänge werden geladen …"
+                : "Anhänge werden gespeichert …",
             )}
-          </ChatInputBar>
-        </div>
-      </form>
+          </p>
+        )}
+        {attachments.dragging && (
+          <p
+            role="status"
+            className="mb-3 rounded-lg border-2 border-dashed border-accent bg-accent-soft p-3 text-center text-sm"
+          >
+            {t("Dateien hier ablegen")}
+          </p>
+        )}
+        <AttachmentList
+          agentId={agentId}
+          attachments={attachments.items}
+          draft={{
+            disabled: attachments.restoring || attachments.uploading,
+            onRemove: attachments.remove,
+            progress: attachments.uploading ? attachments.progress : undefined,
+          }}
+        />
+        {attachments.uploading && (
+          <div className="mb-2 flex items-center justify-between gap-3 text-xs">
+            <p role="status">
+              {t("Anhänge werden hochgeladen …")} {attachments.progress}/
+              {attachments.items.length}
+            </p>
+            <Button variant="ghost" size="sm" onPress={attachments.cancel}>
+              {t("Upload abbrechen")}
+            </Button>
+          </div>
+        )}
+        {!onShortChatStarted && (
+          <AgentInbox
+            agentId={agentId}
+            inputs={inputs}
+            onEdit={(text, files = []) => {
+              editPrompt(prompt ? prompt + "\n" + text : text);
+              attachments.restore(files);
+            }}
+          />
+        )}
+        <ChatInputBar
+          sendLabel={t("Nachricht senden")}
+          isSendDisabled={
+            !hasMessage || attachments.restoring || attachments.uploading
+          }
+          isSending={action.busy}
+        >
+          <ChatAttachmentPicker
+            multiple
+            add={attachments.add}
+            disabled={
+              attachments.restoring || attachments.uploading || action.busy
+            }
+          />
+          {shortChat ? (
+            renderInput()
+          ) : (
+            <ComposerCommandMenu
+              value={prompt}
+              onChange={editPrompt}
+              onCommand={(name) => void send("steer", `/${name}`)}
+            >
+              {renderInput}
+            </ComposerCommandMenu>
+          )}
+        </ChatInputBar>
+      </ChatComposer>
       {!shortChat && sideQuestion !== null && (
         <SideConversation
           agentId={agentId}

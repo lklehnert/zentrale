@@ -352,16 +352,7 @@ export function SideConversation({
               value={question}
               onChange={setQuestion}
               isDisabled={state === "closed"}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  submit(question);
-                }
-              }}
+              onSend={() => submit(question)}
             />
           </ChatInputBar>
         </div>

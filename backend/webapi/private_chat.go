@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -15,6 +14,7 @@ import (
 const privateChatIdle = 30 * time.Minute
 
 type privateRequest struct {
+	ID   string             `json:"id,omitempty"`
 	Type string             `json:"type"`
 	Text string             `json:"text"`
 	File *agent.PrivateFile `json:"file,omitempty"`
@@ -91,7 +91,28 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
 	updates := make(chan agent.PrivateUpdate)
+	inbox := agent.NewPrivateInbox()
 	var stop context.CancelFunc
+	stopping := false
+	start := func() {
+		turnCtx, end := context.WithCancel(ctx)
+		stop = end
+		go func(in *agent.PrivateInbox) {
+			defer end()
+			emit := func(update agent.PrivateUpdate) {
+				select {
+				case updates <- update:
+				case <-ctx.Done():
+				}
+			}
+			answer, err := chat.Ask(turnCtx, in, emit)
+			if err != nil {
+				emit(agent.PrivateUpdate{Type: "error"})
+				return
+			}
+			emit(agent.PrivateUpdate{Type: "done", Text: answer})
+		}(inbox)
+	}
 	defer func() {
 		if stop != nil {
 			stop()
@@ -119,40 +140,42 @@ func servePrivateChat(parent context.Context, conn *websocket.Conn, chat *agent.
 				if stop == nil {
 					continue
 				}
+				stopping = true
 				stop()
-			case "question":
-				if stop != nil || len(req.Text) > 64000 || strings.TrimSpace(req.Text) == "" {
-					return
-				}
-				turnCtx, end := context.WithCancel(ctx)
-				stop = end
-				go func() {
-					defer end()
-					emit := func(update agent.PrivateUpdate) {
-						select {
-						case updates <- update:
-						case <-ctx.Done():
-						}
-					}
-					answer, err := chat.Ask(turnCtx, req.Text, req.File, emit)
-					if err != nil {
-						emit(agent.PrivateUpdate{Type: "error"})
+			case "question", "steer":
+				if stopping || !inbox.Submit(req.ID, req.Text, req.File) {
+					if !send(agent.PrivateUpdate{Type: "rejected", ID: req.ID}) {
 						return
 					}
-					emit(agent.PrivateUpdate{Type: "done", Text: answer})
-				}()
+					continue
+				}
+				if stop == nil {
+					start()
+				}
 			default:
 				return
 			}
 			deadline = time.Now().Add(timeout)
 			idle.Reset(timeout)
 		case update := <-updates:
-			if !time.Now().Before(deadline) || !send(update) {
+			if !time.Now().Before(deadline) {
 				return
 			}
-			if update.Type == "done" || update.Type == "error" {
+			terminal := update.Type == "done" || update.Type == "error"
+			if terminal {
 				stop()
 				stop = nil
+				if stopping || update.Type == "error" {
+					inbox = agent.NewPrivateInbox()
+				}
+				stopping = false
+				update.More = inbox.Pending()
+			}
+			if !send(update) {
+				return
+			}
+			if update.More {
+				start()
 			}
 		}
 	}

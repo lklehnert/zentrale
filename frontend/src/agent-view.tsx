@@ -36,6 +36,7 @@ import {
 import { parseJSON } from "./agent-activity";
 import { record } from "./activity-values";
 import { ActionsMenu } from "./actions-menu";
+import { ChatPage, ChatTranscript } from "./chat-layout";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
 import { ChangeReview } from "./change-review";
@@ -340,11 +341,7 @@ export function AgentView({
   );
 
   const view = (
-    <section
-      ref={viewport.root}
-      className="min-w-0 [&_*]:scroll-mb-[var(--composer-space,12rem)] [&_*]:scroll-mt-17"
-      aria-label={current?.name || t("Agent")}
-    >
+    <ChatPage ref={viewport.root} aria-label={current?.name || t("Agent")}>
       {project &&
       onProjectDialog &&
       agents &&
@@ -498,11 +495,7 @@ export function AgentView({
           <JobsPanel jobs={[recapJob]} readOnly={readOnly} />
         </Inspect>
       )}
-      <div
-        role="region"
-        aria-label={t("Agentenverlauf")}
-        className="mx-auto min-w-0 max-w-[96rem] py-6 sm:py-8"
-      >
+      <ChatTranscript>
         <div ref={history.sentinel} aria-hidden="true" className="h-px" />
         {history.loading && <Loading />}
         <Failure message={history.error} onRetry={history.retry} />
@@ -632,7 +625,7 @@ export function AgentView({
             repositoryDetail={data?.agentRunState?.repositoryDetail}
           />
         )}
-      </div>
+      </ChatTranscript>
       {!readOnly && current?.role === "main" && (
         <AgentComposer
           key={agentId}
@@ -656,7 +649,7 @@ export function AgentView({
         </footer>
       )}
       {inspectionDialog}
-    </section>
+    </ChatPage>
   );
   return (
     <ConversationFiles key={agentId} messages={visibleMessages}>

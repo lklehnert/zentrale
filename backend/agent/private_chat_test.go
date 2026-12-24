@@ -65,7 +65,9 @@ func TestPrivatePolicyAndIsolation(t *testing.T) {
 	if _, err := other.attachments([]any{"id"}); err == nil || other.scope == chat.scope || other.directory == chat.directory || len(other.tools()) != 0 {
 		t.Fatal("sessions shared data or inherited tools")
 	}
-	if _, err := chat.Ask(t.Context(), "secret", nil, nil); err == nil {
+	inbox := NewPrivateInbox()
+	inbox.Submit("1", "secret", nil)
+	if _, err := chat.Ask(t.Context(), inbox, func(PrivateUpdate) {}); err == nil {
 		t.Fatal("stale session permitted")
 	}
 	chat.Close()
@@ -101,7 +103,9 @@ func TestPrivateNativeCodex(t *testing.T) {
 	}
 	defer chat.Close()
 	for _, pair := range [][2]string{{"first private marker", "first answer"}, {"second question", "second answer"}} {
-		answer, err := chat.Ask(t.Context(), pair[0], nil, func(PrivateUpdate) {})
+		inbox := NewPrivateInbox()
+		inbox.Submit("1", pair[0], nil)
+		answer, err := chat.Ask(t.Context(), inbox, func(PrivateUpdate) {})
 		if err != nil || answer != pair[1] {
 			t.Fatalf("private answer %q: %v", answer, err)
 		}
@@ -110,5 +114,37 @@ func TestPrivateNativeCodex(t *testing.T) {
 	rows, err := engine.Store.ShortChats(user, 10, 0, []string{"id"}, nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("private chat persisted", rows, err)
+	}
+}
+
+func TestPrivateInboxLimitsAndToolFrames(t *testing.T) {
+	in := NewPrivateInbox()
+	if in.Submit("x", " ", nil) || in.Submit("x", strings.Repeat("ü", 32001), nil) {
+		t.Fatal("invalid input admitted")
+	}
+	for range 16 {
+		if !in.Submit("x", "question", nil) {
+			t.Fatal("missing room")
+		}
+	}
+	if in.Submit("x", "extra", nil) {
+		t.Fatal("unbounded inbox")
+	}
+	first, _ := in.next()
+	again, _ := in.next()
+	if first.token == "" || first.token != again.token {
+		t.Fatal("an unclaimed message changed")
+	}
+	in.remove()
+	next, _ := in.next()
+	if next.token == first.token {
+		t.Fatal("message was replayed")
+	}
+	var chat PrivateChat
+	var frames []PrivateUpdate
+	var used int
+	_, ok := chat.callTool(t.Context(), "run_code", map[string]any{"command": strings.Repeat("z", 150000)}, &used, func(f PrivateUpdate) { frames = append(frames, f) })
+	if ok || len(frames) != 2 || frames[0].ID != frames[1].ID || len(frames[0].Activity.Arguments) > 128 || strings.Contains(frames[1].Activity.Content, "disabled") {
+		t.Fatal("private tool output not bounded or not sanitized")
 	}
 }
