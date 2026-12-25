@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/lklehnert/zentrale/domain"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ParsePool accepts exactly one YAML document. Unknown fields are errors so a
