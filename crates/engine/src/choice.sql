@@ -16,13 +16,13 @@ SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
               AND coalesce(p.data->>'credential','')='' AND coalesce(json_type(p.data,'$.oauth'),'')<>'object')
            OR (p.data->>'authMode'='oauth' AND coalesce(p.data->>'connected',0)<>1)
            THEN 'sign in to this provider first'
-         WHEN m.id IS NULL
+         WHEN m.model_id IS NULL
            THEN 'selected model is not in the provider catalog; refresh available models'
          ELSE ''
        END,
        CASE WHEN s.configured THEN r.default_effort END
 FROM (SELECT 1)
 LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=?1
-LEFT JOIN catalog m ON m.id=?1||':'||?2 AND m.provider_id=?1 AND m.model_id=?2
+LEFT JOIN catalog m ON m.provider_id=?1 AND m.model_id=?2
 LEFT JOIN model_policies s ON s.scope=?3 AND coalesce(p.owner_id,'')=''
 LEFT JOIN model_releases r ON r.scope=s.scope AND r.provider_id=?1 AND r.model_id=?2

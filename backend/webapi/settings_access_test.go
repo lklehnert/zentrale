@@ -177,12 +177,9 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 		t.Fatal(provider)
 	}
 	model := domain.LanguageModel{ID: "private-model", Name: "Private model", ProviderID: providerID, ReasoningLevels: []string{"low", "high"}}
-	if err := store.Save("model", providerID+":"+model.ID, providerID, model); err != nil {
-		t.Fatal(err)
-	}
 	unused := model
 	unused.ID, unused.Name = "unshared-model", "Unshared model"
-	if err := store.Save("model", providerID+":"+unused.ID, providerID, unused); err != nil {
+	if err := store.PublishModels(providerID, model, unused); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.engine.SaveModelPresetPolicy(agent.ProjectModels, agent.ModelPresetPolicy{}); err != nil {
@@ -296,6 +293,7 @@ func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var presets []domain.ModelChoice
+	var discovered []domain.LanguageModel
 	for i := range 100 {
 		name := fmt.Sprintf("gpt-5.4-%d", i)
 		presets = append(presets, domain.ModelChoice{ProviderID: "primary", ModelID: name})
@@ -306,9 +304,10 @@ func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
 		if i == 1 {
 			model.ReasoningLevels = []string{"low", "high"}
 		}
-		if err := store.Save("model", "primary:"+name, "primary", model); err != nil {
-			t.Fatal(err)
-		}
+		discovered = append(discovered, model)
+	}
+	if err := store.PublishModels("primary", discovered...); err != nil {
+		t.Fatal(err)
 	}
 	policy := agent.ModelPresetPolicy{Configured: true, Presets: presets, Defaults: domain.ModelDefaults{Main: presets[0]}}
 	if err := store.SaveModelPolicy(agent.ChatModels, policy); err != nil {
@@ -343,10 +342,10 @@ func TestReleaseOneModelUpdatesItsDefaultAndPreservesOtherModels(t *testing.T) {
 		rejectSettings(t, bob, update, params)
 		requireData(t, admin.query(t, update, params))
 	}
+	if err := store.PublishModels("provider", domain.LanguageModel{ID: "a", ReasoningLevels: []string{"low", "high"}}, domain.LanguageModel{ID: "b", ReasoningLevels: []string{"low", "high"}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"a", "b"} {
-		if err := store.Save("model", "provider:"+id, "provider", domain.LanguageModel{ID: id, ReasoningLevels: []string{"low", "high"}}); err != nil {
-			t.Fatal(err)
-		}
 		set(id, "low", true, id == "a")
 	}
 	set("a", "high", true, false)
@@ -380,7 +379,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 			window = 256000
 		}
 		model := domain.LanguageModel{ID: "example", ProviderID: provider.ID, ContextWindow: window}
-		if err := store.Save("model", provider.ID+":"+model.ID, provider.ID, model); err != nil {
+		if err := store.PublishModels(provider.ID, model); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -464,7 +463,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 			t.Fatal("incorrect project default", data)
 		}
 	}
-	if err := store.Remove("model", private.ProviderID+":"+private.ModelID); err != nil {
+	if err := store.ClearModels(private.ProviderID); err != nil {
 		t.Fatal(err)
 	}
 	if defaults, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || defaults != globalDefaults {
@@ -479,11 +478,12 @@ func TestScopedModelSettings(t *testing.T) {
 	if err := store.Save("provider", "account", "", domain.Provider{ID: "account", Name: "Example Provider", Kind: "openai"}); err != nil {
 		t.Fatal(err)
 	}
+	var catalog []domain.LanguageModel
 	for _, id := range []string{"chat-model", "project-model"} {
-		model := domain.LanguageModel{ID: id, Name: "Example " + id, ReasoningLevels: []string{"low", "high"}}
-		if err := store.Save("model", "account:"+id, "account", model); err != nil {
-			t.Fatal(err)
-		}
+		catalog = append(catalog, domain.LanguageModel{ID: id, Name: "Example " + id, ReasoningLevels: []string{"low", "high"}})
+	}
+	if err := store.PublishModels("account", catalog...); err != nil {
+		t.Fatal(err)
 	}
 	low := domain.ModelChoice{ProviderID: "account", ModelID: "chat-model", ReasoningLevel: "low"}
 	high := low
@@ -577,7 +577,9 @@ func TestCatalogMatchesAccountAndModelAcrossViews(t *testing.T) {
 	for _, id := range []string{"lab", "lab:eu"} {
 		put("provider", id, "", domain.Provider{ID: id, Kind: "openai"})
 	}
-	put("model", "lab:eu:chat", "lab:eu", domain.LanguageModel{ID: "chat", ProviderID: "lab:eu", Name: "Other account"})
+	if err := store.PublishModels("lab:eu", domain.LanguageModel{ID: "chat", ProviderID: "lab:eu", Name: "Other account"}); err != nil {
+		t.Fatal(err)
+	}
 	selection := []domain.ModelChoice{{ProviderID: "lab", ModelID: "eu:chat"}}
 	expectHidden := func() {
 		t.Helper()
@@ -595,11 +597,17 @@ func TestCatalogMatchesAccountAndModelAcrossViews(t *testing.T) {
 	if admin.query(t, release, nil)["errors"] == nil {
 		t.Error("foreign model accepted")
 	}
-	put("model", "lab:eu:chat", "lab", domain.LanguageModel{ID: "eu:chat", ProviderID: "lab", Name: "Own model"})
+	if err := store.PublishModels("lab", domain.LanguageModel{ID: "eu:chat", ProviderID: "lab", Name: "Own model"}); err != nil {
+		t.Fatal(err)
+	}
 	requireData(t, admin.query(t, release, nil))
 	own := requireData(t, admin.query(t, detail, nil))
 	if own["model"].(map[string]any)["name"] != "Own model" || len(own["models"].([]any)) != 1 {
 		t.Fatal(own)
+	}
+	other := requireData(t, admin.query(t, `{model(providerId:"lab:eu",modelId:"chat"){name}}`, nil))
+	if other["model"].(map[string]any)["name"] != "Other account" {
+		t.Fatal("one account replaced another", other)
 	}
 	for _, restriction := range []any{true, "maybe", 1} {
 		put("model_policy", "lab", "lab", map[string]any{"restricted": restriction, "models": []string{}})

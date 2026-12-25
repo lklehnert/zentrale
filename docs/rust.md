@@ -261,6 +261,10 @@ The same Rust viewer opens GAEB 90, 2000 and DA XML files in both interfaces.
 GPUI can preview a draft before sending it. Private GAEB previews use only local data.
 It parses prices as decimal text and rebuilds a restricted set of text and
 image elements. Private sessions never send a file to a viewer service.
+Machine and pool setup, model estimates, and renaming conversations use the
+same Rust forms in both clients. The optional local Monaco editor handles
+pool YAML and source previews. A plain text area remains available during
+loading or if the editor cannot start.
 Use the full UI for advanced administration.
 The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
 and remote execution. Removing the classic client requires matching its remaining
@@ -272,12 +276,12 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 10 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 11 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 through 9 in a transaction. The old account flag for creating projects is archived in `imported_settings` and removed from the live schema. It gives no machine or chat access. Retention and
+row. The server upgrades schemas 2 through 10 in a transaction. The old account flag for creating projects is archived in `imported_settings` and removed from the live schema. It gives no machine or chat access. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per
@@ -297,6 +301,12 @@ Older links and paginated lists select only conversations visible to the caller.
 A terminal, editor, preview or direct file download in a legacy shared filesystem
 can expose files from all of its chats. These operations require write access
 across the entire group. Reading an individual transcript still uses its own grant.
+Schema 11 stores each discovered model and its optional price and context
+estimates under separate provider and model IDs. Discovery replaces a full
+catalog and its count in a single transaction. Temporary removal preserves
+manual estimates. Deleting the provider removes them. Import uses the original
+provider ID, model ID and parent together. Records with contradictory keys
+remain intact outside the active catalog.
 Model releases are unique per scope, provider and model. A default effort
 is a preference on that row. The importer preserves the original
 documents separately in `imported_settings`. An empty configured policy

@@ -1,3 +1,8 @@
+CREATE TRIGGER IF NOT EXISTS forget_provider_models AFTER DELETE ON model_catalog
+WHEN OLD.kind='provider' BEGIN
+    DELETE FROM discovered_models WHERE provider_id=OLD.id;
+    DELETE FROM model_estimates WHERE provider_id=OLD.id;
+END;
 CREATE INDEX IF NOT EXISTS conversation_changes ON transcript(parent_id,message_id,id) WHERE kind='file_change';
 -- Prefix with both equalities so SQLite can seek before reading large agent
 -- documents, even on a fresh installation without planner statistics.

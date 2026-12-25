@@ -79,6 +79,27 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS event_owner ON events(agent_id,id);
 
+-- Catalog identity is a pair, so model and provider IDs may contain any
+-- delimiter. Account estimates survive temporary removal from discovery.
+CREATE TABLE IF NOT EXISTS discovered_models (
+    provider_id TEXT NOT NULL CHECK(provider_id<>''),
+    model_id TEXT NOT NULL CHECK(model_id<>''),
+    data TEXT NOT NULL CHECK(json_valid(data)
+        AND json_type(data,'$.id') IS 'text' AND data->>'id'=model_id
+        AND coalesce(nullif(data->>'providerId',''),provider_id)=provider_id),
+    name TEXT AS (data->>'name') STORED,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f+00:00','now')),
+    PRIMARY KEY(provider_id,model_id)
+) WITHOUT ROWID, STRICT;
+CREATE INDEX IF NOT EXISTS models_by_name ON discovered_models(provider_id,name,model_id);
+CREATE TABLE IF NOT EXISTS model_estimates (
+    provider_id TEXT NOT NULL CHECK(provider_id<>''),
+    model_id TEXT NOT NULL CHECK(model_id<>''),
+    data TEXT NOT NULL CHECK(json_valid(data) AND json_type(data)='object'),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f+00:00','now')),
+    PRIMARY KEY(provider_id,model_id)
+) WITHOUT ROWID, STRICT;
+
 -- An empty configured policy revokes access. Missing policy means inherit.
 -- The original imported document is retained only for lossless recovery.
 CREATE TABLE IF NOT EXISTS model_policies (

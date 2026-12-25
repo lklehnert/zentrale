@@ -12,7 +12,7 @@ func TestModelReasoningPersistsAndPropagates(t *testing.T) {
 	engine, existing := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) { return providers.Result{}, nil }))
 	for _, id := range []string{"main-provider", "approver-provider"} {
 		model := domain.LanguageModel{ID: "gpt-5.4", ProviderID: id, Name: "Reasoning", ContextWindow: 128000}
-		if err := engine.Store.Save("model", modelResourceID(id, model.ID), id, model); err != nil {
+		if err := engine.Store.PublishModels(id, model); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +58,7 @@ func TestExplicitReasoningForUnknownModelPersistsAndReachesInference(t *testing.
 	engine, existing := testEngine(t, providerFunction(func(context.Context, providers.Request) (providers.Result, error) { return providers.Result{}, nil }))
 	for _, id := range []string{"main-provider", "approver-provider"} {
 		model := domain.LanguageModel{ID: "custom-reasoner", ProviderID: id, Name: "Custom", ContextWindow: 128000}
-		if err := engine.Store.Save("model", modelResourceID(id, model.ID), id, model); err != nil {
+		if err := engine.Store.PublishModels(id, model); err != nil {
 			t.Fatal(err)
 		}
 	}

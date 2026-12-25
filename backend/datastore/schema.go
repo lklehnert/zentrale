@@ -16,6 +16,7 @@ import (
 )
 
 type schemaPlan struct {
+	PublishModels, CatalogReady, Estimate                            string
 	KeyList, KeyUsage                                                string
 	Application, Version                                             int
 	Usage                                                            struct{ Save, Report, Shared, Monthly, Detach, Summary string }

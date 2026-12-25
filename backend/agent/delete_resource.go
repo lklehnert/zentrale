@@ -79,7 +79,6 @@ func (engine *Engine) Delete(kind, id string) error {
 	}
 
 	if kind == "provider" {
-
 		engine.catalogRevisions[id]++
 		engine.stopLoginPolling("provider:"+id, "")
 
@@ -92,12 +91,6 @@ func (engine *Engine) Delete(kind, id string) error {
 		}
 		if err := engine.Store.DeleteCredential("modal_provider/" + id); err != nil {
 			return err
-		}
-
-		for _, collection := range []string{"model", "model_metadata"} {
-			if err := engine.Store.ReplaceCollection(collection, id, nil); err != nil {
-				return err
-			}
 		}
 	}
 

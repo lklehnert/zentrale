@@ -128,7 +128,7 @@ func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent)
 			OutputPrice:   2,
 			CachedPrice:   0.1,
 		}
-		if err := store.Save("model", modelResourceID(id, model.ID), id, model); err != nil {
+		if err := store.PublishModels(id, model); err != nil {
 			t.Fatal(err)
 		}
 	}

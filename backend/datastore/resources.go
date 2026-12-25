@@ -323,61 +323,59 @@ func (i *Instance) DescribeModels(ctx context.Context, choices []domain.ModelCho
 	return rows, nil
 }
 
-func (i *Instance) ModelMetadataOverrides(providerID string) (map[string]domain.ModelMetadata, error) {
-	rows, err := i.readDB().Query(`SELECT id,data FROM model_catalog WHERE kind='model_metadata' AND parent_id=?`, providerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	overrides := make(map[string]domain.ModelMetadata)
-	for rows.Next() {
-		var id, encoded string
-		if err := rows.Scan(&id, &encoded); err != nil {
-			return nil, err
-		}
-		var metadata domain.ModelMetadata
-		if json.Unmarshal([]byte(encoded), &metadata) == nil {
-			overrides[id] = metadata
-		}
-	}
-	return overrides, rows.Err()
-}
-
-// ReplaceCollection publishes a complete model catalog in one transaction so
-// readers never observe a half-refreshed list.
-func (i *Instance) ReplaceCollection(kind, parent string, values map[string]any) error {
+// Publish the provider status, distinct count and full inventory together.
+// An invalid discovery result leaves the previous snapshot readable.
+func (i *Instance) PublishModels(provider string, models ...domain.LanguageModel) error {
 	if i == nil || i.Closed() {
 		return errClosed
 	}
-
-	transaction, err := i.db.Begin()
+	if models == nil {
+		models = []domain.LanguageModel{}
+	}
+	data, err := json.Marshal(models)
 	if err != nil {
 		return err
 	}
-	defer transaction.Rollback()
-
-	if _, err := transaction.Exec(`DELETE FROM `+tableFor(kind)+` WHERE kind=? AND parent_id=?`, kind, parent); err != nil {
-		return err
-	}
-
-	insert, err := transaction.Prepare(`INSERT INTO ` + tableFor(kind) + `(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)`)
+	tx, err := i.db.Begin()
 	if err != nil {
 		return err
 	}
-	defer insert.Close()
-
-	for id, value := range values {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-
-		if _, err := insert.Exec(kind, id, parent, string(encoded), resourceCreatedAt()); err != nil {
-			return err
-		}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM discovered_models WHERE provider_id=?", provider); err != nil {
+		return err
 	}
+	if _, err = tx.Exec(layout.PublishModels, provider, string(data)); err != nil {
+		return err
+	}
+	if err = changed(tx.Exec(layout.CatalogReady, provider)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
-	return transaction.Commit()
+// Keep manual estimates when credentials are changed or disconnected.
+func (i *Instance) ClearModels(provider string) error {
+	_, err := i.db.Exec("DELETE FROM discovered_models WHERE provider_id=?", provider)
+	return err
+}
+
+func (i *Instance) SaveModelEstimate(provider, model string, estimate domain.ModelMetadata) error {
+	data, err := json.Marshal(estimate)
+	if err != nil {
+		return err
+	}
+	return changed(i.db.Exec(layout.Estimate, provider, model, string(data)))
+}
+
+func changed(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return err
 }
 
 // Patch updates a resource atomically without replacing unrelated account fields.
@@ -391,26 +389,7 @@ func (i *Instance) Patch(kind, id string, fields map[string]any) error {
 		return err
 	}
 
-	result, err := i.db.Exec(
-		`UPDATE `+tableFor(kind)+` SET data=json_patch(data,json(?)) WHERE kind=? AND id=?`,
-		string(encoded),
-		kind,
-		id,
-	)
-	if err != nil {
-		return err
-	}
-
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if count == 0 {
-		return sql.ErrNoRows
-	}
-
-	return nil
+	return changed(i.db.Exec(`UPDATE `+tableFor(kind)+` SET data=json_patch(data,json(?)) WHERE kind=? AND id=?`, string(encoded), kind, id))
 }
 
 // A project collaborator can browse the models already configured in this

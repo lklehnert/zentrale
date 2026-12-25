@@ -55,7 +55,7 @@ server before starting its replacement. In Coolify, select **Consistent name
 (no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
 [original SQLite format](#migrate-an-existing-sqlite-installation) or
 [DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
-on schema 10. Databases created by schemas 2 through 9 on the rewrite branch upgrade
+on schema 11. Databases created by schemas 2 through 10 on the rewrite branch upgrade
 automatically in one transaction. Existing conversation grants remain in effect.
 Invitations without an associated chat are archived. To share again, open a
 conversation and use `/share`. The new defaults store one execution target,

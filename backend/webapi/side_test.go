@@ -32,7 +32,6 @@ func sideFixture(t *testing.T, provider providers.Client) (*apiFixture, http.Hea
 		value            any
 	}{
 		{"provider", "side-provider", "", domain.Provider{ID: "side-provider", Kind: "openai", BaseURL: base}},
-		{"model", "side-provider:model", "side-provider", domain.LanguageModel{ID: "model", ProviderID: "side-provider", ContextWindow: 128000}},
 		{"project", "side-project", "", domain.Project{ID: "side-project"}},
 		{"agent", "side-main", "side-project", domain.Agent{ID: "side-main", ProjectID: "side-project", Role: "main", ProviderID: "side-provider", ModelID: "model"}},
 	}
@@ -42,6 +41,9 @@ func sideFixture(t *testing.T, provider providers.Client) (*apiFixture, http.Hea
 		}
 	}
 
+	if err := fixture.engine.Store.PublishModels("side-provider", domain.LanguageModel{ID: "model", ProviderID: "side-provider", ContextWindow: 128000}); err != nil {
+		t.Fatal(err)
+	}
 	address, err := url.Parse(fixture.server.URL)
 	if err != nil {
 		t.Fatal(err)

@@ -816,6 +816,32 @@ try {
   await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
     id: account.id,
   });
+  await openAdmin(258, "Globale Anbieter");
+  await page.locator("[name=selection]").selectOption({ index: 1 });
+  await heading("Umbenannt");
+  await page
+    .locator("[name=selection]")
+    .selectOption({ label: "Kontextfenster und Preise" });
+  await heading("Modellkatalog");
+  await expect(page.locator("[name=selection] option")).toHaveCount(1);
+  await apply.click();
+  await field("contextWindow").fill("32768");
+  await field("inputPrice").fill("0.00125");
+  await field("pricesKnown").check();
+  await submitDialog();
+  await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
+    id: account.id,
+  });
+  const price = await graphql(
+    'query($id:String!){model(providerId:$id,modelId:"fixture-main"){contextWindow inputPrice pricesKnown metadataEstimated}}',
+    { id: account.id },
+  );
+  expect(price.model).toEqual({
+    contextWindow: 32768,
+    inputPrice: 0.00125,
+    pricesKnown: true,
+    metadataEstimated: true,
+  });
   const openPolicy = async () => {
     await openAdmin(258, "Globale Anbieter");
     await page.locator("[name=selection]").selectOption({ index: 1 });

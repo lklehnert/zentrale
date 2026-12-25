@@ -67,7 +67,7 @@ func TestShortChatEmailUsesPrivateChatAndExactFinalTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := domain.LanguageModel{ID: modelID, ProviderID: "main-provider", Name: "DeepSeek Flash", ContextWindow: 128000, PricesKnown: true}
-	if err := engine.Store.Save("model", modelResourceID(model.ProviderID, model.ID), model.ProviderID, model); err != nil {
+	if err := engine.Store.PublishModels(model.ProviderID, model, domain.LanguageModel{ID: "test", ProviderID: model.ProviderID, ContextWindow: 128000}); err != nil {
 		t.Fatal(err)
 	}
 	main := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: model.ID}

@@ -45,7 +45,9 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 		}
 	}
 	save("provider", provider.ID, provider)
-	save("model", "test:a:b", model)
+	if err := store.PublishModels(provider.ID, model); err != nil {
+		t.Fatal(err)
+	}
 	choice := domain.ModelChoice{ProviderID: provider.ID, ModelID: model.ID}
 	released := choice
 	released.ReasoningLevel = "low"
@@ -90,7 +92,13 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 	provider.Connected = true
 	save("provider", provider.ID, provider)
 	check("user", "high", "high")
-	save("model", "test:a:b", domain.LanguageModel{ProviderID: "test:a", ID: "b"})
+	if err := store.PublishModels(provider.ID, domain.LanguageModel{ProviderID: "test:a", ID: "b"}); err == nil {
+		t.Fatal("accepted a different account in a discovery result")
+	}
+	check("user", "high", "high")
+	if err := store.PublishModels(provider.ID); err != nil {
+		t.Fatal(err)
+	}
 	check("user", "high", "")
 }
 
@@ -104,14 +112,14 @@ func TestAccountModelAllowlistUsesOneSnapshot(t *testing.T) {
 	if err = store.Save("provider", "a", "", domain.Provider{ID: "a", Kind: "openai"}); err != nil {
 		t.Fatal(err)
 	}
-	models := map[string]any{}
+	var models []domain.LanguageModel
 	var ids []string
 	for n := range 1000 {
 		id := fmt.Sprintf("model:%04d", n)
 		ids = append(ids, id)
-		models["a:"+id] = domain.LanguageModel{ID: id, ProviderID: "a"}
+		models = append(models, domain.LanguageModel{ID: id, ProviderID: "a"})
 	}
-	if err = store.ReplaceCollection("model", "a", models); err != nil {
+	if err = store.PublishModels("a", models...); err != nil {
 		t.Fatal(err)
 	}
 	check := func(fail bool) {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 
-	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -32,26 +31,9 @@ func (engine *Engine) SaveModelMetadata(providerID, modelID string, metadata dom
 	if err := s.Check(s.Owner); err != nil {
 		return err
 	}
-	model := s.Model
-	applyModelMetadata(&model, metadata)
-	id := modelResourceID(providerID, modelID)
-	if err := engine.Store.SaveResources([]datastore.ResourceWrite{
-		{Kind: "model_metadata", ID: id, Parent: providerID, Value: metadata},
-		{Kind: "model", ID: id, Parent: providerID, Value: model},
-	}); err != nil {
+	if err := engine.Store.SaveModelEstimate(providerID, modelID, metadata); err != nil {
 		return err
 	}
-
-	engine.Emit("model", "", model)
-
+	engine.Emit("model", "", nil)
 	return nil
-}
-
-func applyModelMetadata(model *domain.LanguageModel, metadata domain.ModelMetadata) {
-	model.ContextWindow = metadata.ContextWindow
-	model.InputPrice = metadata.InputPrice
-	model.OutputPrice = metadata.OutputPrice
-	model.CachedPrice = metadata.CachedPrice
-	model.PricesKnown = metadata.PricesKnown
-	model.MetadataEstimated = true
 }

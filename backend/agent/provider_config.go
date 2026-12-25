@@ -81,7 +81,7 @@ func (engine *Engine) SaveProvider(configuration domain.Provider) (domain.Provid
 
 	if !preserveAuthorization {
 		configuration.OAuth = nil
-		if err := engine.Store.ReplaceCollection("model", configuration.ID, nil); err != nil {
+		if err := engine.Store.ClearModels(configuration.ID); err != nil {
 			return configuration, err
 		}
 	}

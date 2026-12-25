@@ -15,10 +15,6 @@ type inferenceConfig struct {
 	ReasoningLevel string
 }
 
-func modelResourceID(providerID, modelID string) string {
-	return providerID + ":" + modelID
-}
-
 func agentModelChoice(record domain.Agent) domain.ModelChoice {
 	return domain.ModelChoice{
 		ProviderID: record.ProviderID, ModelID: record.ModelID, ReasoningLevel: record.ReasoningLevel,

@@ -7,6 +7,7 @@ WITH required AS MATERIALIZED (
     WHERE (?2=?3 OR value->>0='table')
       -- The account table is checked against the exact new definition
       -- after dropping the retired column, before committing the upgrade.
+      AND (?2>=11 OR value->>1 NOT IN ('discovered_models','model_estimates'))
       AND (?2>=9 OR value->>1<>'users')
       AND (?2>=5 OR value->>1<>'conversation_grants')
       AND (?2>=4 OR value->>1<>'conversation_defaults')

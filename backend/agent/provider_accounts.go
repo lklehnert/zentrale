@@ -55,29 +55,7 @@ func (engine *Engine) RefreshProviderModels(ctx context.Context, providerID stri
 	}
 
 	if err == nil {
-		resources := make(map[string]any, len(models))
-		for _, model := range models {
-			resources[modelResourceID(providerID, model.ID)] = model
-		}
-
-		// Most catalog entries have no custom metadata. Read only the saved
-		// overrides so large catalogs don't issue a database query per model.
-		overrides, loadErr := engine.Store.ModelMetadataOverrides(providerID)
-		for id, override := range overrides {
-			if model, exists := resources[id].(domain.LanguageModel); exists {
-				applyModelMetadata(&model, override)
-				resources[id] = model
-			}
-		}
-		err = loadErr
-		if err == nil {
-			err = engine.Store.ReplaceCollection("model", providerID, resources)
-		}
-		if err == nil {
-			err = engine.Store.Patch("provider", providerID, map[string]any{
-				"catalogStatus": "ready", "catalogError": "", "modelCount": len(models),
-			})
-		}
+		err = engine.Store.PublishModels(providerID, models...)
 	}
 
 	if err != nil {
@@ -385,7 +363,7 @@ func (engine *Engine) DisconnectProvider(providerID string) error {
 		}
 	}
 
-	if err := engine.Store.ReplaceCollection("model", providerID, nil); err != nil {
+	if err := engine.Store.ClearModels(providerID); err != nil {
 		return err
 	}
 

@@ -259,7 +259,7 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		Name:          "Test",
 		ContextWindow: 128000,
 	}
-	if err := fixture.engine.Store.Save("model", choice.ProviderID+":"+choice.ModelID, choice.ProviderID, model); err != nil {
+	if err := fixture.engine.Store.PublishModels(choice.ProviderID, model); err != nil {
 		t.Fatal(err)
 	}
 

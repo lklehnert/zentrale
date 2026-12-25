@@ -84,27 +84,11 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 	store := fixture.engine.Store
 	model := domain.LanguageModel{ID: "test", ProviderID: "stream-provider", ContextWindow: 128000}
 
-	for _, record := range []struct {
-		kind, id, parent string
-		value            any
-	}{
-		{
-			"provider",
-			"stream-provider",
-			"",
-			domain.Provider{
-				ID:       "stream-provider",
-				Kind:     "openai",
-				Name:     "Provider",
-				AuthMode: "api",
-				BaseURL:  base,
-			},
-		},
-		{"model", "stream-provider:test", "stream-provider", model},
-	} {
-		if err := store.Save(record.kind, record.id, record.parent, record.value); err != nil {
-			t.Fatal(err)
-		}
+	if err := store.Save("provider", "stream-provider", "", domain.Provider{ID: "stream-provider", Kind: "openai", Name: "Provider", AuthMode: "api", BaseURL: base}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PublishModels("stream-provider", model); err != nil {
+		t.Fatal(err)
 	}
 
 	choice := domain.ModelChoice{ProviderID: "stream-provider", ModelID: "test"}

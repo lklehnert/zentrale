@@ -1,11 +1,16 @@
--- The composite resource key is an index hint, never proof of ownership.
--- A colon can be part of either ID. Old catalogs only set the parent.
+-- Each lookup uses the exact provider/model pair. Apply only the five
+-- editable values, even if an old estimate contains other fields.
 WITH catalog AS NOT MATERIALIZED (
-    SELECT id, parent_id, data, data->>'id' AS model_id,
-           coalesce(nullif(data->>'providerId',''),parent_id) AS provider_id
-    FROM model_catalog
-    WHERE kind='model' AND json_type(data,'$.id')='text' AND model_id<>''
-      AND provider_id<>'' AND parent_id IN ('',provider_id) AND id=provider_id||':'||model_id
+    SELECT m.provider_id, m.model_id, m.name, coalesce((
+        SELECT json_set(m.data,
+            '$.contextWindow',e.data->>'contextWindow',
+            '$.inputPrice',e.data->>'inputPrice',
+            '$.outputPrice',e.data->>'outputPrice',
+            '$.cachedPrice',e.data->>'cachedPrice',
+            '$.pricesKnown',e.data->'pricesKnown',
+            '$.metadataEstimated',json('true'))
+        FROM model_estimates e WHERE (e.provider_id,e.model_id)=(m.provider_id,m.model_id)
+    ),m.data) AS data FROM discovered_models m
 ),
 -- A malformed restriction cannot grant access. Hosted endpoints also use
 -- these rules, even if they have no discoverable catalog row.

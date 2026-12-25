@@ -546,3 +546,79 @@ func TestConversationDefaultsUpgrade(t *testing.T) {
 		})
 	}
 }
+
+func TestModelCatalogUpgradeAndEstimateLifetime(t *testing.T) {
+	const records = `(kind,id,parent_id,data) VALUES
+        ('provider','team:lab','','{"id":"team:lab","kind":"openai"}'),
+        ('model','team:lab:chat:2','team:lab','{"id":"chat:2","name":"Original","contextWindow":1024}'),
+        ('model_metadata','team:lab:chat:2','team:lab','{"contextWindow":65536,"inputPrice":0.00125,"cachedPrice":0.0004,"outputPrice":0.5,"pricesKnown":true,"id":"ignored","name":"ignored"}'),
+        ('model','team:lab:wrong','team','{"id":"wrong","providerId":"team:lab","name":"Mismatched"}');`
+	for _, v := range []string{"original", "v10"} {
+		t.Run(v, func(t *testing.T) {
+			var path string
+			if v == "original" {
+				src, dst := priorDatabase(t, "INSERT INTO resources"+records)
+				if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+					t.Fatal(err)
+				}
+				path = dst
+			} else {
+				path = filepath.Join(t.TempDir(), "prior.sqlite")
+				s, err := Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.db.Exec("DROP TRIGGER forget_provider_models;DROP TABLE discovered_models; DROP TABLE model_estimates;INSERT INTO model_catalog" + records + "PRAGMA user_version=10"); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+			}
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			const provider = "team:lab"
+			choice := domain.ModelChoice{ProviderID: provider, ModelID: "chat:2"}
+			check := func(name string) {
+				t.Helper()
+				selection, err := s.ModelSelection("", choice)
+				m := selection.Model
+				if err != nil || m.ID != choice.ModelID || m.Name != name || m.ContextWindow != 65536 || !m.PricesKnown || !m.MetadataEstimated || m.InputPrice != 0.00125 {
+					t.Fatal("estimate not scoped to the model", selection, err)
+				}
+				rows, err := s.SearchProjectModels(provider, "", "", 10, 0)
+				if err != nil || len(rows) != 1 || rows[0]["name"] != name {
+					t.Fatal(rows, err)
+				}
+			}
+			check("Original")
+			if err := s.ClearModels(provider); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SaveModelEstimate(provider, choice.ModelID, domain.ModelMetadata{ContextWindow: 2048}); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal("changed an absent model", err)
+			}
+			entry := domain.LanguageModel{ID: choice.ModelID, ProviderID: provider, Name: "Rediscovered"}
+			if err := s.PublishModels(provider, entry, entry); err != nil {
+				t.Fatal(err)
+			}
+			check("Rediscovered")
+			var account domain.Provider
+			if err := s.Load("provider", provider, &account); err != nil || account.ModelCount != 1 || account.CatalogStatus != "ready" {
+				t.Fatal(account, err)
+			}
+			if err := s.PublishModels(provider, domain.LanguageModel{ID: "first"}, domain.LanguageModel{ID: "second", ProviderID: "team"}); err == nil {
+				t.Fatal("published mixed provider results")
+			}
+			check("Rediscovered")
+			if err := s.Remove("provider", provider); err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			if err := s.db.QueryRow("SELECT (SELECT count(*) FROM discovered_models)+(SELECT count(*) FROM model_estimates)").Scan(&n); err != nil || n != 0 {
+				t.Fatal("provider deletion left catalog records", n, err)
+			}
+		})
+	}
+}

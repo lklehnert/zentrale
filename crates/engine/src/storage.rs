@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 // Retain the former account flag only as import history. It must not
 // become a machine grant, chat grant or administrator role.
@@ -143,12 +143,17 @@ pub fn schema() -> Value {
     let mut upgrades = BTreeMap::new();
     let invites = include_str!("import_recipients.sql");
     let retire = include_str!("retire_recipients.sql");
+    let models = include_str!("import_models.sql");
     let assign = "INSERT INTO conversation_grants
         SELECT o.conversation_id,r.user_id,r.permission
         FROM conversation_owners o JOIN conversation_recipients r ON r.group_id=o.origin
         WHERE o.origin<>'' AND r.user_id<>o.user_id;";
     for version in 2..VERSION {
-        let mut before = include_str!("upgrade_grants.sql").to_owned();
+        let mut before = if version < 10 {
+            include_str!("upgrade_grants.sql").to_owned()
+        } else {
+            String::new()
+        };
         // From v5 onwards grants are authoritative. Replaying a historical
         // recipient list would silently reverse per-chat revocations.
         let mut after = String::new();
@@ -162,13 +167,18 @@ pub fn schema() -> Value {
             after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM conversation_owners;");
             after.push_str(assign);
         }
-        after.push_str(retire);
+        if version < 10 {
+            after.push_str(retire);
+        }
         if version < 9 {
             after.push_str(&archive_accounts("main"));
             after.push_str("ALTER TABLE users DROP COLUMN can_create_projects;");
         }
         if version < 4 {
             after.push_str(defaults);
+        }
+        if version < 11 {
+            after.push_str(models);
         }
         upgrades.insert(version, json!({"before":before,"after":after}));
     }
@@ -189,6 +199,15 @@ pub fn schema() -> Value {
         "usage":crate::usage::queries(),
         "seed":include_str!("seed.sql"), "transcript":transcript,
         "toolCommand":include_str!("tool_command.sql"),
+        "publishModels":"INSERT INTO discovered_models(provider_id,model_id,data)
+            SELECT ?1,value->>'id',value FROM json_each(?2) WHERE true
+            ON CONFLICT(provider_id,model_id) DO UPDATE SET data=excluded.data",
+        "catalogReady":"UPDATE model_catalog SET data=json_set(data,'$.catalogStatus','ready','$.catalogError','',
+            '$.modelCount',(SELECT count(*) FROM discovered_models WHERE provider_id=?1))
+            WHERE kind='provider' AND id=?1",
+        "estimate":"INSERT INTO model_estimates(provider_id,model_id,data)
+            SELECT provider_id,model_id,?3 FROM discovered_models WHERE provider_id=?1 AND model_id=?2
+            ON CONFLICT(provider_id,model_id) DO UPDATE SET data=excluded.data",
         "choice":catalog(include_str!("choice.sql")),
         "searchModels":catalog(include_str!("search_models.sql")),
         "describeModels":catalog(include_str!("describe_models.sql")),
@@ -198,7 +217,7 @@ pub fn schema() -> Value {
         "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
-        "importGrants":format!("{invites}{assign}{retire}{}{defaults}",include_str!("import_grants.sql")),
+        "importGrants":format!("{invites}{assign}{retire}{}{defaults}{models}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,
     })
 }
