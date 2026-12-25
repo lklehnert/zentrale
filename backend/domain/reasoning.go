@@ -1,7 +1,6 @@
 package domain
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 typedef struct { const char *ptr; size_t len; } EffortText;
@@ -15,6 +14,8 @@ import "C"
 import (
 	"errors"
 	"strings"
+
+	_ "github.com/lklehnert/zentrale/internal/native"
 )
 
 func effortText(v C.EffortText) string { return C.GoStringN(v.ptr, C.int(v.len)) }

@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 dest=${1:-backend/agent}
 mkdir -p "$dest"
-cargo build --locked --release -p zentrale-engine
+cargo build --locked --release -p zentrale-engine --features host
 cp "${CARGO_TARGET_DIR:-target}/release/libzentrale_engine.a" "$dest/"
 if [ "$#" -eq 0 ]; then
     cargo build --locked --release -p zentrale-worker --bin codex-worker --features fixture

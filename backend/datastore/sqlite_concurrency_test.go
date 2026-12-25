@@ -130,3 +130,33 @@ func TestOpenRefusesDuckDBAndAccidentalEmptyReplacement(t *testing.T) {
 		t.Fatal("modified original", err)
 	}
 }
+
+func TestSQLitePathIsLiteralAcrossRustAndPool(t *testing.T) {
+	directory := t.TempDir()
+	plain := filepath.Join(directory, "db")
+	path := plain + "?mode=memory#%20"
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting("marker", "saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plain); !os.IsNotExist(err) {
+		t.Fatal("opened path as a URI", err)
+	}
+	if file, err := os.Stat(path); err != nil || file.Mode().Perm() != 0600 {
+		t.Fatal("wrong file", err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if value, err := reopened.Setting("marker"); err != nil || value != "saved" {
+		t.Fatal(value, err)
+	}
+}

@@ -1,7 +1,28 @@
 //! Frozen source layouts, in foreign-key order. An upgrade of the live schema
 //! must never change which columns an older installation is required to have.
 use super::{archive_accounts, DOMAINS};
-use serde_json::{json, Value};
+use serde::Serialize;
+
+// Only the standalone DuckDB reader needs a serialized plan.
+#[derive(Serialize)]
+pub struct Plan {
+    pub tables: Vec<Table>,
+    pub prepare: &'static str,
+    pub validate: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finish: String,
+}
+
+#[derive(Serialize)]
+pub struct Table {
+    pub name: &'static str,
+    pub target: &'static str,
+    pub sql: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    parameters: String,
+    width: usize,
+}
 
 const LEGACY: &[(&str, &str, &str, bool)] = &[
     ("private_ssh_keys", "", "id,x509_data,purpose,purpose_id", true),
@@ -24,21 +45,21 @@ const LEGACY: &[(&str, &str, &str, bool)] = &[
 
 // Compare by rowid, including FTS document numbers. No materialization or
 // sorting of the full history and no transfer of attachment bytes to the host.
-fn sqlite(src: &str, dst: &str, columns: &str, filter: &str) -> Value {
+fn sqlite(src: &'static str, dst: &'static str, columns: &str, filter: &str) -> Table {
     let columns = columns.replace(",can_create_projects", "");
     let checks = columns
         .split(',')
         .map(|c| format!(" AND d.{c} IS s.{c} COLLATE BINARY"))
         .collect::<String>();
     let from = format!("FROM prior.{src} AS s");
-    json!({
-        "name":src,"target":dst,
-        "sql":format!("INSERT INTO main.{dst}(rowid,{columns}) SELECT rowid,{columns} {from} {filter}"),
-        "check":format!("SELECT count(*),count(d.rowid) {from} LEFT JOIN main.{dst} AS d ON d.rowid=s.rowid{checks} {filter}")
-    })
+    Table {
+        name:src,target:dst,parameters:String::new(),width:0,
+        sql:format!("INSERT INTO main.{dst}(rowid,{columns}) SELECT rowid,{columns} {from} {filter}"),
+        check:format!("SELECT count(*),count(d.rowid) {from} LEFT JOIN main.{dst} AS d ON d.rowid=s.rowid{checks} {filter}")
+    }
 }
 
-pub fn plan(is_sqlite: bool) -> Value {
+pub fn plan(is_sqlite: bool) -> Plan {
     let mut expected = Vec::new();
     let mut tables = Vec::new();
     for &(name, target, columns, duck) in LEGACY {
@@ -56,10 +77,14 @@ pub fn plan(is_sqlite: bool) -> Value {
                     _ => c.to_owned(),
                 })
                 .collect();
-            tables.push(json!({"name":name,"target":target,
-                "sql":format!("SELECT {} FROM {name}", select.join(",")),
-                "parameters":format!("({columns}) VALUES ({})",vec!["?";select.len()].join(",")),
-                "width":select.len()}));
+            tables.push(Table {
+                name,
+                target,
+                check: String::new(),
+                sql: format!("SELECT {} FROM {name}", select.join(",")),
+                parameters: format!("({columns}) VALUES ({})", vec!["?"; select.len()].join(",")),
+                width: select.len(),
+            });
             continue;
         }
         let kind = if target == "document_search" {
@@ -102,14 +127,14 @@ pub fn plan(is_sqlite: bool) -> Value {
          USING(table_catalog,table_schema,table_name)
          WHERE t.table_catalog=current_database() GROUP BY t.table_schema,t.table_name,t.table_type"
     };
-    json!({"tables":tables,
-        "prepare":"CREATE TABLE legacy_sessions(token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL)",
-        "validate":format!("WITH expected(name,kind,cols) AS (VALUES {}),actual(name,kind,cols) AS ({catalog})
+    Plan{tables,
+        prepare:"CREATE TABLE legacy_sessions(token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL)",
+        validate:format!("WITH expected(name,kind,cols) AS (VALUES {}),actual(name,kind,cols) AS ({catalog})
             SELECT (SELECT count(*) FROM actual)={} AND count(*)={} FROM actual JOIN expected USING(name,kind,cols)",
             expected.join(","),expected.len(),expected.len()),
-        "finish":if is_sqlite { archive_accounts("prior") + "
+        finish:if is_sqlite { archive_accounts("prior") + "
             DELETE FROM main.sqlite_sequence WHERE name IN ('events','private_ssh_keys');
             INSERT INTO main.sqlite_sequence(name,seq) SELECT name,seq FROM prior.sqlite_sequence
             WHERE name IN ('events','private_ssh_keys');" }else{String::new()}
-    })
+    }
 }

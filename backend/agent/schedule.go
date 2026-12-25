@@ -1,7 +1,6 @@
 package agent
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/libzentrale_engine.a
 #include "libzentrale_engine.h"
 #include <stdbool.h>
 #include <stdint.h>

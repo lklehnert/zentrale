@@ -1,19 +1,12 @@
 //! The native engine owns the SQLite schema and the mapping from historical
 //! document types. Only these static names are ever used as SQL identifiers.
-//! The host obtains one plan at startup and executes it in a transaction.
+//! Only reusable runtime statements cross the host boundary.
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::fmt::Write;
 
-const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 13;
 mod accounts;
-// Unbound session hashes survive only as import history. They cannot be
-// attached to the initial administrator or presented as a login receipt.
-const RETIRE_SESSIONS: &str = "INSERT INTO imported_settings SELECT 'unbound-sessions',
-        json_group_array(json_array(rowid,token_hash,expires_at))
-    FROM legacy_sessions HAVING count(*)>0;
-    DROP TABLE legacy_sessions;";
+#[cfg(any(test, feature = "host"))]
+pub mod database;
 
 // Retain the former account flag only as import history. It must not
 // become a machine grant, chat grant or administrator role.
@@ -79,104 +72,24 @@ const DOMAINS: &[(&str, &str, &str)] = &[
 
 pub mod import;
 
+const UTC: &str =
+    "(length(created_at)=35 AND substr(created_at,11,1)=' ' AND substr(created_at,30)='+00:00')";
+
 pub fn schema() -> Value {
-    let mut ddl = String::from(include_str!("schema.sql"));
     let mut tables = Vec::new();
     let mut routes = BTreeMap::new();
-    for &(table, names, attributes) in DOMAINS {
+    for &(table, names, _) in DOMAINS {
         tables.push(table);
         for kind in names.split_ascii_whitespace() {
             assert!(routes.insert(kind, table).is_none());
         }
-        let allowed = if names.is_empty() {
-            String::new()
-        } else {
-            format!(" CHECK(kind IN ('{}'))", names.replace(' ', "','"))
-        };
-        write!(ddl, "
-    CREATE TABLE IF NOT EXISTS {table} (
-        kind TEXT NOT NULL{allowed},
-        id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
-        data TEXT NOT NULL CHECK(json_valid(data)),
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f+00:00','now')),
-        {attributes}
-        PRIMARY KEY(kind,id)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS {table}_page ON {table}(kind,parent_id,created_at,id);
-    CREATE INDEX IF NOT EXISTS {table}_parent ON {table}(parent_id);
-    CREATE INDEX IF NOT EXISTS {table}_agent ON {table}(json_extract(data,'$.agentId')) WHERE json_extract(data,'$.agentId') IS NOT NULL AND json_extract(data,'$.agentId')<>parent_id;
-    CREATE INDEX IF NOT EXISTS {table}_scope ON {table}(json_extract(data,'$.projectId')) WHERE json_extract(data,'$.projectId') IS NOT NULL AND json_extract(data,'$.projectId')<>parent_id;
-").unwrap();
     }
-    ddl.push_str(include_str!("indexes.sql"));
-    // The predicate must be identical for SQLite to select this partial index.
-    let utc = "(length(created_at)=35 AND substr(created_at,11,1)=' ' AND substr(created_at,30)='+00:00')";
-    writeln!(ddl, "CREATE INDEX IF NOT EXISTS transcript_offsets ON transcript(parent_id,created_at,id) WHERE kind='message' AND NOT {utc};").unwrap();
     let transcript = include_str!("transcript.sql")
-        .replace("@utc@", utc)
+        .replace("@utc@", UTC)
         .replace(
             "@wanted@",
             "(:prompts=0 OR (role='user' AND trim(data->>'content',char(9,10,13,32))<>''))",
         );
-    ddl.push_str(include_str!("conversations.sql"));
-    ddl.push_str(include_str!("grants.sql"));
-    let defaults = include_str!("import_defaults.sql");
-    let mut upgrades = BTreeMap::new();
-    let invites = include_str!("import_recipients.sql");
-    let retire = include_str!("retire_recipients.sql");
-    let models = include_str!("import_models.sql");
-    let retire_defaults = "INSERT INTO imported_settings SELECT name,value FROM settings
-          WHERE name GLOB 'model_defaults:project:*';
-        DELETE FROM settings WHERE name GLOB 'model_defaults:project:*';";
-    let assign = "INSERT INTO conversation_grants
-        SELECT o.conversation_id,r.user_id,r.permission
-        FROM conversation_owners o JOIN conversation_recipients r ON r.group_id=o.origin
-        WHERE o.origin<>'' AND r.user_id<>o.user_id;";
-    for version in 2..VERSION {
-        let mut before = if version < 10 {
-            include_str!("upgrade_grants.sql").to_owned()
-        } else {
-            String::new()
-        };
-        // From v5 onwards grants are authoritative. Replaying a historical
-        // recipient list would silently reverse per-chat revocations.
-        let mut after = String::new();
-        if version < 5 {
-            before.push_str("DROP TABLE IF EXISTS conversation_grants;");
-        }
-        if version < 6 {
-            after.push_str(invites);
-        }
-        if version < 5 {
-            after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM conversation_owners;");
-            after.push_str(assign);
-        }
-        if version < 10 {
-            after.push_str(retire);
-        }
-        if version < 9 {
-            after.push_str(&archive_accounts("main"));
-            after.push_str("ALTER TABLE users DROP COLUMN can_create_projects;");
-        }
-        if version < 4 {
-            after.push_str(defaults);
-        }
-        if version < 11 {
-            after.push_str(models);
-        }
-        if version < 12 {
-            after.push_str(include_str!("retire_policies.sql"));
-            after.push_str(retire_defaults);
-        }
-        if version < 13 {
-            after.push_str(RETIRE_SESSIONS);
-        }
-        upgrades.insert(
-            version,
-            json!({"before":before,"after":after,"models":version<12}),
-        );
-    }
-    upgrades.insert(0, json!({"after":defaults}));
     let ssh = include_str!("key_usage.sql");
     let catalog = |query: &str| format!("{}\n{query}", include_str!("catalog.sql"));
     let restricted = |requested: &str, query: &str| {
@@ -191,8 +104,6 @@ pub fn schema() -> Value {
         choice,
     );
     json!({
-        "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
-        "validate":include_str!("validate.sql"),
         "keyUsage": format!("{ssh} SELECT key_id,uses FROM usage"),
         "keyList": format!("{ssh}
             SELECT k.id,k.x509_data,k.purpose,k.purpose_id,coalesce(l.data->>'name',''),coalesce(u.uses,'[]')
@@ -221,12 +132,6 @@ pub fn schema() -> Value {
         "memoryReceipt":include_str!("memory_receipt.sql"),
         "conversation":crate::conversations::queries(),
         "account":accounts::queries(),
-        "previousPolicy":"SELECT json_object(
-            'shared',EXISTS(SELECT 1 FROM shared_workspaces WHERE kind='project'),
-            'chat',(SELECT value FROM imported_settings WHERE name=?1||'model_presets:chat'),
-            'project',(SELECT value FROM imported_settings WHERE name=?1||'model_presets:project'),
-            'defaults',(SELECT value FROM settings WHERE name='model_defaults'))",
-        "importGrants":format!("{RETIRE_SESSIONS}{invites}{assign}{retire}{}{defaults}{models}{retire_defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,
     })
 }

@@ -1,7 +1,6 @@
 package gitforge
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 char *zentrale_git(_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,unsigned int,_GoString_);
 void zentrale_free(char *);

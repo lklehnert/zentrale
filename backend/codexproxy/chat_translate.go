@@ -1,7 +1,6 @@
 package codexproxy
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 #include <stdint.h>

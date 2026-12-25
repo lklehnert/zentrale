@@ -7,6 +7,9 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+host = ["dep:rusqlite"]
+
 [dependencies]
 serde_json = { version = "1", features = ["raw_value"] }
 
@@ -19,3 +22,9 @@ hmac = "0.13"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf"] }
+# The server resolves SQLite against the existing host driver. Standalone
+# Rust tests need their own SQLite, including FTS4 and JSON support.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["hooks"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled","hooks"] }

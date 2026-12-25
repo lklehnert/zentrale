@@ -54,7 +54,8 @@ func TestCurrentSchemaReopensWithoutMigrationsOrDataChanges(t *testing.T) {
 }
 
 func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
-	db, err := sql.Open("sqlite3", ":memory:")
+	path := filepath.Join(t.TempDir(), "foreign.sqlite")
+	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := initializeSchema(db); err == nil ||
+	if err := initializeSchema(path); err == nil ||
 		!strings.Contains(err.Error(), "incompatible development database") {
 		t.Fatal(err)
 	}

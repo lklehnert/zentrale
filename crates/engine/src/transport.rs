@@ -777,12 +777,38 @@ extern "C" fn zentrale_storage() -> *mut c_char {
     owned(&crate::storage::schema().to_string())
 }
 
+#[cfg(any(test, feature = "host"))]
 #[no_mangle]
-extern "C" fn zentrale_consolidate_models(snapshot: Text) -> *mut c_char {
-    snapshot
-        .read()
-        .and_then(crate::models::consolidate)
-        .map_or(std::ptr::null_mut(), |s| owned(&s))
+extern "C" fn zentrale_database_prepare(path: Text) -> *mut c_char {
+    match crate::storage::database::prepare(Path::new(path.read().unwrap_or_default())) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => owned(&e.to_string()),
+    }
+}
+
+#[cfg(any(test, feature = "host"))]
+#[no_mangle]
+extern "C" fn zentrale_import_cancel(stage: &Import) {
+    stage.cancel()
+}
+
+#[cfg(any(test, feature = "host"))]
+#[no_mangle]
+extern "C" fn zentrale_import_data(
+    stage: &Import,
+    source: Text,
+    counts: &mut *mut c_char,
+) -> *mut c_char {
+    let Some(source) = source.read() else {
+        return owned("invalid source path");
+    };
+    match stage.migrate(source) {
+        Ok(value) => {
+            *counts = owned(&value);
+            std::ptr::null_mut()
+        }
+        Err(e) => owned(&e.to_string()),
+    }
 }
 
 #[no_mangle]

@@ -319,8 +319,12 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 13 in `storage.rs`, `schema.sql` and `indexes.sql`.
-The Go host applies that schema in one transaction on a fresh database.
+The Rust engine defines schema 13 in `storage/database.rs`, `schema.sql` and `indexes.sql`.
+It creates or upgrades the schema in one transaction before opening the runtime
+pool. Both runtimes link to the same SQLite implementation. Only standalone
+Rust tests build a private SQLite library. Rust reads the earlier SQLite
+tables directly, compares row counts and values, applies grants and checks
+integrity and foreign keys before committing the import.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same

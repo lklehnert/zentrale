@@ -1,7 +1,6 @@
 package netguard
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 typedef struct ProviderStream ProviderStream;
@@ -21,6 +20,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	_ "github.com/lklehnert/zentrale/internal/native"
 )
 
 func Hosted(kind string) bool        { return bool(C.zentrale_hosted_kind(kind)) }

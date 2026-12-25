@@ -31,6 +31,8 @@ pub struct Import {
     source: PathBuf,
     target: PathBuf,
     staging: PathBuf,
+    #[cfg(any(test, feature = "host"))]
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_created: bool,
     key_linked: bool,
 }
@@ -71,6 +73,8 @@ impl Import {
             source,
             target,
             staging,
+            #[cfg(any(test, feature = "host"))]
+            cancelled: Default::default(),
             state_created: false,
             key_linked: false,
         })
@@ -106,9 +110,24 @@ impl Import {
         }
         Ok(serde_json::json!({
             "source":self.source,"input":input,"database":self.staging.join("database"),
-            "plan":crate::storage::import::plan(sqlite)
+            "plan":(!sqlite).then(||crate::storage::import::plan(false))
         })
         .to_string())
+    }
+
+    #[cfg(any(test, feature = "host"))]
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(any(test, feature = "host"))]
+    pub fn migrate(&self, source: &str) -> crate::storage::database::Result<String> {
+        crate::storage::database::migrate(
+            &self.staging.join("database"),
+            source,
+            self.cancelled.clone(),
+        )
     }
 
     pub fn sessions(&mut self) -> io::Result<()> {

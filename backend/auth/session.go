@@ -1,7 +1,6 @@
 package auth
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 char *zentrale_username(_GoString_);

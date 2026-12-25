@@ -99,18 +99,3 @@ func (i *Instance) SaveModelPolicy(policy domain.ModelPresetPolicy) error {
 	_, err = i.db.Exec(publishReleases, string(raw))
 	return err
 }
-
-func (i *Instance) importGrants(ctx context.Context) error {
-	tx, err := i.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, layout.ImportGrants); err != nil {
-		return err
-	}
-	if err := importReleases(tx, ""); err != nil {
-		return err
-	}
-	return tx.Commit()
-}

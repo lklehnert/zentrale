@@ -2,7 +2,6 @@
 package remote
 
 /*
-#cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 bool zentrale_resource_id(_GoString_);

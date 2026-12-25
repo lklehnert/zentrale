@@ -4,6 +4,8 @@ package datastore
 #include "../agent/libzentrale_engine.h"
 typedef struct ZentraleImport ZentraleImport;
 char *zentrale_import_begin(_GoString_ source, _GoString_ target,_GoString_ nonce,int sqlite, ZentraleImport **stage);
+char *zentrale_import_data(ZentraleImport *, _GoString_ source, char **counts);
+void zentrale_import_cancel(ZentraleImport *);
 char *zentrale_import_sessions(ZentraleImport *);
 char *zentrale_import_publish(ZentraleImport *,int key);
 void zentrale_import_free(ZentraleImport *);
@@ -14,33 +16,64 @@ import "C"
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 )
 
 type importPaths struct {
+	stage                   *C.ZentraleImport
 	Source, Input, Database string
 	Plan                    struct {
-		Prepare, Validate, Finish string
-		Tables                    []struct {
-			Name, Target, SQL, Check, Parameters string
-			Width                                int
+		Prepare, Validate string
+		Tables            []struct {
+			Name, Target, SQL, Parameters string
+			Width                         int
 		}
 	}
 }
 
-func (p importPaths) validate(ctx context.Context, tx *sql.Tx) error {
-	var matched bool
-	if err := tx.QueryRowContext(ctx, p.Plan.Validate).Scan(&matched); err != nil {
-		return err
+func ImportSQLite(ctx context.Context, source, destination string) (map[string]int64, error) {
+	return importDatabase(ctx, source, destination, sqliteSource, copySQLite)
+}
+
+func copySQLite(ctx context.Context, paths importPaths, _ *Instance) (map[string]int64, error) {
+	src := url.URL{Scheme: "file", Path: paths.Input, RawQuery: "mode=ro&immutable=1"}
+	if paths.Input != paths.Source {
+		src.RawQuery = "mode=rw"
 	}
-	if !matched {
-		return errors.New("source contains missing or unrecognized tables, views or columns")
+	return paths.migrate(ctx, src.String())
+}
+
+// Do not release or mutate the staging handle until the cancellation
+// callback has finished. The native progress hook observes this flag.
+func (p importPaths) migrate(ctx context.Context, source string) (map[string]int64, error) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		C.zentrale_import_cancel(p.stage)
+		close(done)
+	})
+	var raw *C.char
+	failure := C.zentrale_import_data(p.stage, source, &raw)
+	if !stop() {
+		<-done
 	}
-	return nil
+	defer C.zentrale_free(raw)
+	defer C.zentrale_free(failure)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if failure != nil {
+		return nil, errors.New(C.GoString(failure))
+	}
+	if source == "" {
+		return nil, nil
+	}
+	var counts map[string]int64
+	err := json.Unmarshal([]byte(C.GoString(raw)), &counts)
+	return counts, err
 }
 
 const (
@@ -63,7 +96,7 @@ func importDatabase(ctx context.Context, source, destination string, format int,
 		return nil, errors.New(C.GoString(raw))
 	}
 	defer C.zentrale_import_free(stage)
-	var paths importPaths
+	paths := importPaths{stage: stage}
 	if err := json.Unmarshal([]byte(C.GoString(raw)), &paths); err != nil {
 		return nil, err
 	}
@@ -75,22 +108,21 @@ func importDatabase(ctx context.Context, source, destination string, format int,
 		return nil, err
 	}
 	defer store.Close()
-	if _, err := store.db.ExecContext(ctx, paths.Plan.Prepare); err != nil {
-		return nil, err
-	}
 	counts, err := read(ctx, paths, store)
 	if err != nil {
 		return nil, err
 	}
-	if err := store.importGrants(ctx); err != nil {
-		return nil, fmt.Errorf("migrate grants: %w", err)
+	if format == duckDBSource {
+		if _, err := paths.migrate(ctx, ""); err != nil {
+			return nil, err
+		}
 	}
 	key, err := readCredentialKey(paths.Source + ".credentials.key")
 	if err != nil && (!os.IsNotExist(err) || counts["credential_records"] != 0) {
 		return nil, fmt.Errorf("original credential key required: %w", err)
 	}
 	defer clear(key)
-	if err := verifyImport(ctx, store, key); err != nil {
+	if err := verifyCredentials(ctx, store, key); err != nil {
 		return nil, err
 	}
 	var busy, frames, written int
@@ -127,18 +159,7 @@ func importDatabase(ctx context.Context, source, destination string, format int,
 	return counts, nil
 }
 
-func verifyImport(ctx context.Context, store *Instance, key []byte) error {
-	var status string
-	if err := store.db.QueryRowContext(ctx, "PRAGMA main.integrity_check").Scan(&status); err != nil {
-		return err
-	}
-	if status != "ok" {
-		return errors.New("target integrity check failed")
-	}
-	var foreign int
-	if err := store.db.QueryRowContext(ctx, "SELECT 1 FROM pragma_foreign_key_check LIMIT 1").Scan(&foreign); !errors.Is(err, sql.ErrNoRows) {
-		return errors.New("target foreign key check failed")
-	}
+func verifyCredentials(ctx context.Context, store *Instance, key []byte) error {
 	if key == nil {
 		return nil
 	}

@@ -5,6 +5,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -14,6 +15,17 @@ import (
 // DuckDB is linked only into the explicitly tagged import command.
 func ImportDuckDB(ctx context.Context, source, destination string) (map[string]int64, error) {
 	return importDatabase(ctx, source, destination, duckDBSource, copyDuckDB)
+}
+
+func (p importPaths) validate(ctx context.Context, tx *sql.Tx) error {
+	var matched bool
+	if err := tx.QueryRowContext(ctx, p.Plan.Validate).Scan(&matched); err != nil {
+		return err
+	}
+	if !matched {
+		return errors.New("source contains missing or unrecognized tables, views or columns")
+	}
+	return nil
 }
 
 func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
@@ -34,6 +46,9 @@ func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[st
 	}
 	defer tx.Rollback()
 	if err := paths.validate(ctx, snapshot); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, paths.Plan.Prepare); err != nil {
 		return nil, err
 	}
 	counts := map[string]int64{}
