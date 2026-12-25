@@ -202,7 +202,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 - Both clients use the same Rust forms for accounts, target grants,
   conversation retention, instructions, the knowledge base, private model
   selection, web search, sharing, archiving, memory, mail, WireGuard, file
-  shares and Humanizer destinations. A connection check keeps the same draft
+  shares, Humanizer destinations and provider accounts. The provider editor
+  uses the engine's profiles for authentication and fixed endpoints. Switching
+  providers, login methods or Modal modes discards unsaved secrets. The server
+  checks whether a saved credential may be reused at the selected destination.
+  A connection check keeps the same draft
   open without saving it. The VPN editor accepts files or pasted text and
   keeps the profile out of visible fields and browser storage. Changing
   search provider or file share endpoint clears unsaved credentials.

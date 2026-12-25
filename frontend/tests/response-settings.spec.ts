@@ -51,10 +51,11 @@ test("OpenAI transport is saved without replacing credentials", async ({
   await page.getByRole("menuitem", { name: "Bearbeiten", exact: true }).click();
   const dialog = page.locator('[data-slot="modal-dialog"]:not([data-exiting])');
   await expect(
-    dialog.getByLabel("Antwortübertragung", { exact: true }),
+    dialog.getByRole("combobox", { name: "Antwortübertragung", exact: true }),
   ).toContainText("Automatisch");
-  await dialog.getByLabel("Antwortübertragung", { exact: true }).click();
-  await page.getByRole("option", { name: "WebSocket", exact: true }).click();
+  await dialog
+    .getByRole("combobox", { name: "Antwortübertragung", exact: true })
+    .selectOption({ label: "WebSocket" });
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect.poll(() => saved?.responsesTransport).toBe("websocket");
   expect(saved?.credential).toBe("");

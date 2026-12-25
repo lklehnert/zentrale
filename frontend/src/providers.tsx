@@ -17,19 +17,27 @@ import type { Provider } from "./generated";
 import { ProviderModels } from "./models";
 import { ModelPolicyDialog } from "./model-policy";
 import { setRouteParameter, useRoute } from "./navigation";
-import {
-  ProviderEditor,
-  isHostedProvider,
-  loginLabels,
-} from "./provider-editor";
+import { useSessionUser } from "./session";
 import { RustDialog } from "./rust-dialog";
 import { useI18n } from "./preferences";
 import { Empty, Failure, Title } from "./ui";
 import { Icon } from "./icons";
 import { useMediaQuery } from "./media";
 
+const loginLabels: Record<string, string> = {
+  api: "API-Schlüssel",
+  device: "ChatGPT-Konto",
+  browser: "OpenRouter-Konto",
+  oauth: "Google-API-Konto",
+};
+
+function isHostedProvider(kind: unknown) {
+  return kind === "modal" || kind === "replicate" || kind === "fal";
+}
+
 export function Providers({ personal = false }: { personal?: boolean }) {
   const { t } = useI18n();
+  const user = useSessionUser();
   const resource = useResourcePage(personal ? PERSONAL_RESOURCES : undefined);
   const { data, mutate } = resource;
   const providers = useBatch(data?.providers ?? []);
@@ -306,13 +314,14 @@ export function Providers({ personal = false }: { personal?: boolean }) {
           )}
         </div>
       </ResourceContent>
-      {editing && (
-        <ProviderEditor
-          initial={editing}
-          personal={personal}
-          kinds={data?.providerKinds ?? []}
-          onClose={() => setEditing(null)}
-          onSaved={(provider) => setRouteParameter("provider", provider.id)}
+      {editing && (!personal || user?.id) && (
+        <RustDialog
+          mode="provider"
+          value={{ initial: editing, owner: personal ? user?.id : "" }}
+          onClose={(id) => {
+            setEditing(null);
+            if (id) setRouteParameter("provider", id);
+          }}
         />
       )}
       {signingIn && (

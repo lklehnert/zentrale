@@ -8,6 +8,10 @@ import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | {
+      mode: "provider";
+      value: { initial: Record<string, unknown>; owner?: string };
+    }
   | { mode: "provider-login"; value: { id: string } }
   | { mode: "git-connect" | "git-configure"; value: GitConnection }
   | { mode: "conversation"; value: { agentId: string; projectId?: string } }
@@ -36,7 +40,7 @@ export function RustDialog({
   mode,
   value,
   onClose,
-}: Dialog & { onClose: () => void }) {
+}: Dialog & { onClose: (savedId?: string) => void }) {
   const api = useAPI();
   // Background updates must not reset a form while it is being edited.
   const [initial] = useState(() => JSON.stringify(value ?? {}));
@@ -107,7 +111,7 @@ export function RustDialog({
             if (dialog.returnValue === "saved") api.invalidateQueries();
             if (trigger)
               document.getElementById(trigger)?.focus({ preventScroll: true });
-            onClose();
+            onClose(dialog.dataset.savedId);
           }}
         />
       </>,

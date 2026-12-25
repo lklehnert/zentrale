@@ -43,25 +43,26 @@ test("fixed inference endpoints and subscription keys", async ({ page }) => {
     .getByRole("button", { name: /Provider hinzufügen|Add provider/i })
     .click();
   const dialog = page.locator('[data-slot="modal-dialog"]:not([data-exiting])');
+  const select = dialog.getByRole("combobox", {
+    name: "Provider",
+    exact: true,
+  });
+  const key = dialog.locator('[name="input.credential"]');
   for (const [, name, note] of providers) {
-    await dialog.locator('[data-field="kind"] button:visible').first().click();
-    await page.getByRole("option", { name, exact: true }).click();
+    await key.fill("discard-on-provider-switch");
+    await select.selectOption({ label: name });
+    await expect(key).toHaveValue("");
     await expect(dialog.getByText(note)).toBeVisible();
-    await expect(dialog.locator('[data-field="baseUrl"]')).toHaveCount(0);
+    await expect(dialog.locator('[name="input.baseUrl"]')).toHaveCount(0);
   }
-  await dialog.locator('[data-field="name"] input').fill("Personal plan");
+  await dialog.getByLabel("Name", { exact: true }).fill("Personal plan");
   const save = dialog.getByRole("button", { name: /^(Speichern|Save)$/ });
   await save.click();
-  const key = dialog.locator('[data-field="credential"] input');
   await expect(key).toBeFocused();
   await key.fill("test-only");
   await dialog
-    .getByRole("button", {
-      name: /Nach Verbrauch|Pay as you go/i,
-    })
-    .first()
-    .click();
-  await page.getByRole("option", { name: /Festpreis|Fixed price/i }).click();
+    .locator('select[name="input.billingMode"]')
+    .selectOption({ index: 1 });
   await save.click();
   await expect
     .poll(() => saved)

@@ -1196,6 +1196,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         let _ = send.call1(&JsValue::NULL, &frame.to_string().into());
     });
     match mode {
+        "provider" => providers::edit(forms::text(&value, "owner"), &value["initial"]),
         "provider-login" => login::provider(value["id"].clone()),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
         "share" => sharing::members(forms::text(&value, "id").into()),

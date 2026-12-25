@@ -23,6 +23,7 @@ pub(crate) fn panel() -> HtmlDialogElement {
 pub fn mount() {
     // All dynamic labels and values go through DOM properties.
     panel().set_return_value("");
+    let _ = panel().remove_attribute("data-saved-id");
     panel().set_inner_html(include_str!("../panel.html"));
     element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
 }
@@ -93,6 +94,7 @@ impl Form {
         element("heading").set_text_content(Some(title));
         let controls = element("controls");
         controls.set_text_content(None);
+        let _ = controls.remove_attribute("data-editor");
         clear_feedback();
         let _ = controls.remove_attribute("inert");
         controls

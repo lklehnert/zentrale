@@ -63,7 +63,7 @@
   border-radius: 7px;
   padding: 10px 12px;
 }
-:is(#panel, #terminal) input:not([type="checkbox"]),
+:is(#panel, #terminal) input:not([type="checkbox"], [type="radio"]),
 :is(#panel, #terminal) select,
 :is(#panel, #terminal) textarea {
   display: block;
@@ -161,3 +161,12 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel select[size] option { padding: .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 #panel [role="tab"][aria-selected="true"] { border-color: #008366; box-shadow: inset 0 -2px #008366; }
 #panel #controls > a { display: block; text-decoration: underline; margin-block: 1rem; }
+
+#panel [data-editor="provider"] :is(select, input:not([type="radio"])) { min-height: 44px; }
+#panel [data-editor="provider"] label:not(fieldset label) { margin-block: 20px; }
+#panel [data-editor="provider"] fieldset { display:flex; flex-wrap:wrap; gap:.8rem; border:0; padding:0; margin:1rem 0; }
+#panel [data-editor="provider"] fieldset label { display:flex; align-items:center; min-height:44px; gap:.5rem; cursor:pointer; margin:0; }
+#panel input[type="radio"] { order:-1; accent-color:#006854; }
+#panel #advanced { min-height:44px; }
+#panel #advanced::after { content:" +"; }
+#panel #advanced[aria-expanded="true"]::after { content:" −"; }

@@ -685,8 +685,8 @@ try {
   await page.keyboard.press("Escape");
 
   await openAdmin(258, "Globale Anbieter");
-  await heading("Anbieter hinzufügen");
-  await heading("Anbieter einrichten");
+  await heading("Provider konfigurieren");
+  await page.getByRole("button", { name: "Erweiterte Einstellungen" }).click();
   await field("name").fill("Testanbieter");
   await field("baseUrl").fill("http://127.0.0.1:18842");
   await field("credential").fill("gpui-test");
@@ -695,7 +695,7 @@ try {
   await openAdmin(258, "Globale Anbieter");
   await page.locator("[name=selection]").selectOption({ index: 1 });
   await heading("Testanbieter");
-  await heading("Anbieter einrichten");
+  await heading("Provider konfigurieren");
   await expect(field("credential")).toHaveValue("");
   await field("name").fill("Umbenannt");
   await save.click();

@@ -494,14 +494,14 @@ for (const variant of variants) {
       .click();
     await capture("provider-advanced");
     const measurements = await dialog()
-      .locator("[data-field]")
+      .locator("#controls > label:visible, #provider-options > label:visible")
       .evaluateAll((fields) =>
         fields.map((field) => {
           const control = field.querySelector(
-            'input:not([type="hidden"]), [data-slot="select-trigger"], textarea',
+            'input:not([type="hidden"]), select, textarea',
           );
           return {
-            key: field.getAttribute("data-field"),
+            key: control?.getAttribute("name"),
             top: field.getBoundingClientRect().top,
             bottom: field.getBoundingClientRect().bottom,
             height: control?.getBoundingClientRect().height ?? 0,
@@ -509,6 +509,7 @@ for (const variant of variants) {
         }),
       );
     if (!baseline) {
+      expect(measurements.length).toBeGreaterThanOrEqual(5);
       for (const field of measurements)
         expect(
           field.height,
@@ -522,7 +523,7 @@ for (const variant of variants) {
     }
 
     await dialog()
-      .getByRole("button", { name: /Provider/ })
+      .getByRole("combobox", { name: "Provider", exact: true })
       .click();
     await capture("provider-options");
     await page.keyboard.press("Escape");

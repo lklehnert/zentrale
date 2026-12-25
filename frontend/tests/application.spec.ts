@@ -657,8 +657,9 @@ test("Modal automatic setup only requires an API token pair", async ({
   });
   await page.getByRole("button", { name: "Provider hinzufügen" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.locator('[data-field="kind"]').getByRole("button").click();
-  await dialog.getByRole("option", { name: "Modal", exact: true }).click();
+  await dialog
+    .getByRole("combobox", { name: "Provider", exact: true })
+    .selectOption({ label: "Modal" });
   for (const field of ["Name", "App-Name", "Web-Function-URL"]) {
     await expect(dialog.getByLabel(field, { exact: true })).toHaveCount(0);
   }
@@ -691,16 +692,20 @@ test("Modal supports separate proxy and API token pairs", async ({ page }) => {
     await page
       .getByRole("button", { name: "Provider hinzufügen", exact: true })
       .click();
-    await dialog.locator('[data-field="kind"]').getByRole("button").click();
-    await page.getByRole("option", { name: "Modal", exact: true }).click();
-    await dialog.getByRole("button", { name: /Modal-Zugang/ }).click();
-    await page
-      .getByRole("option", {
-        name: native
+    await dialog
+      .getByRole("combobox", { name: "Provider", exact: true })
+      .selectOption({ label: "Modal" });
+    await input("Token-ID").fill("ak-discard");
+    await input("Token-Secret").fill("as-discard");
+    await dialog
+      .getByRole("combobox", { name: "Modal-Zugang", exact: true })
+      .selectOption({
+        label: native
           ? "API-Token (Modal-Funktion)"
           : "Proxy-Token (Web Function)",
-      })
-      .click();
+      });
+    await expect(input("Token-ID")).toHaveValue("");
+    await expect(input("Token-Secret")).toHaveValue("");
     await input("Name").fill(
       native ? "Modal native fixture" : "Modal proxy fixture",
     );
