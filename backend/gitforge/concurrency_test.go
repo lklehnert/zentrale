@@ -62,7 +62,7 @@ func TestSlowGitAccountDoesNotBlockSnapshotsOrOtherAccounts(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 	})}
 	slow := make(chan error, 1)
-	go func() { _, err := service.Repositories(context.Background(), "github", "", 0); slow <- err }()
+	go func() { _, err := service.Repositories(context.Background(), "github", "", 0, true); slow <- err }()
 	select {
 	case <-entered:
 	case <-time.After(time.Second):

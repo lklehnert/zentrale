@@ -52,6 +52,30 @@ fn owned(s: &str) -> *mut c_char {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_git(
+    kind: Text,
+    user: Text,
+    op: Text,
+    reference: Text,
+    input: Text,
+    page: u32,
+    raw: Text,
+) -> *mut c_char {
+    let args = [&kind, &user, &op, &reference, &input, &raw].map(Text::read);
+    let response = match args {
+        [Some(kind), Some(user), Some(op), Some(reference), Some(input), Some(raw)] => {
+            crate::forge::step(kind, user, op, reference, input, page, raw)
+        }
+        _ => Err("invalid UTF-8"),
+    };
+    owned(
+        &response
+            .unwrap_or_else(|e| serde_json::json!({"error":e}))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
 extern "C" fn zentrale_recall(entries: Text, window: usize) -> *mut c_char {
     entries
         .read()

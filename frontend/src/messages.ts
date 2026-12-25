@@ -169,12 +169,6 @@ export const english: Record<string, string> = {
     "Interrupted, retrying automatically …",
   "Wartet auf einen freien Rechner im Pool …":
     "Waiting for an available machine in the pool …",
-  Denkintensität: "Reasoning effort",
-  "Standard (regulär)": "Default (regular)",
-  "Provider-Standard": "Provider default",
-  "Auswahl übernehmen": "Apply selection",
-  "Die unterstützten Denkstufen dieses Modells sind nicht bekannt. Du kannst sie manuell setzen; der Provider kann nicht unterstützte Werte ablehnen.":
-    "This model's supported reasoning levels are unknown. You can set them manually; the provider may reject unsupported values.",
   Aktiv: "Active",
   Arbeitsziel: "Goal",
   "Kein Codex-Ziel": "No Codex goal",
@@ -367,7 +361,6 @@ export const english: Record<string, string> = {
   "Plan aktualisieren": "Update plan",
   "In Arbeit": "In progress",
   Ausstehend: "Pending",
-  "Repositories aktualisieren": "Refresh repositories",
   "Repository ändern": "Change repository",
   "Projekte: {names}": "Projects: {names}",
   "Repo-Zugriff besteht. Aktuell keinem Projekt zugewiesen.":
@@ -392,20 +385,11 @@ export const english: Record<string, string> = {
     "Add the public key to the Git server so Zentrale can access the repository.",
   "Hinterlege den Host-Schlüssel eigener Git-Server unter Schlüssel → Vertrauenswürdige Hosts.":
     "Add the host key for self-hosted Git servers under Keys → Trusted hosts.",
-  "Repository erstellen": "Create repository",
   "Ein eigener Deploy-Key erlaubt Lesen und Schreiben. Vorhandene Repo-Schlüssel werden wiederverwendet.":
     "A dedicated deploy key allows read and write access. Existing repository keys are reused.",
-  "Repositories suchen": "Search repositories",
-  "Name oder Organisation": "Name or organization",
-  "Keine passenden Repositories mit Berechtigung für Deploy-Keys":
-    "No matching repositories with permission to manage deploy keys",
   Repositories: "Repositories",
   Privat: "Private",
   Öffentlich: "Public",
-  "Repository-Name": "Repository name",
-  "Konto oder Organisation": "Account or organization",
-  "Beschreibung (optional)": "Description (optional)",
-  "Privates Repository": "Private repository",
   "Repository verbinden": "Connect repository",
   "Quelle manuell hinzufügen": "Add source manually",
   "Repo-Zugriff widerrufen und Schlüssel löschen":
@@ -1026,7 +1010,6 @@ export const english: Record<string, string> = {
   "Den Schlüssel mit einer vertrauenswürdigen Quelle vergleichen, bevor du diesem Host vertraust.":
     "Compare this key with a trusted source before trusting the host.",
   "Keine passenden Modelle": "No matching models",
-  "Tokens Kontext": "context tokens",
   Standardmodelle: "Default models",
   "Nicht gespeicherte Änderungen": "Unsaved changes",
   "Verbinde einen Zugang, entdecke seine Modelle und wähle die Modelle für deine Agenten.":

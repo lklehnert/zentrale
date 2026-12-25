@@ -193,7 +193,7 @@ func TestForgeBrowserSessionBindingRetryRefreshAndReplay(t *testing.T) {
 				t.Fatal("consumed code was accepted again")
 			}
 
-			page, err := fixture.service.Repositories(context.Background(), fixture.connection.ID, "", 0)
+			page, err := fixture.service.Repositories(context.Background(), fixture.connection.ID, "", 0, true)
 			if err != nil || len(page.Items) != 1 || page.Items[0].FullName != "alice/demo" {
 				t.Fatal("forge repository adapter failed", err)
 			}

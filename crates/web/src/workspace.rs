@@ -1,5 +1,6 @@
 mod actions;
 mod activity;
+mod catalog;
 mod commands;
 mod editor;
 mod export;
@@ -1198,6 +1199,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
     match mode {
         "provider" => providers::edit(forms::text(&value, "owner"), &value["initial"]),
         "model-choice" => models::choose(value),
+        "git-choice" => git::choose(value),
         "model-policy" => providers::policy(value["id"].clone()),
         "provider-login" => login::provider(value["id"].clone()),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),

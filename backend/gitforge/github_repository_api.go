@@ -62,7 +62,7 @@ func (service *Service) GitHubRepositoryAPI(ctx context.Context, source domain.S
 	if repository.Identity == "" || repository.Identity != binding.Identity {
 		return GitHubRepositoryResponse{}, errors.New("the repository no longer matches the GitHub connection")
 	}
-	repoPath, err := repositoryPath("github", repository.FullName)
+	repo, err := plan[domain.GitRepository](value.Public, "repo", repository.FullName, "", 0, nil)
 	if err != nil {
 		return GitHubRepositoryResponse{}, err
 	}
@@ -73,7 +73,7 @@ func (service *Service) GitHubRepositoryAPI(ctx context.Context, source domain.S
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	result := GitHubRepositoryResponse{Repository: repository.FullName}
 	var responseHeaders http.Header
-	err = service.Client.requestWithHTTP(ctx, &transport, method, service.Client.apiRoot(value)+repoPath+suffix,
+	err = service.Client.requestWithHTTP(ctx, &transport, method, service.Client.apiRoot(value)+repo.Path+suffix,
 		value.AccessToken, body, false, &result.Data, &responseHeaders)
 	if err != nil {
 		return GitHubRepositoryResponse{}, err

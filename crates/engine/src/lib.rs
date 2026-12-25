@@ -11,6 +11,8 @@ mod chat;
 pub mod config;
 pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
+mod forge;
+#[cfg(not(target_arch = "wasm32"))]
 mod history;
 #[cfg(not(target_arch = "wasm32"))]
 mod hosted;

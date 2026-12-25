@@ -24,6 +24,7 @@ func (builder *schemaBuilder) gitQueries() graphql.Fields {
 	}
 	args := gitStringArgs("connectionId")
 	args["search"] = &graphql.ArgumentConfig{Type: graphql.String, DefaultValue: ""}
+	args["deployKeys"] = &graphql.ArgumentConfig{Type: graphql.Boolean, DefaultValue: true}
 	args["offset"] = &graphql.ArgumentConfig{Type: graphql.Int, DefaultValue: 0}
 
 	return graphql.Fields{
@@ -56,6 +57,7 @@ func (builder *schemaBuilder) gitQueries() graphql.Fields {
 					params.Args["connectionId"].(string),
 					params.Args["search"].(string),
 					params.Args["offset"].(int),
+					params.Args["deployKeys"].(bool),
 				)
 
 				return mapOf(page), err

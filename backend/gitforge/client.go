@@ -10,14 +10,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/netguard"
 )
 
@@ -219,15 +217,6 @@ func number(value any) int {
 	return int(result)
 }
 
-func object(value any) map[string]any {
-	result, _ := value.(map[string]any)
-	if result == nil {
-		return map[string]any{}
-	}
-
-	return result
-}
-
 func (client *Client) authRoot(account account) string {
 	if account.Public.Kind == "github" {
 		return strings.TrimRight(client.GitHubAuthURL, "/")
@@ -274,208 +263,6 @@ func (client *Client) oauth(ctx context.Context, account account, values url.Val
 	}
 
 	return result, err
-}
-
-func normalizeRepository(kind string, data map[string]any) domain.GitRepository {
-	repository := domain.GitRepository{Name: text(data["name"]), Identity: strconv.Itoa(number(data["id"]))}
-	permissions := object(data["permissions"])
-
-	if kind == "github" || isForge(kind) {
-		repository.ID, repository.FullName = text(data["full_name"]), text(data["full_name"])
-		repository.SSHURL, repository.WebURL = text(data["ssh_url"]), text(data["html_url"])
-		repository.Private, _ = data["private"].(bool)
-		repository.CanManageDeployKeys, _ = permissions["admin"].(bool)
-	} else {
-		repository.ID, repository.FullName = repository.Identity, text(data["path_with_namespace"])
-		repository.SSHURL, repository.WebURL = text(data["ssh_url_to_repo"]), text(data["web_url"])
-		repository.Private = text(data["visibility"]) != "public"
-		repository.CanManageDeployKeys = number(object(permissions["project_access"])["access_level"]) >= 40 ||
-			number(object(permissions["group_access"])["access_level"]) >= 40
-	}
-
-	return repository
-}
-
-func repositoryPath(kind, reference string) (string, error) {
-	if kind == "gitlab" {
-		id, err := strconv.ParseInt(reference, 10, 64)
-		if err != nil || id <= 0 {
-			return "", errors.New("invalid GitLab repository identifier")
-		}
-
-		return "/projects/" + reference, nil
-	}
-
-	parts := strings.Split(reference, "/")
-	if len(parts) != 2 ||
-		parts[0] == "" ||
-		parts[1] == "" ||
-		parts[0] == "." ||
-		parts[0] == ".." ||
-		parts[1] == "." ||
-		parts[1] == ".." {
-		return "", errors.New("invalid Git repository identifier")
-	}
-
-	return "/repos/" + url.PathEscape(parts[0]) + "/" + url.PathEscape(parts[1]), nil
-}
-
-func (client *Client) repository(
-	ctx context.Context,
-	account account,
-	reference string,
-) (domain.GitRepository, error) {
-	path, err := repositoryPath(account.Public.Kind, reference)
-	if err != nil {
-		return domain.GitRepository{}, err
-	}
-
-	var data map[string]any
-	err = client.accountRequest(ctx, account, http.MethodGet, client.apiRoot(account)+path, nil, false, &data)
-
-	return normalizeRepository(account.Public.Kind, data), err
-}
-
-func (client *Client) repositories(ctx context.Context, account account) ([]domain.GitRepository, error) {
-	result := []domain.GitRepository{}
-	for page := 1; page <= 100; page++ {
-		path := fmt.Sprintf("/user/repos?per_page=100&page=%d&affiliation=owner,organization_member&sort=updated", page)
-
-		if account.Public.Kind == "gitlab" {
-			path = fmt.Sprintf(
-				"/projects?membership=true&min_access_level=40&per_page=100&page=%d&order_by=last_activity_at",
-				page,
-			)
-		}
-
-		if isForge(account.Public.Kind) {
-			path = fmt.Sprintf("/user/repos?limit=100&page=%d", page)
-		}
-
-		var rows []map[string]any
-		if err := client.accountRequest(ctx, account, http.MethodGet, client.apiRoot(account)+path, nil, false, &rows); err != nil {
-			return nil, err
-		}
-
-		for _, row := range rows {
-			repository := normalizeRepository(account.Public.Kind, row)
-
-			if account.Public.Kind == "gitlab" {
-				repository.CanManageDeployKeys = true
-			}
-
-			result = append(result, repository)
-		}
-
-		if len(rows) == 0 || (!isForge(account.Public.Kind) && len(rows) < 100) {
-			return result, nil
-		}
-	}
-
-	return nil, errors.New("repository catalog exceeds 10000 entries")
-}
-
-func (client *Client) namespaces(ctx context.Context, account account) ([]domain.GitNamespace, error) {
-	result := []domain.GitNamespace{}
-
-	if account.Public.Kind == "github" || isForge(account.Public.Kind) {
-		result = append(result, domain.GitNamespace{
-			ID:       account.Public.UserName,
-			Name:     account.Public.UserName,
-			Personal: true,
-		})
-	}
-
-	for page := 1; page <= 100; page++ {
-		path := fmt.Sprintf("/user/orgs?per_page=100&page=%d", page)
-
-		if account.Public.Kind == "gitlab" {
-			path = fmt.Sprintf("/namespaces?per_page=100&page=%d", page)
-		}
-
-		if isForge(account.Public.Kind) {
-			path = fmt.Sprintf("/user/orgs?limit=100&page=%d", page)
-		}
-
-		var rows []map[string]any
-		if err := client.accountRequest(ctx, account, http.MethodGet, client.apiRoot(account)+path, nil, false, &rows); err != nil {
-			return nil, err
-		}
-
-		for _, row := range rows {
-			if account.Public.Kind == "github" || isForge(account.Public.Kind) {
-				name := text(row["login"])
-				if isForge(account.Public.Kind) {
-					name = text(row["username"])
-					if name == "" {
-						name = text(row["name"])
-					}
-				}
-
-				result = append(result, domain.GitNamespace{ID: name, Name: name})
-			} else {
-				result = append(
-					result,
-					domain.GitNamespace{
-						ID:       strconv.Itoa(number(row["id"])),
-						Name:     text(row["full_path"]),
-						Personal: text(row["kind"]) == "user",
-					},
-				)
-			}
-		}
-
-		if len(rows) == 0 || (!isForge(account.Public.Kind) && len(rows) < 100) {
-			return result, nil
-		}
-	}
-
-	return nil, errors.New("namespace catalog exceeds 10000 entries")
-}
-
-func (client *Client) createRepository(
-	ctx context.Context,
-	account account,
-	input domain.GitRepositoryInput,
-) (domain.GitRepository, error) {
-	path := "/user/repos"
-	body := map[string]any{
-		"name":        input.Name,
-		"description": input.Description,
-		"private":     input.Private,
-		"auto_init":   false,
-	}
-
-	if (account.Public.Kind == "github" || isForge(account.Public.Kind)) && input.NamespaceID != account.Public.UserName {
-		path = "/orgs/" + url.PathEscape(input.NamespaceID) + "/repos"
-	}
-
-	if account.Public.Kind == "gitlab" {
-		id, err := strconv.Atoi(input.NamespaceID)
-		if err != nil || id <= 0 {
-			return domain.GitRepository{}, errors.New("select a GitLab namespace")
-		}
-
-		visibility := "public"
-
-		if input.Private {
-			visibility = "private"
-		}
-
-		path, body = "/projects", map[string]any{
-			"name":                   input.Name,
-			"path":                   input.Name,
-			"description":            input.Description,
-			"namespace_id":           id,
-			"visibility":             visibility,
-			"initialize_with_readme": false,
-		}
-	}
-
-	var data map[string]any
-	err := client.accountRequest(ctx, account, http.MethodPost, client.apiRoot(account)+path, body, false, &data)
-
-	return normalizeRepository(account.Public.Kind, data), err
 }
 
 func decodeValue(value any, target any) error {

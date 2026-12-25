@@ -2,6 +2,7 @@
 //! the conversation's own key, never the OAuth account of the person browsing.
 use super::*;
 use crate::browser::label as tr;
+use catalog::{Catalog, Row};
 use forms::{load, rows, text};
 
 const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable:Boolean!){
@@ -9,11 +10,58 @@ const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable
 const ACCOUNTS: &str =
     "{gitConnections{id kind name baseUrl connected userName reauthorizationRequired}}";
 const CONNECTIONS: &str = "{gitConnections{id kind name baseUrl clientId privateNetwork configured connected userName reauthorizationRequired}}";
-const LIST:&str="query($id:String!,$search:String!,$offset:Int!){
-    repos:gitRepositories(connectionId:$id,search:$search,offset:$offset){items{fullName sshUrl private} hasMore nextOffset}}";
+const LIST:&str="query($id:String!,$search:String!,$offset:Int!,$deployKeys:Boolean!){
+    gitRepositories(connectionId:$id,search:$search,offset:$offset,deployKeys:$deployKeys){items{id fullName sshUrl private} hasMore nextOffset}}";
+
+struct Repositories {
+    id: Value,
+    current: Option<Value>,
+}
+
+impl Catalog for Repositories {
+    fn query(&self, search: &str, offset: u64) -> (&'static str, Value) {
+        (
+            LIST,
+            json!({"id":self.id,"offset":offset,"search":search,"deployKeys":self.current.is_some()}),
+        )
+    }
+
+    fn page(&self, data: &Value, _: u64) -> (Vec<Row>, Option<u64>) {
+        let page = &data["gitRepositories"];
+        let choices = rows(page, "items")
+            .iter()
+            .filter_map(|r| {
+                if self.current.is_none() {
+                    zentrale_engine::access::Repository::parse(text(r, "sshUrl"))
+                        .filter(|s| s.is_ssh())?;
+                }
+                let visibility = if r["private"] == true {
+                    tr("privat", "private")
+                } else {
+                    tr("öffentlich", "public")
+                };
+                let label = format!("{} · {visibility}", text(r, "fullName"));
+                Some(Row {
+                    label,
+                    value: r.clone(),
+                    selected: self.current.as_ref() == Some(&r["id"]),
+                })
+            })
+            .collect();
+        let next = page["nextOffset"]
+            .as_u64()
+            .filter(|_| page["hasMore"] == true);
+        (choices, next)
+    }
+}
+
+pub(super) fn choose(value: Value) {
+    Target::Managed(value["repositoryId"].clone()).search(value["id"].clone());
+}
 
 #[derive(Clone)]
 enum Target {
+    Managed(Value),
     Chat(String),
     Private(Rc<dyn Fn(Value)>),
 }
@@ -67,6 +115,7 @@ impl Target {
                 SAVE
             }
             Self::Private(_) => "",
+            Self::Managed(_) => return,
         };
         let form = if let Some(repos) = sources {
             if repos.is_empty() {
@@ -130,23 +179,26 @@ impl Target {
     }
 
     fn search(self, id: Value) {
+        let current = match &self {
+            Self::Managed(selected) => Some(selected.clone()),
+            _ => None,
+        };
         let mut form = Form::new(
-            "Git-Quelle suchen",
-            "Suchen",
+            tr("Git-Quelle suchen", "Find repository"),
+            tr("Auswählen", "Select"),
             "",
-            json!({"id":id,"offset":0}),
-        )
-        .field("search", "Name oder Organisation", "search", "")
-        .note("Die Liste enthält Repositories, deren Deploy-Keys du verwalten kannst.");
-        if let Self::Chat(_) = self {
+            json!({}),
+        );
+        if !matches!(self, Self::Private(_)) {
             let target = self.clone();
             let account = id.clone();
-            form = form.secondary("Repository erstellen", move || {
+            form = form.secondary(tr("Repository erstellen", "Create repository"), move || {
                 target.clone().create(account.clone())
             });
             let target = self.clone();
-            form = form.secondary("Liste aktualisieren", move || {
-                let (target, id) = (target.clone(), id.clone());
+            let account = id.clone();
+            form = form.secondary(tr("Liste aktualisieren", "Refresh list"), move || {
+                let (target, id) = (target.clone(), account.clone());
                 load(
                     "mutation($id:String!){refreshGitRepositories(connectionId:$id)}",
                     json!({"id":id}),
@@ -154,44 +206,35 @@ impl Target {
                 )
             });
         }
-        form.show(move |args| self.clone().page(args))
+        let note = if current.is_some() {
+            tr(
+                "Angezeigt werden Repositories, deren Deploy-Keys du verwalten kannst.",
+                "Only repositories where you can manage deploy keys are shown.",
+            )
+        } else {
+            tr(
+                "Für die Auswahl genügt Lesezugriff. Für SSH braucht die Unterhaltung einen eigenen freigegebenen Schlüssel.",
+                "Read access is enough to select a repository. For SSH, authorize the conversation’s key.",
+            )
+        };
+        Repositories {
+            id: id.clone(),
+            current,
+        }
+        .present(
+            form.note(note),
+            tr("Repositories suchen", "Search repositories"),
+            "Repositories",
+            move |repo| self.clone().selected(&id, &repo),
+        );
     }
 
-    fn page(self, args: Value) {
-        load(LIST, args.clone(), move |data| {
-            let page = &data["repos"];
-            let mut choices = rows(page, "items")
-                .iter()
-                .filter_map(|r| {
-                    let url = text(r, "sshUrl");
-                    zentrale_engine::access::Repository::parse(url).filter(|s| s.is_ssh())?;
-                    let visibility = if r["private"] == true {
-                        "privat"
-                    } else {
-                        "öffentlich"
-                    };
-                    Some((
-                        format!("{} · {visibility}", text(r, "fullName")),
-                        json!(url),
-                    ))
-                })
-                .collect::<Vec<_>>();
-            if page["hasMore"] == true && page["nextOffset"].as_u64() > args["offset"].as_u64() {
-                let mut next = args.clone();
-                next["offset"] = page["nextOffset"].clone();
-                choices.push(("Weitere Ergebnisse …".into(), next));
-            }
-            let mut form = Form::new("Git-Quellen", "Weiter", "", json!({}));
-            if choices.is_empty() {
-                form = form.note("Keine passenden Repositories.")
-            }
-            choices.push(("Neue Suche".into(), Value::Null));
-            form.choose("Repository", choices, move |v| match v.as_str() {
-                Some(url) => self.clone().edit(None, url),
-                None if v.is_object() => self.clone().page(v),
-                _ => self.clone().search(args["id"].clone()),
-            });
-        })
+    fn selected(self, account: &Value, repo: &Value) {
+        if matches!(self, Self::Managed(_)) {
+            forms::panel().set_return_value(&json!({"gitConnectionId":account,"repositoryId":repo["id"],"repositoryName":repo["fullName"]}).to_string());
+        } else {
+            self.edit(None, text(repo, "sshUrl"));
+        }
     }
 
     fn create(self, id: Value) {
@@ -202,14 +245,14 @@ impl Target {
                 let names = rows(&data, "gitNamespaces")
                     .iter()
                     .map(|n| (text(n, "name").to_owned(), n["id"].clone()));
-                Form::new("Repository beim Anbieter erstellen","Erstellen",
-                "mutation($input:GitRepositoryInputInput!){repo:createGitRepository(input:$input){sshUrl}}",
+                let title = tr("Repository erstellen", "Create repository");
+                Form::new(title,title,"mutation($input:GitRepositoryInputInput!){createGitRepository(input:$input){id fullName sshUrl}}",
                 json!({"input":{"connectionId":id}}))
-                .select("input.namespaceId","Eigentümer",names,&Value::Null)
-                .field("input.name","Name","text","")
-                .field("input.description","Beschreibung","text?","")
-                .check("input.private","Privates Repository",true)
-                .show(move |d|self.clone().edit(None,text(&d["repo"],"sshUrl")));
+                .select("input.namespaceId",tr("Konto oder Organisation","Account or organization"),names,&Value::Null)
+                .field("input.name",tr("Repository-Name","Repository name"),"text","")
+                .field("input.description",tr("Beschreibung (optional)","Description (optional)"),"text?","")
+                .check("input.private",tr("Privates Repository","Private repository"),true)
+                .show(move |d|self.clone().selected(&id,&d["createGitRepository"]));
             },
         )
     }

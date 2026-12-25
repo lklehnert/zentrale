@@ -45,8 +45,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   attempt cancels it, even if its ID arrives after the dialog closed.
 
 - In both chat types, `/add-repo` accepts an address or searches a linked
-  GitHub, GitLab, Gitea or Forgejo account. Browsing uses the user's account.
-  Only the selected address and access mode go to the agent. To grant SSH
+  GitHub, GitLab, Gitea or Forgejo account. The same searchable Rust list
+  serves models and repositories. Chats can select repositories the user
+  can read. A managed deploy key requires a separate permission check
+  against the current repository. The native engine plans the paged
+  requests and reads provider IDs as exact integers. OAuth tokens remain
+  in the HTTP host. Only the address and access mode go to the agent. To grant SSH
   access, register the key from `/ssh` with the host. Push is off by default.
   In a private chat, changes go through the live socket and disappear with
   the session. Keys registered at a Git host must be removed there.

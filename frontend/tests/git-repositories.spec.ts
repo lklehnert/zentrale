@@ -163,6 +163,7 @@ for (const english of [false, true]) {
           ],
         };
       if (query.includes("gitRepositories")) {
+        expect(variables.deployKeys).toBe(true);
         const items = repos.filter((repository) =>
           repository.fullName.includes(variables.search ?? ""),
         );
@@ -289,6 +290,7 @@ for (const english of [false, true]) {
       }
 
       if (query.includes("gitRepositories")) {
+        expect(variables.deployKeys).toBe(true);
         const items = repos.filter((repository) =>
           repository.fullName.includes(variables.search ?? ""),
         );
@@ -419,36 +421,43 @@ for (const english of [false, true]) {
       }),
     ).toBeVisible();
 
-    const list = project.getByRole("list", {
-      name: label("Repositories", "Repositories"),
+    const browse = project.getByRole("button", {
+      name: label("Repository auswählen", "Select repository"),
       exact: true,
     });
-
-    await expect(list.getByRole("button")).toHaveCount(50);
-
-    await project
+    await browse.click();
+    const picker = page.getByRole("dialog", {
+      name: label("Git-Quelle suchen", "Find repository"),
+    });
+    const options = picker.getByRole("option");
+    await expect(options).toHaveCount(50);
+    await picker
       .getByRole("button", {
         name: label("Mehr anzeigen", "Show more"),
         exact: true,
       })
       .click();
-
-    await expect(list.getByRole("button")).toHaveCount(51);
-
-    await project
-      .getByLabel(label("Repositories suchen", "Search repositories"))
-      .fill("demo-50");
-
-    await expect(list.getByRole("button")).toHaveCount(1);
-
-    await list.getByRole("button").click();
+    await expect(options).toHaveCount(51);
+    const search = picker.getByLabel(
+      label("Repositories suchen", "Search repositories"),
+    );
+    await search.fill("demo-50");
+    await expect(options).toHaveCount(1);
+    await expect(options).toContainText("demo-50");
+    await search.press("ArrowDown");
+    await expect(picker.getByRole("listbox")).toBeFocused();
+    await picker
+      .getByRole("button", { name: label("Auswählen", "Select"), exact: true })
+      .click();
+    await expect(project.getByRole("status")).toContainText("demo-50");
     await project
       .getByRole("button", {
         name: label("Repository ändern", "Change repository"),
         exact: true,
       })
       .click();
-    await project
+    await browse.click();
+    await picker
       .getByRole("button", {
         name: label("Repository erstellen", "Create repository"),
         exact: true,
@@ -459,11 +468,8 @@ for (const english of [false, true]) {
       .getByLabel(label("Repository-Name", "Repository name"))
       .fill("new-project");
     await create
-      .getByRole("button", {
-        name: label("Konto oder Organisation", "Account or organization"),
-      })
-      .click();
-    await page.getByRole("option", { name: "team", exact: true }).click();
+      .getByLabel(label("Konto oder Organisation", "Account or organization"))
+      .selectOption({ label: "team" });
     await create
       .getByRole("button", {
         name: label("Repository erstellen", "Create repository"),

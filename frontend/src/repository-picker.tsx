@@ -6,29 +6,18 @@ import {
   Select,
   TextField,
 } from "@heroui/react";
-import {
-  useDeferredValue,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAPI, useQuery } from "./api";
-import type {
-  GitConnection,
-  GitNamespace,
-  GitRepository,
-  GitRepositoryPage,
-  SSHKey,
-} from "./generated";
+import type { GitConnection, SSHKey } from "./generated";
 import {
   GitConnect,
   gitConnectionsQuery,
   gitConnectionLabel,
 } from "./git-connections";
 import { useI18n } from "./preferences";
-import { Editor, Empty, Failure, Loading, useAction } from "./ui";
+import { RustDialog } from "./rust-dialog";
+import { Failure, Loading, useAction } from "./ui";
 import { Icon } from "./icons";
 
 export type RepositoryChoice = {
@@ -52,11 +41,6 @@ const emptyRepository: RepositoryChoice = {
   repositorySshKeyId: 0,
 };
 
-const repositoryFields =
-  "id identity name fullName sshUrl webUrl private canManageDeployKeys";
-
-const repositoriesQuery = `query($connectionId:String!,$search:String!,$offset:Int!){gitRepositories(connectionId:$connectionId,search:$search,offset:$offset){items{${repositoryFields}} hasMore nextOffset}}`;
-
 export function RepositoryPicker({
   value,
   onChange,
@@ -78,23 +62,11 @@ export function RepositoryPicker({
     connections.find((entry) => entry.connected) ??
     connections[0];
   const [connecting, setConnecting] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [browse, setBrowse] = useState<string>();
   const [expanded, setExpanded] = useState(!value.repositoryId);
   const [direct, setDirect] = useState(
     Boolean(value.repositorySshUrl || value.repositorySshKeyId),
   );
-  const choose = (repository: GitRepository) => {
-    if (connection) {
-      onChange({
-        ...emptyRepository,
-        gitConnectionId: connection.id,
-        repositoryId: repository.id,
-        repositoryName: repository.fullName,
-      });
-      setExpanded(false);
-    }
-  };
-
   return (
     <section
       className="min-w-0 space-y-4"
@@ -186,25 +158,13 @@ export function RepositoryPicker({
               </Select.Popover>
             </Select>
             {connection.connected ? (
-              <>
-                <RepositoryList
-                  connection={connection}
-                  selected={
-                    value.gitConnectionId === connection.id
-                      ? value.repositoryId
-                      : ""
-                  }
-                  onChoose={choose}
-                />
-                <Button
-                  variant="secondary"
-                  className="min-h-11"
-                  onPress={() => setCreating(true)}
-                >
-                  <Icon name="plus" />
-                  {t("Repository erstellen")}
-                </Button>
-              </>
+              <Button
+                variant="secondary"
+                className="min-h-11"
+                onPress={() => setBrowse(connection.id)}
+              >
+                {t("Repository auswählen")}
+              </Button>
             ) : (
               <Button
                 variant="secondary"
@@ -232,11 +192,20 @@ export function RepositoryPicker({
           onClose={() => setConnecting(false)}
         />
       )}
-      {connection && creating && (
-        <CreateRepository
-          connection={connection}
-          onCreated={choose}
-          onClose={() => setCreating(false)}
+      {browse && (
+        <RustDialog
+          mode="git-choice"
+          value={{
+            id: browse,
+            repositoryId:
+              value.gitConnectionId === browse ? value.repositoryId : "",
+          }}
+          onClose={(reply) => {
+            setBrowse(undefined);
+            if (!reply) return;
+            onChange({ ...emptyRepository, ...JSON.parse(reply) });
+            setExpanded(false);
+          }}
         />
       )}
     </section>
@@ -362,260 +331,5 @@ function SSHRepositoryFields({
       </p>
       <Failure message={action.error} />
     </div>
-  );
-}
-
-function RepositoryList({
-  connection,
-  selected,
-  onChoose,
-}: {
-  connection: GitConnection;
-  selected?: string;
-  onChoose: (repository: GitRepository) => void;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const version = useSyncExternalStore(api.subscribe, api.snapshot);
-  const [search, setSearch] = useState("");
-  const needle = useDeferredValue(search.trim());
-  const requestKey = `${connection.id}:${needle}`;
-  const [result, setResult] = useState<{
-    key: string;
-    page: GitRepositoryPage;
-  }>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const page = result?.key === requestKey ? result.page : undefined;
-  const visibleCount = useRef({ key: "", count: 0 });
-  visibleCount.current = { key: requestKey, count: page?.items.length ?? 0 };
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setError("");
-    const retainCount =
-      visibleCount.current.key === requestKey ? visibleCount.current.count : 0;
-
-    async function refresh() {
-      let refreshed = (
-        await api.query<{ gitRepositories: GitRepositoryPage }>(
-          repositoriesQuery,
-          { connectionId: connection.id, search: needle, offset: 0 },
-          controller.signal,
-        )
-      ).gitRepositories;
-      while (refreshed.hasMore && refreshed.items.length < retainCount) {
-        const next = (
-          await api.query<{ gitRepositories: GitRepositoryPage }>(
-            repositoriesQuery,
-            {
-              connectionId: connection.id,
-              search: needle,
-              offset: refreshed.nextOffset,
-            },
-            controller.signal,
-          )
-        ).gitRepositories;
-        refreshed = { ...next, items: [...refreshed.items, ...next.items] };
-      }
-
-      if (!controller.signal.aborted)
-        setResult({ key: requestKey, page: refreshed });
-    }
-    void refresh().catch((failure: Error) => {
-      if (!controller.signal.aborted) setError(failure.message);
-    });
-
-    return () => controller.abort();
-  }, [api, connection.id, needle, requestKey, version, retry]);
-
-  async function more() {
-    if (!page || busy) {
-      return;
-    }
-
-    setBusy(true);
-
-    try {
-      const next = await api.query<{ gitRepositories: GitRepositoryPage }>(
-        repositoriesQuery,
-        {
-          connectionId: connection.id,
-          search: needle,
-          offset: page.nextOffset,
-        },
-      );
-      setResult((current) =>
-        current?.key !== requestKey
-          ? current
-          : {
-              key: requestKey,
-              page: {
-                ...next.gitRepositories,
-                items: [
-                  ...current.page.items,
-                  ...next.gitRepositories.items.filter(
-                    (item) =>
-                      !current.page.items.some(
-                        (existing) => existing.id === item.id,
-                      ),
-                  ),
-                ],
-              },
-            },
-      );
-      setError("");
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function refreshCatalog() {
-    if (busy) {
-      return;
-    }
-
-    setBusy(true);
-
-    try {
-      await api.mutate(
-        "mutation($connectionId:String!){refreshGitRepositories(connectionId:$connectionId)}",
-        { connectionId: connection.id },
-      );
-      setError("");
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <TextField value={search} onChange={setSearch} className="gap-2">
-          <Label>{t("Repositories suchen")}</Label>
-          <Input
-            type="search"
-            placeholder={t("Name oder Organisation")}
-            className="min-h-11"
-          />
-        </TextField>
-        <Button
-          variant="ghost"
-          className="min-h-11"
-          aria-label={t("Repositories aktualisieren")}
-          isPending={busy}
-          onPress={() => void refreshCatalog()}
-        >
-          {t("Aktualisieren")}
-        </Button>
-      </div>
-      <Failure message={error} onRetry={() => setRetry((value) => value + 1)} />
-      {!page && !error ? (
-        <Loading />
-      ) : page?.items.length === 0 ? (
-        <Empty>
-          {t("Keine passenden Repositories mit Berechtigung für Deploy-Keys")}
-        </Empty>
-      ) : (
-        <ul aria-label={t("Repositories")} className="space-y-1">
-          {page?.items.map((repository) => (
-            <li key={repository.id}>
-              <Button
-                variant={selected === repository.id ? "secondary" : "ghost"}
-                className="min-h-11 w-full justify-between whitespace-normal text-start"
-                aria-pressed={selected === repository.id}
-                onPress={() => onChoose(repository)}
-              >
-                <span className="min-w-0 break-all">{repository.fullName}</span>
-                <span className="shrink-0 text-xs text-muted">
-                  {t(repository.private ? "Privat" : "Öffentlich")}
-                </span>
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {page?.hasMore && (
-        <Button
-          variant="secondary"
-          className="min-h-11"
-          isPending={busy}
-          onPress={() => void more()}
-        >
-          {t("Mehr anzeigen")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function CreateRepository({
-  connection,
-  onCreated,
-  onClose,
-}: {
-  connection: GitConnection;
-  onCreated: (repository: GitRepository) => void;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const { data, error, loading } = useQuery<{ gitNamespaces: GitNamespace[] }>(
-    "query($connectionId:String!){gitNamespaces(connectionId:$connectionId){id name personal}}",
-    { connectionId: connection.id },
-  );
-
-  return (
-    <Editor
-      title={t("Repository erstellen")}
-      initial={{
-        connectionId: connection.id,
-        name: "",
-        namespaceId: "",
-        description: "",
-        private: true,
-      }}
-      fields={[
-        {
-          key: "name",
-          label: t("Repository-Name"),
-          required: true,
-          placeholder: "mein-projekt",
-        },
-        {
-          key: "namespaceId",
-          label: t("Konto oder Organisation"),
-          type: "select",
-          required: true,
-          options: data?.gitNamespaces.map((namespace) => ({
-            key: namespace.id,
-            label: namespace.name,
-          })),
-        },
-        { key: "description", label: t("Beschreibung (optional)") },
-        { key: "private", label: t("Privates Repository"), type: "check" },
-      ]}
-      renderExtra={() => (
-        <>
-          {loading && <Loading />}
-          <Failure message={error} onRetry={() => api.refresh()} />
-        </>
-      )}
-      onSave={async (input) => {
-        const result = await api.mutate<{ createGitRepository: GitRepository }>(
-          `mutation($input:GitRepositoryInputInput!){createGitRepository(input:$input){${repositoryFields}}}`,
-          { input },
-          { announce: false },
-        );
-        onCreated(result.createGitRepository);
-      }}
-      submitLabel={t("Repository erstellen")}
-      onClose={onClose}
-    />
   );
 }

@@ -278,15 +278,17 @@ try {
     if (query.includes("gitRepositories(")) {
       expect(variables).toEqual({
         id: "forge",
-        search: "demo",
+        deployKeys: false,
+        search: expect.stringMatching(/^(demo)?$/),
         offset: variables.offset,
       });
       const more = variables.offset === 0;
+      if (!more) expect(variables.search).toBe("demo");
       const name = more ? "first" : privateBrowse ? "private" : "regular";
       return route.fulfill({
         json: {
           data: {
-            repos: {
+            gitRepositories: {
               items: [
                 {
                   fullName: "demo/" + name,
@@ -322,14 +324,13 @@ try {
     await expect(
       page.getByRole("button", { name: "Repository erstellen" }),
     ).toHaveCount(privateBrowse ? 0 : 1);
-    await page.locator("#apply").click();
+    const options = page.locator("#catalog-results");
+    await expect(options).toContainText("demo/first");
     await page
-      .locator("[name=selection]")
-      .selectOption({ label: "Weitere Ergebnisse …" });
-    await page.locator("#apply").click();
-    await expect(page.locator("[name=selection]")).toContainText(
-      "demo/" + name,
-    );
+      .getByRole("button", { name: "Mehr anzeigen", exact: true })
+      .click();
+    await expect(options).toContainText("demo/" + name);
+    await options.selectOption({ index: 1 });
     await page.locator("#apply").click();
     await expect(page.locator("[name=url]")).toHaveValue(
       "git@example.test:demo/" + name + ".git",
