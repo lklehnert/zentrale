@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 mod accounts;
 #[cfg(any(test, feature = "host"))]
+pub mod credentials;
+#[cfg(any(test, feature = "host"))]
 pub mod database;
 
 // Retain the former account flag only as import history. It must not

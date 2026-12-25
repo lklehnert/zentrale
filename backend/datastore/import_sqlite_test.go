@@ -97,8 +97,13 @@ func priorDatabase(t *testing.T, extra string) (string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := Instance{db: db, path: source}
-	if err := old.SetCredential("agent-ssh/solo/hybrid", []byte("historical secret")); err != nil {
+	key := bytes.Repeat([]byte{77}, 32)
+	if err := os.WriteFile(source+".credentials.key", key, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const name = "agent-ssh/solo/hybrid"
+	sealed := legacyCipher(t, key).Seal(nil, nil, []byte("historical secret"), []byte("zentrale/credential/v1/"+name))
+	if _, err := db.Exec("INSERT INTO credential_records VALUES (?,?)", name, sealed); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(source+".codex/session", 0700); err != nil {
@@ -437,20 +442,21 @@ func TestImportDestinationClaimedDuringCopy(t *testing.T) {
 	for _, suffix := range []string{"", "-wal", ".credentials.key", ".codex"} {
 		t.Run("db"+suffix, func(t *testing.T) {
 			src, dest := priorDatabase(t, "")
-			_, err := importDatabase(t.Context(), src, dest, sqliteSource, func(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
-				counts, err := copySQLite(ctx, paths, store)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(dest+suffix, []byte("foreign"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				return counts, nil
-			})
-			if err == nil {
+			stage, _, err := beginImport(src, dest, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer checkFailedImport(t, dest, suffix)
+			defer stage.close()
+			if _, err := stage.migrate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dest+suffix, []byte("foreign"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := stage.publish(t.Context()); err == nil {
 				t.Fatal("published despite conflicting file")
 			}
-			checkFailedImport(t, dest, suffix)
 		})
 	}
 }
@@ -868,5 +874,22 @@ func TestModelCatalogUpgradeAndEstimateLifetime(t *testing.T) {
 				t.Fatal("provider deletion left catalog records", n, err)
 			}
 		})
+	}
+}
+
+func TestImportSQLiteTreatsFilenameAsData(t *testing.T) {
+	source, target := priorDatabase(t, "")
+	name := source + "%23?mode=memory#bad"
+	for _, suffix := range []string{"", ".codex", ".credentials.key"} {
+		if err := os.Rename(source+suffix, name+suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts, err := ImportSQLite(t.Context(), name, target)
+	if err != nil || counts["credential_records"] != 1 {
+		t.Fatal(counts, err)
+	}
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatal("opened a different source", err)
 	}
 }

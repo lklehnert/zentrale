@@ -6,11 +6,11 @@ use std::io::{self, Error, ErrorKind};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-const KEY: &str = ".credentials.key";
+pub(crate) const KEY: &str = ".credentials.key";
 const STATE: &str = ".codex";
 const COMPANIONS: [&str; 7] = ["", KEY, STATE, "-wal", "-shm", "-journal", ".wal"];
 
-fn adjacent(file: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn adjacent(file: &Path, suffix: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(suffix);
     name.into()
@@ -31,6 +31,7 @@ pub struct Import {
     source: PathBuf,
     target: PathBuf,
     staging: PathBuf,
+    snapshot: String,
     #[cfg(any(test, feature = "host"))]
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_created: bool,
@@ -73,6 +74,7 @@ impl Import {
             source,
             target,
             staging,
+            snapshot: String::new(),
             #[cfg(any(test, feature = "host"))]
             cancelled: Default::default(),
             state_created: false,
@@ -82,7 +84,7 @@ impl Import {
 
     // A clean SQLite database can be opened immutable. With uncheckpointed
     // writes SQLite must recover a writable copy, never the source volume.
-    pub fn paths(&self, sqlite: bool) -> io::Result<String> {
+    pub fn paths(&mut self, sqlite: bool) -> io::Result<String> {
         let mut input = self.source.clone();
         // The DuckDB driver splits the raw file name at '?' but parses options
         // as a URL. Either delimiter can redirect or disable read-only mode.
@@ -107,10 +109,25 @@ impl Import {
                 }
                 history::copy_file(&sidecar, &adjacent(&input, suffix))?;
             }
+            // Escape the three URI delimiters before adding our own options.
+            // Only a private recovery copy may be opened for writing.
+            let mode = if input == self.source {
+                "ro&immutable=1"
+            } else {
+                "rw"
+            };
+            let path = input
+                .to_str()
+                .ok_or_else(|| Error::other("invalid import path"))?
+                .replace('%', "%25")
+                .replace('?', "%3F")
+                .replace('#', "%23");
+            self.snapshot = format!("file:{path}?mode={mode}");
+            return Ok(String::new());
         }
         Ok(serde_json::json!({
-            "source":self.source,"input":input,"database":self.staging.join("database"),
-            "plan":(!sqlite).then(||crate::storage::import::plan(false))
+            "input":input,"database":self.staging.join("database"),
+            "plan":crate::storage::import::plan(false)
         })
         .to_string())
     }
@@ -122,10 +139,11 @@ impl Import {
     }
 
     #[cfg(any(test, feature = "host"))]
-    pub fn migrate(&self, source: &str) -> crate::storage::database::Result<String> {
+    pub fn migrate(&self) -> crate::storage::database::Result<String> {
         crate::storage::database::migrate(
             &self.staging.join("database"),
-            source,
+            &self.snapshot,
+            &self.source,
             self.cancelled.clone(),
         )
     }
@@ -137,7 +155,7 @@ impl Import {
         history::copy(&adjacent(&self.source, STATE), &dir)
     }
 
-    pub fn publish(&mut self, key: bool) -> io::Result<()> {
+    pub fn publish(&mut self) -> io::Result<()> {
         if !self.state_created {
             return Err(Error::other("missing session state"));
         }
@@ -149,8 +167,8 @@ impl Import {
         let parent = File::open(self.target.parent().unwrap())?;
         let db = self.staging.join("database");
         File::open(&db)?.sync_all()?;
-        if key {
-            let credential = adjacent(&db, KEY);
+        let credential = adjacent(&db, KEY);
+        if credential.try_exists()? {
             File::open(&credential)?.sync_all()?;
             fs::hard_link(credential, adjacent(&self.target, KEY))?;
             self.key_linked = true;

@@ -733,7 +733,7 @@ extern "C" fn zentrale_import_begin(
         let [Some(src), Some(dst), Some(id)] = [&source, &target, &nonce].map(Text::read) else {
             return Err(std::io::Error::other("invalid import path"));
         };
-        let stage = Import::begin(src, dst, id)?;
+        let mut stage = Import::begin(src, dst, id)?;
         let paths = stage.paths(sqlite != 0)?;
         Ok((stage, paths))
     };
@@ -758,8 +758,8 @@ extern "C" fn zentrale_import_sessions(stage: &mut Import) -> *mut c_char {
 }
 
 #[no_mangle]
-extern "C" fn zentrale_import_publish(stage: &mut Import, key: i32) -> *mut c_char {
-    file_error(stage.publish(key != 0))
+extern "C" fn zentrale_import_publish(stage: &mut Import) -> *mut c_char {
+    file_error(stage.publish())
 }
 
 #[no_mangle]
@@ -778,13 +778,7 @@ extern "C" fn zentrale_storage() -> *mut c_char {
 }
 
 #[cfg(any(test, feature = "host"))]
-#[no_mangle]
-extern "C" fn zentrale_database_prepare(path: Text) -> *mut c_char {
-    match crate::storage::database::prepare(Path::new(path.read().unwrap_or_default())) {
-        Ok(()) => std::ptr::null_mut(),
-        Err(e) => owned(&e.to_string()),
-    }
-}
+mod credentials;
 
 #[cfg(any(test, feature = "host"))]
 #[no_mangle]
@@ -794,15 +788,8 @@ extern "C" fn zentrale_import_cancel(stage: &Import) {
 
 #[cfg(any(test, feature = "host"))]
 #[no_mangle]
-extern "C" fn zentrale_import_data(
-    stage: &Import,
-    source: Text,
-    counts: &mut *mut c_char,
-) -> *mut c_char {
-    let Some(source) = source.read() else {
-        return owned("invalid source path");
-    };
-    match stage.migrate(source) {
+extern "C" fn zentrale_import_data(stage: &Import, counts: &mut *mut c_char) -> *mut c_char {
+    match stage.migrate() {
         Ok(value) => {
             *counts = owned(&value);
             std::ptr::null_mut()

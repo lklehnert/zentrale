@@ -4,10 +4,10 @@ package datastore
 #include "../agent/libzentrale_engine.h"
 typedef struct ZentraleImport ZentraleImport;
 char *zentrale_import_begin(_GoString_ source, _GoString_ target,_GoString_ nonce,int sqlite, ZentraleImport **stage);
-char *zentrale_import_data(ZentraleImport *, _GoString_ source, char **counts);
+char *zentrale_import_data(ZentraleImport *, char **counts);
 void zentrale_import_cancel(ZentraleImport *);
 char *zentrale_import_sessions(ZentraleImport *);
-char *zentrale_import_publish(ZentraleImport *,int key);
+char *zentrale_import_publish(ZentraleImport *);
 void zentrale_import_free(ZentraleImport *);
 void zentrale_free(char *);
 */
@@ -17,173 +17,111 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/url"
-	"os"
 )
 
-type importPaths struct {
-	stage                   *C.ZentraleImport
-	Source, Input, Database string
-	Plan                    struct {
-		Prepare, Validate string
-		Tables            []struct {
-			Name, Target, SQL, Parameters string
-			Width                         int
-		}
-	}
+type importStage struct {
+	handle *C.ZentraleImport
 }
+
+func beginImport(source, destination string, duck bool) (importStage, []byte, error) {
+	var stage importStage
+	var sqlite C.int = 1
+	if duck {
+		sqlite = 0
+	}
+	raw := C.zentrale_import_begin(source, destination, rand.Text(), sqlite, &stage.handle)
+	if stage.handle == nil {
+		return stage, nil, nativeError(raw)
+	}
+	defer C.zentrale_free(raw)
+	if !duck {
+		return stage, nil, nil
+	}
+	return stage, []byte(C.GoString(raw)), nil
+}
+
+func (s importStage) close() { C.zentrale_import_free(s.handle) }
 
 func ImportSQLite(ctx context.Context, source, destination string) (map[string]int64, error) {
-	return importDatabase(ctx, source, destination, sqliteSource, copySQLite)
+	return importDatabase(ctx, source, destination, nil)
 }
 
-func copySQLite(ctx context.Context, paths importPaths, _ *Instance) (map[string]int64, error) {
-	src := url.URL{Scheme: "file", Path: paths.Input, RawQuery: "mode=ro&immutable=1"}
-	if paths.Input != paths.Source {
-		src.RawQuery = "mode=rw"
-	}
-	return paths.migrate(ctx, src.String())
-}
-
-// Do not release or mutate the staging handle until the cancellation
-// callback has finished. The native progress hook observes this flag.
-func (p importPaths) migrate(ctx context.Context, source string) (map[string]int64, error) {
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		C.zentrale_import_cancel(p.stage)
-		close(done)
-	})
-	var raw *C.char
-	failure := C.zentrale_import_data(p.stage, source, &raw)
-	if !stop() {
-		<-done
-	}
-	defer C.zentrale_free(raw)
-	defer C.zentrale_free(failure)
+// Only the optional DuckDB importer supplies an external reader.
+func importDatabase(ctx context.Context, source, destination string, read func(context.Context, []byte) (map[string]int64, error)) (map[string]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if failure != nil {
-		return nil, errors.New(C.GoString(failure))
+	stage, plan, err := beginImport(source, destination, read != nil)
+	if err != nil {
+		return nil, err
 	}
-	if source == "" {
-		return nil, nil
-	}
+	defer stage.close()
 	var counts map[string]int64
-	err := json.Unmarshal([]byte(C.GoString(raw)), &counts)
-	return counts, err
-}
-
-const (
-	duckDBSource = iota
-	sqliteSource
-)
-
-type snapshotReader func(context.Context, importPaths, *Instance) (map[string]int64, error)
-
-// Rust owns the isolated staging directory, WAL recovery copies and final
-// no-replace publication. Only the database driver sees the credential key.
-func importDatabase(ctx context.Context, source, destination string, format int, read snapshotReader) (map[string]int64, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var stage *C.ZentraleImport
-	raw := C.zentrale_import_begin(source, destination, rand.Text(), C.int(format), &stage)
-	defer C.zentrale_free(raw)
-	if stage == nil {
-		return nil, errors.New(C.GoString(raw))
-	}
-	defer C.zentrale_import_free(stage)
-	paths := importPaths{stage: stage}
-	if err := json.Unmarshal([]byte(C.GoString(raw)), &paths); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	store, err := Open(paths.Database)
-	if err != nil {
-		return nil, err
-	}
-	defer store.Close()
-	counts, err := read(ctx, paths, store)
-	if err != nil {
-		return nil, err
-	}
-	if format == duckDBSource {
-		if _, err := paths.migrate(ctx, ""); err != nil {
+	if read != nil {
+		counts, err = read(ctx, plan)
+		if err != nil {
 			return nil, err
 		}
 	}
-	key, err := readCredentialKey(paths.Source + ".credentials.key")
-	if err != nil && (!os.IsNotExist(err) || counts["credential_records"] != 0) {
-		return nil, fmt.Errorf("original credential key required: %w", err)
-	}
-	defer clear(key)
-	if err := verifyCredentials(ctx, store, key); err != nil {
+	copied, err := stage.migrate(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var busy, frames, written int
-	if err := store.db.QueryRowContext(ctx, "PRAGMA main.wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
+	if read == nil {
+		counts = copied
+	}
+	if err := stage.publish(ctx); err != nil {
 		return nil, err
-	}
-	if busy != 0 || frames != written {
-		return nil, errors.New("could not checkpoint imported database")
-	}
-	if err := store.Close(); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var hasKey C.int
-	if len(key) > 0 {
-		if err := os.WriteFile(paths.Database+".credentials.key", key, 0600); err != nil {
-			return nil, err
-		}
-		hasKey = 1
-	}
-	if failure := C.zentrale_import_sessions(stage); failure != nil {
-		defer C.zentrale_free(failure)
-		return nil, fmt.Errorf("copy native conversations: %s", C.GoString(failure))
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if failure := C.zentrale_import_publish(stage, hasKey); failure != nil {
-		defer C.zentrale_free(failure)
-		return nil, fmt.Errorf("publish import: %s", C.GoString(failure))
 	}
 	return counts, nil
 }
 
-func verifyCredentials(ctx context.Context, store *Instance, key []byte) error {
-	if key == nil {
-		return nil
+// Never release the stage while its cancellation callback is running.
+func (s importStage) migrate(ctx context.Context) (map[string]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	store.credentialKey = key
-	box, err := store.credentialCipher()
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		C.zentrale_import_cancel(s.handle)
+		close(done)
+	})
+	var raw *C.char
+	failure := C.zentrale_import_data(s.handle, &raw)
+	if !stop() {
+		<-done
+	}
+	defer C.zentrale_free(raw)
+	err := nativeError(failure)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err != nil {
+		return nil, err
+	}
+	if raw == nil || *raw == 0 {
+		return nil, nil
+	}
+	var counts map[string]int64
+	err = json.Unmarshal([]byte(C.GoString(raw)), &counts)
+	return counts, err
+}
+
+func (s importStage) publish(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rows, err := store.db.QueryContext(ctx, "SELECT name,ciphertext FROM credential_records")
-	if err != nil {
+	if failure := C.zentrale_import_sessions(s.handle); failure != nil {
+		defer C.zentrale_free(failure)
+		return fmt.Errorf("copy native conversations: %s", C.GoString(failure))
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		var ciphertext []byte
-		if err := rows.Scan(&name, &ciphertext); err != nil {
-			return err
-		}
-		plaintext, err := box.Open(nil, nil, ciphertext, []byte("zentrale/credential/v1/"+name))
-		clear(plaintext)
-		if err != nil {
-			return errors.New("original key cannot authenticate an imported credential")
-		}
+	if failure := C.zentrale_import_publish(s.handle); failure != nil {
+		defer C.zentrale_free(failure)
+		return fmt.Errorf("publish import: %s", C.GoString(failure))
 	}
-	return rows.Err()
+	return nil
 }

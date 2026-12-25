@@ -324,7 +324,12 @@ It creates or upgrades the schema in one transaction before opening the runtime
 pool. Both runtimes link to the same SQLite implementation. Only standalone
 Rust tests build a private SQLite library. Rust reads the earlier SQLite
 tables directly, compares row counts and values, applies grants and checks
-integrity and foreign keys before committing the import.
+integrity and foreign keys before committing the import. The Rust credential
+store also checks every encrypted record with the original adjacent key.
+It uses RustCrypto AES-256-GCM with the existing nonce prefix and record name.
+The original ciphertext and key remain unchanged. The installation identity,
+session signing key and per-agent SSH credentials share the same store. Only
+the optional DuckDB importer reads source records through Go.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same

@@ -182,7 +182,7 @@ fn connect(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-pub fn prepare(path: &Path) -> Result<()> {
+pub fn prepare(path: &Path) -> Result<Connection> {
     prepare_database(path).map_err(|error| {
         if error.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code)
             == Some(rusqlite::ErrorCode::NotADatabase)
@@ -192,7 +192,7 @@ pub fn prepare(path: &Path) -> Result<()> {
     })
 }
 
-fn prepare_database(path: &Path) -> Result<()> {
+fn prepare_database(path: &Path) -> Result<Connection> {
     if !path.is_absolute() {
         return Err("expected absolute database path".into());
     }
@@ -225,8 +225,7 @@ fn prepare_database(path: &Path) -> Result<()> {
     if mode != "wal" {
         return Err(format!("SQLite WAL mode unavailable (got {mode})").into());
     }
-    db.close().map_err(|(_, err)| err)?;
-    Ok(())
+    Ok(db)
 }
 
 // The host supplies a read-only URI or the path to the isolated recovery
@@ -234,13 +233,18 @@ fn prepare_database(path: &Path) -> Result<()> {
 pub fn migrate(
     path: &Path,
     source: &str,
+    original: &Path,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<String> {
     use std::sync::atomic::Ordering;
     if cancelled.load(Ordering::Relaxed) {
         return Err("import cancelled".into());
     }
-    let mut db = connect(path)?;
+    let mut db = if source.is_empty() {
+        connect(path)?
+    } else {
+        prepare(path)?
+    };
     db.progress_handler(10_000, Some(move || cancelled.load(Ordering::Relaxed)))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let counts = if source.is_empty() {
@@ -262,6 +266,7 @@ pub fn migrate(
         tx.execute_batch(sql)?;
     }
     releases(&tx, "")?;
+    super::credentials::verify_copy(&tx, original, path)?;
     if scalar::<String>(&tx, "PRAGMA main.integrity_check")? != "ok" {
         return Err("target integrity check failed".into());
     }
@@ -269,6 +274,13 @@ pub fn migrate(
         return Err("target foreign key check failed".into());
     }
     tx.commit()?;
+    let (busy, frames, written): (i32, i64, i64) =
+        db.query_row("PRAGMA main.wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+    if busy != 0 || frames != written {
+        return Err("could not checkpoint imported database".into());
+    }
     db.close().map_err(|(_, err)| err)?;
     Ok(counts)
 }

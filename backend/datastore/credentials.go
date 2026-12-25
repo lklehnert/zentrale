@@ -1,242 +1,141 @@
 package datastore
 
+/*
+#include "../agent/libzentrale_engine.h"
+#include <stdbool.h>
+typedef struct NativeStore NativeStore;
+typedef struct { void *data; size_t len; char *error; } Secret;
+char *zentrale_database_prepare(_GoString_,bool,NativeStore **);
+void zentrale_database_close(NativeStore *);
+void zentrale_secret_release(Secret);
+Secret zentrale_secret(NativeStore *,_GoString_);
+Secret zentrale_signing_key(NativeStore *);
+Secret zentrale_identity(NativeStore *,char **);
+Secret zentrale_agent_key(NativeStore *,_GoString_,bool,const void *,size_t);
+char *zentrale_secret_change(NativeStore *,bool,_GoString_,const void *,size_t,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
-	"syscall"
+	"sync"
+	"unsafe"
 )
 
-// Credentials are deliberately separate from queryable JSON resources. Their
-// encryption key is a private adjacent file, never another database setting.
-func (i *Instance) SetCredential(name string, plaintext []byte) error {
-	if i == nil || i.Closed() {
-		return errClosed
-	}
-
-	box, err := i.credentialCipher()
-	if err != nil {
-		return err
-	}
-
-	ciphertext := box.Seal(nil, nil, plaintext, []byte("zentrale/credential/v1/"+name))
-	_, err = i.db.Exec(`INSERT INTO credential_records VALUES (?,?)
-		ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext`, name, ciphertext)
-	return err
+// Only the native connection is serialized. The other runtime connections
+// remain available to readers throughout credential and identity updates.
+type nativeStore struct {
+	mu     sync.Mutex
+	handle *C.NativeStore
 }
 
-// SaveCredentialResource commits a private credential and its explicit public
-// projection together. Readers cannot observe new public state with old tokens,
-// and migrations replace a formerly private JSON resource in the same commit.
-func (i *Instance) SaveCredentialResource(name string, plaintext []byte, kind, id, parent string, public any) error {
-	if i == nil || i.Closed() {
+func (s *nativeStore) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	C.zentrale_database_close(s.handle)
+	s.handle = nil
+}
+
+func initializeSchema(path string, temporary bool) (*nativeStore, error) {
+	s := new(nativeStore)
+	if err := nativeError(C.zentrale_database_prepare(path, C.bool(temporary), &s.handle)); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func nativeError(message *C.char) error {
+	if message == nil {
+		return nil
+	}
+	defer C.zentrale_free(message)
+	return errors.New(C.GoString(message))
+}
+
+func (i *Instance) secret(query func(*C.NativeStore) C.Secret) ([]byte, error) {
+	if i == nil || i.native == nil {
+		return nil, errClosed
+	}
+	native := i.native
+	native.mu.Lock()
+	defer native.mu.Unlock()
+	if native.handle == nil || i.Closed() {
+		return nil, errClosed
+	}
+	result := query(native.handle)
+	defer C.zentrale_secret_release(result)
+	if result.error != nil {
+		return nil, errors.New(C.GoString(result.error))
+	}
+	if result.data == nil {
+		return nil, sql.ErrNoRows
+	}
+	return C.GoBytes(result.data, C.int(result.len)), nil
+}
+
+func (i *Instance) Credential(name string) ([]byte, error) {
+	return i.secret(func(db *C.NativeStore) C.Secret {
+		i.readQueries.Add(1)
+		return C.zentrale_secret(db, name)
+	})
+}
+
+func (i *Instance) SessionSigningKey() ([]byte, error) {
+	return i.secret(func(db *C.NativeStore) C.Secret { return C.zentrale_signing_key(db) })
+}
+
+func (i *Instance) initializeInstallationIdentity() (string, string, error) {
+	var id *C.char
+	token, err := i.secret(func(db *C.NativeStore) C.Secret { return C.zentrale_identity(db, &id) })
+	if err != nil {
+		return "", "", err
+	}
+	defer C.zentrale_free(id)
+	defer clear(token)
+	return C.GoString(id), string(token), nil
+}
+
+func (i *Instance) agentKey(agent string, compatible bool, candidate []byte) ([]byte, error) {
+	return i.secret(func(db *C.NativeStore) C.Secret {
+		return C.zentrale_agent_key(db, agent, C.bool(compatible), unsafe.Pointer(unsafe.SliceData(candidate)), C.size_t(len(candidate)))
+	})
+}
+
+func (i *Instance) changeCredential(remove bool, name string, value []byte, kind, id, parent, data string) error {
+	if i == nil || i.native == nil {
 		return errClosed
 	}
+	native := i.native
+	native.mu.Lock()
+	defer native.mu.Unlock()
+	if native.handle == nil || i.Closed() {
+		return errClosed
+	}
+	return nativeError(C.zentrale_secret_change(native.handle, C.bool(remove), name, unsafe.Pointer(unsafe.SliceData(value)), C.size_t(len(value)), kind, id, parent, data, resourceCreatedAt()))
+}
 
+func (i *Instance) SetCredential(name string, value []byte) error {
+	return i.changeCredential(false, name, value, "", "", "", "")
+}
+
+func (i *Instance) SaveCredentialResource(name string, value []byte, kind, id, parent string, public any) error {
 	if name == "" || kind == "" || id == "" {
 		return errors.New("credential name, resource kind and id are required")
 	}
-
 	data, err := json.Marshal(public)
 	if err != nil {
 		return err
 	}
-
-	box, err := i.credentialCipher()
-	if err != nil {
-		return err
-	}
-
-	ciphertext := box.Seal(nil, nil, plaintext, []byte("zentrale/credential/v1/"+name))
-	tx, err := i.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.Exec(`INSERT INTO credential_records VALUES (?,?)
-		ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext`, name, ciphertext); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(`INSERT INTO `+tableFor(kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
-		ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
-		kind, id, parent, string(data), resourceCreatedAt()); err != nil {
-		return err
-	}
-
-	return tx.Commit()
-}
-
-func (i *Instance) Credential(name string) ([]byte, error) {
-	if i == nil || i.Closed() {
-		return nil, errClosed
-	}
-
-	var ciphertext []byte
-	if err := i.readDB().QueryRow("SELECT ciphertext FROM credential_records WHERE name=?", name).Scan(&ciphertext); err != nil {
-		return nil, err
-	}
-
-	box, err := i.credentialCipher()
-	if err != nil {
-		return nil, err
-	}
-
-	plaintext, err := box.Open(nil, nil, ciphertext, []byte("zentrale/credential/v1/"+name))
-	if err != nil {
-		return nil, errors.New("credential cannot be decrypted; restore its original credential key")
-	}
-
-	return plaintext, nil
+	return i.changeCredential(false, name, value, kind, id, parent, string(data))
 }
 
 func (i *Instance) DeleteCredentialResource(name, kind, id string) error {
-	if i == nil || i.Closed() {
-		return errClosed
-	}
-
-	tx, err := i.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM `+tableFor(kind)+` WHERE kind=? AND id=?`, kind, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM credential_records WHERE name=?`, name); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return i.changeCredential(true, name, nil, kind, id, "", "")
 }
 
 func (i *Instance) DeleteCredential(name string) error {
-	if i == nil || i.Closed() {
-		return errClosed
-	}
-
-	_, err := i.db.Exec("DELETE FROM credential_records WHERE name=?", name)
-	return err
-}
-
-// Only key initialization is serialized. Database reads/writes and encryption
-// do not hold a process-wide credential lock. A random-nonce AEAD authenticates the record
-// name as well as its bytes, so moving ciphertext between names cannot work.
-func (i *Instance) credentialCipher() (cipher.AEAD, error) {
-	i.credentialMu.Lock()
-	defer i.credentialMu.Unlock()
-	if i.credentialKey == nil {
-		key, err := i.loadCredentialKey()
-		if err != nil {
-			return nil, err
-		}
-
-		i.credentialKey = key
-	}
-
-	block, err := aes.NewCipher(i.credentialKey)
-	if err != nil {
-		return nil, err
-	}
-
-	return cipher.NewGCMWithRandomNonce(block)
-}
-
-func (i *Instance) loadCredentialKey() ([]byte, error) {
-	if i.path == "" || i.path == ":memory:" {
-		key := make([]byte, 32)
-		_, err := rand.Read(key)
-		return key, err
-	}
-
-	path, err := filepath.EvalSymlinks(i.path)
-	if err != nil {
-		return nil, err
-	}
-	path += ".credentials.key"
-
-	key, err := readCredentialKey(path)
-	if !errors.Is(err, os.ErrNotExist) {
-		return key, err
-	}
-
-	var count int
-	if err := i.readDB().QueryRow("SELECT count(*) FROM credential_records").Scan(&count); err != nil {
-		return nil, err
-	}
-
-	if count != 0 {
-		return nil, errors.New("credential key is missing; restore the original .credentials.key file alongside the database")
-	}
-
-	key = make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-
-	// Publish a complete, fsynced key without overwriting a concurrently created
-	// key or following a symlink. A crash cannot publish a truncated key file.
-	staging, err := os.CreateTemp(filepath.Dir(path), ".zentrale-credential-key-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(staging.Name())
-	defer staging.Close()
-
-	if _, err := staging.Write(key); err != nil {
-		return nil, err
-	}
-
-	if err := staging.Sync(); err != nil {
-		return nil, err
-	}
-
-	if err := staging.Close(); err != nil {
-		return nil, err
-	}
-
-	if err := os.Link(staging.Name(), path); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	defer directory.Close()
-
-	if err := directory.Sync(); err != nil {
-		return nil, err
-	}
-
-	return readCredentialKey(path)
-}
-
-func readCredentialKey(path string) ([]byte, error) {
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 {
-		return nil, errors.New("credential key must be a private regular 32-byte file (mode 0600)")
-	}
-
-	key, err := io.ReadAll(io.LimitReader(file, 33))
-	if err != nil || len(key) != 32 {
-		return nil, errors.New("invalid credential key file")
-	}
-
-	return key, nil
+	return i.DeleteCredentialResource(name, "", "")
 }

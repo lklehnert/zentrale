@@ -2,6 +2,8 @@ package datastore
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -164,27 +166,111 @@ func TestCredentialKeyPersistsAndMissingKeyFailsClosed(t *testing.T) {
 	}
 }
 
+// A genuine legacy issuer and reader, independent of the Rust implementation.
+func legacyCipher(t *testing.T, key []byte) cipher.AEAD {
+	t.Helper()
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
 func TestCredentialKeyRejectsSymlinkAndPublicPermissions(t *testing.T) {
-	directory := t.TempDir()
-	path := filepath.Join(directory, "key")
-	if err := os.WriteFile(path, bytes.Repeat([]byte{42}, 32), 0644); err != nil {
+	for _, symlink := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "secure.sqlite")
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyPath := path + ".credentials.key"
+		if symlink {
+			target := path + ".private"
+			if err := os.WriteFile(target, bytes.Repeat([]byte{42}, 32), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, keyPath); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(keyPath, bytes.Repeat([]byte{42}, 32), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetCredential("provider", []byte("secret")); err == nil {
+			t.Fatal("unsafe key accepted", symlink)
+		}
+		store.Close()
+	}
+}
+
+func TestRustCredentialsRemainReadableAcrossVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compatibility.sqlite")
+	store, err := Open(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := readCredentialKey(path); err == nil {
-		t.Fatal("world-readable key was accepted")
+	defer store.Close()
+	const name = "provider/ä"
+	aad := []byte("zentrale/credential/v1/" + name)
+	for _, value := range [][]byte{{}, {0, 1, 2, 255, 0}, bytes.Repeat([]byte{3, 4, 0, 9}, 10000)} {
+		if err := store.SetCredential(name, value); err != nil {
+			t.Fatal(err)
+		}
+		key, err := os.ReadFile(path + ".credentials.key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		box := legacyCipher(t, key)
+		var sealed []byte
+		if err := store.db.QueryRow("SELECT ciphertext FROM credential_records WHERE name=?", name).Scan(&sealed); err != nil {
+			t.Fatal(err)
+		}
+		if clear, err := box.Open(nil, nil, sealed, aad); err != nil || !bytes.Equal(clear, value) {
+			t.Fatal("legacy reader", err)
+		}
+		if _, err := store.db.Exec("UPDATE credential_records SET ciphertext=? WHERE name=?", box.Seal(nil, nil, value, aad), name); err != nil {
+			t.Fatal(err)
+		}
+		if clear, err := store.Credential(name); err != nil || !bytes.Equal(clear, value) {
+			t.Fatal("Rust reader", err)
+		}
 	}
+}
 
-	if err := os.Chmod(path, 0600); err != nil {
-		t.Fatal(err)
+func TestNativeSigningKeyAcrossSimultaneousStores(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "servers.sqlite")
+	const total = 6
+	ready := make(chan struct{})
+	type result struct {
+		value []byte
+		err   error
 	}
-
-	link := filepath.Join(directory, "link")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
+	results := make(chan result, total)
+	for range total {
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		go func() {
+			<-ready
+			key, err := store.SessionSigningKey()
+			results <- result{key, err}
+		}()
 	}
-
-	if _, err := readCredentialKey(link); err == nil {
-		t.Fatal("symlink key was accepted")
+	close(ready)
+	var first []byte
+	for range total {
+		next := <-results
+		if next.err != nil || len(next.value) != 32 || (first != nil && !bytes.Equal(first, next.value)) {
+			t.Fatal("servers disagree about signing key", next.err)
+		}
+		first = next.value
+	}
+	if paths, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".zentrale-credential-key-*")); err != nil || len(paths) != 0 {
+		t.Fatal("stale keys", paths, err)
 	}
 }

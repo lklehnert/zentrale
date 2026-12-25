@@ -13,11 +13,7 @@ const agentSSHKeyPrefix = "agent-ssh/"
 const activeAgent = `EXISTS(SELECT 1 FROM active_conversations WHERE id=?)`
 
 func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]byte, error) {
-	name := agentSSHKeyPrefix + agentID + "/hybrid"
-	if compatibility {
-		name = agentSSHKeyPrefix + agentID + "/compatible"
-	}
-	key, err := i.Credential(name)
+	key, err := i.agentKey(agentID, compatibility, nil)
 	if !create || !errors.Is(err, sql.ErrNoRows) {
 		return key, err
 	}
@@ -29,17 +25,8 @@ func (i *Instance) AgentSSHKey(agentID string, compatibility, create bool) ([]by
 	if err != nil {
 		return nil, err
 	}
-	box, err := i.credentialCipher()
-	if err != nil {
-		return nil, err
-	}
-	ciphertext := box.Seal(nil, nil, key, []byte("zentrale/credential/v1/"+name))
-	// A concurrent first read keeps the key that was published first.
-	if _, err := i.db.Exec(`INSERT INTO credential_records(name,ciphertext)
-		SELECT ?,? WHERE `+activeAgent+` ON CONFLICT(name) DO NOTHING`, name, ciphertext, agentID); err != nil {
-		return nil, err
-	}
-	return i.Credential(name)
+	defer clear(key)
+	return i.agentKey(agentID, compatibility, key)
 }
 
 // Keep any host keys supplied before automatic host-key tracking was added.

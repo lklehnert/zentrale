@@ -5,6 +5,7 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -14,7 +15,18 @@ import (
 // It never opens the source for writing or replaces an existing destination.
 // DuckDB is linked only into the explicitly tagged import command.
 func ImportDuckDB(ctx context.Context, source, destination string) (map[string]int64, error) {
-	return importDatabase(ctx, source, destination, duckDBSource, copyDuckDB)
+	return importDatabase(ctx, source, destination, copyDuckDB)
+}
+
+type importPaths struct {
+	Input, Database string
+	Plan            struct {
+		Prepare, Validate string
+		Tables            []struct {
+			Name, Target, SQL, Parameters string
+			Width                         int
+		}
+	}
 }
 
 func (p importPaths) validate(ctx context.Context, tx *sql.Tx) error {
@@ -28,7 +40,16 @@ func (p importPaths) validate(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
+func copyDuckDB(ctx context.Context, plan []byte) (map[string]int64, error) {
+	var paths importPaths
+	if err := json.Unmarshal(plan, &paths); err != nil {
+		return nil, err
+	}
+	store, err := Open(paths.Database)
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
 	old, err := sql.Open("duckdb", paths.Input+"?access_mode=read_only")
 	if err != nil {
 		return nil, err
@@ -128,5 +149,5 @@ func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[st
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return counts, nil
+	return counts, store.Close()
 }

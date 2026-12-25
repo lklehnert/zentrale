@@ -67,7 +67,7 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := initializeSchema(path); err == nil ||
+	if _, err := initializeSchema(path, false); err == nil ||
 		!strings.Contains(err.Error(), "incompatible development database") {
 		t.Fatal(err)
 	}

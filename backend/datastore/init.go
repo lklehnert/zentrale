@@ -14,7 +14,7 @@ import (
 // One database and one ordinary connection pool. SQLite WAL coordinates short
 // write transactions and concurrent readers without application-wide DB locks.
 type Instance struct {
-	path                      string
+	native                    *nativeStore
 	codexStateDirectory       string
 	db                        *sql.DB
 	temporary                 string
@@ -22,8 +22,6 @@ type Instance struct {
 	closeOnce                 sync.Once
 	closeErr                  error
 	closed                    atomic.Bool
-	credentialMu              sync.Mutex
-	credentialKey             []byte
 	identityOnce              sync.Once
 	identityID, identityToken string
 	identityError             error
@@ -33,7 +31,6 @@ func (i *Instance) readDB() *sql.DB        { i.readQueries.Add(1); return i.db }
 func (i *Instance) ReadQueryCount() uint64 { return i.readQueries.Load() }
 
 func Open(path string) (*Instance, error) {
-	requested := path
 	temporary := ""
 	if path == "" || path == ":memory:" {
 		// Disposable WAL files give tests production concurrency semantics,
@@ -57,7 +54,8 @@ func Open(path string) (*Instance, error) {
 		cleanup()
 		return nil, err
 	}
-	if err := initializeSchema(abs); err != nil {
+	native, err := initializeSchema(abs, temporary != "")
+	if err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -65,20 +63,19 @@ func Open(path string) (*Instance, error) {
 	options := url.Values{"mode": {"rw"}, "_busy_timeout": {"5000"}, "_foreign_keys": {"on"}, "_txlock": {"immediate"}, "_synchronous": {"FULL"}, "_loc": {"UTC"}}
 	db, err := sql.Open("sqlite3", address.String()+"?"+options.Encode())
 	if err != nil {
+		native.close()
 		cleanup()
 		return nil, err
 	}
 	db.SetMaxOpenConns(16)
 	db.SetMaxIdleConns(8)
 	if err := db.Ping(); err != nil {
+		native.close()
 		_ = db.Close()
 		cleanup()
 		return nil, err
 	}
-	if temporary == "" {
-		requested = abs
-	}
-	return &Instance{path: requested, codexStateDirectory: abs + ".codex", db: db, temporary: temporary}, nil
+	return &Instance{native: native, codexStateDirectory: abs + ".codex", db: db, temporary: temporary}, nil
 }
 
 func (i *Instance) Close() error {
@@ -87,6 +84,9 @@ func (i *Instance) Close() error {
 	}
 	i.closeOnce.Do(func() {
 		i.closed.Store(true)
+		if i.native != nil {
+			i.native.close()
+		}
 		if i.db != nil {
 			i.closeErr = i.db.Close()
 		}

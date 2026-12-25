@@ -3,7 +3,6 @@ package datastore
 /*
 #include "../agent/libzentrale_engine.h"
 char *zentrale_storage(void);
-char *zentrale_database_prepare(_GoString_ path);
 char *zentrale_model_policy(_GoString_ rows, int revision, size_t count, char **error);
 void zentrale_free(char *);
 */
@@ -54,14 +53,6 @@ func tableFor(kind string) string {
 		return name
 	}
 	return "extensions"
-}
-
-func initializeSchema(path string) error {
-	if failure := C.zentrale_database_prepare(path); failure != nil {
-		defer C.zentrale_free(failure)
-		return errors.New(C.GoString(failure))
-	}
-	return nil
 }
 
 // Read all choices once. Rust validates and prepares the complete replacement
