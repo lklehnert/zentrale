@@ -133,8 +133,21 @@ FROM backend AS worker-test
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     mkdir -p /tests && CGO_ENABLED=1 go test -c -o /tests/ ./codexproxy ./remote ./agent
+# CI only. Boot a disposable guest so the real namespace tests do not depend
+# on the host's user namespace policy or need privileged Docker access.
+FROM debian:bookworm-slim AS guest-test
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    linux-image-cloud-amd64 bubblewrap busybox cpio iproute2 python3 mount util-linux \
+    && mkdir /guest && cp /boot/vmlinuz-* /guest/linux && chmod 644 /guest/linux
+COPY --from=worker-test /tests/agent.test /tests/remote.test /tests/
+COPY --chmod=755 backend/remote/microvm/test-init.sh /init
+RUN find init tests bin sbin lib lib64 etc usr \
+    '(' -path usr/lib/modules -o -path usr/share -o -path usr/src ')' -prune -o -print > /files \
+    && cpio --quiet -o -H newc < /files > /guest/initrd && gzip -1 /guest/initrd
+
 FROM scratch AS worker-test-export
-COPY --from=worker-test /tests/ /
+COPY --from=worker-test /tests/codexproxy.test /
+COPY --from=guest-test /guest/ /guest/
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \

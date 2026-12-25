@@ -24,17 +24,15 @@ cleanup() {
 trap cleanup EXIT
 test "$("${compose[@]}" config --services)" = zentrale
 docker buildx build --target worker-test-export --output "type=local,dest=$RUNNER_TEMP" .
-# The ordinary Go suite runs inside a container without user namespaces.
-# Exercise the guest mount boundary and a real PTY on the hosted Linux runner.
-command -v bwrap >/dev/null || sh .github/scripts/install-test-deps.sh bubblewrap
-check_isolation() {
-  local package=$1 name=$2
-  ZENTRALE_CODEX_INTEGRATION=1 "$RUNNER_TEMP/$package.test" \
-    -test.v -test.timeout=60s -test.run="^$name$" | tee "$RUNNER_TEMP/$package-isolation.log"
-  grep -Fq -- "--- PASS: $name " "$RUNNER_TEMP/$package-isolation.log"
-}
-check_isolation remote TestShortChatShellIsolatesWorkspacesAndRestoresAttachments
-check_isolation agent TestSideExecutorMountsProjectReadOnly
+# No VM devices, credentials, writable host mounts or external network.
+timeout 180 docker run --rm --read-only --network=none --user=10001:10001 \
+  --cap-drop=ALL --security-opt=no-new-privileges -v "$RUNNER_TEMP/guest:/guest:ro" \
+  --entrypoint qemu-system-x86_64 zentrale:ci -accel tcg -cpu max -m 1536 \
+  -no-reboot -nodefaults -display none -serial stdio -nic none \
+  -kernel /guest/linux -initrd /guest/initrd.gz -append 'console=ttyS0 quiet panic=-1' \
+  | tee "$RUNNER_TEMP/guest.log"
+grep -Fq -- '--- PASS: TestShortChatShellIsolatesWorkspacesAndRestoresAttachments ' "$RUNNER_TEMP/guest.log"
+grep -Fq -- '--- PASS: TestSideExecutorMountsProjectReadOnly ' "$RUNNER_TEMP/guest.log"
 "${compose[@]}" up -d
 app=$("${compose[@]}" ps -q zentrale)
 docker exec -i --user 10001:10001 "$app" python3 -I - <<'PY'
