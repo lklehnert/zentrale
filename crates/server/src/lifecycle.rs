@@ -172,6 +172,7 @@ pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bo
         "DELETE FROM runtime WHERE parent_id=?",
         "DELETE FROM attachments WHERE agent_id=?",
         "DELETE FROM events WHERE agent_id=?",
+        "DELETE FROM credential_records WHERE name IN ('agent-ssh/'||?1||'/hybrid','agent-ssh/'||?1||'/compatible')",
         "DELETE FROM conversations WHERE kind='agent' AND id=?",
     ] {
         tx.execute(cmd, [agent])?;

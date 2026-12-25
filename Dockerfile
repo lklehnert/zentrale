@@ -53,9 +53,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --locked --release --target "$target" -p zentrale-worker; \
     cp "target/$target/release/codex-worker" "target/$target/release/share-dialer" /out/
 
+FROM debian:bookworm-slim AS keygen
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev libssl-dev make
+COPY crates/server/build-keygen.sh /build-keygen.sh
+RUN sh /build-keygen.sh /ssh-keygen
+
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl iproute2 \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
+RUN printf 'zentrale:x:10001:10001:Zentrale:/data:/usr/sbin/nologin\n' >> /etc/passwd
+COPY --from=keygen /ssh-keygen /usr/bin/ssh-keygen
+COPY --from=keygen /ssh-keygen.LICENCE /usr/share/doc/openssh/LICENCE
 WORKDIR /app
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale
 COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer

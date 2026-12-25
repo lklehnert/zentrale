@@ -277,27 +277,21 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        agent_keys(&agent.id);
+        if valid_id(&agent.id) {
+            regular_keys(agent.id.clone(), false)
+        }
     }
 }
 
-pub(super) fn agent_keys(id: &str) {
-    if valid_id(id) {
-        regular_keys(format!("/agent-ssh/{id}"), false)
-    }
-}
-
-fn regular_keys(path: String, compatible: bool) {
+fn regular_keys(id: String, compatible: bool) {
     let scope = forms::generation();
     let _ = forms::panel().set_attribute("data-loading", "");
     let origin = location();
     spawn_local(async move {
-        let body = if compatible {
-            JsValue::from_str(r#"{"action":"compatible"}"#)
-        } else {
-            JsValue::UNDEFINED
-        };
-        let result = crate::browser::request_json(&path, "application/json", &body).await;
+        let result =
+            crate::browser::post("conversationKeys", json!({"id":id,"compatible":compatible}))
+                .await
+                .map(|mut v| v["conversationKeys"].take());
         if scope != forms::generation() || origin != location() || forms::panel().open() {
             return;
         }
@@ -310,7 +304,7 @@ fn regular_keys(path: String, compatible: bool) {
                 data["canEdit"] == true,
                 move || {
                     if origin == location() {
-                        regular_keys(path.clone(), true)
+                        regular_keys(id.clone(), true)
                     }
                 },
             ),
@@ -321,7 +315,7 @@ fn regular_keys(path: String, compatible: bool) {
                 json!({}),
             )
             .error(&error)
-            .show(move |_| regular_keys(path.clone(), false)),
+            .show(move |_| regular_keys(id.clone(), false)),
         }
     })
 }

@@ -242,6 +242,7 @@ pub fn write(
     let get = |key| text(&args, key);
     let mut wake = None;
     let data = match query.as_str() {
+        "conversationKeys" => identity::keys(store, caller, get("id"), args["compatible"] == true)?,
         "setModelPresetPolicy" => {
             admin(user)?;
             models::save(db, &args, None)?

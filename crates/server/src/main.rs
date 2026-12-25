@@ -2,6 +2,7 @@
 mod accounts;
 mod chat;
 mod files;
+mod identity;
 mod lifecycle;
 mod models;
 mod temporary;

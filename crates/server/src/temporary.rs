@@ -177,11 +177,6 @@ impl Session {
                     json!({"type":"thinking","accepted":level.is_ok(),"effort":self.effort}),
                 ));
             }
-            "ssh" if self.private => {
-                return Ok(Action::Answer(
-                    json!({"type":"ssh","key":"","accepted":false}),
-                ));
-            }
             "question" => {}
             "steer" if self.private => {}
             _ => return Err(Error::Session),
@@ -242,6 +237,7 @@ impl Session {
         access: &Arc<Access>,
         socket: &mut WebSocket,
     ) -> Result<()> {
+        let mut keys = identity::Temporary::default();
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
@@ -270,6 +266,16 @@ impl Session {
                     if self.private&&text(&frame,"type")=="activity"{continue}
                     access.validate(app,self.vpn,&self.model).await?;
                     if self.vpn && !vpn::available(self.private).await{break}
+                    if self.private && text(&frame,"type")=="ssh" {
+                        let compatible=frame["compatible"]==true;
+                        let (kept,answer)=blocking(move ||{
+                            let answer=keys.keys(compatible).unwrap_or_else(|_|json!({"type":"ssh","key":"","accepted":false}));
+                            Ok((keys,answer))
+                        }).await?;
+                        keys=kept;
+                        send(socket,answer.to_string()).await?;
+                        continue
+                    }
                     let prior=self.active.clone();
                     match self.accept(frame)?{
                         Action::Answer(reply)=>send(socket,reply.to_string()).await?,

@@ -29,6 +29,7 @@ chat. Additional model IDs from the same endpoint can be made available
 for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
 can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
+Use `/ssh` to display the active chat's public SSH key.
 The local test fixture also accepts a loopback HTTP endpoint. This connection
 is ordinary provider inference. It offers no TEE assurance.
 

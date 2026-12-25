@@ -100,6 +100,7 @@ async function start() {
     stdio: ["ignore", "inherit", "inherit"],
     env: {
       PATH: process.env.PATH,
+      ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
       ZENTRALE_API_KEY_FILE: key,
       ZENTRALE_MODEL: "fixture",
       ZENTRALE_MODELS: "gpt-5.3-fixture,other",
@@ -211,6 +212,17 @@ try {
   await search.press("Enter");
   await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
   const id = page.url().split("/").at(-1);
+  const keys = async (id, compatible = false) =>
+    (await api("conversationKeys", { id, compatible })).conversationKeys;
+  const primary = await keys(id);
+  expect(primary.publicKey).toMatch(/^ssh-mldsa44-ed25519 [A-Za-z0-9+/=]+$/);
+  expect(primary.compatiblePublicKey).toBe("");
+  const both = await keys(id, true);
+  expect(both.compatiblePublicKey).toMatch(
+    /^ecdsa-sha2-nistp521 [A-Za-z0-9+/=]+$/,
+  );
+  expect(both.publicKey).toBe(primary.publicKey);
+  expect(JSON.stringify(both)).not.toContain("PRIVATE KEY");
   const chat = async () => (await api("conversation", { id })).conversation;
   const model = {
     providerId: "native",
@@ -342,6 +354,7 @@ try {
   ]);
   await stop();
   await start();
+  expect(await keys(id)).toEqual(both);
   expect((await chat()).agent).toMatchObject({
     name: "Testlauf",
     chatPinned: true,
@@ -444,6 +457,7 @@ try {
     (await api("conversationBranches", { id })).conversationBranches,
   ).toHaveLength(1);
   const copy = (await api("branchConversation", fork)).branchConversation.id;
+  expect((await keys(copy, true)).publicKey).not.toBe(primary.publicKey);
   const branch = (await api("conversation", { id: copy })).conversation;
   expect(branch.messages).toHaveLength(8);
   expect(branch.messages[0].id).not.toBe(fork.message);
@@ -518,6 +532,19 @@ try {
   const fixture = new DatabaseSync(file);
   try {
     fixture.exec("BEGIN IMMEDIATE");
+    const count = fixture.prepare(
+      "SELECT count(*) AS n FROM credential_records WHERE name LIKE ?",
+    );
+    expect(count.get("agent-ssh/" + copy + "/%").n).toBe(0);
+    expect(count.get("agent-ssh/" + id + "/%").n).toBe(2);
+    expect(
+      fixture
+        .prepare(
+          "SELECT count(*) AS n FROM credential_records WHERE instr(ciphertext,'PRIVATE KEY')>0",
+        )
+        .get().n,
+    ).toBe(0);
+
     for (const table of ["conversations", "work_queue", "transcript"]) {
       fixture
         .prepare("UPDATE " + table + " SET created_at=?")
@@ -617,6 +644,9 @@ try {
   expect((await context.request.get(archive)).ok()).toBe(false);
   expect((await upload(payload, other.saveUser.id)).ok()).toBe(false);
   expect((await call("conversation", { id })).status()).toBe(400);
+  expect(
+    (await call("conversationKeys", { id, compatible: true })).status(),
+  ).toBe(400);
   expect((await call("users")).status()).toBe(400);
   expect((await call("submitInput", input)).status()).toBe(400);
   expect(

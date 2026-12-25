@@ -10,7 +10,11 @@ installation key and imported Codex state live together on the data volume.
 
 Use Rust 1.100.1, the wasm32-unknown-unknown target, wasm-bindgen-cli 0.2.130,
 a C toolchain for SQLite, Node 22.13 or later, Make, curl, gzip, OpenSSL and
-Python 3. The web build also downloads the pinned PDF viewer and verifies its
+Python 3. The `/ssh` command and integration tests need ssh-keygen with
+ML-DSA support. Use `sh crates/server/build-keygen.sh /tmp/zentrale-keygen`
+and `export ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen` if the system version
+does not support it. The container builds this utility automatically.
+The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
 ```sh
@@ -88,6 +92,16 @@ setting `ZENTRALE_PRIVATE_MODEL` to an explicitly approved model on that
 same endpoint. Disable swap for the service and its children. The model
 provider still receives the text and applies its own retention policy.
 There is no private file or tool support without a VM.
+
+## SSH identities
+
+Use `/ssh` to show a conversation's public key. The server generates
+a separate hybrid ML-DSA-44/Ed25519 identity on first use and an optional
+ECDSA P-521 key for older hosts on request. Only the owner can retrieve
+the public keys. Regular chats keep their encrypted keys across restarts.
+Branches get independent identities. Expiry and deletion remove the stored
+keys. A private socket keeps its own keys in memory until it closes.
+Granting a public key access on a Git host does not yet start a checkout.
 
 ## Coverage
 

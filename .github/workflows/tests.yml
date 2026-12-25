@@ -31,6 +31,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sh .github/scripts/install-test-deps.sh ca-certificates git python3 openssh-client curl openssl fish
+          sh crates/server/build-keygen.sh /tmp/zentrale-keygen
           sh crates/web/install-tools.sh
           rustup component add clippy rustfmt
           cd frontend && npm ci && npx playwright install --with-deps chromium
@@ -42,7 +43,7 @@ jobs:
       - run: make check
       - run: make test
       - name: Import SQLite, start the Rust process and exercise GPUI with a local provider
-        run: make e2e
+        run: ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen make e2e
   image:
     name: Single Rust container
     runs-on: ubuntu-24.04
@@ -62,13 +63,20 @@ jobs:
             docker exec native curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/healthz
           }
           api() {
-            docker exec native curl -fsS -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8080/api
+            docker exec native curl -fsS -b /tmp/session -c /tmp/session -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8080/api
           }
           ready
           docker exec native sh -ec 'test "$(id -u)" = 10001 && test ! -f /app/frontend/index.html && test -s /app/frontend/app/zentrale_web_bg.wasm.gz'
           docker exec native curl -fsS http://127.0.0.1:8080/ | grep 'app/start.js'
           api '{"query":"status"}' | grep '"needsSetup":true'
           api '{"query":"setup","variables":{"username":"admin","password":"ci-only-test-password","identity":{"name":"Fixture","email":"test@example.test"}}}' | grep '"setup":true'
+          chat=$(api '{"query":"createConversation"}' | jq -er .createConversation.id)
+          key() {
+            api "$(jq -cn --arg id "$chat" '{query:"conversationKeys",variables:{$id}}')" | jq -er .conversationKeys.publicKey
+          }
+          first=$(key)
+          test "${first%% *}" = ssh-mldsa44-ed25519
           docker restart native
           ready
           api '{"query":"status"}' | grep '"needsSetup":false'
+          test "$(key)" = "$first"
