@@ -45,7 +45,7 @@ func (engine *Engine) CreateProjectTaskFor(
 		}
 	}
 
-	mainChoice, err := engine.resolveScopedChoiceWithDefaults(ProjectModels, project.Owner(), mainChoice, "main", allowPrivateDefault)
+	mainChoice, err := engine.resolveChoiceWithDefaults(project.Owner(), mainChoice, "main", allowPrivateDefault)
 	if err != nil {
 		return domain.Agent{}, err
 	}

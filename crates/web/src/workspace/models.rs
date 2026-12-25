@@ -5,17 +5,12 @@ use zentrale_engine::provider::hosted;
 
 const SAVE: &str = "mutation($agentId:String!,$role:String!,$choice:ModelChoiceInput!){
     setConversationModel(agentId:$agentId,role:$role,choice:$choice)}";
-const RELEASE: &str = "mutation($choice:ModelChoiceInput!,$enabled:Boolean!,$default:Boolean!){
-    setModelRelease(choice:$choice,enabled:$enabled,default:$default)}";
 const CHOICES:&str="query($agentId:String!,$projectId:String!) {
     conversationModels(agentId:$agentId){main{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels} approver{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels}}
     conversationModelPresets(agentId:$agentId){displayName modelId providerId reasoningLevel reasoningLevels providerKind providerName}
     modelProviders(projectId:$projectId,includePersonal:true){id name kind personal}}";
 
-const RELEASES: &str = "{modelPresetPolicy(scope:\"chat\"){
-    presets{modelId providerId providerKind providerName reasoningLevel reasoningLevels}
-    defaults{main{modelId providerId reasoningLevel}}}
-    modelProviders{id name kind}}";
+pub(super) mod releases;
 
 impl Workspace {
     pub(super) fn model(&mut self, role: &'static str) {
@@ -104,12 +99,6 @@ pub(super) fn metadata(model: &Value) {
     .save();
 }
 
-pub(super) fn releases() {
-    load(RELEASES, json!({}), |data| {
-        picker(data, json!({"role":"release"}), String::new())
-    });
-}
-
 const PRIVATE: &str = "mutation($choice:ModelChoiceInput!,$search:String!,$key:String){
     savePrivateChatSettings(input:{model:$choice,searchProvider:$search},searchKey:$key){searchProvider}}";
 
@@ -136,18 +125,10 @@ pub(super) fn private_settings() {
 fn picker(data: Value, target: Value, project: String) {
     use zentrale_engine::models::same;
     let role = text(&target, "role");
-    let admin = role == "release";
     let private = role == "private";
     let review = role == "approver";
-    let (presets, current) = if admin {
-        let policy = &data["modelPresetPolicy"];
-        (&policy["presets"], &policy["defaults"]["main"])
-    } else {
-        (
-            &data["conversationModelPresets"],
-            &data["conversationModels"][role],
-        )
-    };
+    let presets = &data["conversationModelPresets"];
+    let current = &data["conversationModels"][role];
     let allowed = |id: &Value| !review || *id == data["conversationModels"]["main"]["providerId"];
     let mut options = Vec::new();
     let mut selection = Value::Null;
@@ -159,9 +140,6 @@ fn picker(data: Value, target: Value, project: String) {
     {
         let mut item = choice.clone();
         let selected = same(choice, current);
-        if admin {
-            item["default"] = json!(selected);
-        }
         if selected {
             item["reasoningLevel"] = current["reasoningLevel"].clone();
             selection = item.clone();
@@ -172,7 +150,7 @@ fn picker(data: Value, target: Value, project: String) {
     }
     for provider in rows(&data, "modelProviders") {
         if !allowed(&provider["id"])
-            || (!private && !admin && !presets.is_null() && provider["personal"] != true)
+            || (!private && !presets.is_null() && provider["personal"] != true)
         {
             continue;
         }
@@ -206,7 +184,6 @@ fn picker(data: Value, target: Value, project: String) {
     }
     let title = match role {
         "private" => tr("Private Chats", "Private chats"),
-        "release" => "Modellfreigaben",
         _ => tr("Modelle der Unterhaltung", "Conversation models"),
     };
     if options.is_empty() {
@@ -220,17 +197,12 @@ fn picker(data: Value, target: Value, project: String) {
         return;
     }
     let mut form = Form::new(title, tr("Weiter", "Next"), "", json!({}));
-    if admin {
-        form = form
-            .note("Gib ein Modell einmal frei. Alle können danach selbst den Denkaufwand wählen.");
-    }
     if private {
         form = form.note(
             tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.", "All private chats use this model. An active VPN tunnel is required. The provider never changes automatically."),
         );
     }
-    let chat = !private && !admin;
-    if chat {
+    if !private {
         let heading = if review {
             tr("Aktives Prüfmodell", "Active reviewer")
         } else {
@@ -267,7 +239,7 @@ fn picker(data: Value, target: Value, project: String) {
         options,
         &selection,
     );
-    let form = if chat {
+    let form = if !private {
         form.searchable("source", tr("Modelle suchen", "Find models"))
     } else {
         form
@@ -521,32 +493,6 @@ fn effort_form(mut target: Value, choice: &Value) {
         )
         .search_service(&target, true)
         .save();
-        return;
-    }
-    if target["role"] == "release" {
-        let args = json!({"choice":target["choice"],"default":choice["default"]==true});
-        let mut form = Form::new("Freigabe und Standard", "Speichern", RELEASE, args)
-            .note(&format!(
-                "{} · {}",
-                text(choice, "modelId"),
-                trust(text(choice, "providerKind")).0
-            ))
-            .check("enabled", "Für Unterhaltungen freigeben", true)
-            .effort(
-                "choice.reasoningLevel",
-                "Voreinstellung für den Denkaufwand",
-                choice,
-            );
-        if choice["default"] == true {
-            form = form.note("Dieses Modell ist der Standard für neue Unterhaltungen.");
-        } else {
-            form = form.check(
-                "default",
-                "Als Standard für neue Unterhaltungen verwenden",
-                false,
-            );
-        }
-        form.save();
         return;
     }
     let title = if target["role"] == "approver" {

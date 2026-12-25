@@ -13,7 +13,7 @@ import (
 )
 
 // Installation-wide requests use a destination chosen in global settings rather
-// than a conversation model, so per-scope model presets do not apply to them.
+// than a conversation model, so conversation model releases do not apply to them.
 func installationWideDestination(purpose string) bool {
 	return purpose == "humanizer"
 }
@@ -27,7 +27,7 @@ func (engine *Engine) traceInference(ctx context.Context, agentID, purpose strin
 }
 
 func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose string, request providers.Request, boundsOutput bool, invoke func(context.Context, providers.Request) (providers.Result, error)) (providers.Result, error) {
-	scope := ""
+	conversation := false
 	var record domain.Agent
 	if agentID != "" {
 		if err := engine.Store.Load("agent", agentID, &record); err != nil {
@@ -40,10 +40,10 @@ func (engine *Engine) meteredInference(ctx context.Context, agentID, purpose str
 				return providers.Result{}, errors.New("model provider is not available in this conversation")
 			}
 		} else if !installationWideDestination(purpose) {
-			scope = modelScope(record)
+			conversation = true
 		}
 	}
-	selection, err := engine.Store.ModelSelection(scope, domain.ModelChoice{ProviderID: request.Config.ID, ModelID: request.Model.ID})
+	selection, err := engine.Store.ModelSelection(conversation, domain.ModelChoice{ProviderID: request.Config.ID, ModelID: request.Model.ID})
 	if err != nil {
 		return providers.Result{}, err
 	}

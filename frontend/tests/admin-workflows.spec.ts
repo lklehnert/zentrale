@@ -81,7 +81,7 @@ for (const variant of [
     }, variant);
     const state = structuredClone(config);
     let rejectDefaults = true;
-    const modelPolicies: Record<string, unknown> = {};
+    let policy: unknown;
     const logins = new Map<string, ProviderLogin>();
     let loginSequence = 0;
     let deviceLoginId = "";
@@ -115,7 +115,7 @@ for (const variant of [
           );
         }
 
-        modelPolicies[variables.scope] = {
+        policy = {
           configured: true,
           presets: variables.presets,
           defaults: variables.defaults,
@@ -124,9 +124,9 @@ for (const variant of [
         return send({ setModelPresetPolicy: true });
       }
 
-      if (query.includes("modelPresetPolicy(")) {
+      if (query.includes("modelPresetPolicy{")) {
         return send({
-          modelPresetPolicy: modelPolicies[variables.scope] ?? {
+          modelPresetPolicy: policy ?? {
             configured: false,
             presets: [],
             defaults: state.modelDefaults,
@@ -491,22 +491,13 @@ for (const variant of [
     await page.keyboard.press("Escape");
     await page.goto("/#/admin-settings/models");
 
-    await expect(
-      page.getByRole("heading", {
-        name: label(
-          "Modellfreigaben und Standards",
-          "Model presets and defaults",
-        ),
-        exact: true,
-      }),
-    ).toBeVisible();
-
-    const role = page.locator("div.rounded-xl").filter({
-      has: page.getByRole("heading", {
-        name: label("Projekte", "Projects"),
-        exact: true,
-      }),
-    });
+    const title = label(
+      "Modellfreigaben und Standards",
+      "Model presets and defaults",
+    );
+    const open = page.getByRole("button", { name: title, exact: true });
+    await open.click();
+    const role = page.getByRole("dialog", { name: title, exact: true });
     await role
       .getByRole("button", {
         name: label("Modell freigeben", "Release model"),
@@ -537,7 +528,7 @@ for (const variant of [
       })
       .click();
 
-    await expect(dialog).toHaveCount(0);
+    await expect(role).toBeVisible();
     const modelSelect = role.getByRole("combobox", {
       name: label("Standardmodell", "Default model"),
       exact: true,
@@ -557,8 +548,10 @@ for (const variant of [
 
     rejectDefaults = false;
     await save.click();
-    await expect(save).toBeDisabled();
-    await expect(role.getByRole("alert")).toHaveCount(0);
+    await expect(role).toHaveCount(0);
+    await open.click();
+    await expect(role).toBeVisible();
+    await expect(role.getByRole("alert")).toBeHidden();
     await expect(modelSelect).toHaveValue(choice);
 
     await shot("defaults");

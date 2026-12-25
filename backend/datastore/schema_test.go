@@ -133,7 +133,7 @@ func TestRejectDamagedHistoricalSharesBeforeMigration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = store.db.Exec(schema + "PRAGMA user_version=9"); err != nil {
+		if _, err = store.db.Exec(previousPolicies + schema + "PRAGMA user_version=9"); err != nil {
 			t.Fatal(err)
 		}
 		store.Close()

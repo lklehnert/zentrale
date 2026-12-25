@@ -23,7 +23,7 @@ func (engine *Engine) SaveModelMetadata(providerID, modelID string, metadata dom
 		}
 	}
 
-	s, err := engine.Store.ModelSelection("", domain.ModelChoice{ProviderID: providerID, ModelID: modelID})
+	s, err := engine.Store.ModelSelection(false, domain.ModelChoice{ProviderID: providerID, ModelID: modelID})
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 // Retain the former account flag only as import history. It must not
 // become a machine grant, chat grant or administrator role.
@@ -144,6 +144,9 @@ pub fn schema() -> Value {
     let invites = include_str!("import_recipients.sql");
     let retire = include_str!("retire_recipients.sql");
     let models = include_str!("import_models.sql");
+    let retire_defaults = "INSERT INTO imported_settings SELECT name,value FROM settings
+          WHERE name GLOB 'model_defaults:project:*';
+        DELETE FROM settings WHERE name GLOB 'model_defaults:project:*';";
     let assign = "INSERT INTO conversation_grants
         SELECT o.conversation_id,r.user_id,r.permission
         FROM conversation_owners o JOIN conversation_recipients r ON r.group_id=o.origin
@@ -179,6 +182,10 @@ pub fn schema() -> Value {
         }
         if version < 11 {
             after.push_str(models);
+        }
+        if version < 12 {
+            after.push_str(include_str!("retire_policies.sql"));
+            after.push_str(retire_defaults);
         }
         upgrades.insert(version, json!({"before":before,"after":after}));
     }
@@ -217,7 +224,12 @@ pub fn schema() -> Value {
         "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),
         "exportThreads":include_str!("export_threads.sql"),
-        "importGrants":format!("{invites}{assign}{retire}{}{defaults}{models}",include_str!("import_grants.sql")),
+        "previousPolicy":"SELECT json_object(
+            'shared',EXISTS(SELECT 1 FROM shared_workspaces WHERE kind='project'),
+            'chat',(SELECT value FROM imported_settings WHERE name=?1||'model_presets:chat'),
+            'project',(SELECT value FROM imported_settings WHERE name=?1||'model_presets:project'),
+            'defaults',(SELECT value FROM settings WHERE name='model_defaults'))",
+        "importGrants":format!("{invites}{assign}{retire}{}{defaults}{models}{retire_defaults}",include_str!("import_grants.sql")),
         "tables":tables, "routes":routes,
     })
 }

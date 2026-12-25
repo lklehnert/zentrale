@@ -182,7 +182,7 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	if err := store.PublishModels(providerID, model, unused); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.engine.SaveModelPresetPolicy(agent.ProjectModels, agent.ModelPresetPolicy{}); err != nil {
+	if err := admin.engine.SaveModelPresetPolicy(agent.ModelPresetPolicy{}); err != nil {
 		t.Fatal(err)
 	}
 	const createProject = `mutation($machine:String!){saveProject(input:{id:"private-work",name:"Private resources",managedWorkspace:true,machineIds:[$machine]}){id}}`
@@ -310,10 +310,10 @@ func TestModelCatalogProjectionUsesOneSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := agent.ModelPresetPolicy{Configured: true, Presets: presets, Defaults: domain.ModelDefaults{Main: presets[0]}}
-	if err := store.SaveModelPolicy(agent.ChatModels, policy); err != nil {
+	if err := store.SaveModelPolicy(policy); err != nil {
 		t.Fatal(err)
 	}
-	const query = `{modelPresetPolicy(scope:"chat"){presets{modelId displayName providerKind providerName reasoningLevels contextWindow} defaults{main{displayName providerKind}}}}`
+	const query = `{modelPresetPolicy{presets{modelId displayName providerKind providerName reasoningLevels contextWindow} defaults{main{displayName providerKind}}}}`
 	rejectSettings(t, bob, query, nil)
 	admin.engine.Close() // Quiesce periodic readers before sampling the store-wide counter.
 	start := store.ReadQueryCount()
@@ -349,12 +349,12 @@ func TestReleaseOneModelUpdatesItsDefaultAndPreservesOtherModels(t *testing.T) {
 		set(id, "low", true, id == "a")
 	}
 	set("a", "high", true, false)
-	policy, err := admin.engine.ModelPresetPolicy(agent.ChatModels)
+	policy, err := admin.engine.ModelPresetPolicy()
 	if err != nil || len(policy.Presets) != 2 || policy.Defaults.Main.ModelID != "a" || policy.Defaults.Main.ReasoningLevel != "high" {
 		t.Fatal(policy, err)
 	}
 	set("a", "high", false, false)
-	policy, err = admin.engine.ModelPresetPolicy(agent.ChatModels)
+	policy, err = admin.engine.ModelPresetPolicy()
 	if err != nil || len(policy.Presets) != 1 || policy.Presets[0].ModelID != "b" || policy.Defaults.Main.ModelID != "" {
 		t.Fatal(policy, err)
 	}
@@ -387,14 +387,12 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	if err := admin.engine.SaveModelDefaults(globalDefaults); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.engine.SaveModelPresetPolicy(agent.ChatModels, agent.ModelPresetPolicy{Presets: []domain.ModelChoice{global}, Defaults: globalDefaults}); err != nil {
+	if err := admin.engine.SaveModelPresetPolicy(agent.ModelPresetPolicy{Presets: []domain.ModelChoice{global}, Defaults: globalDefaults}); err != nil {
 		t.Fatal(err)
 	}
-	const set = `mutation($scope:String!,$defaults:ModelDefaultsInput!){setPersonalModelDefaults(scope:$scope,defaults:$defaults)}`
-	for _, scope := range []string{agent.ChatModels, agent.ProjectModels} {
-		rejectSettings(t, admin, set, map[string]any{"scope": scope, "defaults": domain.ModelDefaults{Main: foreign}})
-		requireData(t, admin.query(t, set, map[string]any{"scope": scope, "defaults": domain.ModelDefaults{Main: private, Approver: private}}))
-	}
+	const set = `mutation($defaults:ModelDefaultsInput!){setPersonalModelDefaults(defaults:$defaults)}`
+	rejectSettings(t, admin, set, map[string]any{"defaults": domain.ModelDefaults{Main: foreign}})
+	requireData(t, admin.query(t, set, map[string]any{"defaults": domain.ModelDefaults{Main: private, Approver: private}}))
 	const options = `{shortChatModelOptions{presets{providerId} defaults{main{providerId}}}}`
 	for _, item := range []struct {
 		viewer   *apiFixture
@@ -466,13 +464,13 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	if err := store.ClearModels(private.ProviderID); err != nil {
 		t.Fatal(err)
 	}
-	if defaults, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || defaults != globalDefaults {
+	if defaults, err := admin.engine.EffectiveModelDefaults(domain.InitialUserID); err != nil || defaults != globalDefaults {
 		t.Fatalf("removed personal model did not fall back: %+v, %v", defaults, err)
 	}
 	checkContext(128000)
 }
 
-func TestScopedModelSettings(t *testing.T) {
+func TestOneConversationReleasePolicy(t *testing.T) {
 	admin, bob, _ := settingsAccounts(t)
 	store := admin.engine.Store
 	if err := store.Save("provider", "account", "", domain.Provider{ID: "account", Name: "Example Provider", Kind: "openai"}); err != nil {
@@ -490,13 +488,13 @@ func TestScopedModelSettings(t *testing.T) {
 	high.ReasoningLevel = "high"
 	project := domain.ModelChoice{ProviderID: "account", ModelID: "project-model", ReasoningLevel: "low"}
 	defaults := domain.ModelDefaults{Main: low, Approver: low}
-	const policy = `mutation($scope:String!,$presets:[ModelChoiceInput!]!,$defaults:ModelDefaultsInput!){setModelPresetPolicy(scope:$scope,presets:$presets,defaults:$defaults)}`
-	const personal = `mutation($scope:String!,$defaults:ModelDefaultsInput!){setPersonalModelDefaults(scope:$scope,defaults:$defaults)}`
-	chatPolicy := map[string]any{"scope": "chat", "presets": []domain.ModelChoice{low, high}, "defaults": defaults}
+	const policy = `mutation($revision:Int!,$presets:[ModelChoiceInput!]!,$defaults:ModelDefaultsInput!){setModelPresetPolicy(revision:$revision,presets:$presets,defaults:$defaults)}`
+	const personal = `mutation($defaults:ModelDefaultsInput!){setPersonalModelDefaults(defaults:$defaults)}`
+	chatPolicy := map[string]any{"revision": 0, "presets": []domain.ModelChoice{low, high}, "defaults": defaults}
 	rejectSettings(t, bob, policy, chatPolicy)
 	requireData(t, admin.query(t, policy, chatPolicy))
-	requireData(t, admin.query(t, policy, map[string]any{"scope": "project", "presets": []domain.ModelChoice{project}, "defaults": domain.ModelDefaults{Main: project, Approver: project}}))
-	personalHigh := map[string]any{"scope": "chat", "defaults": domain.ModelDefaults{Main: high}}
+	rejectSettings(t, admin, `{modelPresetPolicy(scope:"project"){configured}}`, nil)
+	personalHigh := map[string]any{"defaults": domain.ModelDefaults{Main: high}}
 	rejectSettings(t, bob, personal, personalHigh)
 	requireData(t, admin.query(t, personal, personalHigh))
 	options := requireData(t, bob.query(t, `{shortChatModelOptions{presets{modelId displayName providerName} defaults{main{reasoningLevel displayName}}}}`, nil))["shortChatModelOptions"].(map[string]any)
@@ -515,11 +513,8 @@ func TestScopedModelSettings(t *testing.T) {
 	if created["reasoningLevel"] != "high" {
 		t.Fatal("draft selection was not saved", created)
 	}
-	if got, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || got.Main != high || got.Approver != low {
+	if got, err := admin.engine.EffectiveModelDefaults(domain.InitialUserID); err != nil || got.Main != high || got.Approver != low {
 		t.Fatalf("incorrect personal override: %+v %v", got, err)
-	}
-	if got, err := admin.engine.EffectiveModelDefaults(agent.ProjectModels, domain.InitialUserID); err != nil || got.Main != project {
-		t.Fatalf("chat preferences changed project defaults: %+v %v", got, err)
 	}
 
 	chat := requireData(t, bob.query(t, `mutation{createShortChat(name:"Bob"){id}}`, nil))["createShortChat"].(map[string]any)["id"].(string)
@@ -537,8 +532,10 @@ func TestScopedModelSettings(t *testing.T) {
 	wrongLevel.ReasoningLevel = "xhigh"
 	rejectSettings(t, bob, choose, map[string]any{"id": chat, "choice": wrongLevel})
 	requireData(t, bob.query(t, choose, map[string]any{"id": chat, "choice": high}))
-	requireData(t, admin.query(t, policy, map[string]any{"scope": "chat", "presets": []domain.ModelChoice{low}, "defaults": defaults}))
-	if got, err := admin.engine.EffectiveModelDefaults(agent.ChatModels, domain.InitialUserID); err != nil || got.Main != high {
+	// A stale editor must not overwrite newly released or revoked models.
+	rejectSettings(t, admin, policy, map[string]any{"revision": 0, "presets": []domain.ModelChoice{}, "defaults": domain.ModelDefaults{}})
+	requireData(t, admin.query(t, policy, map[string]any{"revision": 1, "presets": []domain.ModelChoice{low}, "defaults": defaults}))
+	if got, err := admin.engine.EffectiveModelDefaults(domain.InitialUserID); err != nil || got.Main != high {
 		t.Fatalf("changing a default revoked a supported personal level: %+v %v", got, err)
 	}
 	requireData(t, bob.query(t, choose, map[string]any{"id": chat, "choice": high}))

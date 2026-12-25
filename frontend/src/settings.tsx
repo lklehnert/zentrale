@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { CommitIdentitySettings } from "./commit-identity";
 import { GitConnections } from "./git-connections";
 import { HuggingFaceSettings } from "./huggingface-connection";
-import { ModelPresetSettings } from "./model-presets";
 import { WebSettings } from "./web-settings";
 import { useI18n } from "./preferences";
 import { useRoute } from "./navigation";
@@ -100,7 +99,12 @@ export function Settings({ admin }: { admin: boolean }) {
     sections.splice(2, 0, {
       id: "models",
       label: "Modelle",
-      content: <ModelPresetSettings personal />,
+      content: (
+        <SettingsButton
+          mode="model-defaults"
+          label={t("Persönliche Modellstandards")}
+        />
+      ),
     });
 
   return (
@@ -120,7 +124,16 @@ export function AdminSettings() {
       label: "Konten",
       content: <AccountSettings />,
     },
-    { id: "models", label: "Modelle", content: <ModelPresetSettings /> },
+    {
+      id: "models",
+      label: "Modelle",
+      content: (
+        <SettingsButton
+          mode="model-releases"
+          label={t("Modellfreigaben und Standards")}
+        />
+      ),
+    },
     {
       id: "chat",
       label: "Chat",

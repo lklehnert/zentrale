@@ -62,6 +62,8 @@ type Dialog =
         | "hf-oauth"
         | "hf-configure"
         | "hf-disconnect"
+        | "model-defaults"
+        | "model-releases"
         | "humanizer"
         | "shares"
         | "vpn"

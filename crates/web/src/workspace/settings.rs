@@ -45,34 +45,39 @@ impl Workspace {
                 providers::list(text(&this.account, "id").to_owned())
             }))
             .when(admin, |d| {
-                d.child(section("Administration"))
-                    .child(button("Verbrauch", false, cx, |_| report::open()))
-                    .child(button("Benutzer", false, cx, |_| users()))
-                    .child(button("Globale SSH-Schlüssel", false, cx, |_| {
-                        keys::open(false, false)
-                    }))
-                    .child(button("Globale Maschinen", false, cx, |this| {
-                        this.machines(false)
-                    }))
-                    .child(button("Humanizer", false, cx, |_| models::humanizer()))
-                    .child(button("Globale Anbieter", false, cx, |_| {
-                        providers::list(String::new())
-                    }))
-                    .child(button("Private Chats", false, cx, |_| {
-                        models::private_settings()
-                    }))
-                    .child(button("Modellfreigaben", false, cx, |_| models::releases()))
-                    .child(button("Unterhaltungen", false, cx, |_| {
-                        short_chat_settings()
-                    }))
-                    .child(button("Wissen und Dienste", false, cx, |_| {
-                        services::open()
-                    }))
-                    .child(button("Websuche", false, cx, |_| web_search()))
-                    .child(button("VPN", false, cx, |_| vpn()))
-                    .child(button("Maschinenfreigaben", false, cx, |_| {
-                        machine_grants()
-                    }))
+                d.child(button("Meine Modellstandards", false, cx, |_| {
+                    models::releases::open(true)
+                }))
+                .child(section("Administration"))
+                .child(button("Verbrauch", false, cx, |_| report::open()))
+                .child(button("Benutzer", false, cx, |_| users()))
+                .child(button("Globale SSH-Schlüssel", false, cx, |_| {
+                    keys::open(false, false)
+                }))
+                .child(button("Globale Maschinen", false, cx, |this| {
+                    this.machines(false)
+                }))
+                .child(button("Humanizer", false, cx, |_| models::humanizer()))
+                .child(button("Globale Anbieter", false, cx, |_| {
+                    providers::list(String::new())
+                }))
+                .child(button("Private Chats", false, cx, |_| {
+                    models::private_settings()
+                }))
+                .child(button("Modellfreigaben", false, cx, |_| {
+                    models::releases::open(false)
+                }))
+                .child(button("Unterhaltungen", false, cx, |_| {
+                    short_chat_settings()
+                }))
+                .child(button("Wissen und Dienste", false, cx, |_| {
+                    services::open()
+                }))
+                .child(button("Websuche", false, cx, |_| web_search()))
+                .child(button("VPN", false, cx, |_| vpn()))
+                .child(button("Maschinenfreigaben", false, cx, |_| {
+                    machine_grants()
+                }))
             })
     }
 }

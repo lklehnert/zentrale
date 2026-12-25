@@ -25,7 +25,7 @@ test("personal standards can use a private model without global releases", async
   let defaults = { main: empty, approver: empty };
   const resolve = (query: string, variables: Record<string, any> = {}) => {
     if (query.includes("status{")) return { status: adminStatus };
-    if (query.includes("modelPresetPolicy(")) {
+    if (query.includes("modelPresetPolicy{")) {
       expect(variables.personal).toBe(true);
       return {
         modelPresetPolicy: {
@@ -33,10 +33,7 @@ test("personal standards can use a private model without global releases", async
           presets: [],
           defaults: { main: empty, approver: empty },
         },
-        personalModelDefaults:
-          variables.scope === "chat"
-            ? defaults
-            : { main: empty, approver: empty },
+        personalModelDefaults: defaults,
         modelProviders: [
           { id: model.providerId, name: "Command Code MOAT", personal: true },
         ],
@@ -50,7 +47,7 @@ test("personal standards can use a private model without global releases", async
       return { models: [model], model };
     }
     if (query.includes("setPersonalModelDefaults(")) {
-      expect(variables.scope).toBe("chat");
+      expect(variables).not.toHaveProperty("scope");
       defaults = variables.defaults;
       return { setPersonalModelDefaults: true };
     }
@@ -65,9 +62,9 @@ test("personal standards can use a private model without global releases", async
   });
 
   await page.goto("/#/settings/models");
-  const chatSettings = page
-    .getByRole("heading", { name: "Unterhaltungen", exact: true })
-    .locator("..");
+  const personal = "Persönliche Modellstandards";
+  await page.getByRole("button", { name: personal }).click();
+  const chatSettings = page.getByRole("dialog", { name: personal });
   const select = chatSettings.getByRole("button", {
     name: "Persönliches Modell",
   });
@@ -384,7 +381,7 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
 });
 
 for (const known of [true, false]) {
-  test(`project model presets persist reasoning defaults and allow switching reviewers (${known ? "known" : "unknown"} capabilities)`, async ({
+  test(`conversation model presets persist reasoning defaults and allow switching reviewers (${known ? "known" : "unknown"} capabilities)`, async ({
     page,
   }) => {
     const choice = (modelId: string, reasoningLevel: string) => ({
@@ -400,7 +397,7 @@ for (const known of [true, false]) {
       presets: [],
       defaults: { main: empty, approver: empty },
     };
-    let projectPolicy = unconfigured;
+    let policy = unconfigured;
     const models = [mainChoice, reviewChoice].map(({ modelId }) => ({
       ...catalogModels[0],
       id: modelId,
@@ -418,13 +415,14 @@ for (const known of [true, false]) {
       const send = (data: unknown) => route.fulfill({ json: { data } });
       if (query.includes("status{")) return send({ status: adminStatus });
       if (query.includes("setModelPresetPolicy")) {
-        expect(variables.scope).toBe("project");
+        expect(variables).not.toHaveProperty("scope");
+        expect(variables.revision).toBe(saved);
         expect(variables.defaults).toEqual({
           main: mainChoice,
           approver: saved === 0 ? reviewChoice : mainChoice,
         });
         expect(variables.presets).toEqual([mainChoice, reviewChoice]);
-        projectPolicy = {
+        policy = {
           configured: true,
           presets: variables.presets,
           defaults: variables.defaults,
@@ -432,10 +430,9 @@ for (const known of [true, false]) {
         saved++;
         return send({ setModelPresetPolicy: true });
       }
-      if (query.includes("modelPresetPolicy("))
+      if (query.includes("modelPresetPolicy{"))
         return send({
-          modelPresetPolicy:
-            variables.scope === "project" ? projectPolicy : unconfigured,
+          modelPresetPolicy: { ...policy, revision: saved },
           modelProviders: config.providers,
         });
       if (query.includes("models(providerId:")) return send({ models });
@@ -446,10 +443,11 @@ for (const known of [true, false]) {
       return send(config);
     });
     await page.goto("/#/admin-settings/models");
-    const projectSettings = page.locator("div.rounded-xl").filter({
-      has: page.getByRole("heading", { name: "Projekte", exact: true }),
-    });
-    const release = projectSettings.getByRole("button", {
+    const heading = "Modellfreigaben und Standards";
+    const open = page.getByRole("button", { name: heading });
+    await open.click();
+    const settings = page.getByRole("dialog", { name: heading });
+    const release = settings.getByRole("button", {
       name: "Modell freigeben",
     });
     const dialog = page.getByRole("dialog", { name: "Modell freigeben" });
@@ -475,25 +473,33 @@ for (const known of [true, false]) {
       await expect(dialog).toHaveCount(0);
     }
 
-    const main = projectSettings.getByRole("combobox", {
+    const main = settings.getByRole("combobox", {
       name: "Standardmodell",
     });
-    const approver = projectSettings.getByRole("combobox", {
+    const approver = settings.getByRole("combobox", {
       name: "Auto-Approver",
     });
-    const value = ({ providerId, modelId }: typeof mainChoice) =>
-      JSON.stringify([providerId, modelId]);
-    const save = projectSettings.getByRole("button", { name: "Speichern" });
+    const save = settings.getByRole("button", { name: "Speichern" });
     await expect(main.getByRole("option")).toHaveCount(3);
-    await main.selectOption(value(mainChoice));
-
+    await main.selectOption({ index: 1 });
     for (const [index, choice] of [reviewChoice, mainChoice].entries()) {
-      await approver.selectOption(value(choice));
+      await approver.selectOption({ index: 2 - index });
       await save.click();
       await expect.poll(() => saved).toBe(index + 1);
       await page.reload();
-      await expect(main).toHaveValue(value(mainChoice));
-      await expect(approver).toHaveValue(value(choice));
+      await open.click();
+      await expect(main.locator("option:checked")).toContainText(
+        mainChoice.modelId,
+      );
+      await expect(approver.locator("option:checked")).toContainText(
+        choice.modelId,
+      );
     }
+    await settings.getByRole("button", { name: /Entfernen.*gpt-5/ }).click();
+    await expect(main.getByRole("option")).toHaveCount(2);
+    await expect(main.locator("option:checked")).toHaveText("Nicht festgelegt");
+    await expect(approver.locator("option:checked")).toContainText(
+      "wenig Denkaufwand",
+    );
   });
 }

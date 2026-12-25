@@ -904,6 +904,30 @@ try {
     restricted: true,
     models: ["fixture-main"],
   });
+  const policies =
+    "{modelPresetPolicy{revision configured presets{modelId} defaults{main{modelId}}}}";
+  const revision = (await graphql(policies)).modelPresetPolicy.revision;
+  await openAdmin(346, "Modellfreigaben und Standards");
+  await page
+    .getByRole("button", { name: "Modell freigeben", exact: true })
+    .click();
+  await expect(page.getByRole("listbox").getByRole("option")).toContainText(
+    "fixture-main",
+  );
+  await apply.click();
+  await page.getByRole("button", { name: "Auswahl übernehmen" }).click();
+  const defaultModel = page.getByRole("combobox", {
+    name: "Standardmodell",
+    exact: true,
+  });
+  await defaultModel.selectOption({ index: 1 });
+  await submitDialog();
+  expect((await graphql(policies)).modelPresetPolicy).toEqual({
+    revision: revision + 1,
+    configured: true,
+    presets: [{ modelId: "fixture-main" }],
+    defaults: { main: { modelId: "fixture-main" } },
+  });
   await openAdmin(302, "Private Chats");
   await heading("Modellkatalog");
   await page.locator("[name=search]").fill("fixture-main");
@@ -963,12 +987,10 @@ try {
   };
   await command("/model");
   const source = page.locator("[name=source]");
+  await expect(source.locator("option")).toHaveCount(1);
+  await expect(source).toContainText("fixture-main");
+  await expect(source).toContainText("Kein TEE-Nachweis");
   await source.selectOption({ index: 0 });
-  await heading("Modellkatalog");
-  await page.locator("[name=search]").fill("fixture-main");
-  await expect(page.locator("[name=selection] option")).toHaveCount(1);
-  const options = page.locator("[name=selection]");
-  await options.selectOption({ index: 0 });
   await heading("Denkaufwand");
   await page
     .locator('[name="choice.reasoningLevel"]')

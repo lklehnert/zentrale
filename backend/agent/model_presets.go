@@ -7,50 +7,26 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
-const (
-	ChatModels    = "chat"
-	ProjectModels = "project"
-)
-
 type ModelPresetPolicy = domain.ModelPresetPolicy
 
-func modelScope(record domain.Agent) string {
-	if record.ChatOwnerID != "" {
-		return ChatModels
-	}
-	return ProjectModels
-}
-
-func validModelScope(scope string) bool {
-	return scope == ChatModels || scope == ProjectModels
-}
-
-func (engine *Engine) ModelPresetPolicy(scope string) (ModelPresetPolicy, error) {
-	policy, err := engine.storedModelPresetPolicy(scope)
+func (engine *Engine) ModelPresetPolicy() (ModelPresetPolicy, error) {
+	policy, err := engine.Store.ModelPolicy()
 	if err == nil && !policy.Configured {
 		policy.Defaults, err = engine.ModelDefaults()
 	}
 	return policy, err
 }
 
-func (engine *Engine) storedModelPresetPolicy(scope string) (ModelPresetPolicy, error) {
-	policy := ModelPresetPolicy{Presets: []domain.ModelChoice{}}
-	if !validModelScope(scope) {
-		return policy, errors.New("invalid model scope")
-	}
-	return engine.Store.ModelPolicy(scope)
-}
-
 // Merge one administrator's change into the latest policy under configMu.
 func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, selected bool) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
-	policy, err := engine.ModelPresetPolicy(ChatModels)
+	policy, err := engine.ModelPresetPolicy()
 	if err != nil {
 		return err
 	}
 	if enabled {
-		choice, err = engine.selectModel("", "", choice, "main")
+		choice, err = engine.selectModel(false, "", choice, "main")
 		if err != nil {
 			return err
 		}
@@ -59,20 +35,17 @@ func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, select
 	if err != nil {
 		return err
 	}
-	return engine.storeReleases(ChatModels, policy)
+	return engine.storeReleases(policy)
 }
 
-func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPolicy) error {
-	if !validModelScope(scope) {
-		return errors.New("invalid model scope")
-	}
+func (engine *Engine) SaveModelPresetPolicy(policy ModelPresetPolicy) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if len(policy.Presets) > 1000 {
 		return errors.New("select at most 1000 model presets")
 	}
 	for i, choice := range policy.Presets {
-		normalized, err := engine.selectModel("", "", choice, "main")
+		normalized, err := engine.selectModel(false, "", choice, "main")
 		if err != nil {
 			return err
 		}
@@ -89,10 +62,10 @@ func (engine *Engine) SaveModelPresetPolicy(scope string, policy ModelPresetPoli
 	if err != nil {
 		return err
 	}
-	return engine.storeReleases(scope, policy)
+	return engine.storeReleases(policy)
 }
 
-func (engine *Engine) storeReleases(scope string, policy ModelPresetPolicy) error {
+func (engine *Engine) storeReleases(policy ModelPresetPolicy) error {
 	policy.Configured = true
 	if len(policy.Presets) > 1000 {
 		return errors.New("select at most 1000 model presets")
@@ -100,7 +73,7 @@ func (engine *Engine) storeReleases(scope string, policy ModelPresetPolicy) erro
 	if err := validatePresetDefaults(policy, policy.Defaults); err != nil {
 		return err
 	}
-	if err := engine.Store.SaveModelPolicy(scope, policy); err != nil {
+	if err := engine.Store.SaveModelPolicy(policy); err != nil {
 		return err
 	}
 	engine.Emit("model_defaults", "", nil)
@@ -126,14 +99,11 @@ func validatePresetDefaults(policy ModelPresetPolicy, defaults domain.ModelDefau
 	return nil
 }
 
-func personalModelKey(scope, userID string) string { return "model_defaults:" + scope + ":" + userID }
+func personalModelKey(userID string) string { return "model_defaults:chat:" + userID }
 
-func (engine *Engine) PersonalModelDefaults(scope, userID string) (domain.ModelDefaults, error) {
+func (engine *Engine) PersonalModelDefaults(userID string) (domain.ModelDefaults, error) {
 	var defaults domain.ModelDefaults
-	if !validModelScope(scope) {
-		return defaults, errors.New("invalid model scope")
-	}
-	encoded, err := engine.Store.Setting(personalModelKey(scope, userID))
+	encoded, err := engine.Store.Setting(personalModelKey(userID))
 	if err != nil || encoded == "" {
 		return defaults, err
 	}
@@ -141,14 +111,14 @@ func (engine *Engine) PersonalModelDefaults(scope, userID string) (domain.ModelD
 	return defaults, err
 }
 
-func (engine *Engine) SavePersonalModelDefaults(scope, userID string, defaults domain.ModelDefaults) error {
+func (engine *Engine) SavePersonalModelDefaults(userID string, defaults domain.ModelDefaults) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	owner, err := engine.Store.UserAccount(userID)
 	if err != nil || owner.Disabled || !owner.IsAdmin() {
 		return errors.New("administrator required")
 	}
-	policy, err := engine.ModelPresetPolicy(scope)
+	policy, err := engine.ModelPresetPolicy()
 	if err != nil {
 		return err
 	}
@@ -160,23 +130,23 @@ func (engine *Engine) SavePersonalModelDefaults(scope, userID string, defaults d
 	if err != nil {
 		return err
 	}
-	if err := engine.Store.SetSetting(personalModelKey(scope, userID), JSON(defaults)); err != nil {
+	if err := engine.Store.SetSetting(personalModelKey(userID), JSON(defaults)); err != nil {
 		return err
 	}
 	engine.Emit("model_defaults", "", nil)
 	return nil
 }
 
-func (engine *Engine) EffectiveModelDefaults(scope, userID string) (domain.ModelDefaults, error) {
-	return engine.effectiveModelDefaults(scope, userID, true)
+func (engine *Engine) EffectiveModelDefaults(userID string) (domain.ModelDefaults, error) {
+	return engine.effectiveModelDefaults(userID, true)
 }
 
 func (engine *Engine) EffectiveProjectModelDefaults(ownerID, userID string) (domain.ModelDefaults, error) {
-	return engine.effectiveModelDefaults(ProjectModels, ownerID, ownerID == userID)
+	return engine.effectiveModelDefaults(ownerID, ownerID == userID)
 }
 
-func (engine *Engine) effectiveModelDefaults(scope, userID string, allowPrivate bool) (domain.ModelDefaults, error) {
-	policy, err := engine.ModelPresetPolicy(scope)
+func (engine *Engine) effectiveModelDefaults(userID string, allowPrivate bool) (domain.ModelDefaults, error) {
+	policy, err := engine.ModelPresetPolicy()
 	if err != nil || userID == "" {
 		return policy.Defaults, err
 	}
@@ -184,7 +154,7 @@ func (engine *Engine) effectiveModelDefaults(scope, userID string, allowPrivate 
 	if err != nil || !owner.IsAdmin() || owner.Disabled {
 		return policy.Defaults, nil
 	}
-	personal, err := engine.PersonalModelDefaults(scope, userID)
+	personal, err := engine.PersonalModelDefaults(userID)
 	if err != nil {
 		return policy.Defaults, err
 	}
@@ -201,7 +171,7 @@ func (engine *Engine) personalModelDefault(policy ModelPresetPolicy, userID stri
 	if choice == (domain.ModelChoice{}) {
 		return choice, nil
 	}
-	s, err := engine.Store.ModelSelection("", choice)
+	s, err := engine.Store.ModelSelection(false, choice)
 	if err != nil {
 		return choice, err
 	}
@@ -220,13 +190,13 @@ func (engine *Engine) personalModelDefault(policy ModelPresetPolicy, userID stri
 	return choice, nil
 }
 
-func (engine *Engine) resolveScopedChoice(scope, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
-	return engine.resolveScopedChoiceWithDefaults(scope, userID, choice, role, true)
+func (engine *Engine) resolveChoice(userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
+	return engine.resolveChoiceWithDefaults(userID, choice, role, true)
 }
 
-func (engine *Engine) resolveScopedChoiceWithDefaults(scope, userID string, choice domain.ModelChoice, role string, allowPrivateDefault bool) (domain.ModelChoice, error) {
+func (engine *Engine) resolveChoiceWithDefaults(userID string, choice domain.ModelChoice, role string, allowPrivateDefault bool) (domain.ModelChoice, error) {
 	if choice == (domain.ModelChoice{}) {
-		defaults, err := engine.effectiveModelDefaults(scope, userID, allowPrivateDefault)
+		defaults, err := engine.effectiveModelDefaults(userID, allowPrivateDefault)
 		if err != nil {
 			return choice, err
 		}
@@ -235,16 +205,13 @@ func (engine *Engine) resolveScopedChoiceWithDefaults(scope, userID string, choi
 			choice = defaults.Approver
 		}
 	}
-	if !validModelScope(scope) {
-		return choice, errors.New("invalid model scope")
-	}
 	if choice.ProviderID == "" || choice.ModelID == "" {
-		policy, err := engine.storedModelPresetPolicy(scope)
+		policy, err := engine.Store.ModelPolicy()
 		if err != nil {
 			return choice, err
 		}
 		if policy.Configured {
-			return choice, errors.New("an administrator must set a default model for this type of conversation")
+			return choice, errors.New("an administrator must set a default model for conversations")
 		}
 		defaults, err := engine.ModelDefaults()
 		if err != nil {
@@ -265,7 +232,7 @@ func (engine *Engine) resolveScopedChoiceWithDefaults(scope, userID string, choi
 		}
 		choice = configured
 	}
-	return engine.selectModel(scope, userID, choice, role)
+	return engine.selectModel(true, userID, choice, role)
 }
 
 func (engine *Engine) recordModelChoice(record domain.Agent) (domain.ModelChoice, error) {
@@ -273,7 +240,7 @@ func (engine *Engine) recordModelChoice(record domain.Agent) (domain.ModelChoice
 	if err != nil {
 		return domain.ModelChoice{}, err
 	}
-	return engine.resolveScopedChoice(modelScope(record), ownerID, agentModelChoice(record), record.Role)
+	return engine.resolveChoice(ownerID, agentModelChoice(record), record.Role)
 }
 
 func (engine *Engine) providerOwner(providerID string) (string, error) {

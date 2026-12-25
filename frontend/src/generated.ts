@@ -496,6 +496,7 @@ export type ModelPresetPolicy = {
   configured: boolean;
   defaults: ModelDefaults;
   presets: Array<ModelChoice>;
+  revision: number;
 };
 export type ModelProvider = {
   id: string;

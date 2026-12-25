@@ -1247,6 +1247,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "identity" => forms::account::edit_identity(forms::account::identity_form(&value)),
         "rename" => actions::rename(forms::text(&value, "id"), forms::text(&value, "name")),
         "metadata" => models::metadata(&value),
+        "model-releases" | "model-defaults" => models::releases::open(mode == "model-defaults"),
         "model-choice" => models::choose(value),
         "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
         "model-policy" => providers::policy(value["id"].clone()),

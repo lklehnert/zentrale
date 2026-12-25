@@ -4,6 +4,7 @@ package datastore
 #cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 char *zentrale_storage(void);
+char *zentrale_consolidate_models(_GoString_ snapshot);
 void zentrale_free(char *);
 */
 import "C"
@@ -16,6 +17,7 @@ import (
 )
 
 type schemaPlan struct {
+	PreviousPolicy                                                   string
 	PublishModels, CatalogReady, Estimate                            string
 	KeyList, KeyUsage                                                string
 	Application, Version                                             int
@@ -82,6 +84,11 @@ func initializeSchema(db *sql.DB) error {
 	if _, err := tx.Exec(upgrade.Before + layout.DDL + upgrade.After); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
+	if version >= 2 && version < 12 {
+		if err := importReleases(tx, "v11:"); err != nil {
+			return err
+		}
+	}
 	if version != layout.Version {
 		if err := checkTables(tx, layout.Version); err != nil {
 			return err
@@ -91,6 +98,24 @@ func initializeSchema(db *sql.DB) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// Use the last live policy at upgrade, never a previously archived grant.
+func importReleases(tx *sql.Tx, prefix string) error {
+	var snapshot string
+	if err := tx.QueryRow(layout.PreviousPolicy, prefix).Scan(&snapshot); err != nil {
+		return err
+	}
+	merged := C.zentrale_consolidate_models(snapshot)
+	if merged == nil {
+		return fmt.Errorf("invalid model policy")
+	}
+	defer C.zentrale_free(merged)
+	if data := C.GoString(merged); data != "" {
+		_, err := tx.Exec(publishReleases, data)
+		return err
+	}
+	return nil
 }
 
 // Ask the linked SQLite library to canonicalize the current DDL once.

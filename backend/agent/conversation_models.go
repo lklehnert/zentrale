@@ -31,7 +31,7 @@ func (engine *Engine) codexReviewer(record domain.Agent, providerID string) (dom
 				override = agentModelChoice(reviewer)
 			}
 		} else {
-			defaults, e := engine.EffectiveModelDefaults(modelScope(record), owner)
+			defaults, e := engine.EffectiveModelDefaults(owner)
 			if e != nil {
 				return domain.ModelChoice{}, e
 			}
@@ -41,7 +41,7 @@ func (engine *Engine) codexReviewer(record domain.Agent, providerID string) (dom
 	// A conversation override (including an explicit reset) takes precedence.
 	// Recheck grants before reusing a saved model after a policy change.
 	if override.ProviderID == providerID && override.ModelID != "" {
-		if choice, err := engine.resolveScopedChoice(modelScope(record), owner, override, "approver"); err == nil {
+		if choice, err := engine.resolveChoice(owner, override, "approver"); err == nil {
 			return choice, nil
 		}
 	}
@@ -94,7 +94,7 @@ func (engine *Engine) SetConversationModel(agentID, role string, choice domain.M
 		if err != nil {
 			return err
 		}
-		choice, err = engine.resolveScopedChoice(modelScope(target), owner, choice, role)
+		choice, err = engine.resolveChoice(owner, choice, role)
 		if err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (engine *Engine) SetConversationModel(agentID, role string, choice domain.M
 	if err != nil {
 		return err
 	}
-	choice, err = engine.resolveScopedChoice(modelScope(target), owner, choice, role)
+	choice, err = engine.resolveChoice(owner, choice, role)
 	if err != nil {
 		return err
 	}

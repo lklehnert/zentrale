@@ -17,7 +17,7 @@ func TestRevokedModelPresetStopsInference(t *testing.T) {
 		return providers.Result{}, nil
 	}))
 	choice := agentModelChoice(record)
-	if err := engine.SaveModelPresetPolicy(ProjectModels, ModelPresetPolicy{Presets: []domain.ModelChoice{}}); err != nil {
+	if err := engine.SaveModelPresetPolicy(ModelPresetPolicy{Presets: []domain.ModelChoice{}}); err != nil {
 		t.Fatal(err)
 	}
 	request := providers.Request{
@@ -52,14 +52,14 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 	released := choice
 	released.ReasoningLevel = "low"
 	policy := domain.ModelPresetPolicy{Configured: true, Presets: []domain.ModelChoice{released}}
-	if err := store.SaveModelPolicy(ChatModels, policy); err != nil {
+	if err := store.SaveModelPolicy(policy); err != nil {
 		t.Fatal(err)
 	}
 	check := func(user, requested, want string) {
 		t.Helper()
 		choice.ReasoningLevel = requested
 		before := store.ReadQueryCount()
-		got, err := engine.resolveScopedChoice(ChatModels, user, choice, "main")
+		got, err := engine.resolveChoice(user, choice, "main")
 		if count := store.ReadQueryCount() - before; count != 1 {
 			t.Fatalf("expected one read, got %d", count)
 		}
@@ -70,8 +70,9 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 	check("user", "", "low")
 	check("user", "high", "high")
 	check("user", "medium", "")
+	policy.Revision++
 	policy.Presets = nil
-	if err := store.SaveModelPolicy(ChatModels, policy); err != nil {
+	if err := store.SaveModelPolicy(policy); err != nil {
 		t.Fatal(err)
 	}
 	check("user", "high", "")

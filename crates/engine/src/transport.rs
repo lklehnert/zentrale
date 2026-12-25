@@ -658,6 +658,14 @@ extern "C" fn zentrale_storage() -> *mut c_char {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_consolidate_models(snapshot: Text) -> *mut c_char {
+    snapshot
+        .read()
+        .and_then(crate::models::consolidate)
+        .map_or(std::ptr::null_mut(), |s| owned(&s))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_model_policy(
     old: Text,
     change: Text,

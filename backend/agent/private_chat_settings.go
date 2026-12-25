@@ -60,7 +60,7 @@ func (engine *Engine) SavePrivateChatSettings(settings PrivateChatSettings, key 
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if settings.Model != (domain.ModelChoice{}) {
-		model, err := engine.selectModel("", "", settings.Model, "main")
+		model, err := engine.selectModel(false, "", settings.Model, "main")
 		if err != nil {
 			return settings, err
 		}

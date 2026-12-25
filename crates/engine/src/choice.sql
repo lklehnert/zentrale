@@ -1,11 +1,11 @@
 -- Project only catalog metadata. Provider credentials and the list of other
 -- grants must never cross the storage boundary during model selection.
--- ?1 provider, ?2 model, ?3 release scope (empty for installation services).
+-- ?1 provider, ?2 model, ?3 whether this is a conversation.
 SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
        coalesce(m.data,'{}'),
        CASE
          WHEN EXISTS (SELECT 1 FROM restriction) AND ?2 NOT IN permitted THEN 'this model is not enabled by an administrator'
-         WHEN s.configured AND r.model_id IS NULL
+         WHEN s.id IS NOT NULL AND r.model_id IS NULL
            THEN 'this model is not enabled for this conversation'
          ELSE ''
        END,
@@ -20,9 +20,9 @@ SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
            THEN 'selected model is not in the provider catalog; refresh available models'
          ELSE ''
        END,
-       CASE WHEN s.configured THEN r.default_effort END
+       CASE WHEN s.id IS NOT NULL THEN r.default_effort END
 FROM (SELECT 1)
 LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=?1
 LEFT JOIN catalog m ON m.provider_id=?1 AND m.model_id=?2
-LEFT JOIN model_policies s ON s.scope=?3 AND coalesce(p.owner_id,'')=''
-LEFT JOIN model_releases r ON r.scope=s.scope AND r.provider_id=?1 AND r.model_id=?2
+LEFT JOIN conversation_policy s ON ?3 AND coalesce(p.owner_id,'')=''
+LEFT JOIN released_models r ON s.id IS NOT NULL AND r.provider_id=?1 AND r.model_id=?2

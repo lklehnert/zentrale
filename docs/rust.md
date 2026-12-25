@@ -286,7 +286,7 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 11 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 12 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
@@ -317,10 +317,16 @@ catalog and its count in a single transaction. Temporary removal preserves
 manual estimates. Deleting the provider removes them. Import uses the original
 provider ID, model ID and parent together. Records with contradictory keys
 remain intact outside the active catalog.
-Model releases are unique per scope, provider and model. A default effort
-is a preference on that row. The importer preserves the original
-documents separately in `imported_settings`. An empty configured policy
-still denies access to all shared models after a restart.
+Schema 12 gives regular conversations a single model policy. Each provider
+and model pair has one default effort. Both interfaces open the same Rust
+form. A revision prevents an older form from reversing a concurrent change.
+An empty configured policy still denies access to all shared models after a
+restart. With shared workspaces present, the importer intersects the two
+previous policies, counting installation defaults for an unconfigured list.
+With both lists unconfigured it preserves inheritance. Without shared
+workspaces only the chat policy applies. Personal chat defaults continue
+to be checked against current grants. Original lists, their latest rewrite
+versions and old personal workspace overrides stay in `imported_settings`.
 At startup the server checks the application ID and schema version and
 compares stored tables against a clean in-memory copy of the Rust schema.
 It checks views, triggers and unique indexes before serving a current database.

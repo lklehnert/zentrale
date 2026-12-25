@@ -374,7 +374,7 @@ func TestCodexContinuesExistingShortChat(t *testing.T) {
 	}
 	main := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: model.ID}
 	reviewer := domain.ModelChoice{ProviderID: model.ProviderID, ModelID: "test"}
-	if err := engine.SaveModelPresetPolicy(ChatModels, ModelPresetPolicy{
+	if err := engine.SaveModelPresetPolicy(ModelPresetPolicy{
 		Presets: []domain.ModelChoice{main, reviewer}, Defaults: domain.ModelDefaults{Main: main, Approver: reviewer},
 	}); err != nil {
 		t.Fatal(err)

@@ -23,7 +23,7 @@ func (s *Server) modelPolicy(ctx context.Context, policy agent.ModelPresetPolicy
 		return nil, err
 	}
 	n := len(policy.Presets)
-	return map[string]any{"configured": policy.Configured, "presets": rows[:n],
+	return map[string]any{"revision": policy.Revision, "configured": policy.Configured, "presets": rows[:n],
 		"defaults": map[string]any{"main": rows[n], "approver": rows[n+1]}}, nil
 }
 
@@ -53,7 +53,7 @@ func (builder *schemaBuilder) selectedModelContextWindow(params graphql.ResolveP
 	modelID, _ := source["modelId"].(string)
 	owner, _ := source["chatOwnerId"].(string)
 	if providerID == "" && modelID == "" && owner != "" {
-		defaults, err := builder.server.Engine.EffectiveModelDefaults(agent.ChatModels, owner)
+		defaults, err := builder.server.Engine.EffectiveModelDefaults(owner)
 		if err != nil {
 			return nil, err
 		}
@@ -74,8 +74,8 @@ func (builder *schemaBuilder) selectedModelContextWindow(params graphql.ResolveP
 	return rows[0]["contextWindow"], nil
 }
 
-func (server *Server) selectableModelPresets(scope string, user domain.User) ([]domain.ModelChoice, error) {
-	policy, err := server.Engine.ModelPresetPolicy(scope)
+func (server *Server) selectableModelPresets(user domain.User) ([]domain.ModelChoice, error) {
+	policy, err := server.Engine.ModelPresetPolicy()
 	if err != nil || policy.Configured {
 		return policy.Presets, err
 	}
@@ -92,8 +92,8 @@ func (server *Server) selectableModelPresets(scope string, user domain.User) ([]
 	return presets, nil
 }
 
-func (server *Server) requireSelectableModel(scope string, user domain.User, projectID string, choices ...domain.ModelChoice) error {
-	presets, err := server.selectableModelPresets(scope, user)
+func (server *Server) requireSelectableModel(user domain.User, projectID string, choices ...domain.ModelChoice) error {
+	presets, err := server.selectableModelPresets(user)
 	if err != nil {
 		return err
 	}
@@ -136,12 +136,12 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 		Type: builder.output(policyType),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			user := state(params.Context).user
-			presets, err := server.selectableModelPresets(agent.ChatModels, user)
+			presets, err := server.selectableModelPresets(user)
 			if err != nil {
 				return nil, err
 			}
 
-			defaults, err := server.Engine.EffectiveModelDefaults(agent.ChatModels, user.ID)
+			defaults, err := server.Engine.EffectiveModelDefaults(user.ID)
 			if defaults.Main.ModelID != "" && !agent.Released(presets, defaults.Main) {
 				presets = append([]domain.ModelChoice{defaults.Main}, presets...)
 			}
@@ -149,16 +149,16 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 		}),
 	}
 	queries["modelPresetPolicy"] = &graphql.Field{
-		Type: builder.output(policyType), Args: gitStringArgs("scope"),
+		Type: builder.output(policyType),
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			policy, err := server.Engine.ModelPresetPolicy(params.Args["scope"].(string))
+			policy, err := server.Engine.ModelPresetPolicy()
 			return server.modelPolicy(params.Context, policy, err)
 		}),
 	}
 	queries["personalModelDefaults"] = &graphql.Field{
-		Type: builder.output(defaultsType), Args: gitStringArgs("scope"),
+		Type: builder.output(defaultsType),
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			defaults, err := server.Engine.PersonalModelDefaults(params.Args["scope"].(string), state(params.Context).user.ID)
+			defaults, err := server.Engine.PersonalModelDefaults(state(params.Context).user.ID)
 			return server.modelDefaults(params.Context, defaults, err)
 		}),
 	}
@@ -166,15 +166,11 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 		Type: graphql.NewList(builder.output(choiceType)), Args: gitStringArgs("agentId"),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			id := params.Args["agentId"].(string)
-			record, _, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, "")
+			_, _, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, "")
 			if err != nil {
 				return nil, errProjectUnavailable
 			}
-			scope := agent.ProjectModels
-			if record.ChatOwnerID != "" {
-				scope = agent.ChatModels
-			}
-			presets, err := server.selectableModelPresets(scope, state(params.Context).user)
+			presets, err := server.selectableModelPresets(state(params.Context).user)
 			if err != nil || presets == nil {
 				return nil, err
 			}
@@ -196,7 +192,8 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 	mutations["setModelPresetPolicy"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{
-			"scope":    {Type: graphql.NewNonNull(graphql.String)},
+
+			"revision": {Type: graphql.NewNonNull(graphql.Int)},
 			"presets":  {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.input(choiceType))))},
 			"defaults": {Type: graphql.NewNonNull(builder.input(defaultsType))},
 		},
@@ -209,14 +206,14 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			if err != nil {
 				return false, err
 			}
-			err = server.Engine.SaveModelPresetPolicy(params.Args["scope"].(string), agent.ModelPresetPolicy{Presets: presets, Defaults: defaults})
+			err = server.Engine.SaveModelPresetPolicy(agent.ModelPresetPolicy{Revision: params.Args["revision"].(int), Presets: presets, Defaults: defaults})
 			return err == nil, err
 		}),
 	}
 	mutations["setPersonalModelDefaults"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{
-			"scope":    {Type: graphql.NewNonNull(graphql.String)},
+
 			"defaults": {Type: graphql.NewNonNull(builder.input(defaultsType))},
 		},
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
@@ -224,7 +221,7 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 			if err != nil {
 				return false, err
 			}
-			err = server.Engine.SavePersonalModelDefaults(params.Args["scope"].(string), state(params.Context).user.ID, defaults)
+			err = server.Engine.SavePersonalModelDefaults(state(params.Context).user.ID, defaults)
 			return err == nil, err
 		}),
 	}

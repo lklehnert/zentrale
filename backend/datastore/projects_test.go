@@ -686,7 +686,7 @@ func TestNoProjectRightsSurviveMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.db.Exec(previousRecipients + `
+	_, err = store.db.Exec(previousPolicies + previousRecipients + `
         INSERT INTO imported_settings VALUES ('historical-recipients','[["live","revoked","editor"]]');
         INSERT INTO shared_workspaces(kind,id,data) VALUES
           ('project','empty','{"id":"empty","ownerId":"owner"}'),

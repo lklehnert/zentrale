@@ -160,19 +160,28 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	checkGoal("cancelled")
 	reject(&bob, `mutation($id:String!){createAgent(projectId:$id,name:"Child"){id}}`, variables)
 
-	for _, method := range []string{http.MethodHead, http.MethodGet} {
-		request, err := http.NewRequest(method, admin.server.URL+"/side/"+chat["id"].(string), nil)
+	for _, probe := range []struct {
+		client *http.Client
+		method string
+		want   int
+	}{
+		{bob.client, http.MethodHead, http.StatusNoContent},
+		{bob.client, http.MethodGet, http.StatusUpgradeRequired},
+		{admin.client, http.MethodHead, http.StatusNotFound},
+		{admin.client, http.MethodGet, http.StatusNotFound},
+	} {
+		request, err := http.NewRequest(probe.method, admin.server.URL+"/side/"+chatID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-
-		response, err := bob.client.Do(request)
+		request.Header.Set("Origin", admin.server.URL)
+		response, err := probe.client.Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
 		response.Body.Close()
-		if response.StatusCode != http.StatusNotFound {
-			t.Errorf("%s short-chat side endpoint returned %d, want 404", method, response.StatusCode)
+		if response.StatusCode != probe.want {
+			t.Errorf("%s side endpoint returned %d, want %d", probe.method, response.StatusCode, probe.want)
 		}
 	}
 

@@ -100,22 +100,41 @@ CREATE TABLE IF NOT EXISTS model_estimates (
     PRIMARY KEY(provider_id,model_id)
 ) WITHOUT ROWID, STRICT;
 
--- An empty configured policy revokes access. Missing policy means inherit.
--- The original imported document is retained only for lossless recovery.
-CREATE TABLE IF NOT EXISTS model_policies (
-    scope TEXT PRIMARY KEY CHECK(scope IN ('chat','project')),
-    configured INTEGER NOT NULL CHECK(configured IN (0,1)),
+-- A missing row inherits installation defaults. A row with no released
+-- models denies all global conversation models, even after a restart.
+CREATE TABLE IF NOT EXISTS conversation_policy (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    revision INTEGER NOT NULL CHECK(revision>0),
     defaults TEXT NOT NULL CHECK(json_valid(defaults) AND json_type(defaults)='object')
 ) STRICT;
-CREATE TABLE IF NOT EXISTS model_releases (
-    scope TEXT NOT NULL REFERENCES model_policies(scope) ON DELETE CASCADE,
-    position INTEGER NOT NULL CHECK(position>=0),
+CREATE TABLE IF NOT EXISTS released_models (
     provider_id TEXT NOT NULL CHECK(provider_id<>''),
     model_id TEXT NOT NULL CHECK(model_id<>''),
     default_effort TEXT NOT NULL,
-    PRIMARY KEY(scope,provider_id,model_id),
-    UNIQUE(scope,position)
-) STRICT;
+    position INTEGER NOT NULL UNIQUE CHECK(position>=0),
+    PRIMARY KEY(provider_id,model_id)
+) WITHOUT ROWID, STRICT;
+
+CREATE VIEW IF NOT EXISTS release_policy AS
+    SELECT json_object('revision',revision,'defaults',json(defaults),'configured',json('true'),'presets',json((
+        SELECT json_group_array(json_object(
+            'providerId',provider_id,'modelId',model_id,'reasoningLevel',default_effort) ORDER BY position)
+        FROM released_models))) AS data
+    FROM conversation_policy;
+CREATE TRIGGER IF NOT EXISTS publish_releases INSTEAD OF INSERT ON release_policy BEGIN
+    SELECT CASE WHEN json_type(new.data,'$.configured') IS NOT 'true'
+        OR json_type(new.data,'$.presets') NOT IN ('array','null')
+        THEN raise(ABORT,'invalid release policy') END;
+    SELECT CASE WHEN coalesce(new.data->>'revision',0) IS NOT
+        coalesce((SELECT revision FROM conversation_policy),0)
+        THEN raise(ABORT,'model releases changed, reopen the form') END;
+    INSERT INTO conversation_policy VALUES(1,1,new.data->'defaults')
+        ON CONFLICT(id) DO UPDATE SET revision=revision+1,defaults=excluded.defaults;
+    DELETE FROM released_models;
+    INSERT INTO released_models
+        SELECT value->>'providerId',value->>'modelId',coalesce(value->>'reasoningLevel',''),key
+        FROM json_each(new.data,'$.presets') WHERE type<>'null';
+END;
 
 -- Old encodings are preserved for auditing, never consulted for authorization.
 CREATE TABLE IF NOT EXISTS imported_settings (

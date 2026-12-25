@@ -6,11 +6,6 @@ export type ModelSelection = Pick<
   "providerId" | "modelId" | "reasoningLevel"
 >;
 
-export type ModelSelections = {
-  main: ModelSelection;
-  approver: ModelSelection;
-};
-
 export function modelSelectionKey(choice: ModelSelection) {
   return choice.modelId
     ? JSON.stringify([choice.providerId, choice.modelId])

@@ -131,7 +131,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 				return nil, err
 			}
 			choice := domain.ModelChoice{ProviderID: provider.ID, ModelID: params.Args["modelId"].(string)}
-			s, err := server.Store.ModelSelection("", choice)
+			s, err := server.Store.ModelSelection(false, choice)
 			if err != nil || s.Denied != "" || s.Model.ID == "" {
 				return nil, err
 			}
@@ -155,7 +155,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 				defaults, err := server.Engine.EffectiveProjectModelDefaults(project.Owner(), user.ID)
 				return server.modelDefaults(params.Context, defaults, err)
 			}
-			defaults, err := server.Engine.EffectiveModelDefaults(agent.ProjectModels, user.ID)
+			defaults, err := server.Engine.EffectiveModelDefaults(user.ID)
 			return server.modelDefaults(params.Context, defaults, err)
 		}),
 	}
@@ -307,11 +307,7 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 			if err := server.Store.Load("agent", id, &record); err != nil {
 				return false, err
 			}
-			scope := agent.ProjectModels
-			if record.ChatOwnerID != "" {
-				scope = agent.ChatModels
-			}
-			if err := server.requireSelectableModel(scope, state(params.Context).user, record.ProjectID, choice); err != nil {
+			if err := server.requireSelectableModel(state(params.Context).user, record.ProjectID, choice); err != nil {
 				return false, err
 			}
 			err = server.Engine.SetConversationModel(id, params.Args["role"].(string), choice)
@@ -428,7 +424,7 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 			if err != nil {
 				return nil, err
 			}
-			if err := server.requireSelectableModel(agent.ProjectModels, state(params.Context).user, params.Args["projectId"].(string), mainChoice, approverChoice); err != nil {
+			if err := server.requireSelectableModel(state(params.Context).user, params.Args["projectId"].(string), mainChoice, approverChoice); err != nil {
 				return nil, err
 			}
 

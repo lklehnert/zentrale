@@ -45,7 +45,7 @@ func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
 	defer engine.configMu.Unlock()
 
 	var err error
-	defaults.Main, err = engine.selectModel("", "", defaults.Main, "main")
+	defaults.Main, err = engine.selectModel(false, "", defaults.Main, "main")
 	if err != nil {
 		return err
 	}
@@ -59,11 +59,11 @@ func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
 	return nil
 }
 
-func (engine *Engine) selectModel(scope, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
+func (engine *Engine) selectModel(conversation bool, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
 	if choice.ProviderID == "" || choice.ModelID == "" {
 		return choice, errors.New("select a provider and one of its discovered models")
 	}
-	selection, err := engine.Store.ModelSelection(scope, choice)
+	selection, err := engine.Store.ModelSelection(conversation, choice)
 	if err != nil {
 		return choice, err
 	}
@@ -74,7 +74,7 @@ func (engine *Engine) selectModel(scope, userID string, choice domain.ModelChoic
 }
 
 func (engine *Engine) globalModel(choice domain.ModelChoice) (domain.LanguageModel, error) {
-	s, err := engine.Store.ModelSelection("", choice)
+	s, err := engine.Store.ModelSelection(false, choice)
 	if err != nil {
 		return domain.LanguageModel{}, err
 	}
@@ -90,7 +90,7 @@ func (engine *Engine) normalizeReasoning(choice domain.ModelChoice, role string)
 	if choice.ProviderID == "" || choice.ModelID == "" {
 		return choice, nil
 	}
-	s, err := engine.Store.ModelSelection("", choice)
+	s, err := engine.Store.ModelSelection(false, choice)
 	if err != nil {
 		return choice, err
 	}
@@ -109,7 +109,7 @@ func (engine *Engine) inferenceConfiguration(ctx context.Context, agentRecord do
 	}
 
 	// Refreshing credentials can take long enough for an administrator to revoke access.
-	s, err := engine.Store.ModelSelection(modelScope(agentRecord), choice)
+	s, err := engine.Store.ModelSelection(true, choice)
 	if err != nil {
 		return inferenceConfig{}, err
 	}

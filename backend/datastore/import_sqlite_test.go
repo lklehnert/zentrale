@@ -19,6 +19,22 @@ import (
 var priorDDL string
 
 // Older rewrite fixtures start with the live DDL and undo selected changes.
+const previousPolicies = `DROP VIEW release_policy; DROP TABLE released_models; DROP TABLE conversation_policy;
+CREATE TABLE IF NOT EXISTS model_policies (
+    scope TEXT PRIMARY KEY CHECK(scope IN ('chat','project')),
+    configured INTEGER NOT NULL CHECK(configured IN (0,1)),
+    defaults TEXT NOT NULL CHECK(json_valid(defaults) AND json_type(defaults)='object')
+) STRICT;
+CREATE TABLE IF NOT EXISTS model_releases (
+    scope TEXT NOT NULL REFERENCES model_policies(scope) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position>=0),
+    provider_id TEXT NOT NULL CHECK(provider_id<>''),
+    model_id TEXT NOT NULL CHECK(model_id<>''),
+    default_effort TEXT NOT NULL,
+    PRIMARY KEY(scope,provider_id,model_id),
+    UNIQUE(scope,position)
+) STRICT;`
+
 const previousRecipients = `CREATE TABLE conversation_recipients (
     group_id TEXT NOT NULL CHECK(group_id<>''),
     user_id TEXT NOT NULL CHECK(user_id<>''),
@@ -26,7 +42,7 @@ const previousRecipients = `CREATE TABLE conversation_recipients (
     PRIMARY KEY(group_id,user_id)
 ) STRICT, WITHOUT ROWID;`
 
-const previousAccounts = "ALTER TABLE users ADD COLUMN can_create_projects INTEGER NOT NULL DEFAULT 0 CHECK(can_create_projects IN (0,1));"
+const previousAccounts = previousPolicies + "ALTER TABLE users ADD COLUMN can_create_projects INTEGER NOT NULL DEFAULT 0 CHECK(can_create_projects IN (0,1));"
 
 func priorDatabase(t *testing.T, extra string) (string, string) {
 	t.Helper()
@@ -335,9 +351,13 @@ func TestImportModelPolicies(t *testing.T) {
         {"providerId":"q","modelId":"m","reasoningLevel":"medium"}],
         "defaults":{"main":{"providerId":"p","modelId":"m","reasoningLevel":"high"},
         "approver":{"providerId":"p","modelId":"m","reasoningLevel":"low"}}, "extra":42 } `
+	const shared = `{"configured":true,"presets":[
+        {"providerId":"p","modelId":"m","reasoningLevel":"low"},
+        {"providerId":"q","modelId":"m"},
+        {"providerId":"q","modelId":"additional"}]}`
 	src, dst := priorDatabase(t, `INSERT INTO settings VALUES
         ('model_presets:chat','`+original+`'),
-        ('model_presets:project','{"configured":true,"presets":[]}');`)
+        ('model_presets:project','`+shared+`');`)
 	if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
 		t.Fatal(err)
 	}
@@ -350,18 +370,20 @@ func TestImportModelPolicies(t *testing.T) {
 	reviewer := primary
 	reviewer.ReasoningLevel = "low"
 	expect := domain.ModelPresetPolicy{
+		Revision:   1,
 		Configured: true,
 		Presets:    []domain.ModelChoice{primary, {ProviderID: "q", ModelID: "m", ReasoningLevel: "medium"}},
 		Defaults:   domain.ModelDefaults{Main: primary, Approver: reviewer},
 	}
 	check := func() {
 		t.Helper()
-		actual, err := s.ModelPolicy("chat")
+		actual, err := s.ModelPolicy()
 		if err != nil || !reflect.DeepEqual(actual, expect) {
 			t.Fatal("grants changed", actual, err)
 		}
-		if project, err := s.ModelPolicy("project"); err != nil || !project.Configured || project.Presets == nil || len(project.Presets) != 0 {
-			t.Fatal("empty grant lost", project, err)
+		var archived string
+		if err := s.db.QueryRow("SELECT value FROM imported_settings WHERE name='model_presets:project'").Scan(&archived); err != nil || archived != shared {
+			t.Fatal("original workspace policy lost", archived, err)
 		}
 	}
 	check()
@@ -371,15 +393,16 @@ func TestImportModelPolicies(t *testing.T) {
 	bad := expect
 	bad.Defaults.Main = reviewer
 	bad.Presets = append(bad.Presets, reviewer)
-	if err := s.SaveModelPolicy("chat", bad); err == nil {
+	if err := s.SaveModelPolicy(bad); err == nil {
 		t.Fatal("duplicate provider/model accepted")
 	}
 	check()
 	expect.Presets = []domain.ModelChoice{}
 	expect.Defaults = domain.ModelDefaults{}
-	if err := s.SaveModelPolicy("chat", expect); err != nil {
+	if err := s.SaveModelPolicy(expect); err != nil {
 		t.Fatal(err)
 	}
+	expect.Revision++
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -392,6 +415,57 @@ func TestImportModelPolicies(t *testing.T) {
 	var raw string
 	if err := s.db.QueryRow("SELECT value FROM imported_settings WHERE name='model_presets:chat'").Scan(&raw); err != nil || raw != original {
 		t.Fatal("lost original policy", err)
+	}
+}
+
+func TestPolicyUpgradeCannotReinstateARevokedModel(t *testing.T) {
+	for _, v11 := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "prior.sqlite")
+		const chat = `{"configured":true,"presets":[{"providerId":"a","modelId":"b"}]}`
+		const denied = `{"configured":true,"presets":[]}`
+		if v11 {
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = s.db.Exec(previousPolicies + `
+              INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','old','{"id":"old"}');
+              INSERT INTO imported_settings VALUES ('model_presets:project','` + chat + `');
+              INSERT INTO model_policies VALUES ('chat',1,'{}'),('project',1,'{}');
+              INSERT INTO model_releases VALUES ('chat',0,'a','b','low');
+              INSERT INTO settings VALUES ('model_defaults:project:u','old');
+              PRAGMA user_version=11;`)
+			s.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			src, dst := priorDatabase(t, `INSERT INTO settings VALUES
+                ('model_presets:chat','`+chat+`'),('model_presets:project','`+denied+`'),
+                ('model_defaults:project:u','old');`)
+			if _, err := ImportSQLite(t.Context(), src, dst); err != nil {
+				t.Fatal(err)
+			}
+			path = dst
+		}
+		for range 2 {
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := s.ModelPolicy()
+			if err != nil || !current.Configured || len(current.Presets) != 0 {
+				t.Fatal("empty policy widened", v11, current, err)
+			}
+			if key, err := s.Setting("model_defaults:project:u"); err != nil || key != "" {
+				t.Fatal(key, err)
+			}
+			var archived string
+			if err = s.db.QueryRow("SELECT value FROM imported_settings WHERE name='model_defaults:project:u'").Scan(&archived); err != nil || archived != "old" {
+				t.Fatal("lost personal setting", err)
+			}
+			s.Close()
+		}
 	}
 }
 
@@ -568,7 +642,7 @@ func TestModelCatalogUpgradeAndEstimateLifetime(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err = s.db.Exec("DROP TRIGGER forget_provider_models;DROP TABLE discovered_models; DROP TABLE model_estimates;INSERT INTO model_catalog" + records + "PRAGMA user_version=10"); err != nil {
+				if _, err = s.db.Exec(previousPolicies + "DROP TRIGGER forget_provider_models;DROP TABLE discovered_models; DROP TABLE model_estimates;INSERT INTO model_catalog" + records + "PRAGMA user_version=10"); err != nil {
 					t.Fatal(err)
 				}
 				s.Close()
@@ -582,7 +656,7 @@ func TestModelCatalogUpgradeAndEstimateLifetime(t *testing.T) {
 			choice := domain.ModelChoice{ProviderID: provider, ModelID: "chat:2"}
 			check := func(name string) {
 				t.Helper()
-				selection, err := s.ModelSelection("", choice)
+				selection, err := s.ModelSelection(false, choice)
 				m := selection.Model
 				if err != nil || m.ID != choice.ModelID || m.Name != name || m.ContextWindow != 65536 || !m.PricesKnown || !m.MetadataEstimated || m.InputPrice != 0.00125 {
 					t.Fatal("estimate not scoped to the model", selection, err)

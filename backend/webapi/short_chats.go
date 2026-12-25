@@ -122,7 +122,7 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 			}
 
 			user := state(params.Context).user
-			if err := server.requireSelectableModel(agent.ChatModels, user, "", choice); err != nil {
+			if err := server.requireSelectableModel(user, "", choice); err != nil {
 				return nil, err
 			}
 

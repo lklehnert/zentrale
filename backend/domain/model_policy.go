@@ -15,6 +15,7 @@ import (
 )
 
 type ModelPresetPolicy struct {
+	Revision   int           `json:"revision"`
 	Configured bool          `json:"configured"`
 	Presets    []ModelChoice `json:"presets"`
 	Defaults   ModelDefaults `json:"defaults"`

@@ -55,12 +55,21 @@ server before starting its replacement. In Coolify, select **Consistent name
 (no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
 [original SQLite format](#migrate-an-existing-sqlite-installation) or
 [DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
-on schema 11. Databases created by schemas 2 through 10 on the rewrite branch upgrade
+on schema 12. Databases created by schemas 2 through 11 on the rewrite branch upgrade
 automatically in one transaction. Existing conversation grants remain in effect.
 Invitations without an associated chat are archived. To share again, open a
 conversation and use `/share`. The new defaults store one execution target,
 the retention period and the VM lifetime. Import retains the original settings
 for comparison and rejects conflicting execution targets.
+
+**Check model releases after import.** Regular conversations share one list.
+Installations without shared workspaces retain their chat releases. If old
+workspaces exist and either list was configured, the importer keeps the
+intersection. An unconfigured list contributes the installation defaults.
+A previously blocked model stays blocked. In **Modellfreigaben und Standards**,
+review the resulting list and select a default if the old one was excluded.
+Saved conversations keep their model IDs. The server checks authorization
+before the next request.
 
 Agent commands and VMs still run on your configured SSH machines. The Zentrale
 container needs neither privileged mode nor the Docker socket. Additional server

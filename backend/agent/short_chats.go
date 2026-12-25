@@ -45,7 +45,7 @@ func (engine *Engine) CreateShortChatWithModel(ownerID, name string, choice doma
 			return domain.Agent{}, errors.New("select a model")
 		}
 
-		choice, err = engine.resolveScopedChoice(ChatModels, owner.ID, choice, "main")
+		choice, err = engine.resolveChoice(owner.ID, choice, "main")
 		if err != nil {
 			return domain.Agent{}, err
 		}
