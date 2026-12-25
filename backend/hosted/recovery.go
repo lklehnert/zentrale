@@ -37,7 +37,7 @@ func (client *Client) RecoverPredictions(ctx context.Context) {
 		for _, row := range rows {
 			id, _ := row["id"].(string)
 			var receipt pendingPrediction
-			if client.store.Load(predictionResource, id, &receipt) == nil && receipt.Owner != client.owner && slug.MatchString(id) && receipt.ID == id {
+			if client.store.Load(predictionResource, id, &receipt) == nil && receipt.Owner != client.owner && slug(id) && receipt.ID == id {
 				pending = append(pending, receipt)
 			}
 		}

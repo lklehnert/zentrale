@@ -3,6 +3,7 @@ use crate::browser::{post, window};
 use forms::{load, rows, text};
 use settings::pick;
 use wasm_bindgen_futures::spawn_local;
+use zentrale_engine::provider::hosted;
 use zentrale_engine::provider::{PROFILES, Transport, profile};
 
 const PROVIDERS:&str = "query($personal:Boolean!){
@@ -149,7 +150,7 @@ fn edit(owner: &str, item: &Value) {
                 if url.is_empty() { p.endpoint } else { url },
             );
         }
-        if !matches!(p.id, "modal" | "fal" | "replicate") {
+        if !hosted(p.id) {
             form = form.note(models::trust(p.id).0);
         }
         let label = if p.id == "modal" {
@@ -195,7 +196,7 @@ fn edit(owner: &str, item: &Value) {
             &billing,
         );
     }
-    if p.transport == Transport::Direct && !matches!(p.id, "modal" | "fal" | "replicate") {
+    if p.transport == Transport::Direct && !hosted(p.id) {
         form = form.select(
             "input.responsesTransport",
             "Transport",

@@ -658,7 +658,7 @@ extern "C" fn zentrale_stream_new() -> *mut Stream {
 }
 #[no_mangle]
 extern "C" fn zentrale_stream_free(stream: *mut Stream) {
-    // SAFETY: readProviderStream defers a single release of its private handle.
+    // SAFETY: ReadStream defers a single release of its private handle.
     if !stream.is_null() {
         unsafe {
             drop(Box::from_raw(stream));
@@ -673,16 +673,54 @@ extern "C" fn zentrale_stream_line(
     eof: bool,
 ) -> *mut c_char {
     // SAFETY: one synchronous scanner owns the stream until its deferred free.
-    let (Some(stream), Some(protocol), Some(line)) = (
-        unsafe { stream.as_mut() },
-        protocol.read().and_then(Protocol::parse),
-        line.read(),
-    ) else {
+    let (Some(stream), Some(protocol), Some(line)) =
+        (unsafe { stream.as_mut() }, protocol.read(), line.read())
+    else {
         return owned(r#"{"error":"invalid provider stream event"}"#);
     };
-    stream
-        .line(protocol, (!eof).then_some(line))
-        .map_or(std::ptr::null_mut(), |v| owned(&v.to_string()))
+    let line = (!eof).then_some(line);
+    let response = if protocol == "gradio" {
+        stream.gradio(line)
+    } else if let Some(protocol) = Protocol::parse(protocol) {
+        stream.line(protocol, line)
+    } else {
+        return owned(r#"{"error":"unknown provider stream"}"#);
+    };
+    response.map_or(std::ptr::null_mut(), |v| owned(&v.to_string()))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_hosted_kind(kind: Text) -> bool {
+    kind.read().is_some_and(crate::provider::hosted)
+}
+
+#[no_mangle]
+extern "C" fn zentrale_hosted_slug(raw: Text) -> bool {
+    raw.read().is_some_and(crate::hosted::slug)
+}
+
+#[no_mangle]
+extern "C" fn zentrale_destination(operation: Text, first: Text, second: Text) -> *mut c_char {
+    use crate::hosted;
+    let reply = match (operation.read(), first.read(), second.read()) {
+        (Some("space"), Some(a), Some(b)) => hosted::space(a, b),
+        (Some("endpoint"), Some(a), Some(b)) => hosted::endpoint(a, b),
+        (Some("target"), Some(a), Some(b)) => hosted::target(a, b),
+        _ => Err("invalid inference destination"),
+    };
+    owned(
+        &reply
+            .unwrap_or_else(|error| serde_json::json!({"error":error}))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
+extern "C" fn zentrale_result(payload: Text, credential: Text, modal: bool) -> *mut c_char {
+    let Some((payload, key)) = payload.read().zip(credential.read()) else {
+        return std::ptr::null_mut();
+    };
+    crate::hosted::redact(payload, key, modal).map_or(std::ptr::null_mut(), |v| owned(&v))
 }
 
 #[no_mangle]

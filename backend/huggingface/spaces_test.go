@@ -101,3 +101,22 @@ func TestSpaceTargetRejectsCredentialsPathsAndExternalHosts(t *testing.T) {
 		t.Fatal("invalid Space endpoint accepted")
 	}
 }
+
+func TestSpaceRedactsEncodedEchoes(t *testing.T) {
+	service := testService(t, func(r *http.Request) (*http.Response, error) {
+		return testResponse(r, http.StatusOK, `{"type":"user","name":"writer"}`), nil
+	})
+	if _, err := service.Connect(t.Context(), testToken); err != nil {
+		t.Fatal(err)
+	}
+	service.spaceClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPost {
+			return testResponse(r, http.StatusOK, `{"event_id":"test"}`), nil
+		}
+		return testResponse(r, http.StatusOK, "event: complete\ndata: [\"Bearer \\u0068"+testToken[1:]+"\"]\n\n"), nil
+	})
+	result, err := service.RewriteInSpace(t.Context(), "https://team-writer.hf.space", "predict", "test", "writer")
+	if err != nil || result != "Bearer [redacted]" {
+		t.Fatal("unredacted or missing result", err)
+	}
+}

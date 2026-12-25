@@ -18,7 +18,7 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub fn line(&mut self, protocol: Protocol, line: Option<&str>) -> Option<Value> {
+    fn event(&mut self, line: Option<&str>) -> Option<(String, String)> {
         match line.map(|s| s.trim_start_matches('\u{feff}')) {
             Some("") | None => (),
             Some(s) => {
@@ -33,8 +33,43 @@ impl Stream {
                 return None;
             }
         }
-        let name = std::mem::take(&mut self.event);
-        let data = std::mem::take(&mut self.data);
+        Some((
+            std::mem::take(&mut self.event),
+            std::mem::take(&mut self.data),
+        ))
+    }
+
+    pub fn gradio(&mut self, line: Option<&str>) -> Option<Value> {
+        let (name, data) = self.event(line)?;
+        if line.is_none() {
+            return Some(interrupted());
+        }
+        match name.as_str() {
+            "complete" => Some(
+                match serde_json::from_str::<Value>(&data)
+                    .ok()
+                    .and_then(|v| v.get(0).cloned())
+                {
+                    Some(output)
+                        if output.is_string()
+                            || output
+                                .as_array()
+                                .is_some_and(|items| items.iter().all(Value::is_string)) =>
+                    {
+                        json!({"result":output})
+                    }
+                    _ => json!({"error":"the Gradio endpoint returned no compatible text result"}),
+                },
+            ),
+            "error" => Some(
+                json!({"error":"the Gradio Space could not finish. Check the endpoint and ZeroGPU quota"}),
+            ),
+            _ => None,
+        }
+    }
+
+    pub fn line(&mut self, protocol: Protocol, line: Option<&str>) -> Option<Value> {
+        let (name, data) = self.event(line)?;
         let eof = line.is_none();
         if data == "[DONE]" || data.is_empty() {
             return (eof || !data.is_empty()).then(|| self.end(protocol, false));
@@ -188,6 +223,29 @@ fn interrupted() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gradio_waits_for_a_complete_event_and_never_relays_errors() {
+        let mut s = Stream::default();
+        for line in [
+            "event: generating",
+            r#"data: ["partial"]"#,
+            "",
+            "event: heartbeat",
+            "",
+            "event: complete",
+            r#"data: [["a","#,
+            r#"data: "b"],123]"#,
+        ] {
+            assert!(s.gradio(Some(line)).is_none());
+        }
+        assert_eq!(s.gradio(Some("")).unwrap(), json!({"result":["a","b"]}));
+        for line in ["event: error", "data: credential"] {
+            assert!(s.gradio(Some(line)).is_none())
+        }
+        let err = s.gradio(Some("")).unwrap();
+        assert!(err["error"].is_string() && !err.to_string().contains("credential"));
+        assert_eq!(s.gradio(None).unwrap(), interrupted())
+    }
     fn stream(protocol: Protocol, events: &[Value]) -> Value {
         let mut s = Stream::default();
         for event in events {

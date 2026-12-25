@@ -15,7 +15,7 @@ const ModalHumanizer = "jialinyyzz/humanizer"
 const ModalSmaug = "abacusai/Smaug-Humanizer"
 
 func DeployModalHumanizer(ctx context.Context, credential, app, model string) (string, error) {
-	if !slug.MatchString(app) || (model != ModalHumanizer && model != ModalSmaug) {
+	if !slug(app) || (model != ModalHumanizer && model != ModalSmaug) {
 		return "", errors.New("invalid managed Modal deployment")
 	}
 	id, secret, ok := modalAPIToken(credential)
@@ -32,7 +32,7 @@ func DeployModalHumanizer(ctx context.Context, credential, app, model string) (s
 	}
 	defer client.Close()
 	environment, err := client.Environments.FromContext(ctx)
-	if err != nil || environment == nil || !slug.MatchString(environment.Name) {
+	if err != nil || environment == nil || !slug(environment.Name) {
 		return "", errors.New("could not determine the Modal environment; check the API token and workspace access")
 	}
 	state, err := os.MkdirTemp("", "zentrale-modal-")

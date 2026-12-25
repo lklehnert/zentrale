@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/url"
 	"strings"
 	"time"
 
@@ -16,30 +15,21 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/netguard"
 )
-
-func modalDestination(raw string) (environment, app, function string, err error) {
-	address, parseErr := url.Parse(raw)
-	if parseErr == nil && address.Scheme == "modal" && slug.MatchString(address.Host) &&
-		address.User == nil && !address.ForceQuery && address.RawQuery == "" && address.Fragment == "" &&
-		strings.HasPrefix(address.Path, "/") && route(strings.TrimPrefix(address.EscapedPath(), "/"), 2, 2) {
-		app, function, _ = strings.Cut(strings.TrimPrefix(address.Path, "/"), "/")
-		return address.Host, app, function, nil
-	}
-	return "", "", "", errors.New("a Modal API connection requires an environment, App name and Function name")
-}
 
 func modalAPIToken(credential string) (id, secret string, ok bool) {
 	id, secret, found := strings.Cut(strings.TrimSpace(credential), ".")
-	return id, secret, found && strings.HasPrefix(id, "ak-") && len(id) > 3 && route(id, 1, 1) &&
-		strings.HasPrefix(secret, "as-") && len(secret) > 3 && route(secret, 1, 1) && !strings.ContainsAny(id+secret, ".")
+	return id, secret, found && strings.HasPrefix(id, "ak-") && len(id) > 3 && slug(id) &&
+		strings.HasPrefix(secret, "as-") && len(secret) > 3 && slug(secret) && !strings.ContainsAny(id+secret, ".")
 }
 
 func runModalFunction(ctx context.Context, provider domain.Provider, input map[string]any) (json.RawMessage, error) {
-	environment, app, function, err := modalDestination(provider.BaseURL)
-	if err != nil {
-		return nil, err
+	dest, err := netguard.Resolve("endpoint", "modal", provider.BaseURL)
+	if err != nil || dest.Function == "" {
+		return nil, errors.New("invalid Modal API connection")
 	}
+	environment, app, function := dest.Environment, dest.App, dest.Function
 	client, err := newModalAPIClient(provider.Credential, environment)
 	if err != nil {
 		return nil, err

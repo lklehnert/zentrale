@@ -91,12 +91,16 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   the provider adapter, the native library or the database package.
 - Rust formats inference requests, decodes complete or incremental provider
   responses, filters visible text and calculates cache and token counts.
-  The four protocols share the event decoder in `stream.rs` and the
-  accounting rules in `inference.rs`. The outbound policy also selects provider
+  The four inference protocols and Gradio Spaces use the same event
+  decoder in `stream.rs`. Only a complete event releases a Gradio result.
+  The four inference protocols share accounting rules in `inference.rs`. The outbound policy also selects provider
   web tools, limits search to its command envelope and enforces provider
   retention options on both application and Codex calls. It changes review
   effort only for requests identified as guardian reviews. The host supplies bounded HTTP lines
-  and retains credentials, cancellation and error redaction. Only the SDK's authenticated
+  and handles credentials, cancellation and error diagnostics. Native
+  `hosted.rs` checks Space addresses, Modal destinations and the fal and
+  Replicate request paths. It redacts echoed credentials in decoded JSON
+  strings without reformatting unrelated values. Only the SDK's authenticated
   text fragments reach the live RedPill display. Private previews require
   an active turn on the matching private thread and socket. Every attempt
   discards its preview before Codex receives the verified result. Internal

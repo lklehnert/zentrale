@@ -17,6 +17,10 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+const ReplicateURL = "https://api.replicate.com/v1"
+const FalURL = "https://fal.run"
+const oldFalURL = "https://queue.fal.run"
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (run transportFunc) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -271,5 +275,17 @@ func TestModalUsesDelayedResultWithoutResubmitting(t *testing.T) {
 				t.Fatalf("output = %s, calls = %v, error = %v", output, calls, err)
 			}
 		})
+	}
+}
+
+func TestHostedRedactsEncodedEchoes(t *testing.T) {
+	client := New()
+	client.invokeModal = func(context.Context, domain.Provider, map[string]any) (json.RawMessage, error) {
+		return json.RawMessage(`{"cost":12345678901234567890123,"echo":["\u0061k-example","as-\u0073ensitive","ak-example.\u0061s-sensitive"]}`), nil
+	}
+	p := domain.Provider{Kind: "modal", BaseURL: "modal://main/example/run_batch", Credential: "ak-example.as-sensitive"}
+	output, err := client.Run(t.Context(), p, "", map[string]any{}, Timeout)
+	if err != nil || string(output) != `{"cost":12345678901234567890123,"echo":["[redacted]","[redacted]","[redacted]"]}` {
+		t.Fatal("unredacted echo or changed numeric result", err)
 	}
 }

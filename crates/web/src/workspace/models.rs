@@ -1,6 +1,7 @@
 use super::*;
 use crate::browser::label as tr;
 use forms::{load, rows, text};
+use zentrale_engine::provider::hosted;
 
 const SAVE: &str = "mutation($agent:String!,$role:String!,$choice:ModelChoiceInput!){
     setConversationModel(agentId:$agent,role:$role,choice:$choice)}";
@@ -243,7 +244,7 @@ fn humanizer_sources(mut data: Value) {
         .filter(|p| p["connected"] == true)
     {
         let kind = text(p, "kind");
-        let suffix = if matches!(kind, "modal" | "replicate" | "fal") {
+        let suffix = if hosted(kind) {
             "GPU"
         } else if p["modelCount"].as_u64().unwrap_or_default() > 0 {
             trust(kind).0
@@ -279,7 +280,7 @@ fn humanizer_sources(mut data: Value) {
                     .check("input.spaceBatch",tr("Textliste in einem Auftrag verarbeiten","Process a list in one job"),old["spaceBatch"]==true)
                     .check("input.useHuggingFaceAccount",tr("Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden","Use the connected Hugging Face account and its ZeroGPU quota"),old["useHuggingFaceAccount"]==true)
                     .show(|_|humanizer());
-            }else if matches!(text(p,"kind"),"modal"|"replicate"|"fal"){
+            }else if hosted(text(p,"kind")){
                 hosted_humanizer(p,&old["hosted"]);
             }else{search(p,"",json!({"role":"humanizer"}))}
         })

@@ -1,7 +1,6 @@
 package huggingface
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,28 +8,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/lklehnert/zentrale/netguard"
 )
 
-var spaceHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.hf\.space$`)
-var spaceEndpoint = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,95}$`)
 var spaceEventID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func SpaceTarget(address, endpoint string) (string, string, error) {
-	address = strings.TrimSpace(address)
-	parsed, err := url.Parse(address)
-	if err != nil || parsed.Scheme != "https" || !spaceHost.MatchString(strings.ToLower(parsed.Host)) ||
-		(parsed.EscapedPath() != "" && parsed.EscapedPath() != "/") || parsed.User != nil ||
-		parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", "", errors.New("use the HTTPS address of a Hugging Face Space ending in .hf.space")
-	}
-	endpoint = strings.TrimPrefix(strings.TrimSpace(endpoint), "/")
-	if !spaceEndpoint.MatchString(endpoint) {
-		return "", "", errors.New("enter a Gradio API endpoint name, such as predict")
-	}
-	return "https://" + strings.ToLower(parsed.Host), endpoint, nil
+	dest, err := netguard.Resolve("space", address, endpoint)
+	return dest.URL, dest.Path, err
 }
 
 // RewriteInSpace invokes a Gradio endpoint with one text input and takes its
@@ -95,16 +83,16 @@ func (service *Service) predictText(ctx context.Context, address, endpoint strin
 		return err
 	}
 	defer response.Body.Close()
-	encoded, err := readSpaceOutput(response.Body)
+	responseData, err := netguard.ReadStream[json.RawMessage](response.Body, "gradio", 128<<10, 2<<20)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
 		return err
 	}
-	if token != "" {
-		credential, _ := json.Marshal(token)
-		encoded = bytes.ReplaceAll(encoded, credential[1:len(credential)-1], []byte("[redacted]"))
+	encoded, err := netguard.FilterResult(responseData.Result, token, false)
+	if err != nil {
+		return err
 	}
 	if json.Unmarshal(encoded, output) != nil {
 		return errors.New("the Gradio endpoint returned an incompatible text result")
@@ -138,35 +126,4 @@ func (service *Service) callSpace(ctx context.Context, method, address, token st
 		return nil, fmt.Errorf("Gradio Space returned HTTP %d; check the endpoint, access and ZeroGPU quota", response.StatusCode)
 	}
 	return response, nil
-}
-
-func readSpaceOutput(body io.Reader) (json.RawMessage, error) {
-	scanner := bufio.NewScanner(io.LimitReader(body, 2*1024*1024))
-	scanner.Buffer(make([]byte, 4096), 128*1024)
-	var event string
-	var data strings.Builder
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case strings.HasPrefix(line, "event:"):
-			event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
-			data.WriteString(strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-			data.WriteByte('\n')
-		case line == "":
-			switch event {
-			case "complete":
-				var outputs []json.RawMessage
-				if json.Unmarshal([]byte(data.String()), &outputs) == nil && len(outputs) > 0 {
-					return outputs[0], nil
-				}
-				return nil, errors.New("the Gradio endpoint returned no result")
-			case "error":
-				return nil, errors.New("the Gradio Space could not finish; check the endpoint and ZeroGPU quota")
-			}
-			event = ""
-			data.Reset()
-		}
-	}
-	return nil, errors.New("the Gradio Space stream ended before returning a text result")
 }

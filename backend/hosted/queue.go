@@ -9,28 +9,25 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/netguard"
 )
 
-func (client *Client) replicate(ctx context.Context, provider domain.Provider, target string, input json.RawMessage) (_ json.RawMessage, err error) {
-	path := "/models/" + target + "/predictions"
+func (client *Client) replicate(ctx context.Context, provider domain.Provider, plan netguard.Destination, input json.RawMessage) (_ json.RawMessage, err error) {
+	path := plan.Path
 	payload := map[string]any{"input": input}
-	if deployment, ok := strings.CutPrefix(target, "deployment:"); ok {
-		path = "/deployments/" + deployment + "/predictions"
-	} else if model, version, pinned := strings.Cut(target, ":"); pinned {
+	if version := plan.Version; version != "" {
 		var modelVersion struct {
 			ID string `json:"id"`
 		}
-		if err := client.getQueue(ctx, provider, "/models/"+model+"/versions/"+version, &modelVersion); err != nil {
+		if err := client.getQueue(ctx, provider, plan.Verify, &modelVersion); err != nil {
 			return nil, err
 		}
 		if modelVersion.ID != version {
 			return nil, errors.New("Replicate could not verify the selected model version")
 		}
-		path = "/predictions"
 		payload["version"] = version
 	}
 	body, err := json.Marshal(payload)
@@ -52,7 +49,7 @@ func (client *Client) replicate(ctx context.Context, provider domain.Provider, t
 		map[string]string{"Cancel-After": strconv.Itoa(seconds) + "s"}, &response); err != nil {
 		return nil, err
 	}
-	if !slug.MatchString(response.ID) {
+	if !slug(response.ID) {
 		return nil, errors.New("Replicate returned an invalid prediction ID")
 	}
 	path = "/predictions/" + response.ID

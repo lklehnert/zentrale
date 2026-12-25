@@ -98,6 +98,10 @@ pub fn kinds() -> Value {
     )
 }
 
+pub fn hosted(kind: &str) -> bool {
+    matches!(kind, "modal" | "replicate" | "fal")
+}
+
 pub fn confidential(host: &str) -> bool {
     let host = host.strip_suffix('.').unwrap_or(host);
     host.eq_ignore_ascii_case("attested.lebrel.ai")

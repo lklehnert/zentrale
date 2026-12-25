@@ -19,9 +19,6 @@ import (
 	"github.com/lklehnert/zentrale/netguard"
 )
 
-const ReplicateURL = "https://api.replicate.com/v1"
-const FalURL = "https://fal.run"
-const oldFalURL = "https://queue.fal.run"
 const Timeout = 120 * time.Second
 
 // Includes cold queue time and a Modal gateway result lookup. The GPU
@@ -31,8 +28,6 @@ const MaxTimeout = 10 * time.Minute
 const MaxInput = 128 * 1024
 const maxResponse = 512 * 1024
 
-var slug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-var versionID = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var modalAttemptToken = regexp.MustCompile(`^[A-Za-z0-9_./+=-]+$`)
 var errQueueConnection = errors.New("hosted inference connection failed")
 
@@ -70,86 +65,33 @@ func NewWithPredictionStore(store *datastore.Instance) *Client {
 
 func (client *Client) Close() { client.http.CloseIdleConnections() }
 
-func Kind(kind string) bool {
-	return kind == "modal" || kind == "replicate" || kind == "fal"
-}
+func Kind(kind string) bool { return netguard.Hosted(kind) }
 
 func ValidateProvider(provider *domain.Provider) error {
-	provider.BaseURL = strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/")
-	switch provider.Kind {
-	case "replicate":
-		if provider.BaseURL != ReplicateURL {
-			return errors.New("Replicate requires its official API URL")
-		}
-	case "fal":
-		if provider.BaseURL != FalURL && provider.BaseURL != oldFalURL {
-			return errors.New("fal requires its official inference API URL")
-		}
-		provider.BaseURL = FalURL
-	case "modal":
-		if strings.HasPrefix(provider.BaseURL, "modal://") {
-			_, _, _, err := modalDestination(provider.BaseURL)
-			if err != nil {
-				return err
+	origin, err := netguard.Resolve("endpoint", provider.Kind, provider.BaseURL)
+	if err != nil {
+		return err
+	}
+	provider.BaseURL = origin.URL
+	if provider.Kind == "modal" && provider.Credential != "" {
+		if origin.Function != "" {
+			if _, _, ok := modalAPIToken(provider.Credential); !ok {
+				return errors.New("a Modal API token needs an ak- token ID and an as- token secret")
 			}
-			if provider.Credential != "" {
-				if _, _, ok := modalAPIToken(provider.Credential); !ok {
-					return errors.New("a Modal API token needs an ak- token ID and an as- token secret")
-				}
-			}
-			return nil
-		}
-		if strings.HasPrefix(strings.TrimSpace(provider.Credential), "ak-") {
+		} else if strings.HasPrefix(strings.TrimSpace(provider.Credential), "ak-") {
 			return errors.New("use a Modal workspace proxy token for Web Functions, or select an App and Function for API tokens")
-		}
-		address, err := url.Parse(provider.BaseURL)
-		if err != nil || address.Scheme != "https" || address.Port() != "" || address.User != nil ||
-			address.ForceQuery || address.RawQuery != "" || address.Fragment != "" ||
-			!strings.HasSuffix(strings.ToLower(address.Hostname()), ".modal.run") ||
-			(address.Path != "" && !route(address.EscapedPath()[1:], 1, 8)) {
-			return errors.New("Modal provider URL must be a Modal HTTPS Web Function endpoint (.modal.run)")
 		}
 	}
 	return nil
 }
 
-func route(value string, minimum, maximum int) bool {
-	parts := strings.Split(value, "/")
-	if len(parts) < minimum || len(parts) > maximum {
-		return false
-	}
-	for _, part := range parts {
-		if !slug.MatchString(part) {
-			return false
-		}
-	}
-	return true
+func ValidateTarget(kind, target string) error {
+	_, err := netguard.Resolve("target", kind, target)
+	return err
 }
 
-func ValidateTarget(kind, target string) error {
-	switch kind {
-	case "modal":
-		if target == "" {
-			return nil // Only the endpoint saved by the user is callable.
-		}
-	case "fal":
-		if route(target, 2, 8) {
-			return nil
-		}
-	case "replicate":
-		if deployment, ok := strings.CutPrefix(target, "deployment:"); ok {
-			if route(deployment, 2, 2) {
-				return nil
-			}
-		} else {
-			model, version, pinned := strings.Cut(target, ":")
-			if route(model, 2, 2) && (!pinned || versionID.MatchString(version)) {
-				return nil
-			}
-		}
-	}
-	return errors.New("invalid model target for the configured inference provider")
-}
+// Slugs also identify persisted prediction receipts and SDK resources.
+func slug(value string) bool { return netguard.HostedSlug(value) }
 
 // Run submits once. All identifiers returned by the provider are validated
 // before use. Poll and cancel addresses stay on the original provider.
@@ -157,7 +99,8 @@ func (client *Client) Run(ctx context.Context, provider domain.Provider, target 
 	if err := ValidateProvider(&provider); err != nil {
 		return nil, err
 	}
-	if err := ValidateTarget(provider.Kind, target); err != nil {
+	plan, err := netguard.Resolve("target", provider.Kind, target)
+	if err != nil {
 		return nil, err
 	}
 	if timeout < 5*time.Second || timeout > MaxTimeout || (provider.Kind == "modal" && timeout > ModalTimeout) {
@@ -184,12 +127,12 @@ func (client *Client) Run(ctx context.Context, provider domain.Provider, target 
 			}, &result)
 		}
 	case "replicate":
-		result, err = client.replicate(ctx, provider, target, body)
+		result, err = client.replicate(ctx, provider, plan, body)
 	case "fal":
 		// fal propagates a disconnected synchronous request to its runner.
 		// A queue submission would survive a Zentrale crash, including a crash
 		// before the provider's job ID reaches this process.
-		err = client.request(ctx, provider, http.MethodPost, "/"+target, body, map[string]string{
+		err = client.request(ctx, provider, http.MethodPost, plan.Path, body, map[string]string{
 			"X-Fal-Request-Start-Timeout": fmt.Sprint(min(180, int(timeout.Seconds()))),
 			"X-Fal-Store-IO":              "0",
 			"X-App-Fal-Disable-Fallback":  "true",
@@ -199,20 +142,7 @@ func (client *Client) Run(ctx context.Context, provider domain.Provider, target 
 		return nil, err
 	}
 	// A custom endpoint may accidentally echo the authorization header.
-	credential, _ := json.Marshal(provider.Credential)
-	result = bytes.ReplaceAll(result, credential[1:len(credential)-1], []byte("[redacted]"))
-	if provider.Kind == "modal" {
-		if id, secret, found := strings.Cut(provider.Credential, "."); found && id != "" && secret != "" {
-			for _, part := range []string{id, secret} {
-				encoded, _ := json.Marshal(part)
-				result = bytes.ReplaceAll(result, encoded[1:len(encoded)-1], []byte("[redacted]"))
-			}
-		}
-	}
-	if !json.Valid(result) {
-		return nil, errors.New("inference provider returned no valid result")
-	}
-	return result, nil
+	return netguard.FilterResult(result, provider.Credential, provider.Kind == "modal")
 }
 
 func (client *Client) request(ctx context.Context, provider domain.Provider, method, path string, body []byte, headers map[string]string, result any) error {
