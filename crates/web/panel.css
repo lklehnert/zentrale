@@ -214,3 +214,11 @@ html.dark #panel #feedback { color: #88dbbd; }
 .usage-report :is(th,td) { text-align: left; padding: .6rem .45rem; border-bottom: 1px solid var(--edge); }
 .usage-report :is(th,td):nth-child(n+3) { text-align: right; }
 .usage-report td:nth-child(n+3) { white-space: nowrap; }
+
+#panel:has(fieldset[data-page]) { width:min(520px,calc(100vw - 24px)); }
+#panel #controls[data-page] { max-height: max(130px, calc(100dvh - 285px)); overflow-y:auto; padding-inline:5px; }
+#panel fieldset[data-page] { margin:0; border:0; min-width:0; padding:0; }
+#panel fieldset[data-page] legend { font-weight:550; }
+#panel fieldset[data-page] summary { cursor:pointer; padding-block:12px; }
+#panel fieldset[data-page] :is(button,input,select) { max-width:100%; overflow-wrap:anywhere; }
+#panel fieldset[data-page] p { font-size:.9rem; }

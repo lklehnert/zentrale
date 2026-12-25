@@ -266,6 +266,7 @@ for (const variant of variants) {
 
       if (
         query.includes("machines(limit:500)") ||
+        query.includes("sshKeys(personal:") ||
         query.includes("executionTargets")
       ) {
         const data = structuredClone(config);
@@ -743,12 +744,8 @@ for (const variant of variants) {
       .click();
     await capture("machine-access-step");
     await dialog()
-      .getByRole("button", {
-        name: label("SSH-Schlüssel", "SSH key"),
-      })
-      .and(dialog().locator('[data-slot="select-trigger"]'))
-      .click();
-    await page.getByRole("option").first().click();
+      .getByRole("combobox", { name: label("SSH-Schlüssel", "SSH key") })
+      .selectOption({ index: 1 });
     await dialog()
       .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
       .click();
@@ -763,14 +760,12 @@ for (const variant of variants) {
     await expect(dialog().getByLabel(/code-server/)).toHaveCount(0);
 
     await dialog()
-      .locator('[data-slot="modal-body"]')
+      .locator("#controls")
       .evaluate((body) => {
         body.scrollTop = body.scrollHeight;
       });
     if (!baseline) {
-      const footer = await dialog()
-        .locator('[data-slot="modal-footer"]')
-        .boundingBox();
+      const footer = await dialog().locator("footer").boundingBox();
       expect(footer).not.toBeNull();
       expect(footer!.y + footer!.height).toBeLessThanOrEqual(variant.height);
     }

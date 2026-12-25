@@ -10,7 +10,7 @@ const LIST: &str = "query($personal:Boolean!){
 }";
 pub(super) const TRUST: &str = "mutation($publicKey:String!,$trust:String!,$personal:Boolean!){
   trustHostKey(publicKey:$publicKey,trust:$trust,personal:$personal)}";
-const GENERATE: &str = "mutation($personal:Boolean!,$compatibility:Boolean!){generateSSHKey(personal:$personal,compatibility:$compatibility){id publicKey}}";
+pub(super) const GENERATE: &str = "mutation($personal:Boolean!,$compatibility:Boolean!){generateSSHKey(personal:$personal,compatibility:$compatibility){id publicKey}}";
 
 fn describe(data: &Value, hosts: bool) -> Vec<Value> {
     rows(data, if hosts { "trustedKeys" } else { "sshKeys" })
@@ -61,7 +61,12 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
     let usage = if hosts {
         String::new()
     } else if !names.is_empty() {
-        format!("{} {}", tr("Verwendet von", "Used by"), names.join(", "))
+        let label = if repo.is_some() {
+            tr("Projekte:", "Projects:")
+        } else {
+            tr("Verwendet von", "Used by")
+        };
+        format!("{label} {}", names.join(", "))
     } else if repo.is_some() {
         tr(
             "Das Repository ist weiterhin verbunden.",

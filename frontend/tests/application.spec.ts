@@ -252,18 +252,12 @@ test("setup, project creation, Codex short chat and responsive navigation", asyn
   await dialog.getByLabel("Benutzer", { exact: true }).fill("developer");
   await dialog.getByRole("button", { name: "Weiter", exact: true }).click();
   await dialog
-    .getByRole("button", { name: /SSH-Schlüssel/ })
-    .and(dialog.locator('[data-slot="select-trigger"]'))
-    .click();
-  await page
-    .locator('[data-slot="select-popover"]:not([data-exiting])')
-    .getByRole("option", { name: "Schlüssel 1" })
-    .click();
+    .getByRole("combobox", { name: "SSH-Schlüssel" })
+    .selectOption({ label: "Schlüssel 1" });
   await dialog.getByRole("button", { name: "Weiter", exact: true }).click();
-  await dialog.getByRole("button", { name: /Sandbox/ }).click();
-  await page
-    .getByRole("option", { name: "Nur Auto-Approval", exact: true })
-    .click();
+  await dialog
+    .getByRole("combobox", { name: "Sandbox" })
+    .selectOption({ label: "Nur Auto-Approval" });
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
 
   await expect(dialog).not.toBeVisible();

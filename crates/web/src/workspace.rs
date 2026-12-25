@@ -1212,6 +1212,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
             value["personal"] == true,
             &value["key"],
         ),
+        "machine" => machines::configure(forms::text(&value, "owner"), forms::text(&value, "id")),
         "agent-ssh" => commands::agent_keys(forms::text(&value, "agentId")),
         "identity" => forms::account::edit_identity(forms::account::identity_form(&value)),
         "model-choice" => models::choose(value),

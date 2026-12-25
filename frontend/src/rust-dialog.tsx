@@ -36,6 +36,7 @@ type Dialog =
       value: { agentId: string; projectId?: string };
     }
   | { mode: "key"; value: { action: string; personal: boolean; key?: unknown } }
+  | { mode: "machine"; value: { id?: string; owner?: string } }
   | { mode: "archive"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {

@@ -1,8 +1,9 @@
+mod editor;
 use super::*;
 use actions::inspect;
+use editor::machine;
 use forms::{load, rows, text};
 use settings::pick;
-use zentrale_engine::config;
 
 const TARGETS: &str = "query($personal:Boolean!){
     machines(limit:500,personal:$personal) {
@@ -10,7 +11,7 @@ const TARGETS: &str = "query($personal:Boolean!){
       microVMCommand workspaceRoot gpuDevices storage{id path shared description} quotaCommand
     }
     pools(limit:500,personal:$personal){id name keyId}
-    sshKeys(personal:$personal){id name purpose purposeId fingerprint publicKey}
+    sshKeys(personal:$personal){id name purpose purposeId canDelete fingerprint publicKey}
 }";
 
 const PROBE: &str = "mutation($id:String!){testMachine(id:$id){connected error
@@ -107,106 +108,28 @@ pub(super) fn remove(kind: &str, v: &Value) {
     .save()
 }
 
-fn machine(data: &Value, owner: &str, mut v: Value) {
-    if v["id"].is_null() {
-        let id = match receipt_id() {
-            Ok(id) => id,
-            Err(why) => return inspect("Maschine", &why),
-        };
-        v = json!({"id":id,"port":22,"sandbox":"auto","workspaceRoot":"~/.local/share/zentrale/projects"});
-    }
-    v["ownerId"] = json!(owner);
-    let keys: Vec<_> = rows(data, "sshKeys")
-        .iter()
-        .filter(|k| text(k, "purpose").is_empty() || k["id"] == v["keyId"])
-        .map(|k| {
-            (
-                format!("{} · {}", text(k, "name"), text(k, "fingerprint")),
-                k["id"].clone(),
-            )
-        })
-        .collect();
-    if keys.is_empty() {
-        return inspect(
-            "SSH-Schlüssel",
-            "Erzeuge zuerst einen freien Schlüssel in der SSH-Schlüsselverwaltung.",
-        );
-    }
-    let mut form = Form::new(
-        "Maschine",
-        "Speichern",
-        "mutation($input:MachineInput!){saveMachine(input:$input){id}}",
-        json!({"input":v}),
-    )
-    .field("input.name", "Name", "text", text(&v, "name"))
-    .field("input.host", "Host", "text", text(&v, "host"))
-    .field("input.port", "SSH-Port", "number", &v["port"].to_string())
-    .field("input.user", "SSH-Benutzer", "text", text(&v, "user"))
-    .select("input.keyId", "SSH-Schlüssel", keys, &v["keyId"])
-    .check(
-        "input.jumpHostOnly",
-        "Nur als Jump-Host",
-        v["jumpHostOnly"] == true,
+pub(super) fn configure(owner: &str, id: &str) {
+    let owner = owner.to_owned();
+    let id = id.to_owned();
+    load(
+        TARGETS,
+        json!({"personal":!owner.is_empty()}),
+        move |data| {
+            let initial = if id.is_empty() {
+                json!({})
+            } else if let Some(record) =
+                rows(&data, "machines").iter().find(|item| item["id"] == id)
+            {
+                record.clone()
+            } else {
+                return inspect(
+                    "SSH",
+                    crate::browser::label("Maschine nicht gefunden.", "Machine not found."),
+                );
+            };
+            machine(&data, &owner, initial)
+        },
     );
-    for other in rows(data, "machines").iter().filter(|o| o["id"] != v["id"]) {
-        form = form.note(&format!("{} · {}", text(other, "name"), text(other, "id")));
-    }
-    form.list(
-        "input.jumps",
-        "Jump-Hosts in Reihenfolge (IDs, kommagetrennt)",
-        &v["jumps"],
-    )
-    .field(
-        "input.workspaceRoot",
-        "Arbeitsverzeichnis",
-        "blank",
-        text(&v, "workspaceRoot"),
-    )
-    .select(
-        "input.sandbox",
-        "Sandbox",
-        pick(&[
-            ("Automatisch", "auto"),
-            ("MicroVM", "microvm"),
-            ("Bubblewrap", "bwrap"),
-            ("Keine Isolation", "none"),
-        ]),
-        &v["sandbox"],
-    )
-    .check(
-        "input.singleUser",
-        "Einzelbenutzersystem",
-        v["singleUser"] == true,
-    )
-    .check("input.containers", "Container", v["containers"] == true)
-    .list(
-        "input.properties",
-        "Eigenschaften (kommagetrennt)",
-        &v["properties"],
-    )
-    .list(
-        "input.gpuDevices",
-        "GPU-PCI-Adressen (kommagetrennt)",
-        &v["gpuDevices"],
-    )
-    .field(
-        "input.microVMCommand",
-        "Eigener VM-Runner (optional)",
-        "blank",
-        text(&v, "microVMCommand"),
-    )
-    .prepare(|args| {
-        let m = &mut args["input"];
-        if let Some(devices) = m["gpuDevices"].as_array_mut() {
-            for device in devices {
-                if let Some(d) = device.as_str() {
-                    *device = json!(d.to_lowercase());
-                }
-            }
-        }
-        config::machine(m, true)
-    })
-    .save()
 }
 
 fn pool(id: &str, personal: bool) {

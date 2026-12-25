@@ -1,0 +1,76 @@
+//! Keep fields mounted when going back, so unsaved edits and selections survive.
+//! Disable future steps until reached. The browser validates the current step.
+use super::*;
+use web_sys::HtmlElement;
+
+fn step(index: usize, submit: &str) {
+    clear_feedback();
+    let controls = element("controls");
+    let pages = controls.query_selector_all("fieldset[data-page]").unwrap();
+    let count = pages.length() as usize;
+    for i in 0..count {
+        let page: HtmlElement = pages.item(i as u32).unwrap().unchecked_into();
+        page.set_hidden(index != i);
+        if i > index {
+            page.set_attribute("disabled", "").unwrap()
+        } else {
+            page.remove_attribute("disabled").unwrap()
+        }
+    }
+    element("previous")
+        .unchecked_into::<HtmlButtonElement>()
+        .set_hidden(index == 0);
+    element("apply").set_text_content(Some(if index + 1 < count {
+        label("Weiter", "Continue")
+    } else {
+        submit
+    }));
+    controls
+        .set_attribute("data-page", &index.to_string())
+        .unwrap();
+    controls.set_scroll_top(0);
+    if let Some(first) = controls
+        .query_selector("fieldset:not([hidden]) :is(input,select,textarea)")
+        .unwrap()
+    {
+        let _ = first.unchecked_into::<HtmlElement>().focus();
+    }
+}
+
+fn current() -> Option<usize> {
+    element("controls").get_attribute("data-page")?.parse().ok()
+}
+
+pub(super) fn advance(submit: &str) -> bool {
+    if let Some(i) = current()
+        && element("controls")
+            .query_selector("fieldset[data-page][disabled]")
+            .unwrap()
+            .is_some()
+    {
+        step(i + 1, submit);
+        return true;
+    }
+    false
+}
+
+impl Form {
+    pub fn page(mut self, title: &str) -> Self {
+        self.controls = append(&element("controls"), "fieldset", "");
+        self.controls.set_attribute("data-page", "").unwrap();
+        append(&self.controls, "legend", title);
+        self
+    }
+    pub fn guided(mut self) {
+        self.controls = element("controls");
+        let caption = self.action;
+        Form::button(&self.controls, label("Zurück", "Back"), move || {
+            if let Some(i) = current() {
+                step(i.saturating_sub(1), caption)
+            }
+        })
+        .set_id("previous");
+        self.save();
+        step(0, caption)
+    }
+}

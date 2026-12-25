@@ -75,14 +75,14 @@ for (const english of [false, true]) {
       if (query.includes("saveMachine")) {
         machinesSaved++;
         if (machinesSaved === 1) {
-          return fail("microvm_command must be an absolute path when supplied");
+          return fail("Machine unavailable");
         }
 
         expect(variables.input.keyId).toBe(7);
         expect(variables.input.host).toBe("worker.example.org");
         expect(variables.input.workspaceRoot).toBe("/srv/persistent-projects");
         expect(variables.input.microVMCommand).toBe("/opt/runner");
-        expect(variables.input.properties).toEqual(["GPU", "Training"]);
+        expect(variables.input.properties).toEqual(["Batch", "Training"]);
 
         data.machines.push({ ...variables.input, id: "new-worker" });
 
@@ -287,13 +287,10 @@ for (const english of [false, true]) {
     await next();
     await next();
 
-    await expect(
-      dialog
-        .getByRole("button", {
-          name: label("SSH-Schlüssel", "SSH key"),
-        })
-        .and(dialog.locator('[data-slot="select-trigger"]')),
-    ).toBeFocused();
+    const keyChoice = dialog.getByRole("combobox", {
+      name: label("SSH-Schlüssel", "SSH key"),
+    });
+    await expect(keyChoice).toBeFocused();
     expect(machinesSaved).toBe(0);
 
     await dialog
@@ -303,13 +300,10 @@ for (const english of [false, true]) {
       })
       .click();
 
-    await expect(
-      dialog
-        .getByRole("button", {
-          name: label("SSH-Schlüssel", "SSH key"),
-        })
-        .and(dialog.locator('[data-slot="select-trigger"]')),
-    ).toContainText(label("Schlüssel 7", "Key 7"));
+    await expect(keyChoice).toHaveValue("7");
+    await expect(keyChoice.locator("option:checked")).toHaveText(
+      label("Schlüssel 7", "Key 7"),
+    );
     await expect(
       dialog.getByRole("button", {
         name: label("Öffentlichen Schlüssel kopieren", "Copy public key"),
@@ -351,7 +345,7 @@ for (const english of [false, true]) {
       .getByLabel(
         label("Eigenschaften (kommagetrennt)", "Properties (comma separated)"),
       )
-      .fill("GPU, Training");
+      .fill("Batch, Training");
     await back();
     await next();
     await dialog
@@ -363,7 +357,16 @@ for (const english of [false, true]) {
     await expect(runner).toHaveValue("invalid-runner");
 
     await capture("machine-advanced-error");
+    expect(machinesSaved).toBe(0);
     await runner.fill("/opt/runner");
+    await dialog
+      .getByRole("button", { name: label("Speichern", "Save"), exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Machine unavailable",
+    );
+    expect(machinesSaved).toBe(1);
+    await expect(runner).toHaveValue("/opt/runner");
     await dialog
       .getByRole("button", { name: label("Speichern", "Save"), exact: true })
       .click();

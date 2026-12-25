@@ -2,6 +2,7 @@
 //! trap over the GPUI canvas. The Rust form owns its fields and action.
 use crate::browser::{label, post, window};
 pub mod account;
+mod guide;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -131,6 +132,7 @@ impl Form {
         let controls = element("controls");
         controls.set_text_content(None);
         let _ = controls.remove_attribute("data-editor");
+        let _ = controls.remove_attribute("data-page");
         clear_feedback();
         let _ = controls.remove_attribute("inert");
         controls
@@ -323,6 +325,15 @@ impl Form {
         }
         self.fields.push((name, "checks", values));
         self
+    }
+
+    // A numeric selector can be extended in place after creating an item.
+    pub fn id_selector(&mut self, name: &'static str, label: &str) -> web_sys::HtmlSelectElement {
+        let node = append(&append(&self.controls, "label", label), "select", "");
+        node.set_attribute("name", name).unwrap();
+        node.set_attribute("required", "").unwrap();
+        self.fields.push((name, "number", Vec::new()));
+        node.unchecked_into()
     }
 
     pub fn select(
@@ -573,7 +584,7 @@ impl Form {
         let done = Rc::new(done);
         let submit = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
-            if button.disabled() {
+            if button.disabled() || guide::advance(self.action) {
                 return;
             }
             clear_feedback();

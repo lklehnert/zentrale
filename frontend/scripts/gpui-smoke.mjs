@@ -558,6 +558,10 @@ try {
   await field("host").fill("127.0.0.1");
   await field("user").fill("test");
   await field("port").fill("1");
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await field("keyId").selectOption({ label: "smoke personal" });
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await page.getByRole("button", { name: "Erweiterte Einstellungen" }).click();
   await field("gpuDevices").fill("1234:00:22.0");
   const save = page.getByRole("button", { name: "Speichern" });
   await save.click();

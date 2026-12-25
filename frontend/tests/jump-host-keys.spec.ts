@@ -92,10 +92,8 @@ for (const locale of ["de", "en"]) {
       .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
       .click();
     await dialog
-      .getByRole("button", { name: label("SSH-Schlüssel", "SSH key") })
-      .and(dialog.locator('[data-slot="select-trigger"]'))
-      .click();
-    await page.getByRole("option", { name: keyName, exact: true }).click();
+      .getByRole("combobox", { name: label("SSH-Schlüssel", "SSH key") })
+      .selectOption({ label: keyName });
     await dialog
       .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
       .click();
@@ -119,10 +117,10 @@ for (const locale of ["de", "en"]) {
         ),
         { exact: true },
       ),
-    ).toHaveCount(0);
+    ).toBeHidden();
     await expect(
-      dialog.getByRole("button", { name: "Sandbox", exact: true }),
-    ).toHaveCount(0);
+      dialog.getByRole("combobox", { name: "Sandbox", exact: true }),
+    ).toBeHidden();
     await dialog
       .getByRole("button", { name: label("Speichern", "Save"), exact: true })
       .click();
