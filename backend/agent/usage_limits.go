@@ -5,16 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 	"time"
 
-	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
-
-const quotaDefaultOutputTokens = 4096
 
 var (
 	errMonthlyTokens  = errors.New("account monthly token limit would be exceeded")
@@ -145,74 +141,10 @@ func quotaMonthStart(now time.Time) time.Time {
 
 func (engine *Engine) monthlyInferenceUsage(ctx context.Context, userID string, now time.Time) (quotaAmount, error) {
 	from := quotaMonthStart(now)
-	rows, err := engine.Store.UsageReport(ctx, datastore.UsageReportFilter{From: from, To: from.AddDate(0, 1, 0), UserID: userID})
-	if err != nil {
-		return quotaAmount{}, err
-	}
-
-	var total quotaAmount
-	for _, row := range rows {
-		total.tokens += row.InputTokens + row.OutputTokens
-		total.cost += row.RealCost
-	}
-	return total, nil
+	tokens, cost, err := engine.Store.AccountUsage(ctx, userID, from, from.AddDate(0, 1, 0))
+	return quotaAmount{tokens, cost}, err
 }
 
 func inferencePromptEstimate(request providers.Request) int {
 	return (len(request.System) + 3) / 4
-}
-
-func inferenceQuotaEstimate(account domain.User, request providers.Request, used quotaAmount) (quotaAmount, int, error) {
-	input := int64(max(1, estimatedMessageTokens(request.Messages)+inferencePromptEstimate(request)))
-	output := int64(request.MaxOutputTokens)
-	if output <= 0 {
-		output = quotaDefaultOutputTokens
-	}
-	if limit := account.MonthlyTokenLimit; limit > 0 {
-		available := limit - used.tokens - input
-		if available < 1 {
-			return quotaAmount{}, 0, errMonthlyTokens
-		}
-		output = min(output, available)
-	}
-
-	var inputCost, outputRate float64
-	if usesRealInferenceCost(request.Config) {
-		inputRate, outputPrice, known := quotaPrices(request)
-		limit := account.MonthlyCostLimit
-		if limit > 0 && !known {
-			return quotaAmount{}, 0, errUnknownPrice
-		}
-		if known {
-			inputCost, outputRate = (float64(input)*inputRate)/tokensPerMillion, outputPrice/tokensPerMillion
-			if limit > 0 {
-				available := limit - used.cost - inputCost
-				if available < 0 || (outputRate > 0 && available < outputRate) {
-					return quotaAmount{}, 0, errMonthlyCost
-				}
-				if outputRate > 0 && available < float64(output)*outputRate {
-					output = int64(available / outputRate)
-				}
-			}
-		}
-	}
-
-	return quotaAmount{tokens: input + output, cost: inputCost + float64(output)*outputRate}, int(output), nil
-}
-
-func quotaPrices(request providers.Request) (input, output float64, known bool) {
-	model := request.Model
-	if !model.PricesKnown {
-		return 0, 0, false
-	}
-	for _, rate := range []float64{model.InputPrice, model.CachedPrice, model.OutputPrice} {
-		if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 {
-			return 0, 0, false
-		}
-	}
-	input = model.InputPrice
-	if request.Config.Kind == "openai" {
-		input *= 2.5 // Reserve at the highest supported cache-write rate.
-	}
-	return max(input, model.CachedPrice), model.OutputPrice, true
 }

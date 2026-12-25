@@ -109,3 +109,20 @@ func TestUsageLimitsStopFurtherCallsAfterFailedMeterWrite(t *testing.T) {
 		t.Fatalf("got %d provider calls after failed accounting, want one", calls)
 	}
 }
+
+func TestUsageLimitsCoverReportedLongWrites(t *testing.T) {
+	for _, item := range []struct {
+		kind string
+		max  float64
+	}{{"openai", 2.5}, {"anthropic", 2}} {
+		request := providers.Request{Config: domain.Provider{Kind: item.kind}, Model: domain.LanguageModel{PricesKnown: true, InputPrice: 1_000_000}, Messages: []domain.Message{{Content: "test"}}}
+		estimate := inferenceUsage(domain.Agent{}, inferenceConfig{Provider: request.Config, Model: request.Model}, providers.Result{UsageKnown: true, InputTokens: 1, CacheWriteTokens: 1, CacheWriteLongTokens: 1}, nil)
+		if estimate.RealCost != item.max {
+			t.Fatal(item.kind, estimate.RealCost)
+		}
+		_, _, err := inferenceQuotaEstimate(domain.User{MonthlyCostLimit: item.max - 0.01}, request, quotaAmount{})
+		if !errors.Is(err, errMonthlyCost) {
+			t.Errorf("%s allowed an underfunded long write: %v", item.kind, err)
+		}
+	}
+}

@@ -660,3 +660,40 @@ pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static
         }
     })
 }
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function nextRows(button){
+  const observer=new IntersectionObserver(entries=>{
+    if(!button.isConnected||entries.some(e=>e.isIntersecting)){
+      observer.disconnect();
+      if(button.isConnected)button.click();
+    }
+  },{rootMargin:'100px'});
+  button.addEventListener('click',()=>observer.disconnect(),{once:true});
+  observer.observe(button);
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(js_name=nextRows)]
+    fn observe(button: &HtmlButtonElement);
+}
+
+pub(crate) fn more_rows(body: &Element, next_page: impl FnOnce(&Element) + 'static) {
+    let body = body.clone();
+    let button: HtmlButtonElement = append(
+        &body.parent_element().unwrap().parent_element().unwrap(),
+        "button",
+        label("Weitere Zeilen", "More rows"),
+    )
+    .unchecked_into();
+    button.set_type("button");
+    let next = Closure::once(move |e: Event| {
+        e.current_target()
+            .unwrap()
+            .unchecked_into::<Element>()
+            .remove();
+        next_page(&body)
+    });
+    button.set_onclick(Some(next.into_js_value().unchecked_ref()));
+    observe(&button);
+}

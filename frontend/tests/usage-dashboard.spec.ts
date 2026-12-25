@@ -53,6 +53,8 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
       providerId: "pr1",
       modelId: "m1",
       uncachedTokens: 10,
+      cacheWriteTokens: 7,
+      cacheWriteLongTokens: 4,
       realCost: 0.25,
     },
     {
@@ -111,6 +113,9 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
   await expect(bars.first()).toHaveAccessibleName("2024-02-05: 0");
   await expect(bars.last()).toHaveAccessibleName("2024-03-05: 0");
 
+  // Long writes are already included in the reported write count.
+  const row = page.getByRole("row").filter({ hasText: "Ada" });
+  await expect(row.getByRole("cell").nth(4)).toHaveText("7");
   const activeDay = chart.locator('[data-usage-day="2024-02-29"]');
   const group = chart.getByRole("combobox", { name: "Aufschlüsselung" });
   const legend = chart.getByRole("list", { name: "Legende" });
@@ -173,4 +178,18 @@ test("usage chart includes empty UTC days and stacks both metrics by the selecte
   await expect(
     page.getByText("Für diesen Zeitraum gibt es keine Nutzung."),
   ).toBeVisible();
+  // Returning from an invalid range to the identical prior query must
+  // restore the last valid data even if the server response is unchanged.
+  await page.getByLabel("Bis (exklusiv)").fill("2024-02-05");
+  await expect(page.getByRole("alert")).toContainText("gültigen Zeitraum");
+  await page.getByLabel("Bis (exklusiv)").fill("2024-02-08");
+  await expect(bars).toHaveCount(3);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Bis (exklusiv)").fill("2024-03-06");
+  await expect(row.getByRole("cell").nth(4)).toHaveText("7");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
 });

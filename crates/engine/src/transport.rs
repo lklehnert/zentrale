@@ -34,7 +34,7 @@ impl Text {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
-    fn read(&self) -> Option<&str> {
+    pub(crate) fn read(&self) -> Option<&str> {
         std::str::from_utf8(self.bytes()).ok()
     }
 }

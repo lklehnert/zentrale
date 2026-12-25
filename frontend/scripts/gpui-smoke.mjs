@@ -122,6 +122,17 @@ try {
     await composer.press("Enter");
     await expect(page.getByRole("dialog")).toContainText("Letzte Modellrunden");
     await page.keyboard.press("Escape");
+    await composer.fill("/report");
+    await composer.press("Enter");
+    await expect(page.locator("[data-usage-day]")).toHaveCount(30);
+    await page.getByLabel("Von (UTC)").fill("2024-02-28");
+    await page.getByLabel("Bis (exklusiv)").fill("2024-03-01");
+    await expect(page.locator("[data-usage-day]")).toHaveCount(2);
+    await expect(page.locator("[data-usage-day]").last()).toHaveAttribute(
+      "data-usage-day",
+      "2024-02-29",
+    );
+    await page.keyboard.press("Escape");
   }
   const { createShortChat: first } = await graphql(
     "mutation{createShortChat{id}}",

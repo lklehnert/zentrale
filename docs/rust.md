@@ -214,6 +214,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   original records and should be treated as confidential.
   Each thread must have its own access grant. Revoked or unrelated branches
   are excluded.
+  Administrators can open /report for daily usage of shared providers. The
+  same Rust chart and table appear in both clients. Monthly reservations
+  include personal providers and read only two totals for the account.
+  The native engine uses the same cache prices for reservations and estimates.
+  Long writes are already included in the write count.
   Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. Both clients use the Rust Markdown parser in `crates/transcript`.
   The classic adapter connects its structural events to interactive file links,

@@ -17,6 +17,7 @@ import (
 
 type schemaPlan struct {
 	Application, Version                                             int
+	Usage                                                            struct{ Save, Report, Shared, Monthly, Detach, Summary string }
 	Transcript, ToolCommand                                          string
 	DDL, ImportGrants, ExportThreads, Seed, Environment              string
 	Upgrades                                                         map[int]struct{ Before, After string }

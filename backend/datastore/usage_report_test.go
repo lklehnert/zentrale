@@ -12,7 +12,7 @@ import (
 
 func TestSharedUsageReportSeeksProviderAndDate(t *testing.T) {
 	store := newUsageReportStore(t)
-	rows, err := store.readDB().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+sharedUsageReportQuery,
+	rows, err := store.readDB().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+layout.Usage.Shared,
 		sql.Named("from_day", "2026-04-03"), sql.Named("to_day", "2026-04-05"),
 		sql.Named("initial_user", "initial"), sql.Named("user_filter", ""), sql.Named("project_filter", ""),
 	)
@@ -108,10 +108,16 @@ func TestUsageReportAggregatesExactUTCDaysAndKnownCost(t *testing.T) {
 		CacheWriteTokens: 5070, CacheWriteLongTokens: 1521, RealCost: 252.5, FictionalCost: 2.5,
 		UnknownPrices: 1, EstimatedCosts: 506, UnknownTokenCounts: 1, UnknownCacheReads: 1, UnknownCacheWrites: 1, RequestCount: 507,
 	}
+	tokens, cost, err := store.AccountUsage(t.Context(), chat.ChatOwnerID, start, end)
+	if err != nil || tokens != 509*109 || cost != 253.5 {
+		t.Fatalf("monthly charged %d, %f, %v", tokens, cost, err)
+	}
 	if rows[2] != want {
 		t.Fatalf("unexpected usage totals:\ngot  %#v\nwant %#v", rows[2], want)
 	}
 }
+
+type usageAttribution struct{ UserID, ProjectID string }
 
 func TestUsageReportSnapshotsOwnersAndSafelyResolvesLegacyRows(t *testing.T) {
 	store := newUsageReportStore(t)

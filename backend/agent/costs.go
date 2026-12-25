@@ -1,11 +1,44 @@
 package agent
 
+/*
+#include "libzentrale_engine.h"
+#include <stdbool.h>
+#include <stdint.h>
+typedef struct { double input,cached,output; bool known,billed; } Rates;
+typedef struct { int64_t input,output,cached,writes,long_writes; double cost; bool actual,known; } Meter;
+typedef struct { int64_t tokens; double cost; } Amount;
+typedef enum { Admitted, OverTokens, OverCost, UnknownPrice } QuotaResult;
+typedef struct { Amount amount; int64_t output; QuotaResult error; } Reservation;
+Meter zentrale_meter(_GoString_,Rates,Meter);
+Reservation zentrale_reserve(_GoString_,Rates,Amount,Amount,int64_t,int64_t);
+*/
+import "C"
+
 import (
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
 
-const tokensPerMillion = 1_000_000
+func rates(provider domain.Provider, model domain.LanguageModel) C.Rates {
+	return C.Rates{input: C.double(model.InputPrice), cached: C.double(model.CachedPrice), output: C.double(model.OutputPrice), known: C.bool(model.PricesKnown), billed: C.bool(usesRealInferenceCost(provider))}
+}
+
+func inferenceQuotaEstimate(account domain.User, request providers.Request, used quotaAmount) (quotaAmount, int, error) {
+	input := estimatedMessageTokens(request.Messages) + inferencePromptEstimate(request)
+	limit := C.Amount{tokens: C.int64_t(account.MonthlyTokenLimit), cost: C.double(account.MonthlyCostLimit)}
+	spent := C.Amount{tokens: C.int64_t(used.tokens), cost: C.double(used.cost)}
+	plan := C.zentrale_reserve(request.Config.Kind, rates(request.Config, request.Model), limit, spent, C.int64_t(input), C.int64_t(request.MaxOutputTokens))
+	switch plan.error {
+	case C.Admitted:
+		return quotaAmount{int64(plan.amount.tokens), float64(plan.amount.cost)}, int(plan.output), nil
+	case C.OverTokens:
+		return quotaAmount{}, 0, errMonthlyTokens
+	case C.OverCost:
+		return quotaAmount{}, 0, errMonthlyCost
+	default:
+		return quotaAmount{}, 0, errUnknownPrice
+	}
+}
 
 func estimatedMessageTokens(messages []domain.Message) int {
 	count := 0
@@ -24,78 +57,35 @@ func (engine *Engine) recordCodexUsage(record domain.Agent, configuration infere
 }
 
 func inferenceUsage(agentRecord domain.Agent, configuration inferenceConfig, result providers.Result, messages []domain.Message, promptTokens ...int) domain.Usage {
-	inputTokens, outputTokens := result.InputTokens, result.OutputTokens
-
-	if !result.UsageKnown {
-		inputTokens = estimatedMessageTokens(messages)
-
-		if len(promptTokens) > 0 {
-			inputTokens += promptTokens[0]
-		}
-
-		outputTokens = estimatedMessageTokens([]domain.Message{{Content: result.Text}})
-	}
-
-	inputTokens, outputTokens = max(inputTokens, 0), max(outputTokens, 0)
-	cachedTokens, writeTokens, longWriteTokens := 0, 0, 0
-
+	var m C.Meter
 	if result.UsageKnown {
-		cachedTokens = min(max(result.CachedTokens, 0), inputTokens)
-		writeTokens = min(max(result.CacheWriteTokens, 0), inputTokens-cachedTokens)
-		longWriteTokens = min(max(result.CacheWriteLongTokens, 0), writeTokens)
-	}
-
-	usage := domain.Usage{
-		TraceID: result.TraceID, Purpose: result.Purpose,
-		ID:                   NewID(),
-		AgentID:              agentRecord.ID,
-		ProviderID:           configuration.Provider.ID,
-		ModelID:              configuration.Model.ID,
-		InputTokens:          inputTokens,
-		OutputTokens:         outputTokens,
-		CachedTokens:         cachedTokens,
-		TokensKnown:          result.UsageKnown,
-		CacheReadKnown:       result.UsageKnown && result.CacheReadKnown,
-		CacheWriteTokens:     writeTokens,
-		CacheWriteLongTokens: longWriteTokens,
-		CacheWriteKnown:      result.UsageKnown && result.CacheWriteKnown,
-		CostKnown:            configuration.Model.PricesKnown,
-		Estimated:            true,
-	}
-
-	inputCost := float64(inputTokens-cachedTokens) * configuration.Model.InputPrice
-
-	switch configuration.Provider.Kind {
-	case "openai":
-		// Responses uses the default 30m write price (1.25x), or 2.5x for
-		// explicitly reported 12h writes. InputTokens already includes writes.
-		inputCost += (float64(writeTokens)*0.25 + float64(longWriteTokens)*1.25) * configuration.Model.InputPrice
-	case "anthropic":
-		// Anthropic writes cost 1.25x for five minutes and 2x for one hour.
-		inputCost += (float64(writeTokens)*0.25 + float64(longWriteTokens)*0.75) * configuration.Model.InputPrice
-	default:
-		if writeTokens > 0 {
-			// Routed providers may apply model- or account-specific write rates.
-			usage.CostKnown = false
-		}
-	}
-
-	cacheCost := float64(cachedTokens) * configuration.Model.CachedPrice
-	outputCost := float64(outputTokens) * configuration.Model.OutputPrice
-	equivalentCost := (inputCost + cacheCost + outputCost) / tokensPerMillion
-
-	if !usesRealInferenceCost(configuration.Provider) {
-		usage.FictionalCost = equivalentCost
+		m.input, m.output = C.int64_t(result.InputTokens), C.int64_t(result.OutputTokens)
+		m.cached, m.writes, m.long_writes = C.int64_t(result.CachedTokens), C.int64_t(result.CacheWriteTokens), C.int64_t(result.CacheWriteLongTokens)
 	} else {
-		usage.RealCost = equivalentCost
-
-		if result.Cost != nil {
-			usage.RealCost = *result.Cost
-			usage.CostKnown = true
-			usage.Estimated = false
+		m.input = C.int64_t(estimatedMessageTokens(messages))
+		if len(promptTokens) > 0 {
+			m.input += C.int64_t(promptTokens[0])
 		}
+		m.output = C.int64_t((len(result.Text) + 3) / 4)
 	}
-
+	if result.Cost != nil {
+		m.actual, m.cost = true, C.double(*result.Cost)
+	}
+	prices := rates(configuration.Provider, configuration.Model)
+	m = C.zentrale_meter(configuration.Provider.Kind, prices, m)
+	usage := domain.Usage{
+		TraceID: result.TraceID, Purpose: result.Purpose, ID: NewID(), AgentID: agentRecord.ID,
+		ProviderID: configuration.Provider.ID, ModelID: configuration.Model.ID,
+		InputTokens: int(m.input), OutputTokens: int(m.output), CachedTokens: int(m.cached),
+		CacheWriteTokens: int(m.writes), CacheWriteLongTokens: int(m.long_writes),
+		TokensKnown: result.UsageKnown, CacheReadKnown: result.UsageKnown && result.CacheReadKnown,
+		CacheWriteKnown: result.UsageKnown && result.CacheWriteKnown, CostKnown: bool(m.known), Estimated: !bool(m.actual),
+	}
+	if prices.billed {
+		usage.RealCost = float64(m.cost)
+	} else {
+		usage.FictionalCost = float64(m.cost)
+	}
 	return usage
 }
 

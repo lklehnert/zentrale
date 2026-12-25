@@ -179,7 +179,7 @@ impl View {
                     self.label("Keine Zeilen in diesem Bereich.", "No lines in this range.")
                         .into()
                 } else if self.english {
-                    format!("From line {line} · {total} lines total")
+                    format!("From line {line} · {total} lines in total")
                 } else {
                     format!("Ab Zeile {line} · {total} Zeilen insgesamt")
                 }));

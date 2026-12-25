@@ -64,6 +64,11 @@ impl Workspace {
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
         ]);
+        if self.account["role"] == "admin" {
+            commands.push(Command("/report", "Verbrauch aller Konten", |_| {
+                report::open()
+            }));
+        }
         if agent.is_some_and(|a| !a.project_id.is_empty()) {
             if self.chat.permission == "owner" {
                 commands.push(Command("/share", "Freigaben verwalten", Self::share));

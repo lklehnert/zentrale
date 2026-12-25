@@ -178,6 +178,7 @@ pub fn schema() -> Value {
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
         "archiveAccounts":archive_accounts("prior"),
+        "usage":crate::usage::queries(),
         "seed":include_str!("seed.sql"), "transcript":transcript,
         "toolCommand":include_str!("tool_command.sql"),
         "choice":catalog(include_str!("choice.sql")),

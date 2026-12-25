@@ -47,3 +47,5 @@ mod storage;
 mod stream;
 #[cfg(not(target_arch = "wasm32"))]
 mod transport;
+#[cfg(not(target_arch = "wasm32"))]
+mod usage;

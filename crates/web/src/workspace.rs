@@ -12,6 +12,7 @@ mod machines;
 mod models;
 pub(super) mod private_chat;
 mod providers;
+mod report;
 mod response;
 mod review;
 mod settings;

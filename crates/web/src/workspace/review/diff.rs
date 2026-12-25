@@ -7,22 +7,10 @@ use zentrale_transcript::patch::Coordinates;
 export async function colors(lines,path){
   return (await import('/diff-syntax.js')).highlight(lines,path);
 }
-export function nextRows(button){
-  const observer=new IntersectionObserver(entries=>{
-    if(!button.isConnected||entries.some(e=>e.isIntersecting)){
-      observer.disconnect();
-      if(button.isConnected)button.click();
-    }
-  },{rootMargin:'100px'});
-  button.addEventListener('click',()=>observer.disconnect(),{once:true});
-  observer.observe(button);
-}
 "#)]
 extern "C" {
     #[wasm_bindgen(catch)]
     async fn colors(lines: String, path: &str) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(js_name=nextRows)]
-    fn observe(button: &HtmlButtonElement);
 }
 
 #[wasm_bindgen]
@@ -107,24 +95,8 @@ impl Patch {
         }
         let next = start + 80;
         if next < self.lines.len() {
-            let button: HtmlButtonElement = append(
-                &body.parent_element().unwrap().parent_element().unwrap(),
-                "button",
-                tr("Weitere Zeilen", "More lines"),
-            )
-            .unchecked_into();
-            button.set_type("button");
             let patch = self.clone();
-            let body = body.clone();
-            let click = Closure::once_into_js(move |evt: web_sys::Event| {
-                evt.current_target()
-                    .unwrap()
-                    .unchecked_into::<Element>()
-                    .remove();
-                patch.page(&body, next)
-            });
-            button.set_onclick(Some(click.unchecked_ref()));
-            observe(&button);
+            forms::more_rows(body, move |body| patch.page(body, next));
         }
     }
 }

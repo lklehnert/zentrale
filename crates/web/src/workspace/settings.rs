@@ -44,6 +44,7 @@ impl Workspace {
             }))
             .when(admin, |d| {
                 d.child(section("Administration"))
+                    .child(button("Verbrauch", false, cx, |_| report::open()))
                     .child(button("Benutzer", false, cx, |_| users()))
                     .child(button("Globale SSH-Schlüssel", false, cx, |_| keys(false)))
                     .child(button("Globale Maschinen", false, cx, |this| {

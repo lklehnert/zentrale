@@ -12,6 +12,7 @@ struct Watch {
 }
 type Sender = Box<dyn Fn(&Value)>;
 thread_local! {
+    static NEXT:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static CURRENT:RefCell<Option<Watch>>=const{RefCell::new(None)};
     static SEND:RefCell<Option<Sender>>=const{RefCell::new(None)};
 }
@@ -37,7 +38,10 @@ pub fn subscribe(
     cleanup: impl FnOnce() + 'static,
 ) {
     close();
-    let frame = json!({"type":"subscribe","requestId":format!("panel-{}",crate::forms::generation()),"query":query,"variables":args});
+    // A new filter in the same form also supersedes any in-flight result.
+    let id = NEXT.get().wrapping_add(1);
+    NEXT.set(id);
+    let frame = json!({"type":"subscribe","requestId":format!("panel-{id}"),"query":query,"variables":args});
     CURRENT.set(Some(Watch {
         frame: frame.clone(),
         receive: Rc::new(receive),
