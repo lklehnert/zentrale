@@ -60,7 +60,7 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 }
 
 func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
-	for _, name := range []string{"sources", "agents", "projectMove"} {
+	for _, name := range []string{"sources", "projectMove"} {
 		server.projectField(queries[name], "projectId", false, false, false)
 	}
 	for _, field := range []*graphql.Field{queries["editorSession"], mutations["startEditor"], mutations["stopEditor"]} {

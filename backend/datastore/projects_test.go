@@ -55,7 +55,7 @@ func TestShortChatsListByLastChangeBeforePaging(t *testing.T) {
 		{false, 2, []string{"updated", "new"}},
 		{true, 0, []string{"pinned"}},
 	} {
-		rows, err := store.ShortChats("owner", 2, page.offset, []string{"id"}, &page.pinned)
+		rows, err := store.UserConversations("owner", "", 2, page.offset, []string{"id"}, &page.pinned)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,6 +66,28 @@ func TestShortChatsListByLastChangeBeforePaging(t *testing.T) {
 		if !slices.Equal(ids, page.ids) {
 			t.Fatalf("pinned=%t offset=%d: got %v, want %v", page.pinned, page.offset, ids, page.ids)
 		}
+	}
+}
+
+func TestConversationExpiryHonorsStoredPrecision(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	cutoff := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
+	for i, id := range []string{"before", "at", "after"} {
+		if err := store.Save("agent", id, "", domain.Agent{ID: id, Role: "main", ChatOwnerID: "owner"}); err != nil {
+			t.Fatal(err)
+		}
+		when := cutoff.Add(time.Duration(i-1) * time.Nanosecond)
+		if _, err := store.db.Exec("UPDATE conversations SET created_at=? WHERE kind='agent' AND id=?", when.Format(resourceTimeLayout), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.ExpiredShortChats(cutoff, cutoff, "", 100)
+	if err != nil || len(rows) != 2 || rows[0]["id"] != "at" || rows[1]["id"] != "before" {
+		t.Fatalf("expiry at nanosecond boundary: %v, %v", rows, err)
 	}
 }
 
@@ -249,7 +271,7 @@ func TestAmbiguousConversationOwnershipFailsClosed(t *testing.T) {
 			t.Fatal("directory exposed invalid chat", rows, err)
 		}
 	}
-	if rows, err := store.ShortChats("u", 50, 0, nil, nil); err != nil || len(rows) != 0 {
+	if rows, err := store.UserConversations("u", "", 50, 0, nil, nil); err != nil || len(rows) != 0 {
 		t.Fatal("legacy listing exposed invalid chat", rows, err)
 	}
 }
@@ -260,7 +282,7 @@ func TestSidebarSeeksOnlyMainConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+directorySQL(true), "u")
+	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+layout.Conversation.Sidebar, "u")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +403,7 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 	if rows, err := store.ConversationBranches(t.Context(), "new", "a"); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
-	if rows, err := store.ShortChats("new", 50, 0, nil, nil); err != nil || len(rows) != 0 {
+	if rows, err := store.UserConversations("new", "", 50, 0, nil, nil); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 	if rows, err := store.ConversationDirectory("new", false); err != nil || len(rows) != 0 {

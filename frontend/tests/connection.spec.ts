@@ -68,7 +68,7 @@ async function connectionFixture(page: Page) {
         }
       : isTranscriptQuery(query)
         ? { ...transcript, questions: [], jobs: [], agentInputs: accepted }
-        : query.includes("agents(projectId:")
+        : query.includes("agents:conversations(workspaceId:")
           ? { project, agents }
           : config;
 

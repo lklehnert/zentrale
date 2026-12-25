@@ -136,7 +136,7 @@ for (const english of [false, true]) {
                 questions: [],
                 jobs: [],
               }
-            : query.includes("agents(projectId:")
+            : query.includes("agents:conversations(workspaceId:")
               ? { project, agents }
               : config;
 

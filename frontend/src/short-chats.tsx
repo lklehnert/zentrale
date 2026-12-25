@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { ConversationFiles } from "./workspace-files";
 import { AgentComposer } from "./agent-composer";
+import { type Transcript, transcriptFields } from "./agent-transcript";
 import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
 import { MoreButton } from "./batches";
@@ -194,20 +195,30 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
 
 function ShortChat({ chatId }: { chatId: string }) {
   const { t } = useI18n();
-  const { data, error } = useQuery<{ shortChat: Chat }>(
-    "query($id:String!){shortChat(id:$id){id name}}",
+  const api = useAPI();
+  const { data, error } = useQuery<{
+    conversation: Transcript & { permission: string; archived: boolean };
+  }>(
+    `query($id:String!){conversation(id:$id){permission archived ${transcriptFields} }}`,
     { id: chatId },
   );
-
-  if (data?.shortChat && !error)
-    return <AgentView agentId={data.shortChat.id} />;
+  const chat = data?.conversation;
+  if (chat?.agent?.id === chatId && !error) {
+    const readOnly =
+      chat.archived || !["owner", "editor"].includes(chat.permission);
+    return <AgentView data={chat} readOnly={readOnly} />;
+  }
 
   return (
     <section>
       <ChatHeader
         title={<h1 className="text-lg font-medium">{t("Kurzchat")}</h1>}
       />
-      {error ? <Failure message={error} /> : <Loading />}
+      {error ? (
+        <Failure message={error} onRetry={() => api.refresh()} />
+      ) : (
+        <Loading />
+      )}
     </section>
   );
 }
@@ -325,7 +336,7 @@ function ChatHistoryGroup({
                     void action.run(
                       () =>
                         api.mutate(
-                          "mutation($id:String!,$pinned:Boolean!){setShortChatPinned(id:$id,pinned:$pinned)}",
+                          "mutation($id:String!,$pinned:Boolean!){setConversationPinned(id:$id,pinned:$pinned)}",
                           { id: chat.id, pinned: !pinned },
                           { announce: false },
                         ),
@@ -385,14 +396,14 @@ function ChatHistoryPage({
   pinned: boolean;
   receive: (index: number, page: ChatHistoryPageData) => void;
 }) {
-  const { data, error } = useQuery<{ shortChats: Chat[] }>(
+  const { data, error } = useQuery<{ conversations: Chat[] }>(
     `query($limit:Int!,$offset:Int!,$pinned:Boolean!){
-      shortChats(limit:$limit,offset:$offset,pinned:$pinned){id name status}
+      conversations(limit:$limit,offset:$offset,pinned:$pinned){id name status}
     }`,
     { limit: chatPageSize + 1, offset: index * chatPageSize, pinned },
   );
   useEffect(
-    () => receive(index, { chats: data?.shortChats, error }),
+    () => receive(index, { chats: data?.conversations, error }),
     [data, error, index, receive],
   );
   return null;

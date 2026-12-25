@@ -294,7 +294,7 @@ for (const variant of [
                 },
               ],
             }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : config;
 

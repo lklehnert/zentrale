@@ -4,6 +4,7 @@ import { agent, agents, config, project } from "./visual-data";
 // first-paint bootstrap, and the on-demand conversation usage query.
 export function isTranscriptQuery(query: string) {
   return (
+    query.includes("conversation(id:") ||
     query.includes("recentMessages") ||
     query.includes("conversationBootstrap(") ||
     query.includes("usageSummary(")
@@ -23,6 +24,18 @@ export function bootstrapData(
   navigation: { project?: unknown; agents?: unknown[] } = {},
 ) {
   const core = data as Record<string, unknown>;
+  if (query.includes("conversation(id:")) {
+    return {
+      conversation: {
+        permission: "owner",
+        archived: false,
+        questions: [],
+        jobs: [],
+        messages: [],
+        ...core,
+      },
+    };
+  }
   if (!query.includes("conversationBootstrap(")) {
     if (query.includes("usageSummary(") && !query.includes("recentMessages")) {
       return {

@@ -110,7 +110,6 @@ test("chat model popover uses catalog names and disambiguates by provider", asyn
         modelProviders: [privateProvider],
       };
     if (query.includes("models(providerId:")) return { models: [privateModel] };
-    if (query.includes("shortChat(")) return { shortChat: chat };
     if (isTranscriptQuery(query))
       return bootstrapData(
         query,

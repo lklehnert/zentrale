@@ -147,7 +147,7 @@ func TestShortChatBranchesHaveIndependentWorkspaces(t *testing.T) {
 	_, nested := fork(branch)
 	write(filepath.Join(copyRoot, ".script"), "second edit")
 	check(filepath.Join(nested, ".script"), "branch")
-	if pending, err := engine.Store.PendingShortChatCleanup(); err != nil || len(pending) != 0 {
+	if pending, err := engine.Store.PendingCleanup("short_chat_cleanup"); err != nil || len(pending) != 0 {
 		t.Fatalf("published copies queued for removal: %v, %v", pending, err)
 	}
 	if err := engine.Store.RemoveAgents([]string{chat.ID}); err != nil {

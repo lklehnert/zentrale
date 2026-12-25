@@ -183,7 +183,7 @@ func TestImportSQLite(t *testing.T) {
 	if receipts, err := store.RecoverableAgentInputs("solo"); err != nil || len(receipts) != 1 {
 		t.Fatal("queue", err)
 	}
-	if pending, err := store.PendingShortChatCleanup(); err != nil || len(pending) != 1 {
+	if pending, err := store.PendingCleanup("short_chat_cleanup"); err != nil || len(pending) != 1 {
 		t.Fatal("outbox", err)
 	}
 	var raw string

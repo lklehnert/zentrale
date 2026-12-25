@@ -82,7 +82,7 @@ func TestPrivateSocketLifecycle(t *testing.T) {
 	if _, _, err := c.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseAbnormalClosure, websocket.CloseNormalClosure) {
 		t.Fatal(err)
 	}
-	if rows, err := f.engine.Store.ShortChats(domain.InitialUserID, 10, 0, []string{"id"}, nil); err != nil || len(rows) != 0 {
+	if rows, err := f.engine.Store.UserConversations(domain.InitialUserID, "", 10, 0, []string{"id"}, nil); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 }

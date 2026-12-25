@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import { AgentControls } from "./agent-controls";
 import { AgentView } from "./agent-view";
-import { WorkspaceFiles } from "./workspace-files";
 import {
   bootstrapTranscript,
   type ConversationBootstrap,
@@ -48,6 +47,7 @@ export function Workspace({
   };
   const mainAgents = agents.filter((agent) => agent.role === "main");
   const activeId = bootstrap.agent?.id ?? selected;
+  const data = bootstrapTranscript(bootstrap);
   const defaultsReady = Boolean(
     bootstrap.modelDefaults?.main.modelId &&
     bootstrap.modelDefaults?.approver.modelId,
@@ -78,15 +78,8 @@ export function Workspace({
               </Link>
             ))}
         </nav>
-        {activeId && (
-          <AgentView
-            key={activeId}
-            agentId={activeId}
-            project={project}
-            initialTranscript={bootstrapTranscript(bootstrap)}
-            managedTranscript
-            readOnly
-          />
+        {data && (
+          <AgentView key={activeId} data={data} project={project} readOnly />
         )}
       </>
     );
@@ -130,29 +123,17 @@ export function Workspace({
           </div>
         </div>
       ) : (
-        activeId && (
-          <WorkspaceFiles
+        data && (
+          <AgentView
             key={activeId}
-            agentId={
-              agents.find(
-                (agent) => agent.id === activeId && agent.role === "approver",
-              )?.parentId || activeId
-            }
-            projectId={project.id}
-            directory={project.directory}
-          >
-            <AgentView
-              agentId={activeId}
-              project={project}
-              onProjectDialog={onProjectDialog}
-              agents={agents}
-              onSelect={setSelected}
-              focusAgentSwitcher={focusAgentId === activeId}
-              onAgentSwitcherFocus={() => onFocusAgent("")}
-              initialTranscript={bootstrapTranscript(bootstrap)}
-              managedTranscript
-            />
-          </WorkspaceFiles>
+            data={data}
+            project={project}
+            onProjectDialog={onProjectDialog}
+            agents={agents}
+            onSelect={setSelected}
+            focusAgentSwitcher={focusAgentId === activeId}
+            onAgentSwitcherFocus={() => onFocusAgent("")}
+          />
         )
       )}
     </div>

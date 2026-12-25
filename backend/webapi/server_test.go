@@ -334,12 +334,12 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	working := requireData(t, fixture.query(t,
-		`query($id:String!){agent(id:$id){status error} shortChat(id:$id){status}}`,
+		`query($id:String!){agent(id:$id){status error} conversation(id:$id){agent{status}}}`,
 		map[string]any{"id": chat["id"]},
 	))
 	record := working["agent"].(map[string]any)
 	if record["status"] != "running" || record["error"] != "" ||
-		working["shortChat"].(map[string]any)["status"] != "running" {
+		working["conversation"].(map[string]any)["agent"].(map[string]any)["status"] != "running" {
 		t.Fatal("active worker appeared interrupted", working)
 	}
 	resumeTurn()

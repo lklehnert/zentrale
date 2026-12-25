@@ -18,10 +18,10 @@ const defaultShortChatName = "New chat"
 const shareSearchToolName = "share_search"
 const domainShareSearchHelp = "DomainShare combines all search terms with AND. Prefixes match name, path or indexed text."
 
-// SetShortChatPinned only mutates the standalone chat belonging to this user.
+// SetConversationPinned only mutates the standalone chat belonging to this user.
 // It is valid even while the chat is responding; input delivery and pinning
 // share configMu so a first-message title update cannot overwrite the pin.
-func (engine *Engine) SetShortChatPinned(ownerID, id string, pinned bool) error {
+func (engine *Engine) SetConversationPinned(ownerID, id string, pinned bool) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 

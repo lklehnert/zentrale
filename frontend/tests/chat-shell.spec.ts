@@ -289,7 +289,7 @@ for (const mobile of [false, true]) {
         });
       }
 
-      if (query.includes("agents(projectId:")) {
+      if (query.includes("agents:conversations(workspaceId:")) {
         return send({ project, agents: sessions });
       }
 
@@ -550,7 +550,7 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
       });
     }
 
-    if (query.includes("agents(projectId:")) {
+    if (query.includes("agents:conversations(workspaceId:")) {
       return send({ project: secondProject, agents: [created] });
     }
 

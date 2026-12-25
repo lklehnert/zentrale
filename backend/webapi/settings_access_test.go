@@ -462,8 +462,8 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	}
 	const chatContext = `query($id:String!){
 		agent(id:$id){modelId contextWindow}
-		shortChat(id:$id){contextWindow}
-		shortChats{contextWindow}
+		conversation(id:$id){agent{contextWindow}}
+		conversations{contextWindow}
 	}`
 	chatVariables := map[string]any{"id": chat["id"]}
 	checkContext := func(limit float64) {
@@ -472,7 +472,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 		if data["agent"].(map[string]any)["modelId"] != "" {
 			t.Fatal("chat should inherit the default model", data)
 		}
-		for _, row := range []any{data["agent"], data["shortChat"], data["shortChats"].([]any)[0]} {
+		for _, row := range []any{data["agent"], data["conversation"].(map[string]any)["agent"], data["conversations"].([]any)[0]} {
 			if row.(map[string]any)["contextWindow"] != limit {
 				t.Fatal("incorrect chat context window", data)
 			}

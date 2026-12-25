@@ -191,7 +191,6 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 		"projects":        "project",
 		"sources":         "source",
 		"providers":       "provider",
-		"agents":          "agent",
 		"messages":        "message",
 		"notes":           "note",
 		"questions":       "question",
@@ -206,7 +205,7 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 		parentName := ""
 
 		switch kind {
-		case "source", "agent":
+		case "source":
 			parentName = "projectId"
 		case "message", "note", "question", "approval", "usage", "job", "goal_review", "inference_trace":
 			parentName = "agentId"
@@ -246,9 +245,6 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 					}
 					return server.Store.UserProjects(state(params.Context).user.ID, params.Args["limit"].(int), params.Args["offset"].(int), fields)
 				}
-				if kind == "agent" && slices.Contains(fields, "status") && !slices.Contains(fields, "id") {
-					fields = append(fields, "id")
-				}
 				limit, offset := params.Args["limit"].(int), params.Args["offset"].(int)
 				var rows []map[string]any
 				var err error
@@ -261,9 +257,6 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 					if err != nil {
 						return nil, err
 					}
-				} else if kind == "agent" {
-					rows, err = server.Store.UserConversations(state(params.Context).user.ID, *parent, limit, offset, fields, nil)
-					server.applyLiveAgentStatus(rows...)
 				} else {
 					rows, err = server.Store.ListFields(kind, parent, limit, offset, fields)
 				}

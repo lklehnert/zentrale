@@ -64,7 +64,7 @@ test("archived subagent transcripts have no execution or question controls", asy
           : [],
         jobs: [],
       };
-    } else if (query.includes("agents(projectId:"))
+    } else if (query.includes("agents:conversations(workspaceId:"))
       data = { project, agents: [agent, agents[1], child] };
     return bootstrapData(query, data, { agents: [agent, agents[1], child] });
   };

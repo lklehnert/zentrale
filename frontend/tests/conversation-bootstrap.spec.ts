@@ -130,7 +130,7 @@ async function bootstrapAPI(page: Page, messageCount = 1) {
             ]
           : [],
       };
-    } else if (query.includes("agents(projectId:")) {
+    } else if (query.includes("agents:conversations(workspaceId:")) {
       data = { project, agents: [...agents, child] };
     }
     return data;

@@ -127,7 +127,8 @@ test("long conversations keep typing isolated, observers bounded and updates res
             questions: [],
             jobs: [],
           };
-    } else if (query.includes("agents(projectId:")) data = { project, agents };
+    } else if (query.includes("agents:conversations(workspaceId:"))
+      data = { project, agents };
     return bootstrapData(query, data);
   };
   const push = await installPushFixture(page, resolve, (connection) => {

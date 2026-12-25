@@ -233,11 +233,7 @@ pub fn schema() -> Value {
         "describeModels":catalog(include_str!("describe_models.sql")),
         "checkModels":catalog(include_str!("check_models.sql")),
         "memoryReceipt":include_str!("memory_receipt.sql"),
-        "createConversation":include_str!("create_conversation.sql"),
-        "access":include_str!("access.sql"),
-        "header":include_str!("header.sql"),
-        "environment":include_str!("environment.sql"),
-        "exportThreads":include_str!("export_threads.sql"),
+        "conversation":crate::conversations::queries(),
         "previousPolicy":"SELECT json_object(
             'shared',EXISTS(SELECT 1 FROM shared_workspaces WHERE kind='project'),
             'chat',(SELECT value FROM imported_settings WHERE name=?1||'model_presets:chat'),

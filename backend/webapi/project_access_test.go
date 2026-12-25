@@ -48,13 +48,14 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	}
 
 	chat := requireData(t, bob.query(t, `mutation {createConversation(name:"Bob's chat"){id approverId}}`, nil))["createConversation"].(map[string]any)
-	const chatQuery = `query($id:String!){shortChat(id:$id){id name}}`
+	const chatQuery = `query($id:String!){conversation(id:$id){agent{id name}}}`
 	variables := map[string]any{"id": chat["id"]}
 	requireData(t, bob.query(t, chatQuery, variables))
 	reject(admin, chatQuery, variables)
 	reject(admin, `query($id:String!){agent(id:$id){id}}`, variables)
 	reject(&bob, `query($id:String!){agent(id:$id){id}}`, map[string]any{"id": chat["approverId"]})
-	reject(admin, chatQuery, map[string]any{"id": "private-agent"})
+	reject(&bob, chatQuery, map[string]any{"id": "private-agent"})
+	requireData(t, admin.query(t, chatQuery, map[string]any{"id": "private-agent"}))
 
 	checkDirectory := func(fixture *apiFixture, want map[string]string) {
 		t.Helper()
@@ -110,12 +111,12 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	if secured["agent"].(map[string]any)["requireVpn"] != true {
 		t.Fatal("missing VPN policy")
 	}
-	const pinMutation = `mutation($id:String!){setShortChatPinned(id:$id,pinned:true)}`
+	const pinMutation = `mutation($id:String!){setConversationPinned(id:$id,pinned:true)}`
 	reject(admin, pinMutation, variables)
 	reject(&bob, pinMutation, map[string]any{"id": chat["approverId"]})
 	reject(admin, pinMutation, map[string]any{"id": "private-agent"})
 	requireData(t, bob.query(t, pinMutation, variables))
-	const historyQuery = `{pinned:shortChats(pinned:true){id chatPinned} history:shortChats(pinned:false){id}}`
+	const historyQuery = `{pinned:conversations(pinned:true){id chatPinned} history:conversations(pinned:false){id}}`
 	history := requireData(t, bob.query(t, historyQuery, nil))
 	if pins := history["pinned"].([]any); len(pins) != 1 || pins[0].(map[string]any)["id"] != chat["id"] || pins[0].(map[string]any)["chatPinned"] != true {
 		t.Fatalf("chat pin not persisted: %v", pins)
@@ -126,7 +127,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	if pins := requireData(t, admin.query(t, historyQuery, nil))["pinned"].([]any); len(pins) != 0 {
 		t.Fatalf("other user's pin leaked: %v", pins)
 	}
-	requireData(t, bob.query(t, `mutation($id:String!){setShortChatPinned(id:$id,pinned:false)}`, variables))
+	requireData(t, bob.query(t, `mutation($id:String!){setConversationPinned(id:$id,pinned:false)}`, variables))
 	history = requireData(t, bob.query(t, historyQuery, nil))
 	if pins, recent := history["pinned"].([]any), history["history"].([]any); len(pins) != 0 || len(recent) != 1 {
 		t.Fatalf("unpin did not return chat to history: %v", history)

@@ -122,7 +122,7 @@ impl Workspace {
     pub(super) fn pin(&mut self) {
         if let Some(agent) = &self.chat.agent {
             self.request(
-                "mutation($id:String!,$pinned:Boolean!){setShortChatPinned(id:$id,pinned:$pinned)}",
+                "mutation($id:String!,$pinned:Boolean!){setConversationPinned(id:$id,pinned:$pinned)}",
                 json!({"id":agent.id,"pinned":!agent.chat_pinned}),
             );
             self.actions = false;

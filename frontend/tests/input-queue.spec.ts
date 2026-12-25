@@ -124,7 +124,7 @@ for (const english of [false, true]) {
           });
         }
 
-        if (query.includes("agents(projectId:")) {
+        if (query.includes("agents:conversations(workspaceId:")) {
           return send({
             project,
             agents: agents.map((item) => (item.id === agent.id ? run : item)),

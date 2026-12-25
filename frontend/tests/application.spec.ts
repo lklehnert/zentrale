@@ -380,7 +380,7 @@ test("setup, imported workspace, Codex short chat and responsive navigation", as
   const response = await page.request.post("/graphql", {
     data: {
       query:
-        "query($id:String!){agents(projectId:$id){id role providerId modelId}}",
+        "query($id:String!){agents:conversations(workspaceId:$id){id role providerId modelId}}",
       variables: { id: projectId },
     },
   });

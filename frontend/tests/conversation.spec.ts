@@ -267,7 +267,7 @@ for (const variant of [
         });
       }
 
-      if (query.includes("agents(projectId:")) {
+      if (query.includes("agents:conversations(workspaceId:")) {
         return send({ project, agents });
       }
 

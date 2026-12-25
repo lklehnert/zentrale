@@ -89,8 +89,8 @@ test("a member can create a private short chat, not a project", async ({
     await expect(
       page.getByRole("tab", { name: "Projekte", exact: true }),
     ).toHaveCount(0);
-    expect(await graphql(page.request, "{shortChats{id}}")).toEqual({
-      shortChats: [],
+    expect(await graphql(page.request, "{conversations{id}}")).toEqual({
+      conversations: [],
     });
     const composer = page.getByPlaceholder("Schreib eine Nachricht …");
     await expect(composer).toBeFocused();
@@ -119,11 +119,10 @@ test("a member can create a private short chat, not a project", async ({
       await expect(page.getByRole("dialog")).toHaveCount(0);
     }
 
-    const { shortChats } = await graphql<{ shortChats: { id: string }[] }>(
-      page.request,
-      "{shortChats{id}}",
-    );
-    expect(shortChats).toHaveLength(1);
+    const { conversations } = await graphql<{
+      conversations: { id: string }[];
+    }>(page.request, "{conversations{id}}");
+    expect(conversations).toHaveLength(1);
     await composer.fill("/side");
     await composer.press("Enter");
     const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
@@ -133,7 +132,7 @@ test("a member can create a private short chat, not a project", async ({
     await drawer.getByRole("button", { name: "Schließen" }).click();
     await expect(drawer).toHaveCount(0);
     const deniedSide = await administrator.request.head(
-      "/side/" + shortChats[0].id,
+      "/side/" + conversations[0].id,
       { headers: { Origin: new URL(page.url()).origin } },
     );
     expect(deniedSide.status()).toBe(404);
@@ -164,7 +163,7 @@ test("a member can create a private short chat, not a project", async ({
     await expect(pinned).toHaveCount(0);
 
     const adminPage = await administrator.newPage();
-    await adminPage.goto(`/#/chats/${shortChats[0].id}`);
+    await adminPage.goto(`/#/chats/${conversations[0].id}`);
     await expect(
       adminPage.getByText("project not found or not available", {
         exact: true,

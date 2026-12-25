@@ -133,7 +133,7 @@ for (const mobile of [false, true]) {
               jobs: [],
               goal: null,
             }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : config;
       return route.fulfill({ json: { data: bootstrapData(query, data) } });

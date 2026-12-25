@@ -33,7 +33,8 @@ test("workspace line references keep Markdown images and scroll to the requested
           },
         ],
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   await installPushFixture(page, resolve);
@@ -188,7 +189,8 @@ test("absolute guest scratch Markdown and its relative links open in the preview
           },
         ],
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   await installPushFixture(page, resolve);
@@ -262,7 +264,8 @@ test("workspace Office links reuse a warmed editor and read the current file", a
           },
         ],
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   await installPushFixture(page, resolve);
@@ -337,7 +340,8 @@ test("local PDFs open before upload and keep their original download name", asyn
     if (query.includes("status{"))
       return { status: { authenticated: true, needsSetup: false } };
     if (isTranscriptQuery(query)) return bootstrapData(query, transcript);
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   await installPushFixture(page, resolve);
@@ -403,7 +407,8 @@ test("workspace documents open in a stack and use the conversation's file route"
           hostKey: {},
         },
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   const push = await installPushFixture(page, resolve);

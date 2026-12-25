@@ -77,7 +77,7 @@ func TestShortChatRetentionRestartsOnMessageAndKeepsAtLeastHalfAfterUnpin(t *tes
 	}
 
 	for _, id := range []string{"older-unpinned", "younger-unpinned"} {
-		if err := engine.SetShortChatPinned(owner, id, false); err != nil {
+		if err := engine.SetConversationPinned(owner, id, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -114,7 +114,7 @@ func TestShortChatRetentionRestartsOnMessageAndKeepsAtLeastHalfAfterUnpin(t *tes
 	if _, _, err := engine.Store.Attachment("expired", "file"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expired attachment was not removed: %v", err)
 	}
-	rows, err := engine.Store.PendingShortChatCleanup()
+	rows, err := engine.Store.PendingCleanup("short_chat_cleanup")
 	if err != nil || len(rows) != 1 || stringArg(rows[0], "memberId") != "old-host" {
 		t.Fatalf("deletion did not retain its cleanup target: %v, %v", rows, err)
 	}
@@ -261,7 +261,7 @@ func TestConversationWorkspacesFollowRetentionAcrossTargets(t *testing.T) {
 	if err := engine.Store.RemoveAgents([]string{chat.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := engine.Store.PendingShortChatCleanup(); err != nil || len(rows) != 2 {
+	if rows, err := engine.Store.PendingCleanup("short_chat_cleanup"); err != nil || len(rows) != 2 {
 		t.Fatal("lost placement on removal", rows, err)
 	}
 	engine.cleanupShortChatDirectories(t.Context())
@@ -270,7 +270,7 @@ func TestConversationWorkspacesFollowRetentionAcrossTargets(t *testing.T) {
 			t.Fatal("retained a deleted workspace", err)
 		}
 	}
-	if rows, err := engine.Store.PendingShortChatCleanup(); err != nil || len(rows) != 0 {
+	if rows, err := engine.Store.PendingCleanup("short_chat_cleanup"); err != nil || len(rows) != 0 {
 		t.Fatal("cleanup receipts left", rows, err)
 	}
 }
@@ -318,7 +318,7 @@ func TestLastChatRetiresPlacementAndClearsOnlyItsReceipts(t *testing.T) {
 	if owners, err := engine.Store.ShortChatVMOwners(); err != nil || len(owners) > 0 {
 		t.Fatal("empty placement survived", owners, err)
 	}
-	if pending, err := engine.Store.PendingShortChatCleanup(); err != nil || len(pending) != 1 || pending[0]["id"] != "foreign" {
+	if pending, err := engine.Store.PendingCleanup("short_chat_cleanup"); err != nil || len(pending) != 1 || pending[0]["id"] != "foreign" {
 		t.Fatal("cleanup not scoped to the retired VM", pending, err)
 	}
 }

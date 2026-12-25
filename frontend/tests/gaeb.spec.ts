@@ -134,7 +134,8 @@ async function openProject(page: Page) {
           },
         ],
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   await installPushFixture(page, resolve);

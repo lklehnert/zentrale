@@ -121,7 +121,7 @@ for (const english of [false, true]) {
             }
           : query.includes("approvals(agentId:")
             ? { approvals }
-            : query.includes("agents(projectId:")
+            : query.includes("agents:conversations(workspaceId:")
               ? { project, agents: [agents[0], approver] }
               : config;
 

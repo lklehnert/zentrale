@@ -51,7 +51,8 @@ async function setup(page: Page) {
         questions: [],
         goal: null,
       };
-    else if (query.includes("agents(projectId:")) data = { project, agents };
+    else if (query.includes("agents:conversations(workspaceId:"))
+      data = { project, agents };
     return route.fulfill({ json: { data: bootstrapData(query, data) } });
   });
   await page.goto(`/#/projects/${project.id}?agent=${agent.id}`);

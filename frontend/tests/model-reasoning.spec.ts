@@ -287,7 +287,8 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
         ...transcript,
         agent: { ...agent, ...choices.main, status: "running" },
       });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   const push = await installPushFixture(page, resolve);

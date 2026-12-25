@@ -94,6 +94,17 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 			return read(params)
 		}}
 	}
+	fields["jobs"] = &graphql.Field{
+		Type: queries["jobs"].Type,
+		Resolve: func(params graphql.ResolveParams) (any, error) {
+			id := params.Source.(map[string]any)["agentId"].(string)
+			if id == "" {
+				return []map[string]any{}, nil
+			}
+			return server.Store.ListStatusFields("job", id, "running", 100, 0,
+				[]string{"id", "command", "status", "error", "startedAt", "machineId", "agentId", "timeoutMs"})
+		},
+	}
 	fields["questions"] = &graphql.Field{
 		Type: queries["questions"].Type,
 		Resolve: func(params graphql.ResolveParams) (any, error) {
@@ -135,17 +146,6 @@ func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields)
 		params.Args = map[string]any{"projectId": params.Source.(map[string]any)["projectId"]}
 		return queries["modelDefaults"].Resolve(params)
 	}}
-	fields["jobs"] = &graphql.Field{
-		Type: queries["jobs"].Type,
-		Resolve: func(params graphql.ResolveParams) (any, error) {
-			id := params.Source.(map[string]any)["agentId"].(string)
-			if id == "" {
-				return []map[string]any{}, nil
-			}
-			return server.Store.ListStatusFields("job", id, "running", 100, 0,
-				[]string{"id", "command", "status", "error", "startedAt", "machineId", "agentId", "timeoutMs"})
-		},
-	}
 	return &graphql.Field{
 		Type: graphql.NewObject(graphql.ObjectConfig{Name: "ConversationBootstrap", Fields: fields}),
 		Args: graphql.FieldConfigArgument{

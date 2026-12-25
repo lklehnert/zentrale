@@ -64,7 +64,7 @@ func TestConversationForkAttachmentsSurviveSourceDeletion(t *testing.T) {
 	engine, _ := testEngine(t, nil)
 	owner := addTestChatUser(t, engine, "branch-owner")
 	chat := createTestShortChat(t, engine, owner)
-	if err := engine.SetShortChatPinned(owner, chat.ID, true); err != nil {
+	if err := engine.SetConversationPinned(owner, chat.ID, true); err != nil {
 		t.Fatal(err)
 	}
 

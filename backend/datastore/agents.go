@@ -17,7 +17,7 @@ func (i *Instance) InsertConversation(user, owner string, chat domain.Agent) err
 		return err
 	}
 	var id string
-	return i.db.QueryRow(layout.CreateConversation, chat.ID, chat.ProjectID, string(data), resourceCreatedAt(), user, owner).Scan(&id)
+	return i.db.QueryRow(layout.Conversation.Create, chat.ID, chat.ProjectID, string(data), resourceCreatedAt(), user, owner).Scan(&id)
 }
 
 // BeginAgentDeletion hides the family and records stop requests in the same
@@ -239,12 +239,6 @@ func queueShortChatRemovals(tx *sql.Tx, in string, args []any) error {
 	return err
 }
 
-func (instance *Instance) PendingShortChatCleanup() ([]map[string]any, error) {
-	return instance.queryResources(`SELECT data FROM placements WHERE kind='short_chat_cleanup'
-	 AND (json_extract(data,'$.retryAt') IS NULL OR julianday(json_extract(data,'$.retryAt'))<=julianday('now'))
-	 ORDER BY created_at,id LIMIT 100`)
-}
-
 // The outbox and logical deletion commit together. Cleanup survives restarts;
 // its ownership fields deliberately do not refer to the deleted resource rows.
 func queueVMRemovals(tx *sql.Tx, condition string, args ...any) error {
@@ -282,11 +276,6 @@ func (instance *Instance) ProjectMicroVMs(projectID string) (map[string]json.Raw
 	return records, rows.Err()
 }
 
-func (instance *Instance) PendingVMCleanup() ([]map[string]any, error) {
-	if instance.Closed() {
-		return nil, errClosed
-	}
-	return instance.queryResources(`SELECT data FROM placements WHERE kind='vm_cleanup'
-	 AND (json_extract(data,'$.retryAt') IS NULL OR julianday(json_extract(data,'$.retryAt'))<=julianday('now'))
-	 ORDER BY created_at,id LIMIT 100`)
+func (instance *Instance) PendingCleanup(kind string) ([]map[string]any, error) {
+	return instance.queryResources(layout.Conversation.PendingCleanup, kind)
 }

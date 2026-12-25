@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
@@ -67,27 +68,13 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 	builder.shortChatKnowledgeFields(queries, mutations)
 	builder.shortChatMemoryFields(queries, mutations)
 	builder.shortChatEmailFields(queries, mutations)
-	queries["shortChat"] = &graphql.Field{
-		Type: chatType,
-		Args: gitStringArgs("id"),
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			id := params.Args["id"].(string)
-			chat, err := server.Store.OwnedChat(state(params.Context).user.ID, id)
-			if err != nil {
-				return nil, errProjectUnavailable
-			}
-
-			row := mapOf(chat)
-			server.applyLiveAgentStatus(row)
-			return row, nil
-		}),
-	}
-	queries["shortChats"] = &graphql.Field{
+	queries["conversations"] = &graphql.Field{
 		Type: graphql.NewList(chatType),
 		Args: graphql.FieldConfigArgument{
-			"limit":  {Type: graphql.Int, DefaultValue: 100},
-			"offset": {Type: graphql.Int, DefaultValue: 0},
-			"pinned": {Type: graphql.Boolean},
+			"limit":       {Type: graphql.Int, DefaultValue: 100},
+			"offset":      {Type: graphql.Int, DefaultValue: 0},
+			"pinned":      {Type: graphql.Boolean},
+			"workspaceId": {Type: graphql.String, DefaultValue: ""},
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			var pinned *bool
@@ -95,18 +82,30 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 				pinned = &value
 			}
 
-			return server.Store.ShortChats(state(params.Context).user.ID, params.Args["limit"].(int),
-				params.Args["offset"].(int), requestedResourceFields(params.Info, false), pinned)
+			user := state(params.Context).user
+			workspace, _ := params.Args["workspaceId"].(string)
+			if workspace != "" {
+				if err := server.projectAccess(user, workspace, false, false); err != nil {
+					return nil, err
+				}
+			}
+			fields := requestedResourceFields(params.Info, false)
+			if slices.Contains(fields, "status") && !slices.Contains(fields, "id") {
+				fields = append(fields, "id")
+			}
+			rows, err := server.Store.UserConversations(user.ID, workspace, params.Args["limit"].(int), params.Args["offset"].(int), fields, pinned)
+			server.applyLiveAgentStatus(rows...)
+			return rows, err
 		}),
 	}
-	mutations["setShortChatPinned"] = &graphql.Field{
+	mutations["setConversationPinned"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{
 			"id":     {Type: graphql.NewNonNull(graphql.String)},
 			"pinned": {Type: graphql.NewNonNull(graphql.Boolean)},
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			err := server.Engine.SetShortChatPinned(state(params.Context).user.ID,
+			err := server.Engine.SetConversationPinned(state(params.Context).user.ID,
 				params.Args["id"].(string), params.Args["pinned"].(bool))
 			return err == nil, err
 		}),

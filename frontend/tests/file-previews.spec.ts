@@ -98,7 +98,6 @@ async function openChat(
     if (query.includes("status{")) return { status: adminStatus };
     if (query.includes("shortChatModelOptions"))
       return { shortChatModelOptions: { presets: [], defaults: {} } };
-    if (query.includes("shortChat(")) return { shortChat: chat };
     if (isTranscriptQuery(query))
       return bootstrapData(
         query,

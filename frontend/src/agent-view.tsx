@@ -1,12 +1,12 @@
 import { Button } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
-import { useAPI, useQuery } from "./api";
+import { useAPI } from "./api";
 import type { MenuAction } from "./actions-menu";
 import { AgentQuestion } from "./agent-question";
 import { ModelResponse } from "./model-response";
 import { ActivityOutput } from "./activity-details";
-import { shortChatTranscriptQuery, type Transcript } from "./agent-transcript";
+import type { Transcript } from "./agent-transcript";
 import type { Agent, Project } from "./generated";
 import { useMemo } from "react";
 import { useTranscriptHistory } from "./transcript-history";
@@ -60,26 +60,22 @@ const goalStatusColors: Record<string, string> = {
 };
 
 export function AgentView({
-  agentId,
+  data,
   project,
   onProjectDialog,
   agents,
   onSelect,
   focusAgentSwitcher,
   onAgentSwitcherFocus,
-  initialTranscript,
-  managedTranscript = false,
   readOnly = false,
 }: {
-  agentId: string;
+  data: Transcript;
   project?: Project;
   onProjectDialog?: (view: string) => void;
   agents?: Agent[];
   onSelect?: (id: string) => void;
   focusAgentSwitcher?: boolean;
   onAgentSwitcherFocus?: () => void;
-  initialTranscript?: Transcript;
-  managedTranscript?: boolean;
   readOnly?: boolean;
 }) {
   const { t, locale, theme, showDiagnostics } = useI18n();
@@ -93,13 +89,6 @@ export function AgentView({
   const [review, setReview] = useState(false);
   const [recapJobId, setRecapJobId] = useState("");
   const { params } = useRoute();
-  const { data, error, loading } = useQuery<Transcript>(
-    shortChatTranscriptQuery,
-    {
-      id: agentId,
-    },
-    { enabled: !managedTranscript, initialData: initialTranscript },
-  );
   const [inspection, setInspection] = useState<{
     title: string;
     content: string;
@@ -126,15 +115,14 @@ export function AgentView({
       { announce: false },
     );
   };
-  const connectionChallenge = data?.agentRunState?.hostKey.publicKey
+  const connectionChallenge = data.agentRunState?.hostKey.publicKey
     ? data.agentRunState.hostKey
     : undefined;
-  const current = useStableValue(
-    data?.agent ?? agents?.find((agent) => agent.id === agentId),
-  );
+  const current = useStableValue(data.agent);
+  const agentId = current.id;
   const conversationActions: MenuAction[] = [];
   const stop =
-    !readOnly && current?.role === "main" && current.status === "running"
+    !readOnly && current.role === "main" && current.status === "running"
       ? () =>
           void action.run(() =>
             api.mutate(
@@ -144,20 +132,18 @@ export function AgentView({
             ),
           )
       : undefined;
-  if (current) {
-    conversationActions.push({
-      id: "export-html",
-      label: t("Als HTML exportieren"),
-      onAction: exportHTML,
-    });
-  }
-  if (project?.permission === "owner" && !readOnly && current?.role === "main")
+  conversationActions.push({
+    id: "export-html",
+    label: t("Als HTML exportieren"),
+    onAction: exportHTML,
+  });
+  if (project?.permission === "owner" && !readOnly && current.role === "main")
     conversationActions.push({
       id: "share",
       label: t("Unterhaltung teilen"),
       onAction: () => setChatDialog("share"),
     });
-  const branches = useConversationBranches(agentId, current?.role === "main");
+  const branches = useConversationBranches(agentId, current.role === "main");
   const branchSwitcher = (
     <BranchSwitcher
       branches={branches}
@@ -165,46 +151,44 @@ export function AgentView({
       projectId={project?.id ?? ""}
     />
   );
-  const agentError = current?.error;
+  const agentError = current.error;
   const policyBlocked =
-    current?.status === "error" &&
-    (data?.agentRunState?.phase === "cyber_policy" ||
+    current.status === "error" &&
+    (data.agentRunState?.phase === "cyber_policy" ||
       /^provider did not complete the response \(cyber_policy[;)]/.test(
         agentError ?? "",
       ));
   const agentFailure = policyBlocked
     ? agentError ||
-      data?.agentRunState?.error ||
+      data.agentRunState?.error ||
       "Der Anbieter hat die Modellanfrage abgelehnt."
-    : agentError !== data?.goal?.reason &&
+    : agentError !== data.goal?.reason &&
         agentError !== "service shut down" &&
         agentError !== "service restarted"
       ? agentError
       : undefined;
   const canContinue =
-    current?.role === "main" &&
+    current.role === "main" &&
     ((current.status === "interrupted" && !agentFailure) ||
-      (current.status === "stopped" && Boolean(data?.agentInputs?.length)));
-  const inputs = useStableValue(data?.agentInputs ?? []);
+      (current.status === "stopped" && Boolean(data.agentInputs?.length)));
+  const inputs = useStableValue(data.agentInputs ?? []);
   const viewport = useTranscriptViewport(
     Boolean(inspection || review || recapJobId),
-    Boolean(data),
   );
-  const incoming = useMemo(
-    () =>
-      data ? [...data.messages, ...(data.recentMessages ?? [])] : undefined,
-    [data],
+  const history = useTranscriptHistory(
+    agentId,
+    data.messages,
+    viewport.following,
   );
-  const history = useTranscriptHistory(agentId, incoming, viewport.following);
   const visibleMessages = history.messages;
   const questionId =
-    current?.role === "main"
-      ? data?.questions.find((question) => question.status === "open")?.id
+    current.role === "main"
+      ? data.questions.find((question) => question.status === "open")?.id
       : undefined;
-  const canReview = Boolean(current && current.role !== "approver");
-  const goal = data?.goal;
+  const canReview = current.role !== "approver";
+  const goal = data.goal;
   const codexGoal = goal?.id.startsWith("codex-goal:") ? goal : null;
-  const reviewingGoal = data?.agentRunState?.phase === "goal_review";
+  const reviewingGoal = data.agentRunState?.phase === "goal_review";
   const goalStatus = codexGoal
     ? reviewingGoal && codexGoal.status === "active"
       ? "reviewing"
@@ -214,7 +198,7 @@ export function AgentView({
     ? t(goalStatusLabels[goalStatus] ?? goalStatus)
     : t("Kein Codex-Ziel");
   const goalShortcutLabel = `${t("Zielstatus")} · ${goalLabel}`;
-  const goalShortcut = project && data && current?.role === "main" && (
+  const goalShortcut = project && current.role === "main" && (
     <Button
       isIconOnly
       variant="ghost"
@@ -242,16 +226,14 @@ export function AgentView({
       label: t("Änderungen"),
       onAction: () => setReview(true),
     });
-  if (current)
-    conversationActions.push({
-      id: "context",
-      label: t("Kontextfenster"),
-      onAction: () => setChatDialog("context"),
-    });
+  conversationActions.push({
+    id: "context",
+    label: t("Kontextfenster"),
+    onAction: () => setChatDialog("context"),
+  });
   if (
     project &&
-    data &&
-    (current?.role === "main" || (current?.role === "subagent" && data.goal))
+    (current.role === "main" || (current.role === "subagent" && data.goal))
   ) {
     conversationActions.unshift({
       id: "recap",
@@ -294,7 +276,7 @@ export function AgentView({
         icon: "chat",
         run: () => jumpToTaskItem(`task-question-${questionId}`),
       });
-    if (!readOnly && (project ? onProjectDialog : current?.role === "main"))
+    if (!readOnly && (project ? onProjectDialog : current.role === "main"))
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
@@ -307,22 +289,18 @@ export function AgentView({
     questionId,
     project?.id,
     Boolean(onProjectDialog),
-    current?.role,
+    current.role,
     readOnly,
     t,
   ]);
   usePaletteCommands(commands);
-  const recapJob = data?.jobs.find((job) => job.id === recapJobId);
+  const recapJob = data.jobs.find((job) => job.id === recapJobId);
 
   useEffect(() => {
-    if (!data) {
-      return;
-    }
     api.inputs.acknowledge(
       new Set([
         ...(data.agentInputs ?? []).map((input) => input.id),
         ...data.messages.map((message) => message.id),
-        ...(data.recentMessages ?? []).map((message) => message.id),
       ]),
     );
   }, [api, data]);
@@ -345,12 +323,10 @@ export function AgentView({
       { announce: false },
     );
   let retryFailure: (() => void) | undefined;
-  if (error) {
-    retryFailure = () => api.refresh();
-  } else if (agentFailure && !readOnly && current?.role !== "approver") {
+  if (agentFailure && !readOnly && current.role !== "approver") {
     if (!policyBlocked) {
       retryFailure = resume;
-    } else if (current?.role === "main") {
+    } else if (current.role === "main") {
       retryFailure = () =>
         viewport.composer.current?.querySelector("textarea")?.focus();
     }
@@ -366,7 +342,7 @@ export function AgentView({
   );
 
   const view = (
-    <ChatPage ref={viewport.root} aria-label={current?.name || t("Agent")}>
+    <ChatPage ref={viewport.root} aria-label={current.name || t("Agent")}>
       {project &&
       onProjectDialog &&
       agents &&
@@ -392,12 +368,12 @@ export function AgentView({
         </AgentControls>
       ) : (
         <ChatHeader
-          status={current?.status}
+          status={current.status}
           onStop={stop}
           busy={action.busy}
           title={
             <h1 className="truncate text-lg font-medium">
-              {current?.name || t("Kurzchat")}
+              {current.name || t("Kurzchat")}
             </h1>
           }
         >
@@ -412,7 +388,7 @@ export function AgentView({
           )}
         </ChatHeader>
       )}
-      {terminalOpen && !project && current && !readOnly && (
+      {terminalOpen && !project && !readOnly && (
         <TerminalDialog
           projectId=""
           projectName={current.name}
@@ -443,7 +419,7 @@ export function AgentView({
           {branchSwitcher}
         </Inspect>
       )}
-      {chatDialog === "context" && current && (
+      {chatDialog === "context" && (
         <Inspect
           title={t("Kontextfenster")}
           onClose={() => setChatDialog(null)}
@@ -455,7 +431,7 @@ export function AgentView({
           />
         </Inspect>
       )}
-      {current?.contextWindow &&
+      {current.contextWindow &&
       (current.contextTokens ?? 0) >= 0.9 * current.contextWindow ? (
         <p
           role="status"
@@ -471,15 +447,14 @@ export function AgentView({
         </p>
       ) : null}
       <Failure message={exportAction.error} />
-      {current?.taskSources?.length ? (
+      {current.taskSources?.length ? (
         <div className="mx-auto mt-3 max-w-[96rem] space-y-2">
           <TaskSources sources={current.taskSources} />
         </div>
       ) : null}
       {project &&
-        data &&
-        (current?.role === "main" ||
-          (current?.role === "subagent" && data.goal)) && (
+        (current.role === "main" ||
+          (current.role === "subagent" && data.goal)) && (
           <TaskRecap
             key={`${user?.id ?? ""}:${agentId}`}
             open={chatDialog === "recap"}
@@ -518,10 +493,10 @@ export function AgentView({
           value={{
             agentId,
             write: !readOnly && Boolean(project),
-            comment: !readOnly && current?.role === "main",
+            comment: !readOnly && current.role === "main",
           }}
           onClose={(text) => {
-            if (text && !readOnly && current?.role === "main")
+            if (text && !readOnly && current.role === "main")
               api.inputs.submit(agentId, text, "queue");
             setReview(false);
           }}
@@ -539,9 +514,7 @@ export function AgentView({
         <div ref={history.sentinel} aria-hidden="true" className="h-px" />
         {history.loading && <Loading />}
         <Failure message={history.error} onRetry={history.retry} />
-        {loading && !data ? (
-          <Loading />
-        ) : current?.role === "approver" ? (
+        {current.role === "approver" ? (
           <ApproverLog
             messages={visibleMessages}
             parentId={current.parentId}
@@ -549,7 +522,7 @@ export function AgentView({
             working={current.status === "running"}
             onInspect={inspectModel}
           />
-        ) : !visibleMessages.length && !error ? (
+        ) : !visibleMessages.length ? (
           <div className="flex min-h-[calc(100dvh-19rem)] flex-col items-center justify-center gap-3 px-3 py-8 text-center">
             <h2 className="text-2xl font-medium tracking-tight">
               {t(
@@ -571,10 +544,10 @@ export function AgentView({
             messages={visibleMessages}
             projectDirectory={project?.directory}
             projectId={project?.id}
-            working={current?.status === "running"}
+            working={current.status === "running"}
             onInspect={inspectModel}
             renderUserMessage={
-              current?.role === "main"
+              current.role === "main"
                 ? (message, renderBubble) =>
                     record(parseJSON(message.content)).kind ===
                     "user_question_answer" ? (
@@ -592,10 +565,9 @@ export function AgentView({
             }
           />
         )}
-        {data?.questions
+        {data.questions
           .filter(
-            (question) =>
-              question.status === "open" && current?.role === "main",
+            (question) => question.status === "open" && current.role === "main",
           )
           .map((question) => (
             <div
@@ -606,7 +578,7 @@ export function AgentView({
               <AgentQuestion question={question} readOnly={readOnly} />
             </div>
           ))}
-        {data?.jobs.some((job) => job.status === "running") && (
+        {data.jobs.some((job) => job.status === "running") && (
           <section className="my-5 border-t border-border pt-4">
             <h2 className="mb-3 font-mono text-xs text-muted">
               {t("Laufende Jobs")}
@@ -629,17 +601,14 @@ export function AgentView({
         )}
         <Failure
           message={
-            error ||
-            (!connectionChallenge && action.error) ||
-            agentFailure ||
-            undefined
+            (!connectionChallenge && action.error) || agentFailure || undefined
           }
           onRetry={retryFailure}
         />
         {policyBlocked && !readOnly && (
           <p className="my-3 text-sm text-muted">
             {t(
-              current?.role === "main"
+              current.role === "main"
                 ? "Der Arbeitsstand bleibt erhalten. Präzisiere in einer neuen Nachricht das Ziel und den zulässigen Umfang."
                 : "Der Arbeitsstand bleibt erhalten. Präzisiere das Ziel und den zulässigen Umfang im Hauptchat.",
             )}
@@ -655,19 +624,19 @@ export function AgentView({
             {t("Verarbeitung fortsetzen")}
           </Button>
         )}
-        {current?.role !== "approver" && (
+        {current.role !== "approver" && (
           <LiveAssistantResponse
             agentId={agentId}
             messages={visibleMessages}
-            working={current?.status === "running"}
-            phase={data?.agentRunState?.phase}
-            repositoryStep={data?.agentRunState?.repositoryStep}
-            repositoryPercent={data?.agentRunState?.repositoryPercent}
-            repositoryDetail={data?.agentRunState?.repositoryDetail}
+            working={current.status === "running"}
+            phase={data.agentRunState?.phase}
+            repositoryStep={data.agentRunState?.repositoryStep}
+            repositoryPercent={data.agentRunState?.repositoryPercent}
+            repositoryDetail={data.agentRunState?.repositoryDetail}
           />
         )}
       </ChatTranscript>
-      {!readOnly && current?.role === "main" && (
+      {!readOnly && current.role === "main" && (
         <AgentComposer
           key={agentId}
           agentId={agentId}
@@ -681,7 +650,7 @@ export function AgentView({
           shortChat={!project}
         />
       )}
-      {(readOnly || current?.role !== "main") && (
+      {(readOnly || current.role !== "main") && (
         <footer
           ref={viewport.readonlyBar}
           className="fixed right-[var(--side-drawer-width,0px)] bottom-0 left-0 z-20 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-xs text-muted sm:px-6 lg:left-[var(--sidebar-width,260px)] lg:px-8"
@@ -694,8 +663,14 @@ export function AgentView({
   );
   return (
     <ConversationFiles key={agentId} messages={visibleMessages}>
-      {!project && !readOnly && current?.role === "main" ? (
-        <WorkspaceFiles projectId="" agentId={agentId} directory="">
+      {!readOnly && (current.projectId || current.role === "main") ? (
+        <WorkspaceFiles
+          projectId={current.projectId ?? ""}
+          agentId={
+            current.role === "approver" ? current.parentId || agentId : agentId
+          }
+          directory={project?.directory ?? ""}
+        >
           {view}
         </WorkspaceFiles>
       ) : (

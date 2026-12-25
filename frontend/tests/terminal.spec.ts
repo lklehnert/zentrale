@@ -151,7 +151,7 @@ test("wterm stays responsive while hidden conversation pushes are suspended and 
             questions: [],
             jobs: [],
           }
-        : query.includes("agents(projectId:")
+        : query.includes("agents:conversations(workspaceId:")
           ? { project, agents }
           : config;
     return bootstrapData(query, data);
@@ -318,7 +318,7 @@ test("real rejected WebSocket handshake shows actionable origin diagnostics", as
             jobs: [],
             recentMessages: [],
           }
-        : query.includes("agents(projectId:")
+        : query.includes("agents:conversations(workspaceId:")
           ? { project, agents }
           : config;
     return route.fulfill({ json: { data: bootstrapData(query, data) } });
@@ -376,7 +376,7 @@ test("opened startup transports reconnect to the same session, and missing exit 
             jobs: [],
             recentMessages: [],
           }
-        : query.includes("agents(projectId:")
+        : query.includes("agents:conversations(workspaceId:")
           ? { project, agents }
           : config;
     return route.fulfill({ json: { data: bootstrapData(query, data) } });
@@ -592,7 +592,7 @@ for (const variant of [
               jobs: [],
               recentMessages: [],
             }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : config;
       return route.fulfill({ json: { data: bootstrapData(query, data) } });

@@ -69,7 +69,7 @@ for (const variant of [
               questions: [],
               sandboxStatuses: selection ? [observation()] : [],
             }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : { ...config, sandboxStatuses: selection ? [observation()] : [] };
 

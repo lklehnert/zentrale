@@ -73,7 +73,7 @@ for (const mobile of [false, true]) {
           jobs: [],
           questions: [],
         });
-      if (query.includes("agents(projectId:"))
+      if (query.includes("agents:conversations(workspaceId:"))
         return send({ project, agents: records });
       return send(config);
     };

@@ -372,7 +372,7 @@ function SidebarConversations({
   const api = useAPI();
   const { page, projectId: routeProject, params } = useRoute();
   const { data, error } = useQuery<{ agents: Agent[] }>(
-    "query($id:String!){agents(projectId:$id,limit:500){id projectId parentId approverId name role status}}",
+    "query($id:String!){agents:conversations(workspaceId:$id,limit:500){id projectId parentId approverId name role status}}",
     { id: projectId },
   );
   const conversations = useBatch(agentTree(data?.agents ?? []), projectId);

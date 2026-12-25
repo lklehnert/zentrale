@@ -91,6 +91,7 @@ export type Conversation = {
   archived: boolean;
   conversationModels: ModelDefaults | null;
   goal: Goal | null;
+  jobs: Array<Job | null> | null;
   messages: Array<Message | null> | null;
   permission: string;
   questions: Array<Question | null> | null;
@@ -563,6 +564,7 @@ export type Mutation = {
   saveWebSettings: WebSettings | null;
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
+  setConversationPinned: boolean | null;
   setConversationRepository: boolean | null;
   setConversationShare: boolean | null;
   setConversationTarget: boolean | null;
@@ -570,7 +572,6 @@ export type Mutation = {
   setHumanizer: boolean | null;
   setModelPresetPolicy: boolean | null;
   setPersonalModelDefaults: boolean | null;
-  setShortChatPinned: boolean | null;
   setTargetGrants: boolean | null;
   setup: boolean | null;
   setupModalHumanizer: Provider | null;
@@ -742,7 +743,6 @@ export type Query = {
   agentInputs: Array<AgentInput | null> | null;
   agentRemovalBusy: boolean;
   agentRunState: AgentRunState | null;
-  agents: Array<Agent | null> | null;
   approvals: Array<Approval | null> | null;
   commitIdentity: CommitIdentity | null;
   conversation: Conversation | null;
@@ -751,6 +751,7 @@ export type Query = {
   conversationDirectory: Array<ConversationDirectoryEntry>;
   conversationModelPresets: Array<ModelChoice | null> | null;
   conversationModels: ModelDefaults | null;
+  conversations: Array<Agent | null> | null;
   conversationShares: Array<ConversationShare | null> | null;
   conversationTargets: Array<ExecutionTarget | null> | null;
   editorSession: EditorSession | null;
@@ -790,12 +791,10 @@ export type Query = {
   questions: Array<Question | null> | null;
   recentMessages: Array<Message | null> | null;
   sandboxStatuses: Array<SandboxStatus | null> | null;
-  shortChat: Agent | null;
   shortChatDocuments: Array<ShortChatDocument | null> | null;
   shortChatEmailSettings: ShortChatEmailSettings | null;
   shortChatMemory: ShortChatMemory | null;
   shortChatModelOptions: ModelPresetPolicy | null;
-  shortChats: Array<Agent | null> | null;
   shortChatSettings: ShortChatSettings | null;
   shortChatSystemPrompt: string | null;
   sources: Array<Source | null> | null;

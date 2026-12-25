@@ -103,7 +103,7 @@ func TestDeletionOutboxIsAtomicAndSurvivesDatabaseReopen(t *testing.T) {
 	if err := store.RemoveAgents([]string{"main"}); err == nil {
 		t.Fatal("expected failed transaction")
 	}
-	pending, err := store.PendingVMCleanup()
+	pending, err := store.PendingCleanup("vm_cleanup")
 	if err != nil || len(pending) != 0 {
 		t.Fatal("outbox escaped rollback", pending, err)
 	}
@@ -124,7 +124,7 @@ func TestDeletionOutboxIsAtomicAndSurvivesDatabaseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	pending, err = store.PendingVMCleanup()
+	pending, err = store.PendingCleanup("vm_cleanup")
 	if err != nil || len(pending) != 1 || pending[0]["ownerId"] != "main" || pending[0]["targetProjectId"] != "project" || pending[0]["targetConfiguration"] == nil {
 		t.Fatal("durable cleanup lost", pending, err)
 	}

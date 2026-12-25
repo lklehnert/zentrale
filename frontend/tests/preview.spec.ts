@@ -35,7 +35,7 @@ for (const english of [false, true]) {
             }
           : isTranscriptQuery(query)
             ? transcript
-            : query.includes("agents(projectId:")
+            : query.includes("agents:conversations(workspaceId:")
               ? { project, agents }
               : config;
       return route.fulfill({ json: { data: bootstrapData(query, data) } });

@@ -24,7 +24,7 @@ function nestedScrollConsumes(target: EventTarget | null, delta: number) {
 
 // The document is the transcript's only vertical scroll container. Keep space
 // for the fixed composer, and follow new output only while the reader is at the end.
-export function useTranscriptViewport(suspended: boolean, ready: boolean) {
+export function useTranscriptViewport(suspended: boolean) {
   const root = useRef<HTMLElement>(null);
   const composer = useRef<HTMLFormElement>(null);
   const readonlyBar = useRef<HTMLElement>(null);
@@ -162,10 +162,6 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
   }, []);
 
   useLayoutEffect(() => {
-    if (!ready) {
-      return;
-    }
-
     let frame = 0;
     let composerHeight: number | undefined;
     const observer = new ResizeObserver((entries) => {
@@ -227,7 +223,7 @@ export function useTranscriptViewport(suspended: boolean, ready: boolean) {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [suspended, ready]);
+  }, [suspended]);
 
   return { root, composer, readonlyBar, following, latest };
 }

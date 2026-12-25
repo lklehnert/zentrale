@@ -9,6 +9,8 @@ mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 mod chat;
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
+mod conversations;
 pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
 mod forge;

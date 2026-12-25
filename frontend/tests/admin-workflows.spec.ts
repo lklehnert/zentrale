@@ -101,7 +101,7 @@ for (const variant of [
         return send({ ...transcript, questions: [], jobs: [] });
       }
 
-      if (query.includes("agents(projectId:")) {
+      if (query.includes("agents:conversations(workspaceId:")) {
         return send({ project, agents });
       }
 

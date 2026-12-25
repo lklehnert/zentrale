@@ -186,7 +186,7 @@ func TestPrivateNativeCodex(t *testing.T) {
 		}
 	}
 	chat.Close()
-	rows, err := engine.Store.ShortChats(user, 10, 0, []string{"id"}, nil)
+	rows, err := engine.Store.UserConversations(user, "", 10, 0, []string{"id"}, nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("private chat persisted", rows, err)
 	}

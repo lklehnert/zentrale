@@ -527,7 +527,7 @@ export function useOptionalAPI() {
 export function useQuery<T>(
   query: string,
   variables: Record<string, unknown> = {},
-  options: { enabled?: boolean; initialData?: T } = {},
+  options: { enabled?: boolean } = {},
 ) {
   const api = useAPI();
   const enabled = options.enabled ?? true;
@@ -538,9 +538,8 @@ export function useQuery<T>(
   );
   const requestKey = query + key;
   const [result, setResult] = useState<{ api: API; key: string; value: T }>();
-  const data = !enabled
-    ? options.initialData
-    : result?.api === api && result.key === requestKey
+  const data =
+    enabled && result?.api === api && result.key === requestKey
       ? result.value
       : undefined;
   const [failure, setFailure] = useState<{

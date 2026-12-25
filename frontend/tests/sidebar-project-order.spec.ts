@@ -31,7 +31,7 @@ test("drag projects directly in the sidebar and keep their order after reload", 
       };
     } else if (isTranscriptQuery(query)) {
       data = transcript;
-    } else if (query.includes("agents(projectId:")) {
+    } else if (query.includes("agents:conversations(workspaceId:")) {
       data = { project: alpha, agents };
     }
 

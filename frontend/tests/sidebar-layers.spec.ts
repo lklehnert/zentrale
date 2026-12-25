@@ -16,9 +16,9 @@ test("short chat history stays open and appends older chats when scrolled", asyn
     const { query, variables } = route.request().postDataJSON();
     const data = query.includes("status{")
       ? { status: adminStatus }
-      : query.includes("shortChats(")
+      : query.includes("conversations(limit:")
         ? {
-            shortChats: variables.pinned
+            conversations: variables.pinned
               ? []
               : chats.slice(
                   variables.offset,
@@ -69,14 +69,14 @@ for (const mobile of [false, true]) {
       let data: unknown = config;
 
       if (query.includes("status{")) data = { status: adminStatus };
-      if (query.includes("shortChats(")) {
+      if (query.includes("conversations(limit:")) {
         data = {
-          shortChats: variables.pinned
+          conversations: variables.pinned
             ? []
             : [{ id: "previous-chat", name: "Frühere Unterhaltung" }],
         };
       }
-      if (query.includes("agents(projectId:"))
+      if (query.includes("agents:conversations(workspaceId:"))
         data = { project, agents: [agent] };
 
       return route.fulfill({ json: { data } });

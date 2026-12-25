@@ -138,7 +138,7 @@ func TestShortChatEmailUsesPrivateChatAndExactFinalTurn(t *testing.T) {
 	if err != nil || reply.To != msg.From || reply.Text != "First reply" || len(reply.Files) != 1 || string(reply.Files[0].Data) != "result" {
 		t.Fatalf("unexpected reply: %+v, %v", reply, err)
 	}
-	chats, err := engine.Store.ShortChats(owner, 100, 0, nil, nil)
+	chats, err := engine.Store.UserConversations(owner, "", 100, 0, nil, nil)
 	if err != nil || len(chats) != 1 {
 		t.Fatalf("mail was accepted more than once: %v, %v", chats, err)
 	}

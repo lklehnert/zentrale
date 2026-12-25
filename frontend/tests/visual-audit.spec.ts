@@ -205,7 +205,7 @@ for (const variant of variants) {
 
       if (
         query.includes("project(id:") &&
-        !query.includes("agents(projectId:")
+        !query.includes("agents:conversations(workspaceId:")
       ) {
         return send({ project });
       }
@@ -329,7 +329,7 @@ for (const variant of variants) {
         });
       }
 
-      if (query.includes("agents(projectId:")) {
+      if (query.includes("agents:conversations(workspaceId:")) {
         return send({
           project:
             state === "empty"
@@ -339,7 +339,8 @@ for (const variant of variants) {
         });
       }
 
-      if (query.includes("shortChats(")) return send({ shortChats: [] });
+      if (query.includes("conversations(limit:"))
+        return send({ conversations: [] });
       if (query.includes("projects(limit:500)"))
         return send({ projects: state === "empty" ? [] : config.projects });
 

@@ -229,7 +229,7 @@ for (const english of [false, true])
           return send({ approvals: [], goalReviews: reviews });
         }
 
-        if (query.includes("agents(projectId:")) {
+        if (query.includes("agents:conversations(workspaceId:")) {
           return send({
             project,
             agents: agents.map((item) => (item.id === agent.id ? main : item)),

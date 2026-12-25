@@ -61,7 +61,7 @@ export function PrivateChat({ close }: { close: () => void }) {
   const [messages, setMessages] = useState<Entry[]>([]);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File>();
-  const viewport = useTranscriptViewport(false, true);
+  const viewport = useTranscriptViewport(false);
   const session = useRef<PrivateSession | null>(null);
   const {
     busy = false,

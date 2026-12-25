@@ -89,7 +89,7 @@ test("usage shows reported cache counts separately from missing measurements", a
       json: {
         data: query.includes("status{")
           ? { status: { needsSetup: false, authenticated: true } }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : config,
       },
@@ -196,7 +196,7 @@ test("failed model rounds remain inspectable before any successful usage", async
       json: {
         data: query.includes("status{")
           ? { status: { needsSetup: false, authenticated: true } }
-          : query.includes("agents(projectId:")
+          : query.includes("agents:conversations(workspaceId:")
             ? { project, agents }
             : config,
       },

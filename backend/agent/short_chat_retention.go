@@ -51,7 +51,7 @@ func (engine *Engine) pruneShortChats(ctx context.Context, now time.Time) {
 // Use the recorded host even if the user's current placement later changes.
 // This also retires workspace copies whose branch was never published.
 func (engine *Engine) cleanupShortChatDirectories(ctx context.Context) {
-	rows, err := engine.Store.PendingShortChatCleanup()
+	rows, err := engine.Store.PendingCleanup("short_chat_cleanup")
 	if err != nil {
 		return
 	}

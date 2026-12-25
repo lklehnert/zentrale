@@ -22,15 +22,14 @@ test("short chats show tool and VM phases and transient reasoning", async ({
   const resolve = (query: string) => {
     if (query.includes("status{"))
       return { status: { authenticated: true, needsSetup: false } };
-    if (query.includes("shortChat(id:")) return { shortChat: chat };
     if (isTranscriptQuery(query)) {
-      return {
+      return bootstrapData(query, {
         agent: chat,
         agentRunState: { agentId: chat.id, phase, error: "", hostKey: {} },
         messages: [],
         jobs: [],
         questions: [],
-      };
+      });
     }
     return config;
   };
@@ -153,7 +152,8 @@ test("restart diagnostics do not mask work or announce a resume as completed", a
       return { status: { authenticated: true, needsSetup: false } };
     if (isTranscriptQuery(query))
       return bootstrapData(query, { ...transcript, agent: current });
-    if (query.includes("agents(projectId:")) return { project, agents };
+    if (query.includes("agents:conversations(workspaceId:"))
+      return { project, agents };
     return config;
   };
   const push = await installPushFixture(page, resolve);
@@ -313,7 +313,7 @@ for (const english of [false, true]) {
           });
         }
 
-        if (query.includes("agents(projectId:")) {
+        if (query.includes("agents:conversations(workspaceId:")) {
           return send({
             project,
             agents: agents.map((value) =>

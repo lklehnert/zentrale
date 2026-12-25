@@ -213,7 +213,7 @@ func BenchmarkConversationSmallListsLargeHistory(b *testing.B) {
 	seedBootstrapHistory(b, f, 300, 3000, 1000)
 	for _, item := range []struct{ name, query string }{
 		{"projects", `query { projects(limit:500) { id name } }`},
-		{"agents", `query { agents(projectId:"history-project",limit:500) { id projectId parentId approverId name role status } }`},
+		{"agents", `query { conversations(workspaceId:"history-project",limit:500) { id projectId parentId approverId name role status } }`},
 	} {
 		b.Run(item.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -238,7 +238,7 @@ func TestConversationQueriesDoNotGrowSQLCountWithHistory(t *testing.T) {
 
 	queries := []string{
 		`query { projects(limit:500) { id name } }`,
-		`query { agents(projectId:"history-project",limit:500) { id projectId parentId approverId name role status } }`,
+		`query { conversations(workspaceId:"history-project",limit:500) { id projectId parentId approverId name role status } }`,
 		historyBootstrapQuery,
 	}
 	counts := make([]uint64, len(queries))
@@ -647,6 +647,12 @@ func TestConversationBootstrapOnlyBoundedActiveJobMetadataAndAllOpenQuestions(t 
 	 jobs{id command status output timeoutMs} questions{id status}
 	}}`, nil)
 	data := requireData(t, response)["conversationBootstrap"].(map[string]any)
+	single := requireData(t, f.query(t, `query{conversation(id:"main"){
+	 jobs{id command status output timeoutMs} questions{id status}
+	}}`, nil))["conversation"]
+	if !reflect.DeepEqual(single, data) {
+		t.Fatal("different active work for the same conversation")
+	}
 	jobs := data["jobs"].([]any)
 	if len(jobs) != 100 {
 		t.Fatalf("active metadata cap failed: %d", len(jobs))

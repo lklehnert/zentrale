@@ -38,7 +38,6 @@ for (const short of [false, true]) {
         ) ?? original;
       if (query.includes("shortChatModelOptions"))
         return { shortChatModelOptions: { presets: [], defaults: {} } };
-      if (query.includes("shortChat(")) return { shortChat: current };
       if (isTranscriptQuery(query)) {
         const message = {
           ...transcript.messages[0],
@@ -55,7 +54,7 @@ for (const short of [false, true]) {
           { agents: variants },
         );
       }
-      if (query.includes("agents(projectId:"))
+      if (query.includes("agents:conversations(workspaceId:"))
         return { project, agents: variants };
       return config;
     };

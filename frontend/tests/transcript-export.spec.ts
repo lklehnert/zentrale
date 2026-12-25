@@ -189,7 +189,6 @@ for (const short of [false, true]) {
 
     const resolve = (query: string) => {
       if (query.includes("status{")) return { status: adminStatus };
-      if (query.includes("shortChat(")) return { shortChat: current };
       if (query.includes("shortChatModelOptions"))
         return { shortChatModelOptions: { presets: [], defaults: {} } };
       if (isTranscriptQuery(query))
@@ -198,7 +197,7 @@ for (const short of [false, true]) {
           { ...transcript, agent: current, messages: [] },
           { agents: [current] },
         );
-      if (query.includes("agents(projectId:"))
+      if (query.includes("agents:conversations(workspaceId:"))
         return { project, agents: [current] };
       return config;
     };

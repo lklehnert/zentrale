@@ -21,7 +21,7 @@ func (engine *Engine) cleanupDeletedVMs() {
 			return
 		case <-ticker.C:
 		}
-		records, err := engine.Store.PendingVMCleanup()
+		records, err := engine.Store.PendingCleanup("vm_cleanup")
 		if err != nil {
 			continue
 		}
