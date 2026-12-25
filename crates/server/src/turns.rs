@@ -172,7 +172,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
     for input in inputs {
         let key = text(&input, "id");
         let at = timestamp(&tx)?;
-        let message = json!({"id":key,"agentId":agent,"role":"user","content":input["text"],"attachments":input["attachments"],"createdAt":at});
+        let message = json!({"id":key,"agentId":agent,"role":"user","content":input["text"],"lineageId":input["lineageId"],"attachments":input["attachments"],"createdAt":iso(&at)});
         tx.execute(
             "INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",
             params![key, agent, message, at],
@@ -192,7 +192,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
     }
     let mut history = chat::rows(
         &tx,
-        "SELECT json_object('role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,rowid DESC LIMIT 100",
+        "SELECT json_object('role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT 100",
         [agent],
     )?;
     for message in &mut history {
@@ -207,6 +207,13 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
         )
         .optional()?
         .unwrap_or_default();
+    let memory = accounts::memory(&tx, text(&user, "id"))?;
+    if memory["enabled"] == true
+        && let Some(recalled) = zentrale_engine::memory::recall(&memory["entries"].to_string(), 0)
+            .filter(|s| !s.is_empty())
+    {
+        history.push(json!({"role":"system","content":recalled}));
+    }
     if !prompt.is_empty() {
         history.push(json!({"role":"system","content":prompt}))
     }
@@ -280,7 +287,7 @@ async fn run(
         let complete=result.is_some();
         if let Some(reply)=result{
             let at=timestamp(&tx)?;
-            let message=json!({"id":response,"agentId":agent,"role":"assistant","content":reply["text"],"createdAt":at});
+            let message=json!({"id":response,"agentId":agent,"role":"assistant","content":reply["text"],"createdAt":iso(&at)});
             tx.execute("INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",params![response,agent,message,at])?;
             status(&tx,&agent,"idle","")?;
         }else{

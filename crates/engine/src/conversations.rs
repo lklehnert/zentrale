@@ -75,9 +75,10 @@ pub fn queries() -> Value {
             WHERE kind IN ('short_chat_vm_placement','short_chat_cleanup','chat_workspace')
             AND coalesce(member_id,'')<>''",
         "owners": "SELECT id FROM placements WHERE kind='short_chat_vm_placement' ORDER BY id",
-        "expired": "SELECT json_object('id',a.id) FROM conversations AS a
+        "expired": "SELECT json_object('id',a.id,'owner',a.owner_id) FROM conversations AS a
             WHERE a.kind='agent' AND a.parent_id='' AND a.id>?1
             AND a.valid_owner=1
+            AND a.data->>'providerId'='native' AND a.data->>'nativeEndpoint' IS NOT NULL
             AND a.pinned=0 AND a.created_at<=?2
             AND coalesce(julianday(json_extract(a.data,'$.chatUnpinnedAt')),0)<=julianday(?3)
             AND NOT EXISTS (

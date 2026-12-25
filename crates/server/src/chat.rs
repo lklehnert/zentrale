@@ -153,6 +153,8 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let id = text(args, "id");
     let query = request.query.as_str();
     let data = match query {
+        "shortChatMemory" => json!({query:accounts::memory(db,caller)?}),
+        "conversationBranches" => json!({query:lifecycle::branches(db,caller,id)?}),
         "sidebar" => json!({"chats":rows(db,sql("sidebar"),[caller])?}),
         "conversationDirectory" => {
             json!({"conversationDirectory":rows(db,sql("directory"),[caller])?})
@@ -181,7 +183,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         "agentRemovalBusy" | "placement" | "repositories" => {
             let (a, ..) = header(db, caller, id, "")?;
             match query {
-                "agentRemovalBusy" => json!({query:a["status"]=="running"}),
+                "agentRemovalBusy" => json!({query:lifecycle::busy(db,id)?}),
                 "placement" => json!({"agent":project(&a,"executionTarget"),"targets":[]}),
                 _ => json!({"agent":project(&a,"repositories")}),
             }
@@ -239,6 +241,22 @@ pub fn write(
     let get = |key| text(&args, key);
     let mut wake = None;
     let data = match query.as_str() {
+        "updateShortChatMemory" => accounts::edit_memory(db, caller, &args)?,
+        "deleteConversation" => {
+            let agent = get("id");
+            let tx = db.unchecked_transaction()?;
+            lifecycle::remove(&tx, caller, agent, args["stop"] == true)?;
+            tx.commit()?;
+            wake = Some((agent.to_owned(), true));
+            json!(true)
+        }
+        "branchConversation" => {
+            let key = lifecycle::branch(db, user, &args, runner)?;
+            if args["text"].is_string() {
+                wake = Some((key.clone(), false))
+            }
+            json!({"id":key})
+        }
         "saveUser" => {
             admin(user)?;
             accounts::save(db, caller, &args)?
@@ -326,19 +344,22 @@ pub fn write(
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
             let ready = runner.allowed(user, &a);
-            let fresh = store
-                .enqueue(caller, &input.to_string(), &timestamp(db)?, ready.is_ok())
-                .map_err(|why| match why.to_string().as_str() {
-                    "conversation unavailable" => ready.err().unwrap_or(Error::Invalid(GONE)),
-                    "receipt ID already belongs to another input" => {
-                        Error::Invalid("Diese Nachricht hat bereits einen anderen Inhalt.")
-                    }
-                    "message queue is full (100 pending messages)" => {
-                        Error::Invalid("Die Warteschlange ist voll.")
-                    }
-                    _ => Error::Invalid("Ungültige Nachricht oder Anhänge."),
-                })?
-                .1;
+            let tx = store
+                .db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let fresh =
+                storage::inbox::enqueue(&tx, caller, input, &timestamp(&tx)?, ready.is_ok())
+                    .map_err(|why| match why.to_string().as_str() {
+                        "conversation unavailable" => ready.err().unwrap_or(Error::Invalid(GONE)),
+                        "receipt ID already belongs to another input" => {
+                            Error::Invalid("Diese Nachricht hat bereits einen anderen Inhalt.")
+                        }
+                        "message queue is full (100 pending messages)" => {
+                            Error::Invalid("Die Warteschlange ist voll.")
+                        }
+                        _ => Error::Invalid("Ungültige Nachricht oder Anhänge."),
+                    })?;
+            tx.commit()?;
             if fresh {
                 wake = Some((agent.into(), get("mode") == "steer"));
             }
@@ -394,7 +415,7 @@ pub fn write(
                     let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;
                     a["chatPinned"] = pin.into();
                     if !pin {
-                        a["chatUnpinnedAt"] = timestamp(db)?.into()
+                        a["chatUnpinnedAt"] = iso(&timestamp(db)?).into()
                     }
                 }
                 _ => {

@@ -27,7 +27,8 @@ The browser smoke test starts a disposable process and a loopback model
 fixture. It imports the unversioned schema, exercises the real GPUI canvas,
 checks the first text fragment and the final reply after a 502, sends
 steering and queued messages, replays a receipt, restarts the server and
-checks isolation with a second account. No paid model or external test
+checks isolation with a second account. It also checks branch rollback,
+attachment copies, memory revision conflicts, deletion and expiry. No paid model or external test
 credentials are necessary.
 
 ## Offline import
@@ -57,8 +58,20 @@ allowlist. Review those releases before using an imported configuration.
 ## Coverage
 
 Local password accounts, live session checks, imported conversation history,
-ordinary chats, live replies, steering, queued delivery, retry, pinning and renaming
-run in Rust. Uploads and downloads are bound to the conversation. The service sends attachments with the active input, and includes the referenced files, tool activities and changes in the authenticated offline export. A newly configured endpoint cannot automatically receive
+ordinary chats, live replies, steering, queued delivery, retry, pinning,
+renaming and account memories run in Rust. New local conversations can
+branch at a user message. Editing a message creates an independent branch
+and submits the change atomically. Uploaded files belong to the conversation.
+The service sends attachments with the active input and includes referenced
+files, tool activities and changes in the authenticated offline export.
+
+The service checks for expired local conversations on startup and hourly.
+The default is 45 days since the most recent user input, with half the
+retention period as a grace period after unpinning. Pending work, pinned
+chats, imported conversations and remote placements are excluded. Explicit
+deletion of busy local conversations requires confirmation.
+
+A newly configured endpoint cannot automatically receive
 imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 

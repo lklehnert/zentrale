@@ -2,6 +2,7 @@
 mod accounts;
 mod chat;
 mod files;
+mod lifecycle;
 mod turns;
 
 use axum::{
@@ -92,11 +93,17 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 fn timestamp(db: &Connection) -> Result<String> {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Internal)?;
     Ok(db.query_row(
-        "SELECT strftime('%Y-%m-%d %H:%M:%f000000+00:00','now')",
-        [],
+        "SELECT strftime('%Y-%m-%d %H:%M:%S',?,'unixepoch') || printf('.%09d+00:00',?)",
+        params![time.as_secs() as i64, time.subsec_nanos()],
         |row| row.get(0),
     )?)
+}
+fn iso(at: &str) -> String {
+    at.replace(' ', "T").replace("+00:00", "Z")
 }
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -474,7 +481,8 @@ async fn main() -> database::Result<()> {
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("Zentrale listening on {}", listener.local_addr()?);
-    turns::recover(app)?;
+    turns::recover(app.clone())?;
+    tokio::spawn(lifecycle::maintenance(app));
     axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),

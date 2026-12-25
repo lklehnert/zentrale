@@ -2,7 +2,7 @@ import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -304,6 +304,112 @@ try {
   expect(
     Buffer.from(snapshot.attachments[id].example, "base64").toString(),
   ).toBe(payload);
+
+  const fork = { id, message: "attachment" };
+  for (const invalid of [
+    { ...fork, text: " ".repeat(100001) },
+    { id, message: "bad" },
+    { id, message: (await chat()).messages[0].id },
+  ]) {
+    expect((await call("branchConversation", invalid)).ok()).toBe(false);
+  }
+  expect(
+    (await api("conversationBranches", { id })).conversationBranches,
+  ).toHaveLength(1);
+  const copy = (await api("branchConversation", fork)).branchConversation.id;
+  const branch = (await api("conversation", { id: copy })).conversation;
+  expect(branch.messages).toHaveLength(8);
+  expect(branch.messages[0].id).not.toBe(fork.message);
+  expect(branch.messages[0].content).toBe("lesen");
+  const fileCopy = download.replace(id, copy);
+  expect(await (await context.request.get(fileCopy)).text()).toBe(payload);
+  const memory = (await api("shortChatMemory")).shortChatMemory;
+  expect(memory.entries).toEqual([]);
+  const save = {
+    action: "save",
+    revision: memory.revision,
+    text: "Mein Kürzel ist ZF42",
+  };
+  const first = (await api("updateShortChatMemory", save))
+    .updateShortChatMemory;
+  expect(first.revision).toBe(save.revision + 1);
+  expect(
+    (
+      await call("updateShortChatMemory", { ...save, text: "veraltet" })
+    ).status(),
+  ).toBe(400);
+  const changed = (
+    await api("branchConversation", { ...fork, text: "anders lesen" })
+  ).branchConversation.id;
+  await expect
+    .poll(
+      async () =>
+        (await api("conversation", { id: changed })).conversation.messages
+          .length,
+    )
+    .toBe(9);
+  expect(requests.at(-1).messages[0]).toMatchObject({
+    role: "system",
+    content: expect.stringContaining("ZF42"),
+  });
+  expect(requests.at(-1).messages.at(-1).content[0].text).toBe("anders lesen");
+  expect((await chat()).messages[1].content).toBe("lesen");
+  await api("updateShortChatMemory", {
+    action: "disable",
+    revision: first.revision,
+  });
+  await api("submitInput", {
+    ...input,
+    id: "busy",
+    agentId: copy,
+    text: "warten",
+  });
+  await expect
+    .poll(() => requests.at(-1).messages.at(-1).content)
+    .toBe("warten");
+  expect(JSON.stringify(requests.at(-1))).not.toContain("ZF42");
+  expect((await api("agentRemovalBusy", { id: copy })).agentRemovalBusy).toBe(
+    true,
+  );
+  expect(
+    (await call("deleteConversation", { id: copy, stop: false })).status(),
+  ).toBe(400);
+  await api("deleteConversation", { id: copy, stop: true });
+  expect((await context.request.get(fileCopy)).ok()).toBe(false);
+  expect((await context.request.get(download)).ok()).toBe(true);
+  expect(
+    (await api("conversationBranches", { id: changed })).conversationBranches,
+  ).toHaveLength(2);
+  expect(
+    (await call("deleteConversation", { id: "imported", stop: true })).ok(),
+  ).toBe(false);
+  const recentlyUnpinned = (await api("createConversation")).createConversation
+    .id;
+  await api("setConversationPinned", { id: recentlyUnpinned, pinned: true });
+  await api("setConversationPinned", { id: recentlyUnpinned, pinned: false });
+  await stop();
+  execFileSync("python3", [
+    "-c",
+    [
+      "import sqlite3,sys",
+      "db=sqlite3.connect(sys.argv[1])",
+      "for table in ['conversations','work_queue','transcript']: db.execute('UPDATE '+table+' SET created_at=?',('2020-01-01 00:00:00.000000000+00:00',))",
+      "db.commit()",
+    ].join("\n"),
+    file,
+  ]);
+  await start();
+  await expect
+    .poll(async () => (await call("conversation", { id: changed })).status())
+    .toBe(400);
+  expect((await call("conversation", { id: recentlyUnpinned })).ok()).toBe(
+    true,
+  );
+  expect((await chat()).messages).toHaveLength(9);
+  expect((await call("conversation", { id: "imported" })).ok()).toBe(true);
+  expect((await context.request.get(download.replace(id, changed))).ok()).toBe(
+    false,
+  );
   const other = await api("saveUser", {
     input: {
       username: "bob",
@@ -328,6 +434,10 @@ try {
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
+  expect((await api("shortChatMemory")).shortChatMemory.entries).toEqual([]);
+  expect((await call("deleteConversation", { id, stop: true })).ok()).toBe(
+    false,
+  );
   expect((await api("sidebar")).chats.map((c) => c.id)).toEqual(["one"]);
   expect(
     (await api("conversation", { id: "one" })).conversation.permission,
@@ -348,4 +458,5 @@ try {
   await stop();
   provider.closeAllConnections();
   provider.close();
+  rmSync(work, { recursive: true, force: true });
 }

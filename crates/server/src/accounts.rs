@@ -298,3 +298,42 @@ impl Service {
             .into_response())
     }
 }
+
+pub fn memory(db: &Connection, owner: &str) -> Result<Value> {
+    Ok(db.query_row(
+        "SELECT coalesce(m.enabled,1), coalesce(m.revision,0), coalesce(m.entries,'[]')
+         FROM users u LEFT JOIN account_memory m ON m.user_id=u.id WHERE u.id=? AND NOT u.disabled",
+        [owner], |r| Ok(json!({"enabled":r.get::<_,bool>(0)?, "revision":r.get::<_,i64>(1)?, "entries":r.get::<_,Value>(2)?}))
+    )?)
+}
+
+pub fn edit_memory(db: &Connection, owner: &str, input: &Value) -> Result<Value> {
+    use zentrale_engine::memory::{Edit, edit};
+    let tx = db.unchecked_transaction()?;
+    let state = memory(&tx, owner)?;
+    if state["revision"] != input["revision"] {
+        return Err("Die Erinnerungen haben sich geändert. Bitte neu öffnen.".into());
+    }
+    let edit = edit(
+        &state["entries"].to_string(),
+        state["enabled"] == true,
+        Edit {
+            action: text(input, "action"),
+            id: text(input, "id"),
+            text: text(input, "text"),
+            now: &iso(&timestamp(&tx)?),
+            new_id: &id()?,
+            receipt: None,
+        },
+    )?;
+    if edit["changed"] != true {
+        return Ok(state);
+    }
+    tx.execute(
+        "INSERT INTO account_memory(user_id,enabled,revision,entries) VALUES(?,?,1,?)
+         ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,revision=revision+1,entries=excluded.entries",
+        params![owner,edit["enabled"]==true,edit["entries"]])?;
+    let result = memory(&tx, owner)?;
+    tx.commit()?;
+    Ok(result)
+}

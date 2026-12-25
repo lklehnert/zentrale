@@ -1,0 +1,228 @@
+//! A branch owns its copy of the dialogue. It shares no queue, credentials,
+//! placement or access grants with its source.
+use super::*;
+use chat::{GONE, rows, sql};
+use zentrale_engine::storage::inbox;
+
+pub fn branches(db: &Connection, owner: &str, agent: &str) -> Result<Vec<Value>> {
+    rows(
+        db,
+        "WITH family AS (
+        SELECT parent_id,coalesce(nullif(data->>'branchRootId',''),id) AS root
+        FROM authorized_conversations WHERE user_id=?1 AND id=?2 AND role='main'
+        AND coalesce(data->>'parentId','')=''
+    )
+    SELECT json_object('id',a.id,'name',a.title)
+    FROM authorized_conversations a JOIN family f ON f.parent_id=a.parent_id
+    WHERE a.user_id=?1 AND a.role='main' AND coalesce(a.data->>'parentId','')=''
+    AND (a.id=f.root OR a.data->>'branchRootId'=f.root) ORDER BY a.created_at,a.id",
+        [owner, agent],
+    )
+}
+
+fn local(db: &Connection, owner: &str, agent: &str) -> Result<Value> {
+    // Remote data needs an acknowledged cleanup on the assigned machine.
+    // Never discard its location, even when the original server is offline.
+    Ok(db
+        .query_row(
+            "SELECT a.data FROM active_conversations a WHERE a.id=?1 AND a.parent_id=''
+        AND a.owner_id=?2 AND a.data->>'providerId'='native'
+        AND length(a.data->>'nativeEndpoint')=64
+        AND coalesce(a.data->>'executionTarget','')=''
+        AND NOT EXISTS(SELECT 1 FROM placements WHERE id=?1 OR parent_id=?1)
+        AND NOT EXISTS(SELECT 1 FROM targets WHERE parent_id=?1)
+        AND NOT EXISTS(SELECT 1 FROM private_ssh_keys WHERE purpose_id=?1)",
+            [agent, owner],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(GONE)?)
+}
+
+pub fn branch(
+    db: &Connection,
+    user: &Value,
+    args: &Value,
+    runner: &turns::Runner,
+) -> Result<String> {
+    let tx = db.unchecked_transaction()?;
+    let owner = text(user, "id");
+    let source = text(args, "id");
+    let agent = local(&tx, owner, source)?;
+    let cut = text(args, "message");
+    let edit = args["text"].as_str();
+    if edit.is_some() {
+        runner.allowed(user, &agent)?;
+    }
+    let branch = id()?;
+    let mut new = chat::project(
+        &agent,
+        "providerId modelId nativeEndpoint requireVpn reasoningLevel approverReasoningLevel branchRootId",
+    );
+    let name = format!(
+        "{} · Zweig",
+        text(&agent, "name").chars().take(72).collect::<String>()
+    );
+    if text(&new, "branchRootId").is_empty() {
+        new["branchRootId"] = source.into();
+    }
+    new.as_object_mut().unwrap().extend(
+        json!({
+            "id":branch,"role":"main","chatOwnerId":owner,"projectId":"","status":"idle",
+            "name":name,"chatNamed":true,"branchMessageId":cut,"branchParentId":source
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    let at = timestamp(&tx)?;
+    tx.query_row(
+        sql("create"),
+        params![branch, "", new, at, owner, owner],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(GONE)?;
+    let mut copied = std::collections::HashSet::new();
+    let mut found = false;
+    {
+        let mut query = tx.prepare(
+            "SELECT data,created_at FROM transcript
+             WHERE kind='message' AND parent_id=?1 AND (created_at,id)<=(
+                 SELECT created_at,id FROM transcript
+                 WHERE kind='message' AND parent_id=?1 AND id=?2 AND role='user')
+             ORDER BY created_at,id",
+        )?;
+        let mut entries = query.query([source, cut])?;
+        let mut index = 0u64;
+        while let Some(row) = entries.next()? {
+            let mut item: Value = row.get(0)?;
+            if item["agentId"] != source {
+                return Err(GONE.into());
+            }
+            let old = text(&item, "id").to_owned();
+            found = old == cut;
+            let mut ids = Vec::new();
+            for file in item["attachments"].as_array_mut().into_iter().flatten() {
+                let key = text(file, "id").to_string();
+                if copied.insert(key.clone())
+                    && tx.execute(
+                        "INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
+                     SELECT ?1,'',id,json_set(metadata,'$.agentId',?1),bytes FROM attachments
+                     WHERE agent_id=?2 AND project_id='' AND id=?3 AND metadata->>'agentId'=?2
+                     AND metadata->>'id'=id AND metadata->>'size'=length(bytes)",
+                        [&branch, source, &key],
+                    )? != 1
+                {
+                    return Err("Anhang nicht mehr verfügbar.".into());
+                }
+                file["agentId"] = json!(branch);
+                ids.push(key);
+            }
+            if text(&item, "lineageId").is_empty() {
+                item["lineageId"] = json!(old);
+            }
+            if found && let Some(message) = edit {
+                let input = json!({"id":id()?,"agentId":branch,"projectId":"","userId":owner,"mode":"steer",
+                    "attachmentIds":ids,"text":message,"lineageId":item["lineageId"],"deliveredAt":chat::ZERO});
+                inbox::enqueue(&tx, owner, input, &at, true)
+                    .map_err(|_| "Ungültige Nachricht oder Anhänge.")?;
+                break;
+            }
+            let key = format!("{branch}-{index:08x}");
+            index += 1;
+            item["id"] = json!(key);
+            item["agentId"] = json!(branch);
+            tx.execute(
+                "INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",
+                params![key,branch,item,row.get::<_,String>(1)?])?;
+            tx.execute(
+                "INSERT INTO transcript(kind,id,parent_id,data,created_at)
+                 SELECT kind,new_id,?1,json_set(data,'$.id',new_id,'$.messageId',?2,'$.agentId',?1),created_at
+                 FROM (SELECT kind,data,created_at,CASE WHEN kind='tool_activity' THEN ?2
+                    ELSE ?2||'-'||row_number() OVER (ORDER BY id) END AS new_id
+                    FROM transcript WHERE parent_id=?3 AND kind IN ('tool_activity','file_change') AND message_id=?4)",
+                params![branch,key,source,old])?;
+        }
+    }
+    if !found {
+        return Err("Bitte eine eigene Nachricht auswählen.".into());
+    }
+    tx.commit()?;
+    Ok(branch)
+}
+
+pub fn busy(db: &Connection, agent: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM conversations WHERE kind='agent' AND id=?1 AND state='running'
+            UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1 AND recoverable)",
+        [agent],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bool) -> Result<()> {
+    local(tx, owner, agent)?;
+    if !stop && busy(tx, agent)? {
+        return Err("Die Unterhaltung läuft noch.".into());
+    }
+    for cmd in [
+        "DELETE FROM transcript WHERE parent_id=?",
+        "DELETE FROM work_queue WHERE parent_id=?",
+        "DELETE FROM runtime WHERE parent_id=?",
+        "DELETE FROM attachments WHERE agent_id=?",
+        "DELETE FROM events WHERE agent_id=?",
+        "DELETE FROM conversations WHERE kind='agent' AND id=?",
+    ] {
+        tx.execute(cmd, [agent])?;
+    }
+    Ok(())
+}
+
+fn prune(db: &Connection, after: &str) -> Result<(String, bool)> {
+    let tx = db.unchecked_transaction()?;
+    let (cutoff, unpinned): (String, String) = tx.query_row(
+        "SELECT strftime('%Y-%m-%d %H:%M:%f000000+00:00','now',-retention_days||' days'),
+         datetime('now',-(retention_days*12)||' hours') FROM conversation_settings",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let candidates = rows(&tx, sql("expired"), params![after, cutoff, unpinned, 64])?;
+    let mut changed = false;
+    for entry in &candidates {
+        match remove(&tx, text(entry, "owner"), text(entry, "id"), false) {
+            Ok(()) => changed = true,
+            Err(Error::Invalid(_)) => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    tx.commit()?;
+    let next = if candidates.len() == 64 {
+        text(candidates.last().unwrap(), "id").to_owned()
+    } else {
+        String::new()
+    };
+    Ok((next, changed))
+}
+
+pub async fn maintenance(app: App) {
+    loop {
+        let mut cursor = String::new();
+        loop {
+            let state = app.clone();
+            let Ok((next, changed)) = blocking(move || prune(&state.store()?.db, &cursor)).await
+            else {
+                eprintln!("unable to check conversation expiry");
+                break;
+            };
+            if changed {
+                app.changed.send_replace(());
+            }
+            if next.is_empty() {
+                break;
+            }
+            cursor = next;
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}

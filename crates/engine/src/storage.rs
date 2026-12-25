@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 pub mod accounts;
 pub mod credentials;
 pub mod database;
-mod inbox;
+pub mod inbox;
 
 pub struct Store {
     pub db: rusqlite::Connection,
