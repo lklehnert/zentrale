@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
@@ -170,16 +172,34 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 		}
 	}
 
-	const saveProvider = `mutation{saveProvider(input:{name:"Bob's model account",kind:"openai",baseUrl:"https://127.0.0.1",credential:"test-secret"}){id ownerId}}`
-	provider := requireData(t, bob.query(t, saveProvider, nil))["saveProvider"].(map[string]any)
+	catalog := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a personal provider must not reach loopback")
+	}))
+	defer catalog.Close()
+	const saveProvider = `mutation($base:String!){saveProvider(input:{name:"Bob's model account",kind:"openai",baseUrl:$base,credential:"test-secret"}){id ownerId}}`
+	provider := requireData(t, bob.query(t, saveProvider, map[string]any{"base": catalog.URL}))["saveProvider"].(map[string]any)
 	providerID := provider["id"].(string)
 	if provider["ownerId"] != bobID {
 		t.Fatal(provider)
 	}
-	model := domain.LanguageModel{ID: "private-model", Name: "Private model", ProviderID: providerID, ReasoningLevels: []string{"low", "high"}}
-	unused := model
-	unused.ID, unused.Name = "unshared-model", "Unshared model"
-	if err := store.PublishModels(providerID, model, unused); err != nil {
+	// Await the blocked background refresh before publishing the two
+	// fixtures, so its failure cannot overwrite the ready state.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var current domain.Provider
+		if err := store.Load("provider", providerID, &current); err != nil {
+			t.Fatal(err)
+		}
+		if current.CatalogStatus == "error" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("expected blocked local provider", current.CatalogStatus)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	const model = "private-model"
+	if err := store.PublishModels(providerID, domain.LanguageModel{ID: model, Name: "Private model", ReasoningLevels: []string{"low", "high"}}, domain.LanguageModel{ID: "unshared-model", Name: "Unshared model"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.engine.SaveModelPresetPolicy(agent.ModelPresetPolicy{}); err != nil {
@@ -191,13 +211,13 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	requireData(t, bob.query(t, createProject, map[string]any{"machine": machine["id"]}))
 
 	const createAgent = `mutation($project:String!,$model:ModelChoiceInput!){createAgent(projectId:$project,name:"Private model",main:$model,approver:$model){id providerId modelId}}`
-	vars = map[string]any{"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: model.ID, ReasoningLevel: "high"}}
+	vars = map[string]any{"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: model, ReasoningLevel: "high"}}
 	for _, account := range []*apiFixture{bob, admin} {
 		conversation := requireData(t, account.query(t, createAgent, vars))["createAgent"].(map[string]any)
 		if account == bob {
 			requireData(t, bob.query(t, `mutation($id:String!){setConversationShare(agentId:$id,username:"alice",permission:"editor",related:true)}`, map[string]any{"id": conversation["id"]}))
 		}
-		if conversation["providerId"] != providerID || conversation["modelId"] != model.ID {
+		if conversation["providerId"] != providerID || conversation["modelId"] != model {
 			t.Fatal(conversation)
 		}
 	}
@@ -224,11 +244,11 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 		}
 	}
 	sharedModels := requireData(t, admin.query(t, `query($id:String!){models(providerId:$id,projectId:"private-work"){id}}`, map[string]any{"id": providerID}))["models"].([]any)
-	if len(sharedModels) != 1 || sharedModels[0].(map[string]any)["id"] != model.ID {
+	if len(sharedModels) != 1 || sharedModels[0].(map[string]any)["id"] != model {
 		t.Fatal("collaborator should see only the configured project model", sharedModels)
 	}
 	rejectSettings(t, admin, createAgent, map[string]any{
-		"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: unused.ID},
+		"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: "unshared-model"},
 	})
 	rejectSettings(t, admin, `mutation($id:String!){deleteResource(kind:"provider",id:$id)}`, map[string]any{"id": providerID})
 	rejectSettings(t, admin, `mutation($id:String!){disconnectProvider(providerId:$id)}`, map[string]any{"id": providerID})
