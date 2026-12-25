@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 
@@ -17,6 +18,8 @@ type SSHPrivKey struct {
 	X509Data  []byte
 	Purpose   string
 	PurposeID string
+	Name      string
+	Usages    []SSHKeyUsage
 }
 
 func (i *Instance) GenerateSSHKey() (*SSHPrivKey, error) {
@@ -92,8 +95,7 @@ func (i *Instance) listSSHKeys(ownerID *string) ([]SSHPrivKey, error) {
 	if i.Closed() {
 		return nil, errClosed
 	}
-	rows, err := i.readDB().Query(`SELECT k.id,k.x509_data,k.purpose,k.purpose_id FROM private_ssh_keys AS k
- LEFT JOIN personal_ssh_keys AS p ON p.key_id=k.id WHERE ? IS NULL OR coalesce(p.owner_id,'')=? ORDER BY k.id`, ownerID, ownerID)
+	rows, err := i.readDB().Query(layout.KeyList, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +103,11 @@ func (i *Instance) listSSHKeys(ownerID *string) ([]SSHPrivKey, error) {
 	keys := make([]SSHPrivKey, 0)
 	for rows.Next() {
 		var k SSHPrivKey
-		if err := rows.Scan(&k.ID, &k.X509Data, &k.Purpose, &k.PurposeID); err != nil {
+		var raw []byte
+		if err := rows.Scan(&k.ID, &k.X509Data, &k.Purpose, &k.PurposeID, &k.Name, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &k.Usages); err != nil {
 			return nil, err
 		}
 		keys = append(keys, k)

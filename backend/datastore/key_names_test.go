@@ -36,9 +36,10 @@ func TestSSHKeyRenamePersistsWithoutChangingUsedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	names, err := store.SSHKeyNames()
-	if err != nil || names[key.ID] != "University login" {
-		t.Fatalf("label was not retained: %v %v", names, err)
+	before := store.ReadQueryCount()
+	keys, err := store.ListSSHKeysFor("")
+	if err != nil || len(keys) != 1 || keys[0].ID != key.ID || keys[0].Name != "University login" || len(keys[0].Usages) != 1 || keys[0].Usages[0].ID != machine.ID || store.ReadQueryCount() != before+1 {
+		t.Fatalf("key metadata missing from snapshot: %v", err)
 	}
 	data, err := store.PrivateKey(key.ID)
 	if err != nil || !bytes.Equal(data, key.X509Data) {
@@ -65,8 +66,9 @@ func TestSSHKeyRenamePersistsWithoutChangingUsedKey(t *testing.T) {
 	if err := store.DropPrivSSHKey(key.ID); err != nil {
 		t.Fatal(err)
 	}
-	names, err = store.SSHKeyNames()
-	if err != nil || len(names) != 0 {
+	var names int
+	err = store.db.QueryRow("SELECT count(*) FROM targets WHERE kind='ssh_key_name'").Scan(&names)
+	if err != nil || names != 0 {
 		t.Fatal("deleted key retained a name")
 	}
 }

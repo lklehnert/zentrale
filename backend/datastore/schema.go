@@ -16,6 +16,7 @@ import (
 )
 
 type schemaPlan struct {
+	KeyList, KeyUsage                                                string
 	Application, Version                                             int
 	Usage                                                            struct{ Save, Report, Shared, Monthly, Detach, Summary string }
 	Transcript, ToolCommand                                          string

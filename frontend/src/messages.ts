@@ -336,9 +336,6 @@ export const english: Record<string, string> = {
   "Dateien ändern": "Edit files",
   "Plan aktualisieren": "Update plan",
   "Repository ändern": "Change repository",
-  "Projekte: {names}": "Projects: {names}",
-  "Repo-Zugriff besteht. Aktuell keinem Projekt zugewiesen.":
-    "Repository access remains active. No project currently uses this key.",
   "Repo-Zugriff beim Anbieter widerrufen und den Schlüssel dauerhaft löschen?":
     "Revoke repository access at the provider and permanently delete the key?",
   "Zugriff widerrufen": "Revoke access",
@@ -366,9 +363,6 @@ export const english: Record<string, string> = {
   Öffentlich: "Public",
   "Repository verbinden": "Connect repository",
   "Quelle manuell hinzufügen": "Add source manually",
-  "Repo-Zugriff widerrufen und Schlüssel löschen":
-    "Revoke repository access and delete key",
-  "Nicht verwendet": "Not in use",
   "Zugang wirklich trennen?": "Disconnect this account?",
   "OAuth client ID is required": "Enter the OAuth app client ID.",
   "connect the Git account first": "Connect your Git account first.",
@@ -544,7 +538,6 @@ export const english: Record<string, string> = {
   fiktiv: "equivalent",
   real: "actual",
   "Öffentlichen Schlüssel kopieren": "Copy public key",
-  "Öffentlicher Host-Schlüssel": "Public host key",
   Öffnen: "Open",
   "Mehr anzeigen": "Show more",
   Sprache: "Language",
@@ -602,7 +595,6 @@ export const english: Record<string, string> = {
   "Diese Maschine dient ausschließlich als SSH-Zwischenstation. Gearbeitet wird auf den Zielmaschinen.":
     "This machine only forwards SSH connections. Work runs on the destination machines.",
   "Nur Jump-Host": "Jump host only",
-  "SSH-Schlüssel umbenennen": "Rename SSH key",
   "SSH key name must be at most 200 characters without control characters":
     "SSH key names must contain at most 200 characters and no control characters.",
   Verwalten: "Manage",
@@ -686,21 +678,13 @@ export const english: Record<string, string> = {
   "Menü schließen": "Close menu",
   Auswählen: "Select an option",
   "z. B. Forschungsteam": "e.g. Research team",
-  "Öffentlicher Schlüssel": "Public key",
   "Host-Schlüssel prüfen": "Review host key",
   "Git-Host-Schlüssel prüfen": "Review Git host key",
   "Git-Verbindung prüfen": "Check Git connection",
   "SSH-Zugriff": "SSH access",
-  "SSH-Zugriff des Agenten": "Agent SSH access",
   "SSH-Befehl ausführen": "Run SSH command",
   "Git über SSH ausführen": "Run Git over SSH",
   "SSH-Hostschlüssel verwalten": "Manage SSH host keys",
-  "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519":
-    "Public key · ML-DSA-44 / Ed25519",
-  "Kompatibilitätsschlüssel · ECDSA P-521": "Compatibility key · ECDSA P-521",
-  "Kompatibilitätsschlüssel erstellen": "Create compatibility key",
-  "Hinterlege den öffentlichen Schlüssel in authorized_keys des Zielkontos.":
-    "Add the public key to the destination account’s authorized_keys file.",
   "Repository-Verbindung vorbereitet.": "Repository connection prepared.",
   "Bisheriger Fingerprint": "Previous fingerprint",
   "Der Git-Host bietet einen anderen Schlüssel an. Vergleiche den Fingerprint mit einer vertrauenswürdigen Quelle, bevor du ihn bestätigst.":
@@ -878,12 +862,8 @@ export const english: Record<string, string> = {
   "Name oder Verzeichnis": "Name or directory",
   "Keine passenden Projekte": "No matching projects",
   "Host-Schlüssel hinzufügen": "Add host key",
-  "Verwendet von {names}": "Used by {names}",
   "Host-Schlüssel werden beim ersten Verbindungsaufbau geprüft. Hier lassen sich vorhandene Vertrauensbeziehungen einsehen und entziehen.":
     "Host keys are checked when connecting for the first time. Review or revoke existing trust here.",
-  "Vertrauenswürdiger Host": "Trusted host",
-  "Den Schlüssel mit einer vertrauenswürdigen Quelle vergleichen, bevor du diesem Host vertraust.":
-    "Compare this key with a trusted source before trusting the host.",
   "Keine passenden Modelle": "No matching models",
   Standardmodelle: "Default models",
   "Nicht gespeicherte Änderungen": "Unsaved changes",

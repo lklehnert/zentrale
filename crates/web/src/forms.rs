@@ -21,6 +21,40 @@ pub(crate) fn panel() -> HtmlDialogElement {
         .unchecked_into()
 }
 
+pub(crate) fn copy(row: &Element, title: &str, text: &str) {
+    let value = text.to_owned();
+    Form::button(row, title, move || {
+        let clipboard = window().navigator().clipboard();
+        if clipboard.is_undefined() {
+            element("feedback").set_text_content(Some(label(
+                "Bitte den Text von Hand kopieren.",
+                "Please copy the text manually.",
+            )));
+            return;
+        }
+        let scope = generation();
+        let promise = clipboard.write_text(&value);
+        spawn_local(async move {
+            let ok = wasm_bindgen_futures::JsFuture::from(promise).await.is_ok();
+            if scope == generation()
+                && element("feedback")
+                    .text_content()
+                    .unwrap_or_default()
+                    .is_empty()
+            {
+                element("feedback").set_text_content(Some(if ok {
+                    label("Kopiert", "Copied")
+                } else {
+                    label(
+                        "Bitte den Text von Hand kopieren.",
+                        "Please copy the text manually.",
+                    )
+                }));
+            }
+        })
+    });
+}
+
 pub fn mount() {
     // All dynamic labels and values go through DOM properties.
     panel().set_return_value("");

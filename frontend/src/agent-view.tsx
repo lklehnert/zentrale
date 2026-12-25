@@ -88,7 +88,7 @@ export function AgentView({
   const user = useSessionUser();
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [chatDialog, setChatDialog] = useState<
-    "recap" | "models" | "context" | "branches" | "share" | null
+    "recap" | "models" | "context" | "branches" | "share" | "agent-ssh" | null
   >(null);
   const [review, setReview] = useState(false);
   const [recapJobId, setRecapJobId] = useState("");
@@ -260,6 +260,12 @@ export function AgentView({
     });
   }
   if (!project && current) {
+    if (current.role === "main")
+      conversationActions.push({
+        id: "agent-ssh",
+        label: t("SSH-Zugriff"),
+        onAction: () => setChatDialog("agent-ssh"),
+      });
     if (!readOnly)
       conversationActions.unshift({
         id: "models",
@@ -413,6 +419,13 @@ export function AgentView({
           agentId={current.id}
           hasRepository={false}
           onClose={() => setTerminalOpen(false)}
+        />
+      )}
+      {chatDialog === "agent-ssh" && (
+        <RustDialog
+          mode="agent-ssh"
+          value={{ agentId }}
+          onClose={() => setChatDialog(null)}
         />
       )}
       {(chatDialog === "models" || chatDialog === "share") && (

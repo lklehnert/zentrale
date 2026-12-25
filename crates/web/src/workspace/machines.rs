@@ -11,11 +11,8 @@ const TARGETS: &str = "query($personal:Boolean!){
     }
     pools(limit:500,personal:$personal){id name keyId}
     sshKeys(personal:$personal){id name purpose purposeId fingerprint publicKey}
-    trustedKeys(personal:$personal){publicKey fingerprint}
 }";
 
-const TRUST: &str = "mutation($publicKey:String!,$trust:String!,$personal:Boolean!){
-    trustHostKey(publicKey:$publicKey,trust:$trust,personal:$personal)}";
 const PROBE: &str = "mutation($id:String!){testMachine(id:$id){connected error
     hostKey{host fingerprint publicKey ownerId} sandbox{mode level error}}}";
 const PROBE_POOL: &str = "mutation($id:String!){testPool(id:$id){machines{machineId name host port
@@ -58,7 +55,7 @@ impl Workspace {
                 let v = entry["item"].take();
                 let kind = text(&entry, "kind").to_owned();
                 if kind == "trust" {
-                    return trusted(&data, personal);
+                    return keys::open(personal, true);
                 }
                 if v.is_null() {
                     return if kind == "pool" {
@@ -233,42 +230,6 @@ fn pool(id: &str, personal: bool) {
     }
 }
 
-fn trusted(data: &Value, personal: bool) {
-    let mut options = vec![("Hostschlüssel hinzufügen".to_owned(), Value::Null)];
-    options.extend(
-        rows(data, "trustedKeys")
-            .iter()
-            .map(|k| (text(k, "fingerprint").to_owned(), k.clone())),
-    );
-    Form::new("SSH-Hostschlüssel", "Weiter", "", json!({})).choose(
-        "Vertraute Schlüssel",
-        options,
-        move |k| {
-            if k.is_null() {
-                Form::new(
-                    "SSH-Hostschlüssel",
-                    "Vertrauen",
-                    TRUST,
-                    json!({"personal":personal,"trust":"trust"}),
-                )
-                .note("Vergleiche den Schlüssel vorher mit einer vertrauenswürdigen Quelle.")
-                .field("publicKey", "Öffentlicher Schlüssel", "text", "")
-                .save()
-            } else {
-                Form::new(
-                    "Vertrauen entziehen?",
-                    "Entziehen",
-                    TRUST,
-                    json!({"personal":personal,"trust":"distrust","publicKey":k["publicKey"]}),
-                )
-                .note(text(&k, "fingerprint"))
-                .note(text(&k, "publicKey"))
-                .save()
-            }
-        },
-    )
-}
-
 fn probe_pool(id: &str, owner: String) {
     load(PROBE_POOL, json!({"id":id}), move |data| {
         let options = rows(&data["testPool"], "machines").iter().map(|m| {
@@ -327,7 +288,7 @@ pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
     } else {
         (
             label("Host-Schlüssel prüfen", "Review host key"),
-            TRUST,
+            keys::TRUST,
             json!({"publicKey":k["publicKey"],"trust":"trust","personal":!text(k,"ownerId").is_empty()}),
         )
     };

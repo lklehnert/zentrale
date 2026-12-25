@@ -44,27 +44,3 @@ func (i *Instance) RenameSSHKey(id int, name string) error {
 	}
 	return tx.Commit()
 }
-
-func (i *Instance) SSHKeyNames() (map[int]string, error) {
-	if i.Closed() {
-		return nil, errClosed
-	}
-	rows, err := i.readDB().Query(`SELECT id,json_extract(data,'$.name') FROM targets WHERE kind='ssh_key_name'`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	names := make(map[int]string)
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, err
-		}
-		number, err := strconv.Atoi(id)
-		if err != nil {
-			return nil, err
-		}
-		names[number] = name
-	}
-	return names, rows.Err()
-}

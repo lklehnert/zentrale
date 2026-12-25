@@ -242,6 +242,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   open without saving it. The VPN editor accepts files or pasted text and
   keeps the profile out of visible fields and browser storage. Changing
   search provider or file share endpoint clears unsaved credentials.
+- The server reads SSH key names, usages and ownership in one SQLite snapshot.
+  Rotation, deployment and deletion use the same reference query. The two
+  clients share key descriptions, host trust forms and conversation key
+  management. Creating a compatibility key leaves the original public key intact.
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
   releases, personal and global provider accounts, Humanizer destinations, the private model and search provider,

@@ -118,6 +118,19 @@ try {
     await expect(patch).toContainText("<img src=x>");
     await expect(patch.locator("img")).toHaveCount(0);
     await page.keyboard.press("Escape");
+    await composer.fill("/ssh");
+    await composer.press("Enter");
+    const agentKeys = page.getByRole("dialog");
+    const primary = agentKeys.getByRole("textbox").first();
+    await expect(primary).toHaveValue(/^ssh-mldsa44-ed25519 /);
+    const originalKey = await primary.inputValue();
+    await agentKeys.locator('[name="compatible"]').check();
+    await page.locator("#apply").click();
+    await expect(agentKeys.getByRole("textbox").nth(1)).toHaveValue(
+      /^ecdsa-sha2-nistp521 /,
+    );
+    await expect(primary).toHaveValue(originalKey);
+    await page.keyboard.press("Escape");
     const sent = [];
     let shells = 0;
     await page.routeWebSocket("**/terminal/chat/legacy-chat*", (socket) => {
@@ -510,6 +523,29 @@ try {
       saves++;
   });
   await page.mouse.click(124, 605, { delay: 120 });
+  await expect(async () => {
+    await page.mouse.click(125, 278, { delay: 85 });
+    await expect(
+      page.getByRole("heading", { name: "Persönliche SSH-Schlüssel" }),
+    ).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 10000 });
+  const personalKey = page.getByRole("dialog");
+  await personalKey.locator("select").selectOption({ index: 2 });
+  await personalKey.getByRole("button", { name: "Weiter" }).click();
+  await expect(personalKey.getByRole("textbox")).toHaveValue(
+    /^ssh-mldsa44-ed25519 /,
+  );
+  await personalKey.getByRole("button", { name: "Umbenennen" }).click();
+  await personalKey
+    .getByLabel("Name", { exact: true })
+    .fill(" smoke personal ");
+  await personalKey.getByRole("button", { name: "Speichern" }).click();
+  await expect(personalKey).toBeHidden();
+  const labels = await graphql(
+    "{local:sshKeys(personal:true){name} global:sshKeys{name}}",
+  );
+  expect(labels.local).toEqual([{ name: "smoke personal" }]);
+  expect(labels.global).toEqual([]);
   await expect(async () => {
     await page.mouse.click(125, 322, { delay: 85 });
     await expect(

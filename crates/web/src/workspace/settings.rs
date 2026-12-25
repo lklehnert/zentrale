@@ -35,7 +35,9 @@ impl Workspace {
             .child(section("Persönlich"))
             .child(button("Verbindungen", false, cx, Self::identity))
             .child(button("Erinnerungen", false, cx, |_| memory()))
-            .child(button("SSH-Schlüssel", false, cx, |_| keys(true)))
+            .child(button("SSH-Schlüssel", false, cx, |_| {
+                keys::open(true, false)
+            }))
             .child(button("Maschinen und Pools", false, cx, |this| {
                 this.machines(true)
             }))
@@ -46,7 +48,9 @@ impl Workspace {
                 d.child(section("Administration"))
                     .child(button("Verbrauch", false, cx, |_| report::open()))
                     .child(button("Benutzer", false, cx, |_| users()))
-                    .child(button("Globale SSH-Schlüssel", false, cx, |_| keys(false)))
+                    .child(button("Globale SSH-Schlüssel", false, cx, |_| {
+                        keys::open(false, false)
+                    }))
                     .child(button("Globale Maschinen", false, cx, |this| {
                         this.machines(false)
                     }))
@@ -254,39 +258,6 @@ pub(super) fn account(user: Value, oidc: bool) {
     )
     .note(label("0 bedeutet kein Limit.", "0 means no limit."))
     .save()
-}
-
-fn keys(personal: bool) {
-    load(
-        "query($personal:Boolean!){sshKeys(personal:$personal){id name publicKey fingerprint canDelete}}",
-        json!({"personal":personal}),
-        move |data| {
-            let mut options = vec![("Neuen Schlüssel erzeugen".to_string(), json!({}))];
-            options.extend(rows(&data, "sshKeys").iter().map(|k| {
-                (
-                    format!("{} · {}", text(k, "name"), text(k, "fingerprint")),
-                    k.clone(),
-                )
-            }));
-            Form::new("SSH-Schlüssel","Weiter","",json!({})).choose("Schlüssel",options,move|key|{
-            if !key["id"].is_number(){
-                Form::new("SSH-Schlüssel erzeugen","Erzeugen","mutation($personal:Boolean!,$compatibility:Boolean!){generateSSHKey(personal:$personal,compatibility:$compatibility){publicKey}}",json!({"personal":personal}))
-                    .check("compatibility","Kompatibilitätsmodus",false).show(|data|Form::new("Öffentlicher Schlüssel","Schließen","",json!({})).note(text(&data["generateSSHKey"],"publicKey")).save());
-                return
-            }
-            let args=json!({"id":key["id"]});
-            let mut options=vec![("Umbenennen".to_owned(),json!("rename"))];
-            if key["canDelete"]==true{options.push(("Löschen".to_owned(),json!("delete")))}
-            Form::new("Öffentlicher Schlüssel","Weiter","",json!({})).note(text(&key,"publicKey")).choose("Aktion",options,move|op|{
-                if op=="delete"{
-                    Form::new("Schlüssel löschen?","Endgültig löschen","mutation($id:Int!){deleteSSHKey(id:$id)}",args.clone()).note(text(&key,"fingerprint")).save()
-                }else{
-                    Form::new("Schlüssel umbenennen","Speichern","mutation($id:Int!,$name:String!){renameSSHKey(id:$id,name:$name)}",args.clone()).field("name","Name","text",text(&key,"name")).save()
-                }
-            })
-        })
-        },
-    )
 }
 
 pub(super) fn system_prompt() {

@@ -32,9 +32,10 @@ type Dialog =
       value: { agentId: string; write: boolean; comment: boolean };
     }
   | {
-      mode: "conversation" | "share";
+      mode: "conversation" | "share" | "agent-ssh";
       value: { agentId: string; projectId?: string };
     }
+  | { mode: "key"; value: { action: string; personal: boolean; key?: unknown } }
   | { mode: "archive"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {

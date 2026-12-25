@@ -2,7 +2,6 @@ import { Link } from "@heroui/react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { ActionsMenu, type MenuAction } from "./actions-menu";
-import { AgentSSHDialog } from "./agent-ssh";
 import { useAPI } from "./api";
 import { AgentSwitcher } from "./agent-switcher";
 import { ChatHeader } from "./chat-header";
@@ -197,9 +196,10 @@ export function AgentControls({
         />
       )}
       {dialog === "ssh" && current && (
-        <AgentSSHDialog
+        <RustDialog
+          mode="agent-ssh"
           key={current.id}
-          agentId={current.id}
+          value={{ agentId: current.id }}
           onClose={() => setDialog(null)}
         />
       )}

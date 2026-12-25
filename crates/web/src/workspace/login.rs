@@ -9,7 +9,7 @@ use crate::{
 use forms::{Submitted, append, element, text};
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
+use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, HtmlInputElement, js_sys::Reflect};
 
 pub(super) fn callback() -> String {
@@ -214,33 +214,7 @@ impl Account {
             let row = append(&form.controls, "div", "");
             row.set_class_name("actions");
             append(&row, "code", code);
-            let value = code.to_owned();
-            Form::button(&row, label("Code kopieren", "Copy code"), move || {
-                let clipboard = window().navigator().clipboard();
-                if clipboard.is_undefined() {
-                    return;
-                }
-                let scope = forms::generation();
-                let promise = clipboard.write_text(&value);
-                spawn_local(async move {
-                    let ok = JsFuture::from(promise).await.is_ok();
-                    if scope == forms::generation()
-                        && element("feedback")
-                            .text_content()
-                            .unwrap_or_default()
-                            .is_empty()
-                    {
-                        element("feedback").set_text_content(Some(if ok {
-                            label("Kopiert", "Copied")
-                        } else {
-                            label(
-                                "Bitte den Code von Hand kopieren.",
-                                "Please copy the code manually.",
-                            )
-                        }));
-                    }
-                })
-            });
+            forms::copy(&row, label("Code kopieren", "Copy code"), code);
         }
         form = form.link(
             label("Anmeldeseite öffnen ↗", "Open sign-in page ↗"),

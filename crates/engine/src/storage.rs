@@ -173,11 +173,19 @@ pub fn schema() -> Value {
         upgrades.insert(version, json!({"before":before,"after":after}));
     }
     upgrades.insert(0, json!({"after":defaults}));
+    let ssh = include_str!("key_usage.sql");
     let catalog = |query: &str| format!("{}\n{query}", include_str!("catalog.sql"));
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
         "archiveAccounts":archive_accounts("prior"),
+        "keyUsage": format!("{ssh} SELECT key_id,uses FROM usage"),
+        "keyList": format!("{ssh}
+            SELECT k.id,k.x509_data,k.purpose,k.purpose_id,coalesce(l.data->>'name',''),coalesce(u.uses,'[]')
+            FROM private_ssh_keys k LEFT JOIN personal_ssh_keys p ON p.key_id=k.id
+            LEFT JOIN targets l ON l.kind='ssh_key_name' AND l.id=CAST(k.id AS TEXT)
+            LEFT JOIN usage u ON u.key_id=k.id
+            WHERE ?1 IS NULL OR coalesce(p.owner_id,'')=?1 ORDER BY k.id"),
         "usage":crate::usage::queries(),
         "seed":include_str!("seed.sql"), "transcript":transcript,
         "toolCommand":include_str!("tool_command.sql"),

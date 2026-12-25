@@ -204,14 +204,19 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        if !valid_id(&agent.id) {
-            return;
-        }
-        regular_keys(format!("/agent-ssh/{}", agent.id), false);
+        agent_keys(&agent.id);
+    }
+}
+
+pub(super) fn agent_keys(id: &str) {
+    if valid_id(id) {
+        regular_keys(format!("/agent-ssh/{id}"), false)
     }
 }
 
 fn regular_keys(path: String, compatible: bool) {
+    let scope = forms::generation();
+    let _ = forms::panel().set_attribute("data-loading", "");
     let origin = location();
     spawn_local(async move {
         let body = if compatible {
@@ -220,9 +225,10 @@ fn regular_keys(path: String, compatible: bool) {
             JsValue::UNDEFINED
         };
         let result = crate::browser::request_json(&path, "application/json", &body).await;
-        if origin != location() || forms::panel().open() {
+        if scope != forms::generation() || origin != location() || forms::panel().open() {
             return;
         }
+        let _ = forms::panel().remove_attribute("data-loading");
         match result {
             Ok(data) => show_keys(
                 forms::text(&data, "publicKey"),
@@ -235,7 +241,14 @@ fn regular_keys(path: String, compatible: bool) {
                     }
                 },
             ),
-            Err(error) => actions::inspect("SSH-Schlüssel", &error),
+            Err(error) => Form::new(
+                crate::browser::label("SSH-Schlüssel", "SSH key"),
+                crate::browser::label("Erneut versuchen", "Retry"),
+                "",
+                json!({}),
+            )
+            .error(&error)
+            .show(move |_| regular_keys(path.clone(), false)),
         }
     })
 }
@@ -247,25 +260,62 @@ pub(super) fn show_keys(
     can_edit: bool,
     generate: impl Fn() + 'static,
 ) {
+    use crate::browser::label as tr;
     let offer = can_edit && compatible.is_empty();
     let mut form = Form::new(
-        "SSH-Schlüssel dieser Unterhaltung",
-        if offer { "Fertig" } else { "Schließen" },
+        tr("SSH-Schlüssel dieser Unterhaltung", "Conversation SSH keys"),
+        if offer {
+            tr("Fertig", "Done")
+        } else {
+            tr("Schließen", "Close")
+        },
         "",
         json!({}),
     )
-    .readonly("Öffentlicher Schlüssel", primary);
+    .note(tr(
+        "Hinterlege den öffentlichen Schlüssel in authorized_keys des Zielkontos.",
+        "Add the public key to the target account's authorized_keys file.",
+    ))
+    .readonly(
+        tr(
+            "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519",
+            "Public key · ML-DSA-44 / Ed25519",
+        ),
+        primary,
+    );
+    forms::copy(
+        &form.controls,
+        tr("Öffentlichen Schlüssel kopieren", "Copy public key"),
+        primary,
+    );
     if private {
-        form=form.note("Die privaten Schlüssel verfallen beim Schließen des Chats. Entferne den Eintrag danach beim Git-Anbieter.")
+        form=form.note(tr("Die privaten Schlüssel verfallen beim Schließen des Chats. Entferne den Eintrag danach beim Git-Anbieter.","The private keys expire when the chat closes. Remove the entry from the Git provider afterwards."))
     }
     if offer {
         form = form.check(
             "compatible",
-            "Zusätzlich einen ECDSA-Schlüssel für ältere Server erzeugen",
+            tr(
+                "Zusätzlich einen ECDSA-Schlüssel für ältere Server erzeugen",
+                "Generate an additional ECDSA key for older servers",
+            ),
             false,
         );
     } else if !compatible.is_empty() {
-        form = form.readonly("Kompatibler Schlüssel (ECDSA)", compatible);
+        form = form.readonly(
+            tr(
+                "Kompatibilitätsschlüssel · ECDSA P-521",
+                "Compatibility key · ECDSA P-521",
+            ),
+            compatible,
+        );
+        forms::copy(
+            &form.controls,
+            tr(
+                "Kompatibilitätsschlüssel kopieren",
+                "Copy compatibility key",
+            ),
+            compatible,
+        );
     }
     form.show(move |args| {
         if args["compatible"] == true {

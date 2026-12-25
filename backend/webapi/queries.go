@@ -337,15 +337,6 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 				return nil, err
 			}
 
-			usages, err := server.Store.SSHKeyUsages()
-			if err != nil {
-				return nil, err
-			}
-			names, err := server.Store.SSHKeyNames()
-			if err != nil {
-				return nil, err
-			}
-
 			result := []any{}
 			for _, key := range keys {
 				pub, err := remote.PublicKey(key.X509Data)
@@ -362,14 +353,14 @@ func (builder *schemaBuilder) queries() graphql.Fields {
 					result,
 					map[string]any{
 						"id":          key.ID,
-						"name":        names[key.ID],
+						"name":        key.Name,
 						"publicKey":   pub,
 						"fingerprint": remote.KeyFingerprint(raw),
 						"purpose":     key.Purpose,
 						"purposeId":   key.PurposeID,
-						"usages":      mapList(usages[key.ID]),
-						"canDelete":   len(usages[key.ID]) == 0,
-						"canRevoke":   repositoryKeyCanRevoke(usages[key.ID]),
+						"usages":      mapList(key.Usages),
+						"canDelete":   len(key.Usages) == 0,
+						"canRevoke":   repositoryKeyCanRevoke(key.Usages),
 					},
 				)
 			}
