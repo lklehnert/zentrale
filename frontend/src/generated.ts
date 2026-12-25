@@ -122,6 +122,12 @@ export type ConversationDirectoryEntry = {
   role: string;
   status: string;
 };
+export type ConversationShare = {
+  name: string;
+  partial: boolean;
+  permission: string;
+  username: string;
+};
 export type EditorSession = {
   agentId: string;
   directory: string;
@@ -557,6 +563,7 @@ export type Mutation = {
   setCommitIdentity: boolean | null;
   setConversationModel: boolean | null;
   setConversationRepository: boolean | null;
+  setConversationShare: boolean | null;
   setConversationTarget: boolean | null;
   setConversationVPN: boolean | null;
   setHumanizer: boolean | null;
@@ -564,7 +571,6 @@ export type Mutation = {
   setModelPresetPolicy: boolean | null;
   setModelRelease: boolean | null;
   setPersonalModelDefaults: boolean | null;
-  setProjectMember: boolean | null;
   setShortChatPinned: boolean | null;
   setTargetGrants: boolean | null;
   setup: boolean | null;
@@ -666,12 +672,6 @@ export type ProjectInput = {
   repositorySshKeyId?: number | null;
   repositorySshUrl?: string | null;
 };
-export type ProjectMember = {
-  name: string;
-  partial: boolean;
-  readOnly: boolean;
-  username: string;
-};
 export type ProjectMove = {
   error: string;
   id: string;
@@ -752,6 +752,7 @@ export type Query = {
   conversationDirectory: Array<ConversationDirectoryEntry>;
   conversationModelPresets: Array<ModelChoice | null> | null;
   conversationModels: ModelDefaults | null;
+  conversationShares: Array<ConversationShare | null> | null;
   conversationTargets: Array<ExecutionTarget | null> | null;
   editorSession: EditorSession | null;
   executionTargets: Array<ExecutionTarget | null> | null;
@@ -782,7 +783,6 @@ export type Query = {
   pools: Array<Pool | null> | null;
   privateChatSettings: PrivateChatSettings | null;
   project: Project | null;
-  projectMembers: Array<ProjectMember | null> | null;
   projectMove: ProjectMove | null;
   projects: Array<Project | null> | null;
   providerKinds: Array<ProviderKind | null> | null;

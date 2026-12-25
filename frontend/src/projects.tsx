@@ -195,7 +195,6 @@ export function Projects() {
   const data = projectConfig(resource.data);
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [moving, setMoving] = useState<Project | null>(null);
-  const [sharing, setSharing] = useState<Project | null>(null);
   const [archiving, setArchiving] = useState<Project | null>(null);
   const { params } = useRoute();
 
@@ -334,11 +333,6 @@ export function Projects() {
                               onAction: () => setMoving(project),
                             },
                             {
-                              id: "share",
-                              label: t("Mitglieder"),
-                              onAction: () => setSharing(project),
-                            },
-                            {
                               id: "archive",
                               label: t("Archivieren"),
                               destructive: true,
@@ -359,13 +353,6 @@ export function Projects() {
           </section>
         )}
       </ResourceList>
-      {sharing && (
-        <RustDialog
-          mode="share"
-          value={sharing}
-          onClose={() => setSharing(null)}
-        />
-      )}
       {archiving && (
         <RustDialog
           mode="archive"

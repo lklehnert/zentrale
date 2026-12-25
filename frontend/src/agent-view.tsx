@@ -87,7 +87,7 @@ export function AgentView({
   const user = useSessionUser();
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [chatDialog, setChatDialog] = useState<
-    "recap" | "models" | "context" | "branches" | null
+    "recap" | "models" | "context" | "branches" | "share" | null
   >(null);
   const [review, setReview] = useState(false);
   const [recapJobId, setRecapJobId] = useState("");
@@ -150,6 +150,12 @@ export function AgentView({
       onAction: exportHTML,
     });
   }
+  if (project?.permission === "owner" && !readOnly && current?.role === "main")
+    conversationActions.push({
+      id: "share",
+      label: t("Unterhaltung teilen"),
+      onAction: () => setChatDialog("share"),
+    });
   const branches = useConversationBranches(agentId, current?.role === "main");
   const branchSwitcher = (
     <BranchSwitcher
@@ -398,9 +404,9 @@ export function AgentView({
           )}
         </ChatHeader>
       )}
-      {chatDialog === "models" && (
+      {(chatDialog === "models" || chatDialog === "share") && (
         <RustDialog
-          mode="conversation"
+          mode={chatDialog === "share" ? "share" : "conversation"}
           value={{ agentId }}
           onClose={() => setChatDialog(null)}
         />

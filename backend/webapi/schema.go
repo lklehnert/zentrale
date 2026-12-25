@@ -116,7 +116,7 @@ func (server *Server) Schema() (graphql.Schema, error) {
 	builder.conversationBranchFields(queries, mutations)
 	builder.accountFields(queries, mutations)
 	builder.modelPresetFields(queries, mutations)
-	builder.projectMemberFields(queries, mutations)
+	builder.conversationShareFields(queries, mutations)
 	builder.targetGrantFields(queries, mutations)
 	server.protectProjectFields(queries, mutations)
 	server.protectScopedResources(queries, mutations)

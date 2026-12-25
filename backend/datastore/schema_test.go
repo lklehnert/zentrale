@@ -84,10 +84,10 @@ func TestIncompatibleDevelopmentSchemaFailsAtomically(t *testing.T) {
 
 func TestRejectDamagedGrantSchemaBeforeRepair(t *testing.T) {
 	for name, change := range map[string]string{
-		"lost recipients":    "DROP TABLE conversation_recipients",
-		"wrong primary key":  "DROP TABLE conversation_recipients; CREATE TABLE conversation_recipients(group_id TEXT,user_id TEXT,permission TEXT)",
+		"lost grants":        "DROP TABLE conversation_grants",
+		"wrong primary key":  "DROP TABLE conversation_grants; CREATE TABLE conversation_grants(conversation_id TEXT,user_id TEXT,permission TEXT)",
 		"weakened view":      "DROP VIEW authorized_conversations; CREATE VIEW authorized_conversations AS SELECT *, 'owner' AS permission FROM active_conversations",
-		"missing revocation": "DROP TRIGGER grant_revoke",
+		"missing revocation": "DROP TRIGGER grant_invite",
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "broken.sqlite")
@@ -124,4 +124,22 @@ func allDocuments() string {
 		parts = append(parts, "SELECT kind,id FROM "+table)
 	}
 	return strings.Join(parts, " UNION ALL ")
+}
+
+func TestRejectDamagedHistoricalSharesBeforeMigration(t *testing.T) {
+	for _, schema := range []string{"", "CREATE TABLE conversation_recipients(group_id TEXT,user_id TEXT,permission TEXT);"} {
+		path := filepath.Join(t.TempDir(), "broken-v9.sqlite")
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.db.Exec(schema + "PRAGMA user_version=9"); err != nil {
+			t.Fatal(err)
+		}
+		store.Close()
+		if db, err := Open(path); err == nil {
+			db.Close()
+			t.Fatal("missing or malformed historical shares were ignored")
+		}
+	}
 }

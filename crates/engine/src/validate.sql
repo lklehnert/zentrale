@@ -8,7 +8,6 @@ WITH required AS MATERIALIZED (
       -- The account table is checked against the exact new definition
       -- after dropping the retired column, before committing the upgrade.
       AND (?2>=9 OR value->>1<>'users')
-      AND (?2>=6 OR value->>1<>'conversation_recipients')
       AND (?2>=5 OR value->>1<>'conversation_grants')
       AND (?2>=4 OR value->>1<>'conversation_defaults')
 )
@@ -23,4 +22,11 @@ SELECT 'conversation_grants' WHERE ?2 IN (3,4) AND (
     NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='conversation_grants' AND type='table')
     OR (SELECT count(*) FROM pragma_table_info('conversation_grants')
         WHERE name IN ('conversation_id','user_id','workspace_id','permission'))<>4)
+UNION ALL
+SELECT 'conversation_recipients' WHERE ?2 BETWEEN 6 AND 9 AND (
+    NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='conversation_recipients' AND type='table')
+    OR (SELECT group_concat(name,',') FROM pragma_table_info('conversation_recipients'))
+        IS NOT 'group_id,user_id,permission'
+    OR (SELECT group_concat(pk,',') FROM pragma_table_info('conversation_recipients'))
+        IS NOT '1,2,0')
 LIMIT 1

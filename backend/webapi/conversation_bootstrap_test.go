@@ -402,12 +402,12 @@ func TestConversationAddressAndAccess(t *testing.T) {
 		if member {
 			role = "reader"
 		}
-		if err := f.engine.Store.SetRecipient("team", domain.InitialUserID, role); err != nil {
+		if err := f.engine.Store.ShareConversation("legacy", "another", domain.InitialUserID, role, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	group(true)
 	saveBootstrapResource(t, f, "agent", "legacy", "team", map[string]any{"projectId": "team", "role": "main", "name": "Earlier"})
+	group(true)
 	saveBootstrapResource(t, f, "agent", "personal", "", map[string]any{"role": "main", "chatOwnerId": domain.InitialUserID, "chatPinned": true, "requireVpn": true})
 	saveBootstrapResource(t, f, "agent", "wrong", "", map[string]any{"role": "main", "chatOwnerId": "another"})
 	saveBootstrapResource(t, f, "agent", "conflict", "team", map[string]any{"role": "main", "projectId": "team", "chatOwnerId": domain.InitialUserID})

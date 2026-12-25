@@ -121,9 +121,19 @@ For [DomainShare](https://github.com/stuck-lehnert/domainshare/blob/master/docs/
 
 Short chats use file shares when the current request calls for a particular internal source or the user requests share access. For example, ask: “Search the Team Documents share for the travel policy and summarize it.” The model can discover the shares available to the chat owner by name. `share_download` imports an original file up to 16 MiB as a chat attachment without starting a VM. A later `run_code` call can pass that attachment ID to process the file in the MicroVM. Zentrale checks access on each list, search, read, and download. For DomainShare, both the Zentrale grant and the DomainShare token/AD permissions must allow access. Removing a grant does not remove copies already included in chat history.
 
-## Projects and archives
+## Sharing conversations and managing older workspaces
 
-Owners can share conversations from an existing workspace. Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
+Open a conversation in an existing shared workspace and use `/share` or
+**Share conversation**. **Read only** shares just that transcript. Select
+**Read all related chats** to include the other current conversations.
+**Edit all related chats** also permits commands in the shared directory and
+extends to new chats on that disk while every chat grants this person edit access.
+You can revoke one chat or all related chats. Once access to any chat is lost,
+the shared terminal and editor are unavailable to that person. Invitations
+on empty workspaces expire during migration. Private sessions and personal
+standalone chats cannot be shared through this dialog.
+
+Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
 
 Use managed workspaces and built-in MicroVM targets for projects owned by additional accounts or shared with members. Legacy host and bubblewrap modes do not isolate users from the host filesystem. Such projects remain viewable, but remote execution does not fall back to those modes.
 

@@ -590,6 +590,7 @@ export const english: Record<string, string> = {
   "Schlüssel {id}": "Key {id}",
   "{count} Maschinen · maximal {max} gleichzeitig":
     "{count} machines · up to {max} at a time",
+  "Unterhaltung teilen": "Share conversation",
   Freigaben: "Approvals",
   "Job-Ausgabe": "Job output",
   Tokens: "Tokens",

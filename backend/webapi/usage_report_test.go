@@ -33,7 +33,10 @@ func TestUsageReportViewerScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.SetRecipient("bob-project", "alice", "editor"); err != nil {
+	if err := store.Save("agent", "bob-agent", "bob-project", domain.Agent{ID: "bob-agent", ProjectID: "bob-project", Role: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ShareConversation("bob-agent", "bob", "alice", "editor", true); err != nil {
 		t.Fatal(err)
 	}
 	for _, agent := range []domain.Agent{

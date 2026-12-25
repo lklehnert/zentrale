@@ -322,10 +322,10 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 		want(id, "reader", "reader", false)
 		want(id, domain.InitialUserID, "", false)
 	}
-	if err := store.SetRecipient("group", "editor", "reader"); err != nil {
+	if err := store.ShareConversation("a", "owner", "editor", "reader", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetRecipient("group", "reader", ""); err != nil {
+	if err := store.ShareConversation("a", "owner", "reader", "", true); err != nil {
 		t.Fatal(err)
 	}
 	// A stale client saving a complete document cannot reinstate old grants.
@@ -345,7 +345,8 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 	if err := store.Patch("project", "group", map[string]any{"ownerId": "owner"}); err != nil {
 		t.Fatal(err)
 	}
-	want("b", "editor", "reader", false)
+	// Relinquishing ownership does not restore an older reader role.
+	want("b", "editor", "", false)
 	if err := store.Patch("project", "group", map[string]any{"archived": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -465,13 +466,16 @@ func TestSharedEnvironmentRequiresAllConversationGrants(t *testing.T) {
 	if err := store.Save("project", "g", "", domain.Project{ID: "g", OwnerID: "u"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetRecipient("g", "member", "editor"); err != nil {
-		t.Fatal(err)
+	if err := store.ShareConversation("a", "u", "member", "editor", true); err == nil {
+		t.Fatal("granted access without a chat")
 	}
 	for _, id := range []string{"a", "b", "c"} {
 		if err := store.Save("agent", id, "g", domain.Agent{ID: id, ProjectID: "g", Role: "main"}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.ShareConversation("a", "u", "member", "editor", true); err != nil {
+		t.Fatal(err)
 	}
 	check := func(user, agent string, want bool) {
 		t.Helper()
@@ -524,11 +528,12 @@ func TestWorkspaceRightsFollowChatGrantsAcrossUpgrade(t *testing.T) {
 	defer func() { store.Close() }()
 	if _, err := store.db.Exec(`
         INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','team','{"id":"team","ownerId":"owner"}');
+        ` + previousRecipients + `
         INSERT INTO conversation_recipients VALUES ('team','u','editor');
         INSERT INTO conversations(kind,id,parent_id,data) VALUES
           ('agent','a','team','{"id":"a","projectId":"team","role":"main"}'),
           ('agent','b','team','{"id":"b","projectId":"team","role":"main"}');
-        UPDATE conversation_grants SET permission='reader' WHERE conversation_id='a' AND user_id='u';
+        INSERT INTO conversation_grants VALUES ('a','u','reader'),('b','u','editor');
         ` + previousAccounts + `PRAGMA user_version=6;`); err != nil {
 		t.Fatal(err)
 	}
@@ -604,6 +609,7 @@ func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
           ('agent','one','team','{"id":"one","projectId":"team"}'),
           ('agent','two','team','{"id":"two","projectId":"team"}');
         INSERT INTO conversation_grants VALUES ('one','u','reader'),('two','u','editor'),('two','partial','editor');
+        ` + previousRecipients + `
         INSERT INTO conversation_recipients VALUES ('team','u','editor'),('team','partial','editor'),('team','former','editor');
         ` + previousAccounts + `PRAGMA user_version=7;`); err != nil {
 		t.Fatal(err)
@@ -630,29 +636,29 @@ func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
 	if err = store.db.QueryRow("SELECT json_array_length(value) FROM imported_settings WHERE name='historical-recipients'").Scan(&n); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if err = store.db.QueryRow("SELECT count(*) FROM conversation_recipients").Scan(&n); err != nil || n != 0 {
+	if err = store.db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name='conversation_recipients'").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	add("three")
-	want("three", "u", "reader")
+	want("three", "u", "")
 	want("three", "partial", "")
 	want("three", "former", "")
 	want("two", "partial", "editor")
 	want("two", "u", "editor")
-	rows, err := store.Recipients("team", "owner")
+	rows, err := store.Recipients("one", "owner")
 	if err != nil || len(rows) != 1 || rows[0]["partial"] != true {
 		t.Fatal(rows, err)
 	}
-	if err = store.SetRecipient("team", "partial", ""); err != nil {
+	if err = store.ShareConversation("one", "owner", "partial", "", true); err != nil {
 		t.Fatal(err)
 	}
 	want("two", "partial", "")
-	if err = store.SetRecipient("team", "u", "editor"); err != nil {
+	if err = store.ShareConversation("one", "owner", "u", "editor", true); err != nil {
 		t.Fatal(err)
 	}
 	want("one", "u", "editor")
 	want("three", "u", "editor")
-	rows, err = store.Recipients("team", "owner")
+	rows, err = store.Recipients("one", "owner")
 	if err != nil || len(rows) != 1 || rows[0]["partial"] != false {
 		t.Fatal(rows, err)
 	}
@@ -660,10 +666,10 @@ func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
 		t.Fatal(err)
 	}
 	add("again")
-	want("again", "u", "editor")
+	want("again", "u", "")
 	want("again", "partial", "")
 	want("again", "former", "")
-	if err = store.SetRecipient("team", "u", ""); err != nil {
+	if err = store.ShareConversation("again", "owner", "u", "reader", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.db.Exec("UPDATE conversations SET kind='agent_deletion' WHERE id='again'"); err != nil {
@@ -672,4 +678,66 @@ func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
 	add("after")
 	want("after", "u", "")
 	want("after", "owner", "owner")
+}
+
+func TestNoProjectRightsSurviveMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v9.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.Exec(previousRecipients + `
+        INSERT INTO imported_settings VALUES ('historical-recipients','[["live","revoked","editor"]]');
+        INSERT INTO shared_workspaces(kind,id,data) VALUES
+          ('project','empty','{"id":"empty","ownerId":"owner"}'),
+          ('project','live','{"id":"live","ownerId":"owner"}');
+        INSERT INTO conversations(kind,id,parent_id,data)
+          VALUES ('agent','a','live','{"id":"a","projectId":"live","role":"main"}');
+        INSERT INTO conversation_grants VALUES ('a','reader','reader');
+        INSERT INTO conversation_recipients VALUES ('live','owner','editor'),('empty','old','editor');
+        PRAGMA user_version=9;`)
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var current, previous, tables int
+		if err = store.db.QueryRow(`SELECT
+           (SELECT json_array_length(value) FROM imported_settings WHERE name='retired-recipients'),
+           (SELECT json_array_length(value) FROM imported_settings WHERE name='historical-recipients'),
+           (SELECT count(*) FROM sqlite_schema WHERE name='conversation_recipients')`).Scan(&current, &previous, &tables); err != nil || current != 2 || previous != 1 || tables != 0 {
+			t.Fatal(current, previous, tables, err)
+		}
+		if _, _, _, err = store.WorkspaceForUser("old", "empty", false); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("empty directory still shared", err)
+		}
+		if attempt == 0 {
+			for _, id := range []string{"empty", "live"} {
+				chat := domain.Agent{ID: "first-" + id, ProjectID: id, Role: "main"}
+				if err = store.Save("agent", chat.ID, id, chat); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = store.Patch("project", "live", map[string]any{"ownerId": "next"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, id := range []string{"first-empty", "first-live", "a"} {
+			for _, user := range []string{"old", "revoked", "owner", "reader"} {
+				_, access, err := store.AgentAccess(user, id, false)
+				if id == "first-empty" && user == "owner" || id == "a" && user == "reader" {
+					if err != nil || (user == "reader" && access.CanWrite()) {
+						t.Fatal(id, user, access, err)
+					}
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					t.Fatal("historical share restored", id, user, access, err)
+				}
+			}
+		}
+		store.Close()
+	}
 }

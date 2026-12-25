@@ -1211,7 +1211,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "model-policy" => providers::policy(value["id"].clone()),
         "provider-login" => login::provider(value["id"].clone()),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
-        "share" => sharing::members(forms::text(&value, "id").into()),
+        "share" => sharing::members(forms::text(&value, "agentId").into()),
         "archive" => sharing::archive(
             forms::text(&value, "id"),
             forms::text(&value, "name"),

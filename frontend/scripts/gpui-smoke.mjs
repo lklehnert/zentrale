@@ -1181,10 +1181,10 @@ try {
   const members = async () =>
     (
       await graphql(
-        "query($id:String!){projectMembers(projectId:$id){username readOnly partial}}",
-        { id: group.id },
+        "query($id:String!){conversationShares(agentId:$id){username permission partial}}",
+        { id: saved.id },
       )
-    ).projectMembers;
+    ).conversationShares;
   await draft.fill("/share");
   await draft.press("Enter");
   await page.locator("#apply").click();
@@ -1195,16 +1195,14 @@ try {
   await page.locator("#apply").click();
   await expect(page.locator("#panel")).toBeHidden();
   expect(await members()).toEqual([
-    { username: "guest", readOnly: true, partial: false },
+    { username: "guest", permission: "reader", partial: false },
   ]);
-  await other.goto("/classic/#/projects");
-  const actions = other.getByRole("button", {
-    name: "Aktionen für Archiv",
-    exact: true,
-  });
-  await actions.click();
+  await other.goto("/classic/#/projects/" + group.id + "?agent=" + saved.id);
   await other
-    .getByRole("menuitem", { name: "Mitglieder", exact: true })
+    .getByRole("button", { name: "Projektaktionen", exact: true })
+    .click();
+  await other
+    .getByRole("menuitem", { name: "Unterhaltung teilen", exact: true })
     .click();
   await other
     .locator('#panel select[name="selection"]')
@@ -1216,6 +1214,11 @@ try {
   await other.locator("#apply").click();
   await expect(other.locator("#panel")).toHaveCount(0);
   expect(await members()).toEqual([]);
+  await other.goto("/classic/#/projects");
+  const actions = other.getByRole("button", {
+    name: "Aktionen für Archiv",
+    exact: true,
+  });
   await actions.click();
   await other
     .getByRole("menuitem", { name: "Archivieren", exact: true })

@@ -192,12 +192,14 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	rejectSettings(t, bob, createProject, map[string]any{"machine": machine["id"]})
 	existingWorkspace(t, admin, "private-work", bobID)
 	requireData(t, bob.query(t, createProject, map[string]any{"machine": machine["id"]}))
-	requireData(t, bob.query(t, `mutation{setProjectMember(projectId:"private-work",username:"alice",add:true)}`, nil))
 
 	const createAgent = `mutation($project:String!,$model:ModelChoiceInput!){createAgent(projectId:$project,name:"Private model",main:$model,approver:$model){id providerId modelId}}`
 	vars = map[string]any{"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: model.ID, ReasoningLevel: "high"}}
 	for _, account := range []*apiFixture{bob, admin} {
 		conversation := requireData(t, account.query(t, createAgent, vars))["createAgent"].(map[string]any)
+		if account == bob {
+			requireData(t, bob.query(t, `mutation($id:String!){setConversationShare(agentId:$id,username:"alice",permission:"editor",related:true)}`, map[string]any{"id": conversation["id"]}))
+		}
 		if conversation["providerId"] != providerID || conversation["modelId"] != model.ID {
 			t.Fatal(conversation)
 		}
@@ -227,17 +229,17 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	if err := store.Save("question", "question-1", "readonly-agent", domain.Question{ID: "question-1", AgentID: "readonly-agent", Status: "open"}); err != nil {
 		t.Fatal(err)
 	}
-	const membership = `mutation($readOnly:Boolean!){setProjectMember(projectId:"readonly-project",username:"bob",add:true,readOnly:$readOnly)}`
-	requireData(t, admin.query(t, membership, map[string]any{"readOnly": true}))
+	const membership = `mutation($mode:String!){setConversationShare(agentId:"readonly-agent",username:"bob",permission:$mode,related:true)}`
+	requireData(t, admin.query(t, membership, map[string]any{"mode": "reader"}))
 	for _, q := range []string{`{project(id:"readonly-project"){permission}}`, `{projects{permission}}`} {
 		roles := requireData(t, bob.query(t, q, nil))
 		if !strings.Contains(fmt.Sprint(roles), "permission:reader") {
 			t.Fatalf("missing reader role: %v", roles)
 		}
 	}
-	rejectSettings(t, bob, `{projectMembers(projectId:"readonly-project"){username}}`, nil)
-	people := requireData(t, admin.query(t, `{projectMembers(projectId:"readonly-project"){username readOnly}}`, nil))
-	if !strings.Contains(fmt.Sprint(people), "readOnly:true username:bob") {
+	rejectSettings(t, bob, `{conversationShares(agentId:"readonly-agent"){username}}`, nil)
+	people := requireData(t, admin.query(t, `{conversationShares(agentId:"readonly-agent"){username permission}}`, nil))
+	if !strings.Contains(fmt.Sprint(people), "permission:reader username:bob") {
 		t.Fatal(people)
 	}
 	const transcript = `{conversationBootstrap(projectId:"readonly-project",agentId:"readonly-agent"){agent{id} jobs{id status} questions{id status}}}`
@@ -283,7 +285,7 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 			t.Fatalf("read-only user reached Git %s: %d", action, response.StatusCode)
 		}
 	}
-	requireData(t, admin.query(t, membership, map[string]any{"readOnly": false}))
+	requireData(t, admin.query(t, membership, map[string]any{"mode": "editor"}))
 	requireData(t, bob.query(t, `mutation{renameAgent(agentId:"readonly-agent",name:"Now writable")}`, nil))
 }
 
@@ -435,7 +437,8 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	if err := store.Save("project", project.ID, "", project); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetRecipient(project.ID, bobID, "editor"); err != nil {
+	seedAccessibleProject(t, store, project.ID, "first")
+	if err := store.ShareConversation("first", project.Owner(), bobID, "editor", true); err != nil {
 		t.Fatal(err)
 	}
 	const create = `mutation{createAgent(projectId:"defaults-project",name:"Test"){id providerId}}`

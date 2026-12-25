@@ -20,11 +20,8 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	project := domain.Project{ID: "project", Name: "Archived project", OwnerID: domain.InitialUserID, Archived: true}
+	project := domain.Project{ID: "project", Name: "Archived project", OwnerID: domain.InitialUserID}
 	save("project", project.ID, "", project)
-	if err := store.SetRecipient(project.ID, memberID, "editor"); err != nil {
-		t.Fatal(err)
-	}
 	threads := []domain.Agent{
 		{ID: "root", Name: "Main", ProjectID: project.ID, Role: "main"},
 		{ID: "child", Name: "Child", ProjectID: project.ID, ParentID: "root", Role: "subagent"},
@@ -38,6 +35,11 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 		save("agent", thread.ID, thread.ProjectID, thread)
 	}
 
+	if err := store.ShareConversation("root", project.Owner(), memberID, "editor", true); err != nil {
+		t.Fatal(err)
+	}
+	project.Archived = true
+	save("project", project.ID, "", project)
 	for n := range 503 {
 		id := fmt.Sprintf("message-%04d", n)
 		save("message", id, "root", domain.Message{ID: id, AgentID: "root", Role: "user", Content: id, CreatedAt: time.Unix(int64(n), 0).UTC()})
@@ -105,7 +107,7 @@ func TestTranscriptExportAuthorizationAndCompleteTree(t *testing.T) {
 		t.Fatalf("unexpected archived attachments: %v", files)
 	}
 
-	if err := store.SetRecipient(project.ID, memberID, ""); err != nil {
+	if err := store.ShareConversation("root", project.Owner(), memberID, "", true); err != nil {
 		t.Fatal(err)
 	}
 	get(member.client, "root", http.StatusNotFound)

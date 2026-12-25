@@ -52,26 +52,20 @@ func (i *Instance) HasRecipients(id string, editorsOnly bool) (bool, error) {
 	var shared bool
 	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM conversations a
         JOIN conversation_grants g ON g.conversation_id=a.id
-        WHERE a.kind='agent' AND a.parent_id=?1 AND g.permission<>'owner' AND (g.permission='editor' OR NOT ?2)
-        UNION ALL SELECT 1 FROM conversation_shares
-        WHERE group_id=?1 AND (permission='editor' OR NOT ?2))`, id, editorsOnly).Scan(&shared)
+        WHERE a.kind='agent' AND a.parent_id=?1 AND g.permission<>'owner' AND (g.permission='editor' OR NOT ?2))`, id, editorsOnly).Scan(&shared)
 	return shared, err
 }
 
-func (i *Instance) Recipients(id, owner string) ([]map[string]any, error) {
+func (i *Instance) Recipients(chat, owner string) ([]map[string]any, error) {
 	return i.queryResources(`SELECT json_object('name',u.name,'username',u.username,
-        'readOnly',json(iif(r.permission='reader','true','false')),'partial',json(iif(r.partial,'true','false')))
-        FROM conversation_shares r JOIN users u ON u.id=r.user_id
-        JOIN workspace_access g ON g.kind='project' AND g.group_id=r.group_id AND g.permission='owner'
-        WHERE r.group_id=? AND g.user_id=? AND r.user_id<>g.user_id ORDER BY u.username`, id, owner)
+        'permission',s.permission,'partial',json(iif(s.partial,'true','false')))
+        FROM conversation_shares s JOIN users u ON u.id=s.recipient
+        WHERE s.chat=? AND s.owner=? ORDER BY u.username`, chat, owner)
 }
 
-func (i *Instance) SetRecipient(id, user, permission string) error {
-	if permission == "" {
-		_, err := i.db.Exec("DELETE FROM conversation_shares WHERE group_id=? AND user_id=?", id, user)
-		return err
-	}
-	_, err := i.db.Exec(`INSERT INTO conversation_shares(group_id,user_id,permission) VALUES (?,?,?)`, id, user, permission)
+func (i *Instance) ShareConversation(chat, owner, user, permission string, related bool) error {
+	_, err := i.db.Exec(`INSERT INTO conversation_shares(chat,owner,recipient,permission,related)
+        VALUES (?,?,?,?,?)`, chat, owner, user, permission, related)
 	return err
 }
 

@@ -200,8 +200,8 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		t.Fatalf("attachment was not buffered on the server: %q, %v", blob, err)
 	}
 
-	const membership = `mutation($member:Boolean!){setProjectMember(projectId:"private-project",username:"bob",add:$member)}`
-	requireData(t, admin.query(t, membership, map[string]any{"member": true}))
+	const membership = `mutation($mode:String!){setConversationShare(agentId:"private-agent",username:"bob",permission:$mode,related:true)}`
+	requireData(t, admin.query(t, membership, map[string]any{"mode": "editor"}))
 	requireData(t, bob.query(t, `{project(id:"private-project"){id}}`, nil))
 	checkDirectory(&bob, map[string]string{chatID: "", "private-agent": "private-project"})
 	memberAccess := checkSSHAccess(bob.client, sshPath, http.StatusOK)
@@ -226,7 +226,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	reject(&bob, approveDataset, questionID)
 	requireData(t, admin.query(t, approveDataset, questionID))
 	reject(&bob, `mutation {archiveProject(projectId:"private-project")}`, nil)
-	requireData(t, admin.query(t, membership, map[string]any{"member": false}))
+	requireData(t, admin.query(t, membership, map[string]any{"mode": ""}))
 	reject(&bob, `{agent(id:"private-agent"){id}}`, nil)
 	checkDirectory(&bob, map[string]string{chatID: ""})
 }
@@ -324,4 +324,53 @@ func TestWorkspaceRoutesCheckConversationBeforeProvisioning(t *testing.T) {
 			t.Fatalf("agent %q probe: %d want %d", id, resp.StatusCode, want)
 		}
 	}
+}
+
+func TestConversationSharesLimitReadersToTheSelectedTranscript(t *testing.T) {
+	owner, guest, _ := settingsAccounts(t)
+	store := owner.engine.Store
+	seedAccessibleProject(t, store, "team", "one")
+	const write = `mutation($id:String!,$role:String!,$related:Boolean!){
+        setConversationShare(agentId:$id,username:"bob",permission:$role,related:$related)}`
+	const list = `{conversationShares(agentId:"one"){username permission partial}}`
+	vars := map[string]any{"id": "one", "role": "reader", "related": false}
+	requireData(t, owner.query(t, write, vars))
+	const read = `{conversation(id:"one"){permission agent{id}}}`
+	requireData(t, guest.query(t, read, nil))
+	// The guest was the only reader when there was only one conversation.
+	// Even in this case later unrelated conversations must stay private.
+	if err := store.Save("agent", "two", "team", domain.Agent{ID: "two", ProjectID: "team", Role: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	requireData(t, guest.query(t, read, nil))
+	rows := requireData(t, owner.query(t, list, nil))["conversationShares"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["partial"] != true {
+		t.Fatal(rows)
+	}
+	const other = `{conversation(id:"two"){agent{id}}}`
+	for _, q := range []string{other, list, `{project(id:"team"){id}}`, `{editorSession(projectId:"team",agentId:"one"){id}}`, `mutation{prompt(agentId:"one",text:"test")}`} {
+		rejectSettings(t, guest, q, nil)
+	}
+	rejectSettings(t, guest, write, vars)
+	for _, mode := range []string{"owner", "unknown", "editor"} {
+		vars["role"] = mode
+		rejectSettings(t, owner, write, vars)
+	}
+	requireData(t, guest.query(t, read, nil))
+	rejectSettings(t, guest, other, nil)
+	vars["related"] = true
+	requireData(t, owner.query(t, write, vars))
+	requireData(t, guest.query(t, other, nil))
+	vars["related"] = false
+	vars["role"] = ""
+	requireData(t, owner.query(t, write, vars))
+	rejectSettings(t, guest, read, nil)
+	requireData(t, guest.query(t, other, nil))
+	rejectSettings(t, guest, `mutation{prompt(agentId:"two",text:"test")}`, nil)
+	vars["related"] = true
+	requireData(t, owner.query(t, write, vars))
+	rejectSettings(t, guest, other, nil)
+	standalone := requireData(t, owner.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
+	vars["id"], vars["role"] = standalone["id"], "reader"
+	rejectSettings(t, owner, write, vars)
 }

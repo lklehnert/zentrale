@@ -31,8 +31,11 @@ type Dialog =
       mode: "review";
       value: { agentId: string; write: boolean; comment: boolean };
     }
-  | { mode: "conversation"; value: { agentId: string; projectId?: string } }
-  | { mode: "archive" | "share"; value: Project }
+  | {
+      mode: "conversation" | "share";
+      value: { agentId: string; projectId?: string };
+    }
+  | { mode: "archive"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {
       mode:

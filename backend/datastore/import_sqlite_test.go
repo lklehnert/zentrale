@@ -19,6 +19,13 @@ import (
 var priorDDL string
 
 // Older rewrite fixtures start with the live DDL and undo selected changes.
+const previousRecipients = `CREATE TABLE conversation_recipients (
+    group_id TEXT NOT NULL CHECK(group_id<>''),
+    user_id TEXT NOT NULL CHECK(user_id<>''),
+    permission TEXT NOT NULL CHECK(permission IN ('reader','editor')),
+    PRIMARY KEY(group_id,user_id)
+) STRICT, WITHOUT ROWID;`
+
 const previousAccounts = "ALTER TABLE users ADD COLUMN can_create_projects INTEGER NOT NULL DEFAULT 0 CHECK(can_create_projects IN (0,1));"
 
 func priorDatabase(t *testing.T, extra string) (string, string) {
@@ -178,7 +185,7 @@ func TestRetireCreationFlagWithoutRestoringMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.db.Exec(previousAccounts + `
+	_, err = store.db.Exec(previousRecipients + previousAccounts + `
         INSERT INTO users(id,username,name,role,password_hash,can_create_projects,monthly_cost_limit)
         VALUES ('u','ada','Ada','user','existing-hash',1,12.5);
         INSERT INTO account_sessions VALUES('session','u','2099-01-01');

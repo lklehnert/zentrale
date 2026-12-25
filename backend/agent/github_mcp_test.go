@@ -36,7 +36,7 @@ func TestGitHubToolsAreScopedToPrivateProjectSources(t *testing.T) {
 		t.Fatal("the model could select a repository from another project")
 	}
 
-	if err := engine.Store.SetRecipient(projectID, "collaborator", "editor"); err != nil {
+	if err := engine.Store.ShareConversation(record.ID, domain.InitialUserID, "collaborator", "editor", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, sources, err := engine.githubSources(projectID); err != nil || len(sources) != 0 {
