@@ -12,8 +12,6 @@ export const english: Record<string, string> = {
     "An administrator must select a default model for private chats first.",
   "Der private Chat ist derzeit nicht verfügbar.":
     "Private chat is currently unavailable.",
-  "Maximal 64.000 Byte Text und 25 MiB pro Datei.":
-    "Maximum 64,000 bytes of text and 25 MiB per file.",
   "Die Nachricht konnte nicht gesendet werden.": "Could not send this message.",
   "Code läuft in einer eigenen temporären lokalen VM.":
     "Code runs in a dedicated temporary local VM.",
@@ -33,26 +31,16 @@ export const english: Record<string, string> = {
   "Mailbox konfigurieren": "Configure mailbox",
   Erinnerungen: "Memories",
   "Kurzchat-Erinnerung speichern": "Save short chat memory",
-  Übernehmen: "Accept",
-  Löschen: "Delete",
   "Persönliche Provider": "Personal providers",
   "Persönliche Fernmaschinen": "Personal remote machines",
   "Persönliche SSH-Schlüssel": "Personal SSH keys",
   "Persönliches Modell": "Personal model",
   Persönlich: "Personal",
-  Freigegeben: "Approved",
-  Modellkatalog: "Model catalog",
   "Persönlichen Provider verbinden": "Connect a personal provider",
-  "Für Hauptagent und Auto-Approver wird je ein Modell benötigt.":
-    "Select a model for the main agent and one for the auto-approver.",
   "Projekt · Schreibgeschützt": "Project · Read-only",
-  "Ausgeschlossene Benutzer": "Excluded users",
   Zugriff: "Access",
-  "Zugriff für {name}": "Access for {name}",
   "Nur lesen": "Read-only",
   Schreiben: "Can edit",
-  "Mit Schreibzugriff können Mitglieder im Projekt arbeiten. Mit Lesezugriff können sie Unterhaltungen und Fortschritt live mitverfolgen.":
-    "Members with edit access can work in the project. Members with read-only access can follow conversations and progress live.",
   "Der Eigentümer der Fernmaschine muss den Host-Schlüssel bestätigen.":
     "The remote machine owner must confirm the host key.",
   "Projekt umziehen": "Move project",
@@ -73,46 +61,16 @@ export const english: Record<string, string> = {
   "Zur Projektübersicht": "Back to projects",
   "Umzug starten": "Start move",
   "Umzug fortsetzen": "Resume move",
-  "Anderes Ziel wählen": "Choose another destination",
   "Projektdaten werden übertragen …": "Transferring project data …",
   "Altes Setup wird bereinigt …": "Cleaning up the old setup …",
-  "Projekt erfolgreich umgezogen.": "Project moved successfully.",
-  "Weiteren Umzug planen": "Plan another move",
   "Zentrale überträgt den Arbeitsbereich samt Git-Daten und verwaltetem Projektspeicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe vorher die Editoren und Terminals des Projekts.":
     "Zentrale transfers the workspace, Git data, and managed project storage. After verifying the transfer, Zentrale cleans up the old setup. A fresh VM starts on demand at the destination. Zentrale stops active conversations and jobs. Close the project's editors and terminals before starting.",
   "Humanizer einrichten": "Configure Humanizer",
-  "Lehnt ein Anbieter eine Anfrage unter seiner Cyber-Policy ab, verdichtet dieses Modell den Verlauf für einen neuen Anlauf. Ohne Auswahl schreibt das Auto-Approver-Modell der Unterhaltung die Übergabe. Geprüft wird die neue Anfrage weiterhin vom ursprünglichen Anbieter.":
-    "When a provider declines a request under its cyber policy, this model condenses the conversation for a new attempt. Without a selection, the conversation's auto-approver model writes the handover. The original provider still checks the new request.",
-  "Auto-Approver-Modell der Unterhaltung":
-    "The conversation's auto-approver model",
   "Modell auswählen": "Choose model",
-  "Auf Auto-Approver zurücksetzen": "Reset to the auto-approver model",
-  "Modell für den Wiederanlauf auswählen": "Choose the recovery model",
-  "Modal-Zugang": "Modal connection",
-  "Humanizer automatisch bereitstellen": "Deploy Humanizer automatically",
-  "Zentrale stellt den Humanizer in deinem Modal-Workspace bereit. Das erste Deployment kann einige Minuten dauern.":
-    "Zentrale deploys the Humanizer in your Modal workspace. The first deployment can take a few minutes.",
   "Modal-Humanizer wird bereitgestellt …": "Deploying Modal Humanizer …",
   "Wird bereitgestellt": "Deploying",
-  Bereitstellen: "Deploy",
-  "Humanizer-Modell": "Humanizer model",
   "Proxy-Token (Web Function)": "Proxy token (Web Function)",
   "API-Token (Modal-Funktion)": "API token (Modal Function)",
-  "Token-ID": "Token ID",
-  "Token-Secret": "Token secret",
-  "Web-Function-URL": "Web Function URL",
-  "Modal-Umgebung": "Modal environment",
-  "App-Name": "App name",
-  Funktionsname: "Function name",
-  "Gib einen gültigen Modal-Namen ein.": "Enter a valid Modal name.",
-  "Dieses Feld braucht einen gültigen Wert mit Präfix {prefix}.":
-    "Enter a valid value starting with {prefix}.",
-  "Erstelle das Token-Paar unter API Tokens in den Modal-Einstellungen. Zentrale ruft eine bereitgestellte Modal-Funktion auf.":
-    "Create the token pair under API Tokens in Modal settings. Zentrale calls a deployed Modal Function.",
-  "Erstelle das Token-Paar unter Proxy Tokens in den Modal-Einstellungen. Zentrale ruft die URL deiner Web Function auf.":
-    "Create the token pair under Proxy Tokens in Modal settings. Zentrale calls your Web Function URL.",
-  "Bei gleichem Ziel kannst du beide Token-Felder leer lassen, um den gespeicherten Zugang zu behalten.":
-    "Leave both token fields blank to keep the saved credentials for the same destination.",
   "GPU-Inferenz": "GPU inference",
   "Zugang ansehen": "View connection",
   "Agenten verwenden diesen Zugang über run_hosted_model mit einem Endpunkt und dessen Eingabedaten.":
@@ -141,25 +99,7 @@ export const english: Record<string, string> = {
   "An der aktuellen Aufgabe weiterarbeiten":
     "Continue working on the current task",
   "Den aktuellen Agenten stoppen": "Stop the current agent",
-  "Mit Hugging Face anmelden": "Sign in with Hugging Face",
-  "Hugging-Face-OAuth-App einrichten": "Configure a Hugging Face OAuth app",
-  "OAuth-App bei Hugging Face registrieren":
-    "Register an OAuth app at Hugging Face",
-  "Diese Callback-URL exakt in der OAuth-App registrieren:":
-    "Register this exact callback URL in the OAuth app:",
-  "Hugging-Face-OAuth-Client-ID": "Hugging Face OAuth client ID",
-  "Hugging-Face-OAuth-Client-Secret": "Hugging Face OAuth client secret",
-  "Öffentliche OAuth-App ohne Client-Secret":
-    "Public OAuth app without a client secret",
-  "OAuth-App speichern": "Save OAuth app",
   "Über OAuth verbunden": "Connected through OAuth",
-  "Hugging-Face-Anmeldung öffnen": "Open Hugging Face sign-in",
-  "Öffne die Anmeldung und bestätige den Zugriff bei Hugging Face.":
-    "Open sign-in and approve access at Hugging Face.",
-  "OAuth und Access Token sind alternative Anmeldewege. OAuth erlaubt Profil- und Lesezugriff auf private sowie bereits freigeschaltete Gated-Repositories. Organisationen wählst du bei Hugging Face; für einzelne Repositories ist ein fein eingeschränkter Token genauer.":
-    "OAuth and access tokens are alternative sign-in methods. OAuth grants profile and read access to private and already approved gated repositories. Select organizations at Hugging Face; a fine-grained token offers narrower access to individual repositories.",
-  "Ein leeres Secret behält das bisherige Secret derselben Client-ID. Eine andere OAuth-App trennt eine bestehende OAuth-Verbindung; eine Token-Verbindung bleibt erhalten. Ohne Client-ID wird OAuth deaktiviert.":
-    "An empty secret keeps the existing secret for the same client ID. Changing the OAuth app disconnects an OAuth account but preserves a token connection. Clearing the client ID disables OAuth.",
   "Browser-Anmeldung": "Browser sign-in",
   "Anmeldung übermittelt. Kehre zum ursprünglichen Fenster zurück.":
     "Sign-in submitted. Return to the original window.",
@@ -167,42 +107,8 @@ export const english: Record<string, string> = {
     "This sign-in could not be completed. Start it again in the original window.",
   "Fenster schließen": "Close window",
   "{name} hinzufügen": "Add {name}",
-  "Instanz-Adresse": "Instance address",
-  "Verbindungen ins private Netzwerk erlauben":
-    "Allow private-network connections",
-  "Nur für eine vertrauenswürdige interne Git-Instanz aktivieren. Link-Local- und Metadaten-Adressen bleiben gesperrt.":
-    "Only enable for a trusted internal Git instance. Link-local and metadata addresses remain blocked.",
-  "Auf der Instanz eine eigene OAuth-App mit PKCE (S256) registrieren. Für öffentliche Clients ist kein Client-Secret nötig.":
-    "Register your own OAuth app with PKCE (S256) on the instance. Public clients do not need a client secret.",
-  "OAuth-Callback-Adresse": "OAuth callback URL",
-  "Gitea ab 1.23: Lesen des Profils sowie Schreibzugriff auf Repositories und Organisationen für Repository-Erstellung und Deploy-Keys.":
-    "Gitea 1.23+: profile read access and repository/organization write access for repository creation and deploy keys.",
-  "Forgejo schränkt OAuth-Tokens derzeit nicht über Scopes ein: Die Anmeldung gewährt breiten Account-Zugriff. Agenten erhalten nur Repository-Deploy-Keys.":
-    "Forgejo currently does not restrict OAuth tokens using scopes: sign-in grants broad account access. Agents only receive repository deploy keys.",
-  "Auf der Anmeldeseite zustimmen. Die Zentrale erkennt die Anmeldung automatisch.":
-    "Approve on the sign-in page. Zentrale detects completion automatically.",
   "Google-API-Konto": "Google API account",
-  "Anthropic unterstützt hier API-Schlüssel, keinen Claude-Abo-Login. Claude-Free-/Pro-/Max-/Ultra-Zugänge dürfen nicht in Drittanbieter-Apps übernommen werden.":
-    "Anthropic supports API keys here, not Claude subscription sign-in. Claude Free/Pro/Max/Ultra credentials cannot be used in third-party apps.",
-  "Benötigt eine eigene Google-Cloud-OAuth-App (Webanwendung), eine aktivierte Gemini API und ein berechtigtes API-Projekt. Es gelten API-Kontingente und gegebenenfalls verbrauchsabhängige Kosten, nicht dein AI-Pro-/Ultra-Abo.":
-    "Requires your own Google Cloud OAuth app (web application), an enabled Gemini API and an authorized API project. API quotas and possible usage charges apply, not your AI Pro/Ultra subscription.",
-  "Google-Cloud-Projekt-ID": "Google Cloud project ID",
-  "Leer lassen, um das vorhandene App-Secret zu behalten. Es wird verschlüsselt gespeichert und nicht wieder angezeigt.":
-    "Leave blank to keep the existing app secret. It is stored encrypted and never displayed again.",
-  "Hugging-Face-Token": "Hugging Face token",
-  "Der Account wird beim Verbinden geprüft. Bei Zugriffsfehlern prüfe Freigaben und Token-Rechte bei Hugging Face.":
-    "The account is checked when connecting. If access fails, check approvals and token permissions on Hugging Face.",
   "Token ersetzen": "Replace token",
-  "Token bei Hugging Face erstellen oder widerrufen":
-    "Create or revoke a token on Hugging Face",
-  "Verwende einen fein eingeschränkten Token für die gewünschten Repositories und Funktionen.":
-    "Use a fine-grained token scoped to the repositories and actions you need.",
-  "Der Token bleibt bei Zentrale und wird nicht an Agenten oder die VM weitergegeben. Bedingungen und Zugriffsanfragen für Gated-Datensätze erledigst du selbst bei Hugging Face.":
-    "The token stays with Zentrale and is not shared with agents or the VM. You accept gated dataset terms and request access yourself on Hugging Face.",
-  "Trennen löscht die lokale Verbindung und beendet laufende HF-Übertragungen. Bereits geladene Dateien bleiben erhalten; den Token selbst widerrufst du bei Hugging Face.":
-    "Disconnecting removes the local connection and cancels active HF transfers. Downloaded files remain; revoke the token itself on Hugging Face.",
-
-  // Temporary side questions.
   "Nebenfrage (/side)": "Side question (/side)",
   Nebenunterhaltung: "Side conversation",
   "Frage zum Hauptthread": "Question about the main thread",
@@ -219,13 +125,7 @@ export const english: Record<string, string> = {
     "Invalid side conversation response.",
   "Nebenfrage fehlgeschlagen.": "Side question failed.",
   Abgebrochen: "Cancelled",
-  Abnahme: "Acceptance criteria",
-  Zuständig: "Owner",
-  Abhängigkeiten: "Dependencies",
-  Schreibbereiche: "Write scopes",
   Belege: "Evidence",
-  Verifikation: "Verification",
-
   "Bestehende Umgebung wird geprüft …": "Checking the existing environment …",
   "Vorbereitete Umgebung ist bereit …": "Prepared environment is ready …",
   Zeitlimit: "Time limit",
@@ -242,9 +142,6 @@ export const english: Record<string, string> = {
   "Hugging-Face-Dataset ansehen": "Browse Hugging Face dataset",
   "Hugging-Face-Dataset herunterladen": "Download Hugging Face dataset",
   "Hugging-Face-Dataset veröffentlichen": "Publish Hugging Face dataset",
-  "Dataset-Uploads erlauben": "Allow dataset uploads",
-  "Für Uploads in der Hugging-Face-App write-repos und contribute-repos aktivieren und erneut anmelden.":
-    "For uploads, enable write-repos and contribute-repos in the Hugging Face app and sign in again.",
   "Lege fest, wo Kurzchats bei Bedarf Befehle ausführen und wie lange ihre Daten aufbewahrt werden.":
     "Choose where short chats run commands when needed and how long their data is kept.",
   "Datei bereitstellen": "Deliver file",
@@ -258,7 +155,6 @@ export const english: Record<string, string> = {
   "Gespeicherte Anhänge konnten nicht geladen werden.":
     "Saved attachments could not be loaded.",
   "Upload abbrechen": "Cancel upload",
-  "Höchstens 30 Anhänge pro Nachricht.": "At most 30 attachments per message.",
   "Eine Datei darf höchstens 25 MiB groß sein.":
     "A file must not exceed 25 MiB.",
   "Anhänge dürfen zusammen höchstens 100 MiB groß sein.":
@@ -279,7 +175,6 @@ export const english: Record<string, string> = {
   "Auswahl übernehmen": "Apply selection",
   "Die unterstützten Denkstufen dieses Modells sind nicht bekannt. Du kannst sie manuell setzen; der Provider kann nicht unterstützte Werte ablehnen.":
     "This model's supported reasoning levels are unknown. You can set them manually; the provider may reject unsupported values.",
-  // Goals and completion review.
   Aktiv: "Active",
   Arbeitsziel: "Goal",
   "Kein Codex-Ziel": "No Codex goal",
@@ -315,8 +210,6 @@ export const english: Record<string, string> = {
   "Die unabhängige Abschlussprüfung steht noch aus.":
     "Independent completion review is still pending.",
   "Keine Abschlussprüfung erfasst": "No completion review recorded",
-
-  // Input delivery and execution progress.
   Nachrichtenwarteschlange: "Message queue",
   "Wartende Nachrichten": "Pending messages",
   "Wird gesendet …": "Sending …",
@@ -349,57 +242,7 @@ export const english: Record<string, string> = {
   "Datei wird geladen …": "Loading file …",
   "Diese GAEB-Datei ist ungültig oder wird nicht unterstützt.":
     "This GAEB file is invalid or unsupported.",
-  "Die Austauschphase weicht von der Dateiendung ab.":
-    "The exchange phase differs from the file extension.",
-  "Keine Positionen vorhanden.": "No line items.",
-  "Positionen suchen": "Search items",
-  "Suche schließen": "Close search",
-  "Bieter / Auftragnehmer": "Bidder / contractor",
-  "Summe netto": "Net total",
-  "Gesamt brutto": "Gross total",
-  "MwSt.": "VAT",
-  Angebotsfrist: "Bid deadline",
-  Baubeginn: "Construction starts",
-  Bauende: "Construction ends",
-  Liefertermin: "Delivery date",
-  Leistungsbeginn: "Service starts",
-  Leistungsende: "Service ends",
-  Leistungsbeschreibung: "Specification",
-  Leistungskatalog: "Work catalogue",
-  Leistungsverzeichnis: "Bill of quantities",
-  Kostenanschlag: "Cost estimate",
-  Angebotsaufforderung: "Invitation to tender",
-  Angebot: "Bid",
-  Nebenangebot: "Alternative bid",
-  Auftragserteilung: "Contract award",
-  Auftragsbestätigung: "Order confirmation",
-  Aufmaß: "Quantity takeoff",
-  Kalkulationsansätze: "Cost calculation",
-  Rechnung: "Invoice",
-  Preisanfrage: "Price inquiry",
-  Preisangebot: "Quotation",
-  Bestellung: "Purchase order",
-  Lieferantenbestätigung: "Supplier confirmation",
-  Auftraggeber: "Client",
-  Baustelle: "Construction site",
-  Rechnungssteller: "Invoice issuer",
-  Rechnungsempfänger: "Invoice recipient",
-  Lieferant: "Supplier",
-  Kunde: "Customer",
-  Planer: "Designer",
-  Architekt: "Architect",
-  Lieferanschrift: "Delivery address",
-  Vergabestelle: "Contracting authority",
-  Anschrift: "Address",
-  Positionen: "Items",
-  "Alle Langtexte einblenden": "Show all long descriptions",
-  "Alle Langtexte ausblenden": "Hide all long descriptions",
   EP: "Price",
-  OZ: "Item no.",
-  Bezeichnung: "Description",
-  Menge: "Quantity",
-  Einheitspreis: "Unit price",
-  Bedarfsposition: "Optional item",
   "Office-Vorschau wird gestartet …": "Starting Office preview …",
   "Für diesen Dateityp gibt es keine Vorschau.":
     "This file type has no preview.",
@@ -408,8 +251,6 @@ export const english: Record<string, string> = {
   "Umgebung wird wiederhergestellt …": "Restoring environment …",
   "Sandbox wird vorbereitet …": "Preparing sandbox …",
   Subagent: "Subagent",
-
-  // Machines, pools and workspace setup.
   "Zufällige Stichprobe: 10 % der Rechner, mindestens 3, höchstens 8. Kleine Pools werden vollständig geprüft.":
     "Random sample: 10% of machines, at least 3, at most 8. Small pools are checked in full.",
   "Verbindungen werden geprüft …": "Checking connections …",
@@ -428,7 +269,6 @@ export const english: Record<string, string> = {
   "Prozessausgabe abrufen": "Read process output",
   Läuft: "Running",
   "Live-Antwort": "Live response",
-  "Agent stoppen": "Stop agent",
   "Subagenten von {name}": "Subagents of {name}",
   "Antwort unterbrochen": "Response interrupted",
   "Antwort wird vorbereitet …": "Preparing response …",
@@ -471,26 +311,19 @@ export const english: Record<string, string> = {
     "Enter an absolute directory other than /, or a directory below ~/.",
   "workspace root contains invalid characters":
     "The project directory contains invalid characters.",
-
-  // Guided setup.
   Weiter: "Continue",
   Zurück: "Back",
   "Commit-Identität anpassen": "Customize commit identity",
   "Schritt {current} von {total}": "Step {current} of {total}",
   Einrichtungsschritte: "Setup steps",
   "Wie heißt dein Projekt?": "What is your project called?",
-  "Wähle einen Namen und das Verzeichnis auf der Arbeitsmaschine.":
-    "Choose a name and its directory on the work machine.",
   "Wo sollen die Agenten arbeiten?": "Where should agents work?",
-  "Wähle mindestens eine Fernmaschine oder einen Pool.":
-    "Select at least one remote machine or pool.",
   "Welches Repository gehört dazu?":
     "Which repository belongs to this project?",
   "Optional. Du kannst auch ohne Repository fortfahren und es später verbinden.":
     "Optional. You can continue without a repository and connect one later.",
   "Wer soll als Commit-Autor erscheinen?":
     "Who should appear as the commit author?",
-  "Globale Identität: {name} <{email}>.": "Global identity: {name} <{email}>.",
   "Wie erreichen wir die Maschine?": "How do we reach the machine?",
   "Name und SSH-Adresse der Fernmaschine festlegen.":
     "Set the remote machine’s name and SSH address.",
@@ -498,8 +331,6 @@ export const english: Record<string, string> = {
   "Wähle einen SSH-Schlüssel und bei Bedarf Jump-Hosts.":
     "Choose an SSH key and, if needed, jump hosts.",
   "Wie sollen Agenten hier arbeiten?": "How should agents work here?",
-  "Automatisch wählt die stärkste verfügbare Sandbox.":
-    "Automatic selects the strongest available sandbox.",
   "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.":
     "Add the public key to ~/.ssh/authorized_keys on the machine.",
   "Neuen SSH-Schlüssel erzeugen": "Generate a new SSH key",
@@ -508,8 +339,6 @@ export const english: Record<string, string> = {
     "Set the password for access to Zentrale.",
   "Mit welchem Namen und welcher E-Mail sollen Agenten ihre Commits erstellen?":
     "Which name and email should agents use for their commits?",
-
-  // Tool activity and repository access.
   "Prozess fortsetzen": "Continue process",
   Prozesseingabe: "Process input",
   "Eingabe beenden (EOF)": "End input (EOF)",
@@ -538,8 +367,6 @@ export const english: Record<string, string> = {
   "Plan aktualisieren": "Update plan",
   "In Arbeit": "In progress",
   Ausstehend: "Pending",
-  "Einmalig eine OAuth-App mit api-Berechtigung registrieren. GitLab muss den Device-Flow unterstützen.":
-    "Register an OAuth app with api scope once. GitLab must support the device flow.",
   "Repositories aktualisieren": "Refresh repositories",
   "Repository ändern": "Change repository",
   "Projekte: {names}": "Projects: {names}",
@@ -553,19 +380,6 @@ export const english: Record<string, string> = {
     "Select or create repositories. Zentrale manages the matching deploy key automatically.",
   "OAuth-App konfigurieren": "Configure OAuth app",
   "{name} verbinden": "Connect {name}",
-  "GitLab-Adresse": "GitLab address",
-  "OAuth-App Client-ID": "OAuth app client ID",
-  "Client-Secret (optional)": "Client secret (optional)",
-  "Nur für vertrauliche OAuth-Apps. Leer lassen, um ein vorhandenes Secret zu behalten.":
-    "Only for confidential OAuth apps. Leave empty to keep the existing secret.",
-  "Einmalig eine eigene OAuth-App registrieren und den Device-Flow aktivieren.":
-    "Register your own OAuth app once and enable the device flow.",
-  "OAuth-App registrieren ↗": "Register OAuth app ↗",
-  "Weiter zur Anmeldung": "Continue to sign in",
-  "Warten auf Bestätigung …": "Waiting for confirmation …",
-  "Du kannst jetzt Repositories auswählen und erstellen.":
-    "You can now select and create repositories.",
-  "Anmeldung neu starten": "Restart sign-in",
   Fertig: "Done",
   "Repository auswählen": "Select repository",
   "Repository (optional)": "Repository (optional)",
@@ -615,17 +429,12 @@ export const english: Record<string, string> = {
   "Git login expired; start again": "The sign-in has expired. Start again.",
   "Git account session could not be refreshed; reconnect":
     "The Git session could not be renewed. Connect the account again.",
-
-  // Conversation, editor and application controls.
   Agent: "Agent",
   "Aktionen für {name}": "Actions for {name}",
   Agentensteuerung: "Agent controls",
   "Agent wechseln": "Switch agent",
   "Agent wechseln: {name}": "Switch agent: {name}",
-  "Neueste ↓": "Latest ↓",
   Menü: "Menu",
-  Agentaktionen: "Agent actions",
-  Agentendetails: "Agent details",
   Projektaktionen: "Project actions",
   Arbeitsbereich: "Workspace",
   Änderungen: "Changes",
@@ -635,11 +444,6 @@ export const english: Record<string, string> = {
   Agentenverlauf: "Agent transcript",
   "Dieser Verlauf ist schreibgeschützt.": "This transcript is read-only.",
   "Nachrichten und Werkzeugaktivität": "Messages and tool activity",
-  "Beschreibe unten dein Ziel. Hier erscheinen die Arbeitsschritte und Ergebnisse des Agenten.":
-    "Describe your goal below. The agent’s steps and results will appear here.",
-  "Der Agent arbeitet …": "The agent is working …",
-  "Enter senden · Shift+Enter Zeilenumbruch":
-    "Enter to send · Shift+Enter for a new line",
   "Zu neuesten Einträgen ↓": "Latest entries ↓",
   Werkzeugaufruf: "Tool call",
   Rückfrage: "Question",
@@ -652,14 +456,8 @@ export const english: Record<string, string> = {
     "Could not copy. Select the code and copy it manually.",
   "Bild öffnen": "Open image",
   "Tabelle aus der Agentenantwort": "Table from the agent response",
-  "VS Code öffnen": "Open VS Code",
   "VS Code in neuem Tab öffnen ↗": "Open VS Code in a new tab ↗",
-  "VS Code öffnet sich in einem eigenen Tab. Die Oberfläche wird von Zentrale geladen; Terminal, Dateien und Sprachdienste laufen über SSH auf der Projektmaschine.":
-    "VS Code opens in its own tab. Zentrale serves the interface; terminal, files and language services run over SSH on the project machine.",
   "Remote-Agent verbunden mit {machine}": "Remote agent connected to {machine}",
-  "Die Weboberfläche wird in Zentrale vorbereitet und der Remote-Agent über SSH verbunden. Der erste Start kann einige Minuten dauern.":
-    "Zentrale is preparing the web interface and connecting the remote agent over SSH. The first launch can take a few minutes.",
-  "Zurück zum Projekt": "Back to project",
   "Ohne Sandbox": "No sandbox",
   "noch nicht ermittelt": "not checked yet",
   "Ermittlung fehlgeschlagen": "detection failed",
@@ -680,27 +478,16 @@ export const english: Record<string, string> = {
   "SSH-Port": "SSH port",
   "Preis unbekannt": "Price unknown",
   System: "System",
-  "API-Basis-URL (optional für API-Modus)":
-    "API base URL (optional in API mode)",
-  "API-Schlüssel (leer = vorhandenen behalten)":
-    "API key (leave empty to keep the current key)",
   Abbrechen: "Cancel",
   Abgelehnt: "Denied",
   Abgeschlossen: "Completed",
   Abmelden: "Sign out",
-  "Abo über Inferenz-Gateway": "Subscription through inference gateway",
-  Abrechnung: "Billing",
-  "Agent anlegen": "Create agent",
   Agenten: "Agents",
-  Agentenansicht: "Agent view",
-  Agentenbereich: "Agent workspace",
   Anfrage: "Request",
   Anmelden: "Sign in",
   Antworten: "Answer",
   Arbeitet: "Working",
   Benutzername: "Username",
-  "Auf einer zugewiesenen Maschine einen code-server-Port konfigurieren.":
-    "Configure a code-server port on an assigned machine.",
   "Aufgabe oder neue Instruktion": "Task or new instruction",
   "Ausgabe öffnen": "Open output",
   Automatisch: "Automatic",
@@ -711,29 +498,23 @@ export const english: Record<string, string> = {
   "Container-Runtime freigeben": "Enable container runtime",
   "Die Passwörter stimmen nicht überein.": "The passwords do not match.",
   Du: "You",
-  "Editor verbinden": "Connect editor",
   "Eigene Antwort": "Your answer",
   "Eigene Schlüssel": "Your keys",
   "Eigenschaften (kommagetrennt)": "Properties (comma separated)",
-  "Eine Aufgabe starten": "Start a task",
   Einstellungen: "Settings",
   Entfernen: "Remove",
-  "Entfernter code-server-Port": "Remote code-server port",
   "Erneut verbinden": "Reconnect",
   Fehler: "Error",
   Fehlgeschlagen: "Failed",
   Fernmaschinen: "Remote machines",
-  "Gemeinsames Home": "Shared home directory",
+  "Gemeinsames Home": "Shared home",
   Genehmigt: "Approved",
   Gestoppt: "Stopped",
   Hauptagent: "Main agent",
   Hauptnavigation: "Main navigation",
-  "In neuem Tab öffnen ↗": "Open in a new tab ↗",
   "Input: USD / 1 Mio. Tokens": "Input: USD / 1M tokens",
-  "Instruktion senden": "Send instruction",
   "Jump-Hosts (in Reihenfolge)": "Jump hosts (in order)",
   "Keine Fernmaschinen": "No remote machines",
-  "Keine Freigabeanfragen": "No approval requests",
   "Keine Jobs": "No jobs",
   "Keine Pools": "No pools",
   "Keine Provider konfiguriert": "No providers configured",
@@ -742,7 +523,6 @@ export const english: Record<string, string> = {
   Kontext: "Context",
   "Kontextfenster (Tokens)": "Context window (tokens)",
   Kontextfenster: "Context window",
-  "{percent} belegt": "{percent} used",
   "Belegt (ca.)": "Used (approx.)",
   "Freie Tokens (ca.)": "Available tokens (approx.)",
   "Limit (Tokens)": "Limit (tokens)",
@@ -755,14 +535,12 @@ export const english: Record<string, string> = {
   "Maschine hinzufügen": "Add machine",
   Maschinen: "Machines",
   Maschinentyp: "Machine type",
-  "MicroVM-Runner (absoluter Pfad)": "MicroVM runner (absolute path)",
   "Eigener MicroVM-Runner (optional)": "Custom MicroVM runner (optional)",
   "Leer lassen, um den integrierten QEMU/KVM-Runner zu verwenden.":
     "Leave empty to use the built-in QEMU/KVM runner.",
   "microvm_command must be an absolute path when supplied":
     "Enter an absolute path for the custom MicroVM runner, or leave the field empty.",
   "Modell-ID": "Model ID",
-  Modellantwort: "Model response",
   "Neue Fernmaschine": "New remote machine",
   "Neuer Agent": "New agent",
   "Keine geteilten Arbeitsverzeichnisse verfügbar.":
@@ -778,23 +556,15 @@ export const english: Record<string, string> = {
   "Nur lesend einbinden": "Use as a read-only source",
   "Output: USD / 1 Mio. Tokens": "Output: USD / 1M tokens",
   Passwort: "Password",
-  "Passwort festlegen": "Set your password",
-  "Passwort speichern": "Save password",
   "Passwort wiederholen": "Confirm password",
-  "Pauschale Lesefreigabe angefragt": "Blanket read permission requested",
   "Pool-Konfiguration": "Pool configuration",
   "Pool bearbeiten": "Edit pool",
-  "Preise sind bekannt": "Prices are known",
   "Projekt anlegen": "Create project",
   "Projekt bearbeiten": "Edit project",
   "Projekt nicht gefunden": "Project not found",
-  Projektbereich: "Project workspace",
   Projekte: "Projects",
-  "Projektverzeichnis auf der Fernmaschine":
-    "Project directory on the remote machine",
   "Provider hinzufügen": "Add provider",
   "Provider konfigurieren": "Configure provider",
-  "Quelle hinzufügen": "Add source",
   "Quelle konfigurieren": "Configure source",
   Quellen: "Sources",
   "SSH-Schlüssel": "SSH key",
@@ -802,41 +572,33 @@ export const english: Record<string, string> = {
   Schlüssel: "Keys",
   Schlüsselart: "Key type",
   Speichern: "Save",
-  Starten: "Start",
   Stoppen: "Stop",
   Trennen: "Disconnect",
   Unterbrochen: "Interrupted",
-  "VSCode auf der Fernmaschine": "VSCode on the remote machine",
   "Verbindung prüfen": "Test connection",
   Dateifreigaben: "File shares",
   Verbunden: "Connected",
-  "Verdichteter Kontext": "Compacted context",
   Verlauf: "Conversation",
   Vertrauen: "Trust",
   "Vertrauen entziehen": "Revoke trust",
   "Vertrauenswürdige Hosts": "Trusted hosts",
-  Verwerfen: "Dismiss",
+  Verwerfen: "Discard",
   Verzeichnisname: "Directory name",
   Vorherige: "Previous",
   Weitere: "More",
   Werkzeug: "Tool",
-  "Werkzeugaufrufe / Reasoning": "Tool calls / reasoning",
-  Werkzeugergebnis: "Tool result",
   "YAML importieren / aktualisieren": "Import / update YAML",
-  "Zuerst einen Provider konfigurieren": "Configure a provider first",
   fiktiv: "equivalent",
   real: "actual",
   "Öffentlichen Schlüssel kopieren": "Copy public key",
   "Öffentlicher Host-Schlüssel": "Public host key",
   Öffnen: "Open",
-  "← Projekte": "← Projects",
   "Mehr anzeigen": "Show more",
   Sprache: "Language",
   Design: "Theme",
   Hell: "Light",
   Dunkel: "Dark",
   Deutsch: "Deutsch",
-  Englisch: "English",
   "Entfernen bestätigen": "Confirm removal",
   "Dieses Element dauerhaft entfernen?": "Permanently remove this item?",
   "Fernzugang und davon abhängige Verbindungen entfernen? Projektzuordnungen werden gelöst und betroffene Editoren geschlossen. Projekte, Konversationen und Dateien bleiben erhalten.":
@@ -850,12 +612,9 @@ export const english: Record<string, string> = {
   "Dieses Feld ist erforderlich.": "This field is required.",
   "Eine gültige Zahl eingeben.": "Enter a valid number.",
   "Zum Inhalt springen": "Skip to content",
-  "Änderungen verwerfen?": "Discard changes?",
-  "Nicht gespeicherte Änderungen verwerfen?": "Discard unsaved changes?",
   "Schlüssel {id}": "Key {id}",
-  "Öffentlicher Schlüssel {id}": "Public key {id}",
   "{count} Maschinen · maximal {max} gleichzeitig":
-    "{count} machines · maximum {max} at once",
+    "{count} machines · up to {max} at a time",
   Freigaben: "Approvals",
   "Job-Ausgabe": "Job output",
   Tokens: "Tokens",
@@ -885,9 +644,6 @@ export const english: Record<string, string> = {
     "Enter a name, host, user and SSH key.",
   "workspace must be an absolute directory other than /":
     "Enter an absolute project directory other than /.",
-};
-
-Object.assign(english, {
   "Nur als Jump-Host verwenden": "Use as jump host only",
   "Diese Maschine dient ausschließlich als SSH-Zwischenstation. Gearbeitet wird auf den Zielmaschinen.":
     "This machine only forwards SSH connections. Work runs on the destination machines.",
@@ -896,50 +652,14 @@ Object.assign(english, {
   "SSH key name must be at most 200 characters without control characters":
     "SSH key names must contain at most 200 characters and no control characters.",
   Verwalten: "Manage",
-  Anmeldeart: "Sign-in method",
   "Datensätze für Agenten freigeben.": "Make datasets available to agents.",
   "Mit Token verbinden": "Connect with a token",
   "Noch nicht festgelegt": "Not configured yet",
-  "OAuth erlaubt Profil- und Lesezugriff. Für einzelne Repositories ist ein fein eingeschränkter Token genauer.":
-    "OAuth grants profile and read access. A fine-grained token is more precise for individual repositories.",
   "Noch keine vertrauenswürdigen Hosts": "No trusted hosts yet",
-  "GitHub-Token": "GitHub token",
-  "{count} Maschinen · maximal {max} gleichzeitig":
-    "{count} machines · up to {max} at a time",
   "API-Schlüssel": "API key",
-  "Die Zentrale fordert bei OpenRouter Zero Data Retention (ZDR) an. Wähle dort „ZDR only“, um auch die Speicherung für Sicherheitsprüfungen auszuschließen.":
-    "Zentrale requests Zero Data Retention (ZDR) from OpenRouter. Select “ZDR only” there to exclude Safety Retention as well.",
-  "RedPill verschlüsselt bis zum attestierten Gateway. Nur verifizierte Phala-Modelle mit Zero Data Retention (ZDR) sind zugelassen. Wähle bei RedPill einen Schlüssel für Guthaben oder Abo und prüfe dort die Einstellung für Mehrverbrauch.":
-    "RedPill encrypts to the attested gateway. Only verified Phala models with Zero Data Retention (ZDR) are allowed. Choose a balance or subscription key at RedPill and check the overage setting there.",
-  "Direkt zum attestierten Lebrel-Modell verschlüsselt. Der API-Schlüssel nutzt auch das Uncensored-Kontingent deines Abos. Mehrverbrauch kann Guthaben kosten.":
-    "Encrypted directly to the attested Lebrel model. The API key also uses your subscription’s Uncensored allowance. Overage may consume credit.",
-  "Compute Cheap rechnet per API-Guthaben ab. Verfügbare Uncensored-Modelle sind einzeln wählbar. Der Anbieter erhält Inhalte über HTTPS ohne zusätzliche Ende-zu-Ende-Verschlüsselung.":
-    "Compute Cheap bills against API credit. Available Uncensored models can be selected individually. The provider receives content over HTTPS without additional end-to-end encryption.",
-  "Verschlüsselt bis zum attestierten NEAR-Modell. Varianten mit „Abliterated“ findest du auch unter „Uncensored“.":
-    "Encrypted to the attested NEAR model. You can also find Abliterated variants by searching for Uncensored.",
-  "Das Privatemode-SDK prüft die Attestierung und verschlüsselt Anfragen mit einem hybriden Post-Quantum-Schlüsselaustausch.":
-    "The Privatemode SDK verifies attestation and encrypts requests using hybrid post-quantum key exchange.",
-  "Diese Auswahl betrifft die Kostenanzeige. Über die Abrechnung entscheidet dein Konto beim Anbieter.":
-    "This setting affects cost display. Your provider account determines how you are billed.",
-
-  "Mit ChatGPT anmelden (Device-Login)": "Sign in with ChatGPT (device login)",
-  "Mit OpenRouter anmelden (Browser)": "Sign in with OpenRouter (browser)",
   Zugang: "Sign-in method",
-  "API-Basis-URL (optional)": "API base URL (optional)",
   "Provider verbinden": "Connect provider",
-  "Anmeldeseite öffnen und diesen Code eingeben:":
-    "Open the sign-in page and enter this code:",
-  "Bei OpenRouter anmelden und den angezeigten Code hier einfügen.":
-    "Sign in to OpenRouter and paste the displayed code here.",
-  "Anmeldeseite öffnen ↗": "Open sign-in page ↗",
-  "Warte auf Anmeldung im Browser …": "Waiting for browser sign-in …",
-  Anmeldecode: "Authorization code",
   Verbinden: "Connect",
-  "Verbunden. Die verfügbaren Modelle werden geladen.":
-    "Connected. Loading available models.",
-  "Dialog schließen und die Anmeldung erneut starten.":
-    "Close this dialog and start signing in again.",
-  "Zuerst einen Provider auswählen.": "Select a provider first.",
   "Modelle suchen": "Search models",
   "Name oder Modell-ID": "Name or model ID",
   Sprachmodell: "Language model",
@@ -947,21 +667,8 @@ Object.assign(english, {
   "Keine passenden Modelle. Modellliste beim Provider aktualisieren.":
     "No matching models. Refresh the provider’s model list.",
   geschätzt: "estimated",
-  "USD / 1 Mio. Tokens · Input / Output / Cache":
-    "USD / 1M tokens · input / output / cache",
   "Modell testen": "Test model",
-  "Globale Modell-Defaults": "Global model defaults",
-  "Neue Agenten übernehmen diese Modelle. Bestehende Agenten behalten ihre Auswahl.":
-    "New agents use these models. Existing agents keep their selection.",
-  "Zuerst einen Provider verbinden und seine Modelle laden.":
-    "Connect a provider and load its models first.",
-  Hauptmodell: "Main model",
-  Hauptagent: "Main agent",
   "Modelle ändern": "Change models",
-  "Ein Sprachmodell auswählen.": "Select a language model.",
-  "Provider verbinden, verfügbare Modelle laden und anschließend die globalen Modell-Defaults festlegen.":
-    "Connect providers, load available models, then choose the global model defaults.",
-  "Modell-Defaults öffnen": "Open model defaults",
   "Modelle werden geladen …": "Loading models …",
   "{count} Sprachmodelle": "{count} language models",
   "Erneut anmelden": "Sign in again",
@@ -969,14 +676,545 @@ Object.assign(english, {
     "Authorize the GitHub connection again to allow changes to GitHub Actions workflows.",
   "Modelle aktualisieren": "Refresh models",
   "Modelle ansehen": "View models",
-  "Zuerst globale Modell-Defaults festlegen":
-    "Choose global model defaults first",
   "select a provider and one of its discovered models":
     "Select a provider and one of its discovered models.",
   "configure global main and approver model defaults first":
     "Choose global defaults for the main model and approver first.",
   "sign in to this provider first": "Sign in to this provider first.",
-});
+  "Diese Preise für Kostenschätzungen verwenden":
+    "Use these prices for cost estimates",
+  "Modell-Metadaten ergänzen": "Add model metadata",
+  "Metadaten ergänzen": "Add metadata",
+  "Kosten unvollständig für {count} Anfragen":
+    "Incomplete costs for {count} requests",
+  "Cache gelesen (gemeldete Tokens)": "Cache read (reported tokens)",
+  "Cache-Leseanteil nicht gemeldet": "Cache read share not reported",
+  "Cache-Tokens geschrieben": "cache tokens written",
+  "Tokenzahlen geschätzt oder unbekannt: {count} Anfragen":
+    "Token counts estimated or unknown: {count} requests",
+  "Cache-Schreibdaten fehlen für {count} Anfragen":
+    "Cache write data missing for {count} requests",
+  "Projekt-VM zurücksetzen": "Reset project VM",
+  "Fernmaschine oder Pool": "Remote machine or pool",
+  "Kurzchats konfigurieren": "Configure short chats",
+  "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, wird die Ausführung gestoppt.":
+    "Automatic mode requires a VM. Execution stops if its prerequisites are unavailable.",
+  Fernmaschine: "Remote machine",
+  "Stop angefordert": "Stop requested",
+  "Wähle genau eine Fernmaschine oder genau einen Pool.":
+    "Choose exactly one remote machine or exactly one pool.",
+  "Alle Projekt-VMs auf den verwendeten Fernmaschinen zurücksetzen? Installierte Pakete und Dateien innerhalb der VMs werden gelöscht. Projektdateien bleiben erhalten. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe zuerst die Editoren und VM-Terminals.":
+    "Reset all project VMs on the previously used remote machines? Installed packages and files inside those VMs will be deleted. Project files will be preserved. Zentrale stops active conversations and jobs. Close the editors and VM terminals first.",
+  "Agent entfernen": "Remove agent",
+  "Agentenbaum und zugehörigen Verlauf dauerhaft entfernen?":
+    "Permanently remove this agent, its descendants and their histories?",
+  "In diesem Agentenbaum laufen noch Aufgaben. Agenten und Jobs stoppen und den Verlauf dauerhaft entfernen?":
+    "Work is still running. Stop this agent, its descendants and their jobs, then permanently remove their histories?",
+  "Stoppen und entfernen": "Stop and remove",
+  "stop the agent and its jobs before removing it":
+    "Stop the agent and its jobs before removing it.",
+  "SSH-Host": "SSH host",
+  "Dateiänderungen: {path}": "File changes: {path}",
+  "Keine Git-Änderungen im Arbeitsbaum.": "No Git changes in the working tree.",
+  "Die Git-Dateiliste wurde gekürzt.": "The Git file list was truncated.",
+  "Der Git-Diff wird gekürzt angezeigt.": "The Git diff is truncated.",
+  "Git-Änderungen nicht verfügbar.": "Git changes are unavailable.",
+  Repository: "Repository",
+  "Der Git-Diff konnte nicht geladen werden.": "Unable to load the Git diff.",
+  Binärdatei: "Binary file",
+  "Commit-Nachricht": "Commit message",
+  "Alle Änderungen committen": "Commit all changes",
+  "Commit erstellt.": "Commit created.",
+  "Push abgeschlossen.": "Push complete.",
+  "{target} pushen": "Push to {target}",
+  "Kein Branch ausgecheckt": "No branch checked out",
+  Dateiliste: "File list",
+  "Dateien filtern": "Filter files",
+  "Keine passenden Dateien.": "No matching files.",
+  "1 geänderte Datei": "1 changed file",
+  "{count} geänderte Dateien": "{count} changed files",
+  Zeilenkommentare: "Line comments",
+  "Zeile kommentieren …": "Comment on this line…",
+  "Kommentar hinzufügen": "Add comment",
+  "Kommentar entfernen": "Remove comment",
+  "Vorgemerkte Kommentare": "Pending comments",
+  "1 Kommentar": "1 comment",
+  "{count} Kommentare": "{count} comments",
+  "Review als Nachricht senden": "Send review as a message",
+  "Alte Zeile": "Old line",
+  "Neue Zeile": "New line",
+  Änderung: "Change",
+  Inhalt: "Content",
+  Erstellt: "Created",
+  Geändert: "Modified",
+  Gelöscht: "Deleted",
+  Unverändert: "Unchanged",
+  "Für Binärdateien ist kein Text-Diff verfügbar.":
+    "No text diff is available for binary files.",
+  "Die Datei ist für einen Text-Diff zu groß.":
+    "The file is too large for a text diff.",
+  "Der vorherige Dateiinhalt konnte nicht gelesen werden.":
+    "The previous file contents could not be read.",
+  "Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar.":
+    "Directory removed. No text diff is available for directories.",
+  "Kein Text-Diff verfügbar.": "No text diff is available.",
+  "Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.":
+    "Diff truncated. Line counts cover the entire change.",
+  "Dateiinhalt unverändert.": "File contents unchanged.",
+  "Leere Datei.": "Empty file.",
+  "Kein Zeilenumbruch am Dateiende": "No newline at end of file",
+  failed: "Failed",
+  interrupted: "Interrupted",
+  "Job beenden": "Stop job",
+  "Diesen Job wirklich beenden?": "Stop this job?",
+  "Aktion bestätigen": "Confirm action",
+  "Menü öffnen": "Open menu",
+  "Menü schließen": "Close menu",
+  Auswählen: "Select an option",
+  "z. B. Forschungsteam": "e.g. Research team",
+  "Öffentlicher Schlüssel": "Public key",
+  "Host-Schlüssel prüfen": "Review host key",
+  "Git-Host-Schlüssel prüfen": "Review Git host key",
+  "Git-Verbindung prüfen": "Check Git connection",
+  "SSH-Zugriff": "SSH access",
+  "SSH-Zugriff des Agenten": "Agent SSH access",
+  "SSH-Befehl ausführen": "Run SSH command",
+  "Git über SSH ausführen": "Run Git over SSH",
+  "SSH-Hostschlüssel verwalten": "Manage SSH host keys",
+  "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519":
+    "Public key · ML-DSA-44 / Ed25519",
+  "Kompatibilitätsschlüssel · ECDSA P-521": "Compatibility key · ECDSA P-521",
+  "Kompatibilitätsschlüssel erstellen": "Create compatibility key",
+  "Hinterlege den öffentlichen Schlüssel in authorized_keys des Zielkontos.":
+    "Add the public key to the destination account’s authorized_keys file.",
+  "Repository-Verbindung vorbereitet.": "Repository connection prepared.",
+  "Bisheriger Fingerprint": "Previous fingerprint",
+  "Der Git-Host bietet einen anderen Schlüssel an. Vergleiche den Fingerprint mit einer vertrauenswürdigen Quelle, bevor du ihn bestätigst.":
+    "The Git host offered a different key. Compare the fingerprint with a trusted source before confirming it.",
+  "Diesem Host-Schlüssel wird noch nicht vertraut. Den Fingerprint vor dem Verbinden prüfen.":
+    "This host key is not trusted yet. Check its fingerprint before connecting.",
+  "Öffentlichen Schlüssel anzeigen": "Show public key",
+  "Schlüssel vertrauen und erneut verbinden": "Trust key and reconnect",
+  "Verbindung erfolgreich": "Connection successful",
+  "Die SSH-Anmeldung auf {machine} funktioniert.":
+    "SSH sign-in to {machine} works.",
+  "Editor beenden": "Stop editor",
+  "Webapp-Vorschau": "Web app preview",
+  "Dev-Server-Port": "Dev server port",
+  "Vorschau öffnen ↗": "Open preview ↗",
+  "Starte den Dev-Server im VS-Code-Terminal und öffne seinen Port hier. Die Vorschau verwendet dieselbe HTTPS-Adresse wie Zentrale.":
+    "Start the dev server in the VS Code terminal and open its port here. The preview uses the same HTTPS address as Zentrale.",
+  "VS Code wird geladen …": "Loading VS Code …",
+  "Editor wirklich beenden? Nicht gespeicherte Änderungen können verloren gehen.":
+    "Stop the editor? Unsaved changes may be lost.",
+  "remote editor disconnected; reconnect the editor":
+    "The editor connection was interrupted. Reconnect the editor.",
+  "editor session expired; reconnect the editor":
+    "The editor session has expired. Reconnect the editor.",
+  "editor disconnected; reconnect the editor":
+    "The editor connection was interrupted. Reconnect the editor.",
+  Schrittdetails: "Step details",
+  Aktionsdetails: "Action details",
+  "Aktionsdetails: {action}": "Action details: {action}",
+  Befehl: "Command",
+  Pfad: "Path",
+  Datei: "File",
+  Verzeichnis: "Directory",
+  Begründung: "Reason",
+  Netzwerkzugriff: "Network access",
+  "Außerhalb der Sandbox": "Outside the sandbox",
+  "Administration im Gast": "Guest administration",
+  Pakete: "Packages",
+  Maschine: "Machine",
+  "Übergeordneter Agent": "Parent agent",
+  Modell: "Model",
+  Kennung: "Identifier",
+  Quelle: "Source",
+  Sprungserver: "Jump hosts",
+  "Exklusive Nutzung": "Exclusive use",
+  "Maximale Maschinenanzahl": "Maximum machines",
+  Betriebssystem: "Operating system",
+  "VM-Startkennung": "VM boot identity",
+  "VM läuft": "VM running",
+  "Dauerhafte Umgebung": "Persistent environment",
+  "Projektdateien bleiben erhalten": "Project files preserved",
+  "Erstellt am": "Created",
+  "Gestartet am": "Started",
+  "Beendet am": "Finished",
+  "Pauschale Lesefreigabe": "Reusable read permission",
+  Ausgewählt: "Selected",
+  Suchanfrage: "Search query",
+  Adresse: "Address",
+  Methode: "Method",
+  Originalinhalt: "Original content",
+  Laufzeitumgebung: "Runtime",
+  Parameter: "Parameters",
+  Ergebnis: "Result",
+  Dateien: "Files",
+  Verknüpfung: "Symbolic link",
+  Anzahl: "Count",
+  Gesamt: "Total",
+  "Exit-Code": "Exit code",
+  Rolle: "Role",
+  Zusammenfassung: "Summary",
+  Antwortmöglichkeiten: "Answer options",
+  Antwort: "Answer",
+  Aufgabe: "Task",
+  "Python-Umgebung": "Python environment",
+  Position: "Position",
+  "Nächste Position": "Next position",
+  "Größe in Bytes": "Size in bytes",
+  "Weitere Inhalte vorhanden": "More content available",
+  Gekürzt: "Truncated",
+  Vorschau: "Preview",
+  Nutzeranweisungen: "User instructions",
+  Prüfsumme: "Checksum",
+  Wartet: "Waiting",
+  Offen: "Open",
+  Beantwortet: "Answered",
+  Zurückgezogen: "Withdrawn",
+  Unteragent: "Subagent",
+  Zurückgesetzt: "Reset",
+  Entfernt: "Removed",
+  "Keine Angabe": "Not specified",
+  Ja: "Yes",
+  Nein: "No",
+  "Keine Einträge": "No entries",
+  "Keine Parameter erforderlich.": "No parameters needed.",
+  "{count} Einträge": "{count} entries",
+  "Dieses Verzeichnis ist leer.": "This directory is empty.",
+  "Keine Ausgabe": "No output",
+  Dateiinhalt: "File contents",
+  "Datei entfernt.": "File removed.",
+  "Datei gespeichert.": "File saved.",
+  "Gespeichert.": "Saved.",
+  "Aktion abgeschlossen.": "Action completed.",
+  "Aktion nicht ausgeführt.": "Action not performed.",
+  "Keine weiteren Angaben.": "No further details.",
+  "Für diese Antwort sind keine lesbaren Details verfügbar.":
+    "No readable details are available for this response.",
+  Überlegungen: "Reasoning",
+  "Befehl ausführen": "Run command",
+  "Python ausführen": "Run Python",
+  "Datei lesen": "Read file",
+  "Anhang lesen": "Read attachment",
+  "Anhang in der VM bereitstellen": "Restore attachment in VM",
+  "Wissensbasis durchsuchen": "Search knowledge base",
+  "Wissensdokument lesen": "Read reference document",
+  "Projektdateien prüfen": "Inspect project files",
+  "Prüfungen zusammen ausführen": "Run checks together",
+  "Bild ansehen": "View image",
+  "Bild erstellen": "Generate image",
+  "Datei schreiben": "Write file",
+  "Datei entfernen": "Remove file",
+  "Dateien auflisten": "List files",
+  "Pakete installieren": "Install packages",
+  "MicroVM prüfen": "Inspect MicroVM",
+  "MicroVM zurücksetzen": "Reset MicroVM",
+  "Python-Umgebung erstellen": "Create Python environment",
+  "Python-Umgebung entfernen": "Remove Python environment",
+  "Container ausführen": "Run container",
+  "Im Web suchen": "Search the web",
+  "Webseite abrufen": "Fetch web page",
+  "Als HTML exportieren": "Export as HTML",
+  "HTML-Export fehlgeschlagen.": "HTML export failed.",
+  Unterhaltungsaktionen: "Conversation actions",
+  "Aktueller Stand": "Current status",
+  "Kontextfenster fast voll": "Context window nearly full",
+  "HTML-Export": "HTML export",
+  "Nicht im Export enthalten": "Not included in this export",
+  Unterhaltungszweige: "Conversation branches",
+  "Vorheriger Zweig": "Previous branch",
+  "Nächster Zweig": "Next branch",
+  "Hier abzweigen": "Branch from here",
+  "Nachricht bearbeiten": "Edit message",
+  "Speichern und senden": "Save and send",
+  "Dateifreigaben anzeigen": "Show file shares",
+  "Freigabeordner anzeigen": "Show shared folder",
+  "Dateifreigabe durchsuchen": "Search file share",
+  "Datei aus Freigabe lesen": "Read shared file",
+  "Originaldatei aus Freigabe herunterladen":
+    "Download original from file share",
+  "GitHub-Anfrage": "GitHub request",
+  "GitHub-Repository lesen": "Read GitHub repository",
+  "GitHub-Repository ändern": "Modify GitHub repository",
+  "Hugging-Face-Verbindung prüfen": "Check Hugging Face connection",
+  "Quelle klonen": "Clone source",
+  "Git ausführen": "Run Git",
+  "Maschinen auflisten": "List machines",
+  "Maschineneigenschaften auflisten": "List machine properties",
+  "Rückfrage beantworten": "Answer subagent question",
+  "Maschine auswählen": "Select machine",
+  "Rechenressourcen prüfen": "Inspect compute resources",
+  "Projektspeicher prüfen": "Inspect project storage",
+  "Speicherquota abfragen": "Check storage quota",
+  "Verbrauch anzeigen": "Show usage",
+  "Notiz speichern": "Save note",
+  "Notizen auflisten": "List notes",
+  "Notiz lesen": "Read note",
+  "Notiz entfernen": "Remove note",
+  "Kontext leeren": "Clear context",
+  "Kontext verschieben": "Shift context",
+  "Kontext verdichten": "Compact context",
+  "Unteragent starten": "Start subagent",
+  "Unteragent prüfen": "Inspect subagent",
+  "Unteragenten auflisten": "List subagents",
+  "Auf Unteragent warten": "Wait for subagent",
+  "Unteragent beenden": "Close subagent",
+  "Unteragent unterbrechen": "Interrupt subagent",
+  "Unteragent fortsetzen": "Resume subagent",
+  "Unteragenten koordinieren": "Coordinate subagents",
+  "Hauptagent informieren": "Report to parent agent",
+  "Aufgaben koordinieren": "Coordinate tasks",
+  "Nutzeranweisungen lesen": "Read user instructions",
+  "Verlauf lesen": "Read history",
+  "Lesefreigaben prüfen": "Inspect read permissions",
+  "Weitere Ausgabe lesen": "Read more output",
+  "Rückfrage stellen": "Ask question",
+  "Rückfragen auflisten": "List questions",
+  "Rückfrage zurückziehen": "Withdraw question",
+  "Job prüfen": "Inspect job",
+  "Job-Ausgabe lesen": "Read job output",
+  "Auf Job warten": "Wait for job",
+  "Werkzeug ausführen": "Run tool",
+  "Werkzeug · {name}": "Tool · {name}",
+  "Auf Arbeitsumgebung warten": "Wait for workspace",
+  "Datei zwischen Umgebungen kopieren": "Copy file between environments",
+  "Verbleibenden Kontext prüfen": "Check remaining context",
+  "Neuen Kontext starten": "Start new context",
+  "Uhrzeit abfragen": "Get current time",
+  Warten: "Wait",
+  "Berechtigungen anfordern": "Request permissions",
+  "Nutzer informieren": "Notify user",
+  "MCP-Ressource lesen": "Read MCP resource",
+  "MCP-Ressourcen auflisten": "List MCP resources",
+  "MCP-Ressourcenvorlagen auflisten": "List MCP resource templates",
+  "Verfügbare Plugins auflisten": "List available plugins",
+  "Plugin-Installation anfordern": "Request plugin installation",
+  "Skills auflisten": "List skills",
+  "Skill lesen": "Read skill",
+  "Skill-Installationen prüfen": "Inspect skill installations",
+  "Erinnerungen auflisten": "List memories",
+  "Erinnerung lesen": "Read memory",
+  "Erinnerungen durchsuchen": "Search memories",
+  "Notizen durchsuchen": "Search notes",
+  "Notiz ergänzen": "Append to note",
+  "Verlaufsabschnitte auflisten": "List history windows",
+  "Verlaufseinträge auflisten": "List history entries",
+  "Verlaufseintrag lesen": "Read history entry",
+  "Verlauf durchsuchen": "Search history",
+  Schreibgeschützt: "Read-only",
+  Zeichen: "Characters",
+  Ziel: "Target",
+  Zähler: "Counters",
+  Ausgabe: "Output",
+  Titel: "Title",
+  Beschreibung: "Description",
+  Projekt: "Project",
+  Container: "Containers",
+  Eigenschaften: "Properties",
+  "Die Parameter konnten nicht gelesen werden.":
+    "The parameters could not be read.",
+  "Projekte suchen": "Search projects",
+  "Name oder Verzeichnis": "Name or directory",
+  "Keine passenden Projekte": "No matching projects",
+  "Host-Schlüssel hinzufügen": "Add host key",
+  "Verwendet von {names}": "Used by {names}",
+  "Host-Schlüssel werden beim ersten Verbindungsaufbau geprüft. Hier lassen sich vorhandene Vertrauensbeziehungen einsehen und entziehen.":
+    "Host keys are checked when connecting for the first time. Review or revoke existing trust here.",
+  "Vertrauenswürdiger Host": "Trusted host",
+  "Den Schlüssel mit einer vertrauenswürdigen Quelle vergleichen, bevor du diesem Host vertraust.":
+    "Compare this key with a trusted source before trusting the host.",
+  "Keine passenden Modelle": "No matching models",
+  "Tokens Kontext": "context tokens",
+  Standardmodelle: "Default models",
+  "Nicht gespeicherte Änderungen": "Unsaved changes",
+  "Verbinde einen Zugang, entdecke seine Modelle und wähle die Modelle für deine Agenten.":
+    "Connect an account, explore its models and choose models for your agents.",
+  "Standardmodelle ändern": "Change default models",
+  "Provider-Zugänge": "Provider accounts",
+  "Modelle von {name}": "Models from {name}",
+  "Zugang konfigurieren": "Configure access",
+  "Diesen Provider verbinden, um verfügbare Modelle abzurufen.":
+    "Connect this provider to discover its available models.",
+  "Erweiterte Einstellungen": "Advanced settings",
+  "ChatGPT-Konto": "ChatGPT account",
+  "OpenRouter-Konto": "OpenRouter account",
+  "Standardmodelle auswählen": "Choose default models",
+  "Provider-Zugang": "Provider account",
+  "SSH-Zugänge und Ausführungsumgebungen für deine Projekte.":
+    "SSH connections and execution environments for your projects.",
+  "USD / 1 Mio.": "USD / 1M",
+  Preise: "Pricing",
+  Aktualisieren: "Refresh",
+  "Zentrale einrichten": "Set up Zentrale",
+  "Einrichtung abschließen": "Complete setup",
+  "Standard-Identität für Commits": "Default commit identity",
+  "Name für Commits": "Commit name",
+  "E-Mail für Commits": "Commit email",
+  "z. B. Entwicklungsteam": "e.g. Development team",
+  "Agenten verwenden diesen Namen und diese E-Mail als Autor und Committer. Projekte können eine eigene Identität festlegen.":
+    "Agents use this name and email as the author and committer. Projects can override this identity.",
+  "Commit-Identität speichern": "Save commit identity",
+  "Commit-Name (optional)": "Commit name (optional)",
+  "Commit-E-Mail (optional)": "Commit email (optional)",
+  "VS Code öffnet sich in einem eigenen Tab. Die Zentrale stellt die Oberfläche bereit. Terminal und Extensions verwenden die Umgebung des gewählten Agenten, einschließlich seiner Fedora-MicroVM.":
+    "VS Code opens in its own tab. Zentrale hosts the interface. Terminals and extensions use the selected agent's environment, including its Fedora MicroVM.",
+  "Neue Unterhaltung": "New conversation",
+  Unterhaltungsverlauf: "History",
+  Angeheftet: "Pinned",
+  Anheften: "Pin",
+  Loslösen: "Unpin",
+  "Nachricht senden": "Send message",
+  "Alle Projekte": "All projects",
+  "Projekte und Unterhaltungen": "Projects and conversations",
+  Bereiche: "Sections",
+  Projektliste: "Project list",
+  Unterhaltungen: "Conversations",
+  "Unterhaltungen in {name}": "Conversations in {name}",
+  "Noch keine Unterhaltungen": "No conversations yet",
+  Aufschlüsselung: "Breakdown",
+  Summe: "Total",
+  Legende: "Legend",
+  "Projekte filtern": "Filter projects",
+  "Projekt zum Umsortieren ziehen": "Drag to reorder project",
+  Verwaltung: "Administration",
+  Konto: "Account",
+  Konten: "Accounts",
+  Verbindungen: "Connections",
+  Modelle: "Models",
+  "Freigaben und Richtlinien": "Sharing and policies",
+  "Persönliche Einstellungen": "Personal settings",
+  "Admin-Einstellungen": "Admin settings",
+  "Nur für Administratoren verfügbar.": "Only available to administrators.",
+  "Persönliche Modellstandards": "Personal model defaults",
+  "Modellfreigaben und Standards": "Model presets and defaults",
+  "Modell freigeben": "Release model",
+  Standardmodell: "Default model",
+  "Keine Modelle freigegeben.": "No models are enabled.",
+  "Bisherige Standards gelten, bis du die Freigaben speicherst.":
+    "Existing defaults remain in use until you save model presets.",
+  "Globaler Standard": "Global default",
+  "Nicht festgelegt": "Not set",
+  Maschinenfreigaben: "Machine access",
+  "Beide Felder leer lassen, um die persönliche Commit-Identität des Projektbesitzers zu verwenden.":
+    "Leave both fields empty to use the project owner's commit identity.",
+  "Persönliche Identität: {name} <{email}>.":
+    "Personal identity: {name} <{email}>.",
+  "Provider und Modelle": "Providers and models",
+  "Darstellung und Sprache": "Appearance and language",
+  "Seitenleiste öffnen": "Open sidebar",
+  "Seitenleiste schließen": "Close sidebar",
+  "Unterhaltung starten": "Start conversation",
+  "GitHub-Link (optional)": "GitHub link (optional)",
+  "Öffentliches Issue oder Pull Request als Kontext, nicht als Freigabe.":
+    "Public issue or pull request for context, not approval.",
+  "GitHub-Quelle": "GitHub source",
+  "Externer Kontext · keine Freigabe": "External context · not approval",
+  "In welchem Projekt möchtest du arbeiten?":
+    "Which project would you like to work in?",
+  "Lege zuerst ein Projekt mit einer Arbeitsmaschine an.":
+    "First create a project with a work machine.",
+  "Unterhaltung umbenennen": "Rename conversation",
+  Umbenennen: "Rename",
+  Projekteinstellungen: "Project settings",
+  "Woran möchtest du arbeiten?": "What would you like to work on?",
+  "Beschreibe dein Ziel. Der Agent kümmert sich um die nächsten Schritte.":
+    "Describe your goal. The agent will take care of the next steps.",
+  Ausführungsumgebung: "Execution environment",
+  "Wähle ein Projekt und setze eine Unterhaltung fort.":
+    "Choose a project and continue a conversation.",
+  "Einstellungen öffnen": "Open settings",
+  Seitenleiste: "Sidebar",
+  "Diagnosedetails im Verlauf": "Show diagnostics in activity logs",
+  "Noch keine Aktionen geprüft.": "No actions reviewed yet.",
+  "{count} Prüfungen im angezeigten Verlauf":
+    "{count} reviews in the displayed history",
+  Freigabeprüfungen: "Approval reviews",
+  "Anfrage aus älterem Verlauf": "Request from earlier history",
+  "Wird geprüft": "Under review",
+  "Keine Freigabe erfasst": "No approval recorded",
+  "Wiederholtes Lesen erlaubt": "Repeated reads allowed",
+  "Anfrage ansehen": "View request",
+  Prüfschritte: "Review steps",
+  "Keine gültige Prüfentscheidung erhalten.":
+    "No valid review decision received.",
+  "Eigene Schlüssel erlauben den Zugriff auf Maschinen und Repositories. Jeder Schlüssel hat einen eigenen Zweck.":
+    "Keys allow access to machines and repositories. Each key has a dedicated purpose.",
+  "Maschinenschlüssel gehören in ~/.ssh/authorized_keys. Repo-Schlüssel werden automatisch als Deploy-Keys hinterlegt. Private Schlüssel bleiben in der Zentrale.":
+    "Machine keys belong in ~/.ssh/authorized_keys. Repository keys are registered automatically as deploy keys. Private keys stay in Zentrale.",
+  "ECDSA für ältere Server": "ECDSA for older servers",
+  "Der Standardschlüssel verwendet ML-DSA-44 + Ed25519 und benötigt OpenSSH 10.6 oder einen kompatiblen SSH-Server.":
+    "The default key uses ML-DSA-44 + Ed25519 and requires OpenSSH 10.6 or a compatible SSH server.",
+  "Gefundene Werkzeuge": "Discovered tools",
+  "Terminal in der VM öffnen": "Open terminal in VM",
+  "Terminal wird geladen …": "Loading terminal …",
+  "Terminal konnte nicht geladen werden.": "Could not load the terminal.",
+  "Seite neu laden": "Reload page",
+  "Ein Teil der Anwendung konnte nicht geladen werden.":
+    "Part of the app could not be loaded.",
+  "VM-Terminal": "VM terminal",
+  "Verbindung fehlgeschlagen": "Connection failed",
+  "Terminal-Ein- und Ausgabe": "Terminal input and output",
+  "Terminal-Eingabe": "Terminal input",
+  "Terminal-Verbindung wird vorbereitet …": "Preparing terminal connection …",
+  "Arbeitsumgebung wird ausgewählt …": "Selecting workspace environment …",
+  "SSH-Verbindung wird hergestellt …": "Establishing SSH connection …",
+  "Arbeitsumgebung wird geprüft …": "Checking workspace environment …",
+  "Arbeitsumgebung wird vorbereitet …": "Preparing workspace environment …",
+  "VM wird gestartet …": "Starting VM …",
+  "VM startet erneut mit weniger CPUs …": "Retrying VM boot with fewer CPUs …",
+  "RAM wird zugeteilt …": "Allocating RAM …",
+  "Fedora wird eingebunden …": "Mounting Fedora …",
+  "Fedora-Pakete werden installiert …": "Installing Fedora packages …",
+  "VM-Werkzeuge werden eingerichtet …": "Setting up VM tools …",
+  "Projektdateien und Zugänge werden vorbereitet …":
+    "Preparing project files and credentials …",
+  "Warte auf die Arbeitsumgebung …": "Waiting for workspace environment …",
+  "Terminal-Aufruf wird vorbereitet …": "Preparing terminal invocation …",
+  "Terminal-Verbindung wird aufgebaut …": "Opening terminal connection …",
+  "Terminal-Verbindung beendet": "Terminal connection closed",
+  "Terminal-Verbindung fehlgeschlagen.": "Terminal connection failed.",
+  "Terminal-Verbindung wurde unerwartet unterbrochen.":
+    "The terminal connection was interrupted unexpectedly.",
+  "Terminal-Verbindung antwortet nicht mehr. Bitte Netzwerk und Server prüfen.":
+    "The terminal connection is no longer responding. Please check the network and server.",
+  "Erneut verbinden startet eine neue Shell. Eingaben werden nicht wiederholt.":
+    "Reconnecting starts a new shell. Input will not be replayed.",
+  "Rückfrage des Subagenten": "Question from subagent",
+  "Unabhängige Arbeit läuft weiter. Du kannst später antworten.":
+    "Independent work continues. You can answer later.",
+  "Für die nächsten Schritte ist eine Antwort erforderlich.":
+    "An answer is required for the next steps.",
+  "Eine notwendige Antwort steht noch aus …": "Waiting for a required answer …",
+  "Antwort des Hauptagenten": "Answer from main agent",
+  "Deine Antwort": "Your answer",
+  "Rückfrage verworfen": "Question dismissed",
+  "Technische Details": "Technical details",
+  "GitHub-Ergebnis": "GitHub result",
+  Einträge: "Entries",
+  "Vollständige API-Antwort": "Full API response",
+  "Keine Antwortdaten": "No response data",
+  "Terminal-Anmeldung abgelaufen. Bitte neu anmelden.":
+    "Terminal login expired. Please sign in again.",
+  "Terminal-Origin abgelehnt. Hinter einem HTTPS-Reverse-Proxy muss die öffentliche Origin mit -origin konfiguriert sein. Prüfe auch -secure-cookie.":
+    "Terminal origin rejected. Behind an HTTPS reverse proxy, configure the public origin with -origin. Also check -secure-cookie.",
+  "Terminal-Endpunkt nicht gefunden. Prüfe die Weiterleitung von /terminal/ im Reverse-Proxy und die Backend-Version.":
+    "Terminal endpoint not found. Check /terminal/ routing in the reverse proxy and the backend version.",
+  "Terminal-Server nicht verfügbar. Bitte Server-Logs und Reverse-Proxy prüfen.":
+    "Terminal server unavailable. Check server logs and the reverse proxy.",
+  "Terminal-Endpunkt erreichbar, aber WebSocket-Verbindung fehlgeschlagen. Prüfe WebSocket-Upgrades für /terminal/ im Reverse-Proxy.":
+    "Terminal endpoint reachable, but the WebSocket connection failed. Check WebSocket upgrades for /terminal/ in the reverse proxy.",
+  "Terminal-Endpunkt nicht erreichbar. Prüfe Netzwerk und Reverse-Proxy.":
+    "Terminal endpoint unreachable. Check the network and reverse proxy.",
+  "Terminal konnte nicht initialisiert werden.":
+    "Could not initialize terminal.",
+  "Ungültige Antwort der Terminal-Verbindung.":
+    "Invalid terminal connection response.",
+  "Zu viele ausstehende Terminal-Eingaben. Verbindung beendet.":
+    "Too much pending terminal input. Connection closed.",
+  "Stopp angefordert.": "Stop requested.",
+};
 
 export const germanErrors: Record<string, string> = {
   "enter an SSH destination as user@host or user@host:port":
@@ -1113,216 +1351,18 @@ export const germanErrors: Record<string, string> = {
     "Name, Host, Benutzer und SSH-Schlüssel angeben.",
   "workspace must be an absolute directory other than /":
     "Ein absolutes Projektverzeichnis außer / angeben.",
-};
-
-Object.assign(germanErrors, {
   "configure global main and approver model defaults first":
     "Zuerst globale Defaults für Hauptmodell und Approver festlegen.",
   "select a provider and one of its discovered models":
     "Einen Provider und eines seiner abgerufenen Modelle auswählen.",
   "sign in to this provider first": "Zuerst bei diesem Provider anmelden.",
-});
-
-Object.assign(english, {
-  Kostenmodell: "Billing model",
-  "Nach Verbrauch": "Pay as you go",
-  "Festpreis / Abo": "Fixed price / subscription",
-  "Diese Preise für Kostenschätzungen verwenden":
-    "Use these prices for cost estimates",
-  "Modell-Metadaten ergänzen": "Add model metadata",
-  "Metadaten ergänzen": "Add metadata",
-  "Kosten unvollständig für {count} Anfragen":
-    "Incomplete costs for {count} requests",
-  "Cache gelesen (gemeldete Tokens)": "Cache read (reported tokens)",
-  "Cache-Leseanteil nicht gemeldet": "Cache read share not reported",
-  "Cache-Tokens geschrieben": "cache tokens written",
-  "Tokenzahlen geschätzt oder unbekannt: {count} Anfragen":
-    "Token counts estimated or unknown: {count} requests",
-  "Cache-Schreibdaten fehlen für {count} Anfragen":
-    "Cache write data missing for {count} requests",
-});
-
-Object.assign(english, {
-  "Projekt-VM zurücksetzen": "Reset project VM",
-  "Fernmaschine oder Pool": "Remote machine or pool",
-  "Kurzchats konfigurieren": "Configure short chats",
-  "Lege fest, wie lange Kurzchats und vorhandene VM-Arbeitsdateien aufbewahrt werden.":
-    "Choose how long to keep short chats and existing VM workspace files.",
-  "Chat-Aufbewahrung (Tage)": "Chat retention (days)",
-  "Gepinnte Chats bleiben erhalten. Eine neue Nachricht startet die volle Frist neu. Nach dem Entpinnen bleibt mindestens die halbe Frist.":
-    "Pinned chats are kept. A new message restarts the full period. Unpinning leaves at least half the period.",
-  "VM-Lebensdauer (Tage)": "VM lifetime (days)",
-  "Nach Ablauf werden vorhandene VMs und Arbeitsdateien entfernt. Chat-Anhänge bleiben erhalten.":
-    "Existing VMs and workspace files are removed when they expire. Chat attachments are kept.",
-  "Gib ganze Tage zwischen 1 und 3650 ein.":
-    "Enter a whole number of days between 1 and 3650.",
-  "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, wird die Ausführung gestoppt.":
-    "Automatic mode requires a VM. Execution stops if its prerequisites are unavailable.",
-  Fernmaschine: "Remote machine",
-  "Stop angefordert": "Stop requested",
-  "Wähle genau eine Fernmaschine oder genau einen Pool.":
-    "Choose exactly one remote machine or exactly one pool.",
-  "Alle Projekt-VMs auf den verwendeten Fernmaschinen zurücksetzen? Installierte Pakete und Dateien innerhalb der VMs werden gelöscht. Projektdateien bleiben erhalten. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe zuerst die Editoren und VM-Terminals.":
-    "Reset all project VMs on the previously used remote machines? Installed packages and files inside those VMs will be deleted. Project files will be preserved. Zentrale stops active conversations and jobs. Close the editors and VM terminals first.",
-  "Agent entfernen": "Remove agent",
-  "Agentenbaum und zugehörigen Verlauf dauerhaft entfernen?":
-    "Permanently remove this agent, its descendants and their histories?",
-  "In diesem Agentenbaum laufen noch Aufgaben. Agenten und Jobs stoppen und den Verlauf dauerhaft entfernen?":
-    "Work is still running. Stop this agent, its descendants and their jobs, then permanently remove their histories?",
-  "Stoppen und entfernen": "Stop and remove",
-  "stop the agent and its jobs before removing it":
-    "Stop the agent and its jobs before removing it.",
-});
-
-Object.assign(germanErrors, {
   "stop the agent and its jobs before removing it":
     "Es laufen Aufgaben. Öffne den Entfernen-Dialog erneut, um sie zu stoppen.",
   "the agent is still stopping; retry removing it":
     "Der Agent wird noch gestoppt. Versuche das Entfernen erneut.",
   "this agent is being removed": "Dieser Agent wird gerade entfernt.",
-});
-
-Object.assign(english, { Anfragedaten: "Request details" });
-
-Object.assign(english, {
-  "SSH-Host": "SSH host",
-  "Dateiänderungen: {path}": "File changes: {path}",
-  "Keine uncommitteten Git-Änderungen.": "No uncommitted Git changes.",
-  "Keine Git-Änderungen im Arbeitsbaum.": "No Git changes in the working tree.",
-  "Die Git-Dateiliste wurde gekürzt.": "The Git file list was truncated.",
-  "Der Git-Diff wird gekürzt angezeigt.": "The Git diff is truncated.",
-  "Git-Änderungen nicht verfügbar.": "Git changes are unavailable.",
-  Repository: "Repository",
-  "Der Git-Diff konnte nicht geladen werden.": "Unable to load the Git diff.",
-  Binärdatei: "Binary file",
-  "Commit-Nachricht": "Commit message",
-  "Alle Änderungen committen": "Commit all changes",
-  "Commit erstellt.": "Commit created.",
-  "Push abgeschlossen.": "Push complete.",
-  "{target} pushen": "Push to {target}",
-  "Kein Branch ausgecheckt": "No branch checked out",
-  Dateiliste: "File list",
-  "Dateien filtern": "Filter files",
-  "Keine passenden Dateien.": "No matching files.",
-  "1 geänderte Datei": "1 changed file",
-  "{count} geänderte Dateien": "{count} changed files",
-  Zeilenkommentare: "Line comments",
-  "Zeile kommentieren …": "Comment on this line…",
-  "Kommentar hinzufügen": "Add comment",
-  "Kommentar entfernen": "Remove comment",
-  "Vorgemerkte Kommentare": "Pending comments",
-  "1 Kommentar": "1 comment",
-  "{count} Kommentare": "{count} comments",
-  "Review als Nachricht senden": "Send review as a message",
-  "Alte Zeile": "Old line",
-  "Neue Zeile": "New line",
-  Änderung: "Change",
-  Inhalt: "Content",
-  Erstellt: "Created",
-  Geändert: "Modified",
-  Gelöscht: "Deleted",
-  Unverändert: "Unchanged",
-  "Für Binärdateien ist kein Text-Diff verfügbar.":
-    "No text diff is available for binary files.",
-  "Die Datei ist für einen Text-Diff zu groß.":
-    "The file is too large for a text diff.",
-  "Der vorherige Dateiinhalt konnte nicht gelesen werden.":
-    "The previous file contents could not be read.",
-  "Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar.":
-    "Directory removed. No text diff is available for directories.",
-  "Kein Text-Diff verfügbar.": "No text diff is available.",
-  "Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.":
-    "Diff truncated. Line counts cover the entire change.",
-  "Dateiinhalt unverändert.": "File contents unchanged.",
-  "Leere Datei.": "Empty file.",
-  "Kein Zeilenumbruch am Dateiende": "No newline at end of file",
-  failed: "Failed",
-  interrupted: "Interrupted",
-});
-
-Object.assign(germanErrors, {
   failed: "Fehlgeschlagen",
   interrupted: "Unterbrochen",
-});
-
-Object.assign(english, { "Job beenden": "Stop job" });
-
-Object.assign(english, {
-  "Diesen Job wirklich beenden?": "Stop this job?",
-  "Provider-Zugang wirklich trennen?": "Disconnect this provider account?",
-  "Aktion bestätigen": "Confirm action",
-});
-
-Object.assign(english, {
-  "Menü öffnen": "Open menu",
-  "Menü schließen": "Close menu",
-});
-
-Object.assign(english, {
-  Auswählen: "Select an option",
-  "API-Basis-URL": "API base URL",
-  "z. B. Forschungsteam": "e.g. Research team",
-  "Adresse des Inference-Gateways.": "Address of the inference gateway.",
-  "Optional. Leer lassen, um die Standardadresse des Providers zu verwenden.":
-    "Optional. Leave blank to use the provider’s default address.",
-  "Leer lassen, um den vorhandenen Schlüssel zu behalten.":
-    "Leave blank to keep the existing key.",
-  "Noch kein gespeicherter Kontext": "No saved context yet",
-  "Öffentlicher Schlüssel": "Public key",
-});
-
-Object.assign(english, {
-  "Host-Schlüssel prüfen": "Review host key",
-  "Git-Host-Schlüssel prüfen": "Review Git host key",
-  "Git-Verbindung prüfen": "Check Git connection",
-  "SSH-Zugriff": "SSH access",
-  "SSH-Zugriff des Agenten": "Agent SSH access",
-  "SSH-Befehl ausführen": "Run SSH command",
-  "Git über SSH ausführen": "Run Git over SSH",
-  "SSH-Hostschlüssel verwalten": "Manage SSH host keys",
-  "Öffentlicher Schlüssel · ML-DSA-44 / Ed25519":
-    "Public key · ML-DSA-44 / Ed25519",
-  "Kompatibilitätsschlüssel · ECDSA P-521": "Compatibility key · ECDSA P-521",
-  "Kompatibilitätsschlüssel erstellen": "Create compatibility key",
-  "Hinterlege den öffentlichen Schlüssel in authorized_keys des Zielkontos.":
-    "Add the public key to the destination account’s authorized_keys file.",
-  "Repository-Verbindung vorbereitet.": "Repository connection prepared.",
-  "Bisheriger Fingerprint": "Previous fingerprint",
-  "Der Git-Host bietet einen anderen Schlüssel an. Vergleiche den Fingerprint mit einer vertrauenswürdigen Quelle, bevor du ihn bestätigst.":
-    "The Git host offered a different key. Compare the fingerprint with a trusted source before confirming it.",
-  "Diesem Host-Schlüssel wird noch nicht vertraut. Den Fingerprint vor dem Verbinden prüfen.":
-    "This host key is not trusted yet. Check its fingerprint before connecting.",
-  "Öffentlichen Schlüssel anzeigen": "Show public key",
-  "Schlüssel vertrauen und erneut verbinden": "Trust key and reconnect",
-  "Verbindung erfolgreich": "Connection successful",
-  "Die SSH-Anmeldung auf {machine} funktioniert.":
-    "SSH sign-in to {machine} works.",
-  "VS Code auf der Fernmaschine": "VS Code on the remote machine",
-  "Verbunden mit {machine}": "Connected to {machine}",
-  "Eine verfügbare Projektmaschine wird automatisch ausgewählt. Beim ersten Öffnen wird VS Code dort eingerichtet.":
-    "An available project machine is selected automatically. VS Code is set up there when you first open the editor.",
-  "Editor wird gestartet …": "Starting editor …",
-  "Editor öffnen": "Open editor",
-  "Neu verbinden": "Reconnect",
-  "Editor beenden": "Stop editor",
-  "Webapp-Vorschau": "Web app preview",
-  "Dev-Server-Port": "Dev server port",
-  "Vorschau öffnen ↗": "Open preview ↗",
-  "Starte den Dev-Server im VS-Code-Terminal und öffne seinen Port hier. Die Vorschau verwendet dieselbe HTTPS-Adresse wie Zentrale.":
-    "Start the dev server in the VS Code terminal and open its port here. The preview uses the same HTTPS address as Zentrale.",
-  "VS Code wird über SSH vorbereitet …": "Preparing VS Code over SSH …",
-  "VS Code wird geladen …": "Loading VS Code …",
-  "Editor wirklich beenden? Nicht gespeicherte Änderungen können verloren gehen.":
-    "Stop the editor? Unsaved changes may be lost.",
-  "remote editor disconnected; reconnect the editor":
-    "The editor connection was interrupted. Reconnect the editor.",
-  "editor session expired; reconnect the editor":
-    "The editor session has expired. Reconnect the editor.",
-  "editor disconnected; reconnect the editor":
-    "The editor connection was interrupted. Reconnect the editor.",
-});
-
-Object.assign(germanErrors, {
   "remote editor disconnected; reconnect the editor":
     "Die Editor-Verbindung wurde unterbrochen. Den Editor erneut verbinden.",
   "editor session expired; reconnect the editor":
@@ -1330,331 +1370,6 @@ Object.assign(germanErrors, {
   "editor disconnected; reconnect the editor":
     "Die Editor-Verbindung wurde unterbrochen. Den Editor erneut verbinden.",
   "editor is still starting": "Der Editor wird noch gestartet.",
-});
-
-Object.assign(english, {
-  Schrittdetails: "Step details",
-  Aktionsdetails: "Action details",
-  "Aktionsdetails: {action}": "Action details: {action}",
-  Befehl: "Command",
-  Pfad: "Path",
-  Datei: "File",
-  Verzeichnis: "Directory",
-  Begründung: "Reason",
-  Netzwerkzugriff: "Network access",
-  "Außerhalb der Sandbox": "Outside the sandbox",
-  "Administration im Gast": "Guest administration",
-  Pakete: "Packages",
-  Maschine: "Machine",
-  Maschinen: "Machines",
-  "Übergeordneter Agent": "Parent agent",
-  Hauptagent: "Main agent",
-  Modell: "Model",
-  Kennung: "Identifier",
-  Quelle: "Source",
-  Quellen: "Sources",
-  Benutzer: "User",
-  "SSH-Schlüssel": "SSH key",
-  Sprungserver: "Jump hosts",
-  "Exklusive Nutzung": "Exclusive use",
-  "Maximale Maschinenanzahl": "Maximum machines",
-  "Gemeinsames Home": "Shared home",
-  "Stabiles Verzeichnis": "Stable directory",
-  Betriebssystem: "Operating system",
-  "VM-Startkennung": "VM boot identity",
-  "VM läuft": "VM running",
-  "Dauerhafte Umgebung": "Persistent environment",
-  "Projektdateien bleiben erhalten": "Project files preserved",
-  "Erstellt am": "Created",
-  "Gestartet am": "Started",
-  "Beendet am": "Finished",
-  "Pauschale Lesefreigabe": "Reusable read permission",
-  Gespeichert: "Saved",
-  Ausgewählt: "Selected",
-  Suchanfrage: "Search query",
-  Adresse: "Address",
-  Methode: "Method",
-  Originalinhalt: "Original content",
-  Laufzeitumgebung: "Runtime",
-  Parameter: "Parameters",
-  Aktion: "Action",
-  Ergebnis: "Result",
-  Dateien: "Files",
-  Verknüpfung: "Symbolic link",
-  Anzahl: "Count",
-  Gesamt: "Total",
-  "Exit-Code": "Exit code",
-  Rolle: "Role",
-  Zusammenfassung: "Summary",
-  Antwortmöglichkeiten: "Answer options",
-  Antwort: "Answer",
-  Aufgabe: "Task",
-  "Python-Umgebung": "Python environment",
-  Position: "Position",
-  "Nächste Position": "Next position",
-  "Größe in Bytes": "Size in bytes",
-  "Weitere Inhalte vorhanden": "More content available",
-  Gekürzt: "Truncated",
-  Vorschau: "Preview",
-  Nutzeranweisungen: "User instructions",
-  Prüfsumme: "Checksum",
-  Wartet: "Waiting",
-  Offen: "Open",
-  Beantwortet: "Answered",
-  Zurückgezogen: "Withdrawn",
-  "Ohne Sandbox": "No sandbox",
-  Automatisch: "Automatic",
-  Unteragent: "Subagent",
-  Zurückgesetzt: "Reset",
-  Entfernt: "Removed",
-  "Keine Angabe": "Not specified",
-  Ja: "Yes",
-  Nein: "No",
-  "Keine Einträge": "No entries",
-  "Die Dateiänderungen stehen im Diff.": "File changes are shown in the diff.",
-  "Keine Parameter erforderlich.": "No parameters needed.",
-  "{count} Einträge": "{count} entries",
-  "Dieses Verzeichnis ist leer.": "This directory is empty.",
-  "Keine Ausgabe": "No output",
-  Dateiinhalt: "File contents",
-  "Datei entfernt.": "File removed.",
-  "Datei gespeichert.": "File saved.",
-  "Gespeichert.": "Saved.",
-  "Aktion abgeschlossen.": "Action completed.",
-  "Aktion nicht ausgeführt.": "Action not performed.",
-  "Keine weiteren Angaben.": "No further details.",
-  "Für diese Antwort sind keine lesbaren Details verfügbar.":
-    "No readable details are available for this response.",
-  Überlegungen: "Reasoning",
-  "Befehl ausführen": "Run command",
-  "Python ausführen": "Run Python",
-  "Datei lesen": "Read file",
-  "Anhang lesen": "Read attachment",
-  "Anhang in der VM bereitstellen": "Restore attachment in VM",
-  "Wissensbasis durchsuchen": "Search knowledge base",
-  "Wissensdokument lesen": "Read reference document",
-  "Projektdateien prüfen": "Inspect project files",
-  "Prüfungen zusammen ausführen": "Run checks together",
-  "Bild ansehen": "View image",
-  "Bild erstellen": "Generate image",
-  "Datei schreiben": "Write file",
-  "Datei entfernen": "Remove file",
-  "Dateien auflisten": "List files",
-  "Pakete installieren": "Install packages",
-  "MicroVM prüfen": "Inspect MicroVM",
-  "MicroVM zurücksetzen": "Reset MicroVM",
-  "Python-Umgebung erstellen": "Create Python environment",
-  "Python-Umgebung entfernen": "Remove Python environment",
-  "Container ausführen": "Run container",
-  "Im Web suchen": "Search the web",
-  "Webseite abrufen": "Fetch web page",
-  "Als HTML exportieren": "Export as HTML",
-  "HTML-Export fehlgeschlagen.": "HTML export failed.",
-  Unterhaltungsaktionen: "Conversation actions",
-  "Aktueller Stand": "Current status",
-  "Kontextfenster fast voll": "Context window nearly full",
-  "HTML-Export": "HTML export",
-  "Thread auswählen": "Select thread",
-  "Nicht im Export enthalten": "Not included in this export",
-  Unterhaltungszweige: "Conversation branches",
-  "Vorheriger Zweig": "Previous branch",
-  "Nächster Zweig": "Next branch",
-  "Hier abzweigen": "Branch from here",
-  "Nachricht bearbeiten": "Edit message",
-  "Speichern und senden": "Save and send",
-  "Noch keine Nachrichten.": "No messages yet.",
-  "Dateifreigaben anzeigen": "Show file shares",
-  "Freigabeordner anzeigen": "Show shared folder",
-  "Dateifreigabe durchsuchen": "Search file share",
-  "Datei aus Freigabe lesen": "Read shared file",
-  "Originaldatei aus Freigabe herunterladen":
-    "Download original from file share",
-  "GitHub-Anfrage": "GitHub request",
-  "GitHub-Repository lesen": "Read GitHub repository",
-  "GitHub-Repository ändern": "Modify GitHub repository",
-  "Hugging-Face-Verbindung prüfen": "Check Hugging Face connection",
-  "Quelle klonen": "Clone source",
-  "Git ausführen": "Run Git",
-  "Maschinen auflisten": "List machines",
-  "Maschineneigenschaften auflisten": "List machine properties",
-  "Rückfrage beantworten": "Answer subagent question",
-  "Agent fortsetzen": "Resume agent",
-  "Maschine auswählen": "Select machine",
-  "Rechenressourcen prüfen": "Inspect compute resources",
-  "Projektspeicher prüfen": "Inspect project storage",
-  "Speicherquota abfragen": "Check storage quota",
-  "Verbrauch anzeigen": "Show usage",
-  "Notiz speichern": "Save note",
-  "Notizen auflisten": "List notes",
-  "Notiz lesen": "Read note",
-  "Notiz entfernen": "Remove note",
-  "Kontext leeren": "Clear context",
-  "Kontext verschieben": "Shift context",
-  "Kontext verdichten": "Compact context",
-  "Unteragent starten": "Start subagent",
-  "Unteragent prüfen": "Inspect subagent",
-  "Unteragenten auflisten": "List subagents",
-  "Auf Unteragent warten": "Wait for subagent",
-  "Unteragent beenden": "Close subagent",
-  "Unteragent unterbrechen": "Interrupt subagent",
-  "Unteragent fortsetzen": "Resume subagent",
-  "Unteragenten koordinieren": "Coordinate subagents",
-  "Hauptagent informieren": "Report to parent agent",
-  "Aufgaben koordinieren": "Coordinate tasks",
-  "Nutzeranweisungen lesen": "Read user instructions",
-  "Verlauf lesen": "Read history",
-  "Lesefreigaben prüfen": "Inspect read permissions",
-  "Weitere Ausgabe lesen": "Read more output",
-  "Rückfrage stellen": "Ask question",
-  "Rückfragen auflisten": "List questions",
-  "Rückfrage zurückziehen": "Withdraw question",
-  "Job prüfen": "Inspect job",
-  "Job-Ausgabe lesen": "Read job output",
-  "Auf Job warten": "Wait for job",
-  "Job beenden": "Stop job",
-  "Werkzeug ausführen": "Run tool",
-  "Werkzeug · {name}": "Tool · {name}",
-  "Auf Arbeitsumgebung warten": "Wait for workspace",
-  "Datei zwischen Umgebungen kopieren": "Copy file between environments",
-  "Verbleibenden Kontext prüfen": "Check remaining context",
-  "Neuen Kontext starten": "Start new context",
-  "Uhrzeit abfragen": "Get current time",
-  Warten: "Wait",
-  "Berechtigungen anfordern": "Request permissions",
-  "Nutzer informieren": "Notify user",
-  "MCP-Ressource lesen": "Read MCP resource",
-  "MCP-Ressourcen auflisten": "List MCP resources",
-  "MCP-Ressourcenvorlagen auflisten": "List MCP resource templates",
-  "Verfügbare Plugins auflisten": "List available plugins",
-  "Plugin-Installation anfordern": "Request plugin installation",
-  "Skills auflisten": "List skills",
-  "Skill lesen": "Read skill",
-  "Skill-Installationen prüfen": "Inspect skill installations",
-  "Erinnerungen auflisten": "List memories",
-  "Erinnerung lesen": "Read memory",
-  "Erinnerungen durchsuchen": "Search memories",
-  "Notizen durchsuchen": "Search notes",
-  "Notiz ergänzen": "Append to note",
-  "Verlaufsabschnitte auflisten": "List history windows",
-  "Verlaufseinträge auflisten": "List history entries",
-  "Verlaufseintrag lesen": "Read history entry",
-  "Verlauf durchsuchen": "Search history",
-});
-
-Object.assign(english, {
-  Schreibgeschützt: "Read-only",
-  Zeichen: "Characters",
-  Ziel: "Target",
-  Zähler: "Counters",
-});
-
-Object.assign(english, {
-  Ausgabe: "Output",
-  Titel: "Title",
-  Beschreibung: "Description",
-  Projekt: "Project",
-  Container: "Containers",
-  Eigenschaften: "Properties",
-  "Die Parameter konnten nicht gelesen werden.":
-    "The parameters could not be read.",
-});
-
-Object.assign(english, {
-  "Ein Projekt bündelt Agenten, Dateien und die zugewiesenen Maschinen.":
-    "A project brings together agents, files and assigned machines.",
-  "Projekte suchen": "Search projects",
-  "Name oder Verzeichnis": "Name or directory",
-  "Keine passenden Projekte": "No matching projects",
-  "Host-Schlüssel hinzufügen": "Add host key",
-  "Eigene Schlüssel erlauben der Zentrale den Zugriff auf Maschinen. Host-Schlüssel bestätigen die Identität der Gegenstelle.":
-    "Your keys let Zentrale access machines. Host keys verify the identity of the remote endpoint.",
-  "Den öffentlichen Schlüssel auf der Fernmaschine in ~/.ssh/authorized_keys hinterlegen. Private Schlüssel bleiben in der Zentrale.":
-    "Add the public key to ~/.ssh/authorized_keys on the remote machine. Private keys stay in Zentrale.",
-  "Verwendet von {names}": "Used by {names}",
-  "Keiner Maschine zugewiesen": "Not assigned to a machine",
-  "Host-Schlüssel werden beim ersten Verbindungsaufbau geprüft. Hier lassen sich vorhandene Vertrauensbeziehungen einsehen und entziehen.":
-    "Host keys are checked when connecting for the first time. Review or revoke existing trust here.",
-  "Vertrauenswürdiger Host": "Trusted host",
-  "Maschinen verwalten": "Manage machines",
-  "Den Schlüssel mit einer vertrauenswürdigen Quelle vergleichen, bevor du diesem Host vertraust.":
-    "Compare this key with a trusted source before trusting the host.",
-  "Keine passenden Modelle": "No matching models",
-  "Tokens Kontext": "context tokens",
-  Standardmodelle: "Default models",
-  "Neue Agenten verwenden das Hauptmodell für Aufgaben und den Auto-Approver für Freigaben. Bestehende Agenten bleiben unverändert.":
-    "New agents use the main model for tasks and the auto-approver for permissions. Existing agents keep their models.",
-  "Bearbeitet die Aufgabe": "Works on the task",
-  "Prüft Aktionen und Zugriffe": "Reviews actions and access",
-  Ändern: "Change",
-  Verwerfen: "Discard",
-  "Nicht gespeicherte Änderungen": "Unsaved changes",
-  "Auto-Approver auswählen": "Choose auto-approver",
-  "Verbinde einen Zugang, entdecke seine Modelle und wähle die Modelle für deine Agenten.":
-    "Connect an account, explore its models and choose models for your agents.",
-  "Standardmodelle ändern": "Change default models",
-  "Provider-Zugänge": "Provider accounts",
-  "Modelle von {name}": "Models from {name}",
-  "Zugang konfigurieren": "Configure access",
-  "Diesen Provider verbinden, um verfügbare Modelle abzurufen.":
-    "Connect this provider to discover its available models.",
-  "Der Schlüssel wird gespeichert und nicht wieder angezeigt.":
-    "The key is stored and will not be shown again.",
-  "Erweiterte Einstellungen": "Advanced settings",
-  "Nach dem Speichern startet die Anmeldung. Anschließend werden die verfügbaren Modelle automatisch geladen.":
-    "Sign-in starts after saving. Available models are then loaded automatically.",
-  "Mit einem API-Schlüssel des Providers verbinden.":
-    "Connect with a provider API key.",
-  "Im Browser anmelden. Hier wird kein API-Schlüssel benötigt.":
-    "Sign in using your browser. No API key is needed here.",
-  "ChatGPT-Konto": "ChatGPT account",
-  "OpenRouter-Konto": "OpenRouter account",
-  "Diesen Code auf der Anmeldeseite eingeben. Die Zentrale erkennt die Anmeldung automatisch.":
-    "Enter this code on the sign-in page. Zentrale detects completion automatically.",
-  "Code kopieren": "Copy code",
-  "Code gültig bis {time}": "Code valid until {time}",
-  "Provider verbunden": "Provider connected",
-  "Anmeldung erneut starten": "Restart sign-in",
-});
-
-Object.assign(english, {
-  "Standardmodelle auswählen": "Choose default models",
-  "Wähle zuerst die Standardmodelle für Aufgaben und Freigaben.":
-    "First choose the default models for tasks and approvals.",
-});
-
-Object.assign(english, {
-  "Provider-Zugang": "Provider account",
-  "Modelle und verbundene Dienste für deine Projekte.":
-    "Models and connected services for your projects.",
-  "Verbinde GitHub, um auf private Repositorys zuzugreifen.":
-    "Connect GitHub to access private repositories.",
-  "SSH-Zugänge und Ausführungsumgebungen für deine Projekte.":
-    "SSH connections and execution environments for your projects.",
-  "GitHub-Token": "GitHub token",
-  "USD / 1 Mio.": "USD / 1M",
-  Preise: "Pricing",
-  Aktualisieren: "Refresh",
-});
-
-Object.assign(english, {
-  "Zentrale einrichten": "Set up Zentrale",
-  "Einrichtung abschließen": "Complete setup",
-  "Standard-Identität für Commits": "Default commit identity",
-  "Name für Commits": "Commit name",
-  "E-Mail für Commits": "Commit email",
-  "z. B. Entwicklungsteam": "e.g. Development team",
-  "Agenten verwenden diesen Namen und diese E-Mail als Autor und Committer. Projekte können eine eigene Identität festlegen.":
-    "Agents use this name and email as the author and committer. Projects can override this identity.",
-  "Commit-Identität speichern": "Save commit identity",
-  "Commit-Name (optional)": "Commit name (optional)",
-  "Commit-E-Mail (optional)": "Commit email (optional)",
-  "Beide Felder leer lassen, um die globale Commit-Identität zu verwenden.":
-    "Leave both fields empty to use the global commit identity.",
-  "VS Code öffnet sich in einem eigenen Tab. Die Zentrale stellt die Oberfläche bereit. Terminal und Extensions verwenden die Umgebung des gewählten Agenten, einschließlich seiner Fedora-MicroVM.":
-    "VS Code opens in its own tab. Zentrale hosts the interface. Terminals and extensions use the selected agent's environment, including its Fedora MicroVM.",
-});
-
-Object.assign(germanErrors, {
   "commit name must contain 1–200 characters without line breaks or angle brackets":
     "Einen Commit-Namen mit 1–200 Zeichen eingeben. Zeilenumbrüche und spitze Klammern sind nicht erlaubt.",
   "commit email must be a valid email address":
@@ -1665,119 +1380,10 @@ Object.assign(germanErrors, {
     "Die MicroVM hat keinen Editor-Tunnel bereitgestellt. VS Code erneut verbinden.",
   "VS Code inside a MicroVM requires the managed Fedora runner; this custom runner does not expose an editor tunnel":
     "Der eigene MicroVM-Runner stellt keinen Editor-Tunnel bereit. Für VS Code den integrierten Fedora-Runner verwenden.",
-});
-
-Object.assign(english, {
-  "Neue Unterhaltung": "New conversation",
-  Unterhaltungsverlauf: "History",
-  Angeheftet: "Pinned",
-  Anheften: "Pin",
-  Loslösen: "Unpin",
-  "Nachricht senden": "Send message",
-  "Alle Projekte": "All projects",
-  "Projekte und Unterhaltungen": "Projects and conversations",
-  Bereiche: "Sections",
-  Projektliste: "Project list",
-  Unterhaltungen: "Conversations",
-  "Unterhaltungen in {name}": "Conversations in {name}",
-  "Noch keine Unterhaltungen": "No conversations yet",
-  Aufschlüsselung: "Breakdown",
-  Summe: "Total",
-  Legende: "Legend",
-  "Projekte filtern": "Filter projects",
-  "Projekt zum Umsortieren ziehen": "Drag to reorder project",
-  Verwaltung: "Administration",
-  "Allgemeine Einstellungen": "General settings",
-  Konto: "Account",
-  Konten: "Accounts",
-  Verbindungen: "Connections",
-  Modelle: "Models",
-  "Freigaben und Richtlinien": "Sharing and policies",
-  "Persönliche Einstellungen": "Personal settings",
-  "Admin-Einstellungen": "Admin settings",
-  "Nur für Administratoren verfügbar.": "Only available to administrators.",
-  "Persönliche Modellstandards": "Personal model defaults",
-  "Modellfreigaben und Standards": "Model presets and defaults",
-  "Modell freigeben": "Release model",
-  Standardmodell: "Default model",
-  "Keine Modelle freigegeben.": "No models are enabled.",
-  "Zuerst Modellfreigaben festlegen.": "Set up model presets first.",
-  "Bisherige Standards gelten, bis du die Freigaben speicherst.":
-    "Existing defaults remain in use until you save model presets.",
-  "Globaler Standard": "Global default",
-  "Nicht festgelegt": "Not set",
-  "Ein Admin muss zuerst Standardmodelle für Projekte festlegen.":
-    "An administrator must set default models for projects first.",
-  Maschinenfreigaben: "Machine access",
-  "Freigaben gelten für neue Projekte und den Wechsel des Arbeitsorts. Bestehende Projekte bleiben unverändert.":
-    "Grants apply to new projects and moves. Existing projects remain unchanged.",
-  "Keine Maschinen oder Pools eingerichtet.":
-    "No machines or pools are configured.",
-  "Beide Felder leer lassen, um die persönliche Commit-Identität des Projektbesitzers zu verwenden.":
-    "Leave both fields empty to use the project owner's commit identity.",
-  "Persönliche Identität: {name} <{email}>.":
-    "Personal identity: {name} <{email}>.",
-  "Provider und Modelle": "Providers and models",
-  "Darstellung und Sprache": "Appearance and language",
-  "Seitenleiste öffnen": "Open sidebar",
-  "Seitenleiste schließen": "Close sidebar",
-  "Unterhaltung starten": "Start conversation",
-  "GitHub-Link (optional)": "GitHub link (optional)",
-  "Öffentliches Issue oder Pull Request als Kontext, nicht als Freigabe.":
-    "Public issue or pull request for context, not approval.",
-  "GitHub-Quelle": "GitHub source",
-  "Externer Kontext · keine Freigabe": "External context · not approval",
-  "In welchem Projekt möchtest du arbeiten?":
-    "Which project would you like to work in?",
-  "Lege zuerst ein Projekt mit einer Arbeitsmaschine an.":
-    "First create a project with a work machine.",
-  "Unterhaltung umbenennen": "Rename conversation",
-  Umbenennen: "Rename",
-  Projekteinstellungen: "Project settings",
-  "Woran möchtest du arbeiten?": "What would you like to work on?",
-  "Beschreibe dein Ziel. Der Agent kümmert sich um die nächsten Schritte.":
-    "Describe your goal. The agent will take care of the next steps.",
-  Ausführungsumgebung: "Execution environment",
-  "Wähle ein Projekt und setze eine Unterhaltung fort.":
-    "Choose a project and continue a conversation.",
-});
-
-Object.assign(germanErrors, {
   "conversation name must contain 1–200 characters without line breaks":
     "Einen Namen mit 1–200 Zeichen ohne Zeilenumbrüche eingeben.",
   "stop the agent before renaming the conversation":
     "Den Agenten vor dem Umbenennen der Unterhaltung stoppen.",
-});
-
-Object.assign(english, {
-  "Unterhaltung wird erstellt …": "Creating conversation …",
-});
-
-Object.assign(english, {
-  "Einstellungen öffnen": "Open settings",
-  Seitenleiste: "Sidebar",
-  "Agentendetails für {model}": "Agent details for {model}",
-});
-
-Object.assign(english, {
-  "Diagnosedetails im Verlauf": "Show diagnostics in activity logs",
-  "Noch keine Aktionen geprüft.": "No actions reviewed yet.",
-  "{count} Prüfungen im angezeigten Verlauf":
-    "{count} reviews in the displayed history",
-  Freigabeprüfungen: "Approval reviews",
-  "Anfrage aus älterem Verlauf": "Request from earlier history",
-  "Wird geprüft": "Under review",
-  "Keine Freigabe erfasst": "No approval recorded",
-  "Wiederholtes Lesen erlaubt": "Repeated reads allowed",
-  "Anfrage ansehen": "View request",
-  Prüfschritte: "Review steps",
-  "Keine gültige Prüfentscheidung erhalten.":
-    "No valid review decision received.",
-});
-
-Object.assign(english, {});
-
-Object.assign(germanErrors, {
   "OAuth client ID is required": "Die Client-ID der OAuth-App eingeben.",
   "configure the OAuth app client ID first":
     "Zuerst die Client-ID der OAuth-App hinterlegen.",
@@ -1826,84 +1432,4 @@ Object.assign(germanErrors, {
     "Den Device-Flow in der GitHub-OAuth-App aktivieren und die Anmeldung erneut starten.",
   "provider did not confirm a writable deploy key; retry the repository connection":
     "Der Anbieter hat den Schreibzugriff des Deploy-Keys nicht bestätigt. Die Repo-Verbindung erneut speichern.",
-});
-
-Object.assign(english, {
-  "Eigene Schlüssel erlauben den Zugriff auf Maschinen und Repositories. Jeder Schlüssel hat einen eigenen Zweck.":
-    "Keys allow access to machines and repositories. Each key has a dedicated purpose.",
-  "Maschinenschlüssel gehören in ~/.ssh/authorized_keys. Repo-Schlüssel werden automatisch als Deploy-Keys hinterlegt. Private Schlüssel bleiben in der Zentrale.":
-    "Machine keys belong in ~/.ssh/authorized_keys. Repository keys are registered automatically as deploy keys. Private keys stay in Zentrale.",
-  "ECDSA für ältere Server": "ECDSA for older servers",
-  "Der Standardschlüssel verwendet ML-DSA-44 + Ed25519 und benötigt OpenSSH 10.6 oder einen kompatiblen SSH-Server.":
-    "The default key uses ML-DSA-44 + Ed25519 and requires OpenSSH 10.6 or a compatible SSH server.",
-  "Gefundene Werkzeuge": "Discovered tools",
-  "Terminal in der VM öffnen": "Open terminal in VM",
-  "Terminal wird geladen …": "Loading terminal …",
-  "Terminal konnte nicht geladen werden.": "Could not load the terminal.",
-  "Seite neu laden": "Reload page",
-  "Ein Teil der Anwendung konnte nicht geladen werden.":
-    "Part of the app could not be loaded.",
-  "VM-Terminal": "VM terminal",
-  Verbunden: "Connected",
-  "Verbindung fehlgeschlagen": "Connection failed",
-  "Terminal-Ein- und Ausgabe": "Terminal input and output",
-  "Terminal-Eingabe": "Terminal input",
-  "VM und Terminal werden gestartet …": "Starting VM and terminal …",
-  "Terminal-Verbindung wird vorbereitet …": "Preparing terminal connection …",
-  "Arbeitsumgebung wird ausgewählt …": "Selecting workspace environment …",
-  "SSH-Verbindung wird hergestellt …": "Establishing SSH connection …",
-  "Arbeitsumgebung wird geprüft …": "Checking workspace environment …",
-  "Arbeitsumgebung wird vorbereitet …": "Preparing workspace environment …",
-  "VM wird gestartet …": "Starting VM …",
-  "VM startet erneut mit weniger CPUs …": "Retrying VM boot with fewer CPUs …",
-  "RAM wird zugeteilt …": "Allocating RAM …",
-  "Fedora wird eingebunden …": "Mounting Fedora …",
-  "Fedora-Pakete werden installiert …": "Installing Fedora packages …",
-  "VM-Werkzeuge werden eingerichtet …": "Setting up VM tools …",
-  "Projektdateien und Zugänge werden vorbereitet …":
-    "Preparing project files and credentials …",
-  "Warte auf die Arbeitsumgebung …": "Waiting for workspace environment …",
-  "Terminal-Aufruf wird vorbereitet …": "Preparing terminal invocation …",
-  "Terminal-Verbindung wird aufgebaut …": "Opening terminal connection …",
-  "Terminal-Verbindung beendet": "Terminal connection closed",
-  "Terminal-Verbindung fehlgeschlagen.": "Terminal connection failed.",
-  "Terminal-Verbindung wurde unerwartet unterbrochen.":
-    "The terminal connection was interrupted unexpectedly.",
-  "Terminal-Verbindung antwortet nicht mehr. Bitte Netzwerk und Server prüfen.":
-    "The terminal connection is no longer responding. Please check the network and server.",
-  "Erneut verbinden startet eine neue Shell. Eingaben werden nicht wiederholt.":
-    "Reconnecting starts a new shell. Input will not be replayed.",
-  "Rückfrage des Subagenten": "Question from subagent",
-  "Unabhängige Arbeit läuft weiter. Du kannst später antworten.":
-    "Independent work continues. You can answer later.",
-  "Für die nächsten Schritte ist eine Antwort erforderlich.":
-    "An answer is required for the next steps.",
-  "Eine notwendige Antwort steht noch aus …": "Waiting for a required answer …",
-  "Antwort des Hauptagenten": "Answer from main agent",
-  "Deine Antwort": "Your answer",
-  "Rückfrage verworfen": "Question dismissed",
-  "Technische Details": "Technical details",
-  "GitHub-Ergebnis": "GitHub result",
-  Einträge: "Entries",
-  "Vollständige API-Antwort": "Full API response",
-  "Keine Antwortdaten": "No response data",
-  "Terminal-Anmeldung abgelaufen. Bitte neu anmelden.":
-    "Terminal login expired. Please sign in again.",
-  "Terminal-Origin abgelehnt. Hinter einem HTTPS-Reverse-Proxy muss die öffentliche Origin mit -origin konfiguriert sein. Prüfe auch -secure-cookie.":
-    "Terminal origin rejected. Behind an HTTPS reverse proxy, configure the public origin with -origin. Also check -secure-cookie.",
-  "Terminal-Endpunkt nicht gefunden. Prüfe die Weiterleitung von /terminal/ im Reverse-Proxy und die Backend-Version.":
-    "Terminal endpoint not found. Check /terminal/ routing in the reverse proxy and the backend version.",
-  "Terminal-Server nicht verfügbar. Bitte Server-Logs und Reverse-Proxy prüfen.":
-    "Terminal server unavailable. Check server logs and the reverse proxy.",
-  "Terminal-Endpunkt erreichbar, aber WebSocket-Verbindung fehlgeschlagen. Prüfe WebSocket-Upgrades für /terminal/ im Reverse-Proxy.":
-    "Terminal endpoint reachable, but the WebSocket connection failed. Check WebSocket upgrades for /terminal/ in the reverse proxy.",
-  "Terminal-Endpunkt nicht erreichbar. Prüfe Netzwerk und Reverse-Proxy.":
-    "Terminal endpoint unreachable. Check the network and reverse proxy.",
-  "Terminal konnte nicht initialisiert werden.":
-    "Could not initialize terminal.",
-  "Ungültige Antwort der Terminal-Verbindung.":
-    "Invalid terminal connection response.",
-  "Zu viele ausstehende Terminal-Eingaben. Verbindung beendet.":
-    "Too much pending terminal input. Connection closed.",
-  "Stopp angefordert.": "Stop requested.",
-});
+};
