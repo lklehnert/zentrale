@@ -103,6 +103,7 @@ pub fn plan(is_sqlite: bool) -> Value {
          WHERE t.table_catalog=current_database() GROUP BY t.table_schema,t.table_name,t.table_type"
     };
     json!({"tables":tables,
+        "prepare":"CREATE TABLE legacy_sessions(token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL)",
         "validate":format!("WITH expected(name,kind,cols) AS (VALUES {}),actual(name,kind,cols) AS ({catalog})
             SELECT (SELECT count(*) FROM actual)={} AND count(*)={} FROM actual JOIN expected USING(name,kind,cols)",
             expected.join(","),expected.len(),expected.len()),

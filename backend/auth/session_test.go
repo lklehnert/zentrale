@@ -73,6 +73,10 @@ func TestSessionJWTExpiryAndRestart(t *testing.T) {
 				t.Fatal("reopening the database invalidated a live session")
 			}
 
+			account, err := reopened.Store.UserAccount(domain.InitialUserID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			// The JWT expiry must be honored even if a database receipt exists.
 			signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: reopened.sessionKey[:]}, (&jose.SignerOptions{}).WithType("JWT"))
 			if err != nil {
@@ -101,7 +105,7 @@ func TestSessionJWTExpiryAndRestart(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := reopened.Store.CreateUserSession(TokenHash(signed), domain.InitialUserID, time.Now().Add(time.Hour)); err != nil {
+					if err := reopened.Store.CreateUserSession(TokenHash(signed), account, time.Now().Add(time.Hour)); err != nil {
 						t.Fatal(err)
 					}
 					user, receipt := reopened.Session(signed)
@@ -127,11 +131,12 @@ func TestSessionJWTExpiryAndRestart(t *testing.T) {
 
 func TestFirstSessionKeyInvalidatesLegacyOpaqueReceipts(t *testing.T) {
 	store := testStore(t)
-	if created, err := store.BootstrapAccount(initialAccount(DefaultUsername, "legacy-hash"), ""); err != nil || !created {
+	account := initialAccount(DefaultUsername, "legacy-hash")
+	if created, err := store.BootstrapAccount(account, ""); err != nil || !created {
 		t.Fatalf("could not seed an earlier installation: %v", err)
 	}
 	legacy := TokenHash("a session from the previous version")
-	if err := store.CreateUserSession(legacy, domain.InitialUserID, time.Now().Add(time.Hour)); err != nil {
+	if err := store.CreateUserSession(legacy, account, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 

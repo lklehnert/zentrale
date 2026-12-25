@@ -21,18 +21,25 @@ import (
 )
 
 type schemaPlan struct {
+	Account struct {
+		ByID, ByName, Password, OIDC, List, HasUsers, ChatOwner                string
+		First, Insert, Register, Update, Expire, Issue, Session, Valid, Logout string
+	}
 	Conversation struct {
 		Create, Access, Header, Environment, ExportThreads, Directory, Sidebar, ByUser, ByWorkspace                                                   string
 		Workspace, HasRecipients, Recipients, Share, Owned, Activity, VmExpired, Retire, Hosts, Owners, Expired, HasModel, PendingCleanup, Workspaces string
 	}
-	PreviousPolicy, ModelProviders, Releases  string
-	PublishModels, CatalogReady, Estimate     string
-	KeyList, KeyUsage                         string
-	Application, Version                      int
-	Usage                                     struct{ Save, Report, Shared, Monthly, Detach, Summary string }
-	Transcript, ToolCommand                   string
-	DDL, ImportGrants, Seed                   string
-	Upgrades                                  map[int]struct{ Before, After string }
+	PreviousPolicy, ModelProviders, Releases string
+	PublishModels, CatalogReady, Estimate    string
+	KeyList, KeyUsage                        string
+	Application, Version                     int
+	Usage                                    struct{ Save, Report, Shared, Monthly, Detach, Summary string }
+	Transcript, ToolCommand                  string
+	DDL, ImportGrants, Seed                  string
+	Upgrades                                 map[int]struct {
+		Before, After string
+		Models        bool
+	}
 	Tables                                    []string
 	DescribeModels, SearchModels, CheckModels string
 	Validate, Choice, MemoryReceipt           string
@@ -88,7 +95,7 @@ func initializeSchema(db *sql.DB) error {
 	if _, err := tx.Exec(upgrade.Before + layout.DDL + upgrade.After); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
-	if version >= 2 && version < 12 {
+	if upgrade.Models {
 		if err := importReleases(tx, "v11:"); err != nil {
 			return err
 		}

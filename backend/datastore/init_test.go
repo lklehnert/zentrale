@@ -17,7 +17,14 @@ func TestCloseIsConcurrentAndIdempotent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	if err := store.CreateSession("active", time.Now().Add(time.Hour)); err != nil {
+	if _, err := store.db.Exec("INSERT INTO users (id,username,name,role,password_hash) VALUES ('u','ada','Ada','admin','hash')"); err != nil {
+		t.Fatal(err)
+	}
+	account, err := store.UserAccount("u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateUserSession("active", account, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -30,7 +37,7 @@ func TestCloseIsConcurrentAndIdempotent(t *testing.T) {
 
 			for range 100 {
 				_ = store.Closed()
-				_, _ = store.SessionValid("active")
+				_, _ = store.UserSessionValid("active")
 			}
 		})
 	}
@@ -52,7 +59,7 @@ func TestCloseIsConcurrentAndIdempotent(t *testing.T) {
 		t.Fatal("closed store still reports open")
 	}
 
-	if valid, err := store.SessionValid("active"); valid || err == nil {
+	if valid, err := store.UserSessionValid("active"); valid || err == nil {
 		t.Fatal("closed store accepted a session", valid, err)
 	}
 

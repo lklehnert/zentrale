@@ -162,31 +162,6 @@ func (i *Instance) SetSetting(name, value string) error {
 	return err
 }
 
-func (i *Instance) CreateSession(hash string, expires time.Time) error {
-	if i == nil || i.Closed() {
-		return errClosed
-	}
-
-	if _, err := i.db.Exec(`DELETE FROM legacy_sessions WHERE julianday(expires_at) < julianday('now')`); err != nil {
-		return err
-	}
-
-	_, err := i.db.Exec(`INSERT INTO legacy_sessions VALUES (?,?)`, hash, expires)
-
-	return err
-}
-
-func (i *Instance) SessionValid(hash string) (bool, error) {
-	if i == nil || i.Closed() {
-		return false, errClosed
-	}
-
-	var ok bool
-	err := i.readDB().QueryRow(`SELECT EXISTS(SELECT 1 FROM legacy_sessions WHERE token_hash=? AND julianday(expires_at)>julianday('now'))`, hash).Scan(&ok)
-
-	return ok, err
-}
-
 func (i *Instance) AppendEvent(kind, agentID, data string) (domain.Event, error) {
 	var e domain.Event
 

@@ -61,7 +61,7 @@ func (s *Service) SessionLifetime() time.Duration {
 	return time.Duration(C.zentrale_session_ttl(C.bool(s.OIDCIssuer != ""))) * time.Second
 }
 
-func (s *Service) createSession(userID string) (string, error) {
+func (s *Service) createSession(account datastore.Account) (string, error) {
 	var nonce [32]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
@@ -70,13 +70,13 @@ func (s *Service) createSession(userID string) (string, error) {
 	if s.sessionKey == nil {
 		return "", errors.New("missing session signing key")
 	}
-	raw := C.zentrale_session_issue((*C.uchar)(&s.sessionKey[0]), (*C.uchar)(&nonce[0]), userID, C.longlong(now.Unix()), C.bool(s.OIDCIssuer != ""))
+	raw := C.zentrale_session_issue((*C.uchar)(&s.sessionKey[0]), (*C.uchar)(&nonce[0]), account.ID, C.longlong(now.Unix()), C.bool(s.OIDCIssuer != ""))
 	if raw == nil {
 		return "", errors.New("cannot issue session")
 	}
 	defer C.zentrale_free(raw)
 	token := C.GoString(raw)
-	if err := s.Store.CreateUserSession(TokenHash(token), userID, now.Add(s.SessionLifetime())); err != nil {
+	if err := s.Store.CreateUserSession(TokenHash(token), account, now.Add(s.SessionLifetime())); err != nil {
 		return "", err
 	}
 	return token, nil

@@ -37,7 +37,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 - The native engine issues and verifies the installation’s session cookies.
   It accepts only Zentrale’s fixed HS256 header and claims. Every login,
   browser callback and authenticated request still requires a live SQLite
-  receipt for the active account. The host supplies randomness and loads the
+  receipt for the active account. The same SQLite view verifies browser
+  callbacks and signed sessions. Changing a password or identity or disabling
+  an account revokes its sessions in the same write. Unbound session hashes
+  survive migration only in the inactive import archive.
+  The host supplies randomness and loads the
   encrypted installation key. External OIDC tokens are handled separately.
 
 - Under **Verbindungen**, each user can manage Git accounts and connect
@@ -292,12 +296,12 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 12 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 13 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 through 10 in a transaction. The old account flag for creating projects is archived in `imported_settings` and removed from the live schema. It gives no machine or chat access. Retention and
+row. The server upgrades schemas 2 through 12 in a transaction. The old account flag for creating projects is archived in `imported_settings` and removed from the live schema. It gives no machine or chat access. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per

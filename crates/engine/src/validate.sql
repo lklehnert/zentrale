@@ -20,6 +20,11 @@ WHERE NOT EXISTS (SELECT 1 FROM sqlite_schema s
           AND s.sql NOT LIKE 'CREATE VIRTUAL TABLE%' AND r.ddl NOT LIKE 'CREATE VIRTUAL TABLE%'
           AND substr(s.sql,instr(s.sql,'('))=substr(r.ddl,instr(r.ddl,'(')))))
 UNION ALL
+SELECT 'legacy_sessions' WHERE ?2 BETWEEN 2 AND 12 AND (
+    NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='legacy_sessions' AND type='table')
+    OR (SELECT json_group_array(name ORDER BY cid) FROM pragma_table_xinfo('legacy_sessions'))
+        IS NOT json_array('token_hash','expires_at'))
+UNION ALL
 SELECT 'model_policies' WHERE ?2 BETWEEN 2 AND 11 AND (
     (SELECT group_concat(name,',') FROM pragma_table_info('model_policies'))
         IS NOT 'scope,configured,defaults'

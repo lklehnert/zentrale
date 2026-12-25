@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -20,7 +21,8 @@ import (
 var priorDDL string
 
 // Older rewrite fixtures start with the live DDL and undo selected changes.
-const previousPolicies = `DROP VIEW release_policy; DROP TABLE released_models; DROP TABLE conversation_policy;
+const previousSessions = "DROP VIEW active_sessions; DROP TRIGGER revoke_sessions; DROP TRIGGER protect_admin; CREATE TABLE legacy_sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL);"
+const previousPolicies = previousSessions + `DROP VIEW release_policy; DROP TABLE released_models; DROP TABLE conversation_policy;
 CREATE TABLE IF NOT EXISTS model_policies (
     scope TEXT PRIMARY KEY CHECK(scope IN ('chat','project')),
     configured INTEGER NOT NULL CHECK(configured IN (0,1)),
@@ -141,7 +143,8 @@ func TestImportSQLite(t *testing.T) {
 		}
 	}
 	for _, sql := range []string{
-		"SELECT count(*) FROM sqlite_schema WHERE name='resources'",
+		"SELECT count(*) FROM sqlite_schema WHERE name IN ('resources','legacy_sessions')",
+		"SELECT count(*)<>1 FROM imported_settings WHERE name='unbound-sessions' AND value->>'$[0][1]'='old' AND value->>'$[0][2]'='2099-01-01'",
 		"SELECT count(*) FROM pragma_table_info('users') WHERE name='can_create_projects'",
 		"SELECT count(*)<>1 FROM imported_settings WHERE name='historical-project-creation' AND value->>'u'=0 AND value->>'r'=1",
 		`SELECT count(*) FROM shared_workspaces WHERE json_type(data,'$.memberIds') IS NOT NULL OR json_type(data,'$.readOnlyMemberIds') IS NOT NULL`,
@@ -193,6 +196,73 @@ func TestImportSQLite(t *testing.T) {
 	}
 	if _, err := ImportSQLite(t.Context(), src, dest); err == nil {
 		t.Fatal("overwrote target")
+	}
+}
+
+func TestUpgradeUnboundAndLiveSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v12.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.Exec(previousSessions + `
+        INSERT INTO legacy_sessions VALUES('anonymous','2099-01-01');
+        INSERT INTO users(id,username,name,role,password_hash) VALUES('u','ada','Ada','user','original');
+        INSERT INTO account_sessions VALUES('live','u','2099-01-01');
+        PRAGMA user_version=12;`)
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var old string
+	if err := store.db.QueryRow("SELECT value->>'$[0][1]' FROM imported_settings WHERE name='unbound-sessions'").Scan(&old); err != nil || old != "anonymous" {
+		t.Fatal(old, err)
+	}
+	for _, hash := range []string{"anonymous", "live"} {
+		want := hash == "live"
+		ok, err := store.UserSessionValid(hash)
+		if err != nil || ok != want {
+			t.Fatal(hash, ok, err)
+		}
+		if _, err := store.SessionUser(hash, "", "u"); (err == nil) != want {
+			t.Fatal(hash, err)
+		}
+	}
+	prior, err := store.UserAccount("u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := prior
+	updated.Name = "Ada Lovelace"
+	if err := store.UpdateAccount(updated); err != nil {
+		t.Fatal(err)
+	}
+	if user, err := store.SessionUser("live", "", "u"); err != nil || user.Name != updated.Name {
+		t.Fatal(user, err)
+	}
+	updated.PasswordHash = "new"
+	if err := store.UpdateAccount(updated); err != nil {
+		t.Fatal(err)
+	}
+	if valid, err := store.UserSessionValid("live"); err != nil || valid {
+		t.Fatal("old session survived", err)
+	}
+	if err := store.CreateUserSession("racing", prior, time.Now().Add(time.Hour)); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("accepted obsolete credential", err)
+	}
+	if err := store.CreateUserSession("new", updated, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.db.Exec("UPDATE users SET disabled=1; UPDATE users SET disabled=0;"); err != nil {
+		t.Fatal(err)
+	}
+	if valid, err := store.UserSessionValid("new"); err != nil || valid {
+		t.Fatal("re-enabled account revived the session", err)
 	}
 }
 

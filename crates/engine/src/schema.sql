@@ -33,7 +33,6 @@ CREATE VIEW IF NOT EXISTS conversation_settings AS
     FROM conversation_defaults WHERE id=1;
 
 CREATE TABLE IF NOT EXISTS credential_records (name TEXT PRIMARY KEY, ciphertext BLOB NOT NULL) STRICT;
-CREATE TABLE IF NOT EXISTS legacy_sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMP NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','user')),
@@ -49,6 +48,19 @@ CREATE TABLE IF NOT EXISTS account_sessions (
     expires_at TIMESTAMP NOT NULL
 );
 CREATE INDEX IF NOT EXISTS account_sessions_account ON account_sessions(user_id);
+CREATE VIEW IF NOT EXISTS active_sessions AS
+    SELECT s.token_hash,u.id,u.username,u.name,u.role,u.disabled,u.monthly_token_limit,u.monthly_cost_limit,u.oidc_issuer
+    FROM account_sessions s JOIN users u ON u.id=s.user_id
+    WHERE u.disabled=0 AND julianday(s.expires_at)>julianday('now');
+CREATE TRIGGER IF NOT EXISTS protect_admin BEFORE UPDATE OF disabled,role ON users
+    WHEN old.id='initial-admin' AND (new.disabled OR new.role<>'admin') BEGIN
+    SELECT raise(ABORT,'the initial administrator cannot be disabled or demoted');
+END;
+CREATE TRIGGER IF NOT EXISTS revoke_sessions AFTER UPDATE ON users
+    WHEN new.disabled OR new.password_hash<>old.password_hash OR
+         new.oidc_issuer<>old.oidc_issuer OR new.oidc_subject<>old.oidc_subject BEGIN
+    DELETE FROM account_sessions WHERE user_id=old.id;
+END;
 CREATE TABLE IF NOT EXISTS account_memory (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     enabled INTEGER NOT NULL DEFAULT 1,

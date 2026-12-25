@@ -207,7 +207,7 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 	}
 
 	account.Disabled = true
-	if err := store.UpdateAccount(account, true); err != nil {
+	if err := store.UpdateAccount(account); err != nil {
 		t.Fatal(err)
 	}
 	if names := shareToolNames(chat.ID); names != "" {

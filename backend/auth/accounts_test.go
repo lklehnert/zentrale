@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -56,27 +58,41 @@ func TestAccountSessionsAndCredentials(t *testing.T) {
 }
 
 func TestLegacyAccountMigration(t *testing.T) {
-	store, err := datastore.Open(":memory:")
+	root := t.TempDir()
+	old, current := filepath.Join(root, "old.sqlite"), filepath.Join(root, "current.sqlite")
+	ddl, err := os.ReadFile("../datastore/testdata/v1.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
-
+	db, err := sql.Open("sqlite3", old)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// A historical account issued by x/crypto/argon2 before this migration.
 	const password = "Wald & Küste 🦀"
 	const hash = "$argon2id$v=19$m=65536,t=3,p=2$ZGVtby13aW5kb3dzLTkheA$seP66uHdODGEizcGNHLPWhgaHBiB5vaCuapAV+3gkQ0"
-	if err := store.SetSetting("login_argon2id", hash); err != nil {
+	oldToken := strings.Repeat("x", 43)
+	if _, err := db.Exec(string(ddl)+"INSERT INTO settings VALUES('login_argon2id',?); INSERT INTO sessions VALUES(?,'2099-01-01');", hash, TokenHash(oldToken)); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = datastore.ImportSQLite(t.Context(), old, current); err != nil {
+		t.Fatal(err)
+	}
+	store, err := datastore.Open(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
 	if _, err := NewWithIssuer(store, "", "https://login.example.org"); err == nil {
 		t.Fatal("an OIDC identity could claim legacy password data before migration")
 	}
 
-	oldToken := strings.Repeat("x", 43)
-	if err := store.CreateSession(TokenHash(oldToken), time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	if ok, err := store.UserSessionValid(TokenHash(oldToken)); err != nil || ok {
+		t.Fatal("unbound session accepted", err)
 	}
-
 	service, err := New(store, "")
 	if err != nil {
 		t.Fatal(err)

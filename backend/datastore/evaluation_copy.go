@@ -22,7 +22,7 @@ func (i *Instance) PrepareEvaluationCopy() error {
 			`DELETE FROM settings WHERE name='installation-id'`,
 			`DELETE FROM credential_records WHERE name='installation/daemon-token' OR name LIKE 'job-runtime/%' OR name LIKE 'job-input/%' OR name LIKE 'editor-runtime/%' OR name LIKE 'terminal-runtime/%' OR name LIKE 'agent-ssh/%'`,
 
-			`DELETE FROM legacy_sessions`,
+			`DELETE FROM imported_settings WHERE name='unbound-sessions'`,
 			`DELETE FROM account_sessions`,
 		} {
 			if _, err := tx.Exec(query); err != nil {

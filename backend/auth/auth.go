@@ -202,7 +202,7 @@ func (s *Service) LoginAccount(username, password, client string) (string, error
 	}
 
 	delete(s.attempts, client)
-	return s.createSession(account.ID)
+	return s.createSession(account)
 }
 
 func (s *Service) LoginOIDC(issuer, subject, username, name string) (string, error) {
@@ -223,5 +223,5 @@ func (s *Service) LoginOIDC(issuer, subject, username, name string) (string, err
 	if account.Disabled {
 		return "", errors.New("this account is disabled")
 	}
-	return s.createSession(account.ID)
+	return s.createSession(account)
 }

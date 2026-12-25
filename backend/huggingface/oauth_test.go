@@ -23,12 +23,13 @@ const oauthOwner = "test-session-owner"
 
 func beginTestOAuth(t *testing.T, service *Service, confidential bool) domain.HuggingFaceLogin {
 	t.Helper()
-	if _, err := service.Store.BootstrapAccount(datastore.Account{
+	account := datastore.Account{
 		User: domain.User{ID: domain.InitialUserID, Username: "admin", Role: domain.RoleAdmin}, PasswordHash: "test-only",
-	}, ""); err != nil {
+	}
+	if _, err := service.Store.BootstrapAccount(account, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Store.CreateUserSession(oauthOwner, domain.InitialUserID, time.Now().Add(time.Hour)); err != nil {
+	if err := service.Store.CreateUserSession(oauthOwner, account, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 

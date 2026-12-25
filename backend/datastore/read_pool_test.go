@@ -51,7 +51,7 @@ func TestConcurrentReadsAndWriterShareOneWALPool(t *testing.T) {
 					read <- err
 					return
 				}
-				if _, err := store.SessionValid("missing"); err != nil {
+				if _, err := store.UserSessionValid("missing"); err != nil {
 					read <- err
 					return
 				}

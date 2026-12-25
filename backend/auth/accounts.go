@@ -85,7 +85,7 @@ func (s *Service) SaveAccount(actorID string, user domain.User, password, oidcSu
 	if creating {
 		err = s.Store.InsertAccount(account)
 	} else {
-		err = s.Store.UpdateAccount(account, account.Disabled || password != "")
+		err = s.Store.UpdateAccount(account)
 	}
 	return account.User, err
 }

@@ -24,8 +24,8 @@ import (
 type importPaths struct {
 	Source, Input, Database string
 	Plan                    struct {
-		Validate, Finish string
-		Tables           []struct {
+		Prepare, Validate, Finish string
+		Tables                    []struct {
 			Name, Target, SQL, Check, Parameters string
 			Width                                int
 		}
@@ -75,6 +75,9 @@ func importDatabase(ctx context.Context, source, destination string, format int,
 		return nil, err
 	}
 	defer store.Close()
+	if _, err := store.db.ExecContext(ctx, paths.Plan.Prepare); err != nil {
+		return nil, err
+	}
 	counts, err := read(ctx, paths, store)
 	if err != nil {
 		return nil, err
