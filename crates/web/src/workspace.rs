@@ -586,7 +586,7 @@ impl Workspace {
             .when(self.settings_open, |d| d.child(self.settings(cx)))
             .when(!self.settings_open, |d| {
                 d.child(list.child(button(
-                    tr("Suchen   ⌘ / Strg + K"),
+                    tr("Suchen   Strg / Cmd + K"),
                     false,
                     cx,
                     Self::directory,

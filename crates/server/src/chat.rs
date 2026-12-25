@@ -48,6 +48,14 @@ pub fn header(
         .optional()?
         .ok_or(GONE)?)
 }
+pub fn editable(db: &Connection, user: &str, agent: &str) -> Result<Value> {
+    let (a, permission, archived, _) = header(db, user, agent, "")?;
+    if permission != "owner" || archived || a["role"] != "main" || lifecycle::imported(&a) {
+        return Err(GONE.into());
+    }
+    Ok(a)
+}
+
 static PAGE: LazyLock<String> = LazyLock::new(|| storage::transcript(include_str!("message.sql")));
 pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
     Ok(db.prepare(&PAGE)?.query_map(named_params!{":agent":agent,":before":before,":prompts":prompts,":limit":100},|row|{
@@ -344,10 +352,7 @@ pub fn write(
         }
         "submitInput" => {
             let agent = get("agentId");
-            let (a, permission, archived, _) = header(db, caller, agent, "")?;
-            if archived || permission != "owner" || lifecycle::imported(&a) {
-                return Err(GONE.into());
-            }
+            let a = editable(db, caller, agent)?;
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
             let ready = runner.allowed(db, user, &a);
@@ -374,10 +379,7 @@ pub fn write(
         }
         "cancelInput" | "stopAgent" | "resumeInputs" => {
             let agent = get("agentId");
-            let (a, permission, archived, _) = header(db, caller, agent, "")?;
-            if archived || permission != "owner" || lifecycle::imported(&a) {
-                return Err(GONE.into());
-            }
+            let a = editable(db, caller, agent)?;
             let resume = query == "resumeInputs";
             if resume {
                 runner.allowed(db, user, &a)?
@@ -394,10 +396,7 @@ pub fn write(
             } else {
                 get("id")
             };
-            let (mut a, permission, archived, _) = header(db, caller, agent, "")?;
-            if permission != "owner" || archived || a["role"] != "main" || lifecycle::imported(&a) {
-                return Err(GONE.into());
-            }
+            let mut a = editable(db, caller, agent)?;
             match query.as_str() {
                 "renameAgent" => {
                     a["name"] = config::display_name(get("name"))
@@ -426,7 +425,7 @@ pub fn write(
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
                     if a["nativeEndpoint"] != runner.destination() {
-                        if a["providerId"]!="native" || a["modelId"]!="" || db.query_row(
+                        if a["modelId"] != "" || db.query_row(
                             "SELECT EXISTS(SELECT 1 FROM transcript WHERE parent_id=?1 UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1)",
                             [agent],|r|r.get::<_,bool>(0))?{
                             return Err("Das ursprüngliche Modell ist nicht verbunden.".into())

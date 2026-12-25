@@ -125,8 +125,16 @@ fn usage_panel(data: Value) {
     let body = panel(tr("Verbrauch und Diagnose"));
     let totals = &data["usageSummary"];
     let number = |key: &str| totals[key].as_f64().unwrap_or(0.);
+    let requests = number("requestCount");
+    let tokens = |key: &str, unknown: &str| {
+        if number(unknown) == requests && number(key) == 0. {
+            tr("Nicht gemeldet").to_owned()
+        } else {
+            format!("{} Tokens", number(key))
+        }
+    };
     let cost = |key: &str| {
-        if number("requestCount") == number("unknownPrices") {
+        if requests == number("unknownPrices") {
             return tr("Nicht gemeldet").to_owned();
         }
         format!(
@@ -141,9 +149,9 @@ fn usage_panel(data: Value) {
     };
     let metrics = append(&body, "dl", "");
     for (name, value) in [
-        (tr("Anfragen"), number("requestCount").to_string()),
-        (tr("Eingabe"), format!("{} Tokens", number("inputTokens"))),
-        (tr("Ausgabe"), format!("{} Tokens", number("outputTokens"))),
+        (tr("Anfragen"), requests.to_string()),
+        (tr("Eingabe"), tokens("inputTokens", "unknownTokenCounts")),
+        (tr("Ausgabe"), tokens("outputTokens", "unknownTokenCounts")),
         (tr("Kosten"), cost("realCost")),
         (tr("Vergleichskosten"), cost("fictionalCost")),
         (
@@ -159,7 +167,7 @@ fn usage_panel(data: Value) {
         ),
         (
             tr("Cache geschrieben"),
-            format!("{} Tokens", number("cacheWriteTokens")),
+            tokens("cacheWriteTokens", "unknownCacheWrites"),
         ),
     ] {
         append(&metrics, "dt", name);
@@ -170,12 +178,14 @@ fn usage_panel(data: Value) {
         ("unknownTokenCounts", tr("genaue Tokenzahlen")),
         ("unknownCacheWrites", tr("Cache-Schreibdaten")),
     ] {
-        if number(key) > 0. {
-            append(
-                &body,
-                "p",
-                &fill(tr("Bei {} Anfragen fehlen {}."), &[&number(key), &label]),
-            );
+        let missing = number(key);
+        if missing > 0. && missing < requests {
+            let note = if missing == 1. {
+                fill(tr("Bei einer Anfrage fehlen {}."), &[&label])
+            } else {
+                fill(tr("Bei {} Anfragen fehlen {}."), &[&missing, &label])
+            };
+            append(&body, "p", &note);
         }
     }
     append(&body, "h2", tr("Letzte Modellrunden"));

@@ -105,6 +105,7 @@ pub fn keys(store: &mut Store, owner: &str, agent: &str, compatible: bool) -> Re
         let secret = match get(store, &[])? {
             Some(saved) => saved,
             None if compat && !compatible => return Ok(String::new()),
+            None if lifecycle::imported(&a) => return Err(chat::GONE.into()),
             None => get(store, &generate(compat)?)?.ok_or(chat::GONE)?,
         };
         public(&secret, compat)

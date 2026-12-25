@@ -55,14 +55,7 @@ async fn upload(
         let guard = app.store()?;
         let db = &guard.db;
         let user = app.require(db, &headers)?;
-        let (a, permission, archived, _) = chat::header(db, text(&user, "id"), &agent, "")?;
-        if permission != "owner"
-            || archived
-            || a["providerId"] != "native"
-            || !text(&a, "projectId").is_empty()
-        {
-            return Err(chat::GONE.into());
-        }
+        chat::editable(db, text(&user, "id"), &agent)?;
         let meta = store(db, &agent, &file, &name, &bytes)?;
         Ok(Json(meta).into_response())
     })

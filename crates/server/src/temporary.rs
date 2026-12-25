@@ -24,10 +24,7 @@ impl Access {
         let Some(agent) = &self.source else {
             return Ok(None);
         };
-        let (a, permission, archived, _) = chat::header(db, &self.account, agent, "")?;
-        if permission != "owner" || archived {
-            return Err(chat::GONE.into());
-        }
+        let a = chat::editable(db, &self.account, agent)?;
         app.turns.allowed(db, &user, &a)?;
         Ok(Some(a))
     }

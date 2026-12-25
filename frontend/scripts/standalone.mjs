@@ -34,6 +34,8 @@ execFileSync("python3", [
     chatOwnerId: "initial-admin",
     role: "main",
     name: "Historie",
+    // The historical provider name alone must never enable native writes.
+    providerId: "native",
     chatPinned: true,
   }),
   JSON.stringify({
@@ -433,6 +435,23 @@ try {
   expect(
     (await call("usageReport", { from: day(-400), to: day(1) })).ok(),
   ).toBe(false);
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await search.fill("/usage");
+  await search.press("Enter");
+  const metrics = page.locator("dialog[open] dl");
+  await expect(metrics).toContainText("11 Tokens");
+  await expect(metrics.locator("dd")).toHaveText([
+    "1",
+    "11 Tokens",
+    "5 Tokens",
+    "Nicht gemeldet",
+    "Nicht gemeldet",
+    "27 %",
+    "Nicht gemeldet",
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(metrics).toBeHidden();
   const receipt = (await chat()).messages[1].id;
   const input = {
     agentId: id,
@@ -491,6 +510,18 @@ try {
       headers: { Origin: baseURL, "X-Zentrale-Account": account },
     });
   expect((await upload(payload, "wrong")).status()).toBe(401);
+  expect((await call("conversationKeys", { id: "imported" })).ok()).toBe(false);
+  expect(
+    (
+      await context.request.post(
+        "/attachments/imported/example?name=example.txt",
+        {
+          data: Buffer.from(payload),
+          headers: { Origin: baseURL, "X-Zentrale-Account": "initial-admin" },
+        },
+      )
+    ).ok(),
+  ).toBe(false);
   expect((await upload(payload)).ok()).toBe(true);
   expect((await upload(payload)).ok()).toBe(true);
   expect((await upload("changed")).ok()).toBe(false);
