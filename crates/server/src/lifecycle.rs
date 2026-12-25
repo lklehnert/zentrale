@@ -242,6 +242,7 @@ pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bo
         return Err("Die Unterhaltung läuft noch.".into());
     }
     for cmd in [
+        "UPDATE usage_ledger SET parent_id='' WHERE parent_id=?",
         "DELETE FROM transcript WHERE parent_id=?",
         "DELETE FROM work_queue WHERE parent_id=?",
         "DELETE FROM runtime WHERE parent_id=?",

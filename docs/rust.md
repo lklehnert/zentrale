@@ -95,12 +95,26 @@ saved. Administrators can select models from this endpoint's configured
 catalog. A release applies to every supported reasoning level. A personal
 default may only use a released model. The reviewer preference follows the
 conversation model at low effort unless overridden. The actual agent tool
-reviewer is still pending integration.
+reviewer is still pending integration. Every account can change its personal
+defaults in Settings.
 
 Removing a model from the release list interrupts active requests. The queue
 records a blocked instruction so its owner can choose a different released
 model and resume without duplicating the user message. The browser test
 checks this with two models and two accounts.
+
+## Usage
+
+Use `/usage` for conversation totals. Administrators can filter the usage
+report by account and date in UTC. The server counts completed regular model
+requests, including successful tool calls and each Humanizer passage. It
+keeps counters, elapsed time including retries, reasoning level and attribution.
+It records no request or reply text in the ledger.
+Deleting a conversation removes its link to these totals. Private and side
+sessions leave no usage entries. Missing counts and prices are marked as
+unknown. Imported prices remain visible. Providers may bill interrupted
+requests, so these totals cannot replace a provider invoice. Accounts with
+monthly limits stay blocked until budget enforcement is available.
 
 ## Model tools
 
@@ -170,7 +184,7 @@ confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
 Private VMs, managed providers and TEE sessions, hosted GPU jobs, repository
-and remote machine operations, external services and accounting still need
+and remote machine operations, external services, billing and budget limits still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

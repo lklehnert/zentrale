@@ -1,30 +1,15 @@
 //! Prices are per million tokens. The same tariff drives reservations and
 //! settlement. A long cache write is a subset of the writes, themselves input.
-use serde_json::{json, Value};
-
-pub fn queries() -> Value {
-    let source = "SELECT id,parent_id,data,created_at FROM usage_ledger";
-    let range = "WHERE kind='usage' AND created_at>=:from_day AND created_at<:to_day";
-    let query = |window: String, result: &str| {
-        format!(
-            "WITH usage_window AS ({window}), attributed AS ({})\n{result}",
-            include_str!("usage/attributed.sql")
-        )
-    };
-    let report = include_str!("usage/report.sql");
-    let account = |condition: &str| {
-        format!("{source} INDEXED BY account_usage_day {range} AND billed_to {condition}")
-    };
-    json!({
-        "save":include_str!("usage/save.sql"),"summary":include_str!("usage/summary.sql"),
-        "report":query(format!("{source} {range}"),report),
-        "shared":query(format!("{source} INDEXED BY resource_usage_provider_day {range} AND provider_id IN
-            (SELECT id FROM model_catalog WHERE kind='provider' AND coalesce(owner_id,'')='')"),report),
-        "monthly":query(format!("{} UNION ALL {}",account("=:user_filter"),account("IS NULL")),include_str!("usage/monthly.sql")),
-        "detach":query(format!("{source} WHERE kind='usage' AND parent_id IN @ids@ LIMIT ?"),include_str!("usage/detach.sql"))
-            .replace("attributed AS (","attributed AS MATERIALIZED ("),
-    })
-}
+pub const SUMMARY: &str = include_str!("usage/summary.sql");
+pub const REPORT: &str = concat!(
+    "WITH usage_window AS (
+        SELECT id,parent_id,data,created_at FROM usage_ledger
+        WHERE kind='usage' AND created_at>=:from_day AND created_at<:to_day
+    ), attributed AS (",
+    include_str!("usage/attributed.sql"),
+    ")\n",
+    include_str!("usage/report.sql")
+);
 
 const MILLION: f64 = 1_000_000.0;
 

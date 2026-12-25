@@ -9,6 +9,7 @@ mod oidc;
 mod temporary;
 mod tools;
 mod turns;
+mod usage;
 mod vpn;
 
 use axum::{

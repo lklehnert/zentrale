@@ -372,10 +372,14 @@ impl Session {
                                         Update::Resuming=>return Ok(())
                                     };
                                     tx.send(frame).map_err(|_|Error::Session)
-                                }, |activity| std::future::ready(activity.private_frames().and_then(|frames|{
-                                    for frame in frames{tx.send(frame).map_err(|_|Error::Session)?;}
-                                    Ok(true)
-                                }))).await
+                                }, |entry| std::future::ready(match entry {
+                                    turns::Record::Tool(activity) => activity.private_frames().and_then(|frames|{
+                                        for frame in frames{tx.send(frame).map_err(|_|Error::Session)?;}
+                                        Ok(true)
+                                    }),
+                                    // Neither private chats nor side questions write a ledger.
+                                    _ => Ok(true),
+                                })).await
                             }));
                         }
                     }

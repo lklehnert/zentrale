@@ -25,6 +25,7 @@ execFileSync("python3", [
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("tool_activity","a","imported",sys.argv[5]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("project","shared","",sys.argv[6]))',
     'for key in ["one","two"]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent",key,"shared",sys.argv[7].replace("KEY",key)))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("inference_trace","trace","imported",sys.argv[8]))',
     "db.commit()",
   ].join("\n"),
   old,
@@ -56,6 +57,12 @@ execFileSync("python3", [
   }),
   JSON.stringify({ id: "shared", ownerId: "initial-admin", name: "Legacy" }),
   JSON.stringify({ id: "KEY", role: "main", projectId: "shared", name: "KEY" }),
+  JSON.stringify({
+    agentId: "imported",
+    outcome: "failed",
+    wire: "hidden",
+    attempts: [{ number: 1, outcome: "interrupted", wire: "hidden" }],
+  }),
 ]);
 const original = readFileSync(old);
 execFileSync(binary, ["-migrate-from", old, "-db", file]);
@@ -140,7 +147,18 @@ const provider = createServer(async (req, res) => {
   }
   res.write(delta("Erster Teil"));
   await sleep(input.messages.at(-1).content === "warten" ? 3000 : 350);
-  res.end(delta(" und zweiter Teil", "stop") + "data: [DONE]\n\n");
+  const counts = {
+    prompt_tokens: 11,
+    completion_tokens: 5,
+    prompt_tokens_details: { cached_tokens: 3 },
+    content: "hidden usage field",
+  };
+  res.end(
+    delta(" und zweiter Teil", "stop") +
+      "data: " +
+      JSON.stringify({ choices: [], usage: counts }) +
+      "\n\ndata: [DONE]\n\n",
+  );
 });
 provider.listen(0, "127.0.0.1");
 await once(provider, "listening");
@@ -243,6 +261,15 @@ try {
   });
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
+  expect(
+    (await api("usageSummary", { id: "imported" })).inferenceTraces,
+  ).toEqual([
+    expect.objectContaining({
+      outcome: "failed",
+      attemptCount: 1,
+      attempts: [{ number: 1, outcome: "interrupted" }],
+    }),
+  ]);
   expect(imported.conversation.messages[0].content).toBe("vor dem Import");
   expect(imported.conversation.messages[0]).not.toHaveProperty("wire");
   expect(imported.conversation.messages[0]).not.toHaveProperty("attachments");
@@ -367,6 +394,45 @@ try {
     model: secondModel.modelId,
     reasoning_effort: "high",
   });
+  expect(requests[1].stream_options.include_usage).toBe(true);
+  const usage = async (id) => (await api("usageSummary", { id })).usageSummary;
+  const day = (offset) =>
+    new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const range = { from: day(-1), to: day(1) };
+  const report = async (filter = {}) =>
+    (await api("usageReport", { ...range, ...filter })).usageReport;
+  expect(await usage(id)).toMatchObject({
+    requestCount: 1,
+    inputTokens: 11,
+    outputTokens: 5,
+    cacheReadTokens: 3,
+    unknownPrices: 1,
+    unknownTokenCounts: 0,
+  });
+  const { inferenceTraces } = await api("usageSummary", { id });
+  expect(inferenceTraces).toEqual([
+    expect.objectContaining({
+      attemptCount: 2,
+      reasoningLevel: "high",
+      tokensKnown: true,
+      outputTokens: 5,
+    }),
+  ]);
+  expect(inferenceTraces[0].durationMillis).toBeGreaterThanOrEqual(1000);
+  expect(JSON.stringify(inferenceTraces)).not.toContain("hidden usage field");
+  expect(await report()).toEqual([
+    expect.objectContaining({
+      requestCount: 1,
+      uncachedTokens: 8,
+      modelId: secondModel.modelId,
+      userId: "initial-admin",
+      purpose: "chat",
+    }),
+  ]);
+  expect(await report({ userId: "missing" })).toEqual([]);
+  expect(
+    (await call("usageReport", { from: day(-400), to: day(1) })).ok(),
+  ).toBe(false);
   const receipt = (await chat()).messages[1].id;
   const input = {
     agentId: id,
@@ -449,6 +515,7 @@ try {
     Buffer.from(snapshot.attachments[id].example, "base64").toString(),
   ).toBe(payload);
 
+  const beforeSide = await usage(id);
   const side = await page.evaluate(async (id) => {
     const endpoint = (path) => location.origin.replace(/^http/, "ws") + path;
     const closed = await new Promise((resolve, reject) => {
@@ -502,6 +569,7 @@ try {
   expect(JSON.stringify(requests.at(-1))).not.toContain("Hello, résumé");
   expect((await chat()).messages).toHaveLength(9);
   expect((await call("graphql")).ok()).toBe(false);
+  expect(await usage(id)).toEqual(beforeSide);
   expect((await context.request.get("/graphql")).status()).toBe(404);
   const fork = { id, message: "attachment" };
   for (const invalid of [
@@ -745,6 +813,16 @@ try {
   expect(JSON.stringify(requests.slice(countTools + 4))).not.toContain(
     "nicht freigegeben",
   );
+  const measured = await report();
+  expect(measured.filter((r) => r.purpose === "humanizer")).toEqual([
+    expect.objectContaining({
+      modelId: secondModel.modelId,
+      requestCount: 1,
+      unknownTokenCounts: 1,
+      unknownPrices: 1,
+    }),
+  ]);
+  expect(JSON.stringify(measured)).not.toContain("hidden usage field");
   await api("setHumanizer", { choice: {} });
   // This request exceeds curl's config line length limit.
   const length = 11 * 1024 * 1024;
@@ -888,6 +966,8 @@ try {
     ).toBe(false);
   }
   expect((await call("conversation", { id: resumed })).ok()).toBe(false);
+  expect((await call("usageReport", range)).ok()).toBe(false);
+  expect((await call("usageSummary", { id })).ok()).toBe(false);
   expect((await call("setHumanizer", humanizer)).ok()).toBe(false);
   expect((await context.request.get(deliveredUrl)).ok()).toBe(false);
   expect((await api("shortChatMemory")).shortChatMemory.entries).toEqual([]);

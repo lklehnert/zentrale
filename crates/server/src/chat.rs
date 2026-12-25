@@ -130,6 +130,11 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let id = text(args, "id");
     let query = request.query.as_str();
     let data = match query {
+        "usageSummary" => usage::summary(db, caller, id)?,
+        "usageReport" => {
+            admin(user)?;
+            usage::report(db, args)?
+        }
         "shortChatMemory" => json!({query:accounts::memory(db,caller)?}),
         "conversationBranches" => json!({query:lifecycle::branches(db,caller,id)?}),
         "sidebar" => json!({"chats":rows(db,&sql::SIDEBAR,[caller])?}),

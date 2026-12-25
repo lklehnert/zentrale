@@ -174,7 +174,8 @@ pub struct Completion {
 }
 impl Completion {
     pub fn new(model: &str, level: &str, history: Vec<Value>, vpn: bool, private: bool) -> Self {
-        let mut body = json!({"model":model,"stream":true,"messages":history});
+        let mut body = json!({"model":model,"stream":true,"messages":history,
+            "stream_options":{"include_usage":true}});
         if !matches!(level, "" | "default") {
             body["reasoning_effort"] = level.into();
         }
@@ -344,17 +345,9 @@ async fn run(
                 }
                 Ok(())
             },
-            |activity| {
+            |entry| {
                 let (app, agent, model) = (app.clone(), agent.to_owned(), humanizer.clone());
-                blocking(move || {
-                    record(
-                        &app,
-                        &agent,
-                        &id()?,
-                        Record::Tool(activity),
-                        model.as_deref(),
-                    )
-                })
+                blocking(move || record(&app, &agent, &id()?, entry, model.as_deref()))
             },
         );
         tokio::pin!(request);
@@ -410,7 +403,8 @@ fn access(app: &Service, db: &Connection, agent: &str, humanizer: Option<&str>) 
     Ok(())
 }
 
-enum Record {
+pub enum Record {
+    Usage(Value),
     Tool(tools::Activity),
     Final(Option<String>),
 }
@@ -434,6 +428,12 @@ fn record(
     let at = timestamp(&tx)?;
     let mut message = json!({"id":response,"agentId":agent,"createdAt":iso(&at)});
     match entry {
+        Record::Usage(entry) => {
+            usage::save(&tx, agent, response, entry, &at)?;
+            tx.commit()?;
+            app.changed.send_replace(());
+            return Ok(true);
+        }
         Record::Tool(activity) => activity.attach(&tx, agent, &mut message)?,
         Record::Final(None) => {
             return Err(
@@ -481,11 +481,11 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     runner: &Runner,
     mut request: Completion,
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
-    mut record: impl FnMut(tools::Activity) -> F,
+    mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
     let mut used = std::collections::HashSet::new();
     loop {
-        let Some(step) = retry(runner, &request, &mut notify).await? else {
+        let Some(step) = retry(runner, &request, "chat", &mut notify, &mut record).await? else {
             return Ok(None);
         };
         let call = match step {
@@ -508,10 +508,16 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                         json!({"role":"user","content":passage}),
                     ];
                     let rewrite = Completion::new(model, "", messages, request.vpn, false);
-                    let Some(Step::Text(text)) = retry(runner, &rewrite, |event| match event {
-                        Update::Preview(_) => Ok(()),
-                        signal => notify(signal),
-                    })
+                    let Some(Step::Text(text)) = retry(
+                        runner,
+                        &rewrite,
+                        "humanizer",
+                        |event| match event {
+                            Update::Preview(_) => Ok(()),
+                            signal => notify(signal),
+                        },
+                        &mut record,
+                    )
                     .await?
                     else {
                         return Ok(None);
@@ -521,7 +527,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 tools::Activity::rewritten(results)
             }
         };
-        if !record(activity).await? {
+        if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
         let messages = request.body["messages"]
@@ -546,11 +552,14 @@ enum Step {
     Call(tools::Call),
 }
 
-async fn retry(
+async fn retry<F: Future<Output = Result<bool>>>(
     runner: &Runner,
     request: &Completion,
+    purpose: &str,
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
+    record: &mut impl FnMut(Record) -> F,
 ) -> Result<Option<Step>> {
+    let started = tokio::time::Instant::now();
     for attempt in 0..=RETRY_SECONDS.len() {
         if request.vpn && !vpn::available(request.private).await {
             return Ok(None);
@@ -558,8 +567,15 @@ async fn retry(
         if attempt > 0 {
             notify(Update::Resuming)?
         }
-        if let Ok(reply) = stream(runner, request, |body| notify(Update::Preview(body))).await {
-            return Ok(Some(reply));
+        if let Ok((step, mut counters)) = stream(runner, request, purpose, |body| {
+            notify(Update::Preview(body))
+        })
+        .await
+        {
+            counters["durationMillis"] = (started.elapsed().as_millis() as u64).into();
+            counters["attemptCount"] = (attempt + 1).into();
+            counters["reasoningLevel"] = request.body["reasoning_effort"].clone();
+            return Ok(record(Record::Usage(counters)).await?.then_some(step));
         }
         notify(Update::Retry)?;
         let Some(delay) = RETRY_SECONDS.get(attempt) else {
@@ -576,8 +592,9 @@ async fn retry(
 async fn stream(
     runner: &Runner,
     request: &Completion,
+    purpose: &str,
     mut preview: impl FnMut(&str) -> Result<()>,
-) -> std::io::Result<Step> {
+) -> std::io::Result<(Step, Value)> {
     use std::io::Error;
     let bad = || Error::other("incomplete model response");
     let body = &request.body;
@@ -647,17 +664,18 @@ async fn stream(
             if reply["truncated"] == true || (line.is_none() && !child.wait().await?.success()) {
                 return Err(bad());
             }
+            let counters = usage::counters(&body["model"], purpose, &reply);
             if reply["unexpectedToolCall"] == true {
                 let function = stream.take_function().ok_or_else(bad)?;
                 return tools::Call::parse(function, &body["tools"])
-                    .map(Step::Call)
+                    .map(|call| (Step::Call(call), counters))
                     .ok_or_else(bad);
             }
             let text = text(&reply, "text");
             if text.trim().is_empty() {
                 return Err(bad());
             }
-            return Ok(Step::Text(text.to_owned()));
+            return Ok((Step::Text(text.to_owned()), counters));
         }
         if line.is_none() {
             return Err(bad());

@@ -126,6 +126,9 @@ fn usage_panel(data: Value) {
     let totals = &data["usageSummary"];
     let number = |key: &str| totals[key].as_f64().unwrap_or(0.);
     let cost = |key: &str| {
+        if number("requestCount") == number("unknownPrices") {
+            return tr("Nicht gemeldet").to_owned();
+        }
         format!(
             "{}{:.4} USD",
             if totals["estimated"] == true {
@@ -184,7 +187,7 @@ fn usage_panel(data: Value) {
         &body,
         "p",
         tr(
-            "Die Kontextanteile sind Schätzungen. Auch fehlgeschlagene Versuche können Kosten verursachen.",
+            "Gezählt werden abgeschlossene Modellanfragen. Auch abgebrochene und fehlgeschlagene Versuche können Kosten verursachen.",
         ),
     );
     for r in rows(&data, "inferenceTraces") {
@@ -195,14 +198,24 @@ fn usage_panel(data: Value) {
                 text(r, "modelId"),
                 text(r, "purpose"),
                 r["durationMillis"],
-                text(r, "outcome")
+                if r["outcome"] == "completed" {
+                    tr("Erfolgreich")
+                } else {
+                    text(r, "outcome")
+                }
             ),
             false,
         );
         append(
             &group,
             "p",
-            &format!("{} · {}", text(r, "createdAt"), text(r, "reasoningLevel")),
+            format!(
+                "{} · {} · {}",
+                text(r, "createdAt"),
+                fill(tr("Versuche insgesamt · {}"), &[&r["attemptCount"]]),
+                text(r, "reasoningLevel")
+            )
+            .trim_end_matches(" · "),
         );
         if r["tokensKnown"] == true {
             append(
@@ -221,31 +234,33 @@ fn usage_panel(data: Value) {
                 &fill(tr("{} Tokens aus dem Cache"), &[&r["cachedTokens"]]),
             );
         }
-        append(
-            &group,
-            "p",
-            &fill(
-                tr("Kontext · System {} · Werkzeuge {} · Verlauf {} · Laufzeit {}"),
-                &[
-                    &r["estimatedSystemTokens"],
-                    &r["estimatedToolTokens"],
-                    &r["estimatedConversationTokens"],
-                    &r["estimatedRuntimeTokens"],
-                ],
-            ),
-        );
-        append(
-            &group,
-            "p",
-            &fill(
-                tr("{} von {} Nachrichten unverändert · {}"),
-                &[
-                    &r["sharedMessages"],
-                    &r["messageCount"],
-                    &text(r, "prefixChange"),
-                ],
-            ),
-        );
+        if r["estimatedSystemTokens"].is_number() {
+            append(
+                &group,
+                "p",
+                &fill(
+                    tr("Kontext · System {} · Werkzeuge {} · Verlauf {} · Laufzeit {}"),
+                    &[
+                        &r["estimatedSystemTokens"],
+                        &r["estimatedToolTokens"],
+                        &r["estimatedConversationTokens"],
+                        &r["estimatedRuntimeTokens"],
+                    ],
+                ),
+            );
+            append(
+                &group,
+                "p",
+                &fill(
+                    tr("{} von {} Nachrichten unverändert · {}"),
+                    &[
+                        &r["sharedMessages"],
+                        &r["messageCount"],
+                        &text(r, "prefixChange"),
+                    ],
+                ),
+            );
+        }
         for a in rows(r, "attempts") {
             append(
                 &group,
