@@ -72,6 +72,9 @@ impl Workspace {
             ),
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
+            Command("/new", "Neue Unterhaltung mit Kontext", |w| {
+                create::open(json!(w.chat.agent.as_ref().map(|a| &a.project_id)), false)
+            }),
         ]);
         if self.account["role"] == "admin" {
             commands.push(Command("/report", "Verbrauch aller Konten", |_| {

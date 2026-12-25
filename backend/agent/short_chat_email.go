@@ -124,7 +124,7 @@ func (engine *Engine) acceptShortChatEmail(config shortChatEmailConfig, id strin
 	if err != nil {
 		return err
 	}
-	chat := newShortChat(owner.ID, defaultShortChatName, false, domain.ModelChoice{})
+	chat := ConversationOptions{}.agent(owner.ID)
 	receipt := shortChatEmail{
 		ID: id, Scope: config.scope(), ChatID: chat.ID, OwnerID: owner.ID,
 		From: msg.From, Subject: msg.Subject, MessageID: msg.ID, AuthService: config.AuthService,

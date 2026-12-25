@@ -18,7 +18,7 @@ func addTestChatUser(t *testing.T, engine *Engine, name string) string {
 
 func createTestShortChat(t *testing.T, engine *Engine, ownerID string) domain.Agent {
 	t.Helper()
-	chat, err := engine.CreateShortChat(ownerID, "Test short chat")
+	chat, err := engine.CreateConversation(ownerID, ConversationOptions{Name: "Test short chat"})
 	if err != nil {
 		t.Fatal(err)
 	}

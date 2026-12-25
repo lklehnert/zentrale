@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"unicode/utf8"
@@ -8,10 +9,84 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
-func (engine *Engine) RenameAgent(agentID, name string) error {
-	name = strings.TrimSpace(name)
+type ConversationOptions struct {
+	Name, WorkspaceID string
+	Choice            domain.ModelChoice
+	Sources           []domain.TaskSource
+	SeparateWorktree  bool
+}
+
+func (opts ConversationOptions) agent(user string) domain.Agent {
+	name := strings.TrimSpace(opts.Name)
+	chat := domain.Agent{
+		ID: NewID(), Role: "main", Status: "idle", Name: name, ProjectID: opts.WorkspaceID,
+		ProviderID: opts.Choice.ProviderID, ModelID: opts.Choice.ModelID, ReasoningLevel: opts.Choice.ReasoningLevel,
+		TaskSources: opts.Sources,
+	}
+	if chat.ProjectID == "" {
+		chat.ChatOwnerID, chat.ChatNamed = user, name != ""
+	} else if opts.SeparateWorktree {
+		chat.TaskWorktreeID = chat.ID
+	}
+	if name == "" {
+		chat.Name = defaultShortChatName
+	}
+	return chat
+}
+
+// The default is an independent conversation. Reusing an imported directory
+// requires write access to every chat on that disk, even for an administrator.
+func (engine *Engine) CreateConversation(user string, opts ConversationOptions) (domain.Agent, error) {
+	engine.configMu.Lock()
+	defer engine.configMu.Unlock()
+	owner := user
+	if opts.WorkspaceID != "" {
+		if err := engine.projectEnvironmentAvailable(opts.WorkspaceID); err != nil {
+			return domain.Agent{}, err
+		}
+		workspace, access, _, err := engine.Store.WorkspaceForUser(user, opts.WorkspaceID, false)
+		if err != nil || !access.CanWrite() {
+			return domain.Agent{}, errConversationUnavailable
+		}
+		owner = workspace.Owner()
+	} else if opts.SeparateWorktree {
+		return domain.Agent{}, errors.New("a separate worktree requires a shared checkout")
+	}
+	if opts.Choice != (domain.ModelChoice{}) && (opts.Choice.ProviderID == "" || opts.Choice.ModelID == "") {
+		return domain.Agent{}, errors.New("select a model")
+	}
+	if opts.WorkspaceID != "" || opts.Choice != (domain.ModelChoice{}) {
+		choice, err := engine.resolveChoiceWithDefaults(owner, opts.Choice, "main", owner == user)
+		if err != nil {
+			return domain.Agent{}, err
+		}
+		opts.Choice = choice
+	}
+	chat := opts.agent(user)
+	if err := validateConversationName(chat.Name); err != nil {
+		return domain.Agent{}, err
+	}
+	if err := engine.Store.InsertConversation(user, owner, chat); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errConversationUnavailable
+		}
+		return domain.Agent{}, err
+	}
+	engine.Emit("agent", chat.ID, chat)
+	return chat, nil
+}
+
+func validateConversationName(name string) error {
 	if name == "" || utf8.RuneCountInString(name) > 200 || strings.ContainsAny(name, "\x00\r\n") {
 		return errors.New("conversation name must contain 1–200 characters without line breaks")
+	}
+	return nil
+}
+
+func (engine *Engine) RenameAgent(agentID, name string) error {
+	name = strings.TrimSpace(name)
+	if err := validateConversationName(name); err != nil {
+		return err
 	}
 
 	engine.configMu.Lock()

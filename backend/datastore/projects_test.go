@@ -457,6 +457,73 @@ func TestGrantUpgradePreservesIndividualRevocation(t *testing.T) {
 	}
 }
 
+func TestInsertConversationChecksTheLiveGrantsAtPublication(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, id := range []string{"owner", "editor", "outside"} {
+		if err := store.InsertAccount(Account{User: domain.User{ID: id, Username: id, Role: "user"}, PasswordHash: "fixture"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(kind, id string, item any) {
+		t.Helper()
+		if err := store.Save(kind, id, "", item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := domain.Project{ID: "disk", OwnerID: "owner"}
+	save("project", p.ID, p)
+	save("provider", "personal", domain.Provider{ID: "personal", OwnerID: p.OwnerID})
+	chat := domain.Agent{ProjectID: p.ID, ID: "first", Role: "main", Status: "idle", ProviderID: "personal", ModelID: "enabled"}
+	insert := func(who string, ok bool) {
+		t.Helper()
+		err := store.InsertConversation(who, "owner", chat)
+		if (err == nil) != ok || (!ok && !errors.Is(err, sql.ErrNoRows)) {
+			t.Fatalf("insert %q as %q: %v, want success=%v", chat.ID, who, err, ok)
+		}
+	}
+	insert("owner", true)
+	if err := store.InsertConversation("owner", "owner", chat); err == nil {
+		t.Fatal("overwrote a conversation")
+	}
+	share := func(permission string) {
+		t.Helper()
+		if err := store.ShareConversation("first", "owner", "editor", permission, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat.ID = "next"
+	share("editor")
+	insert("outside", false)
+	chat.ModelID = "unshared"
+	insert("editor", false)
+	chat.ModelID = "enabled"
+	share("reader")
+	insert("editor", false)
+	share("editor")
+	insert("editor", true)
+	chat.ID = "third"
+	share("")
+	insert("editor", false)
+	p.Archived = true
+	save("project", p.ID, p)
+	insert("owner", false)
+	p.Archived, p.OwnerID = false, "outside"
+	save("project", p.ID, p)
+	insert("outside", false) // stale original owner, even for the new owner
+	chat.ProjectID, chat.ChatOwnerID = "", "owner"
+	insert("outside", false)
+	insert("owner", true)
+	chat.ID = "fourth"
+	if _, err := store.db.Exec("UPDATE users SET disabled=1 WHERE id='owner'"); err != nil {
+		t.Fatal(err)
+	}
+	insert("owner", false)
+}
+
 func TestSharedEnvironmentRequiresAllConversationGrants(t *testing.T) {
 	store, err := Open("")
 	if err != nil {

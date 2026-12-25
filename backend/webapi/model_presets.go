@@ -90,37 +90,30 @@ func (server *Server) selectableModelPresets(user domain.User) ([]domain.ModelCh
 	return presets, nil
 }
 
-func (server *Server) requireSelectableModel(user domain.User, projectID string, choices ...domain.ModelChoice) error {
-	presets, err := server.selectableModelPresets(user)
-	if err != nil {
-		return err
+func (server *Server) requireSelectableModel(user domain.User, workspace string, choice domain.ModelChoice) error {
+	if choice == (domain.ModelChoice{}) {
+		return nil
 	}
-	owner, err := server.modelCatalogOwner(user, projectID)
-	if err != nil {
-		return err
+	var provider domain.Provider
+	if err := server.Store.LoadFields("provider", choice.ProviderID, &provider, []string{"ownerId"}); err != nil {
+		return errResourceUnavailable
 	}
-	for _, choice := range choices {
-		if choice == (domain.ModelChoice{}) {
-			continue
-		}
-		var provider domain.Provider
-		if err := server.Store.LoadFields("provider", choice.ProviderID, &provider, []string{"ownerId"}); err != nil {
-			return errResourceUnavailable
-		}
-		if provider.OwnerID != "" {
-			if provider.OwnerID != owner {
-				return errResourceUnavailable
-			}
-			if provider.OwnerID != user.ID {
-				if err := server.requireProjectModel(projectID, choice.ProviderID, choice.ModelID); err != nil {
-					return err
-				}
-			}
-			continue
+	if provider.OwnerID == "" {
+		presets, err := server.selectableModelPresets(user)
+		if err != nil {
+			return err
 		}
 		if presets != nil && !agent.Released(presets, choice) {
 			return errors.New("select a released model")
 		}
+		return nil
+	}
+	owner, err := server.modelCatalogOwner(user, workspace)
+	if err != nil || provider.OwnerID != owner {
+		return errResourceUnavailable
+	}
+	if owner != user.ID {
+		return server.requireProjectModel(workspace, choice.ProviderID, choice.ModelID)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
@@ -90,7 +91,7 @@ func TestSideSocketUsesChatOwnerAndCurrentVPNWithoutStartingWork(t *testing.T) {
 	if err := engine.SaveModelPresetPolicy(domain.ModelPresetPolicy{Presets: []domain.ModelChoice{choice}, Defaults: domain.ModelDefaults{Main: choice}}); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := engine.CreateShortChatWithModel(domain.InitialUserID, "chat", choice)
+	chat, err := engine.CreateConversation(domain.InitialUserID, agent.ConversationOptions{Name: "chat", Choice: choice})
 	if err != nil {
 		t.Fatal(err)
 	}

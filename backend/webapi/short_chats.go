@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
+	"github.com/lklehnert/zentrale/gitforge"
 )
 
 func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields) {
@@ -109,11 +111,14 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 			return err == nil, err
 		}),
 	}
-	mutations["createShortChat"] = &graphql.Field{
+	mutations["createConversation"] = &graphql.Field{
 		Type: chatType,
 		Args: graphql.FieldConfigArgument{
-			"name":   {Type: graphql.String, DefaultValue: ""},
-			"choice": {Type: builder.input(reflect.TypeFor[domain.ModelChoice]())},
+			"workspaceId":      {Type: graphql.String, DefaultValue: ""},
+			"githubUrl":        {Type: graphql.String, DefaultValue: ""},
+			"separateWorktree": {Type: graphql.Boolean, DefaultValue: false},
+			"name":             {Type: graphql.String, DefaultValue: ""},
+			"choice":           {Type: builder.input(reflect.TypeFor[domain.ModelChoice]())},
 		},
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			choice, err := convert[domain.ModelChoice](params.Args["choice"])
@@ -122,11 +127,26 @@ func (builder *schemaBuilder) shortChatFields(queries, mutations graphql.Fields)
 			}
 
 			user := state(params.Context).user
-			if err := server.requireSelectableModel(user, "", choice); err != nil {
+			opts := agent.ConversationOptions{Choice: choice}
+			opts.Name, _ = params.Args["name"].(string)
+			opts.WorkspaceID, _ = params.Args["workspaceId"].(string)
+			opts.SeparateWorktree, _ = params.Args["separateWorktree"].(bool)
+			if opts.WorkspaceID != "" {
+				if err := server.projectAccess(user, opts.WorkspaceID, true, false); err != nil {
+					return nil, err
+				}
+			}
+			if err := server.requireSelectableModel(user, opts.WorkspaceID, choice); err != nil {
 				return nil, err
 			}
-
-			chat, err := server.Engine.CreateShortChatWithModel(user.ID, params.Args["name"].(string), choice)
+			if raw, _ := params.Args["githubUrl"].(string); strings.TrimSpace(raw) != "" {
+				source, err := gitforge.FetchGitHubTaskSource(params.Context, raw)
+				if err != nil {
+					return nil, err
+				}
+				opts.Sources = []domain.TaskSource{source}
+			}
+			chat, err := server.Engine.CreateConversation(user.ID, opts)
 			return mapOf(chat), err
 		}),
 	}

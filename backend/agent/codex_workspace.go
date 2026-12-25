@@ -221,3 +221,10 @@ mv -f -- "$temporary" ` + remote.Quote(binary)
 	}
 	return binary, nil
 }
+
+func taskCheckoutPath(project domain.Project) string {
+	if len(project.RepositoryCheckoutPaths) == 1 {
+		return project.RepositoryCheckoutPaths[0]
+	}
+	return "."
+}

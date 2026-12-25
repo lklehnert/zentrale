@@ -14,6 +14,7 @@ import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | { mode: "create"; value: { workspaceId: string } }
   | { mode: "authenticate"; value: { setup: boolean } }
   | { mode: "rename"; value: { id: string; name: string } }
   | { mode: "metadata"; value: LanguageModel }

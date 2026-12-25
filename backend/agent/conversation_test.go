@@ -6,7 +6,6 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
@@ -99,12 +98,6 @@ func TestConversationRenameValidationAndUnicodeTitle(t *testing.T) {
 
 func TestShortChatAutomaticTitleHonorsExplicitDefaultName(t *testing.T) {
 	engine, _ := testEngine(t, nil)
-	owner := domain.User{ID: domain.InitialUserID, Username: "owner", Role: "admin"}
-	account := datastore.Account{User: owner, PasswordHash: "unused-test-password-hash"}
-	if created, err := engine.Store.BootstrapAccount(account, ""); err != nil || !created {
-		t.Fatalf("could not create short-chat owner: %v", err)
-	}
-
 	for _, tc := range []struct {
 		name string
 		want string
@@ -113,7 +106,7 @@ func TestShortChatAutomaticTitleHonorsExplicitDefaultName(t *testing.T) {
 		{defaultShortChatName, defaultShortChatName},
 		{"New conversation", "New conversation"},
 	} {
-		chat, err := engine.CreateShortChat(domain.InitialUserID, tc.name)
+		chat, err := engine.CreateConversation(domain.InitialUserID, ConversationOptions{Name: tc.name})
 		if err != nil {
 			t.Fatal(err)
 		}

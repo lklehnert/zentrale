@@ -31,7 +31,7 @@ import {
 } from "./preferences";
 import { Icon } from "./icons";
 import { useMediaQuery } from "./media";
-import { NewConversation } from "./new-conversation";
+import { RustDialog } from "./rust-dialog";
 import { newChatHref, SidebarChatHistory } from "./short-chats";
 import {
   canWriteSidebarProject,
@@ -397,7 +397,8 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
   const compact = useMediaQuery("(max-width: 1023px)");
   const [collapsed, setCollapsed] = useState(savedCollapsed);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [focusDraft, setFocusDraft] = useState(false);
+  const [compose, setCompose] = useState<"draft" | { workspaceId: string }>();
+  const focusDraft = compose === "draft";
   const [creatingIn, setCreatingIn] = useState<string>();
   const [appearance, setAppearance] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -439,7 +440,12 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!focusDraft || menuOpen || page !== "chats" || projectId) return;
+    if (
+      !compose ||
+      menuOpen ||
+      (compose === "draft" && (page !== "chats" || projectId))
+    )
+      return;
 
     // The mobile drawer retains its focus scope until its exit animation ends.
     let frame = requestAnimationFrame(function focusComposer() {
@@ -448,14 +454,18 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
         return;
       }
 
-      document
-        .querySelector<HTMLTextAreaElement>("[data-short-chat-draft] textarea")
-        ?.focus();
-      setFocusDraft(false);
+      if (compose === "draft")
+        document
+          .querySelector<HTMLTextAreaElement>(
+            "[data-short-chat-draft] textarea",
+          )
+          ?.focus();
+      else setCreatingIn(compose.workspaceId);
+      setCompose(undefined);
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [compact, focusDraft, menuOpen, page, projectId]);
+  }, [compact, compose, menuOpen, page, projectId]);
 
   function setPanelCollapsed(value: boolean) {
     setCollapsed(value);
@@ -496,7 +506,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           expand: () => {
             if (collapsed && !compact) setPanelCollapsed(false);
           },
-          newConversation: setCreatingIn,
+          newConversation: (workspaceId) => setCompose({ workspaceId }),
           preferences: () => setAppearance(true),
         }}
       >
@@ -532,7 +542,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
                   <Drawer.Body className="min-h-0 flex-1 overflow-hidden p-0">
                     <Navigation
                       onNavigate={() => setMenuOpen(false)}
-                      onCompose={() => setFocusDraft(true)}
+                      onCompose={() => setCompose("draft")}
                     />
                   </Drawer.Body>
                   {appearanceDialog}
@@ -545,7 +555,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
               aria-label={t("Hauptnavigation")}
               className="fixed inset-y-0 left-0 hidden w-[var(--sidebar-width)] border-r border-separator bg-background lg:block"
             >
-              <Navigation onCompose={() => setFocusDraft(true)} />
+              <Navigation onCompose={() => setCompose("draft")} />
             </aside>
           )}
           <div className="pr-[var(--side-drawer-width,0px)] lg:pl-[var(--sidebar-width)]">
@@ -564,9 +574,10 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         {creatingIn !== undefined && (
-          <NewConversation
+          <RustDialog
+            mode="create"
             key={creatingIn}
-            projectId={creatingIn}
+            value={{ workspaceId: creatingIn }}
             onClose={() => setCreatingIn(undefined)}
           />
         )}
@@ -582,7 +593,9 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
               icon: "plus",
               run: () => {
                 setMenuOpen(false);
-                setCreatingIn(page === "projects" ? projectId : "");
+                setCompose({
+                  workspaceId: page === "projects" ? projectId : "",
+                });
               },
             },
             {
@@ -592,7 +605,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
               run: () => {
                 location.hash = newChatHref;
                 setMenuOpen(false);
-                setFocusDraft(true);
+                setCompose("draft");
               },
             },
           ]}

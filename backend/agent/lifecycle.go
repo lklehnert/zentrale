@@ -4,67 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/providers"
 )
-
-func (engine *Engine) CreateProjectTaskFor(
-	userID, projectID, name string,
-	mainChoice domain.ModelChoice,
-	options ProjectTaskOptions,
-) (domain.Agent, error) {
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-
-	if err := engine.projectEnvironmentAvailable(projectID); err != nil {
-		return domain.Agent{}, err
-	}
-	if strings.TrimSpace(name) == "" {
-		return domain.Agent{}, errors.New("agent name is required")
-	}
-
-	var project domain.Project
-	if err := engine.Store.Load("project", projectID, &project); err != nil {
-		return domain.Agent{}, err
-	}
-	allowPrivateDefault := userID == "" || userID == project.Owner()
-	if !allowPrivateDefault && mainChoice.ProviderID != "" {
-		owner, err := engine.providerOwner(mainChoice.ProviderID)
-		if err != nil {
-			return domain.Agent{}, err
-		}
-		if owner != "" {
-			found, err := engine.Store.ProjectHasModel(projectID, mainChoice.ProviderID, mainChoice.ModelID)
-			if err != nil || !found {
-				return domain.Agent{}, errors.New("private model is not configured in this project")
-			}
-		}
-	}
-
-	mainChoice, err := engine.resolveChoiceWithDefaults(project.Owner(), mainChoice, "main", allowPrivateDefault)
-	if err != nil {
-		return domain.Agent{}, err
-	}
-	record := domain.Agent{
-		ID:             NewID(),
-		ProjectID:      projectID,
-		Name:           name,
-		Role:           "main",
-		Status:         "idle",
-		ProviderID:     mainChoice.ProviderID,
-		ModelID:        mainChoice.ModelID,
-		ReasoningLevel: mainChoice.ReasoningLevel,
-	}
-	record.TaskSources = options.TaskSources
-	if options.SeparateWorktree {
-		record.TaskWorktreeID = record.ID
-	}
-	return record, engine.saveAgent(record)
-}
 
 // Prompt accepts input durably before any network or sandbox preparation.
 func (engine *Engine) Prompt(agentID, text string) error {

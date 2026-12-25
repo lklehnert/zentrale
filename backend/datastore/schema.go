@@ -21,6 +21,7 @@ import (
 )
 
 type schemaPlan struct {
+	CreateConversation                                               string
 	PreviousPolicy, ModelProviders, Releases                         string
 	PublishModels, CatalogReady, Estimate                            string
 	KeyList, KeyUsage                                                string

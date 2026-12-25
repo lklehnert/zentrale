@@ -210,10 +210,10 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	existingWorkspace(t, admin, "private-work", bobID)
 	requireData(t, bob.query(t, createProject, map[string]any{"machine": machine["id"]}))
 
-	const createAgent = `mutation($project:String!,$model:ModelChoiceInput!){createAgent(projectId:$project,name:"Private model",main:$model,approver:$model){id providerId modelId}}`
+	const createConversation = `mutation($project:String!,$model:ModelChoiceInput!){createConversation(workspaceId:$project,name:"Private model",choice:$model){id providerId modelId}}`
 	vars = map[string]any{"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: model, ReasoningLevel: "high"}}
 	for _, account := range []*apiFixture{bob, admin} {
-		conversation := requireData(t, account.query(t, createAgent, vars))["createAgent"].(map[string]any)
+		conversation := requireData(t, account.query(t, createConversation, vars))["createConversation"].(map[string]any)
 		if account == bob {
 			requireData(t, bob.query(t, `mutation($id:String!){setConversationShare(agentId:$id,username:"alice",permission:"editor",related:true)}`, map[string]any{"id": conversation["id"]}))
 		}
@@ -223,7 +223,7 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	}
 	seedAccessibleProject(t, store, "unrelated")
 	vars["project"] = "unrelated"
-	rejectSettings(t, admin, createAgent, vars)
+	rejectSettings(t, admin, createConversation, vars)
 	rejectSettings(t, admin, `query($id:String!){models(providerId:$id){name}}`, map[string]any{"id": providerID})
 	// Only the linked account is visible through this shared workspace.
 	const options = `{modelProviders(projectId:"private-work"){id personal}}`
@@ -247,7 +247,7 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	if len(sharedModels) != 1 || sharedModels[0].(map[string]any)["id"] != model {
 		t.Fatal("collaborator should see only the configured project model", sharedModels)
 	}
-	rejectSettings(t, admin, createAgent, map[string]any{
+	rejectSettings(t, admin, createConversation, map[string]any{
 		"project": "private-work", "model": domain.ModelChoice{ProviderID: providerID, ModelID: "unshared-model"},
 	})
 	rejectSettings(t, admin, `mutation($id:String!){deleteResource(kind:"provider",id:$id)}`, map[string]any{"id": providerID})
@@ -455,7 +455,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 			t.Fatal("incorrect short chat defaults", data)
 		}
 	}
-	chat := requireData(t, admin.query(t, `mutation{createShortChat{name id}}`, nil))["createShortChat"].(map[string]any)
+	chat := requireData(t, admin.query(t, `mutation{createConversation{name id}}`, nil))["createConversation"].(map[string]any)
 	choices, err := admin.engine.ConversationModels(chat["id"].(string))
 	if err != nil || choices.Main != private || choices.Approver != private {
 		t.Fatalf("short chat did not use personal defaults: %+v, %v", choices, err)
@@ -489,7 +489,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	if err := store.ShareConversation("first", project.Owner(), bobID, "editor", true); err != nil {
 		t.Fatal(err)
 	}
-	const create = `mutation{createAgent(projectId:"defaults-project",name:"Test"){id providerId}}`
+	const create = `mutation{createConversation(workspaceId:"defaults-project",name:"Test"){id providerId}}`
 	const projectOptions = `{
 		modelDefaults(projectId:"defaults-project"){main{providerId} approver{providerId}}
 		conversationBootstrap(projectId:"defaults-project"){modelDefaults{main{providerId} approver{providerId}}}
@@ -507,7 +507,7 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 				}
 			}
 		}
-		data := requireData(t, item.viewer.query(t, create, nil))["createAgent"].(map[string]any)
+		data := requireData(t, item.viewer.query(t, create, nil))["createConversation"].(map[string]any)
 		if data["providerId"] != item.provider {
 			t.Fatal("incorrect project default", data)
 		}
@@ -558,9 +558,9 @@ func TestOneConversationReleasePolicy(t *testing.T) {
 			t.Fatal("draft did not receive catalog names", preset)
 		}
 	}
-	const createShort = `mutation($choice:ModelChoiceInput!){createShortChat(choice:$choice){id modelId reasoningLevel}}`
+	const createShort = `mutation($choice:ModelChoiceInput!){createConversation(choice:$choice){id modelId reasoningLevel}}`
 	rejectSettings(t, bob, createShort, map[string]any{"choice": project})
-	created := requireData(t, bob.query(t, createShort, map[string]any{"choice": high}))["createShortChat"].(map[string]any)
+	created := requireData(t, bob.query(t, createShort, map[string]any{"choice": high}))["createConversation"].(map[string]any)
 	if created["reasoningLevel"] != "high" {
 		t.Fatal("draft selection was not saved", created)
 	}
@@ -568,7 +568,7 @@ func TestOneConversationReleasePolicy(t *testing.T) {
 		t.Fatalf("incorrect personal override: %+v %v", got, err)
 	}
 
-	chat := requireData(t, bob.query(t, `mutation{createShortChat(name:"Bob"){id}}`, nil))["createShortChat"].(map[string]any)["id"].(string)
+	chat := requireData(t, bob.query(t, `mutation{createConversation(name:"Bob"){id}}`, nil))["createConversation"].(map[string]any)["id"].(string)
 	const available = `query($id:String!){conversationModelPresets(agentId:$id){modelId reasoningLevel} conversationModels(agentId:$id){main{reasoningLevel displayName providerName}}}`
 	vars := map[string]any{"id": chat}
 	data := requireData(t, bob.query(t, available, vars))

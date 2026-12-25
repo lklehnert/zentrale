@@ -1,4 +1,4 @@
-package webapi
+package gitforge
 
 import (
 	"context"
@@ -25,7 +25,7 @@ func TestFetchGitHubTaskSource(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: concurrentTransport(func(request *http.Request) (*http.Response, error) {
 				if request.Method != http.MethodGet || request.URL.String() != "https://api.github.com"+tc.path ||
 					request.Header.Get("Authorization") != "" {
 					t.Fatalf("unexpected upstream request: %s %s", request.Method, request.URL)
@@ -43,7 +43,7 @@ func TestFetchGitHubTaskSource(t *testing.T) {
 }
 
 func TestFetchGitHubTaskSourceRejectsUnsafeLinksBeforeRequest(t *testing.T) {
-	client := &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+	client := &http.Client{Transport: concurrentTransport(func(request *http.Request) (*http.Response, error) {
 		t.Fatalf("unexpected upstream request: %s", request.URL)
 		return nil, nil
 	})}
@@ -80,7 +80,7 @@ func TestFetchGitHubTaskSourceRejectsUnusableResponses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			client := *githubTaskClient
-			client.Transport = roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+			client.Transport = concurrentTransport(func(request *http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{
 					StatusCode: tc.status,

@@ -233,6 +233,7 @@ pub fn schema() -> Value {
         "describeModels":catalog(include_str!("describe_models.sql")),
         "checkModels":catalog(include_str!("check_models.sql")),
         "memoryReceipt":include_str!("memory_receipt.sql"),
+        "createConversation":include_str!("create_conversation.sql"),
         "access":include_str!("access.sql"),
         "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),

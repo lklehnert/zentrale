@@ -173,6 +173,49 @@ impl Forge {
     }
 }
 
+// External context is displayed as an untrusted source. Only an exact
+// issue or PR on github.com may be fetched, without account credentials.
+fn task_source(reference: &str, page: u32, raw: &str) -> Result<Value> {
+    use std::sync::LazyLock;
+    static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+        r"^(?i:https://github\.com)/([a-zA-Z0-9][a-zA-Z0-9-]{0,38})/([a-zA-Z0-9_.-]{1,100})/(issues|pull)/([1-9][0-9]{0,18})/?$"
+    ).unwrap()
+    });
+    let path = reference
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default();
+    let m = LINK
+        .captures(path)
+        .filter(|m| reference.len() <= 512 && !matches!(&m[2], "." | ".."))
+        .ok_or("Enter an HTTPS URL for a GitHub issue or pull request")?;
+    let issue = &m[3] == "issues";
+    if page == 0 {
+        let kind = if issue { "issues" } else { "pulls" };
+        return Ok(json!({"path":format!("/repos/{}/{}/{kind}/{}", &m[1], &m[2], &m[4])}));
+    }
+    let url = format!("https://github.com/{}/{}/{}/{}", &m[1], &m[2], &m[3], &m[4]);
+    let invalid = "GitHub did not return the requested issue or pull request";
+    let v: Value = serde_json::from_str(raw).map_err(|_| invalid)?;
+    if !text(&v["html_url"]).eq_ignore_ascii_case(&url)
+        || text(&v["title"]).trim().is_empty()
+        || issue && !v["pull_request"].is_null()
+        || !(v["body"].is_null() || v["body"].is_string())
+    {
+        return Err(invalid);
+    }
+    let limit = |s: &str, n| match s.char_indices().nth(n) {
+        Some((end, _)) => format!("{}…", &s[..end]),
+        None => s.to_owned(),
+    };
+    Ok(
+        json!({"item": {"url":url,"title":limit(text(&v["title"]),256),
+        "description":limit(text(&v["body"]),4000)}}),
+    )
+}
+
 // page 0 plans the initial request. Each reply yields normalized records
 // and, for catalogs only, the next path on the same connection.
 pub fn step(
@@ -190,6 +233,9 @@ pub fn step(
         "gitea" | "forgejo" => Forge::Gitea,
         _ => return Err("unknown Git provider"),
     };
+    if op == "task" && forge == Forge::GitHub {
+        return task_source(reference, page, raw);
+    }
     let parse = |s: &str| {
         serde_json::from_str::<Value>(s).map_err(|_| "Git provider returned invalid JSON")
     };

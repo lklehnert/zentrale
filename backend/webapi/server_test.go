@@ -281,10 +281,10 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created := requireData(t, fixture.query(t, `mutation($projectId:String!,$name:String!){createAgent(projectId:$projectId,name:$name){id approverId}}`, map[string]any{
+	created := requireData(t, fixture.query(t, `mutation($projectId:String!,$name:String!){createConversation(workspaceId:$projectId,name:$name){id approverId}}`, map[string]any{
 		"projectId": project["id"],
 		"name":      "Main",
-	}))["createAgent"].(map[string]any)
+	}))["createConversation"].(map[string]any)
 
 	if created["approverId"] != "" {
 		t.Fatal("creating a project conversation started a separate reviewer", created)
@@ -296,7 +296,7 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	if err := fixture.engine.Store.Patch("provider", choice.ProviderID, map[string]any{"baseUrl": base}); err != nil {
 		t.Fatal(err)
 	}
-	chat := requireData(t, fixture.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
+	chat := requireData(t, fixture.query(t, `mutation{createConversation{id}}`, nil))["createConversation"].(map[string]any)
 	headers := http.Header{}
 	parsedURL, _ := http.NewRequest("GET", fixture.server.URL, nil)
 
@@ -605,8 +605,8 @@ func TestProviderDiscoveryDefaultsMetadataAndAgentModelSnapshots(t *testing.T) {
 
 	created := requireData(
 		t,
-		fixture.query(t, `mutation{createAgent(projectId:"project",name:"Agent"){id modelId approverId}}`, nil),
-	)["createAgent"].(map[string]any)
+		fixture.query(t, `mutation{createConversation(workspaceId:"project",name:"Agent"){id modelId approverId}}`, nil),
+	)["createConversation"].(map[string]any)
 	if created["modelId"] != "main-model" {
 		t.Fatal(created)
 	}

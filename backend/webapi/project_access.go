@@ -85,7 +85,6 @@ func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {
 	} {
 		server.projectField(queries[name], "agentId", true, false, false)
 	}
-	server.projectField(mutations["createAgent"], "projectId", false, true, false)
 	for _, name := range []string{"resetProjectVM", "connectRepository"} {
 		server.projectField(mutations[name], "projectId", false, true, true)
 	}

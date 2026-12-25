@@ -522,9 +522,8 @@ export type Mutation = {
   configureVpn: VPNSettings | null;
   connectHuggingFace: HuggingFaceConnection | null;
   connectRepository: Source | null;
-  createAgent: Agent | null;
+  createConversation: Agent | null;
   createGitRepository: GitRepository | null;
-  createShortChat: Agent | null;
   deleteFileShare: boolean | null;
   deleteResource: boolean | null;
   deleteShortChatDocument: boolean | null;

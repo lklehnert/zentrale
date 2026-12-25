@@ -23,7 +23,7 @@ func TestConversationBranchesGraphQLAccess(t *testing.T) {
 	requireData(t, bob.query(t, `mutation {login(username:"bob",password:"bob test password")}`, nil))
 
 	store := alice.engine.Store
-	chat := requireData(t, bob.query(t, `mutation {createShortChat{name id approverId}}`, nil))["createShortChat"].(map[string]any)
+	chat := requireData(t, bob.query(t, `mutation {createConversation{name id approverId}}`, nil))["createConversation"].(map[string]any)
 	chatID := chat["id"].(string)
 	seedAccessibleProject(t, store, "branch-project", "project-conversation")
 	seedAccessibleProject(t, store, "other-project", "foreign-conversation")

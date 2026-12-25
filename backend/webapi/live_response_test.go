@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/codextest"
 	"github.com/lklehnert/zentrale/providers"
@@ -96,7 +97,7 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 		t.Fatal(err)
 	}
 
-	agent, err := fixture.engine.CreateShortChatWithModel(domain.InitialUserID, "Streaming", choice)
+	agent, err := fixture.engine.CreateConversation(domain.InitialUserID, agent.ConversationOptions{Name: "Streaming", Choice: choice})
 	if err != nil {
 		t.Fatal(err)
 	}

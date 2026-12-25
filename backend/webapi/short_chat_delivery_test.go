@@ -23,8 +23,8 @@ func TestShortChatDeliveredFileDownloadIsPrivateAndForced(t *testing.T) {
 	outsider := *owner
 	outsider.client = &http.Client{Jar: jar}
 	requireData(t, outsider.query(t, `mutation {login(username:"bob",password:"bob test password")}`, nil))
-	chatID := requireData(t, owner.query(t, `mutation {createShortChat{id}}`, nil))["createShortChat"].(map[string]any)["id"].(string)
-	siblingID := requireData(t, owner.query(t, `mutation {createShortChat{id}}`, nil))["createShortChat"].(map[string]any)["id"].(string)
+	chatID := requireData(t, owner.query(t, `mutation {createConversation{id}}`, nil))["createConversation"].(map[string]any)["id"].(string)
+	siblingID := requireData(t, owner.query(t, `mutation {createConversation{id}}`, nil))["createConversation"].(map[string]any)["id"].(string)
 
 	const content = "<!DOCTYPE html><title>generated report</title>"
 	file := domain.Attachment{

@@ -250,9 +250,40 @@ try {
       "2024-02-29",
     );
     await page.keyboard.press("Escape");
+    await composer.fill("/new");
+    await composer.press("Enter");
+    const start = page.getByRole("dialog", { name: "Neuer Agent" });
+    await expect(start).toBeVisible();
+    const directory = start.getByRole("combobox", {
+      name: "Arbeitsverzeichnis",
+    });
+    await expect(directory.locator("option:checked")).toHaveText(
+      "Eigenes Verzeichnis",
+    );
+    const branch = start.getByRole("checkbox");
+    await expect(branch).toBeDisabled();
+    await directory.selectOption({ index: 0 });
+    await branch.check();
+    await directory.selectOption({ label: "Eigenes Verzeichnis" });
+    await expect(branch).not.toBeChecked();
+    await expect(branch).toBeDisabled();
+    await page.locator("#apply").click();
+    await expect(start).toBeHidden();
+    await expect(page).toHaveURL(/#\/chats\/(?!legacy-chat)[\w-]+$/);
+    const id = page.url().split("/").at(-1);
+    const { conversation } = await graphql(
+      "query($id:String!){conversation(id:$id){agent{id projectId taskWorktreeId approverId}}}",
+      { id },
+    );
+    expect(conversation.agent).toMatchObject({
+      id,
+      projectId: "",
+      approverId: "",
+    });
+    expect(conversation.agent.taskWorktreeId).toBeFalsy();
   }
-  const { createShortChat: first } = await graphql(
-    "mutation{createShortChat{id}}",
+  const { createConversation: first } = await graphql(
+    "mutation{createConversation{id}}",
   );
   const url = "/#/chats/" + first.id;
   await page.goto(url);
@@ -1369,7 +1400,7 @@ try {
   ).saveProject;
   const saved = (
     await graphql(
-      'mutation($id:String!,$main:ModelChoiceInput!){createAgent(projectId:$id,name:"Verlauf",main:$main){id}}',
+      'mutation($id:String!,$main:ModelChoiceInput!){createConversation(workspaceId:$id,name:"Verlauf",choice:$main){id}}',
       {
         id: group.id,
         main: {
@@ -1379,7 +1410,7 @@ try {
         },
       },
     )
-  ).createAgent;
+  ).createConversation;
   const old = "/#/projects/" + group.id;
   const canonical = "/#/chats/" + saved.id;
   await page.goto(old);

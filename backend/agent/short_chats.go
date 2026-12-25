@@ -18,51 +18,6 @@ const defaultShortChatName = "New chat"
 const shareSearchToolName = "share_search"
 const domainShareSearchHelp = "DomainShare combines all search terms with AND. Prefixes match name, path or indexed text."
 
-func (engine *Engine) CreateShortChat(ownerID, name string) (domain.Agent, error) {
-	return engine.CreateShortChatWithModel(ownerID, name, domain.ModelChoice{})
-}
-
-func (engine *Engine) CreateShortChatWithModel(ownerID, name string, choice domain.ModelChoice) (domain.Agent, error) {
-	owner, err := engine.Store.UserAccount(ownerID)
-	if err != nil || owner.Disabled {
-		return domain.Agent{}, errors.New("chat owner is not active")
-	}
-
-	name = strings.TrimSpace(name)
-	explicitName := name != ""
-	if !explicitName {
-		name = defaultShortChatName
-	}
-	if len(name) > 256 {
-		return domain.Agent{}, errors.New("chat name exceeds 256 bytes")
-	}
-
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-
-	if choice != (domain.ModelChoice{}) {
-		if choice.ModelID == "" || choice.ProviderID == "" {
-			return domain.Agent{}, errors.New("select a model")
-		}
-
-		choice, err = engine.resolveChoice(owner.ID, choice, "main")
-		if err != nil {
-			return domain.Agent{}, err
-		}
-	}
-
-	chat := newShortChat(owner.ID, name, explicitName, choice)
-	return chat, engine.saveAgent(chat)
-}
-
-func newShortChat(ownerID, name string, explicitName bool, choice domain.ModelChoice) domain.Agent {
-	return domain.Agent{
-		ID: NewID(), ChatOwnerID: ownerID, Name: name, ChatNamed: explicitName,
-		Role: "main", Status: "idle",
-		ModelID: choice.ModelID, ProviderID: choice.ProviderID, ReasoningLevel: choice.ReasoningLevel,
-	}
-}
-
 // SetShortChatPinned only mutates the standalone chat belonging to this user.
 // It is valid even while the chat is responding; input delivery and pinning
 // share configMu so a first-message title update cannot overwrite the pin.

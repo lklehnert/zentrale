@@ -192,6 +192,10 @@ func testEngine(t *testing.T, provider providers.Client) (*Engine, domain.Agent)
 	}
 
 	t.Cleanup(engine.Close)
+	account := datastore.Account{User: domain.User{ID: domain.InitialUserID, Username: "fixture-admin", Role: "admin"}, PasswordHash: "test-only-hash"}
+	if created, err := engine.Store.BootstrapAccount(account, ""); err != nil || !created {
+		t.Fatalf("bootstrap owner: %v", err)
+	}
 	mainAgent, err := createTestAgent(engine, "project", "Main", "main-provider")
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +267,7 @@ func waitForAgent(t *testing.T, engine *Engine, agentID string) domain.Agent {
 }
 
 func createTestAgent(engine *Engine, projectID, name, providerID string) (domain.Agent, error) {
-	return engine.CreateProjectTaskFor("", projectID, name, domain.ModelChoice{ProviderID: providerID}, ProjectTaskOptions{})
+	return engine.CreateConversation(domain.InitialUserID, ConversationOptions{WorkspaceID: projectID, Name: name, Choice: domain.ModelChoice{ProviderID: providerID, ModelID: "test"}})
 }
 
 func TestRemovingAgentIncludesChildrenApproversAndHistory(t *testing.T) {

@@ -137,13 +137,13 @@ export const AgentComposer = memo(function AgentComposer({
           await action.run(
             async () => {
               const result = await api.mutate<{
-                createShortChat: { id: string };
+                createConversation: { id: string };
               }>(
-                "mutation($choice:ModelChoiceInput){createShortChat(choice:$choice){id}}",
+                "mutation($choice:ModelChoiceInput){createConversation(choice:$choice){id}}",
                 { choice: initialChatModel },
                 { announce: false },
               );
-              createdChatId.current = result.createShortChat.id;
+              createdChatId.current = result.createConversation.id;
             },
             "create",
             { announce: false },

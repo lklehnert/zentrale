@@ -2,6 +2,7 @@ mod actions;
 mod activity;
 mod catalog;
 mod commands;
+mod create;
 mod editor;
 mod export;
 mod files;
@@ -51,7 +52,7 @@ const CHAT: &str = transcript!(
     "query($id:String!, $legacy:String) {
     conversation(id:$id,legacy:$legacy) {
       permission archived workspaceName
-      agent { id name status role parentId approverId error chatNamed chatPinned requireVpn projectId }
+      agent { id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources {url title description} }
       conversationModels { main { modelId reasoningLevel providerKind } }
       agentRunState { phase }
       messages ",
@@ -287,7 +288,7 @@ impl Workspace {
                 let args = self.pending.take().unwrap_or_default();
                 let result = result?;
                 self.error = None;
-                if let Some(id) = result["createShortChat"]["id"].as_str() {
+                if let Some(id) = result["createConversation"]["id"].as_str() {
                     navigate(&Route::Chat(id.into()).path());
                 } else if let Some(id) = result["submitInput"]["id"].as_str()
                     && args["id"] == id
@@ -440,7 +441,7 @@ impl Workspace {
 
     fn new_chat(&mut self) {
         self.end_private();
-        self.request("mutation {createShortChat {id}}", json!({}));
+        self.request("mutation {createConversation {id}}", json!({}));
     }
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
@@ -885,6 +886,15 @@ impl Render for Workspace {
                     }),
             );
         }
+        if let Some(a) = agent.filter(|a| !a.task_sources.is_empty()) {
+            let sources = a.task_sources.clone();
+            history = history.child(button(
+                "GitHub-Quelle · Externer Kontext",
+                false,
+                cx,
+                move |_| create::sources(&sources),
+            ));
+        }
         if chat.more {
             history = history.child(button(
                 if self.loading_page {
@@ -1270,6 +1280,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "rename" => actions::rename(forms::text(&value, "id"), forms::text(&value, "name")),
         "metadata" => models::metadata(&value),
         "model-releases" | "model-defaults" => models::releases::open(mode == "model-defaults"),
+        "create" => create::open(value["workspaceId"].clone(), true),
         "model-choice" => models::choose(value),
         "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
         "model-policy" => providers::policy(value["id"].clone()),

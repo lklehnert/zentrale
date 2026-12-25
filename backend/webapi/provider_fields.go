@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"reflect"
-	"strings"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
@@ -355,51 +354,6 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			return true, server.Engine.DisconnectProvider(params.Args["providerId"].(string))
-		}),
-	}
-
-	mutations["createAgent"] = &graphql.Field{
-		Type: builder.output(reflect.TypeFor[domain.Agent]()),
-		Args: graphql.FieldConfigArgument{
-			"projectId": {Type: graphql.NewNonNull(graphql.String)},
-
-			"name": {Type: graphql.NewNonNull(graphql.String)},
-
-			"main":             {Type: choiceInput},
-			"approver":         {Type: choiceInput},
-			"githubUrl":        {Type: graphql.String},
-			"separateWorktree": {Type: graphql.Boolean},
-		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			mainChoice, err := convert[domain.ModelChoice](params.Args["main"])
-			if err != nil {
-				return nil, err
-			}
-
-			approverChoice, err := convert[domain.ModelChoice](params.Args["approver"])
-			if err != nil {
-				return nil, err
-			}
-			if err := server.requireSelectableModel(state(params.Context).user, params.Args["projectId"].(string), mainChoice, approverChoice); err != nil {
-				return nil, err
-			}
-
-			separateWorktree, _ := params.Args["separateWorktree"].(bool)
-			options := agent.ProjectTaskOptions{SeparateWorktree: separateWorktree}
-			if raw, _ := params.Args["githubUrl"].(string); strings.TrimSpace(raw) != "" {
-				source, err := fetchGitHubTaskSource(params.Context, githubTaskClient, raw)
-				if err != nil {
-					return nil, err
-				}
-				options.TaskSources = []domain.TaskSource{source}
-			}
-
-			created, err := server.Engine.CreateProjectTaskFor(
-				state(params.Context).user.ID, params.Args["projectId"].(string),
-				params.Args["name"].(string), mainChoice, options,
-			)
-
-			return mapOf(created), err
 		}),
 	}
 

@@ -167,9 +167,11 @@ test("the palette finds older chats across projects and opens the two creation f
   await search.fill("neuer agent");
   await search.press("Enter");
   const creation = page.getByRole("dialog", { name: "Neuer Agent" });
-  await expect(creation.getByRole("button", { name: /Projekt/ })).toContainText(
-    "Technik",
-  );
+  await expect(
+    creation
+      .getByRole("combobox", { name: /Arbeitsverzeichnis/ })
+      .locator("option:checked"),
+  ).toContainText("Technik");
   await page.keyboard.press("Escape");
   await expect(creation).toBeHidden();
 
@@ -189,7 +191,7 @@ test("the app opens a blank short chat without replacing a saved draft", async (
   let chatsCreated = 0;
   const resolve = (query: string) => {
     if (query.includes("status{")) return { status: adminStatus };
-    if (query.includes("createShortChat(")) chatsCreated++;
+    if (query.includes("createConversation(")) chatsCreated++;
     return config;
   };
   await installPushFixture(page, resolve);
@@ -244,16 +246,16 @@ for (const mobile of [false, true]) {
     ) => {
       const send = (data: unknown) =>
         bootstrapData(query, data, { agents: sessions });
-      if (query.includes("createAgent(")) {
+      if (query.includes("createConversation(")) {
         creations++;
 
-        expect(variables.projectId).toBe(project.id);
+        expect(variables.workspaceId).toBe(project.id);
         expect(variables.name).toBe("Neue Unterhaltung");
         expect(variables.githubUrl).toBeUndefined();
 
         sessions.push(created);
 
-        return send({ createAgent: created });
+        return send({ createConversation: created });
       }
 
       if (query.includes("renameAgent(")) {
@@ -518,10 +520,10 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
         project: secondProject,
         agents: [created],
       });
-    if (query.includes("createAgent(")) {
+    if (query.includes("createConversation(")) {
       attempts++;
 
-      expect(variables.projectId).toBe(secondProject.id);
+      expect(variables.workspaceId).toBe(secondProject.id);
       expect(variables.githubUrl).toBe(source.url);
 
       if (attempts === 1) {
@@ -530,7 +532,7 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
         );
       }
 
-      return send({ createAgent: created });
+      return send({ createConversation: created });
     }
 
     if (query.includes("status{")) {
@@ -582,9 +584,11 @@ test("the sidebar preserves the GitHub source on retry and shows it after reload
   await expect(dialog.getByRole("alert")).toContainText(
     "Die Unterhaltung konnte nicht gespeichert werden.",
   );
-  await expect(dialog.getByRole("button", { name: /Projekt/ })).toContainText(
-    secondProject.name,
-  );
+  await expect(
+    dialog
+      .getByRole("combobox", { name: /Arbeitsverzeichnis/ })
+      .locator("option:checked"),
+  ).toContainText(secondProject.name);
 
   await expect(input).toHaveValue(source.url);
   await mkdir("artifacts/ui", { recursive: true });

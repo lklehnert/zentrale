@@ -47,7 +47,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		t.Fatalf("private project activity leaked: %v", ids)
 	}
 
-	chat := requireData(t, bob.query(t, `mutation {createShortChat(name:"Bob's chat"){id approverId}}`, nil))["createShortChat"].(map[string]any)
+	chat := requireData(t, bob.query(t, `mutation {createConversation(name:"Bob's chat"){id approverId}}`, nil))["createConversation"].(map[string]any)
 	const chatQuery = `query($id:String!){shortChat(id:$id){id name}}`
 	variables := map[string]any{"id": chat["id"]}
 	requireData(t, bob.query(t, chatQuery, variables))
@@ -158,7 +158,7 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 	checkGoal("active")
 	requireData(t, bob.query(t, cancel, variables))
 	checkGoal("cancelled")
-	reject(&bob, `mutation($id:String!){createAgent(projectId:$id,name:"Child"){id}}`, variables)
+	reject(&bob, `mutation($id:String!){createConversation(workspaceId:$id,name:"Child"){id}}`, variables)
 
 	for _, probe := range []struct {
 		client *http.Client
@@ -255,7 +255,7 @@ func seedAccessibleProject(t *testing.T, store *datastore.Instance, projectID st
 func TestConversationCapabilitiesStayWithOwnerAndRespectGrants(t *testing.T) {
 	admin, bob, owner := settingsAccounts(t)
 	store := admin.engine.Store
-	chat := requireData(t, bob.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
+	chat := requireData(t, bob.query(t, `mutation{createConversation{id}}`, nil))["createConversation"].(map[string]any)
 	id := chat["id"].(string)
 	const choose = `mutation($id:String!,$target:String!){setConversationTarget(id:$id,target:$target)}`
 	const repo = `mutation($id:String!,$url:String!){setConversationRepository(id:$id,url:$url)}`
@@ -379,7 +379,7 @@ func TestConversationSharesLimitReadersToTheSelectedTranscript(t *testing.T) {
 	vars["related"] = true
 	requireData(t, owner.query(t, write, vars))
 	rejectSettings(t, guest, other, nil)
-	standalone := requireData(t, owner.query(t, `mutation{createShortChat{id}}`, nil))["createShortChat"].(map[string]any)
+	standalone := requireData(t, owner.query(t, `mutation{createConversation{id}}`, nil))["createConversation"].(map[string]any)
 	vars["id"], vars["role"] = standalone["id"], "reader"
 	rejectSettings(t, owner, write, vars)
 }

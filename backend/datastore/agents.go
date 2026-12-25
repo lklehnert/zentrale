@@ -9,6 +9,17 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+// Publish the agent and its initial grants in one statement, after any
+// external source lookup has completed. Never upsert a new conversation.
+func (i *Instance) InsertConversation(user, owner string, chat domain.Agent) error {
+	data, err := json.Marshal(chat)
+	if err != nil {
+		return err
+	}
+	var id string
+	return i.db.QueryRow(layout.CreateConversation, chat.ID, chat.ProjectID, string(data), resourceCreatedAt(), user, owner).Scan(&id)
+}
+
 // BeginAgentDeletion hides the family and records stop requests in the same
 // transaction. Recovery must never reattach a job belonging to a deleted agent.
 func (i *Instance) BeginAgentDeletion(ids []string, jobStops []ResourceWrite) error {

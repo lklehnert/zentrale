@@ -83,6 +83,7 @@ pub struct Item {
     pub chat_named: bool,
     pub chat_pinned: bool,
     pub require_vpn: bool,
+    pub task_sources: Vec<serde_json::Value>,
     pub project_id: String,
     pub error: Option<String>,
 }

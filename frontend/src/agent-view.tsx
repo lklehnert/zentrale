@@ -471,7 +471,7 @@ export function AgentView({
         </p>
       ) : null}
       <Failure message={exportAction.error} />
-      {project && current?.taskSources?.length ? (
+      {current?.taskSources?.length ? (
         <div className="mx-auto mt-3 max-w-[96rem] space-y-2">
           <TaskSources sources={current.taskSources} />
         </div>
