@@ -5,7 +5,6 @@ import { RustDialog } from "./rust-dialog";
 import { useAPI, useQuery } from "./api";
 import type { LanguageModel, Provider } from "./generated";
 import type { ModelSelection as ModelChoice } from "./model-selection";
-import { ModelMetadataEditor } from "./model-metadata";
 import { ActionsMenu } from "./actions-menu";
 import { useI18n } from "./preferences";
 import { Empty, Failure, Loading, useAction } from "./ui";
@@ -251,7 +250,11 @@ export function ProviderModels({ provider }: { provider: Provider }) {
         )}
       </div>
       {editing && (
-        <ModelMetadataEditor model={editing} onClose={() => setEditing(null)} />
+        <RustDialog
+          mode="metadata"
+          value={editing}
+          onClose={() => setEditing(null)}
+        />
       )}
     </section>
   );

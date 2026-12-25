@@ -45,6 +45,12 @@ pub(super) fn list(owner: String) {
                     options.push(("Modelle aktualisieren".into(), json!("refresh")));
                 }
                 options.push(("Modellfreigabe".into(), json!("policy")));
+                if item["modelCount"].as_u64().unwrap_or_default() > 0 {
+                    options.push((
+                        tr("Kontextfenster und Preise", "Context window and pricing").into(),
+                        json!("metadata"),
+                    ));
+                }
             }
             if item["connected"] == true || item["catalogStatus"] == "deploying" {
                 options.push(("Trennen".into(), json!("disconnect")));
@@ -60,6 +66,9 @@ pub(super) fn list(owner: String) {
                 match op.as_str() {
                     Some("login") => sign_in(item["id"].clone()),
                     Some("policy") => policy(item["id"].clone()),
+                    Some("metadata") => {
+                        models::choose(json!({"role":"metadata","providers":[item]}))
+                    }
                     Some("disconnect") => Form::new(
                         "Verbindung trennen?",
                         "Trennen",

@@ -9,7 +9,7 @@ import type { Agent, Project } from "./generated";
 import { Icon } from "./icons";
 import { conversationHref, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
-import { RenameConversation } from "./rename-conversation";
+import { RustDialog } from "./rust-dialog";
 import { Failure, useAction } from "./ui";
 
 type SidebarProject = Pick<
@@ -479,8 +479,9 @@ function SidebarConversations({
       </ul>
       <MoreButton batch={conversations} />
       {renaming && (
-        <RenameConversation
-          agent={renaming}
+        <RustDialog
+          mode="rename"
+          value={{ id: renaming.id, name: renaming.name }}
           onClose={() => setRenaming(undefined)}
         />
       )}

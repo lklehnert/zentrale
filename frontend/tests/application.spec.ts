@@ -890,10 +890,15 @@ test("provider forms preserve errors, guided login and inline model catalog", as
     "Metadaten ergänzen",
   );
   await dialog.getByLabel("Kontextfenster (Tokens)").fill("200000");
+  await dialog.getByLabel("Input: USD / 1 Mio. Tokens").fill("0.00125");
+  await dialog
+    .getByLabel("Diese Preise für Kostenschätzungen verwenden")
+    .check();
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
 
   await expect(dialog).toHaveCount(0);
   await expect(catalog.getByText(/200.000|200,000/)).toBeVisible();
+  await expect(catalog.getByText("0,00125", { exact: true })).toBeVisible();
   await expect(modelActions).toBeFocused();
 });
 

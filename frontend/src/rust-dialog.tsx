@@ -3,12 +3,20 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { useAPI } from "./api";
 import { createPortal } from "react-dom";
-import type { CommitIdentity, GitConnection, Project, User } from "./generated";
+import type {
+  CommitIdentity,
+  GitConnection,
+  LanguageModel,
+  Project,
+  User,
+} from "./generated";
 import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
   | { mode: "authenticate"; value: { setup: boolean } }
+  | { mode: "rename"; value: { id: string; name: string } }
+  | { mode: "metadata"; value: LanguageModel }
   | { mode: "identity"; value: CommitIdentity }
   | {
       mode: "provider";
@@ -65,6 +73,13 @@ export function RustDialog({
   onClose,
 }: Dialog & { onClose: (savedId?: string) => void }) {
   const api = useAPI();
+  // An open mobile drawer makes its siblings inert. Keep nested dialogs
+  // inside the same focus scope until their trigger becomes active again.
+  const [host] = useState(
+    () =>
+      document.querySelector('#primary-navigation[role="dialog"]') ??
+      document.body,
+  );
   // Background updates must not reset a form while it is being edited.
   const [initial] = useState(() => JSON.stringify(value ?? {}));
   // A menu item disappears while the asynchronous form loads. Keep its
@@ -148,7 +163,7 @@ export function RustDialog({
       />
     </>
   );
-  return mode === "authenticate" ? view : createPortal(view, document.body);
+  return mode === "authenticate" ? view : createPortal(view, host);
 }
 
 export function SettingsButton({

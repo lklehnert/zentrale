@@ -59,6 +59,51 @@ fn describe(choice: &Value) -> String {
     parts.join(" · ")
 }
 
+pub(super) fn metadata(model: &Value) {
+    let title = format!(
+        "{} · {}",
+        tr("Modell-Metadaten ergänzen", "Add model metadata"),
+        text(model, "name")
+    );
+    let mut form = Form::new(
+        &title,
+        tr("Speichern", "Save"),
+        "mutation($providerId:String!,$modelId:String!,$input:ModelMetadataInput!){
+            saveModelMetadata(providerId:$providerId,modelId:$modelId,input:$input)}",
+        json!({"providerId":model["providerId"],"modelId":model["id"]}),
+    )
+    .field(
+        "input.contextWindow",
+        tr("Kontextfenster (Tokens)", "Context window (tokens)"),
+        "tokens",
+        &model["contextWindow"].to_string(),
+    );
+    let size: web_sys::HtmlInputElement = form.control("input.contextWindow");
+    size.set_min("1024");
+    size.set_max("10000000");
+    for (field, key, title) in [
+        ("input.inputPrice", "inputPrice", "Input"),
+        ("input.outputPrice", "outputPrice", "Output"),
+        (
+            "input.cachedPrice",
+            "cachedPrice",
+            tr("Cache", "Cached input"),
+        ),
+    ] {
+        let label = format!("{title}: {}", tr("USD / 1 Mio. Tokens", "USD / 1M tokens"));
+        form = form.field(field, &label, "number?", &model[key].to_string());
+    }
+    form.check(
+        "input.pricesKnown",
+        tr(
+            "Diese Preise für Kostenschätzungen verwenden",
+            "Use these prices for cost estimates",
+        ),
+        model["pricesKnown"] == true,
+    )
+    .save();
+}
+
 pub(super) fn releases() {
     load(RELEASES, json!({}), |data| {
         picker(data, json!({"role":"release"}), String::new())

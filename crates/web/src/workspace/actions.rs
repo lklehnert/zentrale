@@ -1,6 +1,18 @@
 use super::*;
 use forms::{load, rows, text};
 
+pub(super) fn rename(id: &str, name: &str) {
+    use crate::browser::label as tr;
+    Form::new(
+        tr("Unterhaltung umbenennen", "Rename conversation"),
+        tr("Speichern", "Save"),
+        "mutation($agentId:String!,$name:String!){renameAgent(agentId:$agentId,name:$name)}",
+        json!({"agentId":id}),
+    )
+    .field("name", "Name", "text", name)
+    .save()
+}
+
 fn open(id: &str) {
     if valid_id(id) {
         navigate(&Route::Chat(id.into()).path());
@@ -96,14 +108,7 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        Form::new(
-            "Unterhaltung umbenennen",
-            "Speichern",
-            "mutation($id:String!,$name:String!){renameAgent(agentId:$id,name:$name)}",
-            json!({"id":agent.id}),
-        )
-        .field("name", "Name", "text", &agent.name)
-        .save()
+        rename(&agent.id, &agent.name)
     }
 
     pub(super) fn pin(&mut self) {

@@ -2,7 +2,7 @@ use super::*;
 use crate::workspace::catalog::{Catalog, Row, select};
 const QUERY: &str = "query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!){
         models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:100){
-        id name contextWindow reasoningLevels}}";
+        id name contextWindow reasoningLevels inputPrice outputPrice cachedPrice pricesKnown}}";
 
 struct Models {
     project: String,
@@ -107,6 +107,9 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
         tr("Modelle suchen", "Search models"),
         tr("Sprachmodelle", "Language models"),
         move |mut choice| {
+            if target["role"] == "metadata" {
+                return metadata(&choice);
+            }
             if target["role"] == "humanizer" {
                 let model = json!({"providerId":choice["providerId"],"modelId":choice["id"]});
                 Form::new(

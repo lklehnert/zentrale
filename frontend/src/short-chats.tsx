@@ -15,7 +15,7 @@ import { modelSelectionKey, type ModelSelection } from "./model-selection";
 import { ModelChooser, type CatalogModel } from "./models";
 import { useRoute } from "./navigation";
 import { useI18n } from "./preferences";
-import { RenameConversation } from "./rename-conversation";
+import { RustDialog } from "./rust-dialog";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
 import { Failure, Inspect, Loading, useAction } from "./ui";
@@ -358,8 +358,9 @@ function ChatHistoryGroup({
       </ul>
       <MoreButton batch={{ hasMore, showMore }} />
       {renaming && (
-        <RenameConversation
-          agent={renaming}
+        <RustDialog
+          mode="rename"
+          value={{ id: renaming.id, name: renaming.name }}
           onClose={() => setRenaming(undefined)}
         />
       )}
