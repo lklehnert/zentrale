@@ -72,18 +72,27 @@ pub fn set_identity(db: &Connection, id: &str, input: &Value) -> Result<()> {
         params![identity_key(id),json!({"name":name,"email":mail})])?;
     Ok(())
 }
-pub fn bootstrap(db: &Connection) -> database::Result<()> {
-    if env::vars_os()
-        .any(|(k, v)| k.to_string_lossy().starts_with("ZENTRALE_OIDC_") && !v.is_empty())
-        || db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM users WHERE oidc_issuer<>'')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?
-    {
+pub fn bootstrap(db: &Connection, issuer: &str) -> database::Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM users WHERE oidc_issuer<>?)",
+        [issuer],
+        |r| r.get::<_, bool>(0),
+    )? {
         return Err(
-            "this server cannot start an OpenID Connect installation in password mode".into(),
+            "the configured authentication mode or issuer does not match these accounts".into(),
         );
+    }
+    if !issuer.is_empty() {
+        if env::var_os("LOGIN_ARGON2ID").is_some_and(|s| !s.is_empty())
+            || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE name='login_argon2id' AND value<>'')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err("cannot combine a password installation with OpenID Connect".into());
+        }
+        return Ok(());
     }
     if !db.query_row(sql("hasUsers"), [], |r| r.get::<_, bool>(0))? {
         let hash = db
@@ -132,7 +141,7 @@ pub fn users(db: &Connection) -> Result<Vec<Value>> {
 fn hash(raw: &str) -> Result<String> {
     password::hash(raw.as_bytes(), &random()?).ok_or(config::PASSWORD_ERROR.into())
 }
-pub fn save(db: &Connection, actor: &str, args: &Value) -> Result<Value> {
+pub fn save(db: &Connection, actor: &str, args: &Value, issuer: &str) -> Result<Value> {
     let mut profile = args["input"].clone();
     if !profile.is_object() {
         return Err("invalid user".into());
@@ -140,7 +149,7 @@ pub fn save(db: &Connection, actor: &str, args: &Value) -> Result<Value> {
     let password = text(args, "password");
     config::account(
         &mut profile,
-        false,
+        !issuer.is_empty(),
         text(args, "oidcSubject"),
         password.len(),
     )?;
@@ -167,8 +176,8 @@ pub fn save(db: &Connection, actor: &str, args: &Value) -> Result<Value> {
             profile["monthlyTokenLimit"].as_i64(),
             profile["monthlyCostLimit"].as_f64(),
             hash,
-            "",
-            "",
+            issuer,
+            text(args, "oidcSubject"),
             actor
         ],
         |_| Ok(()),
@@ -203,12 +212,135 @@ impl Limiter {
     }
 }
 impl Service {
+    fn issue(
+        &self,
+        tx: &Connection,
+        account: &str,
+        hash: &str,
+        subject: &str,
+    ) -> Result<(String, i64)> {
+        let now = now();
+        let oidc = self.oidc.is_some();
+        let age = session::lifetime(oidc);
+        let token =
+            session::issue(&self.key, &random()?, account, now, oidc).ok_or(Error::Internal)?;
+        tx.execute(sql("expire"), [])?;
+        let expires: String =
+            tx.query_row("SELECT datetime(?,'unixepoch')", [now + age], |r| r.get(0))?;
+        tx.query_row(
+            sql("issue"),
+            params![
+                digest(&token),
+                account,
+                expires,
+                hash,
+                self.issuer(),
+                subject
+            ],
+            |_| Ok(()),
+        )
+        .optional()?
+        .ok_or(Error::Session)?;
+        Ok((token, age))
+    }
+
+    fn session_cookie(&self, token: &str, age: i64) -> String {
+        let secure = if self.origin.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        };
+        let same = if self.oidc.is_some() { "Lax" } else { "Strict" };
+        format!(
+            "zentrale_session={token}; Max-Age={age}; Path=/; HttpOnly; SameSite={same}{secure}"
+        )
+    }
+
+    pub fn sign_in(&self, identity: oidc::Identity) -> Result<String> {
+        let issuer = self.issuer();
+        if issuer.is_empty() {
+            return Err(Error::Session);
+        }
+        let oidc::Identity {
+            subject,
+            username,
+            name,
+        } = identity;
+        let mut store = self.store()?;
+        let tx = store.db.transaction()?;
+        let lookup = || {
+            tx.query_row(sql("oidc"), [issuer, &subject], |r| r.get::<_, String>(0))
+                .optional()
+        };
+        let account = if let Some(key) = lookup()? {
+            key
+        } else {
+            let preferred = config::username(&username).unwrap_or_default();
+            if !tx.query_row(sql("hasUsers"), [], |r| r.get::<_, bool>(0))? {
+                let user = if preferred.is_empty() {
+                    "admin"
+                } else {
+                    &preferred
+                };
+                let display = config::display_name(&name).unwrap_or(user);
+                tx.query_row(
+                    sql("first"),
+                    params![
+                        "initial-admin",
+                        user,
+                        display,
+                        "admin",
+                        false,
+                        0,
+                        0,
+                        "",
+                        issuer,
+                        subject
+                    ],
+                    |_| Ok(()),
+                )?;
+            } else {
+                let key = id()?;
+                let fallback = format!("oidc-{key}");
+                let display = config::display_name(&name)
+                    .or_else(|| config::display_name(&username))
+                    .unwrap_or(&fallback);
+                tx.execute(
+                    sql("register"),
+                    params![
+                        key,
+                        fallback,
+                        display,
+                        "user",
+                        false,
+                        0,
+                        0,
+                        "",
+                        issuer,
+                        subject,
+                        preferred,
+                        "initial-admin"
+                    ],
+                )?;
+            }
+            lookup()?.ok_or(Error::Session)?
+        };
+        let (token, age) = self.issue(&tx, &account, "", &subject)?;
+        tx.commit()?;
+        self.changed.send_replace(());
+        Ok(self.session_cookie(&token, age))
+    }
+
     pub fn account(&self, db: &Connection, token: &str) -> Result<Option<Value>> {
         let Some(user) = session::subject(&self.key, token, now()) else {
             return Ok(None);
         };
         Ok(db
-            .query_row(sql("session"), [digest(token), String::new(), user], public)
+            .query_row(
+                sql("session"),
+                [digest(token), self.issuer().to_string(), user],
+                public,
+            )
             .optional()?)
     }
     pub fn authenticate(&self, ip: IpAddr, token: &str, req: Request) -> Result<Response> {
@@ -218,6 +350,9 @@ impl Service {
             self.store()?.db.execute(sql("logout"), [digest(token)])?;
             (String::new(), 0)
         } else {
+            if self.oidc.is_some() {
+                return Err("OpenID Connect erforderlich.".into());
+            }
             self.auth.admit(ip)?;
             let _slot = self.auth.verifying.lock().map_err(|_| Error::Internal)?;
             let user = config::username(text(args, "username"))?;
@@ -245,10 +380,6 @@ impl Service {
                 }
                 (id, hash)
             };
-            let now = now();
-            let age = session::lifetime(false);
-            let token =
-                session::issue(&self.key, &random()?, &id, now, false).ok_or(Error::Internal)?;
             let mut store = self.store()?;
             let tx = store.db.transaction()?;
             if name == "setup" {
@@ -261,16 +392,7 @@ impl Service {
                 .ok_or("setup is already complete")?;
                 set_identity(&tx, &id, &args["identity"])?;
             }
-            tx.execute(sql("expire"), [])?;
-            let expires: String =
-                tx.query_row("SELECT datetime(?,'unixepoch')", [now + age], |r| r.get(0))?;
-            tx.query_row(
-                sql("issue"),
-                params![digest(&token), id, expires, hash, "", ""],
-                |_| Ok(()),
-            )
-            .optional()?
-            .ok_or(denied)?;
+            let (token, age) = self.issue(&tx, &id, &hash, "")?;
             tx.commit()?;
             self.auth
                 .attempts
@@ -280,14 +402,7 @@ impl Service {
             (token, age)
         };
         self.changed.send_replace(());
-        let secure = if self.origin.starts_with("https://") {
-            "; Secure"
-        } else {
-            ""
-        };
-        let cookie = format!(
-            "zentrale_session={token}; Max-Age={age}; Path=/; HttpOnly; SameSite=Strict{secure}"
-        );
+        let cookie = self.session_cookie(&token, age);
         Ok((
             [
                 (h::SET_COOKIE, cookie),

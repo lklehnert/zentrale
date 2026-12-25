@@ -243,6 +243,7 @@ pub fn write(
     user: &Value,
     request: Request,
     runner: &turns::Runner,
+    issuer: &str,
 ) -> Result<(Value, Option<(String, bool)>)> {
     let Request {
         query,
@@ -290,7 +291,7 @@ pub fn write(
         }
         "saveUser" => {
             admin(user)?;
-            accounts::save(db, caller, &args)?
+            accounts::save(db, caller, &args, issuer)?
         }
         "setCommitIdentity" => {
             accounts::set_identity(db, caller, &args["input"])?;

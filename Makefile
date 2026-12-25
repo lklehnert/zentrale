@@ -34,3 +34,4 @@ check:
 e2e: web
 	cargo build --locked -p zentrale
 	node frontend/scripts/standalone.mjs "$${CARGO_TARGET_DIR:-target}/debug/zentrale" frontend/dist
+	node frontend/scripts/oidc.mjs "$${CARGO_TARGET_DIR:-target}/debug/zentrale" frontend/dist

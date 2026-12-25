@@ -5,6 +5,7 @@ mod files;
 mod identity;
 mod lifecycle;
 mod models;
+mod oidc;
 mod temporary;
 mod tools;
 mod turns;
@@ -121,6 +122,7 @@ struct Service {
     store: Mutex<Store>,
     key: Zeroizing<[u8; 32]>,
     auth: accounts::Limiter,
+    oidc: Option<oidc::Provider>,
     root: PathBuf,
     origin: String,
     changed: watch::Sender<()>,
@@ -143,6 +145,9 @@ impl Service {
             return Err(Error::Session);
         }
         Ok(user)
+    }
+    fn issuer(&self) -> &str {
+        self.oidc.as_ref().map_or("", |o| o.issuer())
     }
     fn same_origin(&self, headers: &HeaderMap) -> bool {
         headers
@@ -186,13 +191,13 @@ async fn api(
             if req.query=="status" {
                 let setup=!store.db.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?;
                 let user=app.account(&store.db,&token)?;
-                let status=json!({"needsSetup":setup,"oidc":false,"authenticated":user.is_some(),"user":user});
+                let status=json!({"needsSetup":setup && app.oidc.is_none(),"oidc":app.oidc.is_some(),"authenticated":user.is_some(),"user":user});
                 return Ok((json!({"status":status}),None));
             }
             let user=app.require(&store.db,&headers)?;
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
             let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer");
-            let result=chat::write(&mut store,&user,req,&app.turns)?;
+            let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
             if permissions{app.permissions.send_replace(());}
             app.changed.send_replace(());
             Ok(result)
@@ -463,7 +468,8 @@ async fn main() -> database::Result<()> {
         );
     }
     let mut store = Store::new(database::prepare(&path)?, &path, false)?;
-    accounts::bootstrap(&store.db)?;
+    let oidc = oidc::Provider::configured(origin.trim_end_matches('/'))?;
+    accounts::bootstrap(&store.db, oidc.as_ref().map_or("", oidc::Provider::issuer))?;
     let key = Zeroizing::new(
         store
             .signing_key()?
@@ -476,6 +482,7 @@ async fn main() -> database::Result<()> {
         store: Mutex::new(store),
         key,
         auth: Default::default(),
+        oidc,
         root,
         origin: origin.trim_end_matches('/').to_owned(),
         changed: watch::channel(()).0,
@@ -486,6 +493,8 @@ async fn main() -> database::Result<()> {
     let router = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
+        .route("/auth/oidc/start", get(oidc::start))
+        .route(oidc::CALLBACK, get(oidc::callback))
         .route("/private-chat", get(temporary::connect))
         .route("/side/{agent}", get(temporary::connect))
         .fallback(get(assets))

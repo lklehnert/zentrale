@@ -62,6 +62,25 @@ or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
 
+## Single sign-on
+
+For an SSO installation, set `ZENTRALE_OIDC_ISSUER`,
+`ZENTRALE_OIDC_CLIENT_ID`, `ZENTRALE_OIDC_CLIENT_SECRET` and
+`ZENTRALE_OIDC_REDIRECT_URL`. Register the exact public origin plus
+`/auth/oidc/callback`. The issuer must use HTTPS except in local loopback
+tests. Never set `LOGIN_ARGON2ID` in this mode. Restrict access at the
+identity provider before the first login. The first verified identity on
+an empty installation becomes administrator. Subsequent identities become
+ordinary users. Existing accounts match the issuer and subject, even if a
+display name or preferred username changes.
+
+The SSO client uses the ordinary system route independently of chat VPN
+selection. Set `ZENTRALE_OIDC_DIRECT=true` to bind its HTTPS connections to
+`eth0`. In that mode discovery, keys and token exchange must stay on the
+issuer origin. DNS still uses the system resolver. No provider redirects are
+followed on the server. An isolated issuer test exercises signed tokens,
+PKCE, browser binding, expiry, logout and login after a database import.
+
 ## Models
 
 The configured default is available until the first release policy is
@@ -143,7 +162,7 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, OIDC, managed providers and TEE sessions, hosted GPU jobs, repository
+Private VMs, managed providers and TEE sessions, hosted GPU jobs, repository
 and remote machine operations, external services and accounting still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 

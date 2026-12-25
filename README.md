@@ -18,7 +18,8 @@ docker build -t zentrale:native .
 docker run --rm -p 127.0.0.1:8080:8080 -v zentrale-native:/data zentrale:native
 ```
 
-Open [Zentrale](http://127.0.0.1:8080). Set up an account, then use
+Open [Zentrale](http://127.0.0.1:8080). Set up an account or configure
+[single sign-on](docs/rust.md#single-sign-on) before first use. Press
 **Ctrl+K** or **⌘K** to find conversations and actions. Set
 `ZENTRALE_ORIGIN` to the exact public HTTPS origin behind a reverse proxy.
 Preserve the Host and Origin headers and WebSocket upgrades.
