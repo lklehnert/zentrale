@@ -2,9 +2,6 @@
 **
 !Dockerfile
 !.dockerignore
-!backend/
-!backend/codexproxy/
-!backend/codexproxy/version
 !crates/
 !crates/**
 !Cargo.toml

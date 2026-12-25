@@ -2,8 +2,14 @@
 
 [← Zentrale](../README.md)
 
-Start with a single SSH machine and one task. Pools, VMs, and extra storage can
-come later.
+For this branch use the [local trial](../README.md#local-trial) and
+[the Rust development and migration guide](rust.md). These cover the
+one-container build, single sign-on, model selection, tools and current limits.
+
+## Reference release
+
+The following guides describe the previous deployment. For its build files,
+screenshots and tests, use the [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c).
 
 | Guide                                                | What you'll find                                               |
 | ---------------------------------------------------- | -------------------------------------------------------------- |
@@ -26,5 +32,3 @@ come later.
 - [Codex efficiency follow-up, November 16](codex-efficiency.md#nachprüfung-vom-16-november-2026)
   (German): a real agent's consumption, bounded reviewer history, runtime state
   updates, checkpoint estimates and Code Mode deadlines.
-
-The project README shows the real interface with local demo data.

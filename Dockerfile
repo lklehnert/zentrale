@@ -14,7 +14,6 @@ COPY crates/web/install-tools.sh crates/web/
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl && sh crates/web/install-tools.sh
 COPY Cargo.lock Cargo.toml ./
 COPY crates/ crates/
-COPY backend/codexproxy/version backend/codexproxy/version
 
 FROM wasm AS viewer
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=wasm-registry,sharing=locked \
@@ -39,7 +38,6 @@ FROM rust:1.100.1-slim-bookworm AS engine
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
-COPY backend/codexproxy/version backend/codexproxy/version
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
     mkdir -p /out && cargo build --locked --release -p zentrale && cp target/release/zentrale /out/

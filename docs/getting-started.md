@@ -1,6 +1,6 @@
 # Getting started
 
-[← Documentation](README.md)
+> This guide describes the [reference release](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c). For this checkout use the [Rust guide](rust.md).
 
 ## Docker
 

@@ -1,0 +1,28 @@
+# Local development only. Build from the checked-out Rust revision.
+name: zentrale-rust-trial
+services:
+  zentrale:
+    build: .
+    image: zentrale:rust-trial
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file:
+      - path: .zentrale-trial.env
+        required: false
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+    ulimits:
+      core: 0
+    volumes:
+      - trial-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--fail", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+volumes:
+  trial-data:

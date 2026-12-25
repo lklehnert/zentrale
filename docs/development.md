@@ -1,6 +1,6 @@
 # Development
 
-[← Documentation](README.md)
+> This guide describes the [reference release](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c). For this checkout use the [Rust guide](rust.md).
 
 ## Local workflow
 
@@ -344,7 +344,7 @@ Build the `runtime` target to ship the App Server, `codex-code-mode-host` and
 the compressed guest executor together. On amd64 the worker and guest use the
 same archive. The worker unpacks its binaries into a private, read-only tmpfs
 at startup (roughly 335 MiB for the current amd64 release). All three use
-[`backend/codexproxy/version`](../backend/codexproxy/version). For a native
+[`backend/codexproxy/version`](https://github.com/lklehnert/zentrale/blob/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c/backend/codexproxy/version). For a native
 backend, follow the [isolated worker setup](getting-started.md#build-and-run)
 and set `ZENTRALE_CODEX_GUEST_ASSET` to the compressed guest executable.
 

@@ -14,9 +14,13 @@ Production remains on its existing release.
 ## Local trial
 
 ```sh
-docker build -t zentrale:native .
-docker run --rm -p 127.0.0.1:8080:8080 -v zentrale-native:/data zentrale:native
+docker compose up --build
 ```
+
+The [trial Compose file](compose.yaml) builds this checkout and listens
+only on loopback. Its data volume is separate from the published deployment.
+Optional environment settings go in the ignored `.zentrale-trial.env` file.
+Stop the trial with `docker compose down`. The data volume is retained.
 
 Open [Zentrale](http://127.0.0.1:8080). Set up an account or configure
 [single sign-on](docs/rust.md#single-sign-on) before first use. Press

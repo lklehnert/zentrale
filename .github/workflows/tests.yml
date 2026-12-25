@@ -37,7 +37,7 @@ jobs:
           cd frontend && npm ci && npx playwright install --with-deps chromium
       - name: Verify the application has no legacy build dependency
         run: |
-          test -z "$(find backend crates -name '*.go' -print -quit)"
+          test -z "$(find . -path '*/node_modules' -prune -o -name '*.go' -print -quit)"
           test -z "$(find frontend/src -name '*.tsx' -print -quit)"
           node -e "const deps=require('./frontend/package-lock.json').packages; for (const k of ['react','react-dom']) if ('node_modules/'+k in deps) throw Error(k)"
       - run: make check
@@ -53,17 +53,22 @@ jobs:
         with:
           persist-credentials: false
       - name: Build without publishing
-        run: docker build --tag zentrale:native .
+        run: |
+          docker compose config --quiet
+          docker compose build zentrale
       - name: Start without network access and test the same data volume after restart
         run: |
           set -eu
-          docker run -d --name native --network=none --cap-drop=ALL --security-opt no-new-privileges zentrale:native
-          trap 'docker logs native; docker rm -fv native' EXIT
+          printf 'services:\n  zentrale:\n    network_mode: none\n' |
+            docker compose -f compose.yaml -f - run --no-deps -d --name native zentrale
+          trap 'docker logs native; docker rm -fv native; docker compose down --volumes' EXIT
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' native)" = none
+          test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' native)" = true
           ready() {
             docker exec native curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/healthz
           }
           api() {
-            docker exec native curl -fsS -b /tmp/session -c /tmp/session -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8080/api
+            docker exec native curl -fsS -b /data/ci-session -c /data/ci-session -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8080/api
           }
           ready
           docker exec native sh -ec 'test "$(id -u)" = 10001 && test ! -f /app/frontend/index.html && test -s /app/frontend/app/zentrale_web_bg.wasm.gz'

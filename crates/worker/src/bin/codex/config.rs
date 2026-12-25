@@ -10,7 +10,7 @@ use std::{
     sync::OnceLock,
 };
 
-pub const VERSION: &str = include_str!("../../../../../backend/codexproxy/version").trim_ascii();
+pub const VERSION: &str = include_str!("version").trim_ascii();
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "PascalCase", deny_unknown_fields)]
