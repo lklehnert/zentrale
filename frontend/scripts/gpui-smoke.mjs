@@ -705,6 +705,32 @@ try {
   await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
     id: account.id,
   });
+  const openPolicy = async () => {
+    await openAdmin(258, "Globale Anbieter");
+    await page.locator("[name=selection]").selectOption({ index: 1 });
+    await heading("Umbenannt");
+    await page
+      .locator("[name=selection]")
+      .selectOption({ label: "Modellfreigabe" });
+    await heading("Modellfreigabe");
+  };
+  await openPolicy();
+  await expect(field("models")).toBeHidden();
+  await field("restricted").check();
+  await field("models").fill("nicht-im-katalog");
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("nicht-im-katalog");
+  await field("models").fill(" fixture-main \n\nfixture-main");
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const restrictions = await graphql(
+    "query($id:String!){modelPolicy(providerId:$id){restricted models}}",
+    { id: account.id },
+  );
+  expect(restrictions.modelPolicy).toEqual({
+    restricted: true,
+    models: ["fixture-main"],
+  });
   await openAdmin(302, "Private Chats");
   await heading("Modellkatalog");
   await page.locator("[name=search]").fill("fixture-main");
@@ -736,6 +762,12 @@ try {
     reasoningLevel: "medium",
     providerKind: "openai",
   });
+  await openPolicy();
+  await expect(field("models")).toHaveValue("fixture-main");
+  await field("restricted").uncheck();
+  await expect(field("models")).toBeHidden();
+  await save.click();
+  await expect(page.getByRole("dialog")).toBeHidden();
   await openAdmin(302, "Private Chats");
   await page
     .locator("[name=source]")

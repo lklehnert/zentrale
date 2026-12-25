@@ -15,7 +15,6 @@ import { MoreButton, useBatch } from "./batches";
 import { ResourceContent, useResourcePage } from "./resource-page";
 import type { Provider } from "./generated";
 import { ProviderModels } from "./models";
-import { ModelPolicyDialog } from "./model-policy";
 import { setRouteParameter, useRoute } from "./navigation";
 import { useSessionUser } from "./session";
 import { RustDialog } from "./rust-dialog";
@@ -332,8 +331,9 @@ export function Providers({ personal = false }: { personal?: boolean }) {
         />
       )}
       {modelPolicyId && (
-        <ModelPolicyDialog
-          providerId={modelPolicyId}
+        <RustDialog
+          mode="model-policy"
+          value={{ id: modelPolicyId }}
           onClose={() => setModelPolicyId("")}
         />
       )}

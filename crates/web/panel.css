@@ -167,6 +167,7 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel [data-editor="provider"] fieldset { display:flex; flex-wrap:wrap; gap:.8rem; border:0; padding:0; margin:1rem 0; }
 #panel [data-editor="provider"] fieldset label { display:flex; align-items:center; min-height:44px; gap:.5rem; cursor:pointer; margin:0; }
 #panel input[type="radio"] { order:-1; accent-color:#006854; }
+#panel label:has(input[name="input.restricted"]:not(:checked)) + label:has(textarea[name="input.models"]) { display:none; }
 #panel #advanced { min-height:44px; }
 #panel #advanced::after { content:" +"; }
 #panel #advanced[aria-expanded="true"]::after { content:" −"; }

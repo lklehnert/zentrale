@@ -40,8 +40,14 @@ pub(super) fn list(owner: String) {
             if item["authMode"] != "api" {
                 options.push(("Anmelden".into(), json!("login")))
             }
-            if item["catalogStatus"] != "external" {
-                options.push(("Modelle aktualisieren".into(), json!("refresh")))
+            if !hosted(text(&item, "kind")) {
+                if item["connected"] == true && item["catalogStatus"] != "loading" {
+                    options.push(("Modelle aktualisieren".into(), json!("refresh")));
+                }
+                options.push(("Modellfreigabe".into(), json!("policy")));
+            }
+            if item["connected"] == true || item["catalogStatus"] == "deploying" {
+                options.push(("Trennen".into(), json!("disconnect")));
             }
             options.push(("Verbindung löschen".into(), json!("delete")));
             let mut form = Form::new(text(&item, "name"), "Weiter", "", json!({}));
@@ -53,6 +59,15 @@ pub(super) fn list(owner: String) {
                 let args = json!({"id":item["id"]});
                 match op.as_str() {
                     Some("login") => sign_in(item["id"].clone()),
+                    Some("policy") => policy(item["id"].clone()),
+                    Some("disconnect") => Form::new(
+                        "Verbindung trennen?",
+                        "Trennen",
+                        "mutation($id:String!){disconnectProvider(providerId:$id)}",
+                        args,
+                    )
+                    .note(text(&item, "name"))
+                    .save(),
                     Some("refresh") => Form::new(
                         "Modelle aktualisieren",
                         "Aktualisieren",
@@ -81,6 +96,60 @@ use forms::{Submitted, append, element};
 use web_sys::{HtmlElement, HtmlInputElement, HtmlSelectElement};
 const SETUP:&str="mutation($tokenId:String,$tokenSecret:String,$modelId:String,$personal:Boolean){
        setupModalHumanizer(tokenId:$tokenId,tokenSecret:$tokenSecret,modelId:$modelId,personal:$personal){id}}";
+
+pub(super) fn policy(id: Value) {
+    const QUERY: &str = "query($id:String!){modelPolicy(providerId:$id){restricted models}}";
+    const SAVE: &str = "mutation($id:String!,$input:ModelPolicyInput!){
+        saveModelPolicy(providerId:$id,input:$input){restricted}}";
+    load(QUERY, json!({"id":id}), move |data| {
+        let policy = &data["modelPolicy"];
+        let ids = rows(policy, "models")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Form::new(
+            tr("Modellfreigabe", "Model access"),
+            tr("Speichern", "Save"),
+            SAVE,
+            json!({"id":id}),
+        )
+        .check(
+            "input.restricted",
+            tr(
+                "Nur freigegebene Modelle verwenden",
+                "Only use approved models",
+            ),
+            policy["restricted"] == true,
+        )
+        .multiline(
+            "input.models",
+            tr(
+                "Modell-IDs aus dem Katalog, eine pro Zeile",
+                "Catalog model IDs, one per line",
+            ),
+            &ids,
+        )
+        .prepare(|args| {
+            let input = &mut args["input"];
+            let models = if input["restricted"] == true {
+                text(input, "models")
+            } else {
+                ""
+            };
+            input["models"] = Value::Array(
+                models
+                    .lines()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(Value::from)
+                    .collect(),
+            );
+            Ok(())
+        })
+        .save()
+    })
+}
 
 fn guidance(id: &str) -> &'static str {
     match id {

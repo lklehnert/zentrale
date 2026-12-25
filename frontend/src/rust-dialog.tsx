@@ -12,7 +12,7 @@ type Dialog =
       mode: "provider";
       value: { initial: Record<string, unknown>; owner?: string };
     }
-  | { mode: "provider-login"; value: { id: string } }
+  | { mode: "model-policy" | "provider-login"; value: { id: string } }
   | { mode: "git-connect" | "git-configure"; value: GitConnection }
   | { mode: "conversation"; value: { agentId: string; projectId?: string } }
   | { mode: "archive" | "share"; value: Project }
