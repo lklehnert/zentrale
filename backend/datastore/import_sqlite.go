@@ -87,6 +87,11 @@ func copySQLite(ctx context.Context, source string, store *Instance) (map[string
 		if err := matchColumns(ctx, tx, src, dst); err != nil {
 			return nil, err
 		}
+		if src == "users" {
+			if _, err := tx.ExecContext(ctx, layout.ArchiveAccounts); err != nil {
+				return nil, fmt.Errorf("archive account permissions: %w", err)
+			}
+		}
 		if src == "resources" {
 			kinds, err := queryIDs(tx.QueryContext(ctx, "SELECT DISTINCT kind FROM prior.resources"))
 			if err != nil {
@@ -134,6 +139,9 @@ func matchColumns(ctx context.Context, tx *sql.Tx, source, target string) error 
 	current, err := importColumns(ctx, tx, "main", target)
 	if err != nil {
 		return err
+	}
+	if source == "users" {
+		current = slices.Insert(current, 5, "can_create_projects")
 	}
 	if len(current) == 0 || !slices.Equal(prior, current) {
 		return fmt.Errorf("unsupported columns in %s", source)

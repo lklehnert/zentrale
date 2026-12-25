@@ -266,13 +266,13 @@ for (const variant of variants) {
 
       if (
         query.includes("machines(limit:500)") ||
-        query.includes("projectTargets")
+        query.includes("executionTargets")
       ) {
         const data = structuredClone(config);
         if (state === "empty") {
           data.machines = [];
           data.projects = [];
-          data.projectTargets = [];
+          data.executionTargets = [];
           data.pools = [];
           data.providers = [];
           data.sshKeys = [];

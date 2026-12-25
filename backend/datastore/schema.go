@@ -16,12 +16,12 @@ import (
 )
 
 type schemaPlan struct {
-	Application, Version                                int
-	DDL, ImportGrants, ExportThreads, Seed, Environment string
-	Upgrades                                            map[int]struct{ Before, After string }
-	Tables                                              []string
-	Validate, Choice, Access, Header, MemoryReceipt     string
-	Sources                                             []struct {
+	Application, Version                                             int
+	DDL, ImportGrants, ExportThreads, Seed, Environment              string
+	Upgrades                                                         map[int]struct{ Before, After string }
+	Tables                                                           []string
+	ArchiveAccounts, Validate, Choice, Access, Header, MemoryReceipt string
+	Sources                                                          []struct {
 		Name, Target string
 		Duck         bool
 	}

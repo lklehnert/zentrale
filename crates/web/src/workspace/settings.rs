@@ -163,7 +163,7 @@ fn edit_memory(revision: u64, entry: &Value, delete: bool) {
 
 fn users() {
     load(
-        "{status{oidc} users{id username name role disabled canCreateProjects monthlyCostLimit monthlyTokenLimit}}",
+        "{status{oidc} users{id username name role disabled monthlyCostLimit monthlyTokenLimit}}",
         json!({}),
         |data| {
             let oidc = data["status"]["oidc"] == true;
@@ -238,11 +238,6 @@ pub(super) fn account(user: Value, oidc: bool) {
         label("Anzeigename", "Display name"),
         "blank",
         text(&user, "name"),
-    )
-    .check(
-        "input.canCreateProjects",
-        label("Darf Projekte erstellen", "Can create projects"),
-        user["canCreateProjects"] == true,
     )
     .field(
         "input.monthlyTokenLimit",

@@ -7,20 +7,21 @@ identity. A project's override takes precedence over its owner's identity. The
 legacy installation identity belongs to the initial account; other users set
 their own, even when editing projects that already exist.
 
-Admin settings contain user management, the global Humanizer and file-share
-configuration, and separate released model presets for conversations and
-projects. Each preset pairs a provider model with a fixed thinking level. Admins
-set the two sets of defaults and may override them for themselves in personal
-settings. Everyone can switch a conversation to a released preset for its own
-scope. The provider-level model restriction also applies. Revoking a preset prevents further use, even if a conversation still
-displays that selection. Until an admin first saves a scope's presets, legacy
-defaults remain available to ordinary users and existing selections still work.
+Administrators release provider/model pairs. Each model has a default thinking
+level. Users can choose another supported level in the conversation. Unless
+configured separately, the auto-approver uses the conversation model with low
+effort. Provider-level restrictions apply to all selections. A revoked model
+can still appear in old messages but cannot be used for new inference.
 
-Machines and pools are global. Admins can grant them individually under **Admin
-settings → Users → Machine access**. A regular user needs both project creation
-permission and a target grant to create a project. The same grant is needed when
-moving to a new target; existing assignments and project membership are not
-affected by grant changes.
+A regular conversation can use a personal machine or pool, or a global one
+granted under **Admin settings → Users → Machine access**. Choose the target
+with `/machine`. A machine grant never grants access to someone else's conversation.
+Removing a grant prevents new assignments to that machine.
+
+The classic interface still allows administrators to create shared workspaces.
+Existing owners can manage theirs and change their placement to eligible targets.
+Access to a shared disk requires permission on every conversation on that disk.
+The old per-account creation flag is retained only in migration history.
 
 Make a backup of the database and its credential key before upgrading an existing installation. Existing projects, Git connections, and commit identity remain with the initial administrator. Existing single-user passwords still work; sign in again as `admin`. Old session cookies are not reused.
 
@@ -44,11 +45,11 @@ If your internal issuer is unreachable through WireGuard, configure
 
 Sign in before opening the installation to other users. The first verified identity becomes the administrator. After bootstrap, the first successful login from each new identity creates a regular account. Zentrale matches sign-ins using the configured issuer and the OIDC subject (`sub`). Automatic enrollment uses a valid, available `preferred_username` from the provider. Zentrale generates a local username when the claim is missing, invalid, or already in use. Administrators can still pre-enroll accounts with a verified username and OIDC subject. An initialized database cannot switch authentication mode or OIDC issuer without an explicit migration.
 
-Administrators manage accounts, project creation permission, provider/model availability, and monthly UTC token and USD budgets in **Admin settings**. A limit of zero means unlimited. Usage is recorded separately for uncached input, cached input, cache writes, and output. The admin-only **Usage** page shows shared providers and distinguishes known charges from estimates and missing pricing. Hover a segment or focus it with the keyboard to see its value. Usage from personal providers still counts toward budgets. Project activity counts toward the creator's budget, even when a member ran it. Budget enforcement uses reported or estimated model usage; it does not cap charges that happen outside Zentrale.
+Administrators manage accounts, machine grants, provider/model availability, and monthly UTC token and USD budgets in **Admin settings**. A limit of zero means unlimited. Usage is recorded separately for uncached input, cached input, cache writes, and output. The admin-only **Usage** page shows shared providers and distinguishes known charges from estimates and missing pricing. Hover a segment or focus it with the keyboard to see its value. Usage from personal providers still counts toward budgets. Project activity counts toward the creator's budget, even when a member ran it. Budget enforcement uses reported or estimated model usage; it does not cap charges that happen outside Zentrale.
 
 ## Short chats
 
-Short chats are private to their owner, without a Git project, VS Code, or a terminal. Persistent goals, subagent delegation, and slash commands such as `/side` are available only in projects. Attachment uploads are accepted on Zentrale itself (up to 30 files per message, 25 MiB each and 100 MiB total). Web lookup and reading text from attachments or shares do not boot a VM. The optional Humanizer uses the global setting.
+A regular chat belongs to one account and can attach multiple repositories with `/add-repo`. The classic interface calls these short chats. They persist until expiry or deletion. Private conversations stay in memory and require a VPN. Persistent goals, subagent delegation, and slash commands such as `/side` are available only in projects. Attachment uploads are accepted on Zentrale itself (up to 30 files per message, 25 MiB each and 100 MiB total). Web lookup and reading text from attachments or shares do not boot a VM. The optional Humanizer uses the global setting.
 
 Short chat memory is enabled by default. Manage it under **Personal settings → Short chat memories**. For example, say “Remember that I prefer short answers with a summary first.” Short chats can save a brief excerpt of a preference you state or suggest a reusable lesson from work they verified. Accept a lesson in settings to make it available to later chats. You can also add, edit or delete entries yourself. The store holds up to 24 entries and 4 KiB of text. It is private to your account and stays separate from project agents and short-chat retention.
 
@@ -122,7 +123,7 @@ Short chats use file shares when the current request calls for a particular inte
 
 ## Projects and archives
 
-Users need permission to create projects, or membership granted by the owner to use an existing project. Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
+Owners can share conversations from an existing workspace. Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
 
 Use managed workspaces and built-in MicroVM targets for projects owned by additional accounts or shared with members. Legacy host and bubblewrap modes do not isolate users from the host filesystem. Such projects remain viewable, but remote execution does not fall back to those modes.
 

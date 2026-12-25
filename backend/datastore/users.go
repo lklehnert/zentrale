@@ -15,12 +15,12 @@ type Account struct {
 	OIDCSubject  string
 }
 
-const userColumns = `id,username,name,role,disabled,can_create_projects,monthly_token_limit,monthly_cost_limit`
+const userColumns = `id,username,name,role,disabled,monthly_token_limit,monthly_cost_limit`
 const accountColumns = userColumns + `,password_hash,oidc_issuer,oidc_subject`
 
 func scanUser(s interface{ Scan(...any) error }, user *domain.User, suffix ...any) error {
 	fields := []any{&user.ID, &user.Username, &user.Name, &user.Role, &user.Disabled,
-		&user.CanCreateProjects, &user.MonthlyTokenLimit, &user.MonthlyCostLimit}
+		&user.MonthlyTokenLimit, &user.MonthlyCostLimit}
 	return s.Scan(append(fields, suffix...)...)
 }
 
@@ -93,7 +93,7 @@ func (instance *Instance) BootstrapAccount(account Account, commitIdentity strin
 
 	var id string
 	err = tx.QueryRow(`INSERT INTO users (`+accountColumns+`)
-		SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM users) RETURNING id`,
+		SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM users) RETURNING id`,
 		accountValues(account)...).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -114,12 +114,12 @@ func (instance *Instance) BootstrapAccount(account Account, commitIdentity strin
 
 func accountValues(account Account) []any {
 	return []any{account.ID, account.Username, account.Name, account.Role, account.Disabled,
-		account.CanCreateProjects, account.MonthlyTokenLimit, account.MonthlyCostLimit,
+		account.MonthlyTokenLimit, account.MonthlyCostLimit,
 		account.PasswordHash, account.OIDCIssuer, account.OIDCSubject}
 }
 
 func (instance *Instance) InsertAccount(account Account) error {
-	_, err := instance.db.Exec(`INSERT INTO users (`+accountColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := instance.db.Exec(`INSERT INTO users (`+accountColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 		accountValues(account)...)
 	return err
 }
@@ -134,7 +134,7 @@ func (instance *Instance) RegisterOIDCAccount(account Account, preferredUsername
 		SELECT ?, COALESCE(
 			(SELECT username FROM preferred WHERE username <> ''
 			 AND NOT EXISTS(SELECT 1 FROM users WHERE users.username=preferred.username)), ?),
-			?,?,?,?,?,?,?,?,?
+			?,?,?,?,?,?,?,?
 		WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND oidc_issuer=? AND oidc_issuer<>'')
 		ON CONFLICT(oidc_issuer,oidc_subject) WHERE oidc_issuer<>'' DO NOTHING`,
 		values...)
@@ -157,7 +157,7 @@ func (instance *Instance) UpdateAccount(account Account, revoke bool) error {
 	}
 	defer tx.Rollback()
 
-	result, err := tx.Exec(`UPDATE users SET username=?,name=?,role=?,disabled=?,can_create_projects=?,
+	result, err := tx.Exec(`UPDATE users SET username=?,name=?,role=?,disabled=?,
 		monthly_token_limit=?,monthly_cost_limit=?,password_hash=?,oidc_issuer=?,oidc_subject=? WHERE id=?`,
 		append(accountValues(account)[1:], account.ID)...)
 	if err != nil {

@@ -7,14 +7,13 @@ import { RustDialog } from "./rust-dialog";
 import { Failure } from "./ui";
 
 const userFields =
-  "id username name role disabled canCreateProjects monthlyTokenLimit monthlyCostLimit";
+  "id username name role disabled monthlyTokenLimit monthlyCostLimit";
 const emptyUser: User = {
   id: "",
   username: "",
   name: "",
   role: "user",
   disabled: false,
-  canCreateProjects: false,
   monthlyTokenLimit: 0,
   monthlyCostLimit: 0,
 };

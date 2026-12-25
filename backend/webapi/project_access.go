@@ -41,8 +41,10 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 		}
 		value.OwnerID = previous.Owner()
 	case errors.Is(loadErr, sql.ErrNoRows):
-		if !user.IsAdmin() && !user.CanCreateProjects {
-			return value, errors.New("project creation is not enabled for this account")
+		// Compatibility creation is confined to the administration role.
+		// Access to a machine only authorizes its use as a chat target.
+		if !user.IsAdmin() {
+			return value, errAdministratorRequired
 		}
 		value.OwnerID = user.ID
 	default:

@@ -53,13 +53,13 @@ type ProjectConfig = Pick<Config, "projects" | "commitIdentity"> & {
 
 const PROJECT_CONFIG = `query($keys:Boolean!){
   projects(limit:500){id name ownerId emoji archived archivePending directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName repositorySshUrl repositorySshKeyId repositoryCheckoutPaths ${projectOperationFields}}
-  projectTargets{id name kind}
+  executionTargets{id name kind}
   sshKeys @include(if:$keys){id name fingerprint publicKey purpose purposeId canDelete canRevoke}
   commitIdentity{name email}
 }`;
 
 type ProjectConfigData = Omit<ProjectConfig, "machines" | "pools"> & {
-  projectTargets: { id: string; name: string; kind: string }[];
+  executionTargets: { id: string; name: string; kind: string }[];
 };
 
 function projectConfig(
@@ -69,10 +69,10 @@ function projectConfig(
 
   return {
     ...data,
-    machines: data.projectTargets
+    machines: data.executionTargets
       .filter((target) => target.kind === "machine")
       .map((target) => ({ ...target, jumpHostOnly: false })),
-    pools: data.projectTargets.filter((target) => target.kind === "pool"),
+    pools: data.executionTargets.filter((target) => target.kind === "pool"),
   };
 }
 
@@ -187,7 +187,7 @@ function ProjectRepository({
 export function Projects() {
   const { t } = useI18n();
   const user = useSessionUser();
-  const canCreate = Boolean(user?.role === "admin" || user?.canCreateProjects);
+  const canCreate = user?.role === "admin";
   const resource = useResourcePage<ProjectConfigData>(PROJECT_CONFIG, {
     keys: user?.id === "initial-admin",
   });

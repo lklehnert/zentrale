@@ -18,6 +18,9 @@ import (
 //go:embed testdata/v1.sql
 var priorDDL string
 
+// Older rewrite fixtures start with the live DDL and undo selected changes.
+const previousAccounts = "ALTER TABLE users ADD COLUMN can_create_projects INTEGER NOT NULL DEFAULT 0 CHECK(can_create_projects IN (0,1));"
+
 func priorDatabase(t *testing.T, extra string) (string, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -82,7 +85,7 @@ func priorDatabase(t *testing.T, extra string) (string, string) {
 }
 
 func TestImportSQLite(t *testing.T) {
-	src, dest := priorDatabase(t, "")
+	src, dest := priorDatabase(t, "UPDATE users SET can_create_projects=1 WHERE id='r'")
 	before, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +118,8 @@ func TestImportSQLite(t *testing.T) {
 	}
 	for _, sql := range []string{
 		"SELECT count(*) FROM sqlite_schema WHERE name='resources'",
+		"SELECT count(*) FROM pragma_table_info('users') WHERE name='can_create_projects'",
+		"SELECT count(*)<>1 FROM imported_settings WHERE name='historical-project-creation' AND value->>'u'=0 AND value->>'r'=1",
 		`SELECT count(*) FROM shared_workspaces WHERE json_type(data,'$.memberIds') IS NOT NULL OR json_type(data,'$.readOnlyMemberIds') IS NOT NULL`,
 		"SELECT count(*) FROM pragma_foreign_key_check",
 	} {
@@ -167,11 +172,54 @@ func TestImportSQLite(t *testing.T) {
 	}
 }
 
+func TestRetireCreationFlagWithoutRestoringMembership(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v8.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.db.Exec(previousAccounts + `
+        INSERT INTO users(id,username,name,role,password_hash,can_create_projects,monthly_cost_limit)
+        VALUES ('u','ada','Ada','user','existing-hash',1,12.5);
+        INSERT INTO account_sessions VALUES('session','u','2099-01-01');
+        INSERT INTO imported_settings VALUES ('historical-recipients','[["group","u","editor"]]');
+        INSERT INTO shared_workspaces(kind,id,data) VALUES ('project','group','{"id":"group","ownerId":"owner"}');
+        INSERT INTO conversations(kind,id,parent_id,data) VALUES ('agent','chat','group','{"id":"chat","projectId":"group"}');
+        PRAGMA user_version=8;`)
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		store, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := store.UserAccount("u")
+		if err != nil || u.Role != "user" || u.PasswordHash != "existing-hash" || u.MonthlyCostLimit != 12.5 {
+			t.Fatal("account changed", err)
+		}
+		if ok, err := store.UserSessionValid("session"); err != nil || !ok {
+			t.Fatal("session lost", err)
+		}
+		if _, _, err := store.ConversationHeader("u", "chat", ""); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("revocation lost", err)
+		}
+		var flags, grants int
+		if err := store.db.QueryRow(`SELECT value->>'u',(SELECT count(*) FROM target_grants)
+                FROM imported_settings WHERE name='historical-project-creation'`).Scan(&flags, &grants); err != nil || flags != 1 || grants != 0 {
+			t.Fatal(flags, grants, err)
+		}
+		store.Close()
+	}
+}
+
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "generated column", "substituted view", "invalid policy", "ambiguous target", "malformed permissions", "invalid retention", "link", "already current"} {
+	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "generated column", "substituted view", "invalid policy", "ambiguous target", "malformed permissions", "invalid creation flag", "invalid retention", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
+				"invalid creation flag": "UPDATE users SET can_create_projects=2 WHERE id='u'",
 				"malformed permissions": `UPDATE resources SET data=json_set(data,'$.readOnlyMemberIds','r') WHERE id='shared';`,
 				"ambiguous target":      `INSERT INTO settings VALUES ('short_chat_execution','{"local":true,"machineId":"m"}');`,
 				"invalid retention":     `INSERT INTO settings VALUES ('short_chat_execution','{"retentionDays":-1}');`,
@@ -466,7 +514,7 @@ func TestConversationDefaultsUpgrade(t *testing.T) {
 				if err = store.SetSetting("short_chat_execution", tt.raw); err != nil {
 					t.Fatal(err)
 				}
-				if _, err = store.db.Exec("DROP VIEW conversation_settings; DROP TABLE conversation_defaults;" + tt.upgrade); err != nil {
+				if _, err = store.db.Exec(previousAccounts + "DROP VIEW conversation_settings; DROP TABLE conversation_defaults;" + tt.upgrade); err != nil {
 					t.Fatal(err)
 				}
 				if err = store.Close(); err != nil {

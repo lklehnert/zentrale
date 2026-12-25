@@ -15,7 +15,6 @@ type User struct {
 	Name              string  `json:"name"`
 	Role              string  `json:"role"`
 	Disabled          bool    `json:"disabled"`
-	CanCreateProjects bool    `json:"canCreateProjects"`
 	MonthlyTokenLimit int64   `json:"monthlyTokenLimit"`
 	MonthlyCostLimit  float64 `json:"monthlyCostLimit"`
 }

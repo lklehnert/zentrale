@@ -109,12 +109,18 @@ export function NewConversation({
         ) : !projects.length ? (
           <Empty
             action={
-              <Link href="#/projects?new=1" onPress={onClose}>
-                {t("Projekt anlegen")}
-              </Link>
+              admin && (
+                <Link href="#/projects?new=1" onPress={onClose}>
+                  {t("Projekt anlegen")}
+                </Link>
+              )
             }
           >
-            {t("Lege zuerst ein Projekt mit einer Arbeitsmaschine an.")}
+            {t(
+              admin
+                ? "Lege zuerst ein Projekt mit einer Arbeitsmaschine an."
+                : "Keine geteilten Arbeitsverzeichnisse verfügbar.",
+            )}
           </Empty>
         ) : !ready &&
           permittedID &&

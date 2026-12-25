@@ -33,7 +33,7 @@ func TestAccountSessionsAndCredentials(t *testing.T) {
 		t.Fatalf("unexpected initial principal: %+v", admin)
 	}
 	bob, err := service.SaveAccount(admin.ID, domain.User{Username: "Bob"}, "bob's password", "")
-	if err != nil || bob.Role != domain.RoleUser || bob.CanCreateProjects {
+	if err != nil || bob.Role != domain.RoleUser {
 		t.Fatalf("unexpected new account: %+v (%v)", bob, err)
 	}
 	bobToken, err := service.LoginAccount("bob", "bob's password", "bob")
@@ -136,7 +136,7 @@ func TestFirstOIDCIdentityOwnsInitialAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	member, ok := service.User(memberToken)
-	if !ok || member.Role != domain.RoleUser || member.CanCreateProjects || member.ID == admin.ID ||
+	if !ok || member.Role != domain.RoleUser || member.ID == admin.ID ||
 		member.Username != "franz.lehnert" || member.Name != "Franz Example" {
 		t.Fatalf("unexpected automatically registered account: %+v", member)
 	}

@@ -162,7 +162,7 @@ func TestPersonalPoolAccessAndSSHIdentityAreScopedToItsOwner(t *testing.T) {
 	if len(own["pools"].([]any)) != 1 || len(own["sshKeys"].([]any)) != 1 {
 		t.Fatal("private pool and its setup key were not listed", own)
 	}
-	other := requireData(t, admin.query(t, `{pools{id} private:pools(personal:true){id} sshKeys{id} projectTargets{id}}`, nil))
+	other := requireData(t, admin.query(t, `{pools{id} private:pools(personal:true){id} sshKeys{id} executionTargets{id}}`, nil))
 	for field, value := range other {
 		if len(value.([]any)) != 0 {
 			t.Fatal("personal resource leaked to the administrator", field, value)
@@ -181,9 +181,11 @@ func TestPersonalPoolAccessAndSSHIdentityAreScopedToItsOwner(t *testing.T) {
 	if got := requireData(t, bob.query(t, probe, nil))["testPool"].(map[string]any)["totalMachines"]; got != float64(1) {
 		t.Fatal("owner could not check the pool", got)
 	}
-	const saveProject = `mutation{saveProject(input:{name:"Pooled work",managedWorkspace:true,poolIds:["private-pool"]}){id poolIds}}`
+	const saveProject = `mutation{saveProject(input:{id:"pooled-work",name:"Pooled work",managedWorkspace:true,poolIds:["private-pool"]}){id poolIds}}`
 	rejectSettings(t, admin, saveProject, nil)
 	requireData(t, bob.query(t, `mutation{setCommitIdentity(input:{name:"Bob",email:"bob@example.org"})}`, nil))
+	rejectSettings(t, bob, saveProject, nil)
+	existingWorkspace(t, admin, "pooled-work", bobID)
 	project := requireData(t, bob.query(t, saveProject, nil))["saveProject"].(map[string]any)
 	if !reflect.DeepEqual(project["poolIds"], []any{"private-pool"}) {
 		t.Fatal("project did not retain its personal pool", project)

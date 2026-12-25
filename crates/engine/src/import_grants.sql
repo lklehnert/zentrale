@@ -2,7 +2,7 @@
 -- in full so they can be inspected without regranting a future machine.
 INSERT INTO imported_settings SELECT name,value FROM settings
     WHERE name IN ('model_presets:chat','model_presets:project') OR name GLOB 'project_targets:*';
-DELETE FROM settings WHERE name IN (SELECT name FROM imported_settings);
+DELETE FROM settings WHERE name IN ('model_presets:chat','model_presets:project') OR name GLOB 'project_targets:*';
 
 INSERT INTO target_grants(user_id,kind,target_id)
     SELECT DISTINCT u.id,t.kind,t.id

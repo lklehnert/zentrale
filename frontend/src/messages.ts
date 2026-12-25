@@ -765,6 +765,8 @@ export const english: Record<string, string> = {
   Modellantwort: "Model response",
   "Neue Fernmaschine": "New remote machine",
   "Neuer Agent": "New agent",
+  "Keine geteilten Arbeitsverzeichnisse verfügbar.":
+    "No shared workspaces available.",
   "Neues Projekt": "New project",
   "Nicht verbunden": "Not connected",
   "Noch keine Agenten": "No agents yet",

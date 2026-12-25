@@ -90,9 +90,4 @@ func (builder *schemaBuilder) targetGrantFields(queries, mutations graphql.Field
 			return true, nil
 		}),
 	}
-
-	// Aliases for the original client share the same access checks.
-	queries["projectTargets"] = queries["executionTargets"]
-	queries["projectTargetGrants"] = queries["targetGrants"]
-	mutations["setProjectTargetGrants"] = mutations["setTargetGrants"]
 }

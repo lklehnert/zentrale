@@ -55,7 +55,7 @@ server before starting its replacement. In Coolify, select **Consistent name
 (no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
 [original SQLite format](#migrate-an-existing-sqlite-installation) or
 [DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
-on schema 8. Databases created by schemas 2 through 7 on the rewrite branch upgrade
+on schema 9. Databases created by schemas 2 through 8 on the rewrite branch upgrade
 automatically in one transaction. The new defaults store one execution target,
 the retention period and the VM lifetime. Import retains the original settings
 for comparison and rejects conflicting execution targets.
@@ -156,15 +156,15 @@ does not cache chats, attachments, workspace files or other private data.
 
 ## Your first task
 
-1. **Connect a provider** in Settings and choose defaults for the main agent and
-   its independent auto-approver.
-2. **Add a machine.** Create an SSH key, configure the host and SSH user, and
-   install the public key on that host. Use **Check connection** and verify an
-   unfamiliar host's fingerprint before trusting it.
-3. **Create a project** and assign the machine. Zentrale prepares a persistent
-   project directory when you first connect.
-4. **Start a conversation.** Give the agent a task, follow its work, and add
-   instructions when needed. You can open the browser editor yourself at any time.
+1. **Connect a provider** in Settings and release a model. Choose its default
+   thinking level. The auto-approver uses the same model with low effort unless
+   you configure another choice.
+2. **Start a conversation.** Send a task and add instructions while it runs.
+   Use `/model` and `/thinking` to change the model and effort.
+3. **For remote work**, configure an SSH host or pool, install its setup key
+   and verify the host fingerprint. Use `/machine` in the conversation to select it.
+4. **For repository access**, use `/ssh` to get the conversation's public key and
+   `/add-repo` to attach repositories. Grant only the access this task requires.
 
 The SSH host needs a POSIX shell and Python 3; Git is needed for repositories.
 Managed Fedora VMs have additional [host requirements](sandbox-and-editor.md).

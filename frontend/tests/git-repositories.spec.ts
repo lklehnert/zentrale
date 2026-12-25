@@ -266,7 +266,7 @@ for (const english of [false, true]) {
 
       if (
         query.includes("machines(limit:500)") ||
-        query.includes("projectTargets")
+        query.includes("executionTargets")
       ) {
         return send(data);
       }

@@ -236,12 +236,12 @@ The web server, worker and embedded SQLite database run in one container.
 Keep the entire `/data` directory on a persistent volume, including credential
 keys and the SQLite WAL. The separate [DuckDB importer](getting-started.md#import-an-existing-duckdb)
 has its own dependency manifest. Only the import executable links DuckDB.
-The Rust engine defines schema 8 in `storage.rs`, `schema.sql` and `indexes.sql`.
+The Rust engine defines schema 9 in `storage.rs`, `schema.sql` and `indexes.sql`.
 The Go host applies that schema in one transaction on a fresh database.
 The schema separates conversations, transcript entries, work, runtime state,
 billing, models, targets, placements and integrations. Provider-specific
 payloads retain their original JSON. Indexed columns derive from the same
-row. The server upgrades schemas 2 through 7 in a transaction. Retention and
+row. The server upgrades schemas 2 through 8 in a transaction. The old account flag for creating projects is archived in `imported_settings` and removed from the live schema. It gives no machine or chat access. Retention and
 VM lifetime are bounded in SQLite. An omitted placement keeps the existing
 target. Import retains the old record and refuses contradictory placements.
 The permission migration derives one grant per

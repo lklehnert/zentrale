@@ -15,7 +15,7 @@ func settingsAccounts(t *testing.T) (*apiFixture, *apiFixture, string) {
 	t.Helper()
 	admin := newAPIFixture(t)
 	requireData(t, admin.query(t, `mutation{setup(username:"alice",password:"alice test password",commitIdentity:{name:"Alice",email:"alice@example.org"})}`, nil))
-	user := requireData(t, admin.query(t, `mutation{saveUser(input:{username:"bob",role:"user",canCreateProjects:true},password:"bob test password"){id}}`, nil))["saveUser"].(map[string]any)
+	user := requireData(t, admin.query(t, `mutation{saveUser(input:{username:"bob",role:"user"},password:"bob test password"){id}}`, nil))["saveUser"].(map[string]any)
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -55,7 +55,17 @@ func TestFileShareSettingsAreAdminOnly(t *testing.T) {
 	}
 }
 
-func TestPersonalIdentityAndProjectTargetGrants(t *testing.T) {
+// Model a previously migrated workspace. Its owner can still manage it
+// without receiving permission to create new instances of the old type.
+func existingWorkspace(t *testing.T, admin *apiFixture, id, owner string) {
+	t.Helper()
+	p := domain.Project{ID: id, Name: "Existing work", OwnerID: owner, ManagedWorkspace: true}
+	if err := admin.engine.Store.Save("project", id, "", p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPersonalIdentityAndTargetGrants(t *testing.T) {
 	admin, bob, bobID := settingsAccounts(t)
 	const identityQuery = `{commitIdentity{name email}}`
 	if got := requireData(t, bob.query(t, identityQuery, nil))["commitIdentity"].(map[string]any)["name"]; got != "" {
@@ -75,20 +85,22 @@ func TestPersonalIdentityAndProjectTargetGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const targetsQuery = `{projectTargets{id kind}}`
-	if targets := requireData(t, bob.query(t, targetsQuery, nil))["projectTargets"].([]any); len(targets) != 0 {
+	const targetsQuery = `{executionTargets{id kind}}`
+	if targets := requireData(t, bob.query(t, targetsQuery, nil))["executionTargets"].([]any); len(targets) != 0 {
 		t.Fatal("ungranted targets are visible", targets)
 	}
 	const saveProject = `mutation($id:String!,$machine:String!){saveProject(input:{id:$id,name:"Work",managedWorkspace:true,machineIds:[$machine]}){id}}`
-	const grants = `mutation($id:String!,$targets:[String!]!){setProjectTargetGrants(userId:$id,targets:$targets)}`
+	const grants = `mutation($id:String!,$targets:[String!]!){setTargetGrants(userId:$id,targets:$targets)}`
 	requested := map[string]any{"id": bobID, "targets": []string{"machine:allowed"}}
 	rejectSettings(t, bob, grants, requested)
 	rejectSettings(t, bob, saveProject, map[string]any{"id": "bob-work", "machine": "allowed"})
 	requireData(t, admin.query(t, grants, requested))
-	targets := requireData(t, bob.query(t, targetsQuery, nil))["projectTargets"].([]any)
+	targets := requireData(t, bob.query(t, targetsQuery, nil))["executionTargets"].([]any)
 	if len(targets) != 1 || targets[0].(map[string]any)["id"] != "allowed" {
 		t.Fatal("incorrect grant listing", targets)
 	}
+	rejectSettings(t, bob, saveProject, map[string]any{"id": "bob-work", "machine": "allowed"})
+	existingWorkspace(t, admin, "bob-work", bobID)
 	rejectSettings(t, bob, saveProject, map[string]any{"id": "bob-work", "machine": "other"})
 	requireData(t, bob.query(t, saveProject, map[string]any{"id": "bob-work", "machine": "allowed"}))
 	rejectSettings(t, bob, `mutation{moveProject(projectId:"bob-work",machineId:"other")}`, nil)
@@ -177,6 +189,8 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	const createProject = `mutation($machine:String!){saveProject(input:{id:"private-work",name:"Private resources",managedWorkspace:true,machineIds:[$machine]}){id}}`
+	rejectSettings(t, bob, createProject, map[string]any{"machine": machine["id"]})
+	existingWorkspace(t, admin, "private-work", bobID)
 	requireData(t, bob.query(t, createProject, map[string]any{"machine": machine["id"]}))
 	requireData(t, bob.query(t, `mutation{setProjectMember(projectId:"private-work",username:"alice",add:true)}`, nil))
 

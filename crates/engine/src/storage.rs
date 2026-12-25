@@ -6,7 +6,16 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
+
+// Retain the former account flag only as import history. It must not
+// become a machine grant, chat grant or administrator role.
+fn archive_accounts(schema: &str) -> String {
+    format!("INSERT INTO main.imported_settings(name,value)
+        SELECT 'historical-project-creation',
+            CASE WHEN min(can_create_projects IN (0,1)) THEN json_group_object(id,can_create_projects) END
+        FROM {schema}.users HAVING count(*)>0;")
+}
 
 // Keep opaque provider fields intact. Derive searchable attributes at write
 // time so updating a document and its indexes is one atomic operation.
@@ -139,7 +148,13 @@ pub fn schema() -> Value {
         if version < 5 {
             after.push_str("INSERT INTO conversation_grants SELECT conversation_id,user_id,permission FROM grant_inputs;");
         }
-        after.push_str(retire);
+        if version < 8 {
+            after.push_str(retire);
+        }
+        if version < 9 {
+            after.push_str(&archive_accounts("main"));
+            after.push_str("ALTER TABLE users DROP COLUMN can_create_projects;");
+        }
         if version < 4 {
             after.push_str(defaults);
         }
@@ -149,6 +164,7 @@ pub fn schema() -> Value {
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
+        "archiveAccounts":archive_accounts("prior"),
         "seed":include_str!("seed.sql"),
         "choice":include_str!("choice.sql"),
         "memoryReceipt":include_str!("memory_receipt.sql"),

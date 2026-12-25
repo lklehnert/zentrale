@@ -174,7 +174,8 @@ func TestMigratedSession(t *testing.T) {
 	defer db.Close()
 	if _, err = db.Exec(string(ddl)+`
         ATTACH DATABASE ? AS seed;
-        INSERT INTO users SELECT * FROM seed.users;
+        INSERT INTO users SELECT id,username,name,role,disabled,1,
+            monthly_token_limit,monthly_cost_limit,password_hash,oidc_issuer,oidc_subject FROM seed.users;
         INSERT INTO credential_records SELECT * FROM seed.credential_records;
         INSERT INTO user_sessions SELECT * FROM seed.account_sessions;`, seed); err != nil {
 		t.Fatal(err)

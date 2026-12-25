@@ -565,7 +565,6 @@ export type Mutation = {
   setModelRelease: boolean | null;
   setPersonalModelDefaults: boolean | null;
   setProjectMember: boolean | null;
-  setProjectTargetGrants: boolean | null;
   setShortChatPinned: boolean | null;
   setTargetGrants: boolean | null;
   setup: boolean | null;
@@ -786,8 +785,6 @@ export type Query = {
   projectMembers: Array<ProjectMember | null> | null;
   projectMove: ProjectMove | null;
   projects: Array<Project | null> | null;
-  projectTargetGrants: Array<string> | null;
-  projectTargets: Array<ExecutionTarget | null> | null;
   providerKinds: Array<ProviderKind | null> | null;
   providerLogin: ProviderLogin | null;
   providers: Array<Provider | null> | null;
@@ -1037,7 +1034,6 @@ export type UsageSummary = {
   unknownTokenCounts: number;
 };
 export type User = {
-  canCreateProjects: boolean;
   disabled: boolean;
   id: string;
   monthlyCostLimit: number;
@@ -1047,7 +1043,6 @@ export type User = {
   username: string;
 };
 export type UserInput = {
-  canCreateProjects?: boolean | null;
   disabled?: boolean | null;
   id?: string | null;
   monthlyCostLimit?: number | null;

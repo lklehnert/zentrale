@@ -234,9 +234,7 @@ function Navigation({
               key={user?.id}
               projectList={projectList}
               userId={user?.id ?? ""}
-              canCreate={
-                user?.role === "admin" || Boolean(user?.canCreateProjects)
-              }
+              canCreate={user?.role === "admin"}
               onNavigate={onNavigate}
             />
           </TabPanel>

@@ -307,7 +307,7 @@ func TestConversationGrantsUpgradeAndRevocation(t *testing.T) {
 		}
 	}
 	want("a", "reader", "", false) // Raw JSON grants nothing on a current database.
-	if _, err := store.db.Exec("DROP TABLE conversation_grants; PRAGMA user_version=2"); err != nil {
+	if _, err := store.db.Exec(previousAccounts + "DROP TABLE conversation_grants; PRAGMA user_version=2"); err != nil {
 		t.Fatal(err)
 	}
 	store.Close()
@@ -434,7 +434,7 @@ func TestGrantUpgradePreservesIndividualRevocation(t *testing.T) {
         INSERT INTO conversations(kind,id,parent_id,data) VALUES
           ('agent','a','w','{"id":"a","projectId":"w"}'),('agent','b','w','{"id":"b","projectId":"w"}');
         INSERT INTO conversation_grants VALUES ('b','viewer','reader');
-        PRAGMA user_version=5;`); err != nil {
+        ` + previousAccounts + `PRAGMA user_version=5;`); err != nil {
 		t.Fatal(err)
 	}
 	store.Close()
@@ -529,7 +529,7 @@ func TestWorkspaceRightsFollowChatGrantsAcrossUpgrade(t *testing.T) {
           ('agent','a','team','{"id":"a","projectId":"team","role":"main"}'),
           ('agent','b','team','{"id":"b","projectId":"team","role":"main"}');
         UPDATE conversation_grants SET permission='reader' WHERE conversation_id='a' AND user_id='u';
-        PRAGMA user_version=6;`); err != nil {
+        ` + previousAccounts + `PRAGMA user_version=6;`); err != nil {
 		t.Fatal(err)
 	}
 	open := func() {
@@ -605,7 +605,7 @@ func TestInheritedGrantsIgnoreRetiredInvitations(t *testing.T) {
           ('agent','two','team','{"id":"two","projectId":"team"}');
         INSERT INTO conversation_grants VALUES ('one','u','reader'),('two','u','editor'),('two','partial','editor');
         INSERT INTO conversation_recipients VALUES ('team','u','editor'),('team','partial','editor'),('team','former','editor');
-        PRAGMA user_version=7;`); err != nil {
+        ` + previousAccounts + `PRAGMA user_version=7;`); err != nil {
 		t.Fatal(err)
 	}
 	store.Close()

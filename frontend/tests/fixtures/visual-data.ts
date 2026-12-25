@@ -95,7 +95,7 @@ export const config = {
   ],
   machines: [machine],
   projects: [project],
-  projectTargets: [
+  executionTargets: [
     { id: machine.id, name: machine.name, kind: "machine" },
     { id: "pool", name: "Forschungspool", kind: "pool" },
   ],

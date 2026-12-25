@@ -43,7 +43,7 @@ for (const collection of [
       if (query.includes("status{")) return { status: adminStatus };
       if (query.includes("models(")) return { models: [] };
       if (
-        (query.includes("trustedKeys") || query.includes("projectTargets")) &&
+        (query.includes("trustedKeys") || query.includes("executionTargets")) &&
         failing
       )
         throw new Error("Collection fixture unavailable");

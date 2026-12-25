@@ -5,6 +5,9 @@ WITH required AS MATERIALIZED (
     SELECT value->>0 AS kind, value->>1 AS name, value->>2 AS ddl
     FROM json_each(?1)
     WHERE (?2=?3 OR value->>0='table')
+      -- The account table is checked against the exact new definition
+      -- after dropping the retired column, before committing the upgrade.
+      AND (?2>=9 OR value->>1<>'users')
       AND (?2>=6 OR value->>1<>'conversation_recipients')
       AND (?2>=5 OR value->>1<>'conversation_grants')
       AND (?2>=4 OR value->>1<>'conversation_defaults')
