@@ -53,6 +53,7 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
+COPY crates/transcript/src/activity/tools.json /src/crates/transcript/src/activity/tools.json
 COPY --from=viewer /viewer.html /viewer.html
 RUN ZENTRALE_VIEWER=/viewer.html npm run build
 

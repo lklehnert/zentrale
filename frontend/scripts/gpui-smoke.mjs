@@ -475,7 +475,9 @@ try {
   await expect(draft).toHaveValue("");
   await draft.fill("/activity");
   await draft.press("Enter");
-  await expect(page.locator("#controls summary")).toHaveText("run_code");
+  await expect(page.locator("#controls summary")).toHaveText(
+    "Befehl ausführen",
+  );
   await page.locator("#controls summary").click();
   await expect(page.getByRole("dialog")).toContainText("private-test-result");
   await expect(page.getByRole("dialog").locator("pre")).toHaveText("echo xyz");

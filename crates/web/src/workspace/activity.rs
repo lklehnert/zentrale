@@ -19,20 +19,19 @@ impl Workspace {
             .private
             .as_ref()
             .map_or(&self.chat, |p| &p.session.chat);
-        let body = panel("Aktivitäten und Änderungen");
+        let english = crate::browser::preference("zentrale-locale", "en");
+        let body = panel(crate::browser::label(
+            "Aktivitäten und Änderungen",
+            "Activity and changes",
+        ));
         for item in chat
             .messages
             .iter()
             .filter(|m| id.is_none_or(|key| key == m.id))
         {
             if item.role == "tool" && !item.content.is_empty() {
-                let group = section(
+                zentrale_transcript::dom::tool_section(
                     &body,
-                    item.tool_name.as_deref().unwrap_or("Werkzeug"),
-                    id.is_some(),
-                );
-                zentrale_transcript::dom::tool(
-                    &group,
                     item.tool_name.as_deref().unwrap_or_default(),
                     &item
                         .tool_command
@@ -40,11 +39,12 @@ impl Workspace {
                         .map(|cmd| json!({"arguments":{"command":cmd}}))
                         .unwrap_or_default(),
                     &item.content,
-                    false,
+                    id.is_some(),
+                    english,
                 );
             }
             for entry in &item.activities {
-                activity(&body, entry, id.is_some(), false);
+                activity(&body, entry, id.is_some(), english);
             }
             for change in item
                 .changes

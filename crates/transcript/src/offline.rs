@@ -154,12 +154,6 @@ impl Archive {
                 }
                 "assistant" => self.markdown(&article, content),
                 "tool" => {
-                    let tool = match text(m, "toolName") {
-                        "web_read" => self.label("Webseite abrufen", "Read web page"),
-                        "" => self.label("Werkzeug", "Tool"),
-                        name => name,
-                    };
-                    let group = section(&article, tool, false);
                     let call = calls
                         .remove(text(m, "callId"))
                         .filter(|call| call["name"] == m["toolName"])
@@ -167,11 +161,12 @@ impl Archive {
                             let decoded = serde_json::from_str::<Value>(text(m, "wire")).ok()?;
                             (decoded["name"] == m["toolName"]).then_some(decoded)
                         });
-                    crate::dom::tool(
-                        &group,
+                    tool_section(
+                        &article,
                         text(m, "toolName"),
                         call.as_ref().unwrap_or(&Value::Null),
                         content,
+                        false,
                         self.english,
                     );
                 }

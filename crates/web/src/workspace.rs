@@ -948,7 +948,11 @@ impl Render for Workspace {
                     .tool_name
                     .as_deref()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("Aktivitäten und Änderungen");
+                    .map(|name| {
+                        zentrale_transcript::activity::View::default()
+                            .tool_label(name, &Value::Null)
+                    })
+                    .unwrap_or_else(|| "Aktivitäten und Änderungen".into());
                 row = row.child(button(format!("›  {label}"), false, cx, move |this| {
                     this.details(Some(&key))
                 }));

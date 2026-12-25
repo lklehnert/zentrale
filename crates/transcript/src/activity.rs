@@ -3,6 +3,7 @@
 mod labels;
 mod request;
 mod result;
+mod tools;
 
 use Part::*;
 use serde::Serialize;

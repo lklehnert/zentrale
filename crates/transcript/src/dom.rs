@@ -101,8 +101,24 @@ use crate::activity::{Part, View};
 
 pub fn activity(body: &Element, entry: &Value, open: bool, english: bool) {
     let name = text(entry, "name");
-    let group = section(body, name, open);
-    tool(&group, name, entry, text(entry, "content"), english);
+    tool_section(body, name, entry, text(entry, "content"), open, english)
+}
+
+pub fn tool_section(
+    body: &Element,
+    name: &str,
+    call: &Value,
+    content: &str,
+    open: bool,
+    english: bool,
+) {
+    let view = View {
+        english,
+        diagnostics: true,
+    };
+    let group = section(body, &view.tool_label(name, &call["arguments"]), open);
+    group.set_attribute("data-tool", name).unwrap();
+    tool(&group, name, call, content, english)
 }
 
 pub fn tool(group: &Element, name: &str, call: &Value, content: &str, english: bool) {
@@ -113,7 +129,7 @@ pub fn tool(group: &Element, name: &str, call: &Value, content: &str, english: b
     render(group, view.entry(name, call, content));
 }
 
-fn render(parent: &Element, parts: Vec<Part>) {
+pub fn render(parent: &Element, parts: Vec<Part>) {
     use Part::*;
     for part in parts {
         match part {

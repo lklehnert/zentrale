@@ -273,13 +273,13 @@ for (const short of [false, true]) {
         "data-lines",
         /^\s*21\s*$/,
       );
-      await viewer.getByRole("button", { name: "run_code" }).click();
+      await viewer.getByRole("button", { name: "Befehl ausführen" }).click();
       await expect(viewer.getByText("<b>Ausgabe</b>")).toBeVisible();
-      await viewer.getByRole("button", { name: "humanize_text" }).click();
+      await viewer.getByRole("button", { name: "Text umformulieren" }).click();
       await expect(viewer.getByText("2 Textabschnitte")).toBeVisible();
       await expect(viewer.getByText("Request denied")).toBeVisible();
       await expect(viewer.locator("main")).not.toContainText("hidden sample");
-      await viewer.getByRole("button", { name: "web_search" }).click();
+      await viewer.getByRole("button", { name: "Im Web suchen" }).click();
       const sources = viewer.getByRole("list", { name: "Suchergebnisse" });
       await expect(sources.getByText("source.example.org")).toBeVisible();
       await expect(sources.getByRole("link")).toHaveCount(1);
