@@ -29,7 +29,6 @@ import { connectionErrorMessage } from "./connection";
 import { fieldForServerError, validateFields } from "./form-validation";
 import { FlowProgress } from "./form-flow";
 import { useI18n } from "./preferences";
-import { YamlEditor } from "./yaml-editor";
 
 export function Failure({
   message,
@@ -134,14 +133,7 @@ export type Field = {
   key: string;
   label: string;
   type?:
-    | "password"
-    | "email"
-    | "textarea"
-    | "yaml"
-    | "number"
-    | "check"
-    | "select"
-    | "multi";
+    "password" | "email" | "textarea" | "number" | "check" | "select" | "multi";
   options?: { key: string; label: string }[];
   required?: boolean;
   placeholder?: string;
@@ -169,20 +161,6 @@ function EditorField({
     isRequired: field.required,
     isDisabled: disabled,
   };
-  if (field.type === "yaml") {
-    return (
-      <YamlEditor
-        value={String(value ?? "")}
-        onChange={onChange}
-        label={t(field.label)}
-        description={field.description ? t(field.description) : undefined}
-        error={error}
-        required={field.required}
-        disabled={disabled}
-      />
-    );
-  }
-
   if (field.type === "check") {
     return (
       <>

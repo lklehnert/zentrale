@@ -79,7 +79,9 @@ try {
   await page.locator('[name="password"]').fill(password);
   await page.locator('[name="confirm"]').fill("different");
   await page.getByRole("button", { name: "Weiter", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("stimmen nicht überein");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText(
+    "stimmen nicht überein",
+  );
   await page.locator('[name="confirm"]').fill(password);
   await page.getByRole("button", { name: "Weiter", exact: true }).click();
   await page.locator('[name="identity.name"]').fill("Browser Test");
@@ -565,7 +567,7 @@ try {
   await field("gpuDevices").fill("1234:00:22.0");
   const save = page.getByRole("button", { name: "Speichern" });
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("PCI");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText("PCI");
   expect(saves).toBe(0);
   await field("gpuDevices").fill("0000:01:0D.2");
   await save.click();
@@ -576,6 +578,25 @@ try {
   );
   expect(scope.global).toEqual([]);
   expect(scope.machines).toEqual([{ gpuDevices: ["0000:01:0d.2"] }]);
+
+  await click(125, 322);
+  await personalKey
+    .locator("select")
+    .selectOption({ label: "Pool hinzufügen" });
+  await page.getByRole("button", { name: "Weiter" }).click();
+  await expect(personalKey.locator(".monaco-editor")).toBeVisible();
+  await save.click();
+  await expect(personalKey).toBeHidden();
+  const pools = await graphql(
+    "{local:pools(personal:true){id name keyId} global:pools{id}}",
+  );
+  expect(pools.global).toEqual([]);
+  expect(pools.local).toHaveLength(1);
+  expect(pools.local[0].name).toBe("Rechenpool");
+  expect(pools.local[0].keyId).toBeGreaterThan(0);
+  await graphql('mutation($id:String!){deleteResource(kind:"pool",id:$id)}', {
+    id: pools.local[0].id,
+  });
 
   // Check OAuth configuration against this account's real encrypted store.
   // Never start the external login or send any credentials to a provider.
@@ -710,7 +731,9 @@ try {
   await expect(page.locator("[name=selected]").first()).toBeChecked();
   await field("endpoint").fill("https://other.example.test/dav");
   await apply.click();
-  await expect(page.getByRole("alert")).toContainText("re-enter");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText(
+    "re-enter",
+  );
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Entfernen", exact: true }).click();
   await expect(
@@ -725,7 +748,9 @@ try {
   await field("aliasesOnly").check();
   await page.locator("[name=mappings]").fill("test@example.test");
   await apply.click();
-  await expect(page.getByRole("alert")).toContainText("trennen");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText(
+    "trennen",
+  );
   await page.locator("[name=mappings]").fill("test@example.test = admin");
   await page.locator("[name=password]").fill("test-secret");
   await submitDialog();
@@ -805,7 +830,9 @@ try {
   await field("restricted").check();
   await field("models").fill("nicht-im-katalog");
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("nicht-im-katalog");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText(
+    "nicht-im-katalog",
+  );
   await field("models").fill(" fixture-main \n\nfixture-main");
   await save.click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -974,7 +1001,7 @@ try {
       name: "Review als Nachricht senden",
     });
     await send.click();
-    await expect(page.getByRole("alert")).toHaveText(
+    await expect(page.locator("#panel").getByRole("alert")).toHaveText(
       "Keine Empfangsbestätigung",
     );
     await send.click();
@@ -1050,7 +1077,9 @@ try {
     "mutation($account:String!,$id:String!){cancelGitLogin(connectionId:$account,loginId:$id)}",
     { account: connectionId, id: loginId },
   );
-  await expect(page.getByRole("alert")).toContainText("Git login cancelled");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText(
+    "Git login cancelled",
+  );
   await expect(authLink).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.route("**/graphql", gitQuery);
@@ -1467,7 +1496,7 @@ try {
   const portInput = page.locator("[name=port]");
   await portInput.fill("9842");
   await apply.click();
-  await expect(page.getByRole("alert")).toContainText("9842");
+  await expect(page.locator("#panel").getByRole("alert")).toContainText("9842");
   await portInput.fill("8050");
   await apply.click();
   await expect(

@@ -132,22 +132,102 @@ pub(super) fn configure(owner: &str, id: &str) {
     );
 }
 
-fn pool(id: &str, personal: bool) {
-    let args = json!({"personal":personal,"poolId":if id.is_empty(){Value::Null}else{json!(id)}});
+pub(super) fn pool(id: &str, personal: bool) {
+    use crate::browser::{label as tr, post};
+    use forms::{Submitted, append, element};
+    use web_sys::{Element, HtmlElement};
+
+    const SAVE: &str = "mutation($yaml:String!,$poolId:String,$personal:Boolean!){savePool(yaml:$yaml,poolId:$poolId,personal:$personal){id}}";
+    let mut args = json!({"personal":personal});
+    let title = if id.is_empty() {
+        tr("Pool-Konfiguration", "Pool configuration")
+    } else {
+        args["poolId"] = json!(id);
+        tr("Pool bearbeiten", "Edit pool")
+    };
     let edit = move |yaml: &str| {
-        Form::new("Pool","Speichern",
-            "mutation($yaml:String!,$poolId:String,$personal:Boolean!){savePool(yaml:$yaml,poolId:$poolId,personal:$personal){id}}",args.clone())
-            .note("Zentrale verwaltet den SSH-Schlüssel für den Pool.")
-            .multiline("yaml","Pool-Konfiguration (YAML)",yaml).save()
+        let form = Form::new(title,tr("Speichern","Save"),SAVE,args)
+            .note(tr("Zentrale verwaltet den SSH-Schlüssel. Hostschlüssel und CAs gehören unter known_hosts.",
+                     "Zentrale manages the SSH key. Add host keys and CAs under known_hosts."))
+            .note(tr("workspace_root muss auf allen Maschinen dieselbe dauerhafte Freigabe bezeichnen. Bei gemeinsamem Home ist ein Pfad unter ~/ möglich.",
+                     "workspace_root must refer to the same persistent storage on all machines. With a shared home you can use a path below ~/."))
+            .multiline("yaml","YAML",yaml);
+        let source: Element = form.control("yaml");
+        let input = || {
+            element("controls")
+                .query_selector(".code-editor textarea")
+                .unwrap()
+                .unwrap_or_else(|| {
+                    element("controls")
+                        .query_selector("[name=yaml]")
+                        .unwrap()
+                        .unwrap()
+                })
+                .unchecked_into::<HtmlElement>()
+        };
+        form.controls
+            .unchecked_ref::<HtmlElement>()
+            .set_oninput(Some(
+                Closure::<dyn Fn()>::new(move || {
+                    element("problem").set_text_content(None);
+                    let field = input();
+                    let _ = field.set_attribute("aria-invalid", "false");
+                    let _ = field.remove_attribute("aria-describedby");
+                })
+                .into_js_value()
+                .unchecked_ref(),
+            ));
+        form.execute(
+            move |args, _| async move {
+                let result = if text(&args, "yaml").trim().is_empty() {
+                    Err(tr("Bitte YAML eingeben.", "Please enter YAML.").into())
+                } else {
+                    post(SAVE, args).await
+                };
+                Ok(match result {
+                    Ok(data) => Submitted::Finish(data),
+                    Err(message) => Submitted::Update(Box::new(move || {
+                        append(&element("problem"), "span", &message).set_id("yaml-error");
+                        let field = input();
+                        let _ = field.set_attribute("aria-invalid", "true");
+                        let _ = field.set_attribute("aria-describedby", "yaml-error");
+                        let _ = field.focus();
+                    })),
+                })
+            },
+            |_| {},
+        );
+        files::code_editor(source, "YAML", true);
     };
     if id.is_empty() {
-        edit(
-            "id: pool\nname: Pool\nshared_home: true\nmax_machines: 1\nmachines:\n  - id: worker\n    name: Worker\n    host: \n    user: \n",
-        );
+        let key = if personal {
+            match receipt_id() {
+                Ok(id) => id,
+                Err(why) => return inspect("Pool", &why),
+            }
+        } else {
+            "rechenpool".to_owned()
+        };
+        edit(&format!(
+            "id: {key}
+name: Rechenpool
+max_machines: 1
+shared_home: false
+workspace_root: /srv/zentrale/projects
+single_user: true
+sandbox: auto
+machines:
+  - id: worker-1
+    name: Worker 1
+    host: worker.example.org
+    user: user
+    properties: [GPU]
+"
+        ));
     } else {
         load(
-            "query($id:String!){poolConfiguration(poolId:$id)}",
-            json!({"id":id}),
+            "query($poolId:String!){poolConfiguration(poolId:$poolId)}",
+            json!({"poolId":id}),
             move |data| edit(text(&data, "poolConfiguration")),
         )
     }

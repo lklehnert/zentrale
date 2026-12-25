@@ -339,6 +339,7 @@ for (const variant of variants) {
         });
       }
 
+      if (query.includes("shortChats(")) return send({ shortChats: [] });
       if (query.includes("projects(limit:500)"))
         return send({ projects: state === "empty" ? [] : config.projects });
 

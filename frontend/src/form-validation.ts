@@ -57,7 +57,6 @@ export function fieldForServerError(
       /select (?:exactly one|a) remote machine or (?:(?:exactly )?one )?pool/i,
       "executionTarget",
     ],
-    [/YAML|pool configuration/i, "yaml"],
   ];
   return candidates.find(
     ([pattern, key]) =>

@@ -1,17 +1,16 @@
 import { Button, Tabs } from "@heroui/react";
 import { useState } from "react";
 
-import { PERSONAL_RESOURCES, useAPI, useQuery } from "./api";
+import { PERSONAL_RESOURCES } from "./api";
 import { MachineCard } from "./machine-card";
 import { RustDialog } from "./rust-dialog";
 import { PoolCard } from "./pool-card";
 import { ResourceList, useResourcePage } from "./resource-page";
 import { useBatch } from "./batches";
 import { useI18n } from "./preferences";
-import { Editor, Failure, Inspect, Loading, Title } from "./ui";
+import { Failure, Title } from "./ui";
 import { Icon } from "./icons";
 import { useSessionUser } from "./session";
-import { newResourceId } from "./resource-id";
 
 export function Machines({ personal = false }: { personal?: boolean }) {
   const { t } = useI18n();
@@ -116,92 +115,12 @@ export function Machines({ personal = false }: { personal?: boolean }) {
         />
       )}
       {poolEditor && (
-        <PoolEditor
-          key={poolEditor.id}
-          poolId={poolEditor.id}
-          personal={personal}
+        <RustDialog
+          mode="pool"
+          value={{ id: poolEditor.id, personal }}
           onClose={() => setPoolEditor(null)}
         />
       )}
     </>
-  );
-}
-
-const poolTemplate = `id: rechenpool
-name: Rechenpool
-max_machines: 1
-shared_home: false
-workspace_root: /srv/zentrale/projects
-single_user: true
-sandbox: auto
-machines:
-  - id: worker-1
-    name: Worker 1
-    host: worker.example.org
-    user: user
-    properties: [GPU]
-`;
-
-function PoolEditor({
-  poolId,
-  personal,
-  onClose,
-}: {
-  poolId?: string;
-  personal: boolean;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const { data, error, loading } = useQuery<{ poolConfiguration: string }>(
-    "query($poolId:String!){poolConfiguration(poolId:$poolId)}",
-    { poolId },
-    { enabled: Boolean(poolId) },
-  );
-  const title = t(poolId ? "Pool bearbeiten" : "Pool-Konfiguration");
-  const [template] = useState(() =>
-    personal
-      ? poolTemplate.replace("id: rechenpool", `id: ${newResourceId()}`)
-      : poolTemplate,
-  );
-  const yaml = poolId ? data?.poolConfiguration : template;
-
-  if (yaml === undefined) {
-    return (
-      <Inspect title={title} onClose={onClose}>
-        {loading ? <Loading /> : <Failure message={error} />}
-      </Inspect>
-    );
-  }
-
-  return (
-    <Editor
-      title={title}
-      className="sm:max-w-4xl"
-      fields={[
-        {
-          key: "yaml",
-          label: "YAML",
-          type: "yaml",
-          required: true,
-          description:
-            t(
-              "Den Anmeldeschlüssel verwaltet die Zentrale automatisch. Hostschlüssel und CAs können unter known_hosts hinterlegt werden.",
-            ) +
-            " " +
-            t(
-              "workspace_root muss auf allen Pool-Mitgliedern dieselbe persistente Freigabe bezeichnen. Bei gemeinsamem Home ist auch ein Pfad unter ~/ möglich.",
-            ),
-        },
-      ]}
-      initial={{ yaml }}
-      onClose={onClose}
-      onSave={(value) =>
-        api.mutate(
-          "mutation($yaml:String!,$poolId:String,$personal:Boolean!){savePool(yaml:$yaml,poolId:$poolId,personal:$personal){id}}",
-          { yaml: value.yaml, poolId, personal },
-        )
-      }
-    />
   );
 }

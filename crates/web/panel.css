@@ -47,15 +47,15 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-:is(#panel, #terminal) label {
+:is(#panel, #terminal) label:not(:where(.code-editor *)) {
   display: block;
   font-size: 14px;
   margin: 14px 0;
 }
-:is(#panel, #terminal) input,
-:is(#panel, #terminal) select,
-:is(#panel, #terminal) textarea,
-:is(#panel, #terminal) button {
+:is(#panel, #terminal) input:not(:where(.code-editor *)),
+:is(#panel, #terminal) select:not(:where(.code-editor *)),
+:is(#panel, #terminal) textarea:not(:where(.code-editor *)),
+:is(#panel, #terminal) button:not(:where(.code-editor *)) {
   font: inherit;
   color: inherit;
   border: 1px solid #c7d7d0;
@@ -63,24 +63,24 @@
   border-radius: 7px;
   padding: 10px 12px;
 }
-:is(#panel, #terminal) input:not([type="checkbox"], [type="radio"]),
-:is(#panel, #terminal) select,
-:is(#panel, #terminal) textarea {
+:is(#panel, #terminal) input:not([type="checkbox"], [type="radio"]):not(:where(.code-editor *)),
+:is(#panel, #terminal) select:not(:where(.code-editor *)),
+:is(#panel, #terminal) textarea:not(:where(.code-editor *)) {
   display: block;
   width: 100%;
   margin-top: 6px;
   font-size: 16px;
 }
-:is(#panel, #terminal) textarea[readonly] {
+:is(#panel, #terminal) textarea[readonly]:not(:where(.code-editor *)) {
   font: 13px/1.5 monospace;
   user-select: all;
   overflow-wrap: anywhere;
 }
-:is(#panel, #terminal) input[type="checkbox"] {
+:is(#panel, #terminal) input[type="checkbox"]:not(:where(.code-editor *)) {
   margin-left: 12px;
   accent-color: #006854;
 }
-:is(#panel, #terminal) :focus-visible {
+:is(#panel, #terminal) :focus-visible:not(:where(.code-editor *)) {
   outline: 2px solid #007b68;
   outline-offset: 2px;
 }
@@ -90,16 +90,16 @@
   gap: 10px;
   margin-top: 22px;
 }
-:is(#panel, #terminal) button {
+:is(#panel, #terminal) button:not(:where(.code-editor *)) {
   cursor: pointer;
   font-size: 15px;
 }
-:is(#panel, #terminal) button[type="submit"] {
+:is(#panel, #terminal) button[type="submit"]:not(:where(.code-editor *)) {
   background: #006854;
   color: white;
   border-color: #006854;
 }
-:is(#panel, #terminal) button:disabled {
+:is(#panel, #terminal) button:disabled:not(:where(.code-editor *)) {
   opacity: 0.6;
   cursor: wait;
 }
@@ -117,7 +117,7 @@ html.dark #panel {
   background: #17241f;
   border-color: #37594d;
 }
-html.dark #panel :is(input, select, textarea, button[type="button"]) {
+html.dark #panel :is(input, select, textarea, button[type="button"]):not(.code-editor *) {
   background: #253b34;
   color: #eef7f3;
   border-color: #557266;
@@ -222,3 +222,9 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel fieldset[data-page] summary { cursor:pointer; padding-block:12px; }
 #panel fieldset[data-page] :is(button,input,select) { max-width:100%; overflow-wrap:anywhere; }
 #panel fieldset[data-page] p { font-size:.9rem; }
+
+#panel:has(.code-editor, textarea[name="yaml"]) {width: min(940px,calc(100vw - 32px));}
+#panel :is(.code-editor, textarea[name="yaml"]) {height: min(26rem, 45dvh); min-width: 0; overflow: hidden; border: 1px solid #80968b66; border-radius: 6px;}
+#panel textarea[name="yaml"] {font:14px/1.5 monospace; overflow: auto;}
+#panel:has(.code-editor) footer {position: sticky; bottom: 0; background-color: inherit;}
+#panel .code-editor:has([aria-invalid=true]) {border-color:#c33436;}

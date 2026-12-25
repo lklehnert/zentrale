@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::window;
+use crate::browser::{label as tr, window};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     File, RequestInit, RequestRedirect, Response, Url, UrlSearchParams, js_sys::Uint8Array,
@@ -117,6 +117,7 @@ impl Source {
                 };
                 output.set_text_content(Some("Wird geladen …"));
                 let name = name.to_owned();
+                let code = matches!(self, Self::Delivered(_));
                 spawn_local(async move {
                     let data = self
                         .read(if kind == Preview::Text {
@@ -131,6 +132,9 @@ impl Source {
                     if let Some((bytes, truncated)) = data {
                         if kind == Preview::Text {
                             output.set_text_content(Some(&text(&bytes, truncated)));
+                            if code && !truncated && !name.to_ascii_lowercase().ends_with(".txt") {
+                                code_editor(output, &name, false)
+                            }
                             return;
                         }
                         if !truncated
@@ -242,4 +246,49 @@ impl Workspace {
             }
         }))
     }
+}
+
+#[wasm_bindgen(inline_js = r#"
+export async function code(host,source,name,locale){
+  await (await import("/code-editor.js")).panelEditor(host,source,name,locale);
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    async fn code(
+        host: &web_sys::Element,
+        source: &web_sys::Element,
+        name: &str,
+        locale: &str,
+    ) -> Result<JsValue, JsValue>;
+}
+
+// The plain text remains available throughout loading and on failure.
+pub(super) fn code_editor(source: web_sys::Element, name: &str, editable: bool) {
+    let host = forms::append(&forms::element("controls"), "div", "");
+    host.set_class_name("code-editor");
+    host.set_attribute("hidden", "").unwrap();
+    let name = name.to_owned();
+    spawn_local(async move {
+        let result = code(&host, &source, &name, tr("de", "en")).await;
+        if !source.is_connected() {
+            return;
+        }
+        if result.is_err() {
+            host.remove();
+            if editable {
+                forms::element("feedback").set_text_content(Some(tr(
+                "Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten.",
+                "Could not load the code editor. You can still edit YAML as plain text.")))
+            }
+            return;
+        }
+        let plain = if editable {
+            source.parent_element().unwrap()
+        } else {
+            source
+        };
+        let _ = plain.set_attribute("hidden", "");
+        let _ = host.remove_attribute("hidden");
+    })
 }
