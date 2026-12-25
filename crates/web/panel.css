@@ -155,3 +155,7 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel #feedback:empty { display: none; }
 #panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem; }
 #panel #controls button[type="submit"] { background: transparent; color: inherit; border-color: #83998f; }
+
+#panel:has(select[size]) { width: min(620px, calc(100vw - 32px)); }
+#panel select[size] { padding: .25rem; }
+#panel select[size] option { padding: .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }

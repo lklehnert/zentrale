@@ -1204,6 +1204,11 @@ pub fn open_panel(mode: &str, data: &str) -> Result<(), JsValue> {
         "vpn" => settings::vpn(),
         "mail" => settings::mail(),
         "shares" => settings::shares(),
+        "conversation" => models::conversation(
+            forms::text(&value, "agentId"),
+            forms::text(&value, "projectId"),
+            "main",
+        ),
         "humanizer" => models::humanizer(),
         "web" => settings::web_search(),
         "private" => models::private_settings(),

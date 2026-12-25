@@ -718,6 +718,28 @@ try {
     await page.locator("#apply").click();
     await expect(page.getByRole("dialog")).toBeHidden();
   };
+  await command("/model");
+  const source = page.locator("[name=source]");
+  await source.selectOption({ index: 0 });
+  await heading("Modellkatalog");
+  await page.locator("[name=search]").fill("fixture-main");
+  await apply.click();
+  const options = page.locator("[name=selection]");
+  await options.selectOption({ index: 0 });
+  await heading("Denkaufwand");
+  await page
+    .locator('[name="choice.reasoningLevel"]')
+    .selectOption({ label: "high" });
+  await heading("Modelle der Unterhaltung");
+  await expect(
+    page.getByRole("group", { name: "Aktives Modell" }),
+  ).toContainText("high");
+  await page.keyboard.press("Escape");
+  await command("/approver");
+  const review = page.getByRole("group", { name: "Aktives Prüfmodell" });
+  await expect(review).toContainText("low");
+  await expect(review).toContainText("fixture-main");
+  await page.keyboard.press("Escape");
   // An unplaced chat must not provision a VM to read Git status.
   await command("/diff");
   await expect(page.getByRole("dialog")).toContainText(

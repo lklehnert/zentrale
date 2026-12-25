@@ -25,7 +25,7 @@ function key(choice: ModelChoice) {
 }
 
 const roles = ["main", "approver"] as const;
-export const emptyChoice: ModelChoice = {
+const emptyChoice: ModelChoice = {
   providerId: "",
   modelId: "",
   reasoningLevel: "",

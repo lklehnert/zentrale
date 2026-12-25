@@ -17,7 +17,7 @@ import { JobsPanel } from "./jobs-panel";
 import { AgentControls } from "./agent-controls";
 import { ConversationFiles } from "./workspace-files";
 import { AgentConversation } from "./agent-conversation";
-import { ConversationModelDialog } from "./conversation-models";
+import { RustDialog } from "./rust-dialog";
 import { ApproverLog } from "./approver-log";
 import { useTranscriptViewport } from "./transcript-viewport";
 import { useRoute } from "./navigation";
@@ -400,9 +400,9 @@ export function AgentView({
         </ChatHeader>
       )}
       {chatDialog === "models" && (
-        <ConversationModelDialog
-          agentId={agentId}
-          shortChat
+        <RustDialog
+          mode="conversation"
+          value={{ agentId }}
           onClose={() => setChatDialog(null)}
         />
       )}

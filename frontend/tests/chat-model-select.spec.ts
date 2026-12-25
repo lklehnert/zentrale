@@ -186,25 +186,36 @@ test("chat model popover uses catalog names and disambiguates by provider", asyn
   await expect(activeModel).toContainText("Alpha");
   const search = dialog.getByRole("textbox", { name: "Modelle suchen" });
   await search.fill("Provider A");
-  const matches = dialog.getByRole("listbox", { name: "Freigegebene Modelle" });
+  const matches = dialog.getByRole("listbox", { name: "Modell oder Katalog" });
   await expect(matches.getByRole("option")).toHaveCount(2);
   await search.fill("beta-a-code");
   await expect(matches.getByRole("option")).toHaveCount(1);
   await search.press("ArrowDown");
   expect(mutationChoices).toEqual([]);
-  await search.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#panel select option:checked")).toHaveText("high");
+  expect(mutationChoices).toEqual([]);
+  await page.getByRole("button", { name: "Übernehmen" }).click();
   await expect(activeModel).toContainText("Beta");
   await expect(activeModel).toContainText("Provider A");
   expect(mutationChoices).toEqual([
     { providerId: "a", modelId: "beta-a-code", reasoningLevel: "high" },
   ]);
 
-  await dialog.getByRole("tab", { name: "Persönlich", exact: true }).click();
   await expect(
-    dialog.getByRole("option", { name: /Private Code/ }),
+    dialog.getByRole("button", { name: "Codex-Prüfmodell" }),
   ).toBeVisible();
+  await search.fill("Persönlich");
+  await expect(matches.getByRole("option")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Weiter" }).click();
+  await page.getByRole("button", { name: "Suchen", exact: true }).click();
+  const catalog = page.getByRole("dialog", { name: "Modellkatalog" });
+  await expect(
+    catalog.getByRole("option", { name: /Private Code/ }),
+  ).toBeAttached();
   await page.keyboard.press("Escape");
-  await expect(dialog).not.toBeVisible();
+  await expect(catalog).not.toBeVisible();
+  expect(mutationChoices).toHaveLength(1);
 
   await stop.click();
   await expect.poll(() => stoppedAgents).toEqual([chat.id]);

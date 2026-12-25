@@ -41,13 +41,7 @@ export const english: Record<string, string> = {
   "Persönliches Modell": "Personal model",
   Persönlich: "Personal",
   Freigegeben: "Approved",
-  "Freigegebene Modelle": "Approved models",
   Modellkatalog: "Model catalog",
-  "Aktives Modell": "Active model",
-  "Aktives Prüfmodell": "Active review model",
-  "Codex-Prüfmodell": "Codex review model",
-  "Codex-Standard": "Codex default",
-  "Codex-Standard verwenden": "Use Codex default",
   "Persönlichen Provider verbinden": "Connect a personal provider",
   "Für Hauptagent und Auto-Approver wird je ein Modell benötigt.":
     "Select a model for the main agent and one for the auto-approver.",
@@ -962,7 +956,6 @@ Object.assign(english, {
   Hauptmodell: "Main model",
   Hauptagent: "Main agent",
   "Modelle ändern": "Change models",
-  "Modelle der Unterhaltung": "Conversation models",
   "Ein Sprachmodell auswählen.": "Select a language model.",
   "Provider verbinden, verfügbare Modelle laden und anschließend die globalen Modell-Defaults festlegen.":
     "Connect providers, load available models, then choose the global model defaults.",

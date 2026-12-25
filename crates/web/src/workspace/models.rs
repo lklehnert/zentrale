@@ -3,14 +3,14 @@ use crate::browser::label as tr;
 use forms::{load, rows, text};
 use zentrale_engine::provider::hosted;
 
-const SAVE: &str = "mutation($agent:String!,$role:String!,$choice:ModelChoiceInput!){
-    setConversationModel(agentId:$agent,role:$role,choice:$choice)}";
+const SAVE: &str = "mutation($agentId:String!,$role:String!,$choice:ModelChoiceInput!){
+    setConversationModel(agentId:$agentId,role:$role,choice:$choice)}";
 const RELEASE: &str = "mutation($choice:ModelChoiceInput!,$enabled:Boolean!,$default:Boolean!){
     setModelRelease(choice:$choice,enabled:$enabled,default:$default)}";
-const CHOICES:&str="query($id:String!,$project:String!) {
-    conversationModels(agentId:$id){main{modelId providerId providerKind reasoningLevel reasoningLevels} approver{modelId providerId providerKind reasoningLevel reasoningLevels}}
-    conversationModelPresets(agentId:$id){modelId providerId reasoningLevel reasoningLevels providerKind providerName}
-    modelProviders(projectId:$project,includePersonal:true){id name kind personal}}";
+const CHOICES:&str="query($agentId:String!,$projectId:String!) {
+    conversationModels(agentId:$agentId){main{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels} approver{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels}}
+    conversationModelPresets(agentId:$agentId){displayName modelId providerId reasoningLevel reasoningLevels providerKind providerName}
+    modelProviders(projectId:$projectId,includePersonal:true){id name kind personal}}";
 
 const RELEASES: &str = "{modelPresetPolicy(scope:\"chat\"){
     presets{modelId providerId providerKind providerName reasoningLevel reasoningLevels}
@@ -22,14 +22,41 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        let project = agent.project_id.clone();
-        let target = json!({"role":role,"agent":agent.id});
-        load(
-            CHOICES,
-            json!({"id":agent.id,"project":project}),
-            move |data| picker(data, target, project),
+        conversation(&agent.id, &agent.project_id, role);
+    }
+}
+
+pub(super) fn conversation(id: &str, project: &str, role: &str) {
+    let target = json!({"agentId":id,"projectId":project,"role":role});
+    let project = project.to_owned();
+    load(CHOICES, target.clone(), move |data| {
+        picker(data, target, project)
+    });
+}
+
+fn saved(target: &Value) {
+    if target["projectId"].is_string() {
+        conversation(
+            text(target, "agentId"),
+            text(target, "projectId"),
+            text(target, "role"),
         );
     }
+}
+
+fn describe(choice: &Value) -> String {
+    let mut parts = Vec::new();
+    for key in ["displayName", "modelId", "providerName", "reasoningLevel"] {
+        let value = text(choice, key);
+        if !value.is_empty() && !parts.contains(&value) {
+            parts.push(value)
+        }
+    }
+    if text(choice, "providerName").is_empty() {
+        parts.push(text(choice, "providerId"))
+    }
+    parts.push(trust(text(choice, "providerKind")).0);
+    parts.join(" · ")
 }
 
 pub(super) fn releases() {
@@ -96,17 +123,7 @@ fn picker(data: Value, target: Value, project: String) {
         } else if review {
             item["reasoningLevel"] = json!("low");
         }
-        let label = format!(
-            "{} · {} · {}",
-            if text(choice, "providerName").is_empty() {
-                text(choice, "providerId")
-            } else {
-                text(choice, "providerName")
-            },
-            text(choice, "modelId"),
-            trust(text(choice, "providerKind")).0
-        );
-        options.push((label, item));
+        options.push((describe(&item), item));
     }
     for provider in rows(&data, "modelProviders") {
         if !allowed(&provider["id"])
@@ -116,15 +133,23 @@ fn picker(data: Value, target: Value, project: String) {
         }
         let label = format!(
             "{} · {} · {}",
-            tr("Katalog", "Catalog"),
+            if provider["personal"] == true {
+                tr("Persönlich", "Personal")
+            } else {
+                tr("Katalog", "Catalog")
+            },
             text(provider, "name"),
             trust(text(provider, "kind")).0
         );
         options.push((label, provider.clone()));
     }
-    if review && !options.is_empty() {
+    if review {
         options.push((
-            "Gesprächsmodell mit wenig Denkaufwand verwenden".into(),
+            tr(
+                "Gesprächsmodell mit wenig Denkaufwand verwenden",
+                "Use conversation model with low effort",
+            )
+            .into(),
             json!({"auto":true}),
         ));
     }
@@ -137,8 +162,7 @@ fn picker(data: Value, target: Value, project: String) {
     let title = match role {
         "private" => tr("Private Chats", "Private chats"),
         "release" => "Modellfreigaben",
-        "approver" => "Prüfmodell",
-        _ => "Modell",
+        _ => tr("Modelle der Unterhaltung", "Conversation models"),
     };
     if options.is_empty() {
         actions::inspect(
@@ -160,20 +184,50 @@ fn picker(data: Value, target: Value, project: String) {
             tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.", "All private chats use this model. An active VPN tunnel is required. The provider never changes automatically."),
         );
     }
-    if !text(current, "modelId").is_empty() {
+    let chat = !private && !admin;
+    if chat {
+        let heading = if review {
+            tr("Aktives Prüfmodell", "Active reviewer")
+        } else {
+            tr("Aktives Modell", "Active model")
+        };
+        let group = forms::append(&form.controls, "section", "");
+        group.set_attribute("role", "group").unwrap();
+        group.set_attribute("aria-label", heading).unwrap();
+        forms::append(&group, "strong", heading);
+        let summary = if text(current, "modelId").is_empty() {
+            tr("Gesprächsstandard", "Conversation default").to_owned()
+        } else {
+            describe(current)
+        };
+        forms::append(&group, "p", &summary);
+        let (button, next) = if review {
+            (tr("Gesprächsmodell", "Conversation model"), "main")
+        } else {
+            (tr("Codex-Prüfmodell", "Codex reviewer"), "approver")
+        };
+        let id = text(&target, "agentId").to_owned();
+        let group = project.clone();
+        form = form.secondary(button, move || conversation(&id, &group, next));
+    } else if !text(current, "modelId").is_empty() {
         form = form.note(&format!(
             "{} · {}",
             tr("Aktuell", "Current"),
             text(current, "modelId")
         ));
     }
-    form.select(
+    let form = form.select(
         "source",
         tr("Modell oder Katalog", "Model or catalog"),
         options,
         &selection,
-    )
-    .show(move |mut args| {
+    );
+    let form = if chat {
+        form.searchable("source", tr("Modelle suchen", "Find models"))
+    } else {
+        form
+    };
+    form.show(move |mut args| {
         let source = args["source"].take();
         if source["disable"] == true {
             Form::new(
@@ -186,9 +240,17 @@ fn picker(data: Value, target: Value, project: String) {
         } else if source["auto"] == true {
             let mut vars = target.clone();
             vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
-            Form::new("Automatische Prüfung", "Übernehmen", SAVE, vars)
-                .note("Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.")
-                .save();
+            Form::new(
+                tr("Automatische Prüfung", "Automatic review"),
+                tr("Übernehmen", "Apply"),
+                SAVE,
+                vars.clone(),
+            )
+            .note(tr(
+                "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
+                "The reviewer follows the conversation model with low effort.",
+            ))
+            .show(move |_| saved(&vars));
         } else if source["modelId"].is_string() {
             effort_form(target.clone(), &source);
         } else {
@@ -198,7 +260,7 @@ fn picker(data: Value, target: Value, project: String) {
 }
 
 fn search(source: &Value, project: &str, mut target: Value) {
-    let filter = json!({"project":project,"provider":source["id"],"offset":0});
+    let filter = json!({"projectId":project,"providerId":source["id"],"offset":0});
     target["kind"] = source["kind"].clone();
     Form::new(
         tr("Modellkatalog", "Model catalog"),
@@ -345,8 +407,8 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
 }
 
 fn catalog(target: Value, filter: Value) {
-    const QUERY:&str="query($provider:String!,$project:String!,$search:String!,$offset:Int!){
-        models(providerId:$provider,projectId:$project,search:$search,offset:$offset,limit:100){id name reasoningLevels}}";
+    const QUERY:&str="query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!){
+        models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:100){id name reasoningLevels}}";
     load(QUERY, filter.clone(), move |data| {
         let models = rows(&data, "models");
         if models.is_empty() {
@@ -372,10 +434,20 @@ fn catalog(target: Value, filter: Value) {
                 Value::Null,
             ));
         }
-        Form::new(tr("Modellkatalog","Model catalog"), tr("Weiter","Next"), "", json!({})).choose(
-            tr("Modell","Model"),
-            options,
-            move |mut choice| {
+        let form = Form::new(
+            tr("Modellkatalog", "Model catalog"),
+            tr("Weiter", "Next"),
+            "",
+            json!({}),
+        )
+        .select("selection", tr("Modell", "Model"), options, &Value::Null);
+        let form = if target["agentId"].is_string() {
+            form.searchable("selection", tr("Modelle suchen", "Find models"))
+        } else {
+            form
+        };
+        form.show(move |mut result| {
+                let mut choice=result["selection"].take();
                 if choice.is_null() {
                     let mut next = filter.clone();
                     next["offset"] = json!(next["offset"].as_i64().unwrap_or_default() + 100);
@@ -384,12 +456,12 @@ fn catalog(target: Value, filter: Value) {
                 }
                 if target["role"]=="humanizer" {
                     Form::new(tr("Humanizer-Modell","Humanizer model"),tr("Speichern","Save"),HUMANIZER,
-                        json!({"input":{"model":{"providerId":filter["provider"],"modelId":choice["id"]}}}))
+                        json!({"input":{"model":{"providerId":filter["providerId"],"modelId":choice["id"]}}}))
                         .note(text(&choice,"id")).show(|_|humanizer());
                     return;
                 }
                 choice["modelId"] = choice["id"].clone();
-                choice["providerId"] = filter["provider"].clone();
+                choice["providerId"] = filter["providerId"].clone();
                 let mut dest = target.clone();
                 choice["providerKind"] = dest["kind"].take();
                 dest.as_object_mut().unwrap().remove("kind");
@@ -500,10 +572,10 @@ fn effort_form(mut target: Value, choice: &Value) {
     } else {
         "Denkaufwand"
     };
-    Form::new(title, "Übernehmen", SAVE, target)
-        .note(text(choice, "modelId"))
-        .effort("choice.reasoningLevel", "Stufe", choice)
-        .save();
+    Form::new(title, tr("Übernehmen", "Apply"), SAVE, target.clone())
+        .note(&describe(choice))
+        .effort("choice.reasoningLevel", tr("Stufe", "Effort"), choice)
+        .show(move |_| saved(&target));
 }
 
 impl Workspace {
@@ -534,7 +606,7 @@ impl Workspace {
                     );
                     return;
                 }
-                effort_form(json!({"agent":agent,"role":"main"}), model)
+                effort_form(json!({"agentId":agent,"role":"main"}), model)
             },
         );
     }

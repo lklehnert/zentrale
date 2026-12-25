@@ -309,6 +309,52 @@ impl Form {
         self
     }
 
+    // Keep the original option IDs while filtering. Indexing the filtered
+    // list could otherwise submit a different account with a similar name.
+    pub fn searchable(self, name: &str, caption: &str) -> Self {
+        use web_sys::{HtmlInputElement, HtmlSelectElement, KeyboardEvent};
+        let select: HtmlSelectElement = self.control(name);
+        let control = select.parent_node().unwrap();
+        let row = append(&self.controls, "label", caption);
+        self.controls.insert_before(&row, Some(&control)).unwrap();
+        let search: HtmlInputElement = append(&row, "input", "").unchecked_into();
+        search.set_autocomplete("off");
+        select.set_size(5);
+        let items: Vec<_> = (0..select.length())
+            .filter_map(|i| select.item(i))
+            .map(|item| (item.text_content().unwrap_or_default().to_lowercase(), item))
+            .collect();
+        let list = select.clone();
+        let filter = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let query = event
+                .target()
+                .unwrap()
+                .unchecked_into::<HtmlInputElement>()
+                .value()
+                .to_lowercase();
+            let current = list.value();
+            list.set_text_content(None);
+            for (name, item) in &items {
+                if name.contains(query.trim()) {
+                    list.append_child(item).unwrap();
+                }
+            }
+            list.set_value(&current);
+            if list.selected_index() < 0 {
+                list.set_selected_index(0);
+            }
+        });
+        search.set_oninput(Some(filter.into_js_value().unchecked_ref()));
+        let arrow = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+            if event.key() == "ArrowDown" {
+                event.prevent_default();
+                let _ = select.focus();
+            }
+        });
+        search.set_onkeydown(Some(arrow.into_js_value().unchecked_ref()));
+        self
+    }
+
     pub fn list(self, name: &'static str, label: &str, values: &Value) -> Self {
         let value = values
             .as_array()

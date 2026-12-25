@@ -8,6 +8,7 @@ import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | { mode: "conversation"; value: { agentId: string; projectId?: string } }
   | { mode: "archive" | "share"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {
@@ -54,7 +55,10 @@ export function RustDialog({
   }, [initial, mode]);
 
   return error ? (
-    <Inspect title={value?.name || "Zentrale"} onClose={onClose}>
+    <Inspect
+      title={(value && "name" in value && value.name) || "Zentrale"}
+      onClose={onClose}
+    >
       <Failure message={error} />
     </Inspect>
   ) : (

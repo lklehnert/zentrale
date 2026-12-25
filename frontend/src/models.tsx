@@ -114,7 +114,7 @@ export function ModelChooser({
   );
 }
 
-export function ModelChoiceForm({
+function ModelChoiceForm({
   providers,
   value,
   role = "main",
@@ -226,7 +226,7 @@ export function ModelChoiceForm({
   );
 }
 
-export function ModelSearch() {
+function ModelSearch() {
   const { t } = useI18n();
   return (
     <TextField aria-label={t("Modelle suchen")} className="min-w-0 flex-1">

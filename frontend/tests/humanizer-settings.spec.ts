@@ -49,7 +49,7 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
     }
     if (query.includes("models(providerId:")) {
       return {
-        models: variables.provider === featherless.id ? [smaug] : models,
+        models: variables.providerId === featherless.id ? [smaug] : models,
       };
     }
     return {

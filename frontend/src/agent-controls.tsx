@@ -6,7 +6,7 @@ import { AgentSSHDialog } from "./agent-ssh";
 import { useAPI } from "./api";
 import { AgentSwitcher } from "./agent-switcher";
 import { ChatHeader } from "./chat-header";
-import { ConversationModelDialog } from "./conversation-models";
+import { RustDialog } from "./rust-dialog";
 import type { Agent, Project } from "./generated";
 import { editorLaunchHref } from "./navigation";
 import { useI18n } from "./preferences";
@@ -184,9 +184,9 @@ export function AgentControls({
         />
       )}
       {dialog === "models" && current && (
-        <ConversationModelDialog
-          agentId={current.id}
-          projectId={project.id}
+        <RustDialog
+          mode="conversation"
+          value={{ agentId: current.id, projectId: project.id }}
           onClose={() => setDialog(null)}
         />
       )}

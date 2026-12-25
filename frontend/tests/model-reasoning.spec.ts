@@ -195,26 +195,34 @@ test("a shared project's private model is selectable alongside released presets"
     name: "Modelle der Unterhaltung",
     exact: true,
   });
-  await dialog.getByRole("tab", { name: "Persönlich", exact: true }).click();
-  const list = dialog.getByRole("listbox", { name: "Sprachmodelle" });
+  const panel = page.getByRole("dialog");
+  const next = panel.getByRole("button", { name: "Weiter", exact: true });
+  const filter = panel.getByRole("textbox", { name: "Modelle suchen" });
+  await filter.fill("Private account");
+  await next.click();
+  await panel.getByRole("button", { name: "Suchen", exact: true }).click();
+  const list = panel.getByRole("listbox", { name: "Modell", exact: true });
   await expect(list.getByRole("option")).toHaveCount(catalog.length);
-  const apply = dialog.getByRole("button", {
-    name: "Auswahl übernehmen",
-    exact: true,
-  });
-  await expect(apply).toBeInViewport();
+  await expect(next).toBeInViewport();
   await list.getByRole("option").last().scrollIntoViewIfNeeded();
-  await expect(apply).toBeInViewport();
-  const search = dialog.getByRole("textbox", { name: "Modelle suchen" });
-  await search.fill("Private project");
+  await expect(next).toBeInViewport();
+  await filter.fill("Private project");
   await expect(list.getByRole("option")).toHaveCount(1);
-  await list.getByRole("option", { name: /Private project model/ }).click();
+  await expect(list.locator("option:checked")).toContainText(
+    "Private project model",
+  );
+  await next.click();
+  const apply = panel.getByRole("button", { name: "Übernehmen", exact: true });
   await expect(apply).toBeInViewport();
   await apply.click();
   await expect.poll(() => main.modelId).toBe(privateModel.id);
+  await expect(
+    dialog.getByRole("group", { name: "Aktives Modell" }),
+  ).toContainText(privateModel.id);
 
-  await dialog.getByRole("tab", { name: "Freigegeben", exact: true }).click();
-  await dialog.getByRole("option", { name: /Global model/ }).click();
+  await filter.fill("Global model");
+  await next.click();
+  await apply.click();
   await expect.poll(() => main).toEqual(globalChoice);
 });
 
@@ -295,30 +303,31 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
   };
   await open();
   const dialog = page.getByRole("dialog", { name: "Modelle der Unterhaltung" });
-  await expect(
-    dialog.getByRole("button", { name: /Denkintensität/ }),
-  ).toContainText("xhigh");
-  await dialog.getByRole("button", { name: /Provider/ }).click();
-  await page
-    .getByRole("option", { name: "Weiterer Provider", exact: true })
-    .click();
-  await dialog.getByRole("option", { name: /new-main/ }).click();
-  await dialog.getByRole("button", { name: /Denkintensität/ }).click();
-  await page.getByRole("option", { name: "high", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "Auswahl übernehmen", exact: true })
-    .click();
+  const panel = page.getByRole("dialog");
+  const step = (name: string) =>
+    panel.getByRole("button", { name, exact: true }).click();
+  const search = panel.getByRole("textbox", { name: "Modelle suchen" });
+  const active = dialog.getByRole("group", { name: "Aktives Modell" });
+  await expect(active).toContainText("xhigh");
+  await search.fill("Weiterer Provider");
+  await step("Weiter");
+  await step("Suchen");
+  await search.fill("new-main");
+  await step("Weiter");
+  await panel.getByLabel("Stufe").selectOption({ label: "high" });
+  await step("Übernehmen");
   await expect.poll(() => submitted.length).toBe(1);
-  const reviewerTab = dialog.getByRole("tab", { name: "Codex-Prüfmodell" });
-  await reviewerTab.click();
-  const reviewer = dialog.getByRole("tabpanel", { name: "Codex-Prüfmodell" });
-  await expect(reviewer.getByRole("option", { name: /original/ })).toHaveCount(
-    0,
-  );
-  await reviewer.getByRole("option", { name: /new-reviewer/ }).click();
-  await reviewer
-    .getByRole("button", { name: "Auswahl übernehmen", exact: true })
-    .click();
+  await expect(active).toContainText("new-main");
+  await step("Codex-Prüfmodell");
+  await expect(panel.getByRole("option", { name: /OpenAI/ })).toHaveCount(0);
+  await search.fill("Weiterer Provider");
+  await step("Weiter");
+  await step("Suchen");
+  await expect(panel.getByRole("option", { name: /original/ })).toHaveCount(0);
+  await search.fill("new-reviewer");
+  await step("Weiter");
+  await expect(panel.locator("select option:checked")).toHaveText("low");
+  await step("Übernehmen");
   await expect.poll(() => submitted.length).toBe(2);
   expect(submitted).toEqual([
     {
@@ -331,24 +340,24 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
       role: "approver",
       providerId: "other",
       modelId: "new-reviewer",
-      reasoningLevel: "",
+      reasoningLevel: "low",
     },
   ]);
-  await dialog.getByRole("button", { name: "Schließen", exact: true }).click();
-  await expect(page.getByText("Arbeitet …", { exact: true })).toBeVisible();
-  await open();
-  await expect(
-    dialog.getByRole("button", { name: /Denkintensität/ }),
-  ).toContainText("high");
-  await reviewerTab.click();
   const activeReview = dialog.getByRole("group", {
     name: "Aktives Prüfmodell",
   });
   await expect(activeReview).toContainText("new-reviewer");
-  await reviewer
-    .getByRole("button", { name: "Codex-Standard verwenden" })
-    .click();
-  await expect(activeReview).toContainText("Codex-Standard");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Arbeitet …", { exact: true })).toBeVisible();
+  await open();
+  await expect(active).toContainText("high");
+  await step("Codex-Prüfmodell");
+  await expect(activeReview).toContainText("new-reviewer");
+  await search.fill("wenig Denkaufwand");
+  await step("Weiter");
+  await step("Übernehmen");
+  await expect(activeReview).toContainText("Gesprächsstandard");
   expect(submitted.at(-1)).toEqual({
     role: "approver",
     providerId: "",
