@@ -217,119 +217,130 @@ pub(super) fn humanizer() {
         spaceUrl spaceEndpoint spaceBatch useHuggingFaceAccount}
         providers(limit:500){id name kind connected modelCount modalModelId}}",
         json!({}),
-        |mut data| {
-            let old = data["humanizerSettings"].take();
-            let mut current = Value::Null;
-            let mut options = Vec::new();
-            for p in rows(&data, "providers")
-                .iter()
-                .filter(|p| p["connected"] == true)
-            {
-                let hosted = matches!(text(p, "kind"), "modal" | "replicate" | "fal");
-                if !hosted && p["modelCount"].as_u64().unwrap_or_default() == 0 {
-                    continue;
-                }
-                let label = if hosted {
-                    "GPU"
-                } else {
-                    trust(text(p, "kind")).0
-                };
-                options.push((format!("{} · {label}", text(p, "name")), p.clone()));
-                if old["model"]["providerId"] == p["id"] || old["hosted"]["providerId"] == p["id"] {
-                    current = p.clone();
-                }
-            }
-            options.push(("Hugging Face Space".to_owned(), json!("space")));
-            options.push(("Deaktivieren".to_owned(), json!("off")));
-            if !text(&old, "spaceUrl").is_empty() {
-                current = json!("space")
-            }
-            let mut form=Form::new("Humanizer","Weiter","",json!({}))
-            .note("Das Werkzeug verarbeitet freigegebene Textstellen beim gewählten Anbieter. Dabei können Kosten entstehen.");
-            for key in ["model", "hosted"] {
-                if !text(&old[key], "modelId").is_empty() {
-                    form = form.note(&format!("Aktuell · {}", text(&old[key], "modelId")))
-                }
-            }
-            form.select("source", "Ziel", options, &current)
-                .show(move |data| {
-                    let provider = &data["source"];
-                    if provider == "off" {
-                        Form::new(
-                            "Humanizer deaktivieren?",
-                            "Deaktivieren",
-                            HUMANIZER,
-                            json!({"input":{}}),
-                        )
-                        .save();
-                    } else if provider == "space" {
-                        Form::new(
-                            "Hugging Face Space",
-                            "Speichern",
-                            HUMANIZER,
-                            json!({"input":{}}),
-                        )
-                        .field("input.spaceUrl", "Space-URL", "url", text(&old, "spaceUrl"))
-                        .field(
-                            "input.spaceEndpoint",
-                            "Endpunkt (optional)",
-                            "blank",
-                            text(&old, "spaceEndpoint"),
-                        )
-                        .check(
-                            "input.spaceBatch",
-                            "Mehrere Texte in einer Anfrage verarbeiten",
-                            old["spaceBatch"] == true,
-                        )
-                        .check(
-                            "input.useHuggingFaceAccount",
-                            "Hugging-Face-Konto verwenden",
-                            old["useHuggingFaceAccount"] == true,
-                        )
-                        .save();
-                    } else if matches!(text(provider, "kind"), "modal" | "replicate" | "fal") {
-                        hosted_humanizer(provider, &old["hosted"]);
-                    } else {
-                        search(provider, "", json!({"role":"humanizer"}));
-                    }
-                })
-        },
-    )
+        humanizer_sources,
+    );
 }
+
+fn humanizer_sources(mut data: Value) {
+    let old = data["humanizerSettings"].take();
+    let mut current = Value::Null;
+    let mut options = Vec::new();
+    let mut summary = tr("Ausgeschaltet", "Off").to_owned();
+    for key in ["model", "hosted"] {
+        let id = text(&old[key], "providerId");
+        if id.is_empty() {
+            continue;
+        }
+        let source = rows(&data, "providers").iter().find(|p| p["id"] == id);
+        let name = source.map_or(id, |p| text(p, "name"));
+        summary = format!("{} · {}", name, text(&old[key], "modelId"));
+        if let Some(p) = source {
+            current = p.clone();
+        }
+    }
+    for p in rows(&data, "providers")
+        .iter()
+        .filter(|p| p["connected"] == true)
+    {
+        let kind = text(p, "kind");
+        let suffix = if matches!(kind, "modal" | "replicate" | "fal") {
+            "GPU"
+        } else if p["modelCount"].as_u64().unwrap_or_default() > 0 {
+            trust(kind).0
+        } else {
+            continue;
+        };
+        options.push((format!("{} · {suffix}", text(p, "name")), p.clone()));
+    }
+    options.push(("Hugging Face Space".to_owned(), json!("space")));
+    options.push((tr("Deaktivieren", "Turn off").to_owned(), json!("off")));
+    if !text(&old, "spaceUrl").is_empty() {
+        current = json!("space");
+        summary = format!(
+            "{}/{}",
+            text(&old, "spaceUrl").trim_end_matches('/'),
+            text(&old, "spaceEndpoint").trim_start_matches('/')
+        );
+    }
+    Form::new("Humanizer",tr("Weiter","Next"),"",json!({})).note(&summary)
+        .note(tr("Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen.",
+        "The Humanizer sends explicitly authorized passages to the selected provider. Charges may apply."))
+        .select("source",tr("Ziel","Destination"),options,&current)
+        .show(move|data|{
+            let p=&data["source"];
+            if p=="off"{
+                Form::new(tr("Humanizer deaktivieren?","Turn off Humanizer?"),tr("Deaktivieren","Turn off"),HUMANIZER,json!({"input":{}})).show(|_|humanizer());
+            }else if p=="space"{
+                let endpoint=text(&old,"spaceEndpoint");
+                Form::new("Hugging Face Space",tr("Speichern","Save"),HUMANIZER,json!({"input":{}}))
+                    .note(tr("Verwende eine .hf.space-Adresse. Für Stapel muss der Gradio-Endpunkt eine Textliste annehmen und zurückgeben.","Use a .hf.space address. For batches, the Gradio endpoint must accept and return a list of texts."))
+                    .field("input.spaceUrl",tr("Space-Adresse","Space address"),"url",text(&old,"spaceUrl"))
+                    .field("input.spaceEndpoint",tr("Gradio-Endpunkt","Gradio endpoint"),"text",if endpoint.is_empty(){"predict"}else{endpoint})
+                    .check("input.spaceBatch",tr("Textliste in einem Auftrag verarbeiten","Process a list in one job"),old["spaceBatch"]==true)
+                    .check("input.useHuggingFaceAccount",tr("Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden","Use the connected Hugging Face account and its ZeroGPU quota"),old["useHuggingFaceAccount"]==true)
+                    .show(|_|humanizer());
+            }else if matches!(text(p,"kind"),"modal"|"replicate"|"fal"){
+                hosted_humanizer(p,&old["hosted"]);
+            }else{search(p,"",json!({"role":"humanizer"}))}
+        })
+}
+
+pub(super) const HUMANIZER_MODELS: [(&str, &str); 2] = [
+    ("Jialin", "jialinyyzz/humanizer"),
+    ("Smaug", "abacusai/Smaug-Humanizer"),
+];
 
 fn hosted_humanizer(provider: &Value, old: &Value) {
     let saved = provider["id"] == old["providerId"];
     let model = text(provider, "modalModelId");
     let mut form = Form::new(
         "GPU-Humanizer",
-        "Speichern",
-        "mutation($hosted:HostedHumanizerInput!){setHumanizer(input:{hosted:$hosted})}",
+        tr("Speichern", "Save"),
+        HUMANIZER,
         json!({"hosted":{"providerId":provider["id"],"modelId":model}}),
     )
-    .note(text(provider, "name"));
+    .note(text(provider, "name"))
+    .note(tr(
+        "Der Endpunkt muss den gesamten Stapel in einem Auftrag verarbeiten können.",
+        "The endpoint must support the entire batch in one job.",
+    ));
     if model.is_empty() {
         form = form.field(
             "hosted.modelId",
-            "Modell-ID",
+            tr("Modell-ID", "Model ID"),
             "text",
             if saved {
                 text(old, "modelId")
             } else {
-                "jialinyyzz/humanizer"
+                HUMANIZER_MODELS[0].1
             },
         );
+        let list = forms::append(&form.controls, "datalist", "");
+        list.set_id("humanizer-models");
+        form.control::<web_sys::Element>("hosted.modelId")
+            .set_attribute("list", &list.id())
+            .unwrap();
+        for (name, id) in HUMANIZER_MODELS {
+            forms::append(&list, "option", name)
+                .set_attribute("value", id)
+                .unwrap()
+        }
     } else {
         form = form.note(model)
     }
     if provider["kind"] != "modal" {
         form = form.field(
             "hosted.target",
-            "Ziel beim Anbieter",
+            tr("Modell- oder Deployment-ID", "Model or deployment ID"),
             "text",
             if saved { text(old, "target") } else { "" },
         );
     }
-    form.save();
+    form.prepare(|args| {
+        *args = json!({"input":args.take()});
+        Ok(())
+    })
+    .show(|_| humanizer())
 }
 
 fn catalog(target: Value, filter: Value) {
@@ -371,9 +382,9 @@ fn catalog(target: Value, filter: Value) {
                     return;
                 }
                 if target["role"]=="humanizer" {
-                    Form::new("Humanizer-Modell","Speichern",HUMANIZER,
+                    Form::new(tr("Humanizer-Modell","Humanizer model"),tr("Speichern","Save"),HUMANIZER,
                         json!({"input":{"model":{"providerId":filter["provider"],"modelId":choice["id"]}}}))
-                        .note(text(&choice,"id")).save();
+                        .note(text(&choice,"id")).show(|_|humanizer());
                     return;
                 }
                 choice["modelId"] = choice["id"].clone();

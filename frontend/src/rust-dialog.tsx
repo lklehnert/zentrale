@@ -11,7 +11,17 @@ type Dialog =
   | { mode: "archive" | "share"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {
-      mode: "memory" | "retention" | "prompt" | "knowledge" | "web" | "private";
+      mode:
+        | "humanizer"
+        | "shares"
+        | "vpn"
+        | "mail"
+        | "memory"
+        | "retention"
+        | "prompt"
+        | "knowledge"
+        | "web"
+        | "private";
       value?: never;
     };
 

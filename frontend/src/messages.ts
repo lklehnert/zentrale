@@ -1,51 +1,7 @@
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
 export const english: Record<string, string> = {
-  "Tunnel aktiv": "Tunnel active",
-  "Verkehr gesperrt. Bitte Tunnel erneut aktivieren oder VPN deaktivieren.":
-    "Traffic blocked. Reactivate the tunnel or disable the VPN.",
-  "VPN aus · direkte Verbindung": "VPN off · direct connection",
-  "Extern eingebundenes VPN-Profil aktiv. Entferne den Profil-Mount für die Verwaltung in der Zentrale.":
-    "A mounted VPN profile is active. Remove the profile mount to manage it in Zentrale.",
-  "Die VPN-Steuerung ist nicht verfügbar.": "VPN controls are unavailable.",
-  "Ungültiges WireGuard-Profil. Prüfe Schlüssel, Adressen, DNS und Endpunkt.":
-    "Invalid WireGuard profile. Check keys, addresses, DNS and endpoint.",
-  "Der VPN-Server hat nicht rechtzeitig geantwortet. Prüfe Endpunkt und Schlüssel.":
-    "The VPN server did not respond in time. Check the endpoint and keys.",
-  "Netzwerkkonfiguration fehlgeschlagen. Prüfe WireGuard, nftables und Container-Rechte.":
-    "Network configuration failed. Check WireGuard, nftables and container permissions.",
-  "Das Profil darf höchstens 16 KiB groß sein.":
-    "The profile must be 16 KiB or smaller.",
-  "Handshake erfolgreich": "Handshake successful",
-  "WireGuard wird geprüft …": "Checking WireGuard …",
-  "Nach der Aktivierung müssen auch OIDC und SSH über das VPN erreichbar sein. Bei einem Ausfall sperrt die Zentrale den ausgehenden Verkehr.":
-    "Once enabled, OIDC and SSH must also be reachable through the VPN. Zentrale blocks outbound traffic if the tunnel fails.",
   "Ausgehendes VPN": "Outgoing VPN",
-  "Gilt für die gesamte Zentrale und lokale Kurzchat-VMs. Entfernte VMs nutzen ihr eigenes Netzwerk. Direkte Verbindungen für einzelne Freigaben lassen sich unter Freigaben und Richtlinien erlauben.":
-    "Covers all of Zentrale and local short-chat VMs. Remote VMs use their own network. Allow direct connections for individual shares under Shares and policies.",
-  "Status aktualisieren": "Refresh status",
-  Endpunkt: "Endpoint",
-  Tunneladressen: "Tunnel addresses",
-  "Letzter Handshake": "Last handshake",
-  "Noch kein Handshake": "No handshake yet",
-  "VPN aktivieren": "Enable VPN",
-  "Profil wechseln": "Replace profile",
-  "Profil importieren": "Import profile",
-  "Verbindung testen": "Test connection",
-  "VPN deaktivieren": "Disable VPN",
-  "Profil löschen": "Delete profile",
-  "WireGuard-Profil importieren": "Import WireGuard profile",
-  "Wähle eine .conf-Datei oder füge den Profiltext ein. Erforderlich sind ein Peer mit numerischem Endpunkt, DNS und eine Standardroute. Die Zentrale speichert das Profil verschlüsselt.":
-    "Choose a .conf file or paste the profile. Include one peer with a numeric endpoint, DNS and a default route. Zentrale encrypts the stored profile.",
-  "WireGuard-Datei": "WireGuard file",
-  "Profiltext einfügen": "Paste profile text",
-  "Profil eingelesen · Schlüssel verborgen": "Profile loaded · keys hidden",
-  "Nur speichern": "Save only",
-  "VPN wechseln": "Switch VPN",
-  "Die Zentrale und lokale VMs verbinden sich danach direkt. Der Schutz bei Tunnelausfall endet sofort.":
-    "Zentrale and local VMs will connect directly. The kill switch will turn off immediately.",
-  "Das gespeicherte WireGuard-Profil einschließlich der Schlüssel wird gelöscht.":
-    "The stored WireGuard profile and its keys will be deleted.",
   "Privater Kurzchat": "Private short chat",
   "Private Chats konfigurieren": "Configure private chats",
   "Jetzt löschen": "Delete now",
@@ -63,8 +19,6 @@ export const english: Record<string, string> = {
     "Code runs in a dedicated temporary local VM.",
   "Antwort abgebrochen oder nicht verfügbar.":
     "Response cancelled or unavailable.",
-  "Diese Freigabe direkt ohne VPN erreichen (inklusive DNS)":
-    "Connect to this share directly without the VPN (including DNS)",
   "Verlauf nur im RAM. Beim Schließen, bei Verbindungsverlust oder nach 30 Minuten ohne Aktivität wird alles verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.":
     "History stays in RAM. Closing the chat, losing the connection or 30 minutes of inactivity discards the session. Model and search providers may process the data you send.",
   "Websuche und Seitenabruf": "Web search and page retrieval",
@@ -77,39 +31,6 @@ export const english: Record<string, string> = {
   "E-Mails von zugelassenen Absendern starten einen privaten Kurzchat. Die Antwort und bereitgestellte Dateien gehen an die Absenderadresse.":
     "Email from allowed senders starts a private short chat. The reply and delivered files go to the sender's address.",
   "Mailbox konfigurieren": "Configure mailbox",
-  "E-Mail-Kurzchats aktivieren": "Enable short chats by email",
-  Abrufprotokoll: "Incoming mail protocol",
-  "JMAP-Sitzungs-URL": "JMAP session URL",
-  Posteingangsserver: "Incoming mail server",
-  "Mailbox-Benutzername": "Mailbox username",
-  "Für ein JMAP-Bearer-Token leer lassen.":
-    "Leave blank to use a JMAP bearer token.",
-  "Mailbox-Passwort oder Token": "Mailbox password or token",
-  "Mailbox-Passwort": "Mailbox password",
-  "Leer lassen, um den gespeicherten Wert zu behalten.":
-    "Leave blank to keep the saved value.",
-  "Mailbox-Ordner": "Mailbox folder",
-  "Leer lassen, um den Posteingang zu verwenden.":
-    "Leave blank to use the inbox.",
-  "Vertrauenswürdige Authentifizierungsdienst-ID":
-    "Trusted authentication service ID",
-  "Der Eingangsserver muss SPF und DKIM prüfen, von außen eingeschleuste Prüfergebnisse mit seiner ID entfernen und eigene Authentication-Results setzen.":
-    "The incoming server must verify SPF and DKIM, remove externally supplied results bearing its ID and add its own Authentication-Results.",
-  "Erlaubte Absenderdomänen": "Allowed sender domains",
-  "Eine exakte Domäne pro Zeile. Der Mailanbieter muss absichern, wer die einzelnen Absenderadressen verwenden darf.":
-    "Enter one exact domain per line. The mail provider must enforce which users can send from each address.",
-  "Nur ausdrücklich zugeordnete Adressen zulassen":
-    "Only allow explicitly mapped addresses",
-  "Standardmäßig entspricht der Teil vor dem @ dem Zentrale-Benutzernamen.":
-    "By default, the part before @ is used as the Zentrale username.",
-  "Absenderadressen zuordnen": "Map sender addresses",
-  "Eine Zuordnung pro Zeile im Format Adresse = Benutzername.":
-    "Enter one mapping per line as address = username.",
-  "SMTP-Server für Antworten": "SMTP server for replies",
-  "SMTP-Verschlüsselung": "SMTP encryption",
-  "SMTP-Benutzername": "SMTP username",
-  "SMTP-Passwort": "SMTP password",
-  "Adresse für den Antwortversand": "Reply sender address",
   Erinnerungen: "Memories",
   "Kurzchat-Erinnerung speichern": "Save short chat memory",
   Übernehmen: "Accept",
@@ -131,7 +52,6 @@ export const english: Record<string, string> = {
   "Für Hauptagent und Auto-Approver wird je ein Modell benötigt.":
     "Select a model for the main agent and one for the auto-approver.",
   "Projekt · Schreibgeschützt": "Project · Read-only",
-  "Alle außer ausgewählten Benutzern": "Everyone except selected users",
   "Ausgeschlossene Benutzer": "Excluded users",
   Zugriff: "Access",
   "Zugriff für {name}": "Access for {name}",
@@ -166,16 +86,6 @@ export const english: Record<string, string> = {
   "Weiteren Umzug planen": "Plan another move",
   "Zentrale überträgt den Arbeitsbereich samt Git-Daten und verwaltetem Projektspeicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe vorher die Editoren und Terminals des Projekts.":
     "Zentrale transfers the workspace, Git data, and managed project storage. After verifying the transfer, Zentrale cleans up the old setup. A fresh VM starts on demand at the destination. Zentrale stops active conversations and jobs. Close the project's editors and terminals before starting.",
-  "Wer den Humanizer im Auftrag oder in einer Antwort ausdrücklich erlaubt, gibt die angeforderten Texte für die externe Verarbeitung frei. Dafür können Kosten anfallen.":
-    "Explicitly requesting or allowing the Humanizer in a message or reply authorizes external processing of the requested text. Charges may apply.",
-  Ausgeschaltet: "Off",
-  "Katalogmodell auswählen": "Choose a catalog model",
-  "ZeroGPU-Space einrichten": "Configure a ZeroGPU Space",
-  Ausschalten: "Turn off",
-  "Humanizer-Modell auswählen": "Choose a Humanizer model",
-  "Verwende die .hf.space-Adresse und einen Gradio-Endpunkt für Text. Für Batch-Inferenz muss der Endpunkt eine Liste annehmen und zurückgeben.":
-    "Use the .hf.space address and a Gradio endpoint for text. For batch inference, the endpoint must accept and return a list.",
-  "GPU-Humanizer einrichten": "Configure a GPU Humanizer",
   "Humanizer einrichten": "Configure Humanizer",
   "Lehnt ein Anbieter eine Anfrage unter seiner Cyber-Policy ab, verdichtet dieses Modell den Verlauf für einen neuen Anlauf. Ohne Auswahl schreibt das Auto-Approver-Modell der Unterhaltung die Übergabe. Geprüft wird die neue Anfrage weiterhin vom ursprünglichen Anbieter.":
     "When a provider declines a request under its cyber policy, this model condenses the conversation for a new attempt. Without a selection, the conversation's auto-approver model writes the handover. The original provider still checks the new request.",
@@ -184,10 +94,6 @@ export const english: Record<string, string> = {
   "Modell auswählen": "Choose model",
   "Auf Auto-Approver zurücksetzen": "Reset to the auto-approver model",
   "Modell für den Wiederanlauf auswählen": "Choose the recovery model",
-  "Der Endpunkt verarbeitet den gesamten Batch in einem Auftrag. Verwende einen für Batch-Inferenz bereitgestellten Humanizer.":
-    "The endpoint processes the entire batch in one job. Use a Humanizer deployed for batch inference.",
-  "Modell- oder Deployment-ID": "Model or deployment ID",
-  "Textliste in einem Auftrag verarbeiten": "Process the list in one job",
   "Modal-Zugang": "Modal connection",
   "Humanizer automatisch bereitstellen": "Deploy Humanizer automatically",
   "Zentrale stellt den Humanizer in deinem Modal-Workspace bereit. Das erste Deployment kann einige Minuten dauern.":
@@ -218,10 +124,6 @@ export const english: Record<string, string> = {
   "Agenten verwenden diesen Zugang über run_hosted_model mit einem Endpunkt und dessen Eingabedaten.":
     "Agents use this connection through run_hosted_model with an endpoint and its input data.",
   "Gehostetes Modell ausführen": "Run a hosted model",
-  "Space-Adresse": "Space address",
-  "Gradio-Endpunkt": "Gradio endpoint",
-  "Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden":
-    "Use the connected Hugging Face account and its ZeroGPU quota",
   "Text umformulieren": "Rewrite text",
   "Ein Textabschnitt": "One passage",
   "{count} Textabschnitte": "{count} passages",
@@ -910,18 +812,7 @@ export const english: Record<string, string> = {
   Unterbrochen: "Interrupted",
   "VSCode auf der Fernmaschine": "VSCode on the remote machine",
   "Verbindung prüfen": "Test connection",
-  "Verfügbar für": "Available to",
-  "Alle Benutzer": "All users",
-  "Ausgewählte Benutzer": "Selected users",
-  "Benutzer mit Zugriff": "Users with access",
-  "Keine Benutzer vorhanden.": "No users found.",
-  "Verbindung prüfen als": "Test connection as",
-  "Angemeldeter Benutzer": "Signed-in user",
-  "Kein aktiver Benutzer ausgewählt": "No active user selected",
-  "Verbindung OK. Für diesen Benutzer sind keine Einträge sichtbar.":
-    "Connection OK. No entries are visible to this user.",
-  "Verbindung OK. {count} Einträge im Startordner sichtbar.":
-    "Connection OK. {count} entries are visible in the root folder.",
+  Dateifreigaben: "File shares",
   Verbunden: "Connected",
   "Verdichteter Kontext": "Compacted context",
   Verlauf: "Conversation",

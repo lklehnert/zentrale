@@ -1,9 +1,13 @@
 mod search;
+mod shares;
+pub(super) use shares::shares;
 mod services;
+mod vpn;
 use super::*;
 use crate::browser::label;
 use forms::{load, rows, text};
-pub(super) use services::documents;
+pub(super) use services::{documents, mail};
+pub(super) use vpn::vpn;
 
 const MEMORY: &str = "mutation($revision:Int!,$action:String!,$id:String,$text:String){
     updateShortChatMemory(revision:$revision,action:$action,id:$id,text:$text){revision}}";
@@ -425,84 +429,6 @@ pub(super) fn web_search() {
             "mutation($provider:String!,$parallelKey:String,$tinfoilKey:String){saveWebSettings(provider:$provider,parallelKey:$parallelKey,tinfoilKey:$tinfoilKey){provider}}",json!({}))
             .search_service(&data["webSettings"], false)
             .save()
-        },
-    )
-}
-
-fn vpn() {
-    const CHANGE: &str = "mutation($action:String!,$profile:String){configureVpn(action:$action,profile:$profile){state endpoint}}";
-    load(
-        "{vpnSettings{available configured enabled endpoint addresses dns lastHandshake state}}",
-        json!({}),
-        |data| {
-            let s = &data["vpnSettings"];
-            let summary = ["state", "endpoint", "addresses", "dns", "lastHandshake"]
-                .iter()
-                .map(|key| text(s, key))
-                .filter(|v| !v.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let mut options = pick(&[("Profil importieren", "probe")]);
-            if s["enabled"] == true {
-                options = pick(&[("Deaktivieren", "disable")])
-            } else if s["configured"] == true {
-                options.extend(pick(&[
-                    ("Aktivieren", "enable"),
-                    ("Profil löschen", "delete"),
-                ]))
-            }
-            if s["available"] != true {
-                Form::new("VPN", "Schließen", "", json!({}))
-                    .note("VPN ist auf diesem Server nicht verfügbar.")
-                    .note(&summary)
-                    .save();
-                return;
-            }
-            Form::new("VPN", "Weiter", "", json!({}))
-                .note(&summary)
-                .choose("Aktion", options, |action| {
-                    if action == "probe" {
-                        Form::new(
-                            "WireGuard-Profil prüfen",
-                            "Prüfen",
-                            "",
-                            json!({"action":"probe"}),
-                        )
-                        .multiline("profile", "WireGuard-Profil", "")
-                        .show(|args| {
-                            load(CHANGE, args.clone(), move |data| {
-                                Form::new(
-                                    "Verbindung geprüft",
-                                    "Bestätigen",
-                                    CHANGE,
-                                    json!({"profile":args["profile"]}),
-                                )
-                                .note(text(&data["configureVpn"], "endpoint"))
-                                .select(
-                                    "action",
-                                    "Profil",
-                                    pick(&[
-                                        ("Nur speichern", "save"),
-                                        ("Speichern und aktivieren", "enable"),
-                                    ]),
-                                    &json!("save"),
-                                )
-                                .save()
-                            });
-                        });
-                    } else {
-                        let title = if action == "delete" {
-                            "VPN-Profil löschen?"
-                        } else if action == "enable" {
-                            "VPN aktivieren?"
-                        } else {
-                            "VPN deaktivieren?"
-                        };
-                        Form::new(title, "Bestätigen", CHANGE, json!({"action":action}))
-                            .note("Diese Änderung betrifft die gesamte Instanz.")
-                            .save()
-                    }
-                });
         },
     )
 }

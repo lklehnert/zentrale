@@ -7,7 +7,7 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlDialogElement, HtmlFormElement};
 
-fn element(id: &str) -> Element {
+pub(crate) fn element(id: &str) -> Element {
     panel().query_selector(&format!("#{id}")).unwrap().unwrap()
 }
 
@@ -43,7 +43,12 @@ pub fn close() {
         .unchecked_into::<HtmlButtonElement>()
         .set_onclick(None);
     element("heading").set_text_content(None);
-    element("controls").set_text_content(None);
+    let controls = element("controls");
+    controls
+        .unchecked_ref::<web_sys::HtmlElement>()
+        .set_oninput(None);
+    controls.set_text_content(None);
+    clear_feedback();
     element("fields")
         .unchecked_into::<HtmlFormElement>()
         .set_onsubmit(None);
@@ -54,6 +59,16 @@ pub fn reload(_: Value) {
 }
 
 type Prepare = fn(&mut Value) -> Result<(), String>;
+
+pub enum Submitted {
+    Finish(Value),
+    Status(String),
+}
+
+pub fn clear_feedback() {
+    element("problem").set_text_content(None);
+    element("feedback").set_text_content(None);
+}
 
 pub struct Form {
     prepare: Option<Prepare>,
@@ -74,7 +89,11 @@ impl Form {
         element("heading").set_text_content(Some(title));
         let controls = element("controls");
         controls.set_text_content(None);
-        element("problem").set_text_content(None);
+        clear_feedback();
+        let _ = controls.remove_attribute("inert");
+        controls
+            .unchecked_ref::<web_sys::HtmlElement>()
+            .set_oninput(None);
         Self {
             prepare: None,
             dismiss: None,
@@ -133,6 +152,15 @@ impl Form {
             }
         });
         button.set_onclick(Some(click.into_js_value().unchecked_ref()));
+    }
+
+    // A check submits the same validated draft as a save. Only a committed
+    // change dismisses the editor and refreshes the caller.
+    pub fn action(parent: &Element, label: &str, key: &str) -> HtmlButtonElement {
+        let button: HtmlButtonElement = append(parent, "button", label).unchecked_into();
+        button.set_type("submit");
+        button.set_value(key);
+        button
     }
 
     pub fn control<T: JsCast>(&self, name: &str) -> T {
@@ -410,15 +438,15 @@ impl Form {
         let input = picker.clone();
         Self::button(&self.controls, label, move || input.click());
         self.execute(
-            move |_| {
+            move |_, _| {
                 let file = picker.files().and_then(|files| files.item(0));
                 picker.set_value("");
                 async move {
                     let Some(file) = file else {
-                        return Ok(Value::Bool(false));
+                        return Ok(Submitted::Finish(Value::Bool(false)));
                     };
                     crate::browser::upload(path, &file).await?;
-                    Ok(Value::Bool(true))
+                    Ok(Submitted::Finish(Value::Bool(true)))
                 }
             },
             move |uploaded| {
@@ -432,20 +460,20 @@ impl Form {
     pub fn show(self, done: impl Fn(Value) + 'static) {
         let query = self.query;
         self.execute(
-            move |args| async move {
+            move |args, _| async move {
                 if query.is_empty() {
-                    Ok(args)
+                    Ok(Submitted::Finish(args))
                 } else {
-                    post(query, args).await
+                    post(query, args).await.map(Submitted::Finish)
                 }
             },
             done,
         )
     }
 
-    fn execute<F: Future<Output = Result<Value, String>> + 'static>(
+    pub fn execute<F: Future<Output = Result<Submitted, String>> + 'static>(
         mut self,
-        submit_request: impl Fn(Value) -> F + 'static,
+        submit_request: impl Fn(Value, String) -> F + 'static,
         done: impl Fn(Value) + 'static,
     ) {
         let login = window().document().unwrap().body().unwrap().class_name() == "login";
@@ -455,7 +483,7 @@ impl Form {
         let cancel = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
             if !login
-                && !element("apply")
+                && !element("dismiss")
                     .unchecked_into::<HtmlButtonElement>()
                     .disabled()
             {
@@ -479,6 +507,12 @@ impl Form {
             if button.disabled() {
                 return;
             }
+            clear_feedback();
+            let action = e
+                .dyn_ref::<web_sys::SubmitEvent>()
+                .and_then(|event| event.submitter())
+                .and_then(|item| item.get_attribute("value"))
+                .unwrap_or_default();
             let args = match self.values() {
                 Ok(args) => args,
                 Err(error) => {
@@ -486,21 +520,25 @@ impl Form {
                     return;
                 }
             };
-            element("problem").set_text_content(None);
+            let _ = self.controls.set_attribute("inert", "");
             button.set_disabled(true);
             dismiss.set_disabled(true);
             let scope = DISMISSED.get();
-            let request = submit_request(args);
+            let request = submit_request(args, action);
             let (button, dismiss, done) = (button.clone(), dismiss.clone(), done.clone());
             spawn_local(async move {
                 let reply = request.await;
                 if scope != DISMISSED.get() {
                     return;
                 }
+                let _ = element("controls").remove_attribute("inert");
                 button.set_disabled(false);
                 dismiss.set_disabled(false);
                 match reply {
-                    Ok(data) => {
+                    Ok(Submitted::Status(message)) => {
+                        element("feedback").set_text_content(Some(&message))
+                    }
+                    Ok(Submitted::Finish(data)) => {
                         if mutation {
                             panel().set_return_value("saved");
                         }

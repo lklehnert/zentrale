@@ -113,7 +113,7 @@ fn humanizer(personal: bool, current: &Value) {
     const SETUP:&str="mutation($tokenId:String,$tokenSecret:String,$modelId:String,$personal:Boolean){
        setupModalHumanizer(tokenId:$tokenId,tokenSecret:$tokenSecret,modelId:$modelId,personal:$personal){id}}";
     Form::new("Modal Humanizer","Einrichten",SETUP,json!({"personal":personal}))
-    .select("modelId","Modell",pick(&[("Jialin","jialinyyzz/humanizer"),("Smaug","abacusai/Smaug-Humanizer")]),current)
+    .select("modelId","Modell",pick(&models::HUMANIZER_MODELS),current)
     .field("tokenId","Modal Token-ID","password?","")
     .field("tokenSecret","Modal Token-Secret","password?","")
     .note("Das Einrichten startet ein Deployment bei Modal. Bei Nutzung können Kosten entstehen. Gespeicherte Zugangsdaten lassen sich mit leeren Feldern weiterverwenden.").save();

@@ -149,3 +149,9 @@ html.dark #panel #problem { color: #ffafac; }
 #panel button[aria-checked="true"]::after {
   background: radial-gradient(circle at 1.15rem, #006854 .33rem, transparent .37rem) #c1fae1;
 }
+
+#panel #feedback { color: #00745c; }
+html.dark #panel #feedback { color: #88dbbd; }
+#panel #feedback:empty { display: none; }
+#panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem; }
+#panel #controls button[type="submit"] { background: transparent; color: inherit; border-color: #83998f; }

@@ -69,6 +69,7 @@ test("imports a hidden VPN profile, tests, enables, replaces, disables and delet
       mimeType: "text/plain",
       buffer: Buffer.from(value),
     });
+  await button("Ausgehendes VPN").click();
   await button("Profil importieren").click();
   await upload("x".repeat(16385));
   await expect(dialog.getByText(/16 KiB/)).toBeVisible();
@@ -80,9 +81,20 @@ test("imports a hidden VPN profile, tests, enables, replaces, disables and delet
   await button("Nur speichern").click();
   await expect(page.getByText("192.0.2.1:51820")).toBeVisible();
   await button("VPN aktivieren").click();
+  await dialog
+    .getByRole("button", { name: "VPN aktivieren", exact: true })
+    .click();
   await expect(page.getByText("Tunnel aktiv")).toBeVisible();
   await button("Profil wechseln").click();
-  await upload("broken");
+  await dialog.getByLabel("Profiltext einfügen").evaluate((element) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "broken");
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, cancelable: true }),
+    );
+  });
+  await expect(dialog.getByLabel("Profiltext einfügen")).toHaveValue("");
+  await expect(dialog).not.toContainText("broken");
   await button("VPN wechseln").click();
   await expect(dialog.getByText(/nicht rechtzeitig/)).toBeVisible();
   await upload("replacement");
@@ -91,7 +103,9 @@ test("imports a hidden VPN profile, tests, enables, replaces, disables and delet
   for (const name of ["VPN deaktivieren", "Profil löschen"]) {
     await button(name).click();
     await dialog.getByRole("button", { name, exact: true }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(
+      dialog.getByRole("heading", { name: "WireGuard", exact: true }),
+    ).toBeVisible();
   }
   await expect(button("Profil importieren")).toBeVisible();
   expect(calls).toEqual([

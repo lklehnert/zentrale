@@ -49,7 +49,7 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
     }
     if (query.includes("models(providerId:")) {
       return {
-        models: variables.providerId === featherless.id ? [smaug] : models,
+        models: variables.provider === featherless.id ? [smaug] : models,
       };
     }
     return {
@@ -65,28 +65,33 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
     await route.fulfill({ json: { data } });
   });
   await page.goto("/#/admin-settings/chat");
-  const section = page.getByRole("region", { name: "Humanizer" });
-  await expect(section.getByText("Ausgeschaltet")).toBeVisible();
-  await section
-    .getByRole("button", { name: "Katalogmodell auswählen" })
-    .click();
-  let dialog = page.getByRole("dialog");
-  await dialog.getByRole("option", { name: /Smaug Humanizer/ }).click();
-  await dialog.getByRole("button", { name: "Auswahl übernehmen" }).click();
+  await page.getByRole("button", { name: "Humanizer", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const source = dialog.getByLabel("Ziel");
+  const next = () =>
+    dialog.getByRole("button", { name: "Weiter", exact: true }).click();
+  const choose = async (label: RegExp) => {
+    const option = source.getByRole("option", { name: label });
+    await source.selectOption({ label: await option.innerText() });
+    await next();
+  };
+  await expect(dialog.getByText("Ausgeschaltet")).toBeVisible();
+  await choose(/Featherless/);
+  await dialog.getByRole("button", { name: "Suchen" }).click();
+  await expect(dialog.locator("select option:checked")).toContainText(
+    "Smaug Humanizer",
+  );
+  await next();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(
-    section.getByText("Featherless · abacusai/Smaug-Humanizer"),
+    dialog.getByText("Featherless · abacusai/Smaug-Humanizer"),
   ).toBeVisible();
-  expect(saved.model?.providerId).toBe("featherless");
+  expect(saved.model).toEqual({ providerId: "featherless", modelId: smaug.id });
 
-  await section
-    .getByRole("button", { name: "GPU-Humanizer einrichten" })
-    .click();
-  dialog = page.getByRole("dialog");
+  await choose(/fal.ai/);
   await dialog.getByLabel("Modell- oder Deployment-ID").fill("team/writer");
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
-  await expect(
-    section.getByText("fal.ai · jialinyyzz/humanizer"),
-  ).toBeVisible();
+  await expect(dialog.getByText("fal.ai · jialinyyzz/humanizer")).toBeVisible();
   expect(saved).toEqual({
     hosted: {
       providerId: "writer-fal",
@@ -95,10 +100,8 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
     },
   });
 
-  await section
-    .getByRole("button", { name: "ZeroGPU-Space einrichten" })
-    .click();
-  dialog = page.getByRole("dialog");
+  await choose(/Hugging Face Space/);
+  await expect(dialog.getByLabel("Gradio-Endpunkt")).toHaveValue("predict");
   await dialog.getByLabel("Space-Adresse").fill("https://team-writer.hf.space");
   await dialog.getByLabel("Gradio-Endpunkt").fill("rewrite");
   const connectedAccount = dialog.getByRole("checkbox", {
@@ -109,7 +112,7 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
   await dialog.getByRole("checkbox", { name: /Textliste/ }).press("Space");
   await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect(
-    section.getByText("https://team-writer.hf.space/rewrite"),
+    dialog.getByText("https://team-writer.hf.space/rewrite"),
   ).toBeVisible();
   expect(saved).toEqual({
     spaceUrl: "https://team-writer.hf.space",
@@ -118,9 +121,10 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
     spaceBatch: true,
   });
 
-  await section
-    .getByRole("button", { name: "Ausschalten", exact: true })
+  await choose(/Deaktivieren/);
+  await dialog
+    .getByRole("button", { name: "Deaktivieren", exact: true })
     .click();
-  await expect(section.getByText("Ausgeschaltet")).toBeVisible();
+  await expect(dialog.getByText("Ausgeschaltet")).toBeVisible();
   expect(saved).toEqual({});
 });

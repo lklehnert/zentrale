@@ -88,27 +88,40 @@ pub(in crate::workspace) fn documents(offset: usize) {
 }
 
 fn credentials(form: Form, smtp: bool, stored: bool) -> Form {
-    let (key, clear, label) = if smtp {
-        ("smtpPassword", "clearSmtp", "SMTP-Passwort")
+    let (key, clear, title) = if smtp {
+        (
+            "smtpPassword",
+            "clearSmtp",
+            label("SMTP-Passwort", "SMTP password"),
+        )
     } else {
-        ("password", "clearPassword", "Passwort oder Token")
+        (
+            "password",
+            "clearPassword",
+            label("Passwort oder Token", "Password or token"),
+        )
     };
-    let form = form.field(key, label, "new-password?", "");
+    let form = form.field(key, title, "new-password?", "");
     if stored {
-        form.check(clear, "Gespeicherten Zugang löschen", false)
+        form.check(
+            clear,
+            label("Gespeicherten Zugang löschen", "Clear saved credentials"),
+            false,
+        )
     } else {
         form
     }
 }
 
-fn secrets(args: &mut Value) -> Result<(), String> {
+pub(super) fn secrets(args: &mut Value) -> Result<(), String> {
     for (field, clear) in [("password", "clearPassword"), ("smtpPassword", "clearSmtp")] {
         if args[clear] == true {
             if args[field].is_string() {
-                return Err(
-                    "Entweder ein neues Passwort eingeben oder den gespeicherten Zugang löschen."
-                        .into(),
-                );
+                return Err(label(
+                    "Entweder ein neues Passwort eingeben oder den gespeicherten Zugang löschen.",
+                    "Enter a new password or clear the saved one.",
+                )
+                .into());
             }
             args[field] = json!("");
         }
@@ -116,7 +129,7 @@ fn secrets(args: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-fn mail() {
+pub(in crate::workspace) fn mail() {
     const SAVE:&str="mutation($input:ShortChatEmailSettingsInput!,$password:String,$smtpPassword:String){
         saveShortChatEmailSettings(input:$input,password:$password,smtpPassword:$smtpPassword){enabled}}";
     load(
@@ -129,26 +142,28 @@ fn mail() {
                 .map(|a| format!("{} = {}", text(a, "address"), text(a, "username")))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let form= Form::new("E-Mail","Speichern",SAVE,json!({}))
-            .check("input.enabled","Nachrichten abrufen und beantworten",s["enabled"]==true)
-            .select("input.protocol","Abruf",pick(&[("IMAP","imap"),("POP3","pop3"),("JMAP","jmap")]),&s["protocol"])
-            .field("input.endpoint","Posteingangsserver mit Port oder JMAP-URL","blank",text(s,"endpoint"))
-            .field("input.folder","Ordner","blank",text(s,"folder"))
-            .field("input.username","Benutzername","blank",text(s,"username"))
-            .note("Leere Passwortfelder behalten den Zugang bei, solange Server und Konto unverändert bleiben.");
+            let form= Form::new(label("E-Mail","Email"),label("Speichern","Save"),SAVE,json!({}))
+            .note(label("Zugelassene Absender erhalten Antworten und bereitgestellte Dateien per E-Mail.","Approved senders receive replies and delivered files by email."))
+            .check("input.enabled",label("Nachrichten abrufen und beantworten","Fetch and reply to mail"),s["enabled"]==true)
+            .select("input.protocol",label("Abruf","Protocol"),pick(&[("IMAP","imap"),("POP3","pop3"),("JMAP","jmap")]),&s["protocol"])
+            .field("input.endpoint",label("Posteingangsserver mit Port oder JMAP-URL","Incoming server with port or JMAP URL"),"blank",text(s,"endpoint"))
+            .field("input.folder",label("Ordner","Folder"),"blank",text(s,"folder"))
+            .field("input.username",label("Benutzername, für ein JMAP-Bearer-Token leer lassen","Username, leave blank for a JMAP bearer token"),"blank",text(s,"username"))
+            .note(label("Leere Passwortfelder behalten den Zugang bei, solange Server und Konto unverändert bleiben.","Leave passwords blank to reuse credentials for the same server and account."));
             let form=credentials(form,false,s["passwordSet"]==true)
-            .note("Der Eingangsserver muss SPF und DKIM prüfen und gefälschte Prüfergebnisse entfernen.")
-            .field("input.authService","Vertrauenswürdige Dienst-ID","blank",text(s,"authService"))
-            .list("input.allowedDomains","Erlaubte Absenderdomains, durch Kommas getrennt",&s["allowedDomains"])
-            .check("input.aliasesOnly","Nur zugeordnete Adressen zulassen",s["aliasesOnly"]==true)
-            .multiline("mappings","Je Zeile eine Zuordnung wie name@example.org = benutzer",&aliases)
-            .field("input.smtp","SMTP-Server mit Port","blank",text(s,"smtp"))
-            .select("input.smtpSecurity","SMTP-Verschlüsselung",pick(&[("STARTTLS","starttls"),("TLS","tls")]),&s["smtpSecurity"])
-            .field("input.smtpUsername","SMTP-Benutzername","blank",text(s,"smtpUsername"));
+            .note(label("Der Eingangsserver muss SPF und DKIM prüfen und gefälschte Prüfergebnisse entfernen.","The mail server must verify SPF and DKIM and remove forged authentication results."))
+            .field("input.authService",label("Vertrauenswürdige Dienst-ID","Trusted authentication service ID"),"blank",text(s,"authService"))
+            .list("input.allowedDomains",label("Erlaubte Absenderdomains, durch Kommas getrennt","Allowed sender domains, separated by commas"),&s["allowedDomains"])
+            .note(label("Nur exakte Domänen zulassen. Der Mailanbieter muss die Absenderidentität prüfen. Ohne Zuordnung gilt der Teil vor @ als Benutzername.","Use exact domains. The mail provider must enforce sender identity. Unmapped addresses use the part before @ as the username."))
+            .check("input.aliasesOnly",label("Nur zugeordnete Adressen zulassen","Require explicitly mapped senders"),s["aliasesOnly"]==true)
+            .multiline("mappings",label("Je Zeile eine Zuordnung wie name@example.org = benutzer","One mapping per line, e.g. name@example.org = user"),&aliases)
+            .field("input.smtp",label("SMTP-Server mit Port","SMTP server with port"),"blank",text(s,"smtp"))
+            .select("input.smtpSecurity",label("SMTP-Verschlüsselung","SMTP encryption"),pick(&[("STARTTLS","starttls"),("TLS","tls")]),&s["smtpSecurity"])
+            .field("input.smtpUsername",label("SMTP-Benutzername","SMTP username"),"blank",text(s,"smtpUsername"));
             credentials(form, true, s["smtpPasswordSet"] == true)
                 .field(
                     "input.from",
-                    "Absender für Antworten",
+                    label("Absender für Antworten", "Reply sender address"),
                     "blank",
                     text(s, "from"),
                 )
@@ -159,9 +174,10 @@ fn mail() {
                         .map(str::trim)
                         .filter(|line| !line.is_empty())
                         .map(|line| {
-                            let (address, username) = line
-                                .rsplit_once('=')
-                                .ok_or("Bitte Adresse und Benutzernamen mit = trennen.")?;
+                            let (address, username) = line.rsplit_once('=').ok_or(label(
+                                "Bitte Adresse und Benutzernamen mit = trennen.",
+                                "Separate the address and username with =.",
+                            ))?;
                             Ok::<_, String>(
                                 json!({"address":address.trim(),"username":username.trim()}),
                             )
@@ -173,155 +189,4 @@ fn mail() {
                 .save()
         },
     );
-}
-
-fn shares() {
-    load(
-        "{fileShares{id name protocol endpoint root username hostKeySha256 bypassVpn restricted userIds excludedUserIds} users{id username disabled}}",
-        json!({}),
-        |data| {
-            let mut choices = vec![("Freigabe hinzufügen".to_owned(), json!({}))];
-            choices.extend(
-                rows(&data, "fileShares")
-                    .iter()
-                    .map(|s| (text(s, "name").to_owned(), s.clone())),
-            );
-            Form::new("Dateifreigaben", "Weiter", "", json!({})).choose(
-                "Freigabe",
-                choices,
-                move |s| {
-                    let users = rows(&data, "users").to_owned();
-                    if s["id"].is_null() {
-                        return share_form(&s, &users);
-                    }
-                    Form::new(text(&s, "name"), "Weiter", "", json!({})).choose(
-                        "Aktion",
-                        pick(&[("Bearbeiten oder testen", "edit"), ("Entfernen", "delete")]),
-                        move |action| {
-                            if action == "edit" {
-                                share_form(&s, &users)
-                            } else if action == "delete" {
-                                Form::new(
-                                    "Freigabe für alle entfernen?",
-                                    "Entfernen",
-                                    "mutation($id:String!){deleteFileShare(id:$id)}",
-                                    json!({"id":s["id"]}),
-                                )
-                                .note(text(&s, "name"))
-                                .save()
-                            }
-                        },
-                    )
-                },
-            )
-        },
-    )
-}
-
-fn share_form(s: &Value, users: &[Value]) {
-    const APPLY:&str="mutation($input:FileShareConfigInput!,$password:String,$userId:String,$test:Boolean!){
-        saveFileShare(input:$input,password:$password) @skip(if:$test){id}
-        checkFileShare(input:$input,password:$password,userId:$userId) @include(if:$test){entries}}";
-    let form = Form::new("Dateifreigabe", "Ausführen", APPLY, json!({"input":s}))
-        .field("input.name", "Name", "text", text(s, "name"))
-        .select(
-            "input.protocol",
-            "Protokoll",
-            pick(&[
-                ("WebDAV", "webdav"),
-                ("SMB", "smb"),
-                ("SFTP", "sftp"),
-                ("DomainShare", "domainshare"),
-            ]),
-            &s["protocol"],
-        )
-        .field(
-            "input.endpoint",
-            "Adresse mit Protokoll",
-            "text",
-            text(s, "endpoint"),
-        )
-        .field(
-            "input.root",
-            "Verzeichnis, etwa /home/{username}",
-            "blank",
-            text(s, "root"),
-        )
-        .field(
-            "input.username",
-            "Benutzername",
-            "blank",
-            text(s, "username"),
-        )
-        .field(
-            "input.hostKeySha256",
-            "SFTP-Fingerabdruck (SHA256)",
-            "blank",
-            text(s, "hostKeySha256"),
-        )
-        .note(
-            "Bei gleicher Adresse und gleichem Protokoll bleibt ein leeres Passwort unverändert.",
-        );
-    let mut actions = vec![("Speichern".to_owned(), Value::Null)];
-    actions.extend(users.iter().filter(|u| u["disabled"] != true).map(|u| {
-        (
-            format!("Nur testen als {}", text(u, "username")),
-            u["id"].clone(),
-        )
-    }));
-    let restricted = s["restricted"] == true;
-    credentials(form, false, s["id"].is_string())
-        .check(
-            "input.bypassVpn",
-            "Direkt verbinden, auch bei aktivem VPN",
-            s["bypassVpn"] == true,
-        )
-        .select(
-            "input.restricted",
-            "Zugriff",
-            [
-                ("Nur ausgewählte Konten".to_owned(), json!(true)),
-                (
-                    "Alle außer den ausgewählten Konten".to_owned(),
-                    json!(false),
-                ),
-            ],
-            &s["restricted"],
-        )
-        .checks(
-            "selected",
-            users
-                .iter()
-                .map(|u| (text(u, "username").to_owned(), u["id"].clone())),
-            rows(
-                s,
-                if restricted {
-                    "userIds"
-                } else {
-                    "excludedUserIds"
-                },
-            ),
-        )
-        .select("userId", "Aktion", actions, &Value::Null)
-        .prepare(|args| {
-            secrets(args)?;
-            args["test"] = json!(args["userId"].is_string());
-            let (selected, other) = if args["input"]["restricted"] == true {
-                ("userIds", "excludedUserIds")
-            } else {
-                ("excludedUserIds", "userIds")
-            };
-            args["input"][selected] = args["selected"].take();
-            args["input"][other] = json!([]);
-            Ok(())
-        })
-        .show(|data| {
-            if let Some(count) = data["checkFileShare"]["entries"].as_u64() {
-                Form::new("Verbindung geprüft", "Schließen", "", json!({}))
-                    .note(&format!(
-                        "{count} Einträge gefunden. Die Änderungen wurden nicht gespeichert."
-                    ))
-                    .save()
-            }
-        })
 }

@@ -550,15 +550,28 @@ try {
   ).toEqual([]);
 
   await service("Dateifreigaben");
-  await heading("Dateifreigabe");
+  await page.getByRole("button", { name: "Freigabe hinzufügen" }).click();
   await field("name").fill("Testfreigabe");
   await field("endpoint").fill("https://example.test/dav");
   await field("root").fill("/home/{username}");
   await page.locator("[name=password]").fill("fake-pass");
-  await apply.click();
-  await expect(page.getByRole("alert")).toContainText("select at least one");
+  await expect(apply).toBeDisabled();
+  await expect(
+    graphql(
+      "mutation($input:FileShareConfigInput!){saveFileShare(input:$input){id}}",
+      {
+        input: {
+          name: "Invalid",
+          protocol: "webdav",
+          endpoint: "https://example.test/dav",
+          restricted: true,
+          userIds: [],
+        },
+      },
+    ),
+  ).rejects.toThrow("select at least one");
   await page.locator("[name=selected]").first().check();
-  await submitDialog();
+  await heading("Dateifreigaben");
   const listShares = async () =>
     (await graphql("{fileShares{id restricted userIds excludedUserIds}}"))
       .fileShares;
@@ -566,24 +579,20 @@ try {
   expect(share.restricted).toBe(true);
   expect(share.userIds).toHaveLength(1);
   expect(share.excludedUserIds).toEqual([]);
-  const selectShare = async () => {
-    await service("Dateifreigaben");
-    await page
-      .locator("[name=selection]")
-      .selectOption({ label: "Testfreigabe" });
-    await heading("Testfreigabe");
-  };
-  await selectShare();
-  await heading("Dateifreigabe");
+  await page
+    .getByRole("button", { name: /Testfreigabe.*Ausgewählte Benutzer/ })
+    .click();
   await expect(page.locator("[name=password]")).toHaveValue("");
   await expect(page.locator("[name=selected]").first()).toBeChecked();
   await field("endpoint").fill("https://other.example.test/dav");
   await apply.click();
   await expect(page.getByRole("alert")).toContainText("re-enter");
   await page.keyboard.press("Escape");
-  await selectShare();
-  await page.locator("[name=selection]").selectOption({ label: "Entfernen" });
-  await heading("Freigabe für alle entfernen?");
+  await page.getByRole("button", { name: "Entfernen", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Freigabe für alle entfernen?" }),
+  ).toBeVisible();
+  await heading("Dateifreigaben");
   await submitDialog();
   expect(await listShares()).toEqual([]);
 
@@ -615,6 +624,27 @@ try {
   await page.locator("[name=clearPassword]").check();
   await submitDialog();
   expect((await mailSettings()).passwordSet).toBe(false);
+
+  await openAdmin(214, "Humanizer");
+  await page
+    .locator("[name=source]")
+    .selectOption({ label: "Hugging Face Space" });
+  await heading("Hugging Face Space");
+  await field("spaceUrl").fill("https://team-writer.hf.space");
+  await field("spaceBatch").check();
+  await heading("Humanizer");
+  await expect(
+    page.getByText("https://team-writer.hf.space/predict"),
+  ).toBeVisible();
+  expect(
+    (await graphql("{humanizerSettings{spaceBatch}}")).humanizerSettings
+      .spaceBatch,
+  ).toBe(true);
+  await page.locator("[name=source]").selectOption({ label: "Deaktivieren" });
+  await heading("Humanizer deaktivieren?");
+  await heading("Humanizer");
+  await expect(page.getByText("Ausgeschaltet", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await openAdmin(258, "Globale Anbieter");
   await heading("Anbieter hinzufügen");

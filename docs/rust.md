@@ -180,8 +180,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 
 - Both clients use the same Rust forms for accounts, target grants,
   conversation retention, instructions, the knowledge base, private model
-  selection, web search, sharing and archiving. A search provider change
-  discards unsaved credentials. Stored keys can only be cleared explicitly.
+  selection, web search, sharing, archiving, memory, mail, WireGuard, file
+  shares and Humanizer destinations. A connection check keeps the same draft
+  open without saving it. The VPN editor accepts files or pasted text and
+  keeps the profile out of visible fields and browser storage. Changing
+  search provider or file share endpoint clears unsaved credentials.
 - Settings include SSH keys, machines and pools in both personal and global
   scopes, host key trust, memory review, account administration, model
   releases, personal and global provider accounts, Humanizer destinations, the private model and search provider,

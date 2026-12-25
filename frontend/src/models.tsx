@@ -84,7 +84,7 @@ export function useModels(
 type ModelChoiceFormProps = {
   providers: Pick<Provider, "id" | "name">[];
   value: ModelChoice;
-  role?: "main" | "approver" | "humanizer" | "policy_handover";
+  role?: "main" | "approver" | "policy_handover";
   showReasoning?: boolean;
   projectId?: string;
   secondaryAction?: ReactNode;
@@ -190,7 +190,6 @@ export function ModelChoiceForm({
       <Failure message={action.error} />
       <div className="flex flex-wrap items-end gap-3">
         {showReasoning &&
-          role !== "humanizer" &&
           role !== "policy_handover" &&
           draft.modelId &&
           draft.providerId === providerId && (

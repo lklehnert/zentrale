@@ -5,15 +5,12 @@ import { CommitIdentitySettings } from "./commit-identity";
 import { GitConnections } from "./git-connections";
 import { HuggingFaceSettings } from "./huggingface-connection";
 import { ModelPresetSettings } from "./model-presets";
-import { VPNSettings } from "./vpn-settings";
 import { WebSettings } from "./web-settings";
-import { HumanizerSettings } from "./humanizer-settings";
 import { useI18n } from "./preferences";
 import { useRoute } from "./navigation";
 import { useSidebar } from "./shell";
 import { Title } from "./ui";
 import { AccountSettings } from "./account-settings";
-import { FileShareSettings } from "./file-share-settings";
 import { ShortChatEmailSettings } from "./short-chat-email-settings";
 import { ShortChatSettings } from "./short-chat-settings";
 import { SettingsButton } from "./rust-dialog";
@@ -116,6 +113,7 @@ export function Settings({ admin }: { admin: boolean }) {
 }
 
 export function AdminSettings() {
+  const { t } = useI18n();
   const sections: [SettingsSection, ...SettingsSection[]] = [
     {
       id: "accounts",
@@ -131,15 +129,19 @@ export function AdminSettings() {
           <ShortChatSettings />
           <ShortChatEmailSettings />
           <WebSettings />
-          <HumanizerSettings />
+          <SettingsButton mode="humanizer" label="Humanizer" />
         </>
       ),
     },
-    { id: "vpn", label: "VPN", content: <VPNSettings /> },
+    {
+      id: "vpn",
+      label: "VPN",
+      content: <SettingsButton mode="vpn" label={t("Ausgehendes VPN")} />,
+    },
     {
       id: "sharing",
       label: "Freigaben und Richtlinien",
-      content: <FileShareSettings />,
+      content: <SettingsButton mode="shares" label={t("Dateifreigaben")} />,
     },
   ];
 

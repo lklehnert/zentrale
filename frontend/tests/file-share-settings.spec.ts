@@ -48,14 +48,19 @@ test("tests the DomainShare draft as an eligible user without saving it", async 
   });
 
   await page.goto("/#/admin-settings/sharing");
+  await page
+    .getByRole("button", { name: "Dateifreigaben", exact: true })
+    .click();
   await page.getByRole("button", { name: "Freigabe hinzufügen" }).click();
 
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Teamdokumente");
-  await dialog.getByLabel("Protokoll").selectOption("domainshare");
+  await dialog.getByLabel("Protokoll").selectOption({ label: "DomainShare" });
   await dialog.getByLabel("Adresse").fill("https://files.example.org");
   await dialog.getByLabel(/Agenten-Token/).fill("fixture-token");
-  await dialog.getByLabel("Verfügbar für").selectOption("selected");
+  await dialog
+    .getByLabel("Verfügbar für")
+    .selectOption({ label: "Ausgewählte Benutzer" });
 
   const check = dialog.getByRole("button", { name: "Verbindung prüfen" });
   const save = dialog.getByRole("button", { name: "Speichern", exact: true });
@@ -99,7 +104,9 @@ test("tests the DomainShare draft as an eligible user without saving it", async 
   expect(saved).toBeUndefined();
 
   await save.click();
-  await expect(dialog).toHaveCount(0);
+  await expect(
+    dialog.getByRole("heading", { name: "Dateifreigaben", exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Teamdokumente.*Ausgewählte Benutzer/ }),
   ).toBeVisible();
