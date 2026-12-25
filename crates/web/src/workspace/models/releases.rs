@@ -125,8 +125,8 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
                 return crate::browser::post(save,vars).await.map(Submitted::Finish)
             }
             if let Ok(index)=action.parse::<usize>(){
-                let remove=draft["presets"][index].to_string();
-                normalize(&mut draft,&remove,false,false).ok_or("Ungültiges Modell")?;
+                let remove=draft["presets"][index].clone();
+                normalize(&mut draft,Some((&remove,false))).ok_or("Ungültiges Modell")?;
                 return Ok(Submitted::Update(Box::new(move||edit(sources,draft,personal))));
             }
             let role=if action=="approver"{"approver"}else{"main"};
@@ -139,7 +139,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
                     let mut next=draft.clone();
                     let item=&data["choice"];
                     if personal{next["defaults"][role]=item.clone();}
-                    else if normalize(&mut next,&item.to_string(),true,false).is_none(){return}
+                    else if normalize(&mut next,Some((item,true))).is_none(){return}
                     edit(sources.clone(),next,personal)
                 })
             })))

@@ -38,35 +38,7 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 					return nil, err
 				}
 			}
-			providers, err := server.Store.ScopedResourceFields("provider", owner, true, 500, 0, []string{
-				"id", "name", "kind", "connected", "modelCount", "authMode", "catalogStatus", "ownerId",
-			})
-			if err != nil {
-				return nil, err
-			}
-			result := make([]ModelProvider, 0, len(providers))
-			for _, provider := range providers {
-				id, _ := provider["id"].(string)
-				name, _ := provider["name"].(string)
-				count, _ := provider["modelCount"].(float64)
-				ready := provider["connected"] == true ||
-					(provider["authMode"] != "oauth" && provider["catalogStatus"] == "ready")
-				if ready && count > 0 {
-					personal, _ := provider["ownerId"].(string)
-					if personal != "" && personal != user.ID {
-						found, err := server.Store.ProjectHasModel(projectID, id, "")
-						if err != nil {
-							return nil, err
-						}
-						if !found {
-							continue
-						}
-					}
-					kind, _ := provider["kind"].(string)
-					result = append(result, ModelProvider{ID: id, Name: name, Kind: kind, Personal: personal != ""})
-				}
-			}
-			return mapList(result), nil
+			return server.Store.ModelProviders(params.Context, owner, user.ID, projectID)
 		}),
 	}
 	queries["providerLogin"] = &graphql.Field{
@@ -315,22 +287,6 @@ func (builder *schemaBuilder) providerMutations() graphql.Fields {
 		}),
 	}
 
-	mutations["setModelDefaults"] = &graphql.Field{
-		Type: graphql.Boolean,
-		Args: graphql.FieldConfigArgument{
-			"input": {
-				Type: graphql.NewNonNull(builder.input(reflect.TypeFor[domain.ModelDefaults]())),
-			},
-		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			defaults, err := convert[domain.ModelDefaults](params.Args["input"])
-			if err != nil {
-				return false, err
-			}
-
-			return true, server.Engine.SaveModelDefaults(defaults)
-		}),
-	}
 	mutations["setHumanizer"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{

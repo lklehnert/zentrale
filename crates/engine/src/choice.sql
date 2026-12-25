@@ -1,16 +1,18 @@
--- Project only catalog metadata. Provider credentials and the list of other
--- grants must never cross the storage boundary during model selection.
--- ?1 provider, ?2 model, ?3 whether this is a conversation.
-SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
-       coalesce(m.data,'{}'),
-       CASE
-         WHEN EXISTS (SELECT 1 FROM restriction) AND ?2 NOT IN permitted THEN 'this model is not enabled by an administrator'
+-- Read one choice or a full policy and its defaults in the same snapshot.
+-- Only the model and public provider attributes leave the database.
+SELECT json_object(
+       'choice',json(q.choice),'kind',p.data->>'kind','owner',p.owner_id,
+       'model',CASE WHEN q.choice IS NULL THEN json(coalesce(m.data,'{}'))
+               ELSE json_object('reasoningLevels',m.data->'reasoningLevels') END,
+       'denied',CASE
+         WHEN q.provider_id IN (SELECT id FROM restriction)
+          AND (q.provider_id,q.model_id) NOT IN permitted THEN 'this model is not enabled by an administrator'
          WHEN s.id IS NOT NULL AND r.model_id IS NULL
            THEN 'this model is not enabled for this conversation'
          ELSE ''
        END,
-       CASE
-         WHEN p.id IS NULL OR p.data->>'id' IS NOT ?1
+       'unavailable',CASE
+         WHEN p.id IS NULL OR p.data->>'id' IS NOT q.provider_id
            THEN 'select an available model provider'
          WHEN (p.data->>'authMode' IN ('device','browser')
               AND coalesce(p.data->>'credential','')='' AND coalesce(json_type(p.data,'$.oauth'),'')<>'object')
@@ -20,9 +22,10 @@ SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
            THEN 'selected model is not in the provider catalog; refresh available models'
          ELSE ''
        END,
-       CASE WHEN s.id IS NOT NULL THEN r.default_effort END
-FROM (SELECT 1)
-LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=?1
-LEFT JOIN catalog m ON m.provider_id=?1 AND m.model_id=?2
-LEFT JOIN conversation_policy s ON ?3 AND coalesce(p.owner_id,'')=''
-LEFT JOIN released_models r ON s.id IS NOT NULL AND r.provider_id=?1 AND r.model_id=?2
+       'initial',r.default_effort,'released',json(iif(r.model_id IS NULL,'false','true'))) AS checked
+FROM requested q
+LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=q.provider_id
+LEFT JOIN catalog m ON m.provider_id=q.provider_id AND m.model_id=q.model_id
+LEFT JOIN conversation_policy s ON ?2 AND coalesce(p.owner_id,'')=''
+LEFT JOIN released_models r ON s.id IS NOT NULL AND r.provider_id=q.provider_id AND r.model_id=q.model_id
+ORDER BY q.position

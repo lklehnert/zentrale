@@ -340,7 +340,10 @@ still sees all authorized entries. The execution picker reads targets and the cu
 in one query. Deleting a target, making it personal or restricting it to use as
 a jump host revokes its grants. Imported settings retain the original lists,
 including obsolete references that no longer authorize access. A model policy reads catalog metadata for
-all labels, levels and limits from one SQLite snapshot.
+all labels, levels and limits from one SQLite snapshot. Saving it also takes
+one catalog read for up to 1,000 releases and the two defaults. Rust checks
+each provider and model together. SQLite rejects an outdated revision before
+replacing any rows.
 For a reproducible local measurement run
 `go test -run '^$' -bench '^BenchmarkConversationGPUI$' -benchmem ./webapi`
 from `backend` after building the engine. This includes the authenticated HTTP

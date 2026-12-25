@@ -12,68 +12,15 @@ type ModelPresetPolicy = domain.ModelPresetPolicy
 func (engine *Engine) ModelPresetPolicy() (ModelPresetPolicy, error) {
 	policy, err := engine.Store.ModelPolicy()
 	if err == nil && !policy.Configured {
-		policy.Defaults, err = engine.ModelDefaults()
+		policy.Defaults, err = engine.importedDefaults()
 	}
 	return policy, err
-}
-
-// Merge one administrator's change into the latest policy under configMu.
-func (engine *Engine) SetModelRelease(choice domain.ModelChoice, enabled, selected bool) error {
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-	policy, err := engine.ModelPresetPolicy()
-	if err != nil {
-		return err
-	}
-	if enabled {
-		choice, err = engine.selectModel(false, "", choice, "main")
-		if err != nil {
-			return err
-		}
-	}
-	policy, err = domain.ReleasePolicy(JSON(policy), JSON(choice), enabled, selected)
-	if err != nil {
-		return err
-	}
-	return engine.storeReleases(policy)
 }
 
 func (engine *Engine) SaveModelPresetPolicy(policy ModelPresetPolicy) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
-	if len(policy.Presets) > 1000 {
-		return errors.New("select at most 1000 model presets")
-	}
-	for i, choice := range policy.Presets {
-		normalized, err := engine.selectModel(false, "", choice, "main")
-		if err != nil {
-			return err
-		}
-		policy.Presets[i] = normalized
-	}
-	for role, choice := range map[string]*domain.ModelChoice{"main": &policy.Defaults.Main, "approver": &policy.Defaults.Approver} {
-		normalized, err := engine.normalizeReasoning(*choice, role)
-		if err != nil {
-			return err
-		}
-		*choice = normalized
-	}
-	policy, err := domain.ReleasePolicy(JSON(policy), "", false, false)
-	if err != nil {
-		return err
-	}
-	return engine.storeReleases(policy)
-}
-
-func (engine *Engine) storeReleases(policy ModelPresetPolicy) error {
-	policy.Configured = true
-	if len(policy.Presets) > 1000 {
-		return errors.New("select at most 1000 model presets")
-	}
-	if err := validatePresetDefaults(policy, policy.Defaults); err != nil {
-		return err
-	}
-	if err := engine.Store.SaveModelPolicy(policy); err != nil {
+	if err := engine.Store.PublishReleases(policy); err != nil {
 		return err
 	}
 	engine.Emit("model_defaults", "", nil)
@@ -88,15 +35,6 @@ func sameModel(a, b domain.ModelChoice) bool {
 
 func Released(choices []domain.ModelChoice, c domain.ModelChoice) bool {
 	return slices.ContainsFunc(choices, func(item domain.ModelChoice) bool { return sameModel(item, c) })
-}
-
-func validatePresetDefaults(policy ModelPresetPolicy, defaults domain.ModelDefaults) error {
-	for _, choice := range []domain.ModelChoice{defaults.Main, defaults.Approver} {
-		if choice != (domain.ModelChoice{}) && !Released(policy.Presets, choice) {
-			return errors.New("a default must be one of the released model presets")
-		}
-	}
-	return nil
 }
 
 func personalModelKey(userID string) string { return "model_defaults:chat:" + userID }
@@ -206,17 +144,14 @@ func (engine *Engine) resolveChoiceWithDefaults(userID string, choice domain.Mod
 		}
 	}
 	if choice.ProviderID == "" || choice.ModelID == "" {
-		policy, err := engine.Store.ModelPolicy()
+		policy, err := engine.ModelPresetPolicy()
 		if err != nil {
 			return choice, err
 		}
 		if policy.Configured {
 			return choice, errors.New("an administrator must set a default model for conversations")
 		}
-		defaults, err := engine.ModelDefaults()
-		if err != nil {
-			return choice, err
-		}
+		defaults := policy.Defaults
 		configured := defaults.Main
 		if role == "approver" {
 			configured = defaults.Approver

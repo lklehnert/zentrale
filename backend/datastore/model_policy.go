@@ -15,18 +15,22 @@ import (
 type ModelSelection struct {
 	Kind, Owner, Denied, Unavailable string
 	Model                            domain.LanguageModel
-	Initial                          sql.NullString
+	Initial                          string
+	Released                         bool
 }
 
 func (i *Instance) ModelSelection(conversation bool, choice domain.ModelChoice) (ModelSelection, error) {
-	var s ModelSelection
+	var selection ModelSelection
 	var raw []byte
-	err := i.readDB().QueryRow(layout.Choice, choice.ProviderID, choice.ModelID, conversation).Scan(
-		&s.Kind, &s.Owner, &raw, &s.Denied, &s.Unavailable, &s.Initial)
+	err := i.readDB().QueryRow(layout.Choice, choice.ProviderID, conversation, choice.ModelID).Scan(&raw)
 	if err == nil {
-		err = json.Unmarshal(raw, &s.Model)
+		err = json.Unmarshal(raw, &selection)
 	}
-	return s, err
+	return selection, err
+}
+
+func (i *Instance) ModelProviders(ctx context.Context, owner, user, group string) ([]map[string]any, error) {
+	return queryResourceRows[map[string]any](ctx, i, layout.ModelProviders, owner, user, group)
 }
 
 func (s ModelSelection) Access(owner string) error {
@@ -50,7 +54,7 @@ func (s ModelSelection) Check(owner string) error {
 }
 
 func (s ModelSelection) Reasoning(choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
-	return domain.SelectReasoning(s.Kind, s.Model, choice, role, s.Initial.String, s.Initial.Valid)
+	return domain.SelectReasoning(s.Kind, s.Model, choice, role, s.Initial, s.Released)
 }
 
 // Check a complete allowlist in one snapshot under the configuration lock.

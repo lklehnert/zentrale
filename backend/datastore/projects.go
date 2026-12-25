@@ -168,7 +168,7 @@ func directorySQL(sidebar bool) string {
 }
 
 func (i *Instance) ProjectHasModel(projectID, providerID, modelID string) (bool, error) {
-	query := `SELECT EXISTS (SELECT 1 FROM conversations WHERE kind='agent' AND parent_id=?
+	query := `SELECT EXISTS (SELECT 1 FROM conversations WHERE kind='agent' AND valid_owner=1 AND parent_id=?
 		AND json_extract(data,'$.providerId')=?`
 	args := []any{projectID, providerID}
 	if modelID != "" {

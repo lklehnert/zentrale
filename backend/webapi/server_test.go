@@ -277,9 +277,7 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := fixture.engine.SaveModelDefaults(domain.ModelDefaults{
-		Main: choice,
-	}); err != nil {
+	if err := fixture.engine.SaveModelPresetPolicy(domain.ModelPresetPolicy{Presets: []domain.ModelChoice{choice}, Defaults: domain.ModelDefaults{Main: choice}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -587,21 +585,15 @@ func TestProviderDiscoveryDefaultsMetadataAndAgentModelSnapshots(t *testing.T) {
 		t.Fatal("OAuth token schema exposed")
 	}
 
-	requireData(
-		t,
-		fixture.query(
-			t,
-			`mutation{setModelDefaults(input:{main:{providerId:"account",modelId:"main-model"},approver:{providerId:"account",modelId:"approver-model"}})}`,
-			nil,
-		),
-	)
-
-	if fixture.query(
-		t,
-		`mutation{setModelDefaults(input:{main:{providerId:"account",modelId:"invented"},approver:{providerId:"account",modelId:"approver-model"}})}`,
-		nil,
-	)["errors"] == nil {
-		t.Fatal("unavailable model accepted")
+	const releases = `mutation($revision:Int!,$main:String!,$review:String!){
+        setModelPresetPolicy(revision:$revision,presets:[{providerId:"account",modelId:"main-model"},{providerId:"account",modelId:"approver-model"}],
+            defaults:{main:{providerId:"account",modelId:$main},approver:{providerId:"account",modelId:$review}})}`
+	save := func(revision int, main, review string) map[string]any {
+		return fixture.query(t, releases, map[string]any{"revision": revision, "main": main, "review": review})
+	}
+	requireData(t, save(0, "main-model", "approver-model"))
+	if save(1, "invented", "approver-model")["errors"] == nil || save(1, "main-model", "invented")["errors"] == nil {
+		t.Fatal("unavailable default accepted")
 	}
 
 	if err := fixture.engine.Store.Save("project", "project", "", domain.Project{
@@ -627,14 +619,7 @@ func TestProviderDiscoveryDefaultsMetadataAndAgentModelSnapshots(t *testing.T) {
 		t.Fatal("the reviewer model default was lost", reviewer, err)
 	}
 
-	requireData(
-		t,
-		fixture.query(
-			t,
-			`mutation{setModelDefaults(input:{main:{providerId:"account",modelId:"approver-model"},approver:{providerId:"account",modelId:"main-model"}})}`,
-			nil,
-		),
-	)
+	requireData(t, save(1, "approver-model", "main-model"))
 	current := requireData(
 		t,
 		fixture.query(t, `query($id:String!){agent(id:$id){modelId}}`, map[string]any{

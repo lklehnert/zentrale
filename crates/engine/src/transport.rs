@@ -667,15 +667,18 @@ extern "C" fn zentrale_consolidate_models(snapshot: Text) -> *mut c_char {
 
 #[no_mangle]
 extern "C" fn zentrale_model_policy(
-    old: Text,
-    change: Text,
-    enabled: bool,
-    default: bool,
+    rows: Text,
+    revision: i32,
+    count: usize,
+    failure: &mut *mut c_char,
 ) -> *mut c_char {
-    old.read()
-        .zip(change.read())
-        .and_then(|(old, change)| crate::models::policy(old, change, enabled, default))
-        .map_or(std::ptr::null_mut(), |s| owned(&s))
+    match crate::models::publish(rows.read().unwrap_or_default(), revision, count) {
+        Ok(value) => owned(&value),
+        Err(error) => {
+            *failure = owned(&error);
+            std::ptr::null_mut()
+        }
+    }
 }
 
 #[no_mangle]

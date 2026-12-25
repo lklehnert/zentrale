@@ -298,13 +298,11 @@ test("setup, imported workspace, Codex short chat and responsive navigation", as
 
   await navigateToPage(page, "Admin-Einstellungen");
   await page.getByRole("link", { name: "Modelle", exact: true }).click();
-  const projectModels = page.locator("div.rounded-xl").filter({
-    has: page.getByRole("heading", { name: "Projekte", exact: true }),
-  });
+  const releases = "Modellfreigaben und Standards";
+  await page.getByRole("button", { name: releases }).click();
+  const models = page.getByRole("dialog", { name: releases });
   for (const model of ["Fixture Main", "Fixture Approver"]) {
-    await projectModels
-      .getByRole("button", { name: "Modell freigeben" })
-      .click();
+    await models.getByRole("button", { name: "Modell freigeben" }).click();
     const chooser = page.getByRole("dialog", { name: "Modell freigeben" });
     const option = chooser
       .getByRole("listbox")
@@ -314,14 +312,14 @@ test("setup, imported workspace, Codex short chat and responsive navigation", as
       .selectOption({ label: (await option.textContent())! });
     await chooser.getByRole("button", { name: "Weiter" }).click();
     await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
-    await expect(chooser).toHaveCount(0);
+    await expect(models).toBeVisible();
   }
 
   for (const [role, model] of [
     ["Standardmodell", "fixture-main"],
     ["Auto-Approver", "fixture-approver"],
   ]) {
-    const select = projectModels.getByRole("combobox", {
+    const select = models.getByRole("combobox", {
       name: role,
       exact: true,
     });
@@ -329,12 +327,12 @@ test("setup, imported workspace, Codex short chat and responsive navigation", as
     await select.selectOption({ label: (await option.textContent())! });
   }
 
-  const saveModels = projectModels.getByRole("button", {
+  const saveModels = models.getByRole("button", {
     name: "Speichern",
     exact: true,
   });
   await saveModels.click();
-  await expect(saveModels).toBeDisabled();
+  await expect(models).toHaveCount(0);
 
   await navigateToPage(page, "Projekte");
   await expect(
@@ -391,16 +389,9 @@ test("setup, imported workspace, Codex short chat and responsive navigation", as
   expect(
     result.data.agents.map((entry: { role: string }) => entry.role),
   ).toEqual(["main"]);
-  const [{ providerId, modelId }] = result.data.agents;
-  const defaults = await page.request.post("/graphql", {
-    data: {
-      query:
-        "mutation($input:ModelDefaultsInput!){setModelDefaults(input:$input)}",
-      variables: { input: { main: { providerId, modelId } } },
-    },
-  });
-  expect((await defaults.json()).errors).toBeUndefined();
+  expect(result.data.agents[0].modelId).toBe("fixture-main");
 
+  // A new conversation uses the exact same saved policy.
   await page.goto("/#/chats");
   await page
     .getByRole("textbox", { name: "Nachricht", exact: true })

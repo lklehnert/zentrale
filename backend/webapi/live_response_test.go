@@ -92,9 +92,7 @@ func TestAuthenticatedWebSocketStreamsBeforeCompletionAndRestoresDraft(t *testin
 	}
 
 	choice := domain.ModelChoice{ProviderID: "stream-provider", ModelID: "test"}
-	if err := fixture.engine.SaveModelDefaults(domain.ModelDefaults{
-		Main: choice,
-	}); err != nil {
+	if err := fixture.engine.SaveModelPresetPolicy(domain.ModelPresetPolicy{Presets: []domain.ModelChoice{choice}, Defaults: domain.ModelDefaults{Main: choice}}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -205,6 +205,24 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	vars["project"] = "unrelated"
 	rejectSettings(t, admin, createAgent, vars)
 	rejectSettings(t, admin, `query($id:String!){models(providerId:$id){name}}`, map[string]any{"id": providerID})
+	// Only the linked account is visible through this shared workspace.
+	const options = `{modelProviders(projectId:"private-work"){id personal}}`
+	if err := store.Save("provider", "hidden-personal", "", domain.Provider{ID: "hidden-personal", OwnerID: bobID, Kind: "openai", Connected: true, ModelCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, viewer := range []*apiFixture{bob, admin} {
+		providers := requireData(t, viewer.query(t, options, nil))["modelProviders"].([]any)
+		found := map[any]bool{}
+		for _, raw := range providers {
+			p := raw.(map[string]any)
+			if p["personal"] == true {
+				found[p["id"]] = true
+			}
+		}
+		if !found[providerID] || found["hidden-personal"] != (viewer == bob) {
+			t.Fatalf("wrong provider visibility %v", found)
+		}
+	}
 	sharedModels := requireData(t, admin.query(t, `query($id:String!){models(providerId:$id,projectId:"private-work"){id}}`, map[string]any{"id": providerID}))["models"].([]any)
 	if len(sharedModels) != 1 || sharedModels[0].(map[string]any)["id"] != model.ID {
 		t.Fatal("collaborator should see only the configured project model", sharedModels)
@@ -214,6 +232,20 @@ func TestPersonalResourcesBelongToTheirAccountAndSharedProject(t *testing.T) {
 	})
 	rejectSettings(t, admin, `mutation($id:String!){deleteResource(kind:"provider",id:$id)}`, map[string]any{"id": providerID})
 	rejectSettings(t, admin, `mutation($id:String!){disconnectProvider(providerId:$id)}`, map[string]any{"id": providerID})
+
+	// Even a lookup already in flight cannot use a stale owner after transfer.
+	if err := store.Patch("project", "private-work", map[string]any{"ownerId": domain.InitialUserID}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.ModelProviders(t.Context(), bobID, domain.InitialUserID, "private-work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range listed {
+		if p["personal"] == true {
+			t.Fatal("stale personal model source after transfer", p)
+		}
+	}
 }
 
 func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
@@ -334,26 +366,28 @@ func TestReleaseOneModelUpdatesItsDefaultAndPreservesOtherModels(t *testing.T) {
 	if err := store.Save("provider", "provider", "", domain.Provider{ID: "provider", Kind: "openai"}); err != nil {
 		t.Fatal(err)
 	}
-	const update = `mutation($choice:ModelChoiceInput!,$on:Boolean!,$main:Boolean!){setModelRelease(choice:$choice,enabled:$on,default:$main)}`
-	set := func(id, level string, on, main bool) {
+	const update = `mutation($revision:Int!,$presets:[ModelChoiceInput!]!,$defaults:ModelDefaultsInput!){setModelPresetPolicy(revision:$revision,presets:$presets,defaults:$defaults)}`
+	a := domain.ModelChoice{ProviderID: "provider", ModelID: "a", ReasoningLevel: "low"}
+	b := domain.ModelChoice{ProviderID: "provider", ModelID: "b", ReasoningLevel: "low"}
+	save := func(revision int, presets []domain.ModelChoice, main domain.ModelChoice) {
 		t.Helper()
-		choice := domain.ModelChoice{ProviderID: "provider", ModelID: id, ReasoningLevel: level}
-		params := map[string]any{"choice": choice, "on": on, "main": main}
+		params := map[string]any{"revision": revision, "presets": presets, "defaults": domain.ModelDefaults{Main: main}}
 		rejectSettings(t, bob, update, params)
 		requireData(t, admin.query(t, update, params))
+		rejectSettings(t, admin, update, params) // The same version cannot be published twice.
 	}
 	if err := store.PublishModels("provider", domain.LanguageModel{ID: "a", ReasoningLevels: []string{"low", "high"}}, domain.LanguageModel{ID: "b", ReasoningLevels: []string{"low", "high"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"a", "b"} {
-		set(id, "low", true, id == "a")
-	}
-	set("a", "high", true, false)
+	save(0, []domain.ModelChoice{a, b}, a)
+	high := a
+	high.ReasoningLevel = "high"
+	save(1, []domain.ModelChoice{a, b, high}, high)
 	policy, err := admin.engine.ModelPresetPolicy()
-	if err != nil || len(policy.Presets) != 2 || policy.Defaults.Main.ModelID != "a" || policy.Defaults.Main.ReasoningLevel != "high" {
+	if err != nil || len(policy.Presets) != 2 || policy.Defaults.Main.ModelID != "a" || policy.Defaults.Main.ReasoningLevel != "high" || policy.Presets[0] != high {
 		t.Fatal(policy, err)
 	}
-	set("a", "high", false, false)
+	save(2, []domain.ModelChoice{b}, domain.ModelChoice{})
 	policy, err = admin.engine.ModelPresetPolicy()
 	if err != nil || len(policy.Presets) != 1 || policy.Presets[0].ModelID != "b" || policy.Defaults.Main.ModelID != "" {
 		t.Fatal(policy, err)
@@ -384,9 +418,6 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 		}
 	}
 	globalDefaults := domain.ModelDefaults{Main: global, Approver: global}
-	if err := admin.engine.SaveModelDefaults(globalDefaults); err != nil {
-		t.Fatal(err)
-	}
 	if err := admin.engine.SaveModelPresetPolicy(agent.ModelPresetPolicy{Presets: []domain.ModelChoice{global}, Defaults: globalDefaults}); err != nil {
 		t.Fatal(err)
 	}

@@ -192,6 +192,17 @@ pub fn schema() -> Value {
     upgrades.insert(0, json!({"after":defaults}));
     let ssh = include_str!("key_usage.sql");
     let catalog = |query: &str| format!("{}\n{query}", include_str!("catalog.sql"));
+    let restricted = |requested: &str, query: &str| {
+        catalog(&format!(
+            ", requested(provider_id,model_id,position,choice) AS MATERIALIZED ({requested})\n{}\n{query}",
+            include_str!("restrictions.sql")
+        ))
+    };
+    let choice = include_str!("choice.sql");
+    let releases = restricted(
+        "SELECT value->>'providerId',value->>'modelId',key,value FROM json_each(?1)",
+        choice,
+    );
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
@@ -215,8 +226,10 @@ pub fn schema() -> Value {
         "estimate":"INSERT INTO model_estimates(provider_id,model_id,data)
             SELECT provider_id,model_id,?3 FROM discovered_models WHERE provider_id=?1 AND model_id=?2
             ON CONFLICT(provider_id,model_id) DO UPDATE SET data=excluded.data",
-        "choice":catalog(include_str!("choice.sql")),
-        "searchModels":catalog(include_str!("search_models.sql")),
+        "choice":restricted("VALUES(?1,?3,0,NULL)",choice),
+        "releases":format!("SELECT json_group_array(json(checked)) FROM ({releases})"),
+        "searchModels":restricted("VALUES(?1,NULL,0,NULL)",include_str!("search_models.sql")),
+        "modelProviders":include_str!("model_providers.sql"),
         "describeModels":catalog(include_str!("describe_models.sql")),
         "checkModels":catalog(include_str!("check_models.sql")),
         "memoryReceipt":include_str!("memory_receipt.sql"),

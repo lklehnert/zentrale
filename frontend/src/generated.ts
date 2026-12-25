@@ -569,9 +569,7 @@ export type Mutation = {
   setConversationTarget: boolean | null;
   setConversationVPN: boolean | null;
   setHumanizer: boolean | null;
-  setModelDefaults: boolean | null;
   setModelPresetPolicy: boolean | null;
-  setModelRelease: boolean | null;
   setPersonalModelDefaults: boolean | null;
   setShortChatPinned: boolean | null;
   setTargetGrants: boolean | null;

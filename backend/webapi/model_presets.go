@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
@@ -17,8 +16,7 @@ func (s *Server) modelPolicy(ctx context.Context, policy agent.ModelPresetPolicy
 	if err != nil {
 		return nil, err
 	}
-	choices := append(slices.Clone(policy.Presets), policy.Defaults.Main, policy.Defaults.Approver)
-	rows, err := s.Store.DescribeModels(ctx, choices)
+	rows, err := s.Store.DescribeModels(ctx, policy.Choices())
 	if err != nil {
 		return nil, err
 	}
@@ -178,21 +176,9 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 		}),
 	}
 
-	mutations["setModelRelease"] = &graphql.Field{Type: graphql.Boolean,
-		Args: graphql.FieldConfigArgument{"choice": {Type: graphql.NewNonNull(builder.input(choiceType))}, "enabled": {Type: graphql.NewNonNull(graphql.Boolean)}, "default": {Type: graphql.NewNonNull(graphql.Boolean)}},
-		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {
-			choice, err := convert[domain.ModelChoice](params.Args["choice"])
-			if err != nil {
-				return false, err
-			}
-			err = server.Engine.SetModelRelease(choice, params.Args["enabled"].(bool), params.Args["default"].(bool))
-			return err == nil, err
-		}),
-	}
 	mutations["setModelPresetPolicy"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{
-
 			"revision": {Type: graphql.NewNonNull(graphql.Int)},
 			"presets":  {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.input(choiceType))))},
 			"defaults": {Type: graphql.NewNonNull(builder.input(defaultsType))},
@@ -213,7 +199,6 @@ func (builder *schemaBuilder) modelPresetFields(queries, mutations graphql.Field
 	mutations["setPersonalModelDefaults"] = &graphql.Field{
 		Type: graphql.Boolean,
 		Args: graphql.FieldConfigArgument{
-
 			"defaults": {Type: graphql.NewNonNull(builder.input(defaultsType))},
 		},
 		Resolve: adminOnly(func(params graphql.ResolveParams) (any, error) {

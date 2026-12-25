@@ -9,13 +9,71 @@ pub fn same(a: &Value, b: &Value) -> bool {
         && a["modelId"] == b["modelId"]
 }
 
-pub fn policy(raw: &str, edit: &str, enabled: bool, default: bool) -> Option<String> {
-    let mut policy: Value = serde_json::from_str(raw).ok()?;
-    normalize(&mut policy, edit, enabled, default)?;
-    Some(policy.to_string())
+// Only the ordered SQLite projection enters this function. The final two
+// rows are the main and reviewer defaults, even when either is unset.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn publish(rows: &str, revision: i32, count: usize) -> Result<String, String> {
+    let bad = "invalid model policy";
+    let rows: Vec<Value> = serde_json::from_str(rows).map_err(|_| bad)?;
+    if count > 1000 || rows.len() != count + 2 {
+        return Err(bad.into());
+    }
+    let mut policy = json!({"configured":true,"revision":revision,"presets":[],"defaults":{}});
+    let mut list = Vec::with_capacity(count);
+    for (index, mut row) in rows.into_iter().enumerate() {
+        let mut item = row["choice"].take();
+        let (provider, model) = identity(&item).ok_or(bad)?;
+        let effort = item["reasoningLevel"].as_str().ok_or(bad)?;
+        let reviewer = index > count;
+        if index >= count && provider.is_empty() && model.is_empty() && effort.is_empty() {
+            continue;
+        }
+        if provider.is_empty() || model.is_empty() {
+            return Err("select a provider and one of its discovered models".into());
+        }
+        if row["owner"].as_str().is_some_and(|s| !s.is_empty()) {
+            return Err("model provider is not available in this conversation".into());
+        }
+        for key in ["denied", "unavailable"] {
+            let error = row[key].as_str().ok_or(bad)?;
+            if !error.is_empty() {
+                return Err(error.into());
+            }
+        }
+        let levels = match &row["model"]["reasoningLevels"] {
+            Value::Null => String::new(),
+            Value::Array(values) => values
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .ok_or(bad)?
+                .join(" "),
+            _ => return Err(bad.into()),
+        };
+        let level = crate::effort::select(
+            row["kind"].as_str().unwrap_or_default(),
+            model,
+            &levels,
+            effort,
+            None,
+            reviewer,
+        )?;
+        item["reasoningLevel"] = json!(level);
+        if index < count {
+            list.push(item);
+        } else {
+            if !list.iter().any(|m| same(m, &item)) {
+                return Err("a default must be one of the released model presets".into());
+            }
+            policy["defaults"][if reviewer { "approver" } else { "main" }] = item;
+        }
+    }
+    policy["presets"] = Value::Array(list);
+    normalize(&mut policy, None).ok_or(bad)?;
+    Ok(policy.to_string())
 }
 
-pub fn normalize(policy: &mut Value, edit: &str, enabled: bool, default: bool) -> Option<()> {
+pub fn normalize(policy: &mut Value, edit: Option<(&Value, bool)>) -> Option<()> {
     policy.as_object()?;
     if !(policy["defaults"].is_null() || policy["defaults"].is_object()) {
         return None;
@@ -29,25 +87,16 @@ pub fn normalize(policy: &mut Value, edit: &str, enabled: bool, default: bool) -
         return None;
     }
     let defaults = &mut policy["defaults"];
-    if !edit.is_empty() {
-        let choice: Value = serde_json::from_str(edit).ok()?;
-        if !same(&choice, &choice) || choice["providerId"].as_str().is_none_or(str::is_empty) {
+    if let Some((choice, enabled)) = edit {
+        if !same(choice, choice) || choice["providerId"].as_str().is_none_or(str::is_empty) {
             return None;
         }
-        if models.is_empty() {
-            for role in ["main", "approver"] {
-                let item = &defaults[role];
-                if same(item, item) {
-                    models.push(item.clone());
-                }
-            }
-        }
-        let matches = |m: &Value| same(m, &choice);
+        let matches = |m: &Value| same(m, choice);
         models.retain(|m| !matches(m));
         if enabled {
             models.push(choice.clone());
-            if default || matches(&defaults["main"]) {
-                defaults["main"] = choice;
+            if matches(&defaults["main"]) {
+                defaults["main"] = choice.clone();
             }
         } else {
             for role in ["main", "approver"] {
@@ -86,7 +135,7 @@ pub fn consolidate(snapshot: &str) -> Option<String> {
             return Some(json!({}));
         }
         let mut parsed: Value = serde_json::from_str(raw).ok()?;
-        normalize(&mut parsed, "", false, false)?;
+        normalize(&mut parsed, None)?;
         if !parsed["configured"].is_null() && !parsed["configured"].is_boolean() {
             return None;
         }
@@ -112,7 +161,7 @@ pub fn consolidate(snapshot: &str) -> Option<String> {
             .filter(|item| same(item, item))
             .collect();
         let mut inherited = json!({"defaults":defaults,"presets":presets});
-        normalize(&mut inherited, "", false, false)?;
+        normalize(&mut inherited, None)?;
         if !configured {
             chat = inherited.clone();
         }
@@ -177,22 +226,19 @@ mod tests {
     #[test]
     fn old_grants_collapse_and_reediting_preserves_other_choices() {
         for broken in ["[]", "false", r#"{"presets":[0]}"#, r#"{"defaults":true}"#] {
-            assert!(policy(broken, "", false, false).is_none());
+            let mut value = serde_json::from_str(broken).unwrap();
+            assert!(normalize(&mut value, None).is_none());
         }
         let a = json!({"providerId":"p","modelId":"a","reasoningLevel":"low"});
         let mut high = a.clone();
         high["reasoningLevel"] = json!("high");
         let b = json!({"providerId":"q","modelId":"a","reasoningLevel":"low"});
-        let original = json!({"presets":[a,high,b],"defaults":{"main":high,"approver":b}});
-        let read = |s: String| serde_json::from_str::<Value>(&s).unwrap();
-        let initial = policy(&original.to_string(), "", false, false).unwrap();
-        assert_eq!(read(initial.clone())["presets"], json!([high, b]));
-        let result = policy(&initial, &a.to_string(), true, false).unwrap();
-        assert_eq!(
-            read(result.clone())["defaults"],
-            json!({"main":a,"approver":b})
-        );
-        let result = read(policy(&result, &b.to_string(), false, false).unwrap());
+        let mut result = json!({"presets":[a,high,b],"defaults":{"main":high,"approver":b}});
+        normalize(&mut result, None).unwrap();
+        assert_eq!(result["presets"], json!([high, b]));
+        normalize(&mut result, Some((&a, true))).unwrap();
+        assert_eq!(result["defaults"], json!({"main":a,"approver":b}));
+        normalize(&mut result, Some((&b, false))).unwrap();
         assert_eq!(result["presets"], json!([a]));
         assert_eq!(result["defaults"]["approver"], json!({}));
     }

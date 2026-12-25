@@ -87,7 +87,7 @@ func TestSideSocketUsesChatOwnerAndCurrentVPNWithoutStartingWork(t *testing.T) {
 	}))
 	engine := fixture.engine
 	choice := domain.ModelChoice{ProviderID: "side-provider", ModelID: "model"}
-	if err := engine.SetModelRelease(choice, true, true); err != nil {
+	if err := engine.SaveModelPresetPolicy(domain.ModelPresetPolicy{Presets: []domain.ModelChoice{choice}, Defaults: domain.ModelDefaults{Main: choice}}); err != nil {
 		t.Fatal(err)
 	}
 	chat, err := engine.CreateShortChatWithModel(domain.InitialUserID, "chat", choice)
@@ -125,7 +125,7 @@ func TestSideSocketUsesChatOwnerAndCurrentVPNWithoutStartingWork(t *testing.T) {
 	if a := ask("three"); a["type"] != "done" {
 		t.Fatal(a)
 	}
-	if err := engine.SetModelRelease(choice, false, false); err != nil {
+	if err := engine.SaveModelPresetPolicy(domain.ModelPresetPolicy{Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if a := ask("revoked"); a["type"] != "error" {

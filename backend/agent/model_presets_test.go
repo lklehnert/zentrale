@@ -103,6 +103,61 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 	check("user", "high", "")
 }
 
+func TestReleasePolicyUsesOneSnapshotAcrossAccounts(t *testing.T) {
+	store, err := datastore.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine := &Engine{Store: store}
+	var draft ModelPresetPolicy
+	for _, account := range []string{"a", "b"} {
+		if err := store.Save("provider", account, "", domain.Provider{ID: account, Kind: "openai"}); err != nil {
+			t.Fatal(err)
+		}
+		models := make([]domain.LanguageModel, 500)
+		allow := ModelPolicy{Restricted: true}
+		for n := range models {
+			id := fmt.Sprintf("model:%04d", n)
+			models[n] = domain.LanguageModel{ID: id, ProviderID: account, ReasoningLevels: []string{"low", "high"}}
+			draft.Presets = append(draft.Presets, domain.ModelChoice{ProviderID: account, ModelID: id})
+			allow.Models = append(allow.Models, id)
+		}
+		if err := store.PublishModels(account, models...); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := engine.SaveModelPolicy(account, allow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft.Defaults = domain.ModelDefaults{Main: draft.Presets[0], Approver: draft.Presets[999]}
+	save := func(denied bool) {
+		t.Helper()
+		before := store.ReadQueryCount()
+		err := engine.SaveModelPresetPolicy(draft)
+		if (err != nil) != denied {
+			t.Fatal("unexpected authorization result", denied, err)
+		}
+		if n := store.ReadQueryCount() - before; n != 1 {
+			t.Fatalf("1000 releases and both defaults used %d reads", n)
+		}
+	}
+	save(false)
+	current, err := store.ModelPolicy()
+	if err != nil || len(current.Presets) != 1000 || current.Defaults.Main.ReasoningLevel != "high" || current.Defaults.Approver.ReasoningLevel != "low" {
+		t.Fatal("missing or misplaced release", err, current.Defaults)
+	}
+	if _, err := engine.SaveModelPolicy("b", ModelPolicy{Restricted: true, Models: []string{"model:0499"}}); err != nil {
+		t.Fatal(err)
+	}
+	draft.Revision = current.Revision
+	save(true)
+	after, err := store.ModelPolicy()
+	if err != nil || after.Revision != current.Revision {
+		t.Fatal("invalid draft replaced live policy", err)
+	}
+}
+
 func TestAccountModelAllowlistUsesOneSnapshot(t *testing.T) {
 	store, err := datastore.Open("")
 	if err != nil {

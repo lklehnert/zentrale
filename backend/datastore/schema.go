@@ -5,6 +5,7 @@ package datastore
 #include "../agent/libzentrale_engine.h"
 char *zentrale_storage(void);
 char *zentrale_consolidate_models(_GoString_ snapshot);
+char *zentrale_model_policy(_GoString_ rows, int revision, size_t count, char **error);
 void zentrale_free(char *);
 */
 import "C"
@@ -12,12 +13,15 @@ import "C"
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
+
+	"github.com/lklehnert/zentrale/domain"
 )
 
 type schemaPlan struct {
-	PreviousPolicy                                                   string
+	PreviousPolicy, ModelProviders, Releases                         string
 	PublishModels, CatalogReady, Estimate                            string
 	KeyList, KeyUsage                                                string
 	Application, Version                                             int
@@ -98,6 +102,31 @@ func initializeSchema(db *sql.DB) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// Read all choices once. Rust validates and prepares the complete replacement
+// before the revision-checked trigger changes any stored grants.
+func (i *Instance) PublishReleases(policy domain.ModelPresetPolicy) error {
+	if len(policy.Presets) > 1000 {
+		return errors.New("select at most 1000 model presets")
+	}
+	choices, err := json.Marshal(policy.Choices())
+	if err != nil {
+		return err
+	}
+	var rows string
+	if err = i.readDB().QueryRow(layout.Releases, string(choices), false).Scan(&rows); err != nil {
+		return err
+	}
+	var failure *C.char
+	value := C.zentrale_model_policy(rows, C.int(policy.Revision), C.size_t(len(policy.Presets)), &failure)
+	if failure != nil {
+		defer C.zentrale_free(failure)
+		return errors.New(C.GoString(failure))
+	}
+	defer C.zentrale_free(value)
+	_, err = i.db.Exec(publishReleases, C.GoString(value))
+	return err
 }
 
 // Use the last live policy at upgrade, never a previously archived grant.

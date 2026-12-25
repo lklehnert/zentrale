@@ -21,7 +21,8 @@ func agentModelChoice(record domain.Agent) domain.ModelChoice {
 	}
 }
 
-func (engine *Engine) ModelDefaults() (domain.ModelDefaults, error) {
+// Imported installations may have defaults without any explicit releases.
+func (engine *Engine) importedDefaults() (domain.ModelDefaults, error) {
 	encoded, err := engine.Store.Setting("model_defaults")
 	if err != nil {
 		return domain.ModelDefaults{}, err
@@ -38,25 +39,6 @@ func (engine *Engine) ModelDefaults() (domain.ModelDefaults, error) {
 	}
 
 	return defaults, err
-}
-
-func (engine *Engine) SaveModelDefaults(defaults domain.ModelDefaults) error {
-	engine.configMu.Lock()
-	defer engine.configMu.Unlock()
-
-	var err error
-	defaults.Main, err = engine.selectModel(false, "", defaults.Main, "main")
-	if err != nil {
-		return err
-	}
-
-	if err := engine.Store.SetSetting("model_defaults", JSON(defaults)); err != nil {
-		return err
-	}
-
-	engine.Emit("model_defaults", "", defaults)
-
-	return nil
 }
 
 func (engine *Engine) selectModel(conversation bool, userID string, choice domain.ModelChoice, role string) (domain.ModelChoice, error) {

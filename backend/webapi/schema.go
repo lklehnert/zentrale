@@ -134,7 +134,7 @@ func restrictAdminFields(queries, mutations graphql.Fields) {
 		queries[name].Resolve = adminOnly(queries[name].Resolve)
 	}
 	for _, name := range []string{
-		"setModelDefaults", "setHumanizer",
+		"setHumanizer",
 	} {
 		mutations[name].Resolve = adminOnly(mutations[name].Resolve)
 	}
