@@ -4,7 +4,6 @@ import type {
   Pool,
   Project,
   Provider,
-  ProviderKind,
   SSHKey,
   SandboxStatus,
   CommitIdentity,
@@ -19,7 +18,6 @@ export type Config = {
   trustedKeys: SSHKey[];
   projects: Project[];
   modelDefaults: ModelDefaults;
-  providerKinds: ProviderKind[];
   commitIdentity: CommitIdentity;
 };
 

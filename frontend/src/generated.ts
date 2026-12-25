@@ -721,11 +721,6 @@ export type ProviderInput = {
   ownerId?: string | null;
   responsesTransport?: string | null;
 };
-export type ProviderKind = {
-  authMethods: Array<string>;
-  id: string;
-  name: string;
-};
 export type ProviderLogin = {
   error: string;
   expiresAt: string;
@@ -785,7 +780,6 @@ export type Query = {
   project: Project | null;
   projectMove: ProjectMove | null;
   projects: Array<Project | null> | null;
-  providerKinds: Array<ProviderKind | null> | null;
   providerLogin: ProviderLogin | null;
   providers: Array<Provider | null> | null;
   questions: Array<Question | null> | null;

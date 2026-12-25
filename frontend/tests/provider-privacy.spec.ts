@@ -18,10 +18,6 @@ test("fixed inference endpoints and subscription keys", async ({ page }) => {
     return {
       ...config,
       providers: [],
-      providerKinds: [
-        ...config.providerKinds,
-        ...providers.map(([id, name]) => ({ id, name, authMethods: ["api"] })),
-      ],
     };
   };
   await installPushFixture(page, reads);

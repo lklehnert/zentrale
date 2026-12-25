@@ -653,7 +653,6 @@ export const CONFIG = `query {
   projects(limit:500) { id name directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName repositorySshUrl repositorySshKeyId repositoryCheckoutPaths }
   commitIdentity { name email }
   modelDefaults { main { providerId modelId reasoningLevel } approver { providerId modelId reasoningLevel } }
-  providerKinds { id name authMethods }
 }`;
 
 export const PERSONAL_RESOURCES = `query {
@@ -669,5 +668,4 @@ export const PERSONAL_RESOURCES = `query {
   }
   sshKeys(personal:true) { id name publicKey fingerprint purpose purposeId canDelete canRevoke usages { kind id name projectId } }
   trustedKeys(personal:true) { publicKey fingerprint }
-  providerKinds { id name authMethods }
 }`;

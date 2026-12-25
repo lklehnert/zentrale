@@ -25,7 +25,11 @@ type Dialog =
   | { mode: "identity"; value: CommitIdentity }
   | {
       mode: "provider";
-      value: { initial: Record<string, unknown>; owner?: string };
+      value: {
+        initial: Record<string, unknown>;
+        owner?: string;
+        action: string;
+      };
     }
   | {
       mode: "model-choice";
@@ -37,7 +41,6 @@ type Dialog =
         projectId?: string;
       };
     }
-  | { mode: "model-policy" | "provider-login"; value: { id: string } }
   | {
       mode: "workspace";
       value: { project: Project; title: string; keys: boolean };
@@ -170,41 +173,38 @@ export function RustDialog({
       </Inspect>
     );
   const view = (
-    <>
-      <link rel="stylesheet" href="/app/panel.css" />
-      <dialog
-        id="panel"
-        data-login={mode === "authenticate" ? "" : undefined}
-        data-slot="modal-dialog"
-        data-react-aria-top-layer="true"
-        ref={panel}
-        aria-labelledby="heading"
-        onSubmit={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (
-            mode === "palette" &&
-            (event.ctrlKey || event.metaKey) &&
-            event.key.toLowerCase() === "k" &&
-            !event.altKey &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing
-          ) {
-            event.preventDefault();
-            if (!event.repeat) event.currentTarget.close();
-          }
-        }}
-        onBeforeToggle={(event) => {
-          if (event.newState === "closed") {
-            const dialog = event.currentTarget;
-            // Native close fires on a later frame. Let Rust finish setting
-            // the result or opening a child before releasing this host.
-            queueMicrotask(() => finish(dialog));
-          }
-        }}
-        onClose={(event) => finish(event.currentTarget)}
-      />
-    </>
+    <dialog
+      id="panel"
+      data-login={mode === "authenticate" ? "" : undefined}
+      data-slot="modal-dialog"
+      data-react-aria-top-layer="true"
+      ref={panel}
+      aria-labelledby="heading"
+      onSubmit={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (
+          mode === "palette" &&
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "k" &&
+          !event.altKey &&
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing
+        ) {
+          event.preventDefault();
+          if (!event.repeat) event.currentTarget.close();
+        }
+      }}
+      onBeforeToggle={(event) => {
+        if (event.newState === "closed") {
+          const dialog = event.currentTarget;
+          // Native close fires on a later frame. Let Rust finish setting
+          // the result or opening a child before releasing this host.
+          queueMicrotask(() => finish(dialog));
+        }
+      }}
+      onClose={(event) => finish(event.currentTarget)}
+    />
   );
   return mode === "authenticate" ? view : createPortal(view, host);
 }

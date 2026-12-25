@@ -6,7 +6,6 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
-	"github.com/lklehnert/zentrale/providers"
 )
 
 func (builder *schemaBuilder) providerQueries() graphql.Fields {
@@ -177,22 +176,6 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 				}
 			}
 			return models, nil
-		}),
-	}
-
-	methodType := graphql.NewObject(graphql.ObjectConfig{
-		Name: "ProviderKind",
-		Fields: graphql.Fields{
-			"id":          {Type: graphql.NewNonNull(graphql.String)},
-			"name":        {Type: graphql.NewNonNull(graphql.String)},
-			"authMethods": {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String)))},
-		},
-	})
-
-	queries["providerKinds"] = &graphql.Field{
-		Type: graphql.NewList(methodType),
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			return providers.Kinds()
 		}),
 	}
 

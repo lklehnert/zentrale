@@ -1327,7 +1327,11 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
     });
     match mode {
         "palette" => palette::open(value, true, |key| forms::panel().set_return_value(&key)),
-        "provider" => providers::edit(forms::text(&value, "owner"), &value["initial"]),
+        "provider" => providers::open(
+            forms::text(&value, "owner"),
+            &value["initial"],
+            forms::text(&value, "action"),
+        ),
         "review" => review::open(
             forms::text(&value, "agentId"),
             value["write"] == true,
@@ -1350,8 +1354,6 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "create" => create::open(value["workspaceId"].clone(), true),
         "model-choice" => models::choose(value),
         "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
-        "model-policy" => providers::policy(value["id"].clone()),
-        "provider-login" => login::provider(value["id"].clone()),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
         "share" => sharing::members(forms::text(&value, "agentId").into()),
         "archive" => sharing::archive(

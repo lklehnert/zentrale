@@ -7,7 +7,6 @@ package providers
 typedef struct { const char *ptr; size_t len; } ProfileText;
 typedef struct { ProfileText auth,billing,url,error; } ProviderDefaults;
 ProviderDefaults zentrale_provider_defaults(_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_,bool);
-char *zentrale_provider_catalog(void);
 char *zentrale_catalog(_GoString_,_GoString_,_GoString_,_GoString_,bool);
 unsigned char zentrale_provider_transport(_GoString_);
 bool zentrale_confidential_host(_GoString_);
@@ -21,14 +20,6 @@ import (
 
 	"github.com/lklehnert/zentrale/domain"
 )
-
-func Kinds() ([]map[string]any, error) {
-	list := C.zentrale_provider_catalog()
-	defer C.zentrale_free(list)
-	var v []map[string]any
-	err := json.Unmarshal([]byte(C.GoString(list)), &v)
-	return v, err
-}
 
 func UsesChatBridge(kind string) bool    { return C.zentrale_provider_transport(kind) != 0 }
 func EncryptedProvider(kind string) bool { return C.zentrale_provider_transport(kind) == 2 }

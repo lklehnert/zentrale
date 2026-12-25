@@ -62,7 +62,6 @@ function LiveView({ view: component, source, edit }: Props) {
   }, [data, error, request]);
   return (
     <>
-      <link rel="stylesheet" href="/app/panel.css" />
       <Failure message={failure} />
       <div ref={panel} />
     </>

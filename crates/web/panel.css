@@ -179,6 +179,20 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel input[aria-invalid=true] { border-color:#c33436; }
 
 /* Shared account and model controls, inline or in a GPUI panel. */
+[data-provider-account] { min-width: 0; border: 1px solid #85968f50; border-radius: .85rem; padding: 1rem; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+#panel [data-provider-account] { margin-top: .75rem; }
+[data-provider-account][aria-current=true] { border-color: #318b7b; background: #449a8510; }
+[data-provider-account] header { display: flex; justify-content: space-between; align-items: start; gap: .5rem; }
+[data-provider-account] h2 { font-size: .94rem; font-weight: 550; margin: 0; }
+[data-provider-account] small { display: block; opacity: .8; font-size: .78rem; }
+[data-provider-account] > div { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .6rem .25rem; }
+[data-provider-account] span { font-size: .78rem; border-radius: .6rem; padding: .2rem .5rem; background: #85968f25; }
+[data-provider-account] .connected { color: light-dark(#04634d,#83e7cc); background: #25a68e20; }
+[data-provider-account] button { cursor: pointer; min-width: 44px; min-height: 44px; }
+[data-provider-account] > button { color: light-dark(#04634d,#83e7cc); }
+[data-provider-account] button[aria-haspopup] { font-size: 1.25rem; margin: -.5rem -.45rem 0 0; }
+[data-provider-account] button:hover { text-decoration: underline; }
+[data-provider-account][data-compact] { padding-block: .75rem; }
 .row-menu { margin: auto; width: max-content; max-width: min(94vw, 22rem); padding: .3rem; background: Canvas; color: CanvasText; box-shadow: 0 .45rem 1.8rem #1225222b; border: 1px solid #85968f50; border-radius: .75rem; }
 @supports (position-area: bottom) {
   .row-menu { margin: .25rem 0; position-area: bottom span-left; justify-self: end; position-try-fallbacks: flip-block, flip-inline; }

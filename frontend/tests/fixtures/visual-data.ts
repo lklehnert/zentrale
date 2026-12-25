@@ -167,12 +167,6 @@ export const config = {
     main: { providerId: provider.id, modelId: models[0].id },
     approver: { providerId: provider.id, modelId: models[1].id },
   },
-  providerKinds: [
-    { id: "openai", name: "OpenAI", authMethods: ["api", "device"] },
-    { id: "anthropic", name: "Anthropic", authMethods: ["api"] },
-    { id: "openrouter", name: "OpenRouter", authMethods: ["api", "browser"] },
-    { id: "litellm", name: "LiteLLM", authMethods: ["api"] },
-  ],
 };
 
 export const agent = {

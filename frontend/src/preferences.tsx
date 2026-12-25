@@ -107,7 +107,6 @@ export function PreferenceControls({
   }, [diagnostics, setLocale, setTheme, setShowDiagnostics]);
   return (
     <>
-      <link rel="stylesheet" href="/app/panel.css" />
       <div ref={host} />
       {error && <p role="alert">{error}</p>}
     </>

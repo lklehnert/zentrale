@@ -1,5 +1,4 @@
 //! Server and UI provider capabilities. Credentials never enter the catalog.
-use serde_json::{json, Value};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Transport {
@@ -87,15 +86,6 @@ pub const PROFILES: &[Profile] = &[
 
 pub fn profile(id: &str) -> Option<&'static Profile> {
     PROFILES.iter().find(|p| p.id == id)
-}
-
-pub fn kinds() -> Value {
-    Value::Array(
-        PROFILES
-            .iter()
-            .map(|p| json!({"id":p.id,"name":p.name,"authMethods":p.methods().collect::<Vec<_>>()}))
-            .collect(),
-    )
 }
 
 pub fn hosted(kind: &str) -> bool {

@@ -558,11 +558,6 @@ extern "C" fn zentrale_provider_defaults(
 }
 
 #[no_mangle]
-extern "C" fn zentrale_provider_catalog() -> *mut c_char {
-    owned(&crate::provider::kinds().to_string())
-}
-
-#[no_mangle]
 extern "C" fn zentrale_provider_transport(kind: Text) -> u8 {
     use crate::provider::{profile, Transport};
     match kind.read().and_then(profile).map(|p| p.transport) {

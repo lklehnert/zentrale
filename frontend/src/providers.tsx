@@ -1,16 +1,14 @@
+import { Button, Label, Link, ListBox, Select } from "@heroui/react";
 import {
-  Button,
-  Card,
-  Chip,
-  Label,
-  Link,
-  ListBox,
-  Select,
-} from "@heroui/react";
-import { useEffect, useRef, useState } from "react";
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { loadRust } from "./rust";
 
 import { PERSONAL_RESOURCES } from "./api";
-import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { MoreButton, useBatch } from "./batches";
 import { ResourceContent, useResourcePage } from "./resource-page";
 import type { Provider } from "./generated";
@@ -42,9 +40,10 @@ export function Providers({ personal = false }: { personal?: boolean }) {
   const providers = useBatch(data?.providers ?? []);
   const compact = useMediaQuery("(max-width: 1279px)");
   const { params } = useRoute();
-  const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
-  const [signingIn, setSigningIn] = useState<Provider | null>(null);
-  const [modelPolicyId, setModelPolicyId] = useState("");
+  const [dialog, open] = useState<{
+    action: string;
+    initial: Record<string, unknown>;
+  }>();
   const [catalogRequest, setCatalogRequest] = useState<string>();
   const catalogHeading = useRef<HTMLHeadingElement>(null);
   const selected =
@@ -66,88 +65,28 @@ export function Providers({ personal = false }: { personal?: boolean }) {
   }, [catalogRequest, selected?.id]);
 
   const create = () =>
-    setEditing({
-      name: "",
-      kind: "openai",
-      authMode: "api",
-      billingMode: "metered",
-    });
-  const kindName = (provider: Provider) =>
-    data?.providerKinds.find((kind) => kind.id === provider.kind)?.name ??
-    provider.kind;
-  const selectAccount = (provider: Provider) => {
-    setRouteParameter("provider", provider.id);
-    if (provider.authMode !== "api" && !provider.connected)
-      setSigningIn(provider);
-    else setCatalogRequest(provider.id);
-  };
-
-  function accountActions(provider: Provider): MenuAction[] {
-    const actions: MenuAction[] = [
-      {
-        id: "edit",
-        label: t("Bearbeiten"),
-        isDisabled: provider.catalogStatus === "deploying",
-        onAction: () => setEditing({ ...provider, credential: "" }),
-      },
-      {
-        id: "refresh",
-        label: t("Modelle aktualisieren"),
-        isDisabled:
-          isHostedProvider(provider.kind) ||
-          !provider.connected ||
-          provider.catalogStatus === "loading",
-        onAction: () =>
-          mutate(
-            "mutation($providerId:String!){refreshModels(providerId:$providerId)}",
-            { providerId: provider.id },
-          ),
-      },
-    ];
-    if (!isHostedProvider(provider.kind))
-      actions.push({
-        id: "model-policy",
-        label: t("Modellfreigabe"),
-        onAction: () => setModelPolicyId(provider.id),
-      });
-
-    if (provider.authMode !== "api" && provider.connected)
-      actions.push({
-        id: "sign-in",
-        label: t("Erneut anmelden"),
-        onAction: () => setSigningIn(provider),
-      });
-
-    if (provider.connected || provider.catalogStatus === "deploying")
-      actions.push({
-        id: "disconnect",
-        label: t("Trennen"),
-        onAction: () =>
-          mutate(
-            "mutation($providerId:String!){disconnectProvider(providerId:$providerId)}",
-            { providerId: provider.id },
-          ),
-      });
-
-    actions.push({
-      id: "remove",
-      label: t("Entfernen"),
-      destructive: true,
-      onAction: () => resource.remove("provider", provider.id),
-    });
-
-    return actions;
-  }
+    open({ action: "edit", initial: { kind: "openai", authMode: "api" } });
   const account = (provider: Provider) => (
-    <ProviderAccount
+    <Account
       key={provider.id}
       provider={provider}
-      kind={kindName(provider)}
       selected={selected?.id === provider.id}
-      actions={accountActions(provider)}
       busy={resource.isBusy("provider", provider.id)}
       compact={compact}
-      onSelect={() => selectAccount(provider)}
+      onAction={(action) => {
+        if (action === "refresh") {
+          void mutate(
+            "mutation($providerId:String!){refreshModels(providerId:$providerId)}",
+            { providerId: provider.id },
+          );
+          return;
+        }
+        if (["show", "models", "login"].includes(action))
+          setRouteParameter("provider", provider.id);
+        if (action === "show" || action === "models")
+          setCatalogRequest(provider.id);
+        else open({ action, initial: provider });
+      }}
     />
   );
 
@@ -259,7 +198,7 @@ export function Providers({ personal = false }: { personal?: boolean }) {
               ) : selected.catalogStatus === "deployment_failed" ? (
                 <Failure
                   message={t(selected.catalogError)}
-                  onRetry={() => setEditing({ ...selected, credential: "" })}
+                  onRetry={() => open({ action: "edit", initial: selected })}
                 />
               ) : !selected.connected ? (
                 <Empty
@@ -268,8 +207,8 @@ export function Providers({ personal = false }: { personal?: boolean }) {
                       className="min-h-11"
                       onPress={() =>
                         selected.authMode === "api"
-                          ? setEditing({ ...selected, credential: "" })
-                          : setSigningIn(selected)
+                          ? open({ action: "edit", initial: selected })
+                          : open({ action: "login", initial: selected })
                       }
                     >
                       {t(
@@ -313,147 +252,60 @@ export function Providers({ personal = false }: { personal?: boolean }) {
           )}
         </div>
       </ResourceContent>
-      {editing && (!personal || user?.id) && (
+      {dialog && (!personal || user?.id) && (
         <RustDialog
           mode="provider"
-          value={{ initial: editing, owner: personal ? user?.id : "" }}
+          value={{ ...dialog, owner: personal ? user?.id : "" }}
           onClose={(id) => {
-            setEditing(null);
+            open(undefined);
             if (id) setRouteParameter("provider", id);
           }}
-        />
-      )}
-      {signingIn && (
-        <RustDialog
-          mode="provider-login"
-          value={{ id: signingIn.id }}
-          onClose={() => setSigningIn(null)}
-        />
-      )}
-      {modelPolicyId && (
-        <RustDialog
-          mode="model-policy"
-          value={{ id: modelPolicyId }}
-          onClose={() => setModelPolicyId("")}
         />
       )}
     </>
   );
 }
 
-function ProviderAccount({
+function Account({
   provider,
-  kind,
   selected,
-  actions,
   busy,
-  onSelect,
   compact,
+  onAction,
 }: {
   provider: Provider;
-  kind: string;
   selected: boolean;
-  actions: MenuAction[];
   busy: boolean;
-  onSelect: () => void;
   compact: boolean;
+  onAction: (key: string) => void;
 }) {
-  const { t } = useI18n();
-  const needsSignIn = provider.authMode !== "api" && !provider.connected;
-  const status = (
-    <div className="flex flex-wrap items-center gap-2">
-      <Chip
-        size="sm"
-        variant="soft"
-        color={provider.connected ? "success" : "default"}
-      >
-        {t(
-          provider.catalogStatus === "deploying"
-            ? "Wird bereitgestellt"
-            : provider.connected
-              ? "Verbunden"
-              : "Nicht verbunden",
-        )}
-      </Chip>
-      <span className="text-xs text-muted">
-        {isHostedProvider(provider.kind)
-          ? t("GPU-Inferenz")
-          : t("{count} Sprachmodelle", { count: provider.modelCount })}
-      </span>
-    </div>
-  );
-  const menu = (
-    <ActionsMenu
-      label={t("Aktionen für {name}", { name: provider.name })}
-      actions={actions}
-      isDisabled={busy}
+  const host = useRef<HTMLElement>(null);
+  const { locale } = useI18n();
+  const [error, setError] = useState("");
+  const handle = useEffectEvent(onAction);
+  const source = JSON.stringify(provider);
+  useLayoutEffect(() => {
+    let active = true;
+    void loadRust()
+      .then((rust) => {
+        if (active) rust.provider_card(host.current, source, compact, handle);
+      })
+      .catch((err) => {
+        if (active) setError(String(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, [source, compact, locale]);
+  return error ? (
+    <Failure message={error} />
+  ) : (
+    <article
+      className="empty:min-h-36"
+      ref={host}
+      inert={busy}
+      data-compact={compact || undefined}
+      aria-current={selected || undefined}
     />
-  );
-  const select = (
-    <Button
-      className="-ml-2 min-h-11 self-start text-xs"
-      size="sm"
-      aria-pressed={needsSignIn ? undefined : selected}
-      variant="ghost"
-      onPress={onSelect}
-    >
-      {t(
-        needsSignIn
-          ? "Anmelden"
-          : isHostedProvider(provider.kind)
-            ? "Zugang ansehen"
-            : "Modelle ansehen",
-      )}
-      <Icon name="arrow" />
-    </Button>
-  );
-  if (compact) {
-    return (
-      <Card variant="transparent" data-provider-account>
-        <Card.Content className="gap-1 p-0">
-          <h2 className="sr-only">{provider.name}</h2>
-          <div className="flex items-center justify-between gap-3">
-            {status}
-            {menu}
-          </div>
-          {provider.accountLabel && (
-            <p className="break-words text-xs text-muted">
-              {provider.accountLabel}
-            </p>
-          )}
-          {needsSignIn && select}
-        </Card.Content>
-      </Card>
-    );
-  }
-
-  return (
-    <Card
-      className={`min-w-0 border ${selected ? "border-accent" : "border-border"}`}
-      variant={selected ? "secondary" : "transparent"}
-      data-provider-account
-    >
-      <Card.Content className="gap-2">
-        <div className="flex min-w-0 items-start justify-between gap-1">
-          <div className="min-w-0 space-y-1 pt-1">
-            <h2 className="break-words text-sm font-medium">
-              {provider.name}
-              {selected && (
-                <span aria-hidden="true" className="ml-2 text-accent">
-                  ✓
-                </span>
-              )}
-            </h2>
-            <p className="text-xs text-muted">
-              {kind}
-              {provider.accountLabel ? ` · ${provider.accountLabel}` : ""}
-            </p>
-          </div>
-          {menu}
-        </div>
-        {status}
-        {select}
-      </Card.Content>
-    </Card>
   );
 }

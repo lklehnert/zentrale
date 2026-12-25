@@ -79,13 +79,6 @@ async function loginFixture(page: Page, locale = "de") {
     return {
       ...config,
       providers: [provider],
-      providerKinds: [
-        {
-          id: "gemini",
-          name: "Google / Gemini",
-          authMethods: ["api", "oauth"],
-        },
-      ],
     };
   };
   await installPushFixture(page, resolve);

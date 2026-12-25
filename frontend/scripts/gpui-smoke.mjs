@@ -965,18 +965,34 @@ try {
   await expect(page.getByText("Ausgeschaltet", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await openAdmin(258, "Globale Anbieter");
-  await heading("Provider konfigurieren");
+  const globalAccounts = () => openAdmin(258, "Globale Anbieter");
+  const providerCard = page.locator("[data-provider-account]");
+  const providerMenu = providerCard.getByRole("button", {
+    name: /^Aktionen für /,
+  });
+  await globalAccounts();
+  await page.getByRole("button", { name: "Provider hinzufügen" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Provider konfigurieren" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Erweiterte Einstellungen" }).click();
   await field("name").fill("Testanbieter");
   await field("baseUrl").fill("http://127.0.0.1:18842");
   await field("credential").fill("gpui-test");
   await save.click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await openAdmin(258, "Globale Anbieter");
-  await page.locator("[name=selection]").selectOption({ index: 1 });
-  await heading("Testanbieter");
-  await heading("Provider konfigurieren");
+  await globalAccounts();
+  await expect(
+    providerCard.getByRole("heading", { name: "Testanbieter" }),
+  ).toBeVisible();
+  await providerMenu.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(providerMenu).toBeFocused();
+  await providerMenu.click();
+  await page.getByRole("menuitem", { name: "Bearbeiten", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Provider konfigurieren" }),
+  ).toBeVisible();
   await expect(field("credential")).toHaveValue("");
   await field("name").fill("Umbenannt");
   await save.click();
@@ -986,13 +1002,11 @@ try {
   await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
     id: account.id,
   });
-  await openAdmin(258, "Globale Anbieter");
-  await page.locator("[name=selection]").selectOption({ index: 1 });
-  await heading("Umbenannt");
-  await page
-    .locator("[name=selection]")
-    .selectOption({ label: "Kontextfenster und Preise" });
-  await apply.click();
+  await globalAccounts();
+  await expect(
+    providerCard.getByRole("heading", { name: "Umbenannt" }),
+  ).toBeVisible();
+  await providerCard.getByRole("button", { name: "Modelle ansehen" }).click();
   const prices = page.getByRole("region", {
     name: "Sprachmodelle",
     exact: true,
@@ -1053,13 +1067,12 @@ try {
     metadataEstimated: true,
   });
   const openPolicy = async () => {
-    await openAdmin(258, "Globale Anbieter");
-    await page.locator("[name=selection]").selectOption({ index: 1 });
-    await heading("Umbenannt");
-    await page
-      .locator("[name=selection]")
-      .selectOption({ label: "Modellfreigabe" });
-    await heading("Modellfreigabe");
+    await globalAccounts();
+    await providerMenu.click();
+    await page.getByRole("menuitem", { name: "Modellfreigabe" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Modellfreigabe" }),
+    ).toBeVisible();
   };
   await openPolicy();
   await expect(field("models")).toBeHidden();

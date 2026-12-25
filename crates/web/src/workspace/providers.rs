@@ -7,92 +7,174 @@ use zentrale_engine::provider::{PROFILES, Transport, profile};
 
 const PROVIDERS:&str = "query($personal:Boolean!){
     providers(personal:$personal,limit:500){id kind name authMode baseUrl billingMode responsesTransport
-    oauthClientId oauthProjectId modalModelId modelCount connected catalogStatus catalogError}}";
+    oauthClientId oauthProjectId modalModelId modelCount accountLabel connected catalogStatus catalogError}}";
 const SAVE: &str = "mutation($input:ProviderInput!){
     saveProvider(input:$input){id authMode connected}}";
 
 pub(super) fn list(owner: String) {
-    let personal = !owner.is_empty();
-    load(PROVIDERS, json!({"personal":personal}), move |data| {
-        let mut options = vec![(tr("Anbieter hinzufügen").to_owned(), Value::Null)];
-        for entry in rows(&data, "providers") {
-            let name = text(entry, "name");
-            let status = match text(entry, "catalogStatus") {
-                "external" => tr("Werkzeuge").into(),
-                "ready" => format!("{} Modelle", entry["modelCount"]),
-                "error" => tr("Fehler").into(),
-                _ if entry["connected"] == true => tr("Verbunden").into(),
-                _ => tr("Einrichten").into(),
+    load(
+        PROVIDERS,
+        json!({"personal":!owner.is_empty()}),
+        move |data| {
+            let title = if owner.is_empty() {
+                tr("Globale Anbieter")
+            } else {
+                tr("Meine Anbieter")
             };
-            options.push((format!("{name} · {status}"), entry.clone()));
-        }
-        let title = if personal {
-            tr("Meine Anbieter")
-        } else {
-            tr("Globale Anbieter")
-        };
-        Form::new(title, tr("Weiter"), "", json!({})).choose("Verbindung", options, move |item| {
-            if item.is_null() {
-                edit(&owner, &json!({"kind":"openai","authMode":"api"}));
-                return;
-            }
-            let mut options = pick(&[(tr("Bearbeiten"), "edit")]);
-            if item["authMode"] != "api" {
-                options.push((tr("Anmelden").into(), json!("login")))
-            }
-            if !hosted(text(&item, "kind")) {
-                if item["connected"] == true && item["catalogStatus"] != "loading" {
-                    options.push((tr("Modelle aktualisieren").into(), json!("refresh")));
-                }
-                options.push((tr("Modellfreigabe").into(), json!("policy")));
-                if item["modelCount"].as_u64().unwrap_or_default() > 0 {
-                    options.push((tr("Kontextfenster und Preise").into(), json!("metadata")));
-                }
-            }
-            if item["connected"] == true || item["catalogStatus"] == "deploying" {
-                options.push((tr("Trennen").into(), json!("disconnect")));
-            }
-            options.push((tr("Verbindung löschen").into(), json!("delete")));
-            let mut form = Form::new(text(&item, "name"), tr("Weiter"), "", json!({}));
-            if !text(&item, "catalogError").is_empty() {
-                form = form.note(text(&item, "catalogError"))
-            }
+            let root = Form::new(title, tr("Schließen"), "", json!({})).preview("div");
             let account = owner.clone();
-            form.choose(tr("Aktion"), options, move |op| {
-                let args = json!({"id":item["id"]});
-                match op.as_str() {
-                    Some("login") => sign_in(item["id"].clone()),
-                    Some("policy") => policy(item["id"].clone()),
-                    Some("metadata") => models::browse(&item),
-                    Some("disconnect") => Form::new(
-                        tr("Verbindung trennen?"),
-                        tr("Trennen"),
-                        "mutation($id:String!){disconnectProvider(providerId:$id)}",
-                        args,
-                    )
-                    .note(text(&item, "name"))
-                    .save(),
-                    Some("refresh") => Form::new(
-                        tr("Modelle aktualisieren"),
-                        tr("Aktualisieren"),
-                        "mutation($id:String!){refreshModels(providerId:$id)}",
-                        args,
-                    )
-                    .note(text(&item, "name"))
-                    .save(),
-                    Some("delete") => Form::new(
-                        tr("Verbindung löschen?"),
-                        tr("Löschen"),
-                        "mutation($id:String!){deleteResource(kind:\"provider\",id:$id)}",
-                        args,
-                    )
-                    .note(text(&item, "name"))
-                    .save(),
-                    _ => edit(&account, &item),
-                }
+            menu::button(&root, tr("Provider hinzufügen"), move || {
+                edit(&account, &json!({"kind":"openai","authMode":"api"}))
             });
-        })
-    })
+            for provider in rows(&data, "providers") {
+                let (item, account) = (provider.clone(), owner.clone());
+                card(
+                    &append(&root, "article", ""),
+                    provider,
+                    false,
+                    move |action| {
+                        forms::close();
+                        open(&account, &item, action)
+                    },
+                );
+            }
+        },
+    )
+}
+
+pub(super) fn open(owner: &str, item: &Value, action: &str) {
+    let id = item["id"].clone();
+    let args = json!({"id":id});
+    let name = text(item, "name");
+    match action {
+        "login" => sign_in(id),
+        "policy" => policy(id),
+        "models" if item["connected"] == true => models::browse(item),
+        "disconnect" => Form::new(
+            tr("Verbindung trennen?"),
+            tr("Trennen"),
+            "mutation($id:String!){disconnectProvider(providerId:$id)}",
+            args,
+        )
+        .note(name)
+        .save(),
+        "refresh" => Form::new(
+            tr("Modelle aktualisieren"),
+            tr("Aktualisieren"),
+            "mutation($id:String!){refreshModels(providerId:$id)}",
+            args,
+        )
+        .note(name)
+        .save(),
+        "delete" => Form::new(
+            tr("Verbindung löschen?"),
+            tr("Löschen"),
+            "mutation($id:String!){deleteResource(kind:\"provider\",id:$id)}",
+            args,
+        )
+        .note(name)
+        .save(),
+        _ => edit(owner, item),
+    }
+}
+
+#[wasm_bindgen]
+pub fn provider_card(
+    root: web_sys::Element,
+    source: &str,
+    compact: bool,
+    send: web_sys::js_sys::Function,
+) -> Result<(), JsValue> {
+    let provider = serde_json::from_str(source).map_err(|_| "Invalid provider")?;
+    card(&root, &provider, compact, move |action| {
+        let _ = send.call1(&JsValue::NULL, &action.into());
+    });
+    Ok(())
+}
+
+fn card(
+    root: &web_sys::Element,
+    item: &Value,
+    compact: bool,
+    action: impl Fn(&'static str) + 'static,
+) {
+    root.set_text_content(None);
+    root.set_attribute("data-provider-account", "").unwrap();
+    let kind = text(item, "kind");
+    let name = text(item, "name");
+    let connected = item["connected"] == true;
+    let deploying = item["catalogStatus"] == "deploying";
+    let login = item["authMode"] != "api";
+    let head = append(root, "header", "");
+    let title = append(&head, "div", "");
+    append(&title, "h2", name);
+    let account = text(item, "accountLabel");
+    let label = profile(kind).map_or(kind, |p| p.name);
+    append(
+        &title,
+        "small",
+        &[label, account]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
+    );
+    let mut choices = vec![];
+    if !deploying {
+        choices.push((tr("Bearbeiten"), "edit"));
+    }
+    if !hosted(kind) {
+        if connected && item["catalogStatus"] != "loading" {
+            choices.push((tr("Modelle aktualisieren"), "refresh"));
+        }
+        choices.push((tr("Modellfreigabe"), "policy"));
+    }
+    if login && connected {
+        choices.push((tr("Erneut anmelden"), "login"));
+    }
+    if connected || deploying {
+        choices.push((tr("Trennen"), "disconnect"));
+    }
+    choices.push((tr("Entfernen"), "delete"));
+    let action = Rc::new(action);
+    let select = action.clone();
+    menu::actions(
+        &head,
+        name,
+        &choices.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+        move |i| select(choices[i].1),
+    );
+    let state = append(root, "div", "");
+    let caption = if deploying {
+        tr("Wird bereitgestellt")
+    } else if connected {
+        tr("Verbunden")
+    } else {
+        tr("Nicht verbunden")
+    };
+    let status = append(&state, "span", caption);
+    if connected {
+        status.set_class_name("connected")
+    }
+    let summary = if hosted(kind) {
+        tr("GPU-Inferenz").into()
+    } else {
+        tr("{count} Sprachmodelle").replace("{count}", &item["modelCount"].to_string())
+    };
+    append(&state, "small", &summary);
+    if !compact && !text(item, "catalogError").is_empty() {
+        append(root, "small", text(item, "catalogError"));
+    }
+    let (label, op) = if !connected && login {
+        (tr("Anmelden"), "login")
+    } else if compact {
+        return;
+    } else if hosted(kind) {
+        (tr("Zugang ansehen"), "show")
+    } else {
+        (tr("Modelle ansehen"), "models")
+    };
+    menu::button(root, label, move || action(op));
 }
 
 use crate::browser::post;
