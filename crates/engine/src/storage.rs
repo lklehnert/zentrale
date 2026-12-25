@@ -9,6 +9,15 @@ mod accounts;
 pub mod credentials;
 #[cfg(any(test, feature = "host"))]
 pub mod database;
+#[cfg(any(test, feature = "host"))]
+mod inbox;
+
+#[cfg(any(test, feature = "host"))]
+pub struct Store {
+    db: rusqlite::Connection,
+    path: Option<std::path::PathBuf>,
+    cipher: Option<aes_gcm::Aes256Gcm>,
+}
 
 // Retain the former account flag only as import history. It must not
 // become a machine grant, chat grant or administrator role.
@@ -77,6 +86,21 @@ pub mod import;
 const UTC: &str =
     "(length(created_at)=35 AND substr(created_at,11,1)=' ' AND substr(created_at,30)='+00:00')";
 
+// Transcript rows never change owner or speaker. A user message is
+// immutable at delivery, including when it raced with another insert.
+fn save(table: &str) -> String {
+    let mut statement=format!("INSERT INTO {table}(kind,id,parent_id,data,created_at)
+        VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id");
+    if table == "transcript" {
+        statement.push_str(
+            " WHERE excluded.kind<>'message' OR (
+            transcript.parent_id=excluded.parent_id AND transcript.role IS excluded.role
+            AND excluded.role IS NOT 'user')",
+        );
+    }
+    statement
+}
+
 pub fn schema() -> Value {
     let mut tables = Vec::new();
     let mut routes = BTreeMap::new();
@@ -134,6 +158,7 @@ pub fn schema() -> Value {
         "memoryReceipt":include_str!("memory_receipt.sql"),
         "conversation":crate::conversations::queries(),
         "account":accounts::queries(),
+        "writes":tables.iter().map(|t|(*t,save(t))).collect::<BTreeMap<_,_>>(),
         "tables":tables, "routes":routes,
     })
 }

@@ -236,7 +236,16 @@ func TestAttachmentCountPerMessage(t *testing.T) {
 		}
 	}
 
+	before := engine.Store.ReadQueryCount()
 	attachments, err := engine.inputAttachments(record, ids[:30])
+	if reads := engine.Store.ReadQueryCount() - before; reads != 1 {
+		t.Fatalf("read attachment metadata with %d queries", reads)
+	}
+	for i, attachment := range attachments {
+		if attachment.ID != ids[i] {
+			t.Fatal("attachment order changed")
+		}
+	}
 	if err != nil || len(attachments) != 30 {
 		t.Fatalf("expected 30 accepted attachments, got %d: %v", len(attachments), err)
 	}
@@ -261,24 +270,7 @@ func TestAttachmentValidationLimitsAndScope(t *testing.T) {
 	if name, err := attachmentFilename("normal file.png"); err != nil || name != "normal_file.png" {
 		t.Fatal(name, err)
 	}
-	for _, test := range []struct {
-		sizes []int64
-		valid bool
-	}{
-		{[]int64{0, MaxAttachmentBytes}, true},
-		{[]int64{MaxAttachmentBytes, MaxAttachmentBytes, MaxAttachmentBytes, MaxAttachmentBytes}, true},
-		{[]int64{MaxAttachmentBytes, MaxAttachmentBytes, MaxAttachmentBytes, MaxAttachmentBytes, 1}, false},
-		{[]int64{MaxAttachmentBytes + 1}, false},
-		{[]int64{-1}, false},
-	} {
-		items := make([]domain.Attachment, len(test.sizes))
-		for i, size := range test.sizes {
-			items[i].Size = size
-		}
-		if err := validateAttachmentSizes(items); (err == nil) != test.valid {
-			t.Fatal(test, err)
-		}
-	}
+	// Size boundaries are tested directly in the Rust attachment rules.
 	if _, err := engine.inputAttachments(record, []string{"unknown"}); err == nil {
 		t.Fatal("unknown attachment allowed")
 	}

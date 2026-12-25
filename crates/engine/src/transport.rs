@@ -1,6 +1,6 @@
 //! Synchronous adapter for the existing net/http transport. No borrowed
 //! request data survives this call. The caller releases the owned reply once.
-use crate::attachments::{self, Limit, Transfer};
+use crate::attachments::{self, Transfer};
 use crate::http::{self, Body};
 use crate::receipt::{self, Event, Receipt};
 use crate::schedule::{Delivery, Inbox};
@@ -302,19 +302,6 @@ extern "C" fn zentrale_max_files() -> usize {
 }
 
 #[no_mangle]
-extern "C" fn zentrale_attachments(sizes: *const i64, count: usize) -> Limit {
-    if count > attachments::MAX_FILES {
-        return Limit::Count;
-    }
-    if count == 0 {
-        return Limit::Allowed;
-    }
-    // SAFETY: the adapter borrows a contiguous slice of count int64s for this call.
-    let sizes = unsafe { std::slice::from_raw_parts(sizes, count) };
-    attachments::check(sizes.iter().copied())
-}
-
-#[no_mangle]
 extern "C" fn zentrale_attachment(
     id: Text,
     upload: bool,
@@ -355,37 +342,6 @@ struct Update {
 #[no_mangle]
 extern "C" fn zentrale_valid_id(id: Text) -> bool {
     attachments::valid_id(id.read().unwrap_or_default())
-}
-
-#[no_mangle]
-extern "C" fn zentrale_queue_capacity() -> usize {
-    receipt::CAPACITY
-}
-
-#[repr(C)]
-struct Admission {
-    status: Text,
-    error: Text,
-}
-
-#[no_mangle]
-extern "C" fn zentrale_admit(id: Text, mode: Text, prompt: Text, files: usize) -> Admission {
-    let result = receipt::admit(
-        id.read().unwrap_or_default(),
-        mode.read().unwrap_or_default(),
-        prompt.read().unwrap_or_default(),
-        files,
-    );
-    match result {
-        Ok(status) => Admission {
-            status: Text::reply(status),
-            error: Text::reply(""),
-        },
-        Err(error) => Admission {
-            status: Text::reply(""),
-            error: Text::reply(error),
-        },
-    }
 }
 
 #[no_mangle]
@@ -778,7 +734,7 @@ extern "C" fn zentrale_storage() -> *mut c_char {
 }
 
 #[cfg(any(test, feature = "host"))]
-mod credentials;
+mod store;
 
 #[cfg(any(test, feature = "host"))]
 #[no_mangle]

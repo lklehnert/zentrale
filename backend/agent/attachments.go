@@ -313,18 +313,5 @@ func (engine *Engine) inputAttachments(record domain.Agent, ids []string) ([]dom
 		return nil, errTooManyAttachments
 	}
 
-	attachments := make([]domain.Attachment, 0, len(ids))
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if !validInputID(id) || seen[id] {
-			return nil, errors.New("invalid or duplicate attachment ID")
-		}
-		seen[id] = true
-		attachment, _, err := engine.ReadAttachment(record, id, false)
-		if err != nil {
-			return nil, err
-		}
-		attachments = append(attachments, attachment)
-	}
-	return attachments, validateAttachmentSizes(attachments)
+	return engine.Store.InputFiles(record.ID, record.ProjectID, ids)
 }

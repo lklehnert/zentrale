@@ -6,10 +6,8 @@ package agent
 #include <stdint.h>
 typedef struct { const char *ptr; size_t len; } Text;
 typedef enum { Upload, Download, Preview, Invalid, TooLarge, Missing } Transfer;
-typedef enum { Allowed, Count, File, Total } Limit;
 int64_t zentrale_file_limit(void);
 size_t zentrale_max_files(void);
-Limit zentrale_attachments(const int64_t *sizes, size_t count);
 Transfer zentrale_attachment(Text, bool, bool, bool, int64_t);
 char *zentrale_filename(Text);
 char *zentrale_chat_path(_GoString_);
@@ -26,8 +24,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-
-	"github.com/lklehnert/zentrale/domain"
 )
 
 var (
@@ -70,27 +66,4 @@ func attachmentFilename(name string) (string, error) {
 	}
 	defer C.zentrale_free(result)
 	return C.GoString(result), nil
-}
-
-func validateAttachmentSizes(items []domain.Attachment) error {
-	if len(items) == 0 {
-		return nil
-	}
-	if len(items) > maxAttachmentsPerMessage {
-		return errTooManyAttachments
-	}
-	sizes := make([]C.int64_t, len(items))
-	for i, item := range items {
-		sizes[i] = C.int64_t(item.Size)
-	}
-	switch C.zentrale_attachments(&sizes[0], C.size_t(len(items))) {
-	case C.Allowed:
-		return nil
-	case C.File:
-		return errors.New("attachment exceeds 25 MiB")
-	case C.Total:
-		return errors.New("attachments exceed 100 MiB per message")
-	default:
-		return errTooManyAttachments
-	}
 }

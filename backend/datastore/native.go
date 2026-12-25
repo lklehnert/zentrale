@@ -4,15 +4,17 @@ package datastore
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 typedef struct NativeStore NativeStore;
-typedef struct { void *data; size_t len; char *error; } Secret;
+typedef struct { void *data; size_t len; char *error; } NativeBytes;
 char *zentrale_database_prepare(_GoString_,bool,NativeStore **);
 void zentrale_database_close(NativeStore *);
-void zentrale_secret_release(Secret);
-Secret zentrale_secret(NativeStore *,_GoString_);
-Secret zentrale_signing_key(NativeStore *);
-Secret zentrale_identity(NativeStore *,char **);
-Secret zentrale_agent_key(NativeStore *,_GoString_,bool,const void *,size_t);
+void zentrale_release_bytes(NativeBytes);
+NativeBytes zentrale_secret(NativeStore *,_GoString_);
+NativeBytes zentrale_signing_key(NativeStore *);
+NativeBytes zentrale_identity(NativeStore *,char **);
+NativeBytes zentrale_agent_key(NativeStore *,_GoString_,bool,const void *,size_t);
 char *zentrale_secret_change(NativeStore *,bool,_GoString_,const void *,size_t,_GoString_,_GoString_,_GoString_,_GoString_,_GoString_);
+NativeBytes zentrale_enqueue(NativeStore *,_GoString_,_GoString_,_GoString_,bool,bool *);
+NativeBytes zentrale_input_files(NativeStore *,_GoString_,_GoString_,_GoString_);
 void zentrale_free(char *);
 */
 import "C"
@@ -23,6 +25,8 @@ import (
 	"errors"
 	"sync"
 	"unsafe"
+
+	"github.com/lklehnert/zentrale/domain"
 )
 
 // Only the native connection is serialized. The other runtime connections
@@ -55,7 +59,7 @@ func nativeError(message *C.char) error {
 	return errors.New(C.GoString(message))
 }
 
-func (i *Instance) secret(query func(*C.NativeStore) C.Secret) ([]byte, error) {
+func (i *Instance) nativeBytes(query func(*C.NativeStore) C.NativeBytes) ([]byte, error) {
 	if i == nil || i.native == nil {
 		return nil, errClosed
 	}
@@ -66,7 +70,7 @@ func (i *Instance) secret(query func(*C.NativeStore) C.Secret) ([]byte, error) {
 		return nil, errClosed
 	}
 	result := query(native.handle)
-	defer C.zentrale_secret_release(result)
+	defer C.zentrale_release_bytes(result)
 	if result.error != nil {
 		return nil, errors.New(C.GoString(result.error))
 	}
@@ -77,19 +81,19 @@ func (i *Instance) secret(query func(*C.NativeStore) C.Secret) ([]byte, error) {
 }
 
 func (i *Instance) Credential(name string) ([]byte, error) {
-	return i.secret(func(db *C.NativeStore) C.Secret {
+	return i.nativeBytes(func(db *C.NativeStore) C.NativeBytes {
 		i.readQueries.Add(1)
 		return C.zentrale_secret(db, name)
 	})
 }
 
 func (i *Instance) SessionSigningKey() ([]byte, error) {
-	return i.secret(func(db *C.NativeStore) C.Secret { return C.zentrale_signing_key(db) })
+	return i.nativeBytes(func(db *C.NativeStore) C.NativeBytes { return C.zentrale_signing_key(db) })
 }
 
 func (i *Instance) initializeInstallationIdentity() (string, string, error) {
 	var id *C.char
-	token, err := i.secret(func(db *C.NativeStore) C.Secret { return C.zentrale_identity(db, &id) })
+	token, err := i.nativeBytes(func(db *C.NativeStore) C.NativeBytes { return C.zentrale_identity(db, &id) })
 	if err != nil {
 		return "", "", err
 	}
@@ -99,7 +103,7 @@ func (i *Instance) initializeInstallationIdentity() (string, string, error) {
 }
 
 func (i *Instance) agentKey(agent string, compatible bool, candidate []byte) ([]byte, error) {
-	return i.secret(func(db *C.NativeStore) C.Secret {
+	return i.nativeBytes(func(db *C.NativeStore) C.NativeBytes {
 		return C.zentrale_agent_key(db, agent, C.bool(compatible), unsafe.Pointer(unsafe.SliceData(candidate)), C.size_t(len(candidate)))
 	})
 }
@@ -138,4 +142,39 @@ func (i *Instance) DeleteCredentialResource(name, kind, id string) error {
 
 func (i *Instance) DeleteCredential(name string) error {
 	return i.DeleteCredentialResource(name, "", "")
+}
+
+func (i *Instance) Enqueue(actor string, input domain.AgentInput, available bool) (domain.AgentInput, bool, error) {
+	var fresh C.bool
+	var saved domain.AgentInput
+	request, err := json.Marshal(input)
+	if err != nil {
+		return saved, false, err
+	}
+	data, err := i.nativeBytes(func(db *C.NativeStore) C.NativeBytes {
+		return C.zentrale_enqueue(db, actor, string(request), resourceCreatedAt(), C.bool(available), &fresh)
+	})
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	return saved, bool(fresh), err
+}
+
+func (i *Instance) InputFiles(agent, project string, ids []string) ([]domain.Attachment, error) {
+	if len(ids) == 0 {
+		return []domain.Attachment{}, nil
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	data, err := i.nativeBytes(func(db *C.NativeStore) C.NativeBytes {
+		i.readQueries.Add(1)
+		return C.zentrale_input_files(db, agent, project, string(raw))
+	})
+	var files []domain.Attachment
+	if err == nil {
+		err = json.Unmarshal(data, &files)
+	}
+	return files, err
 }

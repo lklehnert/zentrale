@@ -184,26 +184,21 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 	})
 
 	simple("prompt", strArg("agentId", "text"), func(params graphql.ResolveParams) (any, error) {
-		if err := userInputTarget(params.Args["agentId"].(string)); err != nil {
-			return nil, err
-		}
-		return true, server.Engine.PromptContext(params.Context, params.Args["agentId"].(string), params.Args["text"].(string))
+		_, err := server.Engine.SubmitUserInput(state(params.Context).user.ID, params.Args["agentId"].(string), domain.NewID(), params.Args["text"].(string), "steer", nil)
+		return err == nil, err
 	})
 
 	mutations["submitInput"] = &graphql.Field{
 		Type: builder.output(reflect.TypeFor[domain.AgentInput]()),
 		Args: inputAttachmentArgs(),
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			if err := userInputTarget(params.Args["agentId"].(string)); err != nil {
-				return nil, err
-			}
 			attachmentIDs := []string{}
 			if values, ok := params.Args["attachmentIds"].([]any); ok {
 				for _, value := range values {
 					attachmentIDs = append(attachmentIDs, value.(string))
 				}
 			}
-			input, err := server.Engine.SubmitInputWithAttachments(
+			input, err := server.Engine.SubmitUserInput(state(params.Context).user.ID,
 				params.Args["agentId"].(string),
 				params.Args["id"].(string),
 				params.Args["text"].(string),

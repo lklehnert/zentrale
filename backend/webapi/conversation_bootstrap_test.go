@@ -231,11 +231,6 @@ func BenchmarkConversationSmallListsLargeHistory(b *testing.B) {
 }
 
 func TestConversationQueriesDoNotGrowSQLCountWithHistory(t *testing.T) {
-	f := bootstrapFixture(t)
-
-	// Measure only these read-only queries, not the VM supervisor's periodic reads.
-	f.engine.Close()
-
 	queries := []string{
 		`query { projects(limit:500) { id name } }`,
 		`query { conversations(workspaceId:"history-project",limit:500) { id projectId parentId approverId name role status } }`,
@@ -243,6 +238,10 @@ func TestConversationQueriesDoNotGrowSQLCountWithHistory(t *testing.T) {
 	}
 	counts := make([]uint64, len(queries))
 	for phase, size := range []int{10, 300} {
+		// The generator assigns different parents at each size. Keep each
+		// history independent and exclude the VM supervisor's periodic reads.
+		f := bootstrapFixture(t)
+		f.engine.Close()
 		seedBootstrapHistory(t, f, size, size*10, size*3)
 		for n, query := range queries {
 			before := f.engine.Store.ReadQueryCount()

@@ -70,9 +70,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Rust also validates input and question payloads and controls the
   receipt transitions for delivery, steering, rejection, cancellation, pause,
   blocking, resumption and completion. GPUI shares these rules.
-  The native library shares the web client’s locked JSON decoder. The Go adapter
-  links it into the existing process and owns persistence, authorization,
-  cancellation and timers.
+  A single Rust write transaction checks the caller’s current grant, the
+  receipt and transcript identities, queue capacity and attachment metadata.
+  It stores the receipt and clears the stop flag together. Only a fresh
+  commit wakes the worker. A retry returns the saved receipt without
+  starting work again. The Go host manages cancellation and worker timers.
 - Rust builds tool activities and file deliveries from the same events during
   streaming and history restoration. It limits new provider threads and side
   conversations to a bounded dialogue. SQLite reads the boundary and dialogue
@@ -175,7 +177,15 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Shift+Enter inserts a newline and Ctrl+Enter or Cmd+Enter queues a message.
   Selected files stay in the conversation draft until submission. The client
   uploads them before sending the message, which can contain files alone.
-  Retrying an unchanged draft reuses its message ID and confirmed uploads.
+  Both clients keep regular text drafts in the tab, scoped to the current
+  account and conversation. Up and Down recall earlier instructions. Private
+  recall uses only the current socket’s in-memory history. Side questions
+  never enter the saved draft.
+  The Rust outbox keeps regular submissions in browser storage until the
+  server confirms both the conversation and receipt ID. Lost responses use
+  the worker retry intervals with the same ID, text, mode and uploaded file
+  references. Explicit rejections remain available for manual retry. A
+  stale tab cannot replay a submission under a different signed-in account.
   Users can cancel queued messages, download attachments and answer or
   dismiss questions. Free-text answers use a separate draft for each question.
   Regular chats support pinning, rename, branching, edited prompts, model
@@ -309,7 +319,7 @@ same Rust forms in both clients. The optional local Monaco editor handles
 pool YAML and source previews. A plain text area remains available during
 loading or if the editor cannot start.
 Use the full UI for advanced administration.
-The Go host still runs the network listener, GraphQL, storage, providers, worker supervision
+The Go host still runs the network listener, GraphQL, parts of storage, providers, worker supervision
 and remote execution. Removing the classic client requires matching its remaining
 workflows, including keyboard use, mobile layout and English localization.
 

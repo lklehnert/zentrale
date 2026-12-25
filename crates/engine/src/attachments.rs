@@ -150,6 +150,7 @@ mod tests {
     use super::*;
     #[test]
     fn exact_boundaries_and_partial_batches() {
+        assert_eq!(check([0, MAX_FILE]), Limit::Allowed);
         assert_eq!(check([0; MAX_FILES]), Limit::Allowed);
         assert_eq!(check([0; MAX_FILES + 1]), Limit::Count);
         assert_eq!(check([0, -1]), Limit::File);

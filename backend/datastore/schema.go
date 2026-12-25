@@ -33,11 +33,10 @@ type schemaPlan struct {
 	Tables                                    []string
 	DescribeModels, SearchModels, CheckModels string
 	Choice, MemoryReceipt                     string
-	Routes                                    map[string]string
+	Routes, Writes                            map[string]string
 }
 
-// The plan is constant across all connections. There is no native call or
-// JSON parsing on the database read/write path.
+// Prepare the shared statement catalog once for all host connections.
 var layout = func() schemaPlan {
 	raw := C.zentrale_storage()
 	defer C.zentrale_free(raw)

@@ -3,7 +3,6 @@ package agent
 import (
 	"database/sql"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -39,84 +38,45 @@ func (engine *Engine) SubmitInput(agentID, id, text, mode string) (domain.AgentI
 }
 
 func (engine *Engine) SubmitInputWithAttachments(agentID, id, text, mode string, attachmentIDs []string) (domain.AgentInput, error) {
+	return engine.submitInput("", agentID, id, text, mode, attachmentIDs)
+}
+
+// A browser submission carries the authenticated account into the write
+// transaction. Trusted internal callers have no browser session.
+func (engine *Engine) SubmitUserInput(user, agentID, id, text, mode string, attachmentIDs []string) (domain.AgentInput, error) {
+	if user == "" {
+		return domain.AgentInput{}, errors.New("authentication required")
+	}
+	return engine.submitInput(user, agentID, id, text, mode, attachmentIDs)
+}
+
+func (engine *Engine) submitInput(actor, agentID, id, text, mode string, attachmentIDs []string) (domain.AgentInput, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if engine.agentRemoving(agentID) {
 		return domain.AgentInput{}, errAgentRemoving
 	}
-
-	status, err := admitInput(id, mode, text, len(attachmentIDs))
-	if err != nil {
-		return domain.AgentInput{}, err
-	}
-	var previous domain.AgentInput
-	err = engine.Store.Load("agent_input", id, &previous)
-	if err == nil {
-		if previous.AgentID != agentID || previous.Text != text || previous.Mode != mode || !slices.Equal(previous.AttachmentIDs, attachmentIDs) {
-			return domain.AgentInput{}, errors.New("receipt ID already belongs to another input")
-		}
-
-		return previous, nil
-	}
-
-	if !errors.Is(err, sql.ErrNoRows) {
-		return previous, err
-	}
-
-	if strings.HasPrefix(id, shortChatEmailInputPrefix) {
-		return previous, errors.New("invalid receipt ID")
-	}
-
-	if err := engine.ctx.Err(); err != nil {
-		return previous, err
-	}
-
 	var record domain.Agent
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {
-		return previous, err
+		return domain.AgentInput{}, err
 	}
-
-	if record.Role != "main" || record.ParentID != "" {
-		return previous, errors.New("this agent is retained as chat history")
+	// A browser can recover an existing receipt during maintenance, but no
+	// new work may be queued after shutdown or while a machine is moving.
+	blocked := engine.ctx.Err()
+	if blocked == nil {
+		blocked = engine.projectEnvironmentAvailable(record.ProjectID)
 	}
-	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
-		return previous, err
+	input, fresh, err := engine.Store.Enqueue(actor, domain.AgentInput{
+		ID: id, AgentID: agentID, ProjectID: record.ProjectID, Text: text, Mode: mode,
+		AttachmentIDs: attachmentIDs, CreatedAt: time.Now().UTC(),
+	}, blocked == nil)
+	if err != nil && blocked != nil {
+		return input, blocked
 	}
-	attachments, err := engine.inputAttachments(record, attachmentIDs)
-	if err != nil {
-		return previous, err
+	if err == nil && fresh {
+		engine.wakeAcceptedInput(record, input)
 	}
-
-	inputs, err := engine.Store.AgentInputs(agentID)
-	if err != nil {
-		return previous, err
-	}
-
-	if len(inputs) >= queueCapacity {
-		return previous, errors.New("message queue is full (100 pending messages)")
-	}
-
-	input := domain.AgentInput{
-		ID:            id,
-		AgentID:       agentID,
-		ProjectID:     record.ProjectID,
-		Text:          text,
-		AttachmentIDs: append([]string(nil), attachmentIDs...),
-		Attachments:   attachments,
-
-		Mode:      mode,
-		Status:    status,
-		CreatedAt: time.Now().UTC(),
-	}
-	if err := engine.Store.SaveResources([]datastore.ResourceWrite{
-		agentInputWrite(agentID, input),
-		agentStopWrite(agentID, false),
-	}); err != nil {
-		return input, err
-	}
-
-	engine.wakeAcceptedInput(record, input)
-	return input, nil
+	return input, err
 }
 
 // Caller holds configMu. A durable receipt can always be resumed or recovered,

@@ -10,10 +10,7 @@ typedef struct { Delivery delivery; bool resume, continuation; uint32_t delay_se
 typedef enum { Deliver, Steer, Rejected, Complete, Interrupt, Pause, Block, Resume, Cancel, CancelGoal } InputEvent;
 typedef struct { const char *ptr; size_t len; } Text;
 typedef struct { Text status; bool delivered, awaiting; } Update;
-typedef struct { Text status, error; } Admission;
 bool zentrale_valid_id(_GoString_);
-size_t zentrale_queue_capacity(void);
-Admission zentrale_admit(_GoString_ id, _GoString_ mode, _GoString_ prompt, size_t files);
 Text zentrale_answer(_GoString_ status, _GoString_ answer);
 Update zentrale_transition(_GoString_ status, bool delivered, bool awaiting, InputEvent event);
 Delivery zentrale_observe(Inbox *inbox, _GoString_ status, bool awaiting);
@@ -44,17 +41,7 @@ const (
 	cancelGoalInputs = C.CancelGoal
 )
 
-var queueCapacity = int(C.zentrale_queue_capacity())
-
 func validInputID(id string) bool { return bool(C.zentrale_valid_id(id)) }
-
-func admitInput(id, mode, text string, files int) (string, error) {
-	result := C.zentrale_admit(id, mode, text, C.size_t(files))
-	if result.error.len != 0 {
-		return "", errors.New(C.GoStringN(result.error.ptr, C.int(result.error.len)))
-	}
-	return C.GoStringN(result.status.ptr, C.int(result.status.len)), nil
-}
 
 func validateAnswer(status, answer string) error {
 	if e := C.zentrale_answer(status, answer); e.len != 0 {

@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -92,13 +90,6 @@ func (engine *Engine) claimSteeringInput(ctx context.Context, input *domain.Agen
 	}
 	if !transition(input, steerInput) {
 		return domain.Message{}, false, nil
-	}
-	var existing domain.Message
-	if err := engine.Store.Load("message", input.ID, &existing); !errors.Is(err, sql.ErrNoRows) {
-		if err == nil {
-			err = errors.New("this input ID already belongs to a message")
-		}
-		return domain.Message{}, false, err
 	}
 	// Preserve the original user message if the process dies after dispatch.
 	// Neither RPC I/O nor attachment preparation holds the configuration lock.

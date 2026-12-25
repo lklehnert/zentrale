@@ -34,21 +34,7 @@ func (i *Instance) Save(kind, id, parent string, value any) error {
 		return errors.New("resource kind and id are required")
 	}
 
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-
-	_, err = i.db.Exec(
-		`INSERT INTO `+tableFor(kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
-		kind,
-		id,
-		parent,
-		string(data),
-		resourceCreatedAt(),
-	)
-
-	return err
+	return writeResource(i.db, ResourceWrite{Kind: kind, ID: id, Parent: parent, Value: value})
 }
 
 func (i *Instance) Load(kind, id string, value any) error {

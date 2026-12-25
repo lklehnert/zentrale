@@ -52,21 +52,19 @@ func (instance *Instance) ChangeResources(writes []ResourceWrite, removals []Res
 	return tx.Commit()
 }
 
+func writeResource(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, write ResourceWrite) error {
+	data, err := json.Marshal(write.Value)
+	if err != nil {
+		return err
+	}
+	return changed(db.Exec(layout.Writes[tableFor(write.Kind)], write.Kind, write.ID, write.Parent, string(data), resourceCreatedAt()))
+}
+
 func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 	for _, write := range writes {
-		data, err := json.Marshal(write.Value)
-		if err != nil {
-			return err
-		}
-
-		if _, err := tx.Exec(
-			`INSERT INTO `+tableFor(write.Kind)+`(kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id`,
-			write.Kind,
-			write.ID,
-			write.Parent,
-			string(data),
-			resourceCreatedAt(),
-		); err != nil {
+		if err := writeResource(tx, write); err != nil {
 			return err
 		}
 	}
@@ -75,7 +73,7 @@ func writeResources(tx *sql.Tx, writes []ResourceWrite) error {
 
 func (instance *Instance) AgentInputs(agentID string) ([]domain.AgentInput, error) {
 	return queryResourceRows[domain.AgentInput](context.Background(), instance, `SELECT data FROM work_queue WHERE kind='agent_input' AND parent_id=?
-	    AND json_extract(data,'$.status') NOT IN ('completed','cancelled') ORDER BY created_at,id`, agentID)
+	    AND state NOT IN ('completed','cancelled') ORDER BY created_at,id`, agentID)
 }
 
 func (instance *Instance) RecoverableAgentInputs(agentID string) ([]domain.AgentInput, error) {

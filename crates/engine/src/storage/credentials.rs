@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zeroize::Zeroizing;
 
 const MISSING: &str =
@@ -149,11 +149,7 @@ pub fn verify_copy(db: &Connection, source: &Path, target: &Path) -> Result<()> 
     Ok(())
 }
 
-pub struct Store {
-    db: Connection,
-    path: Option<PathBuf>,
-    cipher: Option<Aes256Gcm>,
-}
+use super::Store;
 
 pub struct Resource<'a> {
     pub kind: &'a str,
@@ -214,10 +210,13 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(data) = encrypted {
             tx.execute("INSERT INTO credential_records VALUES (?,?) ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext",(name,data))?;
-            if !row.kind.is_empty() {
-                tx.execute(&format!("INSERT INTO {} (kind,id,parent_id,data,created_at) VALUES (?,?,?,?,?)
-                    ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,parent_id=excluded.parent_id",table(row.kind)),
-                    (row.kind,row.id,row.parent,row.data,row.created))?;
+            if !row.kind.is_empty()
+                && tx.execute(
+                    &super::save(table(row.kind)),
+                    (row.kind, row.id, row.parent, row.data, row.created),
+                )? != 1
+            {
+                return Err("resource identity changed".into());
             }
         } else {
             if !row.kind.is_empty() {
