@@ -56,6 +56,20 @@ or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
 
+## Models
+
+The configured default is available until the first release policy is
+saved. Administrators can select models from this endpoint's configured
+catalog. A release applies to every supported reasoning level. A personal
+default may only use a released model. The reviewer preference follows the
+conversation model at low effort unless overridden. The actual agent tool
+reviewer is still pending integration.
+
+Removing a model from the release list interrupts active requests. The queue
+records a blocked instruction so its owner can choose a different released
+model and resume without duplicating the user message. The browser test
+checks this with two models and two accounts.
+
 ## Temporary conversations and VPN
 
 A side question uses a bounded snapshot of the visible dialogue and runs

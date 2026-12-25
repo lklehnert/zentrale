@@ -2,11 +2,11 @@
 use super::*;
 use rusqlite::named_params;
 use std::sync::LazyLock;
-use zentrale_engine::{effort, storage};
+use zentrale_engine::storage;
 pub fn seed() -> &'static str {
     SQL["seed"].as_str().unwrap()
 }
-static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
+pub(super) static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
 pub fn sql(name: &str) -> &'static str {
     SQL["conversation"][name].as_str().unwrap()
 }
@@ -82,28 +82,13 @@ pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Re
     })?.collect::<rusqlite::Result<_>>()?)
 }
 
-fn models(a: &Value) -> Value {
-    let model = text(a, "modelId");
-    let provider = text(a, "providerId");
-    let choice = |review| {
-        let level = if review {
-            "approverReasoningLevel"
-        } else {
-            "reasoningLevel"
-        };
-        let effort = effort::resolve("openai", model, "", text(a, level), review);
-        json!({"modelId":model,"providerId":provider,"providerKind":"openai","reasoningLevel":effort,
-            "reasoningLevels":effort::inferred("openai",model).split_whitespace().collect::<Vec<_>>()})
-    };
-    json!({"main":choice(false),"approver":choice(true)})
-}
 fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
     let (a, permission, archived, workspace) =
         header(db, user, text(args, "id"), text(args, "legacy"))?;
     let id = text(&a, "id");
     let mut snapshot = json!({"permission":permission,"archived":archived,"workspaceName":workspace,
         "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources"),
-        "conversationModels":models(&a),"messages":messages(db,id,"",false)?});
+        "conversationModels":models::current(db,&a)?,"messages":messages(db,id,"",false)?});
     for (kind, key, fields, filter) in [
         (
             "agent_input",
@@ -130,6 +115,9 @@ fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
         )?;
         for entry in &mut list {
             *entry = project(entry, fields);
+            if kind == "agent_input" && entry["deliveredAt"].is_null() {
+                entry["deliveredAt"] = ZERO.into()
+            }
             if kind == "question" && entry["options"].is_null() {
                 entry["options"] = json!([])
             }
@@ -173,6 +161,17 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             admin(user)?;
             json!({"users":accounts::users(db)?})
         }
+        "modelPresetPolicy" => {
+            if args["personal"] != true {
+                admin(user)?
+            }
+            models::settings(db, caller)?
+        }
+        "modelProviders" => json!({query:models::providers(db)?}),
+        "models" => {
+            admin(user)?;
+            json!({query:models::catalog(db,args)?})
+        }
         "modelOptions" | "conversationModels" => {
             let agent = if query == "conversationModels" {
                 id
@@ -180,8 +179,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
                 text(args, "agentId")
             };
             let (a, ..) = header(db, caller, agent, "")?;
-            let models = models(&a);
-            json!({"conversationModels":models,"conversationModelPresets":[models["main"]],"modelProviders":[]})
+            models::options(db, &a)?
         }
         "agentRemovalBusy" | "placement" | "repositories" => {
             let (a, ..) = header(db, caller, id, "")?;
@@ -244,6 +242,11 @@ pub fn write(
     let get = |key| text(&args, key);
     let mut wake = None;
     let data = match query.as_str() {
+        "setModelPresetPolicy" => {
+            admin(user)?;
+            models::save(db, &args, None)?
+        }
+        "setPersonalModelDefaults" => models::save(db, &args, Some(caller))?,
         "updateShortChatMemory" => accounts::edit_memory(db, caller, &args)?,
         "deleteConversation" => {
             let agent = get("id");
@@ -300,14 +303,12 @@ pub fn write(
             s.clone()
         }
         "createConversation" => {
-            if !get("workspaceId").is_empty()
-                || !get("githubUrl").is_empty()
-                || !args["choice"].is_null()
-            {
+            if !get("workspaceId").is_empty() || !get("githubUrl").is_empty() {
                 return Err("Diese Konfiguration ist nicht verfügbar.".into());
             }
             let key = id()?;
-            let chat = json!({"id":key,"name":"New chat","chatOwnerId":caller,"projectId":"","role":"main","status":"idle","providerId":"native","modelId":runner.model(),"nativeEndpoint":runner.destination()});
+            let mut chat = json!({"id":key,"name":"New chat","chatOwnerId":caller,"projectId":"","role":"main","status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
+            models::defaults(db, caller, &mut chat, &args["choice"])?;
             db.query_row(
                 sql("create"),
                 params![key, "", chat, timestamp(db)?, caller, caller],
@@ -346,7 +347,7 @@ pub fn write(
             }
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
-            let ready = runner.allowed(user, &a);
+            let ready = runner.allowed(db, user, &a);
             let tx = store
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -376,7 +377,7 @@ pub fn write(
             }
             let resume = query == "resumeInputs";
             if resume {
-                runner.allowed(user, &a)?
+                runner.allowed(db, user, &a)?
             }
             turns::control(db, agent, &query, get("id"))?;
             if query != "cancelInput" {
@@ -422,30 +423,26 @@ pub fn write(
                     }
                 }
                 _ => {
-                    let choice = &args["choice"];
-                    if a["providerId"] != "native"
-                        || choice["modelId"] != a["modelId"]
-                        || choice["providerId"] != a["providerId"]
-                    {
-                        return Err("Unbekanntes Modell".into());
+                    if lifecycle::busy(db, agent)? {
+                        return Err("Die Unterhaltung läuft noch.".into());
                     }
-                    let review = get("role") == "approver";
-                    a[if review {
-                        "approverReasoningLevel"
-                    } else {
-                        "reasoningLevel"
-                    }] = effort::select(
-                        "openai",
-                        text(&a, "modelId"),
-                        "",
-                        text(choice, "reasoningLevel"),
-                        None,
-                        review,
-                    )?
-                    .into()
+                    if a["nativeEndpoint"] != runner.destination() {
+                        if a["providerId"]!="native" || a["modelId"]!="" || db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM transcript WHERE parent_id=?1 UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1)",
+                            [agent],|r|r.get::<_,bool>(0))?{
+                            return Err("Das ursprüngliche Modell ist nicht verbunden.".into())
+                        }
+                        a["nativeEndpoint"] = runner.destination().into();
+                    }
+                    models::assign(db, &mut a, &args["choice"], get("role") == "approver")?
                 }
             }
-            db.execute("UPDATE conversations SET data=json_patch(data,?1) WHERE kind='agent' AND id=?2 AND owner_id=?3",params![a,agent,caller])?;
+            db.execute(
+                "UPDATE conversations SET data=CASE WHEN json_type(data,'$.summary') IS NULL
+                THEN ?1 ELSE json_set(?1,'$.summary',data->'summary') END
+                WHERE kind='agent' AND id=?2 AND owner_id=?3",
+                params![a, agent, caller],
+            )?;
             json!(true)
         }
         _ => return Err("Diese Funktion ist im Rust-Server noch nicht verfügbar.".into()),

@@ -3,6 +3,7 @@ mod accounts;
 mod chat;
 mod files;
 mod lifecycle;
+mod models;
 mod temporary;
 mod turns;
 mod vpn;
@@ -121,6 +122,7 @@ struct Service {
     root: PathBuf,
     origin: String,
     changed: watch::Sender<()>,
+    permissions: watch::Sender<()>,
     live: broadcast::Sender<(String, String)>,
     turns: turns::Runner,
 }
@@ -179,15 +181,17 @@ async fn api(
         let app=app.clone();
         move ||{
             let mut store=app.store()?;
-            let user=app.account(&store.db,&token)?;
             if req.query=="status" {
                 let setup=!store.db.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?;
-                return Ok((json!({"status":{"needsSetup":setup,"oidc":false,"authenticated":user.is_some(),"user":user}}),None));
+                let user=app.account(&store.db,&token)?;
+                let status=json!({"needsSetup":setup,"oidc":false,"authenticated":user.is_some(),"user":user});
+                return Ok((json!({"status":status}),None));
             }
-            let user=user.ok_or(Error::Session)?;
-            if headers.get("x-zentrale-account").is_some_and(|id|id!=text(&user,"id")) {return Err(Error::Session)}
+            let user=app.require(&store.db,&headers)?;
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
+            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser");
             let result=chat::write(&mut store,&user,req,&app.turns)?;
+            if permissions{app.permissions.send_replace(());}
             app.changed.send_replace(());
             Ok(result)
         }
@@ -464,6 +468,8 @@ async fn main() -> database::Result<()> {
             .try_into()
             .map_err(|_| "invalid session key")?,
     );
+    let turns = turns::Runner::new()?;
+    models::install(&mut store.db, &turns)?;
     let app = Arc::new(Service {
         store: Mutex::new(store),
         key,
@@ -471,8 +477,9 @@ async fn main() -> database::Result<()> {
         root,
         origin: origin.trim_end_matches('/').to_owned(),
         changed: watch::channel(()).0,
+        permissions: watch::channel(()).0,
         live: broadcast::channel(128).0,
-        turns: turns::Runner::new()?,
+        turns,
     });
     let router = Router::new()
         .route("/api", post(api))

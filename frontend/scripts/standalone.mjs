@@ -102,6 +102,7 @@ async function start() {
       PATH: process.env.PATH,
       ZENTRALE_API_KEY_FILE: key,
       ZENTRALE_MODEL: "fixture",
+      ZENTRALE_MODELS: "gpt-5.3-fixture,other",
       ZENTRALE_CHAT_URL:
         "http://127.0.0.1:" + provider.address().port + "/v1/chat/completions",
     },
@@ -211,6 +212,70 @@ try {
   await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
   const id = page.url().split("/").at(-1);
   const chat = async () => (await api("conversation", { id })).conversation;
+  const model = {
+    providerId: "native",
+    modelId: "fixture",
+    reasoningLevel: "default",
+  };
+  const secondModel = {
+    ...model,
+    modelId: "gpt-5.3-fixture",
+    reasoningLevel: "medium",
+  };
+  const presets = async () =>
+    (await api("modelPresetPolicy")).modelPresetPolicy;
+  const choose = (choice, role = "main") => ({ agentId: id, choice, role });
+  expect((await presets()).defaults.main).toMatchObject(model);
+  expect((await chat()).conversationModels.main).toMatchObject(model);
+  expect((await chat()).conversationModels.approver.reasoningLevel).toBe("low");
+  expect((await call("setConversationModel", choose(secondModel))).ok()).toBe(
+    false,
+  );
+  expect(
+    (await api("models", { providerId: "native", search: "5.3" })).models.map(
+      (m) => m.id,
+    ),
+  ).toEqual([secondModel.modelId]);
+  const policy = {
+    revision: 0,
+    defaults: { main: model },
+    presets: [model, secondModel],
+  };
+  expect(
+    (await api("setModelPresetPolicy", policy)).setModelPresetPolicy.revision,
+  ).toBe(1);
+  expect((await call("setModelPresetPolicy", policy)).ok()).toBe(false);
+  expect(
+    (
+      await call("setModelPresetPolicy", {
+        ...policy,
+        revision: 1,
+        presets: [{ ...model, modelId: "unknown" }],
+      })
+    ).ok(),
+  ).toBe(false);
+  await api(
+    "setConversationModel",
+    choose({ ...secondModel, reasoningLevel: "high" }),
+  );
+  expect((await chat()).conversationModels.approver).toMatchObject({
+    ...secondModel,
+    reasoningLevel: "low",
+  });
+  await api(
+    "setConversationModel",
+    choose({ ...model, reasoningLevel: "medium" }, "approver"),
+  );
+  expect((await chat()).conversationModels.approver.modelId).toBe(
+    model.modelId,
+  );
+  await api(
+    "setConversationModel",
+    choose({ providerId: "", modelId: "", reasoningLevel: "" }, "approver"),
+  );
+  expect((await chat()).conversationModels.approver.modelId).toBe(
+    secondModel.modelId,
+  );
   const draft = page.locator("#draft");
   await expect(draft).toBeVisible();
   await draft.fill("meine erste Nachricht");
@@ -230,6 +295,10 @@ try {
     .toBe("Erster Teil und zweiter Teil");
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
+  expect(requests[1]).toMatchObject({
+    model: secondModel.modelId,
+    reasoning_effort: "high",
+  });
   const receipt = (await chat()).messages[1].id;
   const input = {
     agentId: id,
@@ -470,6 +539,47 @@ try {
   expect((await context.request.get(download.replace(id, changed))).ok()).toBe(
     false,
   );
+  const sensitive = (await api("createConversation", { choice: secondModel }))
+    .createConversation.id;
+  const revoke = {
+    ...input,
+    agentId: sensitive,
+    id: "before-revocation",
+    text: "warten",
+  };
+  const former = requests.length;
+  await api("submitInput", revoke);
+  await expect.poll(() => requests.length).toBe(former + 1);
+  await api("setModelPresetPolicy", {
+    ...policy,
+    revision: 1,
+    presets: [model],
+  });
+  const suspended = async () =>
+    (await api("conversation", { id: sensitive })).conversation;
+  await expect
+    .poll(async () => (await suspended()).agentInputs[0]?.status)
+    .toBe("blocked");
+  expect((await suspended()).messages).toHaveLength(1);
+  expect((await call("resumeInputs", { agentId: sensitive })).ok()).toBe(false);
+  expect((await call("submitInput", { ...revoke, id: "forbidden" })).ok()).toBe(
+    false,
+  );
+  expect(requests.length).toBe(former + 1);
+  await api("setModelPresetPolicy", { ...policy, revision: 2 });
+  await api("setConversationModel", {
+    agentId: sensitive,
+    choice: model,
+    role: "main",
+  });
+  await api("resumeInputs", { agentId: sensitive });
+  await expect
+    .poll(async () => (await suspended()).messages.length, { timeout: 10000 })
+    .toBe(2);
+  expect(requests.at(-1).model).toBe(model.modelId);
+  expect(
+    (await suspended()).messages.filter((m) => m.role === "user"),
+  ).toHaveLength(1);
   const other = await api("saveUser", {
     input: {
       username: "bob",
@@ -509,6 +619,23 @@ try {
   expect((await call("conversation", { id })).status()).toBe(400);
   expect((await call("users")).status()).toBe(400);
   expect((await call("submitInput", input)).status()).toBe(400);
+  expect(
+    (await call("setModelPresetPolicy", { ...policy, revision: 1 })).ok(),
+  ).toBe(false);
+  expect(
+    (
+      await call("setPersonalModelDefaults", {
+        defaults: { main: { ...model, modelId: "other" } },
+      })
+    ).ok(),
+  ).toBe(false);
+  await api("setPersonalModelDefaults", {
+    defaults: { main: { ...secondModel, reasoningLevel: "low" } },
+  });
+  const personal = (await api("createConversation")).createConversation.id;
+  expect(
+    (await api("conversationModels", { id: personal })).conversationModels.main,
+  ).toMatchObject({ ...secondModel, reasoningLevel: "low" });
   expect(errors).toEqual([]);
   console.log(
     "native migration, GPUI, sessions, streaming, retry, steering, restart and access checks passed",

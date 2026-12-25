@@ -25,7 +25,10 @@ Preserve the Host and Origin headers and WebSocket upgrades.
 
 For actual replies, set `ZENTRALE_CHAT_URL` to the complete HTTPS Chat
 Completions endpoint and `ZENTRALE_MODEL` to its model ID before creating a
-chat. Use `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
+chat. Additional model IDs from the same endpoint can be made available
+for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
+can select released models and adjust reasoning per conversation. Use
+`ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
 The local test fixture also accepts a loopback HTTP endpoint. This connection
 is ordinary provider inference. It offers no TEE assurance.
 

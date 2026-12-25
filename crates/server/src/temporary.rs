@@ -27,15 +27,17 @@ impl Access {
         if permission != "owner" || archived {
             return Err(chat::GONE.into());
         }
-        app.turns.allowed(&user, &a)?;
+        app.turns.allowed(db, &user, &a)?;
         Ok(Some(a))
     }
-    async fn validate(self: &Arc<Self>, app: &App, vpn: bool) -> Result<()> {
-        let (app, a) = (app.clone(), self.clone());
+    async fn validate(self: &Arc<Self>, app: &App, vpn: bool, model: &str) -> Result<()> {
+        let (app, a, model) = (app.clone(), self.clone(), model.to_owned());
         blocking(move || {
             let state = app.store()?;
             let chat = a.check(&app, &state.db)?;
-            if chat.is_some_and(|agent| (agent["requireVpn"] == true) != vpn) {
+            if chat.is_some_and(|agent| {
+                (agent["requireVpn"] == true) != vpn || agent["modelId"] != model
+            }) {
                 return Err(Error::Session);
             }
             Ok(())
@@ -82,7 +84,7 @@ pub async fn connect(
                         .map(|m| json!({"role":m["role"],"content":m["content"][0]["text"]})),
                 );
                 Session::new(
-                    app.turns.model(),
+                    text(&agent, "modelId"),
                     text(&agent, "reasoningLevel"),
                     history,
                     agent["requireVpn"] == true,
@@ -249,10 +251,10 @@ impl Session {
         send(socket, self.ready().to_string()).await?;
         loop {
             tokio::select! {
-                _=changes.changed()=>access.validate(app,self.vpn).await?,
+                _=changes.changed()=>access.validate(app,self.vpn,&self.model).await?,
                 _=check.tick()=>{
                     if activity.elapsed()>=Duration::from_secs(1800){break}
-                    access.validate(app,self.vpn).await?;
+                    access.validate(app,self.vpn,&self.model).await?;
                     if self.vpn && !vpn::available(self.private).await{break}
                     socket.send(Message::Ping(Bytes::new())).await.map_err(|_|Error::Session)?;
                 }
@@ -266,7 +268,7 @@ impl Session {
                     activity=Instant::now();
                     let frame:Value=serde_json::from_str(&raw).map_err(|_|Error::Session)?;
                     if self.private&&text(&frame,"type")=="activity"{continue}
-                    access.validate(app,self.vpn).await?;
+                    access.validate(app,self.vpn,&self.model).await?;
                     if self.vpn && !vpn::available(self.private).await{break}
                     let prior=self.active.clone();
                     match self.accept(frame)?{
@@ -316,7 +318,7 @@ impl Session {
                 }
                 result=async{active.as_mut().unwrap().await},if active.is_some()=>{
                     active=None;
-                    access.validate(app,self.vpn).await?;
+                    access.validate(app,self.vpn,&self.model).await?;
                     let reply=result?;
                     let end=self.finish(reply.as_ref().map(|r|text(r,"text")));
                     send(socket,end.to_string()).await?;

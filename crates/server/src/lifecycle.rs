@@ -52,12 +52,12 @@ pub fn branch(
     let cut = text(args, "message");
     let edit = args["text"].as_str();
     if edit.is_some() {
-        runner.allowed(user, &agent)?;
+        runner.allowed(&tx, user, &agent)?;
     }
     let branch = id()?;
     let mut new = chat::project(
         &agent,
-        "providerId modelId nativeEndpoint requireVpn reasoningLevel approverReasoningLevel branchRootId",
+        "providerId modelId nativeEndpoint requireVpn reasoningLevel approverModelId approverReasoningLevel branchRootId",
     );
     let name = format!(
         "{} · Zweig",

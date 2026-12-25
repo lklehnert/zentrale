@@ -72,19 +72,18 @@ impl Runner {
     pub fn model(&self) -> &str {
         &self.model
     }
-    pub fn allowed(&self, user: &Value, agent: &Value) -> Result<()> {
+    pub fn allowed(&self, db: &Connection, user: &Value, agent: &Value) -> Result<()> {
         if agent["requireVpn"] == true && self.vpn.is_none() {
             return Err("Kein bestätigter VPN-Tunnel verfügbar.".into());
         }
         self.account_allowed(user)?;
         if agent["providerId"] != "native"
             || agent["nativeEndpoint"] != self.fingerprint
-            || agent["modelId"] != self.model
             || agent["chatOwnerId"] != user["id"]
         {
             return Err("Das ursprüngliche Modell ist nicht verbunden.".into());
         }
-        Ok(())
+        models::available(db, agent)
     }
     pub fn account_allowed(&self, user: &Value) -> Result<()> {
         if user["disabled"] == true
@@ -128,8 +127,11 @@ pub fn wake(app: App, agent: String, interrupt: bool) {
         loop {
             let generation = *signals.borrow_and_update();
             let result = run(&app, &agent, generation, &mut signals).await;
-            if result.is_err() {
-                eprintln!("unable to process an instruction");
+            if let Err(cause) = &result {
+                let (app, agent, reason) = (app.clone(), agent.clone(), cause.message());
+                if blocking(move || block(&app, &agent, reason)).await.is_err() {
+                    eprintln!("unable to record a blocked instruction")
+                }
             }
             let mut slots = app.turns.slots.lock().unwrap();
             if result.is_ok_and(|more| more) || signals.has_changed().unwrap_or(false) {
@@ -177,13 +179,42 @@ impl Completion {
         Self { body, vpn, private }
     }
 }
+fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {
+    let (a, user) = db
+        .query_row(
+            "SELECT a.data,json_object('id',u.id,'monthlyCostLimit',u.monthly_cost_limit,
+           'monthlyTokenLimit',u.monthly_token_limit)
+         FROM active_conversations a JOIN users u ON a.owner_id=u.id AND NOT u.disabled
+         WHERE a.id=? AND a.parent_id=''",
+            [agent],
+            |r| Ok((r.get::<_, Value>(0)?, r.get::<_, Value>(1)?)),
+        )
+        .optional()?
+        .ok_or(chat::GONE)?;
+    app.turns.allowed(db, &user, &a)?;
+    Ok(a)
+}
+
+fn block(app: &Service, agent: &str, reason: &str) -> Result<()> {
+    let mut store = app.store()?;
+    let tx = store.db.transaction()?;
+    if tx.execute(
+        "UPDATE work_queue SET data=json_set(data,'$.status','blocked')
+        WHERE parent_id=? AND kind='agent_input' AND recoverable",
+        [agent],
+    )? > 0
+    {
+        status(&tx, agent, "error", reason)?;
+        tx.commit()?;
+        app.changed.send_replace(());
+    }
+    Ok(())
+}
+
 fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     let mut guard = app.store()?;
     let tx = guard.db.transaction()?;
-    let Some((a,user))=tx.query_row("SELECT a.data,json_object('id',u.id,'monthlyCostLimit',u.monthly_cost_limit,'monthlyTokenLimit',u.monthly_token_limit)
-        FROM active_conversations a JOIN users u ON a.owner_id=u.id AND NOT u.disabled WHERE a.id=? AND a.parent_id=''",[agent],
-        |r|Ok((r.get::<_,Value>(0)?,r.get::<_,Value>(1)?))).optional()? else{return Ok(None)};
-    app.turns.allowed(&user, &a)?;
+    let a = authorized(app, &tx, agent)?;
     let active = |db: &Connection| {
         db.query_row("SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=? AND kind='agent_input' AND state='active')",[agent],|r|r.get::<_,bool>(0))
     };
@@ -240,7 +271,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         )
         .optional()?
         .unwrap_or_default();
-    let memory = accounts::memory(&tx, text(&user, "id"))?;
+    let memory = accounts::memory(&tx, text(&a, "chatOwnerId"))?;
     if memory["enabled"] == true
         && let Some(recalled) = zentrale_engine::memory::recall(&memory["entries"].to_string(), 0)
             .filter(|s| !s.is_empty())
@@ -252,7 +283,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     }
     history.reverse();
     let body = Completion::new(
-        app.turns.model(),
+        text(&a, "modelId"),
         text(&a, "reasoningLevel"),
         history,
         a["requireVpn"] == true,
@@ -270,6 +301,7 @@ async fn run(
     generation: u64,
     signals: &mut watch::Receiver<u64>,
 ) -> Result<bool> {
+    let mut permissions = app.permissions.subscribe();
     let Some(body) = blocking({
         let (app, agent) = (app.clone(), agent.to_owned());
         move || prepare(&app, &agent)
@@ -294,36 +326,72 @@ async fn run(
         tokio::pin!(request);
         loop {
             tokio::select! {
-                result=&mut request=>break result,
-                _=signals.changed()=>if *signals.borrow()!=generation{break Err(Error::Session)}
+                biased;
+                _=signals.changed()=>if *signals.borrow()!=generation{break Ok(None)},
+                _=permissions.changed()=>{
+                    let(app,agent)=(app.clone(),agent.to_owned());
+                    if let Err(cause)=blocking(move ||authorized(&app,&app.store()?.db,&agent)).await {
+                        break Err(cause)
+                    }
+                }
+                result=&mut request=>break result.map(Some),
             }
         }
     };
-    let Ok(result) = result else {
+    let Ok(Some(reply)) = result else {
         publish(app, agent, &response, "", "cancelled");
-        return Ok(true);
+        return result.map(|_| true);
     };
     let (app, agent) = (app.clone(), agent.to_string());
-    blocking(move||{
-        let mut store=app.store()?;
-        let tx=store.db.transaction()?;
-        let ok=tx.query_row("SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='active') AND NOT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='pending')",[&agent],|r|r.get::<_,bool>(0))?;
-        if !ok{publish(&app,&agent,&response,"","cancelled");return Ok(true)}
-        let complete=result.is_some();
-        if let Some(reply)=result{
-            let at=timestamp(&tx)?;
-            let message=json!({"id":response,"agentId":agent,"role":"assistant","content":reply["text"],"createdAt":iso(&at)});
-            tx.execute("INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",params![response,agent,message,at])?;
-            status(&tx,&agent,"idle","")?;
-        }else{
-            status(&tx,&agent,"error","Das Modell hat keine vollständige Antwort geliefert. Bitte erneut versuchen.")?;
-        }
-        tx.execute("UPDATE work_queue SET data=json_set(data,'$.status',?) WHERE parent_id=? AND kind='agent_input' AND state='active'",[if complete{"completed"}else{"blocked"},&agent])?;
-        tx.commit()?;
-        app.changed.send_replace(());
-        publish(&app,&agent,&response,"","done");
-        Ok(complete)
-    }).await
+    blocking(move || {
+        let complete = finish(&app, &agent, &response, reply);
+        publish(
+            &app,
+            &agent,
+            &response,
+            "",
+            if matches!(complete, Ok(true)) {
+                "done"
+            } else {
+                "cancelled"
+            },
+        );
+        complete
+    })
+    .await
+}
+
+fn finish(app: &Service, agent: &str, response: &str, reply: Option<Value>) -> Result<bool> {
+    let mut store = app.store()?;
+    let tx = store.db.transaction()?;
+    let ready=tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='active')
+            AND NOT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='pending')",
+        [agent],|r|r.get::<_,bool>(0))?;
+    if !ready {
+        return Ok(false);
+    }
+    authorized(app, &tx, agent)?;
+    let Some(reply) = reply else {
+        return Err(
+            "Das Modell hat keine vollständige Antwort geliefert. Bitte erneut versuchen.".into(),
+        );
+    };
+    let at = timestamp(&tx)?;
+    let message = json!({"id":response,"agentId":agent,"role":"assistant","content":reply["text"],"createdAt":iso(&at)});
+    tx.execute(
+        "INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",
+        params![response, agent, message, at],
+    )?;
+    status(&tx, agent, "idle", "")?;
+    tx.execute(
+        "UPDATE work_queue SET data=json_set(data,'$.status','completed')
+        WHERE parent_id=? AND kind='agent_input' AND state='active'",
+        [agent],
+    )?;
+    tx.commit()?;
+    app.changed.send_replace(());
+    Ok(true)
 }
 fn publish(app: &Service, agent: &str, id: &str, body: &str, state: &str) {
     let frame = json!({"id":id,"agentId":agent,"text":body,"revision":body.len(),"snapshot":true,"status":state});
