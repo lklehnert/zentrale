@@ -116,7 +116,10 @@ func TestVSCodeWorkbenchInsideMicroVMLive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	project, err := engine.SaveProject(domain.Project{
+	if err := engine.Store.Save("project", projectID, "", domain.Project{ID: projectID}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := engine.UpdateWorkspace(t.Context(), domain.Project{
 		ID:        projectID,
 		Name:      "VS Code Fedora MicroVM",
 		Directory: workspace,

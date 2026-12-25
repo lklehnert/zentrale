@@ -33,7 +33,15 @@ type Dialog =
       };
     }
   | { mode: "model-policy" | "provider-login"; value: { id: string } }
-  | { mode: "git-choice"; value: { id: string; repositoryId?: string } }
+  | {
+      mode: "workspace";
+      value: { project: Project; title: string; keys: boolean };
+    }
+  | { mode: "connect-source"; value: { projectId: string } }
+  | {
+      mode: "source";
+      value: { input: Record<string, unknown>; sshKeys: unknown[] };
+    }
   | { mode: "git-connect" | "git-configure"; value: GitConnection }
   | {
       mode: "review";
@@ -46,7 +54,7 @@ type Dialog =
   | { mode: "key"; value: { action: string; personal: boolean; key?: unknown } }
   | { mode: "pool"; value: { id?: string; personal: boolean } }
   | { mode: "machine"; value: { id?: string; owner?: string } }
-  | { mode: "archive"; value: Project }
+  | { mode: "archive" | "move"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {
       mode:
@@ -147,15 +155,18 @@ export function RustDialog({
         onKeyDown={(event) => event.stopPropagation()}
         onClose={(event) => {
           const dialog = event.currentTarget;
-          if (dialog.open || dialog.hasAttribute("data-loading")) return;
+          if (
+            dialog.open ||
+            dialog.hasAttribute("data-loading") ||
+            dialog.hasAttribute("data-parent")
+          )
+            return;
           if (mode !== "authenticate" && dialog.returnValue === "saved")
             api.invalidateQueries();
           if (trigger)
             document.getElementById(trigger)?.focus({ preventScroll: true });
           onClose(
-            mode === "model-choice" ||
-              mode === "git-choice" ||
-              mode === "review"
+            mode === "model-choice" || mode === "review"
               ? dialog.returnValue || undefined
               : dialog.dataset.savedId,
           );

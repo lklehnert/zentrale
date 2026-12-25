@@ -75,6 +75,7 @@ pub fn panel_reply(frame: &str) {
 }
 #[wasm_bindgen]
 pub fn close_panel() {
+    crate::forms::panel().set_onclose(None);
     crate::forms::close();
     SEND.set(None);
 }

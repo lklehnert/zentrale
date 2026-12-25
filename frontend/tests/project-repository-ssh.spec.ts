@@ -41,7 +41,9 @@ test("project settings save a direct SSH repository and let users generate a rep
   const projectName = `SSH project ${repositoryKey.id}`;
   const { saveProject: project } = await query(
     "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
-    { input: { name: projectName, machineIds: [machine.id] } },
+    {
+      input: { id: "git-history", name: projectName, machineIds: [machine.id] },
+    },
   );
 
   await page.goto("/#/projects");
@@ -72,11 +74,8 @@ test("project settings save a direct SSH repository and let users generate a rep
     .getByLabel("Checkout-Verzeichnisse (optional)")
     .fill("scripts/\neval");
   const keySelect = () =>
-    dialog
-      .getByRole("button", { name: "SSH-Schlüssel" })
-      .and(dialog.locator('[data-slot="select-trigger"]'));
-  await keySelect().click();
-  await page.getByRole("option", { name: keyName, exact: true }).click();
+    dialog.getByRole("combobox", { name: "SSH-Schlüssel", exact: true });
+  await keySelect().selectOption({ label: keyName });
   const save = () =>
     dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await save();
@@ -96,13 +95,15 @@ test("project settings save a direct SSH repository and let users generate a rep
   await expect(
     dialog.getByLabel("Checkout-Verzeichnisse (optional)"),
   ).toHaveValue("scripts\neval");
-  await expect(keySelect()).toContainText(keyName);
+  await expect(keySelect().locator("option:checked")).toContainText(keyName);
   const secondURL = "ssh://git@git.example.test:2222/team/repository.git";
   await dialog.getByLabel("Repository-SSH-URL").fill(secondURL);
   await dialog
     .getByRole("button", { name: "Neuen SSH-Schlüssel erzeugen", exact: true })
     .click();
-  await expect(keySelect()).toContainText(/^Schlüssel \d+$/);
+  await expect(keySelect().locator("option:checked")).toContainText(
+    /^Schlüssel \d+$/,
+  );
   await expect(
     dialog.getByRole("button", {
       name: "Öffentlichen Schlüssel kopieren",

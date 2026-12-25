@@ -365,9 +365,8 @@ extern "C" fn zentrale_check(kind: Text, data: Text) -> *mut c_char {
         }
         let v = serde_json::from_str(data).map_err(|e| e.to_string())?;
         match kind {
-            "machine" => config::machine(&v, true),
-            "member" => config::machine(&v, false),
-            "sandbox" => config::sandbox(&v),
+            "machine" | "member" => config::machine(&v, kind == "machine").map_err(|(_, why)| why),
+            "sandbox" => config::sandbox(&v).map_err(|(_, why)| why),
             "pool" => config::pool(&v),
             "storage" => config::storage(&v),
             _ => Err("unknown configuration check".into()),

@@ -101,7 +101,7 @@ func run() error {
 	}
 	defer engine.Close()
 	engineReady := time.Now()
-	configureSyntheticSSHFixtures(engine)
+	configureSyntheticSSHFixtures(engine, *dbPath)
 
 	api := &webapi.Server{
 		VPN:          tunnel,

@@ -40,7 +40,6 @@ export const english: Record<string, string> = {
   "Projekt · Schreibgeschützt": "Project · Read-only",
   Zugriff: "Access",
   "Nur lesen": "Read-only",
-  Schreiben: "Can edit",
   "Der Eigentümer der Fernmaschine muss den Host-Schlüssel bestätigen.":
     "The remote machine owner must confirm the host key.",
   "Projekt umziehen": "Move project",
@@ -59,12 +58,9 @@ export const english: Record<string, string> = {
   "Zentrale setzt die VMs des Projekts zurück.":
     "Zentrale is resetting the project VMs.",
   "Zur Projektübersicht": "Back to projects",
-  "Umzug starten": "Start move",
   "Umzug fortsetzen": "Resume move",
   "Projektdaten werden übertragen …": "Transferring project data …",
   "Altes Setup wird bereinigt …": "Cleaning up the old setup …",
-  "Zentrale überträgt den Arbeitsbereich samt Git-Daten und verwaltetem Projektspeicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe vorher die Editoren und Terminals des Projekts.":
-    "Zentrale transfers the workspace, Git data, and managed project storage. After verifying the transfer, Zentrale cleans up the old setup. A fresh VM starts on demand at the destination. Zentrale stops active conversations and jobs. Close the project's editors and terminals before starting.",
   "Humanizer einrichten": "Configure Humanizer",
   "Modell auswählen": "Choose model",
   "Modal-Humanizer wird bereitgestellt …": "Deploying Modal Humanizer …",
@@ -79,9 +75,6 @@ export const english: Record<string, string> = {
   "Text umformulieren": "Rewrite text",
   "VM-Limit pro Start · {minutes} CPU-Minuten":
     "VM limit per boot · {minutes} CPU minutes",
-  "Checkout-Verzeichnisse (optional)": "Checkout directories (optional)",
-  "Ein Verzeichnis pro Zeile. Beim ersten Checkout werden diese Verzeichnisse und die Dateien auf oberster Ebene angelegt. Leer lassen für einen vollständigen Checkout.":
-    "Enter one directory per line. The initial checkout includes these directories and top-level files. Leave blank for a full checkout.",
   Befehle: "Commands",
   Befehlspalette: "Command palette",
   Aktionen: "Actions",
@@ -248,12 +241,7 @@ export const english: Record<string, string> = {
   "Stichprobe geprüft": "Sample checked",
   "{successful} von {checked} geprüften Rechnern bereit ({total} im Pool).":
     "{successful} of {checked} checked machines ready ({total} in the pool).",
-  "GPU-PCI-Geräte": "GPU PCI devices",
-  "Die Eigenschaft GPU aktiviert die automatische Erkennung, auch für NVIDIA ohne Root-Rechte. Explizite PCI-Adressen benötigen administrative VFIO-Freigabe und passende Gasttreiber.":
-    "The GPU property enables automatic discovery, including rootless NVIDIA access. Explicit PCI addresses require administrator-provided VFIO access and matching guest drivers.",
   "Pool-Schlüssel": "Pool key",
-  "Den Anmeldeschlüssel verwaltet die Zentrale automatisch. Hostschlüssel und CAs können unter known_hosts hinterlegt werden.":
-    "Zentrale manages the login key automatically. Host keys and CAs can be included under known_hosts.",
   "Den öffentlichen Pool-Schlüssel in ~/.ssh/authorized_keys der Pool-Mitglieder hinterlegen. Bei gemeinsamem Home genügt das einmal.":
     "Add the public pool key to ~/.ssh/authorized_keys on the pool members. With a shared home, this only needs to be done once.",
   "Prozessausgabe abrufen": "Read process output",
@@ -284,45 +272,18 @@ export const english: Record<string, string> = {
   "Ausgabe öffnen: {command}": "Open output: {command}",
   "Job beenden: {command}": "Stop job: {command}",
   "Code-Editor wird geladen …": "Loading code editor …",
-  "Der Code-Editor konnte nicht geladen werden. YAML kann weiterhin im Textfeld bearbeitet werden.":
-    "The code editor could not be loaded. You can still edit YAML in the text field.",
   "workspace_root muss auf allen Pool-Mitgliedern dieselbe persistente Freigabe bezeichnen. Bei gemeinsamem Home ist auch ein Pfad unter ~/ möglich.":
     "workspace_root must refer to the same persistent shared storage on every pool member. A path below ~/ also works with a shared home.",
-  "Persistentes Projektverzeichnis": "Persistent project directory",
   Projektverzeichnis: "Project directory",
-  "Alle neuen Projekte erhalten hier automatisch einen eigenen Ordner. ~/ bezieht sich auf den SSH-Benutzer.":
-    "Each new project automatically gets its own folder here. ~/ refers to the SSH user’s home.",
   "Arbeitsbereich wird automatisch angelegt":
     "Workspace is created automatically",
-  "Der Arbeitsbereich wird automatisch auf der gewählten Maschine oder im Pool angelegt.":
-    "The workspace is created automatically on the selected machine or in the pool.",
   "workspace root must be an absolute directory other than / or a directory below ~/":
     "Enter an absolute directory other than /, or a directory below ~/.",
   "workspace root contains invalid characters":
     "The project directory contains invalid characters.",
   Weiter: "Continue",
   Zurück: "Back",
-  "Commit-Identität anpassen": "Customize commit identity",
   "Schritt {current} von {total}": "Step {current} of {total}",
-  Einrichtungsschritte: "Setup steps",
-  "Wie heißt dein Projekt?": "What is your project called?",
-  "Wo sollen die Agenten arbeiten?": "Where should agents work?",
-  "Welches Repository gehört dazu?":
-    "Which repository belongs to this project?",
-  "Optional. Du kannst auch ohne Repository fortfahren und es später verbinden.":
-    "Optional. You can continue without a repository and connect one later.",
-  "Wer soll als Commit-Autor erscheinen?":
-    "Who should appear as the commit author?",
-  "Wie erreichen wir die Maschine?": "How do we reach the machine?",
-  "Name und SSH-Adresse der Fernmaschine festlegen.":
-    "Set the remote machine’s name and SSH address.",
-  "Wie meldet sich die Zentrale an?": "How should Zentrale sign in?",
-  "Wähle einen SSH-Schlüssel und bei Bedarf Jump-Hosts.":
-    "Choose an SSH key and, if needed, jump hosts.",
-  "Wie sollen Agenten hier arbeiten?": "How should agents work here?",
-  "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.":
-    "Add the public key to ~/.ssh/authorized_keys on the machine.",
-  "Neuen SSH-Schlüssel erzeugen": "Generate a new SSH key",
   "Prozess fortsetzen": "Continue process",
   "MCP-Server verbinden": "Connect MCP server",
   "MCP-Verbindungen prüfen": "Check MCP connections",
@@ -343,21 +304,8 @@ export const english: Record<string, string> = {
   "Repositories auswählen oder erstellen. Die Zentrale verwaltet den passenden Deploy-Key automatisch.":
     "Select or create repositories. Zentrale manages the matching deploy key automatically.",
   "OAuth-App konfigurieren": "Configure OAuth app",
-  "{name} verbinden": "Connect {name}",
   Fertig: "Done",
-  "Repository auswählen": "Select repository",
-  "Repository (optional)": "Repository (optional)",
-  "Auswahl entfernen": "Clear selection",
   "Git-Dienst": "Git service",
-  "Über Git-Dienst auswählen": "Choose from a Git service",
-  "SSH-URL eingeben": "Enter SSH URL",
-  "Repository-SSH-URL": "Repository SSH URL",
-  "Hinterlege den öffentlichen Schlüssel beim Git-Server, damit Zentrale auf das Repository zugreifen kann.":
-    "Add the public key to the Git server so Zentrale can access the repository.",
-  "Hinterlege den Host-Schlüssel eigener Git-Server unter Schlüssel → Vertrauenswürdige Hosts.":
-    "Add the host key for self-hosted Git servers under Keys → Trusted hosts.",
-  "Ein eigener Deploy-Key erlaubt Lesen und Schreiben. Vorhandene Repo-Schlüssel werden wiederverwendet.":
-    "A dedicated deploy key allows read and write access. Existing repository keys are reused.",
   Repositories: "Repositories",
   Privat: "Private",
   Öffentlich: "Public",
@@ -427,7 +375,6 @@ export const english: Record<string, string> = {
   "Warten auf Verbindung …": "Waiting for connection …",
   "Schreib eine Nachricht …": "Write a message …",
   Schließen: "Close",
-  "SSH-Port": "SSH port",
   "Preis unbekannt": "Price unknown",
   System: "System",
   Abbrechen: "Cancel",
@@ -445,12 +392,9 @@ export const english: Record<string, string> = {
   Bearbeiten: "Edit",
   Benutzer: "User",
   Bereit: "Ready",
-  "Cache: USD / 1 Mio. Tokens": "Cached input: USD / 1M tokens",
-  "Container-Runtime freigeben": "Enable container runtime",
   Du: "You",
   "Eigene Antwort": "Your answer",
   "Eigene Schlüssel": "Your keys",
-  "Eigenschaften (kommagetrennt)": "Properties (comma separated)",
   Einstellungen: "Settings",
   Entfernen: "Remove",
   "Erneut verbinden": "Reconnect",
@@ -461,8 +405,6 @@ export const english: Record<string, string> = {
   Gestoppt: "Stopped",
   Hauptagent: "Main agent",
   Hauptnavigation: "Main navigation",
-  "Input: USD / 1 Mio. Tokens": "Input: USD / 1M tokens",
-  "Jump-Hosts (in Reihenfolge)": "Jump hosts (in order)",
   "Keine Fernmaschinen": "No remote machines",
   "Keine Jobs": "No jobs",
   "Keine Pools": "No pools",
@@ -480,39 +422,25 @@ export const english: Record<string, string> = {
   "Der Kontext wird bei Bedarf automatisch verdichtet.":
     "Context is automatically compacted when needed.",
   Laden: "Loading",
-  "Maschine bearbeiten": "Edit machine",
   "Maschine hinzufügen": "Add machine",
   Maschinen: "Machines",
   Maschinentyp: "Machine type",
-  "Eigener MicroVM-Runner (optional)": "Custom MicroVM runner (optional)",
-  "Leer lassen, um den integrierten QEMU/KVM-Runner zu verwenden.":
-    "Leave empty to use the built-in QEMU/KVM runner.",
   "microvm_command must be an absolute path when supplied":
     "Enter an absolute path for the custom MicroVM runner, or leave the field empty.",
   "Modell-ID": "Model ID",
-  "Neue Fernmaschine": "New remote machine",
   "Neuer Agent": "New agent",
   "Keine geteilten Arbeitsverzeichnisse verfügbar.":
     "No shared workspaces available.",
-  "Neues Projekt": "New project",
   "Nicht verbunden": "Not connected",
   "Noch keine Agenten": "No agents yet",
   "Noch keine Ausgabe": "No output yet",
   "Noch keine Projekte": "No projects yet",
-  "Nur Auto-Approval": "Approval only",
-  "Nur als alleiniger Benutzer": "Only when no other users are logged in",
   "Nur lesend": "Read only",
-  "Nur lesend einbinden": "Use as a read-only source",
-  "Output: USD / 1 Mio. Tokens": "Output: USD / 1M tokens",
-  "Pool-Konfiguration": "Pool configuration",
-  "Pool bearbeiten": "Edit pool",
-  "Projekt anlegen": "Create project",
   "Projekt bearbeiten": "Edit project",
   "Projekt nicht gefunden": "Project not found",
   Projekte: "Projects",
   "Provider hinzufügen": "Add provider",
   "Provider konfigurieren": "Configure provider",
-  "Quelle konfigurieren": "Configure source",
   Quellen: "Sources",
   "SSH-Schlüssel": "SSH key",
   "SSH-Schlüssel erzeugen": "Generate SSH key",
@@ -530,7 +458,6 @@ export const english: Record<string, string> = {
   "Vertrauen entziehen": "Revoke trust",
   "Vertrauenswürdige Hosts": "Trusted hosts",
   Verwerfen: "Discard",
-  Verzeichnisname: "Directory name",
   Vorherige: "Previous",
   Weitere: "More",
   Werkzeug: "Tool",
@@ -553,12 +480,7 @@ export const english: Record<string, string> = {
   Gespeichert: "Saved",
   Erfolgreich: "Success",
   "Erneut versuchen": "Try again",
-  "Eingaben prüfen und erneut speichern.":
-    "Check the fields and try saving again.",
-  "Dieses Feld ist erforderlich.": "This field is required.",
-  "Eine gültige Zahl eingeben.": "Enter a valid number.",
   "Zum Inhalt springen": "Skip to content",
-  "Schlüssel {id}": "Key {id}",
   "{count} Maschinen · maximal {max} gleichzeitig":
     "{count} machines · up to {max} at a time",
   "Unterhaltung teilen": "Share conversation",
@@ -591,9 +513,6 @@ export const english: Record<string, string> = {
     "Enter a name, host, user and SSH key.",
   "workspace must be an absolute directory other than /":
     "Enter an absolute project directory other than /.",
-  "Nur als Jump-Host verwenden": "Use as jump host only",
-  "Diese Maschine dient ausschließlich als SSH-Zwischenstation. Gearbeitet wird auf den Zielmaschinen.":
-    "This machine only forwards SSH connections. Work runs on the destination machines.",
   "Nur Jump-Host": "Jump host only",
   "SSH key name must be at most 200 characters without control characters":
     "SSH key names must contain at most 200 characters and no control characters.",
@@ -627,9 +546,6 @@ export const english: Record<string, string> = {
   "configure global main and approver model defaults first":
     "Choose global defaults for the main model and approver first.",
   "sign in to this provider first": "Sign in to this provider first.",
-  "Diese Preise für Kostenschätzungen verwenden":
-    "Use these prices for cost estimates",
-  "Modell-Metadaten ergänzen": "Add model metadata",
   "Metadaten ergänzen": "Add metadata",
   "Kosten unvollständig für {count} Anfragen":
     "Incomplete costs for {count} requests",
@@ -641,14 +557,9 @@ export const english: Record<string, string> = {
   "Cache-Schreibdaten fehlen für {count} Anfragen":
     "Cache write data missing for {count} requests",
   "Projekt-VM zurücksetzen": "Reset project VM",
-  "Fernmaschine oder Pool": "Remote machine or pool",
   "Kurzchats konfigurieren": "Configure short chats",
-  "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, wird die Ausführung gestoppt.":
-    "Automatic mode requires a VM. Execution stops if its prerequisites are unavailable.",
   Fernmaschine: "Remote machine",
   "Stop angefordert": "Stop requested",
-  "Wähle genau eine Fernmaschine oder genau einen Pool.":
-    "Choose exactly one remote machine or exactly one pool.",
   "Alle Projekt-VMs auf den verwendeten Fernmaschinen zurücksetzen? Installierte Pakete und Dateien innerhalb der VMs werden gelöscht. Projektdateien bleiben erhalten. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe zuerst die Editoren und VM-Terminals.":
     "Reset all project VMs on the previously used remote machines? Installed packages and files inside those VMs will be deleted. Project files will be preserved. Zentrale stops active conversations and jobs. Close the editors and VM terminals first.",
   "Agent entfernen": "Remove agent",
@@ -715,7 +626,6 @@ export const english: Record<string, string> = {
   Aktionsdetails: "Action details",
   "Aktionsdetails: {action}": "Action details: {action}",
   Befehl: "Command",
-  Pfad: "Path",
   Datei: "File",
   Verzeichnis: "Directory",
   Pakete: "Packages",
@@ -723,7 +633,6 @@ export const english: Record<string, string> = {
   Modell: "Model",
   Quelle: "Source",
   "Projektdateien bleiben erhalten": "Project files preserved",
-  Ausgewählt: "Selected",
   Adresse: "Address",
   Parameter: "Parameters",
   Ergebnis: "Result",
@@ -857,7 +766,6 @@ export const english: Record<string, string> = {
   Ausgabe: "Output",
   Projekt: "Project",
   Container: "Containers",
-  Eigenschaften: "Properties",
   "Projekte suchen": "Search projects",
   "Name oder Verzeichnis": "Name or directory",
   "Keine passenden Projekte": "No matching projects",
@@ -875,7 +783,6 @@ export const english: Record<string, string> = {
   "Zugang konfigurieren": "Configure access",
   "Diesen Provider verbinden, um verfügbare Modelle abzurufen.":
     "Connect this provider to discover its available models.",
-  "Erweiterte Einstellungen": "Advanced settings",
   "ChatGPT-Konto": "ChatGPT account",
   "OpenRouter-Konto": "OpenRouter account",
   "Standardmodelle auswählen": "Choose default models",
@@ -887,8 +794,6 @@ export const english: Record<string, string> = {
   Aktualisieren: "Refresh",
   "Standard-Identität für Commits": "Default commit identity",
   "z. B. Entwicklungsteam": "e.g. Development team",
-  "Commit-Name (optional)": "Commit name (optional)",
-  "Commit-E-Mail (optional)": "Commit email (optional)",
   "VS Code öffnet sich in einem eigenen Tab. Die Zentrale stellt die Oberfläche bereit. Terminal und Extensions verwenden die Umgebung des gewählten Agenten, einschließlich seiner Fedora-MicroVM.":
     "VS Code opens in its own tab. Zentrale hosts the interface. Terminals and extensions use the selected agent's environment, including its Fedora MicroVM.",
   "Neue Unterhaltung": "New conversation",
@@ -925,10 +830,6 @@ export const english: Record<string, string> = {
   "Globaler Standard": "Global default",
   "Nicht festgelegt": "Not set",
   Maschinenfreigaben: "Machine access",
-  "Beide Felder leer lassen, um die persönliche Commit-Identität des Projektbesitzers zu verwenden.":
-    "Leave both fields empty to use the project owner's commit identity.",
-  "Persönliche Identität: {name} <{email}>.":
-    "Personal identity: {name} <{email}>.",
   "Provider und Modelle": "Providers and models",
   "Darstellung und Sprache": "Appearance and language",
   "Seitenleiste öffnen": "Open sidebar",
@@ -941,9 +842,6 @@ export const english: Record<string, string> = {
   "Externer Kontext · keine Freigabe": "External context · not approval",
   "In welchem Projekt möchtest du arbeiten?":
     "Which project would you like to work in?",
-  "Lege zuerst ein Projekt mit einer Arbeitsmaschine an.":
-    "First create a project with a work machine.",
-  "Unterhaltung umbenennen": "Rename conversation",
   Umbenennen: "Rename",
   Projekteinstellungen: "Project settings",
   "Woran möchtest du arbeiten?": "What would you like to work on?",

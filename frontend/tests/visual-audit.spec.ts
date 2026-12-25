@@ -643,11 +643,18 @@ for (const variant of variants) {
     await go("projects");
     await page
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label(
+          "Aktionen für Modelltraining & Evaluation",
+          "Actions for Modelltraining & Evaluation",
+        ),
         exact: true,
       })
       .click();
-    await capture("project-create");
+    await page
+      .getByRole("menuitem", { name: label("Bearbeiten", "Edit"), exact: true })
+      .click();
+    await expect(dialog().getByLabel("Name", { exact: true })).toBeVisible();
+    await capture("workspace-edit");
     await dialog().getByLabel("Name", { exact: true }).fill("Quicksort Demo");
 
     await expect(
@@ -660,30 +667,14 @@ for (const variant of variants) {
     ).toHaveCount(0);
 
     await dialog()
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await capture("project-machines-step");
-    await dialog()
-      .getByRole("button", {
-        name: label("Fernmaschine oder Pool", "Remote machine or pool"),
-      })
-      .click();
-    await page
-      .getByRole("option", {
-        name: `${label("Fernmaschine", "Remote machine")}: GPU-Worker Frankfurt`,
-        exact: true,
-      })
-      .click();
-
-    await capture("project-multi-select");
-    await dialog()
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await capture("project-repository-step");
-    await dialog()
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await capture("project-identity-step");
+      .getByLabel(label("Fernmaschine oder Pool", "Remote machine or pool"))
+      .selectOption({
+        label: label(
+          "Fernmaschine: GPU-Worker Frankfurt",
+          "Remote machine: GPU-Worker Frankfurt",
+        ),
+      });
+    await capture("workspace-target");
     await close();
     await go("machines");
     await page

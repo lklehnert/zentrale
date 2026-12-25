@@ -4,4 +4,4 @@ package main
 
 import "github.com/lklehnert/zentrale/agent"
 
-func configureSyntheticSSHFixtures(_ *agent.Engine) {}
+func configureSyntheticSSHFixtures(_ *agent.Engine, _ string) {}

@@ -1,7 +1,10 @@
 //! Public key descriptions and operations for personal and global keyrings.
 use super::*;
 use crate::browser::label as tr;
-use forms::{rows, text};
+use crate::browser::post;
+use forms::{append, element, rows, text};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{HtmlButtonElement, HtmlSelectElement};
 
 const LIST: &str = "query($personal:Boolean!){
   sshKeys(personal:$personal){id name publicKey fingerprint canDelete canRevoke usages{kind name projectId}}
@@ -269,4 +272,132 @@ fn trim(v: &mut Value, k: &str) -> Result<(), String> {
     }
     v[k] = json!(value);
     Ok(())
+}
+
+fn add_key(select: &HtmlSelectElement, k: &Value, selected: bool) {
+    let id = k["id"].to_string();
+    let mut caption = text(k, "name").to_owned();
+    if caption.is_empty() {
+        caption = format!("{} {id}", tr("Schlüssel", "Key"))
+    }
+    let option = append(select, "option", &caption);
+    option.set_attribute("value", &id).unwrap();
+    option
+        .set_attribute("data-public", text(k, "publicKey"))
+        .unwrap();
+    if selected {
+        select.set_value(&id)
+    }
+}
+
+fn copy_selected() {
+    let row = element("key-copy");
+    row.set_text_content(None);
+    if let Some(option) = element("auth-key")
+        .query_selector("option:checked")
+        .unwrap()
+        && let Some(key) = option
+            .get_attribute("data-public")
+            .filter(|s| !s.is_empty())
+    {
+        forms::copy(
+            &row,
+            tr("Öffentlichen Schlüssel kopieren", "Copy public key"),
+            &key,
+        )
+    }
+}
+
+pub(super) fn selector(
+    form: &mut Form,
+    data: &Value,
+    v: &Value,
+    purpose: &str,
+    generate: Option<bool>,
+) {
+    let repo = purpose == "repository";
+    let select = form.id_selector(
+        if repo {
+            "input.repositorySshKeyId"
+        } else {
+            "input.keyId"
+        },
+        tr("SSH-Schlüssel", "SSH key"),
+    );
+    select.set_id("auth-key");
+    append(&select, "option", tr("Bitte wählen", "Choose a key"))
+        .set_attribute("value", "")
+        .unwrap();
+    for key in rows(data, "sshKeys") {
+        let current = key["id"] == v[if repo { "repositorySshKeyId" } else { "keyId" }];
+        if current
+            || key["canDelete"] == true
+            || (!repo && key["purpose"] == purpose && key["purposeId"] == v["id"])
+        {
+            add_key(&select, key, current)
+        }
+    }
+    let Some(personal) = generate else { return };
+    append(
+        &form.controls,
+        "p",
+        if repo {
+            tr(
+                "Hinterlege den öffentlichen Schlüssel beim Git-Server. Bestätige dessen Host-Schlüssel unter Schlüssel → Vertrauenswürdige Hosts.",
+                "Add the public key to the Git server. Verify its host key under Keys → Trusted hosts.",
+            )
+        } else {
+            tr(
+                "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.",
+                "Add the public key to ~/.ssh/authorized_keys on the machine.",
+            )
+        },
+    );
+    let actions = append(&form.controls, "div", "");
+    actions.set_class_name("actions");
+    append(&actions, "span", "").set_id("key-copy");
+    select.set_onchange(Some(
+        Closure::<dyn Fn()>::new(copy_selected)
+            .into_js_value()
+            .unchecked_ref(),
+    ));
+    copy_selected();
+    Form::button(
+        &actions,
+        tr("Neuen SSH-Schlüssel erzeugen", "Generate a new SSH key"),
+        move || {
+            let scope = forms::generation();
+            let controls = element("controls");
+            controls.set_attribute("inert", "").unwrap();
+            let generate = element("generate-key").unchecked_into::<HtmlButtonElement>();
+            let apply = element("apply").unchecked_into::<HtmlButtonElement>();
+            generate.set_disabled(true);
+            apply.set_disabled(true);
+            forms::clear_feedback();
+            spawn_local(async move {
+                let reply =
+                    post(GENERATE, json!({"personal":personal,"compatibility":false})).await;
+                if scope != forms::generation() {
+                    return;
+                }
+                controls.remove_attribute("inert").unwrap();
+                generate.set_disabled(false);
+                apply.set_disabled(false);
+                match reply {
+                    Ok(data) if data["generateSSHKey"]["id"].is_number() => {
+                        add_key(
+                            &element("auth-key").unchecked_into(),
+                            &data["generateSSHKey"],
+                            true,
+                        );
+                        copy_selected();
+                    }
+                    Ok(_) => element("problem")
+                        .set_text_content(Some(tr("Schlüssel fehlt.", "Missing key."))),
+                    Err(err) => element("problem").set_text_content(Some(&err)),
+                }
+            });
+        },
+    )
+    .set_id("generate-key");
 }

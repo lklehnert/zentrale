@@ -117,71 +117,106 @@ fn mode(s: &str) -> bool {
     matches!(s, "auto" | "microvm" | "bwrap" | "none")
 }
 
-pub fn sandbox(v: &Value) -> Check {
-    storage(v)?;
+// Keep the affected input separate from the human-readable explanation.
+type FieldCheck = Result<(), (&'static str, String)>;
+
+pub fn sandbox(v: &Value) -> FieldCheck {
+    storage(v).map_err(|why| ("storage", why))?;
     let runner = text(v, "microVMCommand");
     let sandbox = text(v, "sandbox");
     let managed = matches!(sandbox, "auto" | "microvm");
-    if !list(v, "storage")?.is_empty() && (!managed || !runner.is_empty()) {
-        return Err("storage requires the built-in managed VM with sandbox auto or microvm".into());
+    if !list(v, "storage")
+        .map_err(|why| ("storage", why))?
+        .is_empty()
+        && (!managed || !runner.is_empty())
+    {
+        return Err((
+            "sandbox",
+            "storage requires the built-in managed VM with sandbox auto or microvm".into(),
+        ));
     }
     if !runner.is_empty() && !runner.starts_with('/') {
-        return Err("microvm_command must be an absolute path when supplied".into());
+        return Err((
+            "microVMCommand",
+            "microvm_command must be an absolute path when supplied".into(),
+        ));
     }
-    let devices = list(v, "gpuDevices")?;
+    let devices = list(v, "gpuDevices").map_err(|why| ("gpuDevices", why))?;
     if devices.len() > 16 {
-        return Err("gpu_devices accepts at most 16 PCI functions".into());
+        return Err((
+            "gpuDevices",
+            "gpu_devices accepts at most 16 PCI functions".into(),
+        ));
     }
     let mut seen = HashSet::new();
     for device in devices {
         let device = device.as_str().unwrap_or_default();
         if !pci(device) || !seen.insert(device) {
-            return Err(
+            return Err((
+                "gpuDevices",
                 "gpu_devices must contain unique PCI addresses such as 0000:01:00.0".into(),
-            );
+            ));
         }
     }
     let gpu = !devices.is_empty()
-        || list(v, "properties")?.iter().any(|s| {
-            s.as_str()
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
-        });
+        || list(v, "properties")
+            .map_err(|why| ("properties", why))?
+            .iter()
+            .any(|s| {
+                s.as_str()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
+            });
     if gpu && !managed {
-        return Err("GPU access requires sandbox auto or microvm".into());
+        return Err((
+            "sandbox",
+            "GPU access requires sandbox auto or microvm".into(),
+        ));
     }
     if gpu && !runner.is_empty() {
-        return Err("GPU access requires the built-in VM runner".into());
+        return Err((
+            "microVMCommand",
+            "GPU access requires the built-in VM runner".into(),
+        ));
     }
     if !mode(sandbox) {
-        return Err("sandbox must be auto, microvm, bwrap or none".into());
+        return Err((
+            "sandbox",
+            "sandbox must be auto, microvm, bwrap or none".into(),
+        ));
     }
     Ok(())
 }
 
-pub fn machine(v: &Value, require_key: bool) -> Check {
+pub fn machine(v: &Value, require_key: bool) -> FieldCheck {
     let jump = v["jumpHostOnly"] == true;
     let root = text(v, "workspaceRoot");
     if !jump && !root.is_empty() {
-        workspace_root(root)?;
+        workspace_root(root).map_err(|why| ("workspaceRoot", why.into()))?;
     }
     if !valid_id(text(v, "id")) {
-        return Err(
+        return Err((
+            "id",
             "machine id must contain 1–80 letters, digits, dots, underscores or hyphens".into(),
-        );
+        ));
     }
     for field in ["name", "host", "user"] {
         if text(v, field).trim().is_empty() {
-            return Err(format!("machine {field} is required"));
+            return Err((field, format!("machine {field} is required")));
         }
     }
     if require_key && v["keyId"].as_i64().unwrap_or_default() <= 0 {
-        return Err("machine SSH key is required".into());
+        return Err(("keyId", "machine SSH key is required".into()));
     }
-    if control(text(v, "host")) || control(text(v, "user")) {
-        return Err("SSH host and user must not contain NUL bytes or line breaks".into());
+    for field in ["host", "user"] {
+        if control(text(v, field)) {
+            return Err((
+                field,
+                "SSH host and user must not contain NUL bytes or line breaks".into(),
+            ));
+        }
     }
     if !matches!(v["port"].as_i64(), Some(1..=65535)) {
-        return Err("SSH port must be between 1 and 65535".into());
+        return Err(("port", "SSH port must be between 1 and 65535".into()));
     }
     if jump {
         Ok(())
@@ -240,6 +275,22 @@ mod tests {
                 storage(&json!({"storage":[{"id":"d","path":root}]})).is_ok(),
                 ok
             );
+        }
+    }
+
+    #[test]
+    fn machine_errors_identify_the_control_independently_of_the_message() {
+        for (field, value) in [
+            ("port", json!(0)),
+            ("host", json!("h\n")),
+            ("workspaceRoot", json!("/")),
+            ("microVMCommand", json!("run")),
+            ("gpuDevices", json!(["bad"])),
+        ] {
+            let mut m =
+                json!({"name":"A","id":"a","host":"a","port":22,"user":"u","sandbox":"auto"});
+            m[field] = value;
+            assert_eq!(machine(&m, false).unwrap_err().0, field);
         }
     }
 

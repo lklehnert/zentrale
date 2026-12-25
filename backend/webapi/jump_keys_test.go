@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"fmt"
+	"github.com/lklehnert/zentrale/domain"
 	"testing"
 )
 
@@ -17,6 +18,7 @@ func TestJumpOnlyProjectValidationAndSSHKeyRenameAPI(t *testing.T) {
 	if machine["jumpHostOnly"] != true {
 		t.Fatal("jump-only role was not saved")
 	}
+	existingWorkspace(t, fixture, "invalid-target", domain.InitialUserID)
 	if fixture.query(t, `mutation{saveProject(input:{id:"invalid-target",name:"Invalid",machineIds:["bastion"]}){id}}`, nil)["errors"] == nil {
 		t.Fatal("jump-only machine assigned as project worker")
 	}

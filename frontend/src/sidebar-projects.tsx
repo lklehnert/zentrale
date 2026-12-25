@@ -78,12 +78,10 @@ function orderProjects(projects: SidebarProject[], order: string[]) {
 export function SidebarProjects({
   projectList,
   onNavigate,
-  canCreate,
   userId,
 }: {
   projectList: ReturnType<typeof useSidebarProjects>;
   onNavigate?: () => void;
-  canCreate: boolean;
   userId: string;
 }) {
   const { t } = useI18n();
@@ -160,20 +158,6 @@ export function SidebarProjects({
         >
           <Icon name="projects" />
         </Link>
-        {canCreate && (
-          <Link
-            href="#/projects?new=1"
-            aria-label={t("Projekt anlegen")}
-            onPress={onNavigate}
-            className={buttonVariants({
-              variant: "ghost",
-              isIconOnly: true,
-              className: "min-h-11 min-w-11",
-            })}
-          >
-            <Icon name="plus" />
-          </Link>
-        )}
       </div>
       {(data?.projects.length ?? 0) > 8 && (
         <TextField

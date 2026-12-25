@@ -128,7 +128,7 @@ func TestAutomaticWorkspaceIsStableAcrossAgentsRenamesAndDefaultRootChanges(t *t
 	}
 
 	project.Name = "Renamed project"
-	renamed, err := engine.SaveProject(project)
+	renamed, err := engine.UpdateWorkspace(t.Context(), project)
 	if err != nil || !renamed.ManagedWorkspace || renamed.Directory != "" {
 		t.Fatal(renamed, err)
 	}
@@ -188,7 +188,10 @@ func TestAutomaticWorkspaceIsStableAcrossAgentsRenamesAndDefaultRootChanges(t *t
 		t.Fatal("a machine alias could not reuse the same project on shared storage", aliased, err)
 	}
 
-	other, err := engine.SaveProject(domain.Project{
+	if err := engine.Store.Save("project", "other-project", "", domain.Project{ID: "other-project"}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := engine.UpdateWorkspace(t.Context(), domain.Project{
 		ID:         "other-project",
 		Name:       project.Name,
 		MachineIDs: project.MachineIDs,
@@ -303,7 +306,7 @@ func TestLegacyProjectPathIsPreservedWhenTheNewUIOmitsDirectory(t *testing.T) {
 	request := previous
 	request.Directory = ""
 	request.Name = "Edited in the new UI"
-	saved, err := engine.SaveProject(request)
+	saved, err := engine.UpdateWorkspace(t.Context(), request)
 	if err != nil || saved.ManagedWorkspace || saved.Directory != previous.Directory {
 		t.Fatal(saved, err)
 	}

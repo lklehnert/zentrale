@@ -252,7 +252,7 @@ for (const english of [false, true]) {
           });
         }
 
-        data.projects.push(variables.input);
+        data.projects[1] = variables.input;
 
         return send({ saveProject: { id: variables.input.id } });
       }
@@ -327,12 +327,22 @@ for (const english of [false, true]) {
 
       captures.push({ name, file, overflow });
     };
+    data.projects.push({
+      ...config.projects[0],
+      id: "second",
+      name: "Old work",
+      machineIds: [],
+      poolIds: [],
+    });
     await page.goto("/#/projects");
     await page
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label("Aktionen für Old work", "Actions for Old work"),
         exact: true,
       })
+      .click();
+    await page
+      .getByRole("menuitem", { name: label("Bearbeiten", "Edit"), exact: true })
       .click();
     const dialogs = page.locator(
       '[data-slot="modal-dialog"]:not([data-exiting])',
@@ -350,23 +360,13 @@ for (const english of [false, true]) {
     ).toHaveCount(0);
 
     await project
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await project
-      .getByRole("button", {
-        name: label("Fernmaschine oder Pool", "Remote machine or pool"),
-      })
-      .click();
-    await page
-      .getByRole("option", {
-        name: `${label("Fernmaschine", "Remote machine")}: GPU-Worker Frankfurt`,
-        exact: true,
-      })
-      .click();
-
-    await project
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
+      .getByLabel(label("Fernmaschine oder Pool", "Remote machine or pool"))
+      .selectOption({
+        label: label(
+          "Fernmaschine: GPU-Worker Frankfurt",
+          "Remote machine: GPU-Worker Frankfurt",
+        ),
+      });
     await project
       .getByRole("button", {
         name: label("GitHub verbinden", "Connect GitHub"),
@@ -411,16 +411,9 @@ for (const english of [false, true]) {
       .getByRole("button", { name: label("Fertig", "Done"), exact: true })
       .click();
 
-    await expect(
-      project.getByRole("heading", {
-        name: label(
-          "Welches Repository gehört dazu?",
-          "Which repository belongs to this project?",
-        ),
-        exact: true,
-      }),
-    ).toBeVisible();
-
+    await expect(project.getByLabel("Name", { exact: true })).toHaveValue(
+      "New project",
+    );
     const browse = project.getByRole("button", {
       name: label("Repository auswählen", "Select repository"),
       exact: true,
@@ -430,6 +423,13 @@ for (const english of [false, true]) {
       name: label("Git-Quelle suchen", "Find repository"),
     });
     const options = picker.getByRole("option");
+    await expect(options).toHaveCount(50);
+    await page.keyboard.press("Escape");
+    await expect(browse).toBeFocused();
+    await expect(project.getByLabel("Name", { exact: true })).toHaveValue(
+      "New project",
+    );
+    await browse.click();
     await expect(options).toHaveCount(50);
     await picker
       .getByRole("button", {
@@ -449,13 +449,7 @@ for (const english of [false, true]) {
     await picker
       .getByRole("button", { name: label("Auswählen", "Select"), exact: true })
       .click();
-    await expect(project.getByRole("status")).toContainText("demo-50");
-    await project
-      .getByRole("button", {
-        name: label("Repository ändern", "Change repository"),
-        exact: true,
-      })
-      .click();
+    await expect(project.locator("#git-selection")).toContainText("demo-50");
     await browse.click();
     await picker
       .getByRole("button", {
@@ -493,15 +487,14 @@ for (const english of [false, true]) {
       .click();
 
     await expect(dialogs).toHaveCount(1);
-    await expect(project.getByRole("status")).toContainText("team/new-project");
+    await expect(project.locator("#git-selection")).toContainText(
+      "team/new-project",
+    );
 
     await capture("project-selection");
     await project
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await project
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label("Speichern", "Save"),
         exact: true,
       })
       .click();
@@ -512,7 +505,7 @@ for (const english of [false, true]) {
 
     await project
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label("Speichern", "Save"),
         exact: true,
       })
       .click();

@@ -10,6 +10,23 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+func TestWorkspaceUpdateCannotRecreateRemovedDirectory(t *testing.T) {
+	engine, record := testEngine(t, nil)
+	var draft domain.Project
+	if err := engine.Store.Load("project", record.ProjectID, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Store.Remove("project", draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.UpdateWorkspace(t.Context(), draft); err == nil {
+		t.Fatal("stale draft recreated a deleted directory")
+	}
+	if err := engine.Store.Load("project", draft.ID, &draft); err == nil {
+		t.Fatal("directory reappeared")
+	}
+}
+
 func TestConfigurationMutationsPublishOnlySuccessfulChanges(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -45,7 +62,7 @@ func TestConfigurationMutationsPublishOnlySuccessfulChanges(t *testing.T) {
 				if fail {
 					project.GitConnectionID, project.RepositoryID = "missing-account", "owner/repository"
 				}
-				_, err := engine.SaveProject(project)
+				_, err := engine.UpdateWorkspace(t.Context(), project)
 				return err
 			},
 		},
@@ -130,7 +147,7 @@ func TestConfigurationMutationsPreserveUnreadableExistingRecords(t *testing.T) {
 			}
 
 			if kind == "project" {
-				_, saveErr = engine.SaveProject(project)
+				_, saveErr = engine.UpdateWorkspace(t.Context(), project)
 			} else {
 				key, err := engine.Store.GenerateSSHKey()
 				if err != nil {

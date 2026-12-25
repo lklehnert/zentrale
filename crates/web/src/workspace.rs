@@ -8,6 +8,7 @@ mod files;
 mod git;
 mod huggingface;
 mod keys;
+mod legacy;
 mod login;
 mod machines;
 mod models;
@@ -1219,7 +1220,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "rename" => actions::rename(forms::text(&value, "id"), forms::text(&value, "name")),
         "metadata" => models::metadata(&value),
         "model-choice" => models::choose(value),
-        "git-choice" => git::choose(value),
+        "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
         "model-policy" => providers::policy(value["id"].clone()),
         "provider-login" => login::provider(value["id"].clone()),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),

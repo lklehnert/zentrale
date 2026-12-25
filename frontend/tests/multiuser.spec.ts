@@ -86,6 +86,9 @@ test("a member can create a private short chat, not a project", async ({
       .getByRole("link", { name: "Neue Unterhaltung", exact: true })
       .click();
     await expect(page).toHaveURL(/#\/chats$/);
+    await expect(
+      page.getByRole("tab", { name: "Projekte", exact: true }),
+    ).toHaveCount(0);
     expect(await graphql(page.request, "{shortChats{id}}")).toEqual({
       shortChats: [],
     });

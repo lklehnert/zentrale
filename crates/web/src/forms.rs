@@ -3,6 +3,7 @@
 use crate::browser::{label, post, window};
 pub mod account;
 mod guide;
+pub use guide::focus;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -93,6 +94,38 @@ pub fn close() {
     element("fields")
         .unchecked_into::<HtmlFormElement>()
         .set_onsubmit(None);
+}
+
+// Keep the actual controls, including partial input and selection, while a
+// picker or sign-in runs. Only leaf forms without a live watch may be paused.
+pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
+    let host = panel();
+    let parent = element("fields");
+    let cancel = host.oncancel();
+    let trigger = host.owner_document().and_then(|d| d.active_element());
+    let saved = host.return_value();
+    parent.remove();
+    host.set_attribute("data-parent", "").unwrap();
+    mount();
+    let restore = Closure::<dyn Fn()>::new(move || {
+        if !host.is_connected() || host.open() || host.has_attribute("data-loading") {
+            return;
+        }
+        let result = host.return_value();
+        host.set_onclose(None);
+        host.set_oncancel(cancel.as_ref());
+        host.remove_attribute("data-parent").unwrap();
+        host.set_return_value(if result == "saved" { "saved" } else { &saved });
+        host.set_text_content(None);
+        host.append_child(&parent).unwrap();
+        let _ = host.show_modal();
+        if let Some(trigger) = &trigger {
+            let _ = trigger.unchecked_ref::<web_sys::HtmlElement>().focus();
+        }
+        resume(result);
+    });
+    panel().set_onclose(Some(restore.into_js_value().unchecked_ref()));
+    open();
 }
 
 pub fn reload(_: Value) {
@@ -332,7 +365,7 @@ impl Form {
         let node = append(&append(&self.controls, "label", label), "select", "");
         node.set_attribute("name", name).unwrap();
         node.set_attribute("required", "").unwrap();
-        self.fields.push((name, "number", Vec::new()));
+        self.fields.push((name, "number?", Vec::new()));
         node.unchecked_into()
     }
 
@@ -628,11 +661,11 @@ impl Form {
                     }
                     Err(error) => {
                         element("problem").set_text_content(Some(&error));
-                        if let Ok(Some(field)) =
-                            element("controls").query_selector("[aria-invalid=true]")
-                        {
-                            let _ = field.unchecked_into::<web_sys::HtmlElement>().focus();
-                        }
+                        let focus = element("controls")
+                            .query_selector("[aria-invalid=true]")
+                            .unwrap()
+                            .unwrap_or_else(|| element("problem"));
+                        let _ = focus.unchecked_into::<web_sys::HtmlElement>().focus();
                     }
                 }
             });

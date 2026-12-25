@@ -35,8 +35,11 @@ func TestProjectRequiresExactlyOneMachineOrPool(t *testing.T) {
 	} {
 		candidate := project
 		candidate.ID = NewID()
+		if err := engine.Store.Save("project", candidate.ID, "", domain.Project{ID: candidate.ID}); err != nil {
+			t.Fatal(err)
+		}
 		candidate.MachineIDs, candidate.PoolIDs = target.machines, target.pools
-		_, err := engine.SaveProject(candidate)
+		_, err := engine.UpdateWorkspace(t.Context(), candidate)
 		if (err == nil) != target.valid {
 			t.Fatalf("machines=%v pools=%v: %v", target.machines, target.pools, err)
 		}

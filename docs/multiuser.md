@@ -18,8 +18,9 @@ granted under **Admin settings → Users → Machine access**. Choose the target
 with `/machine`. A machine grant never grants access to someone else's conversation.
 Removing a grant prevents new assignments to that machine.
 
-The classic interface still allows administrators to create shared workspaces.
-Existing owners can manage theirs and change their placement to eligible targets.
+New work starts in a conversation. Shared workspaces come only from an import.
+Their owners can manage them and move them to eligible targets. The API
+requires an existing workspace even for administrators.
 Access to a shared disk requires permission on every conversation on that disk.
 The old per-account creation flag is retained only in migration history.
 

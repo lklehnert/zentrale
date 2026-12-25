@@ -198,7 +198,7 @@ test.afterAll(async () => {
   );
 });
 
-test("setup, project creation, Codex short chat and responsive navigation", async ({
+test("setup, imported workspace, Codex short chat and responsive navigation", async ({
   page,
 }, testInfo) => {
   const errors: string[] = [];
@@ -337,7 +337,13 @@ test("setup, project creation, Codex short chat and responsive navigation", asyn
   await expect(saveModels).toBeDisabled();
 
   await navigateToPage(page, "Projekte");
-  await page.getByRole("button", { name: "Projekt anlegen" }).click();
+  await expect(
+    page.getByRole("button", { name: "Projekt anlegen" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Aktionen für editor-history", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Bearbeiten", exact: true }).click();
   dialog = page.locator('[data-slot="modal-dialog"]');
   await dialog.getByLabel("Name", { exact: true }).fill("Mein Projekt");
 
@@ -345,19 +351,10 @@ test("setup, project creation, Codex short chat and responsive navigation", asyn
     dialog.getByLabel("Projektverzeichnis auf der Fernmaschine"),
   ).toHaveCount(0);
 
-  await dialog.getByRole("button", { name: "Weiter", exact: true }).click();
-  await dialog.getByRole("button", { name: /Fernmaschine oder Pool/ }).click();
-  await page
-    .locator('[data-slot="select-popover"]:not([data-exiting])')
-    .getByRole("option", { name: "Testserver" })
-    .click();
-
-  await dialog.getByRole("button", { name: "Weiter", exact: true }).click();
-  await dialog.getByRole("button", { name: "Weiter", exact: true }).click();
   await dialog
-    .getByRole("button", { name: "Projekt anlegen", exact: true })
-    .click();
-
+    .getByLabel("Fernmaschine oder Pool")
+    .selectOption({ label: "Fernmaschine: Testserver" });
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
   await expect(dialog).not.toBeVisible();
 
   await page
@@ -1229,18 +1226,18 @@ test("project move selects a different target and displays a recoverable failure
   const destination = await machine("Umzugsziel");
   const { saveProject } = await query(
     "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
-    { input: { name: "Umzugstest", machineIds: [origin] } },
+    { input: { id: "move-history", name: "Umzugstest", machineIds: [origin] } },
   );
 
   await page.goto("/#/projects");
   await page.getByRole("button", { name: "Aktionen für Umzugstest" }).click();
   await page.getByRole("menuitem", { name: "Projekt umziehen" }).click();
   const dialog = page.getByRole("dialog", { name: "Projekt umziehen" });
-  await dialog.getByRole("button", { name: /Fernmaschine oder Pool/ }).click();
+  const target = dialog.getByLabel("Fernmaschine oder Pool");
   await expect(page.getByRole("option", { name: /Umzugsquelle/ })).toHaveCount(
     0,
   );
-  await page.getByRole("option", { name: /Umzugsziel/ }).click();
+  await target.selectOption({ label: "Fernmaschine: Umzugsziel" });
   await dialog.getByRole("button", { name: "Umzug starten" }).click();
   await expect(dialog).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/projects/${saveProject.id}$`));

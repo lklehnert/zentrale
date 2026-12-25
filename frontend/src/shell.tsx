@@ -108,7 +108,13 @@ function Navigation({
   const { page, projectId } = useRoute();
   const projectList = useSidebarProjects();
   const routeSection = page === "projects" || page === "chats" ? page : null;
-  const [section, setSection] = useState<string>(routeSection ?? "chats");
+  const legacy = Boolean(
+    page === "projects" ||
+    projectList.error ||
+    projectList.data?.projects?.length,
+  );
+  const [preferred, setSection] = useState<string>(routeSection ?? "chats");
+  const section = legacy ? preferred : "chats";
   const composeInProject =
     section === "projects" && page === "projects" && Boolean(projectId);
   const project = composeInProject
@@ -206,22 +212,24 @@ function Navigation({
             aria-label={t("Bereiche")}
             className="flex w-full flex-col items-center gap-1 py-1"
           >
-            {sidebarSections.map(({ id, label, icon }) => (
-              <Tab
-                key={id}
-                id={id}
-                aria-label={t(label)}
-                onPress={sidebar.expand}
-                className="size-11 shrink-0 cursor-pointer rounded-lg text-muted outline-none hover:bg-default data-[focus-visible]:ring-2 data-[focus-visible]:ring-inset data-[focus-visible]:ring-accent data-[selected]:bg-default data-[selected]:text-foreground"
-              >
-                <span
-                  title={t(label)}
-                  className="grid size-full place-items-center"
+            {sidebarSections
+              .filter(({ id }) => id !== "projects" || legacy)
+              .map(({ id, label, icon }) => (
+                <Tab
+                  key={id}
+                  id={id}
+                  aria-label={t(label)}
+                  onPress={sidebar.expand}
+                  className="size-11 shrink-0 cursor-pointer rounded-lg text-muted outline-none hover:bg-default data-[focus-visible]:ring-2 data-[focus-visible]:ring-inset data-[focus-visible]:ring-accent data-[selected]:bg-default data-[selected]:text-foreground"
                 >
-                  <Icon name={icon} className="size-5" />
-                </span>
-              </Tab>
-            ))}
+                  <span
+                    title={t(label)}
+                    className="grid size-full place-items-center"
+                  >
+                    <Icon name={icon} className="size-5" />
+                  </span>
+                </Tab>
+              ))}
           </TabList>
         </div>
 
@@ -229,15 +237,16 @@ function Navigation({
           <TabPanel id="chats" className={panelClass} shouldForceMount>
             <SidebarChatHistory onNavigate={onNavigate} />
           </TabPanel>
-          <TabPanel id="projects" className={panelClass} shouldForceMount>
-            <SidebarProjects
-              key={user?.id}
-              projectList={projectList}
-              userId={user?.id ?? ""}
-              canCreate={user?.role === "admin"}
-              onNavigate={onNavigate}
-            />
-          </TabPanel>
+          {legacy && (
+            <TabPanel id="projects" className={panelClass} shouldForceMount>
+              <SidebarProjects
+                key={user?.id}
+                projectList={projectList}
+                userId={user?.id ?? ""}
+                onNavigate={onNavigate}
+              />
+            </TabPanel>
+          )}
         </div>
 
         {!collapsed && (

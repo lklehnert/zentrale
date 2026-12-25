@@ -1,4 +1,3 @@
-import { RepositoryPicker, type RepositoryChoice } from "./repository-picker";
 import {
   Button,
   Card,
@@ -6,7 +5,6 @@ import {
   Label,
   Input,
   TextField,
-  TextArea,
   Link,
 } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
@@ -16,20 +14,10 @@ import { useAPI, useQuery } from "./api";
 import { ResourceList, useResourcePage } from "./resource-page";
 import { newResourceId } from "./resource-id";
 import { useBatch } from "./batches";
-import type { Config } from "./config";
 import type { Project, Source } from "./generated";
 import { setRouteParameter, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
-import type { EditorStep, Field } from "./ui";
-import {
-  Editor,
-  Empty,
-  Failure,
-  Inspect,
-  Loading,
-  Title,
-  useAction,
-} from "./ui";
+import { Empty, Failure, Inspect, Loading, Title, useAction } from "./ui";
 import { Workspace } from "./workspace";
 import {
   conversationBootstrapQuery,
@@ -45,163 +33,24 @@ import {
   projectOperationFields,
 } from "./project-operation";
 
-type ProjectConfig = Pick<Config, "projects" | "commitIdentity"> & {
-  machines: Pick<Config["machines"][number], "id" | "name" | "jumpHostOnly">[];
-  pools: Pick<Config["pools"][number], "id" | "name">[];
-  sshKeys?: Config["sshKeys"];
-};
-
-const PROJECT_CONFIG = `query($keys:Boolean!){
-  projects(limit:500){id name ownerId emoji archived archivePending directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName repositorySshUrl repositorySshKeyId repositoryCheckoutPaths ${projectOperationFields}}
-  executionTargets{id name kind}
-  sshKeys @include(if:$keys){id name fingerprint publicKey purpose purposeId canDelete canRevoke}
-  commitIdentity{name email}
-}`;
-
-type ProjectConfigData = Omit<ProjectConfig, "machines" | "pools"> & {
+type ProjectConfigData = {
+  projects: Project[];
   executionTargets: { id: string; name: string; kind: string }[];
 };
 
-function projectConfig(
-  data: ProjectConfigData | undefined,
-): ProjectConfig | undefined {
-  if (!data) return undefined;
-
-  return {
-    ...data,
-    machines: data.executionTargets
-      .filter((target) => target.kind === "machine")
-      .map((target) => ({ ...target, jumpHostOnly: false })),
-    pools: data.executionTargets.filter((target) => target.kind === "pool"),
-  };
-}
-
-function newProject() {
-  return {
-    id: newResourceId(),
-    name: "",
-    managedWorkspace: true,
-    machineIds: [],
-    poolIds: [],
-    executionTarget: "",
-  };
-}
-
-function projectEditorValue(value: Record<string, unknown>) {
-  const machines = (value.machineIds ?? []) as string[];
-  const pools = (value.poolIds ?? []) as string[];
-  return {
-    ...value,
-    checkoutPathsText: ((value.repositoryCheckoutPaths ?? []) as string[]).join(
-      "\n",
-    ),
-    executionTarget:
-      machines.length + pools.length === 1
-        ? machines.length
-          ? `machine:${machines[0]}`
-          : `pool:${pools[0]}`
-        : "",
-  };
-}
-
-function projectInput(value: Record<string, unknown>) {
-  const {
-    executionTarget,
-    checkoutPathsText,
-    ownerId: _owner,
-    permission: _permission,
-    archived: _archived,
-    archivePending: _pending,
-    operation: _operation,
-    ...input
-  } = value;
-  const selected = String(executionTarget ?? "");
-  return {
-    ...input,
-    repositoryCheckoutPaths:
-      input.repositoryId || input.repositorySshUrl
-        ? String(checkoutPathsText ?? "")
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean)
-        : [],
-    machineIds: selected.startsWith("machine:") ? [selected.slice(8)] : [],
-    poolIds: selected.startsWith("pool:") ? [selected.slice(5)] : [],
-  };
-}
-
-function ProjectRepository({
-  value,
-  patch,
-  keys,
-}: {
-  value: Record<string, unknown>;
-  patch: (changes: Record<string, unknown>) => void;
-  keys?: Config["sshKeys"];
-}) {
-  const { t } = useI18n();
-  return (
-    <>
-      <RepositoryPicker
-        value={value as Partial<RepositoryChoice>}
-        onChange={(choice) => patch(choice)}
-        ssh={
-          keys && {
-            keys,
-            onChange: (changes) =>
-              patch({
-                gitConnectionId: "",
-                repositoryId: "",
-                repositoryName: "",
-                ...changes,
-              }),
-          }
-        }
-      />
-      {!!(value.repositoryId || value.repositorySshUrl) && (
-        <TextField
-          className="gap-2"
-          value={String(value.checkoutPathsText ?? "")}
-          onChange={(checkoutPathsText) => patch({ checkoutPathsText })}
-        >
-          <Label>{t("Checkout-Verzeichnisse (optional)")}</Label>
-          <TextArea
-            rows={3}
-            placeholder={"src\ndocs"}
-            aria-describedby="repository-checkout-paths-description"
-          />
-          <p
-            id="repository-checkout-paths-description"
-            className="text-xs text-muted"
-          >
-            {t(
-              "Ein Verzeichnis pro Zeile. Beim ersten Checkout werden diese Verzeichnisse und die Dateien auf oberster Ebene angelegt. Leer lassen für einen vollständigen Checkout.",
-            )}
-          </p>
-        </TextField>
-      )}
-    </>
-  );
-}
+const PROJECT_CONFIG = `query {
+  projects(limit:500){id name ownerId emoji archived archivePending directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName repositorySshUrl repositorySshKeyId repositoryCheckoutPaths ${projectOperationFields}}
+  executionTargets{id name kind}
+}`;
 
 export function Projects() {
   const { t } = useI18n();
   const user = useSessionUser();
-  const canCreate = user?.role === "admin";
-  const resource = useResourcePage<ProjectConfigData>(PROJECT_CONFIG, {
-    keys: user?.id === "initial-admin",
-  });
-  const { api } = resource;
-  const data = projectConfig(resource.data);
-  const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
+  const resource = useResourcePage<ProjectConfigData>(PROJECT_CONFIG);
+  const data = resource.data;
+  const [editing, setEditing] = useState<Project | null>(null);
   const [moving, setMoving] = useState<Project | null>(null);
   const [archiving, setArchiving] = useState<Project | null>(null);
-  const { params } = useRoute();
-
-  useEffect(() => {
-    setEditing(canCreate && params.get("new") === "1" ? newProject() : null);
-  }, [params.get("new"), canCreate]);
-
   const [search, setSearch] = useState("");
   const needle = search.trim().toLocaleLowerCase();
   const projects = useBatch(
@@ -212,26 +61,10 @@ export function Projects() {
     ),
     needle,
   );
-  const existing = data?.projects.some((project) => project.id === editing?.id);
-  const canReassign =
-    !existing || !projectEditorValue(editing ?? {}).executionTarget;
-  const fields = projectFields(data, t).filter(
-    (field) => canReassign || field.key !== "executionTarget",
-  );
-  const create = () => setEditing(newProject());
-
   return (
     <>
       <Title
         description={t("Wähle ein Projekt und setze eine Unterhaltung fort.")}
-        action={
-          canCreate && (
-            <Button className="min-h-11" onPress={create}>
-              <Icon name="plus" />
-              {t("Projekt anlegen")}
-            </Button>
-          )
-        }
       >
         {t("Projekte")}
       </Title>
@@ -293,13 +126,17 @@ export function Projects() {
                 <div className="flex flex-wrap gap-2 [&_[data-slot=chip]]:max-w-full [&_[data-slot=chip-label]]:whitespace-normal">
                   {project.machineIds.map((id) => (
                     <Chip key={id} size="sm" variant="soft">
-                      {data?.machines.find((machine) => machine.id === id)
-                        ?.name ?? id}
+                      {data?.executionTargets.find(
+                        (target) =>
+                          target.kind === "machine" && target.id === id,
+                      )?.name ?? id}
                     </Chip>
                   ))}
                   {project.poolIds.map((id) => (
                     <Chip key={id} size="sm" variant="soft">
-                      {data?.pools.find((pool) => pool.id === id)?.name ?? id}
+                      {data?.executionTargets.find(
+                        (target) => target.kind === "pool" && target.id === id,
+                      )?.name ?? id}
                     </Chip>
                   ))}
                 </div>
@@ -325,7 +162,7 @@ export function Projects() {
                             {
                               id: "edit",
                               label: t("Bearbeiten"),
-                              onAction: () => setEditing({ ...project }),
+                              onAction: () => setEditing(project),
                             },
                             {
                               id: "move",
@@ -361,50 +198,23 @@ export function Projects() {
         />
       )}
       {moving && (
-        <MoveProject
-          project={
+        <RustDialog
+          mode="move"
+          value={
             data?.projects.find((project) => project.id === moving.id) ?? moving
           }
           onClose={() => setMoving(null)}
         />
       )}
       {editing && (
-        <Editor
-          placement="top"
-          title={
-            data?.projects.some((project) => project.id === editing.id)
-              ? t("Projekt bearbeiten")
-              : t("Neues Projekt")
-          }
-          fields={fields}
-          steps={
-            data?.projects.some((project) => project.id === editing.id)
-              ? undefined
-              : projectCreationSteps(t, data)
-          }
-          submitLabel={
-            data?.projects.some((project) => project.id === editing.id)
-              ? undefined
-              : t("Projekt anlegen")
-          }
-          initial={projectEditorValue(editing)}
-          renderExtra={(value, patch) => (
-            <ProjectRepository
-              value={value}
-              patch={patch}
-              keys={data?.sshKeys}
-            />
-          )}
-          onClose={() => {
-            setEditing(null);
-            if (params.get("new")) setRouteParameter("new", "");
+        <RustDialog
+          mode="workspace"
+          value={{
+            project: editing,
+            title: t("Projekt bearbeiten"),
+            keys: user?.id === "initial-admin",
           }}
-          onSave={(input) =>
-            api.mutate(
-              "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
-              { input: projectInput(input) },
-            )
-          }
+          onClose={() => setEditing(null)}
         />
       )}
     </>
@@ -538,14 +348,20 @@ export function ProjectView({ projectId }: { projectId: string }) {
         readOnly={readOnly || blocked}
       />
       {!blocked && projectDialog === "move" && owner && (
-        <MoveProject
-          project={data.project}
+        <RustDialog
+          mode="move"
+          value={data.project}
           onClose={() => setProjectDialog("")}
         />
       )}
       {!blocked && projectDialog === "settings" && owner && (
-        <ProjectSettings
-          project={data.project}
+        <RustDialog
+          mode="workspace"
+          value={{
+            project: data.project,
+            title: t("Projekteinstellungen"),
+            keys: user?.id === "initial-admin",
+          }}
           onClose={() => setProjectDialog("")}
         />
       )}
@@ -588,35 +404,7 @@ function Sources({ projectId }: { projectId: string }) {
   );
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [repositoryDialog, setRepositoryDialog] = useState(false);
-  const [repositoryChoice, setRepositoryChoice] = useState<RepositoryChoice>();
   const action = useAction();
-  const fields: Field[] = [
-    { key: "name", label: t("Verzeichnisname"), required: true },
-    {
-      key: "url",
-      label: "SSH-URL",
-      required: true,
-      placeholder: "git@github.com:owner/repository.git",
-    },
-    {
-      key: "keyId",
-      label: t("SSH-Schlüssel"),
-      type: "select",
-      required: true,
-      options: data?.sshKeys
-        .filter(
-          (key) =>
-            key.canDelete ||
-            (key.purpose === "source" && key.purposeId === editing?.id) ||
-            key.id === Number(editing?.keyId),
-        )
-        .map((key) => ({
-          key: String(key.id),
-          label: key.name || t("Schlüssel {id}", { id: key.id ?? "" }),
-        })),
-    },
-    { key: "readOnly", label: t("Nur lesend einbinden"), type: "check" },
-  ];
   if (loading) {
     return <Loading />;
   }
@@ -662,8 +450,7 @@ function Sources({ projectId }: { projectId: string }) {
                   {
                     id: "edit",
                     label: t("Bearbeiten"),
-                    onAction: () =>
-                      setEditing({ ...source, keyId: String(source.keyId) }),
+                    onAction: () => setEditing({ ...source }),
                   },
                   {
                     id: "remove",
@@ -684,262 +471,19 @@ function Sources({ projectId }: { projectId: string }) {
         ))
       )}
       {repositoryDialog && (
-        <Inspect
-          title={t("Repository verbinden")}
-          placement="top"
+        <RustDialog
+          mode="connect-source"
+          value={{ projectId }}
           onClose={() => setRepositoryDialog(false)}
-          isBusy={action.busy}
-        >
-          <div className="space-y-5">
-            <RepositoryPicker
-              value={repositoryChoice ?? {}}
-              onChange={setRepositoryChoice}
-            />
-            <Failure message={action.error} />
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                className="min-h-11"
-                isDisabled={action.busy}
-                onPress={() => setRepositoryDialog(false)}
-              >
-                {t("Abbrechen")}
-              </Button>
-              <Button
-                className="min-h-11"
-                isPending={action.busy}
-                isDisabled={!repositoryChoice?.repositoryId}
-                onPress={() =>
-                  action.run(async () => {
-                    await api.mutate(
-                      "mutation($projectId:String!,$connectionId:String!,$repositoryId:String!){connectRepository(projectId:$projectId,connectionId:$connectionId,repositoryId:$repositoryId){id}}",
-                      {
-                        projectId,
-                        connectionId: repositoryChoice?.gitConnectionId,
-                        repositoryId: repositoryChoice?.repositoryId,
-                      },
-                    );
-                    setRepositoryDialog(false);
-                    setRepositoryChoice(undefined);
-                  })
-                }
-              >
-                {t("Verbinden")}
-              </Button>
-            </div>
-          </div>
-        </Inspect>
+        />
       )}
       {editing && (
-        <Editor
-          title={t("Quelle konfigurieren")}
-          fields={
-            editing.bindingId || editing.projectRoot
-              ? fields.filter(
-                  (field) => field.key === "name" || field.key === "readOnly",
-                )
-              : fields
-          }
-          initial={editing}
+        <RustDialog
+          mode="source"
+          value={{ input: editing, sshKeys: data?.sshKeys ?? [] }}
           onClose={() => setEditing(null)}
-          onSave={(value) =>
-            api.mutate(
-              "mutation($input:SourceInput!){saveSource(input:$input){id}}",
-              { input: { ...value, keyId: Number(value.keyId) } },
-            )
-          }
         />
       )}
     </div>
-  );
-}
-
-function projectFields(
-  data: ProjectConfig | undefined,
-  t: ReturnType<typeof useI18n>["t"],
-): Field[] {
-  return [
-    { key: "name", label: "Name", required: true },
-    { key: "emoji", label: t("Projekt-Emoji (optional)"), placeholder: "🪴" },
-    {
-      key: "executionTarget",
-      label: t("Fernmaschine oder Pool"),
-      type: "select",
-      required: true,
-      options: [
-        ...(data?.machines ?? [])
-          .filter((machine) => !machine.jumpHostOnly)
-          .map((machine) => ({
-            key: `machine:${machine.id}`,
-            label: `${t("Fernmaschine")}: ${machine.name}`,
-          })),
-        ...(data?.pools ?? []).map((pool) => ({
-          key: `pool:${pool.id}`,
-          label: `Pool: ${pool.name}`,
-        })),
-      ],
-    },
-    {
-      key: "commitName",
-      label: "Commit-Name (optional)",
-      placeholder: data?.commitIdentity?.name,
-      description: t(
-        "Beide Felder leer lassen, um die persönliche Commit-Identität des Projektbesitzers zu verwenden.",
-      ),
-    },
-    {
-      key: "commitEmail",
-      label: "Commit-E-Mail (optional)",
-      type: "email",
-      placeholder: data?.commitIdentity?.email || "dev@example.org",
-    },
-  ];
-}
-
-function projectCreationSteps(
-  t: ReturnType<typeof useI18n>["t"],
-  data: ProjectConfig | undefined,
-): EditorStep[] {
-  return [
-    {
-      id: "project",
-      title: t("Wie heißt dein Projekt?"),
-      description: t(
-        "Der Arbeitsbereich wird automatisch auf der gewählten Maschine oder im Pool angelegt.",
-      ),
-      fields: ["name", "emoji"],
-    },
-    {
-      id: "machines",
-      title: t("Wo sollen die Agenten arbeiten?"),
-      description: t("Wähle genau eine Fernmaschine oder genau einen Pool."),
-      fields: ["executionTarget"],
-      validate: (value): Record<string, string> =>
-        Boolean(value.executionTarget)
-          ? {}
-          : {
-              executionTarget:
-                "Wähle genau eine Fernmaschine oder genau einen Pool.",
-            },
-    },
-    {
-      id: "repository",
-      title: t("Welches Repository gehört dazu?"),
-      description: t(
-        "Optional. Du kannst auch ohne Repository fortfahren und es später verbinden.",
-      ),
-      fields: [],
-      showExtra: true,
-    },
-    {
-      id: "identity",
-      title: t("Wer soll als Commit-Autor erscheinen?"),
-      description: data?.commitIdentity?.name
-        ? t("Persönliche Identität: {name} <{email}>.", data.commitIdentity)
-        : t(
-            "Beide Felder leer lassen, um die persönliche Commit-Identität des Projektbesitzers zu verwenden.",
-          ),
-      fields: [],
-      advancedFields: ["commitName", "commitEmail"],
-      advancedLabel: t("Commit-Identität anpassen"),
-    },
-  ];
-}
-
-function ProjectSettings({
-  project,
-  onClose,
-}: {
-  project: Project;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const user = useSessionUser();
-  const { data: config } = useQuery<ProjectConfigData>(PROJECT_CONFIG, {
-    keys: user?.id === "initial-admin",
-  });
-  const data = projectConfig(config);
-
-  return (
-    <Editor
-      title={t("Projekteinstellungen")}
-      placement="top"
-      fields={projectFields(data, t).filter(
-        (field) =>
-          !projectEditorValue({ ...project }).executionTarget ||
-          field.key !== "executionTarget",
-      )}
-      initial={projectEditorValue({ ...project })}
-      renderExtra={(value, patch) => (
-        <ProjectRepository value={value} patch={patch} keys={data?.sshKeys} />
-      )}
-      onClose={onClose}
-      onSave={(input) =>
-        api.mutate(
-          "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
-          { input: projectInput(input) },
-        )
-      }
-    />
-  );
-}
-
-function MoveProject({
-  project,
-  onClose,
-}: {
-  project: Project;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const { data: targets } = useQuery<ProjectConfigData>(PROJECT_CONFIG, {
-    keys: false,
-  });
-  const config = projectConfig(targets);
-  const field = projectFields(config, t).find(
-    (field) => field.key === "executionTarget",
-  )!;
-  const current = projectEditorValue({ ...project }).executionTarget;
-  const request = (machineId: string, poolId: string) =>
-    api.mutate(
-      "mutation($projectId:String!,$machineId:String,$poolId:String){moveProject(projectId:$projectId,machineId:$machineId,poolId:$poolId)}",
-      { projectId: project.id, machineId, poolId },
-      { announce: false },
-    );
-  return (
-    <Editor
-      title={t("Projekt umziehen")}
-      renderExtra={() => (
-        <p className="text-sm text-muted">
-          {t(
-            "Zentrale überträgt den Arbeitsbereich samt Git-Daten und verwaltetem Projektspeicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM. Laufende Unterhaltungen und Jobs werden gestoppt. Schließe vorher die Editoren und Terminals des Projekts.",
-          )}
-        </p>
-      )}
-      fields={[
-        {
-          ...field,
-          options: field.options?.filter((option) => option.key !== current),
-        },
-      ]}
-      initial={{ executionTarget: "" }}
-      submitLabel={t("Umzug starten")}
-      onClose={onClose}
-      onSave={async (value) => {
-        const target = String(value.executionTarget);
-        await request(
-          target.startsWith("machine:") ? target.slice(8) : "",
-          target.startsWith("pool:") ? target.slice(5) : "",
-        );
-        if (
-          !location.hash.startsWith(
-            `#/projects/${encodeURIComponent(project.id)}`,
-          )
-        )
-          location.hash = `#/projects/${encodeURIComponent(project.id)}`;
-      }}
-    />
   );
 }

@@ -9,7 +9,7 @@ const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable
     setConversationRepository(id:$id,url:$url,remove:$remove,writable:$writable)}";
 const ACCOUNTS: &str =
     "{gitConnections{id kind name baseUrl connected userName reauthorizationRequired}}";
-const CONNECTIONS: &str = "{gitConnections{id kind name baseUrl clientId privateNetwork configured connected userName reauthorizationRequired}}";
+pub(super) const CONNECTIONS: &str = "{gitConnections{id kind name baseUrl clientId privateNetwork configured connected userName reauthorizationRequired}}";
 const LIST:&str="query($id:String!,$search:String!,$offset:Int!,$deployKeys:Boolean!){
     gitRepositories(connectionId:$id,search:$search,offset:$offset,deployKeys:$deployKeys){items{id fullName sshUrl private} hasMore nextOffset}}";
 
@@ -258,7 +258,7 @@ impl Target {
     }
 }
 
-fn label(account: &Value) -> String {
+pub(super) fn label(account: &Value) -> String {
     let name = match text(account, "kind") {
         "github" => "GitHub",
         "gitlab" => "GitLab",

@@ -1,10 +1,9 @@
 use super::*;
 use crate::{
-    browser::{label as tr, post},
+    browser::label as tr,
     forms::{append, element},
 };
-use wasm_bindgen_futures::spawn_local;
-use web_sys::{Element, HtmlButtonElement, HtmlInputElement, HtmlSelectElement};
+use web_sys::{Element, HtmlInputElement};
 use zentrale_engine::config;
 
 const SAVE: &str = "mutation($input:MachineInput!){saveMachine(input:$input){id}}";
@@ -54,7 +53,7 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
             "How should Zentrale sign in?",
         ))
     }
-    authentication(&mut form, data, &v, !owner.is_empty());
+    keys::selector(&mut form, data, &v, "machine", Some(!owner.is_empty()));
     form = jumps(form, data, &v);
     if new {
         form = form.page(tr(
@@ -152,133 +151,10 @@ fn prepare(args: &mut Value) -> Result<(), String> {
             }
         }
     }
-    if let Err(why) = config::machine(m, true) {
-        let controls = element("controls");
-        if let Some(details) = controls.query_selector("details").unwrap() {
-            details.set_attribute("open", "").unwrap()
-        }
-        let name = if why.contains("microvm_command") {
-            "microVMCommand"
-        } else if why.contains("directory") || why.contains("workspace") {
-            "workspaceRoot"
-        } else {
-            "gpuDevices"
-        };
-        if let Some(input) = controls
-            .query_selector(&format!("[name='input.{name}']"))
-            .unwrap()
-        {
-            let _ = input.unchecked_into::<HtmlInputElement>().focus();
-        }
-        return Err(why);
-    }
-    Ok(())
-}
-
-fn add_key(select: &HtmlSelectElement, k: &Value, selected: bool) {
-    let id = k["id"].to_string();
-    let mut caption = text(k, "name").to_owned();
-    if caption.is_empty() {
-        caption = format!("{} {id}", tr("Schlüssel", "Key"))
-    }
-    let option = append(select, "option", &caption);
-    option.set_attribute("value", &id).unwrap();
-    option
-        .set_attribute("data-public", text(k, "publicKey"))
-        .unwrap();
-    if selected {
-        select.set_value(&id)
-    }
-}
-
-fn copy_selected() {
-    let row = element("key-copy");
-    row.set_text_content(None);
-    if let Some(option) = element("machine-key")
-        .query_selector("option:checked")
-        .unwrap()
-        && let Some(key) = option
-            .get_attribute("data-public")
-            .filter(|s| !s.is_empty())
-    {
-        forms::copy(
-            &row,
-            tr("Öffentlichen Schlüssel kopieren", "Copy public key"),
-            &key,
-        )
-    }
-}
-
-fn authentication(form: &mut Form, data: &Value, v: &Value, personal: bool) {
-    let select = form.id_selector("input.keyId", tr("SSH-Schlüssel", "SSH key"));
-    select.set_id("machine-key");
-    append(&select, "option", tr("Bitte wählen", "Choose a key"))
-        .set_attribute("value", "")
-        .unwrap();
-    for key in rows(data, "sshKeys") {
-        let current = key["id"] == v["keyId"];
-        if current
-            || key["canDelete"] == true
-            || (key["purpose"] == "machine" && key["purposeId"] == v["id"])
-        {
-            add_key(&select, key, current)
-        }
-    }
-    append(
-        &form.controls,
-        "p",
-        tr(
-            "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.",
-            "Add the public key to ~/.ssh/authorized_keys on the machine.",
-        ),
-    );
-    let actions = append(&form.controls, "div", "");
-    actions.set_class_name("actions");
-    append(&actions, "span", "").set_id("key-copy");
-    select.set_onchange(Some(
-        Closure::<dyn Fn()>::new(copy_selected)
-            .into_js_value()
-            .unchecked_ref(),
-    ));
-    copy_selected();
-    Form::button(
-        &actions,
-        tr("Neuen SSH-Schlüssel erzeugen", "Generate a new SSH key"),
-        move || {
-            let scope = forms::generation();
-            let generate = element("generate-key").unchecked_into::<HtmlButtonElement>();
-            let apply = element("apply").unchecked_into::<HtmlButtonElement>();
-            generate.set_disabled(true);
-            apply.set_disabled(true);
-            forms::clear_feedback();
-            spawn_local(async move {
-                let reply = post(
-                    keys::GENERATE,
-                    json!({"personal":personal,"compatibility":false}),
-                )
-                .await;
-                if scope != forms::generation() {
-                    return;
-                }
-                generate.set_disabled(false);
-                apply.set_disabled(false);
-                match reply {
-                    Ok(data) if data["generateSSHKey"]["id"].is_number() => {
-                        add_key(
-                            &element("machine-key").unchecked_into(),
-                            &data["generateSSHKey"],
-                            true,
-                        );
-                        copy_selected();
-                    }
-                    Ok(_) => element("problem")
-                        .set_text_content(Some(tr("Schlüssel fehlt.", "Missing key."))),
-                    Err(err) => element("problem").set_text_content(Some(&err)),
-                }
-            });
-        },
-    )
-    .set_id("generate-key");
+    config::machine(m, true).map_err(|(field, why)| {
+        forms::focus(&format!("input.{field}"));
+        why
+    })
 }
 
 fn jumps(form: Form, data: &Value, machine: &Value) -> Form {
@@ -314,6 +190,7 @@ fn render_route(buttons: &Element, choices: Rc<Vec<(String, String)>>) {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
+    let selected = Rc::new(selected);
     buttons.set_text_content(None);
     for id in selected.iter().chain(
         choices
@@ -322,16 +199,19 @@ fn render_route(buttons: &Element, choices: Rc<Vec<(String, String)>>) {
             .filter(|id| !selected.contains(id)),
     ) {
         let name = choices.iter().find(|(k, _)| k == id).map_or(id, |(_, n)| n);
-        let mut next = selected.clone();
-        let caption = if let Some(index) = next.iter().position(|k| k == id) {
-            next.remove(index);
-            format!("{}. {name} ×", index + 1)
-        } else {
-            next.push(id.clone());
-            format!("+ {name}")
+        let index = selected.iter().position(|k| k == id);
+        let caption = match index {
+            Some(i) => format!("{}. {name} ×", i + 1),
+            None => format!("+ {name}"),
         };
-        let choices = choices.clone();
+        let (choices, selected, id) = (choices.clone(), selected.clone(), id.clone());
         Form::button(buttons, &caption, move || {
+            let mut next = selected.as_ref().clone();
+            if let Some(i) = index {
+                next.remove(i);
+            } else {
+                next.push(id.clone());
+            }
             element("route-ids")
                 .unchecked_into::<HtmlInputElement>()
                 .set_value(&next.join(","));

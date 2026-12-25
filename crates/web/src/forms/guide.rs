@@ -37,6 +37,30 @@ fn step(index: usize, submit: &str) {
     }
 }
 
+pub fn focus(name: &str) {
+    let controls = element("controls");
+    let Ok(Some(input)) = controls.query_selector(&format!("[name='{name}']")) else {
+        return;
+    };
+    if let Ok(Some(details)) = input.closest("details") {
+        let _ = details.set_attribute("open", "");
+    }
+    if let Ok(Some(page)) = input.closest("fieldset[data-page][hidden]") {
+        let pages = controls.query_selector_all("fieldset[data-page]").unwrap();
+        if let Some(index) = (0..pages.length()).find(|i| {
+            pages
+                .item(*i)
+                .is_some_and(|node| node.is_same_node(Some(&page)))
+        }) {
+            step(
+                index as usize,
+                &element("apply").text_content().unwrap_or_default(),
+            );
+        }
+    }
+    let _ = input.unchecked_into::<HtmlElement>().focus();
+}
+
 fn current() -> Option<usize> {
     element("controls").get_attribute("data-page")?.parse().ok()
 }

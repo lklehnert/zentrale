@@ -22,7 +22,7 @@ func TestDirectSSHProjectRepositoryPreparesCheckoutAndClaimsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	project.RepositorySSHURL, project.RepositorySSHKeyID = fixture.source.URL, key.ID
-	project, err = engine.SaveProject(project)
+	project, err = engine.UpdateWorkspace(t.Context(), project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,16 +47,19 @@ func TestDirectSSHProjectRepositoryPreparesCheckoutAndClaimsKey(t *testing.T) {
 	}
 	other := project
 	other.ID = NewID()
-	if _, err := engine.SaveProject(other); err == nil {
+	if err := engine.Store.Save("project", other.ID, "", domain.Project{ID: other.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.UpdateWorkspace(t.Context(), other); err == nil {
 		t.Fatal("another project claimed the same key")
 	}
 	project.Name = "Renamed"
-	if _, err := engine.SaveProject(project); err != nil {
+	if _, err := engine.UpdateWorkspace(t.Context(), project); err != nil {
 		t.Fatal("changing project metadata must preserve the repository", err)
 	}
 	bad := project
 	bad.RepositorySSHKeyID = fixture.machineKeyID
-	if _, err := engine.SaveProject(bad); err == nil {
+	if _, err := engine.UpdateWorkspace(t.Context(), bad); err == nil {
 		t.Fatal("project repository claimed a machine key")
 	}
 	var stored domain.Project

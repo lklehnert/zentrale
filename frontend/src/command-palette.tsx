@@ -20,7 +20,7 @@ import type { ConversationDirectoryEntry } from "./generated";
 import { Icon } from "./icons";
 import { conversationHref, navigate, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
-import { useSidebarProjects } from "./sidebar-projects";
+import { canWriteSidebarProject, useSidebarProjects } from "./sidebar-projects";
 import { Failure, Loading } from "./ui";
 
 export type PaletteCommand = {
@@ -113,10 +113,16 @@ export function CommandPalette({
     {
       id: "actions",
       label: t("Aktionen"),
-      items: commands.map((command) => ({
-        ...command,
-        kind: t("Aktion"),
-      })),
+      items: commands
+        .filter(
+          (c) =>
+            c.id !== "new-agent" ||
+            projects.data?.projects?.some(canWriteSidebarProject),
+        )
+        .map((command) => ({
+          ...command,
+          kind: t("Aktion"),
+        })),
     },
     {
       id: "projects",

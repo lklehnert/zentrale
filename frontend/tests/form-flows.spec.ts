@@ -48,12 +48,12 @@ for (const english of [false, true]) {
           return fail("select a remote machine or pool");
         }
 
-        expect(variables.input.directory).toBeUndefined();
+        expect(variables.input.directory).toBe(config.projects[0].directory);
         expect(variables.input.machineIds).toEqual([config.machines[0].id]);
         expect(variables.input.commitName).toBe("Project Author");
         expect(variables.input.commitEmail).toBe("project@example.test");
 
-        data.projects.push(variables.input);
+        data.projects[0] = variables.input;
 
         return send({ saveProject: { id: variables.input.id } });
       }
@@ -157,119 +157,78 @@ for (const english of [false, true]) {
       captures.push({ name, file, overflow });
     }
 
-    await page.goto("/#/projects");
+    await page.goto("/#/projects?new=1");
+    await expect(
+      page.getByRole("heading", {
+        name: label("Projekte", "Projects"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole("button", {
+        name: label("Projekt anlegen", "Create project"),
+      }),
+    ).toHaveCount(0);
     await page
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label(
+          "Aktionen für Modelltraining & Evaluation",
+          "Actions for Modelltraining & Evaluation",
+        ),
         exact: true,
       })
       .click();
-
-    await expect(dialog.getByRole("progressbar")).toHaveAttribute(
-      "aria-valuetext",
-      label("Schritt 1 von 4", "Step 1 of 4"),
-    );
-
-    await next();
-
-    await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
-
-    await dialog.getByLabel("Name", { exact: true }).fill("Flow Project");
+    await page
+      .getByRole("menuitem", { name: label("Bearbeiten", "Edit"), exact: true })
+      .click();
+    const name = dialog.getByLabel("Name", { exact: true });
+    const saveWorkspace = () =>
+      dialog
+        .getByRole("button", { name: label("Speichern", "Save"), exact: true })
+        .click();
+    await expect(name).toHaveValue(config.projects[0].name);
+    await name.fill("");
+    await saveWorkspace();
+    await expect(name).toBeFocused();
+    await name.fill("Flow Project");
     const directoryLabel = label(
       "Projektverzeichnis auf der Fernmaschine",
       "Project directory on the remote machine",
     );
-
     await expect(dialog.getByLabel(directoryLabel)).toHaveCount(0);
-
-    await capture("project-name");
-    await next();
-
-    await expect(
-      dialog.getByRole("heading", {
-        name: label(
-          "Wo sollen die Agenten arbeiten?",
-          "Where should agents work?",
-        ),
-        exact: true,
-      }),
-    ).toBeFocused();
-
-    await back();
-
-    await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(
-      "Flow Project",
+    await saveWorkspace();
+    const machineChoice = dialog.getByLabel(
+      label("Fernmaschine oder Pool", "Remote machine or pool"),
     );
-    await expect(dialog.getByLabel(directoryLabel)).toHaveCount(0);
-
-    await next();
-    await next();
-    const machineChoice = dialog
-      .getByRole("button", {
-        name: label("Fernmaschine oder Pool", "Remote machine or pool"),
-      })
-      .and(dialog.locator('[data-slot="select-trigger"]'));
-
     await expect(machineChoice).toBeFocused();
-
-    await machineChoice.click();
-    await page
-      .getByRole("option", {
-        name: `${label("Fernmaschine", "Remote machine")}: ${config.machines[0].name}`,
-        exact: true,
-      })
-      .click();
-
-    await capture("project-machines");
-    await next();
-    await capture("project-repository");
-    await next();
-    await capture("project-identity");
-
-    await expect(
-      dialog.getByLabel(
-        label("Commit-Name (optional)", "Commit name (optional)"),
+    await machineChoice.selectOption({
+      label: label(
+        "Fernmaschine: GPU-Worker Frankfurt",
+        "Remote machine: GPU-Worker Frankfurt",
       ),
-    ).not.toBeVisible();
-    expect(projectsSaved).toBe(0);
-
-    await dialog
-      .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
-        exact: true,
-      })
-      .click();
-
-    await expect(machineChoice).toBeFocused();
-
-    await capture("project-error-return");
-
-    await expect(machineChoice).toContainText(config.machines[0].name);
-
-    await next();
-    await next();
-    await dialog
-      .getByRole("button", {
-        name: label("Commit-Identität anpassen", "Customize commit identity"),
-        exact: true,
-      })
-      .click();
+    });
     await dialog
       .getByLabel(label("Commit-Name (optional)", "Commit name (optional)"))
       .fill("Project Author");
     await dialog
       .getByLabel(label("Commit-E-Mail (optional)", "Commit email (optional)"))
       .fill("project@example.test");
-    await dialog
-      .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
-        exact: true,
-      })
-      .click();
-
+    await capture("workspace-edit");
+    expect(projectsSaved).toBe(0);
+    await saveWorkspace();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "select a remote machine or pool",
+    );
+    await expect(dialog.getByRole("alert")).toBeFocused();
+    await expect(machineChoice.locator("option:checked")).toContainText(
+      config.machines[0].name,
+    );
+    await expect(name).toHaveValue("Flow Project");
+    await capture("workspace-error");
+    await saveWorkspace();
     await expect(dialog).toHaveCount(0);
-    expect(projectIDs).toHaveLength(2);
-    expect(projectIDs[0]).toBe(projectIDs[1]);
+    expect(projectIDs).toEqual([config.projects[0].id, config.projects[0].id]);
 
     data.sshKeys = [];
     await page.goto("/#/machines");

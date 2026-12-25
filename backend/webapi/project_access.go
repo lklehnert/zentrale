@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"slices"
@@ -28,29 +27,18 @@ func (server *Server) visibleProject(user domain.User, id string) (map[string]an
 
 func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project) (domain.Project, error) {
 	user := state(ctx).user
-	var previous domain.Project
-	loadErr := sql.ErrNoRows
-	if value.ID != "" {
-		loadErr = server.Store.Load("project", value.ID, &previous)
+	previous, access, _, err := server.Store.WorkspaceForUser(user.ID, value.ID, false)
+	if err != nil {
+		return value, errProjectUnavailable
 	}
-
-	switch {
-	case loadErr == nil:
-		if err := server.projectAccess(user, value.ID, true, true); err != nil {
-			return value, err
-		}
-		value.OwnerID = previous.Owner()
-	case errors.Is(loadErr, sql.ErrNoRows):
-		// Compatibility creation is confined to the administration role.
-		// Access to a machine only authorizes its use as a chat target.
-		if !user.IsAdmin() {
-			return value, errAdministratorRequired
-		}
-		value.OwnerID = user.ID
-	default:
-		return value, loadErr
+	if access.Permission != "owner" {
+		return value, errProjectOwner
 	}
-	if loadErr != nil || !slices.Equal(value.MachineIDs, previous.MachineIDs) || !slices.Equal(value.PoolIDs, previous.PoolIDs) {
+	if err = server.checkAccess(access, value.ID, true); err != nil {
+		return value, err
+	}
+	value.OwnerID = previous.Owner()
+	if !slices.Equal(value.MachineIDs, previous.MachineIDs) || !slices.Equal(value.PoolIDs, previous.PoolIDs) {
 		if err := server.requireProjectTargets(user, value.MachineIDs, value.PoolIDs); err != nil {
 			return value, err
 		}
@@ -67,7 +55,7 @@ func (server *Server) saveOwnedProject(ctx context.Context, value domain.Project
 		return value, errors.New("use a managed workspace for personal projects")
 	}
 
-	return server.Engine.SaveProjectContext(ctx, value)
+	return server.Engine.UpdateWorkspace(ctx, value)
 }
 
 func (server *Server) protectProjectFields(queries, mutations graphql.Fields) {

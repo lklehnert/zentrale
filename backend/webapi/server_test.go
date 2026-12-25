@@ -234,8 +234,14 @@ func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 		t.Fatal("nil lists leaked through non-null schema")
 	}
 
-	project := requireData(t, fixture.query(t, `mutation($input:ProjectInput!){saveProject(input:$input){id}}`, map[string]any{
+	const save = `mutation($input:ProjectInput!){saveProject(input:$input){id}}`
+	for _, id := range []string{"", "never-created"} {
+		rejectSettings(t, fixture, save, map[string]any{"input": map[string]any{"id": id, "name": "New", "machineIds": []any{machine["id"]}}})
+	}
+	existingWorkspace(t, fixture, "legacy", domain.InitialUserID)
+	project := requireData(t, fixture.query(t, save, map[string]any{
 		"input": map[string]any{
+			"id":        "legacy",
 			"name":      "Project",
 			"directory": "/srv/project",
 			"machineIds": []any{

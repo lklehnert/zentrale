@@ -177,8 +177,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   a different model from the same connection or follow the main model
   with low effort.
   The GPUI route is `#/chats/<agent-id>`. Old project links resolve to the
-  same URL after access checks. Historical conversations retain their group
-  membership and read-only restrictions. Creating a conversation in GPUI
+  same URL after access checks. Access to an imported working directory
+  depends on the conversation grants on that disk. Owners can edit or move
+  existing directories and connect sources through the Rust dialogs. The
+  old creation link and wizard are gone. The server requires an existing
+  directory and rechecks ownership under the same lock used for deletion.
+  Creating a conversation in GPUI
   creates one independent agent. Private chats have a dedicated socket,
   temporary activity history and no persistent drafts or recovery records.
   GPUI and the classic view use one Rust session for expiry, steering, file

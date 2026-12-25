@@ -142,7 +142,10 @@ func TestPublishedVSCodeWorkbenchOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	project, err := engine.SaveProject(domain.Project{
+	if err := engine.Store.Save("project", "editor-smoke", "", domain.Project{ID: "editor-smoke"}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := engine.UpdateWorkspace(t.Context(), domain.Project{
 		ID:        "editor-smoke",
 		Name:      "Remote workspace",
 		Directory: workspace,

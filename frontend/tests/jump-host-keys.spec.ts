@@ -159,21 +159,19 @@ for (const locale of ["de", "en"]) {
     await page.goto("/#/projects");
     await page
       .getByRole("button", {
-        name: label("Projekt anlegen", "Create project"),
+        name: label("Aktionen für jump-history", "Actions for jump-history"),
         exact: true,
       })
       .click();
+    await page
+      .getByRole("menuitem", { name: label("Bearbeiten", "Edit"), exact: true })
+      .click();
     dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Name", { exact: true }).fill("Jump role check");
-    await dialog
-      .getByRole("button", { name: label("Weiter", "Continue"), exact: true })
-      .click();
-    await dialog
-      .getByRole("button", {
-        name: label("Fernmaschine oder Pool", "Remote machine or pool"),
-      })
-      .and(dialog.locator('[data-slot="select-trigger"]'))
-      .click();
+    await expect(
+      dialog.getByLabel(
+        label("Fernmaschine oder Pool", "Remote machine or pool"),
+      ),
+    ).toBeVisible();
     await expect(
       page.getByRole("option", {
         name: `${label("Fernmaschine", "Remote machine")}: ${bastionName}`,
@@ -185,8 +183,7 @@ for (const locale of ["de", "en"]) {
         name: `${label("Fernmaschine", "Remote machine")}: ${workerName}`,
         exact: true,
       }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+    ).toHaveCount(1);
     await dialog
       .getByRole("button", { name: label("Abbrechen", "Cancel"), exact: true })
       .click();

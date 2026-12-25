@@ -164,13 +164,10 @@ func (engine *Engine) SavePoolConfigurationFor(ownerID, id, data string) (domain
 	return pool, err
 }
 
-func (engine *Engine) SaveProject(project domain.Project) (domain.Project, error) {
-	return engine.SaveProjectContext(context.Background(), project)
-}
-
-func (engine *Engine) SaveProjectContext(ctx context.Context, project domain.Project) (domain.Project, error) {
-	if project.ID == "" {
-		project.ID = NewID()
+// UpdateWorkspace edits an imported directory. New work always starts in a chat.
+func (engine *Engine) UpdateWorkspace(ctx context.Context, project domain.Project) (domain.Project, error) {
+	if !remote.ValidID(project.ID) || project.Name == "" {
+		return project, errors.New("project id and name are required")
 	}
 	unlock, gateErr := engine.projectGates.LockContext(ctx, project.ID)
 	if gateErr != nil {
@@ -208,61 +205,45 @@ func (engine *Engine) SaveProjectContext(ctx context.Context, project domain.Pro
 		project.CommitName, project.CommitEmail = identity.Name, identity.Email
 	}
 
-	if project.ID == "" {
-		project.ID = NewID()
-	}
-
-	if !remote.ValidID(project.ID) || project.Name == "" {
-		return project, errors.New("project id and name are required")
-	}
-
+	// Recheck existence and ownership after waiting for any concurrent removal.
 	var previous domain.Project
-	if err := engine.Store.Load("project", project.ID, &previous); err == nil {
-		if project.OwnerID != "" && previous.Owner() != project.OwnerID {
-			return project, errors.New("project owner required")
-		}
-		project.OwnerID, project.Archived = previous.Owner(), previous.Archived
-		if project.Archived {
-			return project, errors.New("project is archived")
-		}
-
-		if err := engine.projectAvailable(project.ID); err != nil {
-			return project, err
-		}
-		if len(previous.MachineIDs)+len(previous.PoolIDs) == 1 && (!slices.Equal(previous.MachineIDs, project.MachineIDs) || !slices.Equal(previous.PoolIDs, project.PoolIDs)) {
-			return project, errors.New("use Move project to change the assigned machine or pool")
-		}
-		if (previous.RepositoryID != "" || previous.RepositorySSHURL != "") &&
-			(previous.RepositoryID != project.RepositoryID || previous.GitConnectionID != project.GitConnectionID ||
-				previous.RepositorySSHURL != strings.TrimSpace(project.RepositorySSHURL)) {
-			family, err := engine.agentFamily(domain.Agent{ID: remote.EditorScopeID(project.ID, ""), ProjectID: project.ID})
-			if err != nil {
-				return project, err
-			}
-			terminal, err := engine.Store.HasTerminalAttachment(project.ID, "")
-			if err != nil {
-				return project, err
-			}
-			if terminal || engine.agentsAreBusy(family) || engine.Editors.HasActive(family, "") {
-				return project, errors.New("finish project work and close its editors and terminals before changing the repository")
-			}
-		}
-		if previous.ManagedWorkspace {
-			project.ManagedWorkspace = true
-		} else if project.Directory == "" {
-			// Editing an old project through the new UI must not move its files.
-			project.Directory = previous.Directory
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	if err := engine.Store.Load("project", project.ID, &previous); err != nil {
 		return project, err
-	} else {
-		deleting, err := engine.Store.ProjectDeletionPending(ctx, project.ID)
+	}
+	if project.OwnerID != "" && previous.Owner() != project.OwnerID {
+		return project, errors.New("project owner required")
+	}
+	project.OwnerID, project.Archived = previous.Owner(), previous.Archived
+	if project.Archived {
+		return project, errors.New("project is archived")
+	}
+
+	if err := engine.projectAvailable(project.ID); err != nil {
+		return project, err
+	}
+	if len(previous.MachineIDs)+len(previous.PoolIDs) == 1 && (!slices.Equal(previous.MachineIDs, project.MachineIDs) || !slices.Equal(previous.PoolIDs, project.PoolIDs)) {
+		return project, errors.New("use Move project to change the assigned machine or pool")
+	}
+	if (previous.RepositoryID != "" || previous.RepositorySSHURL != "") &&
+		(previous.RepositoryID != project.RepositoryID || previous.GitConnectionID != project.GitConnectionID ||
+			previous.RepositorySSHURL != strings.TrimSpace(project.RepositorySSHURL)) {
+		family, err := engine.agentFamily(domain.Agent{ID: remote.EditorScopeID(project.ID, ""), ProjectID: project.ID})
 		if err != nil {
 			return project, err
 		}
-		if deleting {
-			return project, errors.New("this project is being removed")
+		terminal, err := engine.Store.HasTerminalAttachment(project.ID, "")
+		if err != nil {
+			return project, err
 		}
+		if terminal || engine.agentsAreBusy(family) || engine.Editors.HasActive(family, "") {
+			return project, errors.New("finish project work and close its editors and terminals before changing the repository")
+		}
+	}
+	if previous.ManagedWorkspace {
+		project.ManagedWorkspace = true
+	} else if project.Directory == "" {
+		// Editing an old project through the new UI must not move its files.
+		project.Directory = previous.Directory
 	}
 
 	if project.ManagedWorkspace || project.Directory == "" {
