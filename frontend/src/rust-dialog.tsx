@@ -3,11 +3,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { useAPI } from "./api";
 import { createPortal } from "react-dom";
-import type { GitConnection, Project, User } from "./generated";
+import type { CommitIdentity, GitConnection, Project, User } from "./generated";
 import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | { mode: "authenticate"; value: { setup: boolean } }
+  | { mode: "identity"; value: CommitIdentity }
   | {
       mode: "provider";
       value: { initial: Record<string, unknown>; owner?: string };
@@ -101,44 +103,46 @@ export function RustDialog({
     };
   }, [api, initial, mode]);
 
-  return error ? (
-    <Inspect
-      title={(value && "name" in value && value.name) || "Zentrale"}
-      onClose={onClose}
-    >
-      <Failure message={error} />
-    </Inspect>
-  ) : (
-    createPortal(
-      <>
-        <link rel="stylesheet" href="/app/panel.css" />
-        <dialog
-          id="panel"
-          data-slot="modal-dialog"
-          data-react-aria-top-layer="true"
-          ref={panel}
-          aria-labelledby="heading"
-          onSubmit={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-          onClose={(event) => {
-            const dialog = event.currentTarget;
-            if (dialog.open || dialog.hasAttribute("data-loading")) return;
-            if (dialog.returnValue === "saved") api.invalidateQueries();
-            if (trigger)
-              document.getElementById(trigger)?.focus({ preventScroll: true });
-            onClose(
-              mode === "model-choice" ||
-                mode === "git-choice" ||
-                mode === "review"
-                ? dialog.returnValue || undefined
-                : dialog.dataset.savedId,
-            );
-          }}
-        />
-      </>,
-      document.body,
-    )
+  if (error)
+    return (
+      <Inspect
+        title={(value && "name" in value && value.name) || "Zentrale"}
+        onClose={onClose}
+      >
+        <Failure message={error} />
+      </Inspect>
+    );
+  const view = (
+    <>
+      <link rel="stylesheet" href="/app/panel.css" />
+      <dialog
+        id="panel"
+        data-login={mode === "authenticate" ? "" : undefined}
+        data-slot="modal-dialog"
+        data-react-aria-top-layer="true"
+        ref={panel}
+        aria-labelledby="heading"
+        onSubmit={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        onClose={(event) => {
+          const dialog = event.currentTarget;
+          if (dialog.open || dialog.hasAttribute("data-loading")) return;
+          if (mode !== "authenticate" && dialog.returnValue === "saved")
+            api.invalidateQueries();
+          if (trigger)
+            document.getElementById(trigger)?.focus({ preventScroll: true });
+          onClose(
+            mode === "model-choice" ||
+              mode === "git-choice" ||
+              mode === "review"
+              ? dialog.returnValue || undefined
+              : dialog.dataset.savedId,
+          );
+        }}
+      />
+    </>
   );
+  return mode === "authenticate" ? view : createPortal(view, document.body);
 }
 
 export function SettingsButton({

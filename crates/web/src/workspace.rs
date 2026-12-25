@@ -1204,6 +1204,8 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
             value["comment"] == true,
             true,
         ),
+        "authenticate" => forms::account::authenticate(value["setup"] == true, |_| {}),
+        "identity" => forms::account::edit_identity(forms::account::identity_form(&value)),
         "model-choice" => models::choose(value),
         "git-choice" => git::choose(value),
         "model-policy" => providers::policy(value["id"].clone()),

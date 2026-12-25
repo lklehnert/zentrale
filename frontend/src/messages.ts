@@ -328,11 +328,6 @@ export const english: Record<string, string> = {
   "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.":
     "Add the public key to ~/.ssh/authorized_keys on the machine.",
   "Neuen SSH-Schlüssel erzeugen": "Generate a new SSH key",
-  "Zugriff sichern": "Secure access",
-  "Lege das Passwort für den Zugang zur Zentrale fest.":
-    "Set the password for access to Zentrale.",
-  "Mit welchem Namen und welcher E-Mail sollen Agenten ihre Commits erstellen?":
-    "Which name and email should agents use for their commits?",
   "Prozess fortsetzen": "Continue process",
   Prozesseingabe: "Process input",
   "Eingabe beenden (EOF)": "End input (EOF)",
@@ -471,7 +466,6 @@ export const english: Record<string, string> = {
   Anmelden: "Sign in",
   Antworten: "Answer",
   Arbeitet: "Working",
-  Benutzername: "Username",
   "Aufgabe oder neue Instruktion": "Task or new instruction",
   "Ausgabe öffnen": "Open output",
   Automatisch: "Automatic",
@@ -480,7 +474,6 @@ export const english: Record<string, string> = {
   Bereit: "Ready",
   "Cache: USD / 1 Mio. Tokens": "Cached input: USD / 1M tokens",
   "Container-Runtime freigeben": "Enable container runtime",
-  "Die Passwörter stimmen nicht überein.": "The passwords do not match.",
   Du: "You",
   "Eigene Antwort": "Your answer",
   "Eigene Schlüssel": "Your keys",
@@ -539,8 +532,6 @@ export const english: Record<string, string> = {
   "Nur lesend": "Read only",
   "Nur lesend einbinden": "Use as a read-only source",
   "Output: USD / 1 Mio. Tokens": "Output: USD / 1M tokens",
-  Passwort: "Password",
-  "Passwort wiederholen": "Confirm password",
   "Pool-Konfiguration": "Pool configuration",
   "Pool bearbeiten": "Edit pool",
   "Projekt anlegen": "Create project",
@@ -990,15 +981,8 @@ export const english: Record<string, string> = {
   "USD / 1 Mio.": "USD / 1M",
   Preise: "Pricing",
   Aktualisieren: "Refresh",
-  "Zentrale einrichten": "Set up Zentrale",
-  "Einrichtung abschließen": "Complete setup",
   "Standard-Identität für Commits": "Default commit identity",
-  "Name für Commits": "Commit name",
-  "E-Mail für Commits": "Commit email",
   "z. B. Entwicklungsteam": "e.g. Development team",
-  "Agenten verwenden diesen Namen und diese E-Mail als Autor und Committer. Projekte können eine eigene Identität festlegen.":
-    "Agents use this name and email as the author and committer. Projects can override this identity.",
-  "Commit-Identität speichern": "Save commit identity",
   "Commit-Name (optional)": "Commit name (optional)",
   "Commit-E-Mail (optional)": "Commit email (optional)",
   "VS Code öffnet sich in einem eigenen Tab. Die Zentrale stellt die Oberfläche bereit. Terminal und Extensions verwenden die Umgebung des gewählten Agenten, einschließlich seiner Fedora-MicroVM.":

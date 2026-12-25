@@ -171,3 +171,9 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel #advanced { min-height:44px; }
 #panel #advanced::after { content:" +"; }
 #panel #advanced[aria-expanded="true"]::after { content:" −"; }
+
+#panel[data-login] { position:relative; margin:clamp(1rem, 9vh, 6rem) auto; max-height:calc(100dvh - 140px); }
+#panel #controls[data-step="access"] > :is(p:last-of-type,button),
+#panel #controls[data-step="author"] > p:first-of-type { display:none; }
+#panel #controls[data-step] > p { font-size:.9rem; }
+#panel input[aria-invalid=true] { border-color:#c33436; }

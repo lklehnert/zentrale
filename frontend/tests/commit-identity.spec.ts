@@ -1,25 +1,66 @@
 import { expect, test } from "@playwright/test";
 
 import { chooseContextAction } from "./fixtures/context-actions";
-import {
-  finishIdentitySave,
-  reconcileIdentityDraft,
-} from "../src/commit-identity-draft";
+import { installPushFixture } from "./fixtures/push-fixture";
+import { adminStatus, config } from "./fixtures/visual-data";
 
-test("late identity reconciliation and save completion preserve newer drafts", () => {
-  const submitted = { name: "  Team  ", email: "team@example.test" };
-  const saved = { ...submitted, name: "Team" };
-  const newer = { ...saved, name: "Nur ein Entwurf" };
-  const newerEmail = { ...saved, email: "draft@example.test" };
-  // A queued acknowledgement of the saved draft runs AFTER the next edit.
-  expect(reconcileIdentityDraft(newer, saved)).toBe(newer);
-  expect(reconcileIdentityDraft(newerEmail, saved)).toBe(newerEmail);
-  expect(reconcileIdentityDraft(saved, saved)).toBeUndefined();
-  expect(reconcileIdentityDraft(undefined, saved)).toBeUndefined();
-  // A late mutation response must neither overwrite an edit nor undo discard.
-  expect(finishIdentitySave(newer, submitted, saved)).toBe(newer);
-  expect(finishIdentitySave(undefined, submitted, saved)).toBeUndefined();
-  expect(finishIdentitySave(submitted, submitted, saved)).toBe(saved);
+test("late identity reconciliation and save completion preserve newer drafts", async ({
+  page,
+}) => {
+  let saved = { name: "Initial", email: "initial@example.test" };
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  const resolve = (q: string) =>
+    q.includes("status{")
+      ? { status: adminStatus }
+      : { ...config, commitIdentity: saved };
+  const push = await installPushFixture(page, resolve);
+  let release!: () => void;
+  const pending = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route("**/graphql", async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (query.includes("setCommitIdentity")) {
+      await pending;
+      saved = variables.input;
+      return route.fulfill({ json: { data: { setCommitIdentity: true } } });
+    }
+    await route.fulfill({ json: { data: resolve(query) } });
+  });
+  await page.goto("/#/settings");
+  await page
+    .getByRole("region", { name: "Standard-Identität für Commits" })
+    .getByRole("button", { name: "Bearbeiten" })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const name = dialog.getByLabel("Name für Commits");
+  const email = dialog.getByLabel("E-Mail für Commits");
+  await name.fill("  Team  ");
+  saved = { ...saved, name: "Server" };
+  await push.push();
+  await expect(
+    page.locator("#commit-identity-title").locator("../..").getByText("Server"),
+  ).toHaveCount(1);
+  await expect(name).toHaveValue("  Team  ");
+  const save = dialog.getByRole("button", {
+    name: "Commit-Identität speichern",
+  });
+  await save.click();
+  await expect(save).toBeDisabled();
+  // Simulate an autofill event between submit and the asynchronous acknowledgement.
+  await email.evaluate((node: HTMLInputElement) => {
+    node.value = "draft@example.test";
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  release();
+  await expect(save).toBeEnabled();
+  await expect(email).toHaveValue("draft@example.test");
+  await dialog.getByRole("button", { name: "Verwerfen" }).click();
+  await expect(name).toHaveValue("Team");
+  await expect(email).toHaveValue("initial@example.test");
+  await expect(save).toBeDisabled();
+  await push.push();
+  await expect(dialog.getByRole("status")).toHaveCount(0);
 });
 
 test("commit identity settings preserve errors and project overrides can return to inheritance", async ({

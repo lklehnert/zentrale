@@ -1,6 +1,7 @@
 //! Native controls provide IME, autofill, keyboard navigation and a focus
 //! trap over the GPUI canvas. The Rust form owns its fields and action.
 use crate::browser::{label, post, window};
+pub mod account;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -68,6 +69,7 @@ type Prepare = fn(&mut Value) -> Result<(), String>;
 pub enum Submitted {
     Finish(Value),
     Status(String),
+    Update(Box<dyn FnOnce()>),
 }
 
 pub fn clear_feedback() {
@@ -150,10 +152,7 @@ impl Form {
         let button: HtmlButtonElement = append(parent, "button", label).unchecked_into();
         button.set_type("button");
         let click = Closure::<dyn Fn()>::new(move || {
-            if !element("apply")
-                .unchecked_into::<HtmlButtonElement>()
-                .disabled()
-            {
+            if !element("controls").has_attribute("inert") {
                 action()
             }
         });
@@ -381,21 +380,6 @@ impl Form {
         self
     }
 
-    pub fn identity(self, current: &Value) -> Self {
-        self.field(
-            "identity.name",
-            "Git-Name",
-            "text",
-            current["name"].as_str().unwrap_or(""),
-        )
-        .field(
-            "identity.email",
-            "Git-E-Mail",
-            "email",
-            current["email"].as_str().unwrap_or(""),
-        )
-    }
-
     fn values(&self) -> Result<Value, String> {
         let data = FormData::new_with_form(&element("fields").unchecked_into()).unwrap();
         let mut args = self.variables.clone();
@@ -436,11 +420,7 @@ impl Form {
                 }
                 _ => Value::String(raw),
             };
-            if name == "confirm" {
-                if args["password"] != value {
-                    return Err("Die Passwörter stimmen nicht überein.".into());
-                }
-            } else if let Some((parent, field)) = name.split_once('.') {
+            if let Some((parent, field)) = name.split_once('.') {
                 args[parent][field] = value;
             } else {
                 args[name] = value;
@@ -529,7 +509,9 @@ impl Form {
         submit_request: impl Fn(Value, String) -> F + 'static,
         done: impl Fn(Value) + 'static,
     ) {
-        let login = window().document().unwrap().body().unwrap().class_name() == "login";
+        let embedded = panel().has_attribute("data-login");
+        let login =
+            embedded || window().document().unwrap().body().unwrap().class_name() == "login";
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         dismiss.set_hidden(login);
         let on_dismiss = self.dismiss.take();
@@ -588,6 +570,7 @@ impl Form {
                 button.set_disabled(false);
                 dismiss.set_disabled(false);
                 match reply {
+                    Ok(Submitted::Update(update)) => update(),
                     Ok(Submitted::Status(message)) => {
                         element("feedback").set_text_content(Some(&message))
                     }
@@ -612,7 +595,11 @@ impl Form {
         element("fields")
             .unchecked_into::<HtmlFormElement>()
             .set_onsubmit(Some(submit.into_js_value().unchecked_ref()));
-        let _ = panel().show_modal();
+        if embedded {
+            panel().show();
+        } else {
+            let _ = panel().show_modal();
+        }
     }
 }
 
@@ -646,27 +633,7 @@ pub async fn account() -> Option<Value> {
         let _ = window().location().replace("/auth/oidc/start");
         return None;
     }
-    let setup = status["needsSetup"] == true;
-    let mut form=if setup {
-        Form::new("Zentrale einrichten","Konto erstellen",
-        "mutation($username:String!,$password:String!,$identity:CommitIdentityInput!){setup(username:$username,password:$password,commitIdentity:$identity)}",json!({}))
-    }else{
-        Form::new("Zentrale","Anmelden",
-        "mutation($username:String!,$password:String!){login(username:$username,password:$password)}",json!({}))
-    }.field("username","Benutzername","username","admin");
-    form = if setup {
-        form.field(
-            "password",
-            "Passwort (mindestens 10 Bytes)",
-            "new-password",
-            "",
-        )
-        .field("confirm", "Passwort wiederholen", "new-password", "")
-        .identity(&Value::Null)
-    } else {
-        form.field("password", "Passwort", "current-password", "")
-    };
-    form.show(reload);
+    account::authenticate(status["needsSetup"] == true, reload);
     None
 }
 

@@ -213,6 +213,9 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   and never loads remote images automatically. The live preview enables
   navigation and text selection only after a confirmed message arrives.
 
+- Sign-in, initial setup and Git identity editing use the same Rust forms in
+  both clients. Password confirmation stays in the browser. Incoming account
+  updates and late save responses preserve local edits.
 - Both clients use the same Rust forms for accounts, target grants,
   conversation retention, instructions, the knowledge base, private model
   selection, web search, sharing, archiving, memory, mail, WireGuard, file

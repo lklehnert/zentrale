@@ -78,12 +78,13 @@ try {
   const password = randomUUID();
   await page.locator('[name="password"]').fill(password);
   await page.locator('[name="confirm"]').fill("different");
-  await page.locator('[name="identity.name"]').fill("Browser Test");
-  await page.locator('[name="identity.email"]').fill("browser@example.test");
-  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await page.getByRole("button", { name: "Weiter", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("stimmen nicht überein");
   await page.locator('[name="confirm"]').fill(password);
-  await page.getByRole("button", { name: "Konto erstellen" }).click();
+  await page.getByRole("button", { name: "Weiter", exact: true }).click();
+  await page.locator('[name="identity.name"]').fill("Browser Test");
+  await page.locator('[name="identity.email"]').fill("browser@example.test");
+  await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
   await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
   expect(
     (await graphql("{commitIdentity{name email}}")).commitIdentity,

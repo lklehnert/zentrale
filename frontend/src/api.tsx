@@ -202,7 +202,7 @@ export class API {
 
   snapshot = () => this.version;
 
-  private async bootstrapSession() {
+  async bootstrapSession() {
     const session = await this.query<SessionData>(SESSION_QUERY);
     this.publishSession(session);
   }
