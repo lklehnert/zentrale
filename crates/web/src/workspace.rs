@@ -19,6 +19,7 @@ mod response;
 mod review;
 mod settings;
 mod sharing;
+mod side;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
@@ -83,6 +84,8 @@ struct Workspace {
     route: Route,
     index: Index,
     chat: Conversation,
+    side: Option<side::SideChat>,
+    side_scroll: ScrollHandle,
     private: Option<private_chat::PrivateChat>,
     replying: Option<String>,
     live: Streams,
@@ -106,7 +109,15 @@ impl Workspace {
         match event {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
+            Event::Side => {
+                if self.side_scroll.max_offset().y + self.side_scroll.offset().y < px(40.) {
+                    self.side_scroll.scroll_to_bottom();
+                }
+            }
+            Event::SideInput(true) => self.send_side(),
+            Event::SideInput(false) => self.close_side(),
             Event::Route => {
+                self.close_side();
                 forms::close();
                 if let Some(dialog) = crate::browser::window()
                     .document()
@@ -164,6 +175,7 @@ impl Workspace {
                         }
                         if let Some(message) = event["result"]["errors"][0]["message"].as_str() {
                             if !index {
+                                self.close_side();
                                 self.chat = Conversation::default();
                             }
                             return Err(message.to_owned().into());
@@ -192,6 +204,9 @@ impl Workspace {
                             self.replying = None;
                         }
                         self.chat.replace_recent(chat);
+                        if !self.can_write() {
+                            self.close_side();
+                        }
                     }
                     "response" | "response_preview" => {
                         if let Some(data) = event["data"].as_str() {
@@ -646,8 +661,18 @@ fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width < px(740.);
-        let sidebar = !narrow || self.menu;
+        let width = f32::from(window.viewport_size().width);
+        let split = self.side.is_some() && width >= 790.;
+        let side_only = self.side.is_some() && !split;
+        let side_width = if split {
+            (width * 0.44).min(510.)
+        } else if side_only {
+            width
+        } else {
+            0.
+        };
+        let narrow = width - side_width < 740.;
+        let sidebar = !side_only && (!narrow || self.menu);
         let private = self.private.as_ref();
         let chat = private.map_or(&self.chat, |p| &p.session.chat);
         let agent = chat.agent.as_ref();
@@ -1019,7 +1044,7 @@ impl Render for Workspace {
         area = area.child(history);
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let editable = writable || private.is_some_and(|p| !p.session.model.is_empty());
-        let show_editor = editable && !(narrow && sidebar);
+        let show_editor = editable && !side_only && !(narrow && sidebar);
         let allow_file = reply.is_none() && private.is_none_or(|p| p.session.vm);
         let target = reply.map(|q| format!("answer/{}", q.id));
         self.web.editor(
@@ -1036,7 +1061,7 @@ impl Render for Workspace {
                 } else {
                     122.
                 },
-            if queue { 226. } else { 118. },
+            side_width + if queue { 226. } else { 118. },
             show_editor,
             private.is_some_and(|p| p.locked()),
         );
@@ -1180,14 +1205,17 @@ impl Render for Workspace {
             .text_color(rgb(INK))
             .bg(rgb(BONE))
             .when(sidebar, |root| root.child(self.sidebar(cx)))
-            .when(narrow && self.menu, |root| {
+            .when(!side_only && narrow && self.menu, |root| {
                 root.child(
                     div()
                         .p_3()
                         .child(button("Zurück", false, cx, |this| this.menu = false)),
                 )
             })
-            .when(!(narrow && self.menu), |root| root.child(area))
+            .when(!(side_only || narrow && self.menu), |root| root.child(area))
+            .when(self.side.is_some(), |root| {
+                root.child(self.side_panel(side_width, cx))
+            })
     }
 }
 

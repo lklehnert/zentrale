@@ -160,6 +160,40 @@ try {
     expect(sent).toEqual(["x"]);
     expect(shells).toBe(1);
     await shell.getByRole("button", { name: "Schließen" }).click();
+    const questions = [];
+    let sideClosed = 0;
+    await page.routeWebSocket("**/side/legacy-chat", (socket) => {
+      socket.onClose(() => sideClosed++);
+      socket.onMessage((raw) => {
+        const { id, text } = JSON.parse(String(raw));
+        questions.push(text);
+        socket.send(
+          JSON.stringify({ type: "done", id, text: "Nur im Fenster." }),
+        );
+      });
+      socket.send(JSON.stringify({ type: "ready", readOnly: true }));
+    });
+    const dimensions = page.viewportSize();
+    await page.setViewportSize({ width: 1120, height: 736 });
+    await composer.fill("/side Abseits vom Verlauf");
+    await composer.press("Enter");
+    const side = page.locator("#side-draft");
+    await expect(side).toBeVisible();
+    await expect(composer).toHaveValue("");
+    await expect.poll(() => questions.length).toBe(1);
+    await composer.fill("Entwurf");
+    await page.setViewportSize({ width: 390, height: 809 });
+    await expect(composer).toBeHidden();
+    await side.fill("Noch etwas");
+    await side.press("Enter");
+    await expect
+      .poll(() => questions)
+      .toEqual(["Abseits vom Verlauf", "Noch etwas"]);
+    await side.press("Escape");
+    await expect(side).toBeHidden();
+    await expect.poll(() => sideClosed).toBe(1);
+    await expect(composer).toHaveValue("Entwurf");
+    await page.setViewportSize(dimensions);
     await composer.fill("/usage");
     await composer.press("Enter");
     await expect(page.getByRole("dialog")).toContainText("Letzte Modellrunden");
@@ -1264,7 +1298,7 @@ try {
     await graphql(
       "mutation($input:ProjectInput!){saveProject(input:$input){id}}",
       {
-        input: { name: "Archiv", machineIds: [machine.id] },
+        input: { id: "history", name: "Archiv", machineIds: [machine.id] },
       },
     )
   ).saveProject;

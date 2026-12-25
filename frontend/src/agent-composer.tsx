@@ -99,7 +99,7 @@ export const AgentComposer = memo(function AgentComposer({
 
     sending.current = true;
     try {
-      const parsed = shortChat ? null : composerCommand(text);
+      const parsed = onShortChatStarted ? null : composerCommand(text);
       if (parsed) {
         let handled = true;
         await action.run(async () => {
@@ -197,7 +197,7 @@ export const AgentComposer = memo(function AgentComposer({
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
           history.navigate(event);
         } else if (
-          !shortChat &&
+          !onShortChatStarted &&
           event.key === "Tab" &&
           !event.shiftKey &&
           !event.ctrlKey &&
@@ -290,7 +290,7 @@ export const AgentComposer = memo(function AgentComposer({
               attachments.restoring || attachments.uploading || action.busy
             }
           />
-          {shortChat ? (
+          {onShortChatStarted ? (
             renderInput()
           ) : (
             <ComposerCommandMenu
@@ -303,7 +303,7 @@ export const AgentComposer = memo(function AgentComposer({
           )}
         </ChatInputBar>
       </ChatComposer>
-      {!shortChat && sideQuestion !== null && (
+      {sideQuestion !== null && (
         <SideConversation
           agentId={agentId}
           initialQuestion={sideQuestion}

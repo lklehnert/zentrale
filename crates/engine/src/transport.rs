@@ -794,6 +794,15 @@ extern "C" fn zentrale_activity(raw: Text, agent: Text, id: Text, done: bool) ->
 }
 
 #[no_mangle]
+extern "C" fn zentrale_side(parent: Text, cwd: Text, data: Text, limit: usize) -> *mut c_char {
+    let (Some(parent), Some(cwd), Some(data)) = (parent.read(), cwd.read(), data.read()) else {
+        return std::ptr::null_mut();
+    };
+    crate::seed::side(parent, cwd, data, limit)
+        .map_or(std::ptr::null_mut(), |v| owned(&v.to_string()))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_seed(data: Text, summary: Text, limit: usize) -> *mut c_char {
     let (Some(data), Some(summary)) = (data.read(), summary.read()) else {
         return std::ptr::null_mut();
@@ -809,13 +818,14 @@ extern "C" fn zentrale_outbound(
     effort: Text,
     search: bool,
     web: bool,
+    no_tools: bool,
 ) -> *mut c_char {
     let (Some(raw), Some(provider), Some(model), Some(effort)) =
         (raw.read(), provider.read(), model.read(), effort.read())
     else {
         return std::ptr::null_mut();
     };
-    crate::outbound::prepare(raw, provider, model, effort, search, web)
+    crate::outbound::prepare(raw, provider, model, effort, search, web, no_tools)
         .map_or(std::ptr::null_mut(), |body| owned(&body))
 }
 

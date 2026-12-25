@@ -47,7 +47,16 @@ type Session struct {
 	PrivatePreview func(thread string) (appendText func(string), discard func())
 }
 
+func (session Session) transcriptOnly() bool {
+	return session.Side && !session.Temporary && session.Relay == ""
+}
+
 func (session Session) websocket() bool {
+	// Transcript-only requests must pass through the body filter. It
+	// removes tool declarations that Codex adds even with tools disabled.
+	if session.transcriptOnly() {
+		return false
+	}
 	p := session.Provider
 	endpoint, err := url.Parse(p.BaseURL)
 	return err == nil && p.Kind == "openai" && (p.ResponsesTransport == "websocket" ||

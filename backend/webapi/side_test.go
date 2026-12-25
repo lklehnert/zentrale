@@ -58,7 +58,12 @@ func sideFixture(t *testing.T, provider providers.Client) (*apiFixture, http.Hea
 
 func openSideSocket(t *testing.T, fixture *apiFixture, headers http.Header) *websocket.Conn {
 	t.Helper()
-	address := strings.Replace(fixture.server.URL, "http", "ws", 1) + "/side/side-main"
+	return openSideFor(t, fixture, headers, "side-main")
+}
+
+func openSideFor(t *testing.T, fixture *apiFixture, headers http.Header, id string) *websocket.Conn {
+	t.Helper()
+	address := strings.Replace(fixture.server.URL, "http", "ws", 1) + "/side/" + id
 	connection, response, err := websocket.DefaultDialer.Dial(address, headers)
 	if err != nil {
 		t.Fatalf("side handshake: %v, response=%v", err, response)
@@ -71,6 +76,67 @@ func openSideSocket(t *testing.T, fixture *apiFixture, headers http.Header) *web
 		t.Fatal("missing read-only ready frame", ready, err)
 	}
 	return connection
+}
+
+func TestSideSocketUsesChatOwnerAndCurrentVPNWithoutStartingWork(t *testing.T) {
+	fixture, headers := sideFixture(t, sideProvider(func(ctx context.Context, req providers.Request) (providers.Result, error) {
+		if len(req.Tools) > 0 {
+			t.Errorf("side question inherited %d tools, first %s", len(req.Tools), req.Tools[0].Name)
+		}
+		return providers.Result{Text: "transcript answer"}, nil
+	}))
+	engine := fixture.engine
+	choice := domain.ModelChoice{ProviderID: "side-provider", ModelID: "model"}
+	if err := engine.SetModelRelease(choice, true, true); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := engine.CreateShortChatWithModel(domain.InitialUserID, "chat", choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := openSideFor(t, fixture, headers, chat.ID)
+	ask := func(id string) map[string]any {
+		t.Helper()
+		if err := conn.WriteJSON(sideQuestion{Type: "question", ID: id, Text: "Check the transcript."}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			var answer map[string]any
+			if err := conn.ReadJSON(&answer); err != nil {
+				t.Fatal(err)
+			}
+			if answer["type"] != "delta" {
+				return answer
+			}
+		}
+	}
+	if a := ask("one"); a["type"] != "done" || a["text"] != "transcript answer" {
+		t.Fatal(a)
+	}
+	if err := engine.SetConversationVPN(chat.ChatOwnerID, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if a := ask("two"); a["type"] != "done" {
+		t.Fatal(a)
+	}
+	if err := engine.SetConversationVPN(chat.ChatOwnerID, chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if a := ask("three"); a["type"] != "done" {
+		t.Fatal(a)
+	}
+	if err := engine.SetModelRelease(choice, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if a := ask("revoked"); a["type"] != "error" {
+		t.Fatal(a)
+	}
+	if rows, err := engine.Store.RecentMessages(chat.ID, 10); err != nil || len(rows) != 0 {
+		t.Fatal("side polluted chat history", rows, err)
+	}
+	if inputs, err := engine.Store.AgentInputs(chat.ID); err != nil || len(inputs) != 0 {
+		t.Fatal("side created input", inputs, err)
+	}
 }
 
 func TestSideSocketAnswersWithoutStartingMainWork(t *testing.T) {

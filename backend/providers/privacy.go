@@ -3,7 +3,7 @@ package providers
 /*
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
-char *zentrale_outbound(_GoString_,_GoString_,_GoString_,_GoString_,bool,bool);
+char *zentrale_outbound(_GoString_,_GoString_,_GoString_,_GoString_,bool,bool,bool);
 void zentrale_free(char *);
 */
 import "C"
@@ -16,12 +16,12 @@ import (
 
 type RequestPolicy struct {
 	Provider, ReviewModel, ReviewEffort string
-	Search, Web                         bool
+	Search, Web, NoTools                bool
 }
 
 // No decoding or rewriting for pass-through providers.
 func (p RequestPolicy) Required() bool {
-	return p.Search || p.ReviewEffort != "" || p.Provider == "openrouter" || p.Provider == "litellm"
+	return p.NoTools || p.Search || p.ReviewEffort != "" || p.Provider == "openrouter" || p.Provider == "litellm"
 }
 
 func (p RequestPolicy) Prepare(raw []byte) ([]byte, error) {
@@ -29,7 +29,7 @@ func (p RequestPolicy) Prepare(raw []byte) ([]byte, error) {
 		return raw, nil
 	}
 	// Rust only borrows the input for this synchronous call.
-	body := C.zentrale_outbound(unsafe.String(unsafe.SliceData(raw), len(raw)), p.Provider, p.ReviewModel, p.ReviewEffort, C.bool(p.Search), C.bool(p.Web))
+	body := C.zentrale_outbound(unsafe.String(unsafe.SliceData(raw), len(raw)), p.Provider, p.ReviewModel, p.ReviewEffort, C.bool(p.Search), C.bool(p.Web), C.bool(p.NoTools))
 	if body == nil {
 		return nil, errors.New("invalid provider request")
 	}

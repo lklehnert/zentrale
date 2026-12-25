@@ -70,7 +70,7 @@ func responsesHandler(target *url.URL, session Session, token string, transport 
 // Codex labels its internal approvals separately from ordinary turns. Never
 // change the main model or its effort, including when both use one model.
 func (session Session) policy(r *http.Request, web bool) providers.RequestPolicy {
-	policy := providers.RequestPolicy{Provider: session.Provider.Kind, Web: web, Search: r.URL.Path == codexSearchPath}
+	policy := providers.RequestPolicy{Provider: session.Provider.Kind, NoTools: session.transcriptOnly(), Web: web, Search: r.URL.Path == codexSearchPath}
 	if r.Method == http.MethodPost && r.URL.Path == "/responses" && r.Header.Get("X-Openai-Subagent") == "guardian" {
 		policy.Web = false
 		policy.ReviewEffort = session.ReviewerEffort

@@ -10,21 +10,13 @@ use forms::{Submitted, append, element, text};
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlElement, HtmlInputElement, js_sys::Reflect};
+use web_sys::{HtmlElement, HtmlInputElement};
 
 pub(super) fn callback() -> String {
-    let base = Reflect::get(&window(), &"__ZENTRALE_PREVIEW_BASE__".into())
-        .ok()
-        .and_then(|v| v.as_string())
-        .unwrap_or_default();
-    let prefix = if base.starts_with('/') && !base.starts_with("//") {
-        base.trim_end_matches('/')
-    } else {
-        ""
-    };
     format!(
-        "{}{prefix}/oauth/callback",
-        window().location().origin().unwrap_or_default()
+        "{}{}",
+        window().location().origin().unwrap_or_default(),
+        crate::browser::local_path("/oauth/callback")
     )
 }
 

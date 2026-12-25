@@ -121,16 +121,22 @@ func TestShortChatRejectsGoalsAndSubagents(t *testing.T) {
 
 }
 
-func TestShortChatRejectsSideConversation(t *testing.T) {
-	store, err := datastore.Open(":memory:")
+func TestSideHonorsChangedVPNPolicyBeforeCallingTheProvider(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "sidechat-owner"))
+	session, err := engine.OpenSide(t.Context(), chat.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = store.Close() })
-	engine := &Engine{Store: store}
-	chat := createTestShortChat(t, engine, addTestChatUser(t, engine, "short-chat-owner"))
-
-	if session, err := engine.OpenSide(t.Context(), chat.ID); session != nil || err == nil || !strings.Contains(err.Error(), "only available in projects") {
-		t.Fatalf("side conversation did not reject a short chat: %v", err)
+	defer session.Close()
+	if err := engine.SetConversationVPN(chat.ChatOwnerID, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	engine.acquireVPN = nil
+	if _, err := session.Ask("Look at the transcript", nil); err != ErrVPNRequired {
+		t.Fatalf("missing VPN accepted: %v", err)
+	}
+	if session.client != nil {
+		t.Fatal("worker started before checking VPN")
 	}
 }

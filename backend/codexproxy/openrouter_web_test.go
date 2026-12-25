@@ -111,52 +111,56 @@ func TestOpenRouterWebPreservesResponsesStreamAndOtherParameters(t *testing.T) {
 
 func TestResponsesPrivacyWithoutWebTools(t *testing.T) {
 	for _, kind := range []string{"openrouter", "litellm"} {
-		t.Run(kind, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer account" {
-					t.Error("wrong upstream credential")
+		for _, side := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/side=%t", kind, side), func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Header.Get("Authorization") != "Bearer account" {
+						t.Error("wrong upstream credential")
+					}
+					var fields wireObject
+					if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+						t.Error(err)
+					}
+					if kind == "openrouter" && (wireMap(fields["provider"])["zdr"] != true || fields["store"] != false) {
+						t.Error("ZDR was overridden")
+					}
+					if kind == "litellm" && (fields["no-log"] != true || r.Header.Get("X-LiteLLM-Enable-Message-Redaction") != "true") {
+						t.Error("proxy logging enabled")
+					}
+					if side && (fields["tools"] != nil || fields["tool_choice"] != nil || fields["parallel_tool_calls"] != nil) {
+						t.Error("transcript-only session offered tools")
+					} else if !side && len(wireArray(fields["tools"])) != 1 {
+						t.Error("unexpected web tools")
+					}
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer upstream.Close()
+				var spec launch
+				closeEndpoint, err := serveSession(t.Context(), Session{Side: side, Provider: domain.Provider{Kind: kind, Credential: "account", BaseURL: upstream.URL}}, &spec)
+				if err != nil {
+					t.Fatal(err)
 				}
-				var fields wireObject
-				if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
-					t.Error(err)
+				defer closeEndpoint()
+				token := spec.Token
+				client := bridgeClient(t, spec.Bridge)
+				if token == "account" {
+					t.Fatal("upstream credential exposed to App Server")
 				}
-				if kind == "openrouter" && (wireMap(fields["provider"])["zdr"] != true || fields["store"] != false) {
-					t.Error("ZDR was overridden")
+				req, err := http.NewRequest("POST", "http://127.0.0.1/responses", strings.NewReader(`{"tool_choice":"auto","parallel_tool_calls":true,"tools":[{"type":"function"}],"store":true,"provider":{"zdr":false},"no-log":false}`))
+				if err != nil {
+					t.Fatal(err)
 				}
-				if kind == "litellm" && (fields["no-log"] != true || r.Header.Get("X-LiteLLM-Enable-Message-Redaction") != "true") {
-					t.Error("proxy logging enabled")
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
 				}
-				if len(wireArray(fields["tools"])) != 1 {
-					t.Error("unexpected web tools")
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusNoContent {
+					t.Fatal(resp.StatusCode)
 				}
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer upstream.Close()
-			var spec launch
-			closeEndpoint, err := serveSession(t.Context(), Session{Side: true, Provider: domain.Provider{Kind: kind, Credential: "account", BaseURL: upstream.URL}}, &spec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer closeEndpoint()
-			token := spec.Token
-			client := bridgeClient(t, spec.Bridge)
-			if token == "account" {
-				t.Fatal("upstream credential exposed to App Server")
-			}
-			req, err := http.NewRequest("POST", "http://127.0.0.1/responses", strings.NewReader(`{"tools":[{"type":"function"}],"store":true,"provider":{"zdr":false},"no-log":false}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := client.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusNoContent {
-				t.Fatal(resp.StatusCode)
-			}
-		})
+			})
+		}
 	}
 }
 

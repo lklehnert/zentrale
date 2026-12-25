@@ -91,6 +91,9 @@ test("/side answers in a temporary drawer without steering the main agent", asyn
     name: "Aufgabe oder neue Instruktion",
   });
   await composer.fill("/side Was meldet der Prüfagent?");
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage)),
+  ).not.toContain("Was meldet der Prüfagent?");
   await composer.press("Enter");
 
   const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
@@ -259,6 +262,7 @@ test("page hide closes /side and does not replay on a restored page", async ({
   await expect(
     page.getByRole("dialog", { name: "Nebenfrage (/side)" }),
   ).toBeVisible();
+  await expect.poll(() => fixture.connections.length).toBe(1);
   await page.evaluate(() =>
     dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
   );
@@ -267,6 +271,40 @@ test("page hide closes /side and does not replay on a restored page", async ({
     "Nebenunterhaltung beendet",
   );
   expect(fixture.questions).toHaveLength(0);
+});
+
+test("leaving before Wasm loads never starts a side question later", async ({
+  page,
+}) => {
+  let resume!: () => void;
+  const loading = new Promise<void>((done) => {
+    resume = done;
+  });
+  await page.route("**/app/zentrale_web.js", async (route) => {
+    await loading;
+    await route.continue();
+  });
+  const fixture = await sideFixture(page);
+  const composer = page.getByRole("textbox", {
+    name: "Aufgabe oder neue Instruktion",
+  });
+  await composer.fill("/side Verwerfen");
+  await composer.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText(
+    "Nebenunterhaltung wird geöffnet",
+  );
+  await page.evaluate(() =>
+    dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+  );
+  await expect(page.getByRole("dialog")).toContainText(
+    "Nebenunterhaltung beendet",
+  );
+  resume();
+  await page.evaluate(async () => {
+    const rust = await import("/app/" + "zentrale_web.js");
+    await rust.default();
+  });
+  expect(fixture.connections).toHaveLength(0);
 });
 
 test("/side honors the configured preview base", async ({ page }) => {

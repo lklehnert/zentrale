@@ -44,8 +44,12 @@ func (engine *Engine) OpenSide(ctx context.Context, agentID string) (*SideSessio
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {
 		return nil, err
 	}
-	if record.ProjectID == "" || record.ChatOwnerID != "" {
-		return nil, errors.New("side conversations are only available in projects")
+	if record.ProjectID == "" {
+		if record.ParentID != "" || record.Role != "main" || engine.activeChatOwner(record) != nil {
+			return nil, errConversationUnavailable
+		}
+	} else if record.ChatOwnerID != "" {
+		return nil, errConversationUnavailable
 	}
 	if err := engine.ctx.Err(); err != nil {
 		return nil, err
@@ -105,9 +109,12 @@ func (session *SideSession) start(ctx context.Context, focus domain.Agent) error
 	var history json.RawMessage
 	var historyDirectory string
 	switch {
-	case err == nil:
+	// Only a compatible project executor can service tools inherited
+	// from a native fork. Otherwise seed the bounded visible transcript.
+	case err == nil && focus.ProjectID != "" && thread.ProviderID == config.Provider.ID:
 		historyDirectory = engine.Store.CodexChatDirectory(session.focusID)
-	case errors.Is(err, sql.ErrNoRows):
+	case err == nil || errors.Is(err, sql.ErrNoRows):
+		thread.ThreadID = ""
 		history, err = engine.Store.CodexChatHistory(ctx, session.focusID, "")
 		if err != nil {
 			return err
@@ -161,18 +168,51 @@ func (session *SideSession) AskContext(caller context.Context, question string, 
 	if err := caller.Err(); err != nil {
 		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Prevent placement, VPN changes or removal during a question, while
+	// allowing the main turn to continue. An idle drawer holds no lease.
+	release := session.engine.useEnvironment(session.focusID)
+	defer release()
 	focus, err := session.engine.threadMember(session.root, session.focusID)
 	if err != nil {
 		return "", err
 	}
-	account, err := session.engine.usageAccount(session.root)
+	root := focus
+	if focus.ID != session.root.ID {
+		root, err = session.engine.threadMember(session.root, session.root.ID)
+		if err != nil {
+			return "", err
+		}
+	}
+	if root.ChatOwnerID != session.root.ChatOwnerID || session.engine.agentRemoving(root.ID) || (root.ProjectID == "" && session.engine.activeChatOwner(root) != nil) {
+		return "", errConversationUnavailable
+	}
+	if root.RequireVPN {
+		done, err := session.engine.protect()
+		if err != nil {
+			return "", err
+		}
+		defer done()
+	}
+	session.root = root
+	account, err := session.engine.usageAccount(root)
 	if err != nil {
 		return "", err
 	}
 	if account.MonthlyTokenLimit > 0 || account.MonthlyCostLimit > 0 {
 		return "", errOpaqueUsage
 	}
-	if session.client == nil {
+	if session.client != nil {
+		choice, err := session.engine.recordModelChoice(root)
+		if err != nil {
+			return "", err
+		}
+		if choice.ProviderID != session.config.Provider.ID || choice.ModelID != session.config.Model.ID {
+			return "", errors.New("model changed, reopen the side conversation")
+		}
+	} else {
 		if err := session.start(ctx, focus); err != nil {
 			return "", err
 		}

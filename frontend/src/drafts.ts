@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { composerCommand } from "./composer-commands";
 
 // A key retains the draft across navigation and reloads in the current tab.
 export function useDraft(
@@ -14,7 +15,8 @@ export function useDraft(
     (next) => {
       setValue(next);
       if (!storageKey) return;
-      if (next) sessionStorage.setItem(storageKey, next);
+      if (next && composerCommand(next)?.command.name !== "side")
+        sessionStorage.setItem(storageKey, next);
       else sessionStorage.removeItem(storageKey);
     },
   ];

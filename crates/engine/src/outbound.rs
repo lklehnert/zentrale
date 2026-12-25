@@ -58,8 +58,17 @@ pub fn prepare(
     effort: &str,
     search: bool,
     web: bool,
+    no_tools: bool,
 ) -> Option<String> {
     let mut body: Fields = serde_json::from_str(raw).ok()?;
+    if no_tools {
+        if search {
+            return None;
+        }
+        body.remove("tools");
+        body.remove("tool_choice");
+        body.remove("parallel_tool_calls");
+    }
     // Search has a separate API contract. Never forward the supplied history,
     // extra tools, credentials or arbitrary future fields along with commands.
     if search {
@@ -101,7 +110,7 @@ pub fn prepare(
             routing = to_raw_value(&options).ok()?;
             body.insert("provider".into(), &routing);
             body.insert("store".into(), serde_json::from_str("false").ok()?);
-            if web && effort.is_empty() {
+            if web && !no_tools && effort.is_empty() {
                 if let Some(mut list) = body
                     .get("tools")
                     .and_then(|v| serde_json::from_str::<Vec<&RawValue>>(v.get()).ok())
@@ -131,6 +140,18 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
     #[test]
+    fn read_only_dialogue_exposes_no_tools_even_if_the_worker_declares_them() {
+        let raw = r#"{"input":"hi","tools":[{"name":"request_user_input","type":"function"}],"tool_choice":"required","parallel_tool_calls":true}"#;
+        for kind in ["openai", "openrouter", "redpill"] {
+            let reply = prepare(raw, kind, "", "", false, true, true).unwrap();
+            let body: Value = serde_json::from_str(&reply).unwrap();
+            for key in ["tools", "tool_choice", "parallel_tool_calls"] {
+                assert!(body.get(key).is_none())
+            }
+            assert_eq!(body["input"], "hi");
+        }
+    }
+    #[test]
     fn provider_endpoint_must_match_its_profile() {
         for kind in ["openai", "openrouter"] {
             let endpoint = profile(kind).unwrap().endpoint;
@@ -154,7 +175,7 @@ mod tests {
     fn raw_provider_fields_and_review_scope_survive_privacy_settings() {
         let raw = r#"{"model":"main","input":[{"n":123456789012345678901234567890}],"reasoning":{"summary":"auto","effort":"high"},"store":true,"provider":{"only":["x"],"zdr":false},"tools":[{"type":"function"}]}"#;
         for (review, level) in [("", ""), ("checker", "low"), ("main", "default")] {
-            let out = prepare(raw, "openrouter", review, level, false, true).unwrap();
+            let out = prepare(raw, "openrouter", review, level, false, true, false).unwrap();
             assert!(out.contains("123456789012345678901234567890"));
             let body: Value = serde_json::from_str(&out).unwrap();
             assert_eq!(body["provider"], json!({"only":["x"],"zdr":true}));
@@ -181,7 +202,7 @@ mod tests {
     #[test]
     fn search_forwards_only_its_command_envelope() {
         let raw = r#"{"id":"q","commands":{"a":"x"},"input":["secret"],"metadata":"secret","tools":"secret"}"#;
-        let reply = prepare(raw, "openai", "", "", true, false).unwrap();
+        let reply = prepare(raw, "openai", "", "", true, false, false).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&reply).unwrap(),
             json!({"id":"q","commands":{"a":"x"},"input":[]})
@@ -193,7 +214,7 @@ mod tests {
             r#"{"commands":{}}"#,
             r#"{"commands":{"a":1}} {}"#,
         ] {
-            assert!(prepare(raw, "openai", "", "", true, false).is_none());
+            assert!(prepare(raw, "openai", "", "", true, false, false).is_none());
         }
     }
 }

@@ -1,0 +1,155 @@
+//! A side question belongs to one open socket. No reconnect, replay, or
+//! fallback to the main conversation. The final message replaces all deltas.
+use serde_json::{Value, json};
+#[derive(Default)]
+pub struct Question {
+    pub id: String,
+    pub text: String,
+    pub answer: String,
+    pub formatted: std::cell::OnceCell<Vec<crate::markdown::Block>>,
+}
+#[derive(Default)]
+pub struct History {
+    pub entries: Vec<Question>,
+    pub ready: bool,
+    pub closed: bool,
+    pub busy: bool,
+    pub error: String,
+}
+
+impl History {
+    pub fn ask(&mut self, text: &str, send: impl FnOnce(&str) -> bool) -> bool {
+        if !self.ready || self.busy || self.closed || text.trim().is_empty() {
+            return false;
+        }
+        if text.len() > 16000 {
+            self.error = "Die Nebenfrage darf höchstens 16000 Bytes lang sein.".into();
+            return false;
+        }
+        let id = format!("q{:010}", self.entries.len() + 1);
+        if !send(&json!({"type":"question","id":id,"text":text}).to_string()) {
+            self.close();
+            return false;
+        }
+        self.entries.push(Question {
+            id,
+            text: text.into(),
+            ..Default::default()
+        });
+        self.error.clear();
+        self.busy = true;
+        true
+    }
+
+    pub fn receive(&mut self, frame: Value) {
+        if self.closed {
+            return;
+        }
+        let kind = frame["type"].as_str().unwrap_or_default();
+        if kind == "ready" {
+            if frame["readOnly"] == true {
+                self.ready = true;
+            } else {
+                self.invalid();
+            }
+            return;
+        }
+        if kind == "error" && frame["id"].is_null() {
+            self.error = frame["error"]
+                .as_str()
+                .unwrap_or("Nebenfrage fehlgeschlagen.")
+                .into();
+            self.close();
+            return;
+        }
+        let Some(q) = self
+            .entries
+            .last_mut()
+            .filter(|q| self.busy && frame["id"] == q.id)
+        else {
+            return;
+        };
+        if kind == "error" {
+            self.busy = false;
+            q.answer.clear();
+            q.formatted.take();
+            self.error = frame["error"]
+                .as_str()
+                .unwrap_or("Nebenfrage fehlgeschlagen.")
+                .into();
+            return;
+        }
+        let text = frame["text"].as_str().unwrap_or_default();
+        let delta = kind == "delta";
+        if (!delta && !matches!(kind, "reset" | "done"))
+            || text.len() + (if delta { q.answer.len() } else { 0 }) > 48000
+        {
+            self.invalid();
+            return;
+        }
+        if !delta {
+            q.answer.clear()
+        }
+        q.formatted.take();
+        q.answer.push_str(text);
+        self.busy = kind != "done";
+    }
+
+    pub fn invalid(&mut self) {
+        self.error = "Ungültige Antwort der Nebenunterhaltung.".into();
+        self.close();
+    }
+
+    pub fn close(&mut self) {
+        if self.busy
+            && let Some(q) = self.entries.last_mut()
+        {
+            q.answer.clear();
+            q.formatted.take();
+        }
+        self.busy = false;
+        self.ready = false;
+        self.closed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn require_read_only_before_sending() {
+        let mut h = History::default();
+        h.receive(json!({"type":"ready"}));
+        h.receive(json!({"type":"ready","readOnly":true}));
+        assert!(h.closed);
+        assert!(!h.ask("never", |_| panic!()));
+    }
+    #[test]
+    fn only_a_matching_final_answer_survives() {
+        let mut h = History::default();
+        assert!(!h.ask("early", |_| panic!()));
+        h.receive(json!({"type":"ready","readOnly":true}));
+        assert!(!h.ask(&"🪴".repeat(4001), |_| panic!()));
+        assert!(h.ask("question", |_| true));
+        assert_eq!(h.entries[0].text, "question");
+        let id = h.entries[0].id.clone();
+        h.receive(json!({"type":"delta","id":id,"text":"preview"}));
+        h.receive(json!({"type":"done","id":"other","text":"late"}));
+        assert_eq!(h.entries[0].answer, "preview");
+        h.entries[0].formatted.set(Vec::new()).unwrap();
+        assert!(!h.ask("duplicate", |_| panic!()));
+        h.receive(json!({"type":"reset","id":id,"text":""}));
+        assert!(h.entries[0].answer.is_empty());
+        assert!(h.entries[0].formatted.get().is_none());
+        h.receive(json!({"type":"done","id":id,"text":"confirmed"}));
+        h.receive(json!({"type":"delta","id":id,"text":"late"}));
+        assert!(h.ask("next", |_| true));
+        let id = h.entries[1].id.clone();
+        h.receive(json!({"type":"delta","id":id,"text":"unconfirmed"}));
+        h.close();
+        h.receive(json!({"type":"ready","readOnly":true}));
+        assert!(!h.ask("replay", |_| panic!()));
+        assert_eq!(h.entries[0].answer, "confirmed");
+        assert!(h.entries[1].answer.is_empty());
+    }
+}

@@ -98,10 +98,10 @@ test("a member can create a private short chat, not a project", async ({
     await expect(page.getByRole("listbox", { name: "Befehle" })).toHaveCount(0);
 
     for (const text of [
-      "/side Eine Nebenfrage",
+      "Eine erste Nachricht",
       "/teamwork",
-      "/continue",
-      "/stop",
+      "/continue mit Details",
+      "/stop später",
     ]) {
       await composer.fill(text);
       const submitted = page.waitForResponse(
@@ -124,8 +124,21 @@ test("a member can create a private short chat, not a project", async ({
       "{shortChats{id}}",
     );
     expect(shortChats).toHaveLength(1);
+    await composer.fill("/side");
+    await composer.press("Enter");
+    const drawer = page.getByRole("dialog", { name: "Nebenfrage (/side)" });
+    await expect(
+      drawer.getByText("Was möchtest du zum Hauptthread wissen?"),
+    ).toBeVisible();
+    await drawer.getByRole("button", { name: "Schließen" }).click();
+    await expect(drawer).toHaveCount(0);
+    const deniedSide = await administrator.request.head(
+      "/side/" + shortChats[0].id,
+      { headers: { Origin: new URL(page.url()).origin } },
+    );
+    expect(deniedSide.status()).toBe(404);
 
-    const name = "/side Eine Nebenfrage";
+    const name = "Eine erste Nachricht";
     const pinActions = page.getByRole("button", {
       name: `Aktionen für ${name}`,
       exact: true,

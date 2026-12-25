@@ -11,6 +11,8 @@ use web_sys::{
 };
 
 pub enum Event {
+    Side,
+    SideInput(bool),
     Route,
     Connected,
     Disconnected,
@@ -28,6 +30,23 @@ pub type Notify = Rc<dyn Fn(Event)>;
 
 pub fn window() -> Window {
     web_sys::window().expect("browser window")
+}
+
+pub fn local_path(path: &str) -> String {
+    let base = web_sys::js_sys::Reflect::get(&window(), &"__ZENTRALE_PREVIEW_BASE__".into())
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default();
+    let prefix = if base.starts_with('/')
+        && !base.starts_with("//")
+        && !base.contains(['\\', '?', '#'])
+        && !base.chars().any(char::is_control)
+    {
+        base.trim_end_matches('/')
+    } else {
+        ""
+    };
+    format!("{prefix}{path}")
 }
 
 fn input() -> HtmlTextAreaElement {

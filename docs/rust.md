@@ -204,6 +204,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Use /editor there to open VS Code, preview the web application on a selected
   port or stop a session. The Rust launcher verifies the returned session URL
   and prompts before trusting a new or rotated SSH host key.
+  Use /side followed by a question to ask about the current conversation.
+  The Rust client keeps follow-up questions on a single temporary connection.
+  Closing it discards the exchange. A regular chat supplies a bounded extract
+  of the visible dialogue, without tools, credentials or a VM. The server
+  checks access, model availability and the VPN requirement for each request.
+  Older shared directories can still use their read-only executor.
   /terminal opens an interactive shell on the selected machine or pool.
   A regular chat uses the same isolated directory and VPN policy as its agent.
   Only its owner can open the shell. Closing the tab or losing the connection
@@ -354,8 +360,8 @@ It forwards the compiled Rust modules and API connections to port 8080.
 Vite builds the portable viewer with the same Rust toolchain, wasm-bindgen,
 gzip and OpenSSL. Its CSP pins the bootstrap by hash. Offline documents
 use the browser's built-in gzip support and make no network requests on open.
-The container job starts a synthetic catalog server on the container loopback interface and runs `node frontend/scripts/gpui-smoke.mjs 18082` against
-a fresh in-memory test instance. This test sets up an account via the Rust UI, creates two
+The container job starts a synthetic catalog server on the container loopback interface and runs `node frontend/scripts/gpui-smoke.mjs 18082 --migrated --office` against
+a disposable instance migrated from the read-only SQLite fixture. This test sets up an account via the Rust UI, creates two
 chats and checks draft isolation, navigation, submission and a binary file
 round trip using Chromium. It checks invalid GPU addresses locally and verifies
 that saving a personal machine leaves the global inventory unchanged.

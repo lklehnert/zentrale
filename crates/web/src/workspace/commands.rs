@@ -55,6 +55,9 @@ impl Workspace {
             return commands;
         }
         commands.extend([
+            Command("/side", "Nebenfrage zum Verlauf", |w| {
+                w.open_side(String::new())
+            }),
             Command("/approver", "Automatische Prüfung", |w| {
                 w.model("approver")
             }),
@@ -131,10 +134,28 @@ impl Workspace {
     }
 
     pub(super) fn run_command(&mut self) -> bool {
+        let (owner, draft) = self.web.draft();
+        if let Some(question) = draft
+            .strip_prefix("/side")
+            .filter(|q| q.is_empty() || q.starts_with(char::is_whitespace))
+            && self.private.is_none()
+            && self.replying.is_none()
+            && self
+                .chat
+                .agent
+                .as_ref()
+                .is_some_and(|a| a.id == owner && a.role == "main")
+            && self.can_write()
+        {
+            let owner = owner.to_owned();
+            self.web.clear(&owner, &draft);
+            self.command.clear();
+            self.open_side(question.trim().to_owned());
+            return true;
+        }
         if self.command.is_empty() {
             return false;
         }
-        let (_, draft) = self.web.draft();
         if self.command != draft {
             self.command.clear();
             return false;

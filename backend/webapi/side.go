@@ -35,7 +35,7 @@ func (server *Server) side(w http.ResponseWriter, r *http.Request, agentID strin
 	if !server.sameOrigin(r) {
 		return reject(http.StatusForbidden)
 	}
-	if err := server.projectAgentAccess(user, agentID, true); err != nil {
+	if err := server.agentAccess(user, agentID, true); err != nil {
 		return reject(http.StatusNotFound)
 	}
 	// Authentication probe without starting a session.
@@ -66,6 +66,19 @@ func (server *Server) side(w http.ResponseWriter, r *http.Request, agentID strin
 	defer connection.Close()
 	changes, unsubscribe := server.Engine.Subscribe()
 	defer unsubscribe()
+	// Recheck after subscribing so revocation cannot fall into a gap
+	// between accepting the socket and watching for resource changes.
+	authorized := func() bool {
+		current, ok := server.Auth.User(token)
+		if !ok {
+			_ = connection.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(sessionExpired, "authentication required"), time.Now().Add(time.Second))
+			return false
+		}
+		return server.agentAccess(current, agentID, true) == nil
+	}
+	if !authorized() {
+		return nil
+	}
 	connection.SetReadLimit(20000)
 	_ = connection.SetReadDeadline(time.Now().Add(35 * time.Second))
 	connection.SetPongHandler(func(string) error {
@@ -76,8 +89,7 @@ func (server *Server) side(w http.ResponseWriter, r *http.Request, agentID strin
 	write := func(value any) bool {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		if !server.Auth.Valid(token) {
-			_ = connection.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(sessionExpired, "authentication required"), time.Now().Add(time.Second))
+		if !authorized() {
 			cancel()
 			return false
 		}
@@ -139,23 +151,20 @@ func (server *Server) side(w http.ResponseWriter, r *http.Request, agentID strin
 			if !open {
 				return nil
 			}
-			if event.Type == "resources" {
-				current, ok := server.Auth.User(token)
-				if !ok || server.projectAgentAccess(current, agentID, true) != nil {
+			if event.Type == "resources" || event.Type == "resource_changed" {
+				if !authorized() {
 					return nil
 				}
 			}
 		case <-heartbeat.C:
-			if !server.Auth.Valid(token) {
-				_ = connection.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(sessionExpired, "authentication required"), time.Now().Add(time.Second))
+			if !authorized() {
 				return nil
 			}
-
 			if err := connection.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
 				return nil
 			}
 		case question := <-questions:
-			if current, ok := server.Auth.User(token); !ok || server.projectAgentAccess(current, agentID, true) != nil {
+			if !authorized() {
 				return nil
 			}
 			if question.Type == "cancel" && cancelAnswer != nil && activeID == question.ID {

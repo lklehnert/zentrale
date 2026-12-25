@@ -268,6 +268,7 @@ impl Workspace {
         }
         match PrivateChat::open(self.web.notify.clone().unwrap()) {
             Ok(session) => {
+                self.close_side();
                 self.private = Some(session);
                 self.command.clear();
                 self.actions = false;

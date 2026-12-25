@@ -13,6 +13,8 @@ use zentrale_transcript::markdown;
 #[cfg(any(target_arch = "wasm32", test))]
 mod private;
 #[cfg(any(target_arch = "wasm32", test))]
+mod side;
+#[cfg(any(target_arch = "wasm32", test))]
 mod terminal;
 #[cfg(target_arch = "wasm32")]
 mod watch;

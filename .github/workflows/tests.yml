@@ -296,6 +296,7 @@ jobs:
           db.executescript(pathlib.Path("backend/datastore/testdata/v1.sql").read_text())
           db.executescript("""
               INSERT INTO resources(kind,id,parent_id,data) VALUES
+              ('project','history','','{"id":"history","name":"Historie","ownerId":"initial-admin"}'),
               ('agent','legacy-chat','','{"id":"legacy-chat","role":"main","chatOwnerId":"initial-admin","chatPinned":true}'),
               ('message','m','legacy-chat','{"id":"m","agentId":"legacy-chat","role":"user","content":"Before migration"}');
           """)

@@ -36,6 +36,11 @@ func (engine *Engine) codexWorkspace(ctx context.Context, record domain.Agent) (
 }
 
 func (engine *Engine) sideWorkspace(ctx, lifetime context.Context, record domain.Agent) (codexWorkspace, error) {
+	// No executor, account disk, SSH keys, tools or network access for
+	// transcript-only questions in standalone conversations.
+	if record.ProjectID == "" {
+		return codexWorkspace{}, engine.activeChatOwner(record)
+	}
 	var project domain.Project
 	if err := engine.Store.Load("project", record.ProjectID, &project); err != nil {
 		return codexWorkspace{}, err

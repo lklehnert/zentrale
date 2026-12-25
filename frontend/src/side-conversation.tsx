@@ -17,7 +17,7 @@ import { FullscreenDialogHeader } from "./fullscreen-dialog";
 import type { Message } from "./generated";
 import { Icon } from "./icons";
 import { useI18n } from "./preferences";
-import { SESSION_EXPIRED } from "./session";
+import { loadRust } from "./rust";
 import { Failure } from "./ui";
 import { WorkingIndicator } from "./working-indicator";
 
@@ -29,17 +29,16 @@ type Exchange = {
 };
 type State = "connecting" | "ready" | "closed";
 
-function sideURL(agentId: string) {
-  const preview =
-    (globalThis as typeof globalThis & { __ZENTRALE_PREVIEW_BASE__?: string })
-      .__ZENTRALE_PREVIEW_BASE__ ?? "/";
-  const url = new URL(
-    `${preview.replace(/\/?$/, "/")}side/${encodeURIComponent(agentId)}`,
-    location.origin,
-  );
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  return url;
-}
+type Session = { submit(text: string): void; free(): void };
+type View = {
+  ready: boolean;
+  closed: boolean;
+  busy: boolean;
+  error: string;
+  sent: boolean;
+  index?: number;
+  item?: Omit<Exchange, "createdAt">;
+};
 
 // The drawer owns the socket and all its messages. No draft, input receipt or
 // transcript entry survives closing, and reconnect never replays a question.
@@ -62,9 +61,7 @@ export function SideConversation({
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const socket = useRef<WebSocket | null>(null);
-  const activeQuestion = useRef<string | null>(null);
-  const serial = useRef(0);
+  const session = useRef<Session | null>(null);
   const initial = useRef(initialQuestion);
   const scroll = useRef<HTMLDivElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
@@ -105,140 +102,72 @@ export function SideConversation({
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   };
 
-  const submit = (text: string) => {
-    if (
-      !text.trim() ||
-      activeQuestion.current ||
-      socket.current?.readyState !== WebSocket.OPEN
-    )
-      return;
-
-    if (new TextEncoder().encode(text).length > 16000) {
-      setError(t("Die Nebenfrage darf höchstens 16000 Bytes lang sein."));
-      return;
-    }
-
-    const id = `q${String(++serial.current).padStart(10, "0")}`;
-    latest();
-    activeQuestion.current = id;
-    setBusy(true);
-    setError("");
-    setExchanges((previous) => [
-      ...previous,
-      { id, question: text, answer: "", createdAt: new Date().toISOString() },
-    ]);
-    socket.current.send(JSON.stringify({ type: "question", id, text }));
-    setQuestion("");
-  };
-  const submitRef = useRef(submit);
-  submitRef.current = submit;
-
+  const submit = (text: string) => session.current?.submit(text);
   useEffect(() => {
     let active = true;
-    let opened = false;
-    const connection = new WebSocket(sideURL(agentId));
     const diagnosis = new AbortController();
-    socket.current = connection;
-
-    connection.onopen = () => {
-      opened = true;
+    const check = (path: string) => {
+      const timer = setTimeout(() => diagnosis.abort(), 5000);
+      void api
+        .fetch(path, { method: "HEAD", signal: diagnosis.signal })
+        .catch(() => {})
+        .finally(() => clearTimeout(timer));
     };
-    connection.onmessage = (event) => {
-      if (!active) return;
-
-      let message: {
-        type?: string;
-        id?: string;
-        text?: string;
-        error?: string;
-      };
-      try {
-        message = JSON.parse(String(event.data));
-      } catch {
-        setError(
-          translator.current("Ungültige Antwort der Nebenunterhaltung."),
-        );
-        return;
-      }
-
-      if (message.type === "ready") {
-        setState("ready");
-        if (initial.current) {
-          const text = initial.current;
-          initial.current = "";
-          submitRef.current(text);
-        }
-        return;
-      }
-
-      if (message.id && message.id !== activeQuestion.current) return;
-
-      if (
-        message.type === "delta" ||
-        message.type === "reset" ||
-        message.type === "done"
-      ) {
-        const type = message.type;
-        const text = typeof message.text === "string" ? message.text : "";
-        setExchanges((previous) =>
-          previous.map((exchange) =>
-            exchange.id === message.id
-              ? {
-                  ...exchange,
-                  answer: type === "delta" ? exchange.answer + text : text,
-                }
-              : exchange,
-          ),
-        );
-      }
-
-      if (message.type === "error")
-        setError(
-          typeof message.error === "string"
-            ? message.error
-            : translator.current("Nebenfrage fehlgeschlagen."),
-        );
-
-      if (message.type === "done" || message.type === "error") {
-        activeQuestion.current = null;
-        setBusy(false);
-      }
-    };
-    connection.onclose = (event) => {
-      if (!active) return;
-      setState("closed");
-      setBusy(false);
-      activeQuestion.current = null;
-
-      if (event.code === SESSION_EXPIRED || !opened) {
-        const url = sideURL(agentId);
-        url.protocol = location.protocol;
-        const timer = setTimeout(() => diagnosis.abort(), 5000);
-        void api
-          .fetch(url, { method: "HEAD", signal: diagnosis.signal })
-          .catch(() => {})
-          .finally(() => clearTimeout(timer));
-      }
-    };
-
-    const pageHide = () => {
-      setState("closed");
-      setBusy(false);
+    // While Wasm loads there is no socket to receive pagehide yet.
+    const abandon = () => {
       active = false;
-      connection.close();
+      initial.current = "";
+      setState("closed");
     };
-    addEventListener("pagehide", pageHide);
-
+    addEventListener("pagehide", abandon, { once: true });
+    void loadRust()
+      .then((rust) => {
+        removeEventListener("pagehide", abandon);
+        if (!active) return;
+        session.current = rust.SideChat.open(
+          agentId,
+          initial.current,
+          (raw: string) => {
+            if (!active) return;
+            const view: View = JSON.parse(raw);
+            setState(
+              view.closed ? "closed" : view.ready ? "ready" : "connecting",
+            );
+            setError(view.error ? translator.current(view.error) : "");
+            setBusy(view.busy);
+            if (view.sent) {
+              latest();
+              setQuestion("");
+            }
+            const { index, item } = view;
+            if (index !== undefined && item) {
+              setExchanges((previous) => {
+                const next = previous.slice();
+                next[index] = {
+                  ...item,
+                  createdAt:
+                    previous[index]?.createdAt ?? new Date().toISOString(),
+                };
+                return next;
+              });
+            }
+          },
+          check,
+        );
+        initial.current = "";
+      })
+      .catch(() => {
+        if (active) {
+          setState("closed");
+          setError(translator.current("Nebenfrage fehlgeschlagen."));
+        }
+      });
     return () => {
       active = false;
+      removeEventListener("pagehide", abandon);
       diagnosis.abort();
-      removeEventListener("pagehide", pageHide);
-      connection.onopen = null;
-      connection.onmessage = null;
-      connection.onclose = null;
-      connection.close();
-      socket.current = null;
-      activeQuestion.current = null;
+      session.current?.free();
+      session.current = null;
     };
   }, [agentId, api]);
 
@@ -347,14 +276,16 @@ export function SideConversation({
             sendLabel={t("Nebenfrage senden")}
             isSendDisabled={state !== "ready" || busy || !question.trim()}
           >
-            <ChatInput
-              autoFocus
-              label={t("Frage zum Hauptthread")}
-              value={question}
-              onChange={setQuestion}
-              isDisabled={state === "closed"}
-              onSend={() => submit(question)}
-            />
+            {state !== "connecting" && (
+              <ChatInput
+                autoFocus
+                label={t("Frage zum Hauptthread")}
+                value={question}
+                onChange={setQuestion}
+                isDisabled={state === "closed"}
+                onSend={() => submit(question)}
+              />
+            )}
           </ChatInputBar>
         </div>
       </form>
