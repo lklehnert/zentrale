@@ -62,6 +62,13 @@ or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
 
+An imported transcript stays on its original conversation. Its owner can
+continue an unarchived chat by choosing a released model and creating a
+separate conversation. Only visible user and assistant text from the last
+100 entries is copied. The VPN requirement follows the copy. Files, tool
+results, permissions, SSH identities and pending work stay on the original.
+The model receives no history until the owner sends a message in the copy.
+
 ## Single sign-on
 
 For an SSO installation, set `ZENTRALE_OIDC_ISSUER`,

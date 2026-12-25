@@ -71,13 +71,12 @@ pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Re
             return Ok(json!({"id":row.get::<_,String>(0)?,"role":"goal","content":goal.to_string(),"createdAt":v["updatedAt"]}))
         }
         if let Some(obj)=v.as_object_mut(){obj.retain(|_,v|!v.is_null())}
-        if let Some(files)=v["attachments"].as_array_mut(){
+        if let Some(files)=v.get_mut("attachments").and_then(Value::as_array_mut){
             for file in files{*file=project(file,"id name mimeType")}
         }
-        for a in v["activities"].as_array_mut().into_iter().flatten(){
+        for a in v.get_mut("activities").and_then(Value::as_array_mut).into_iter().flatten(){
             *a=project(a,"name arguments content justification network")
         }
-        if v["activities"].is_null(){v.as_object_mut().unwrap().remove("activities");}
         Ok(v)
     })?.collect::<rusqlite::Result<_>>()?)
 }
@@ -87,6 +86,7 @@ fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
         header(db, user, text(args, "id"), text(args, "legacy"))?;
     let id = text(&a, "id");
     let mut snapshot = json!({"permission":permission,"archived":archived,"workspaceName":workspace,
+        "imported":lifecycle::imported(&a),
         "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources"),
         "conversationModels":models::current(db,&a)?,"messages":messages(db,id,"",false)?});
     for (kind, key, fields, filter) in [
@@ -167,6 +167,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             }
             models::settings(db, caller)?
         }
+        "releasedModels" => json!({"choices":models::released(db)?}),
         "modelProviders" => json!({query:models::providers(db)?}),
         "models" => {
             admin(user)?;
@@ -328,22 +329,7 @@ pub fn write(
             )?;
             s.clone()
         }
-        "createConversation" => {
-            if !get("workspaceId").is_empty() || !get("githubUrl").is_empty() {
-                return Err("Diese Konfiguration ist nicht verfügbar.".into());
-            }
-            let key = id()?;
-            let mut chat = json!({"id":key,"name":"New chat","chatOwnerId":caller,"projectId":"","role":"main","status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
-            models::defaults(db, caller, &mut chat, &args["choice"])?;
-            db.query_row(
-                sql("create"),
-                params![key, "", chat, timestamp(db)?, caller, caller],
-                |_| Ok(()),
-            )
-            .optional()?
-            .ok_or(GONE)?;
-            json!({"id":key})
-        }
+        "createConversation" => json!({"id":lifecycle::create(db, caller, &args, runner)?}),
         "setConversationShare" => {
             let recipient: String = db
                 .query_row(
@@ -368,7 +354,7 @@ pub fn write(
         "submitInput" => {
             let agent = get("agentId");
             let (a, permission, archived, _) = header(db, caller, agent, "")?;
-            if archived || permission != "owner" {
+            if archived || permission != "owner" || lifecycle::imported(&a) {
                 return Err(GONE.into());
             }
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
@@ -398,7 +384,7 @@ pub fn write(
         "cancelInput" | "stopAgent" | "resumeInputs" => {
             let agent = get("agentId");
             let (a, permission, archived, _) = header(db, caller, agent, "")?;
-            if archived || permission != "owner" || a["providerId"] != "native" {
+            if archived || permission != "owner" || lifecycle::imported(&a) {
                 return Err(GONE.into());
             }
             let resume = query == "resumeInputs";
@@ -418,11 +404,7 @@ pub fn write(
                 get("id")
             };
             let (mut a, permission, archived, _) = header(db, caller, agent, "")?;
-            if permission != "owner"
-                || archived
-                || a["role"] != "main"
-                || !text(&a, "projectId").is_empty()
-            {
+            if permission != "owner" || archived || a["role"] != "main" || lifecycle::imported(&a) {
                 return Err(GONE.into());
             }
             match query.as_str() {

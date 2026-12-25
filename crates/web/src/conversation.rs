@@ -118,6 +118,7 @@ pub struct Conversation {
     pub goal: Option<Goal>,
     pub permission: String,
     pub archived: bool,
+    pub imported: bool,
     pub workspace_name: String,
     pub questions: Vec<Question>,
     pub jobs: Vec<serde_json::Value>,
@@ -226,8 +227,14 @@ pub struct Frame {
 }
 
 impl Conversation {
+    pub fn import_source(&self) -> Option<&str> {
+        let agent = self.agent.as_ref()?;
+        (self.imported && !self.archived && self.permission == "owner" && agent.role == "main")
+            .then_some(agent.id.as_str())
+    }
+
     pub fn can_write(&self) -> bool {
-        !self.archived && matches!(self.permission.as_str(), "owner" | "editor")
+        !self.imported && !self.archived && matches!(self.permission.as_str(), "owner" | "editor")
     }
 
     // The API orders pages newest first by its database cursor, including
@@ -572,6 +579,25 @@ mod tests {
         ] {
             assert!(Editor::parse(path).is_none());
         }
+    }
+
+    #[test]
+    fn only_owners_can_continue_an_unarchived_import() {
+        let mut chat: Conversation = serde_json::from_value(serde_json::json!({
+            "imported":true, "agent":{"id":"a","role":"main"}, "permission":"owner"
+        }))
+        .unwrap();
+        assert_eq!(chat.import_source(), Some("a"));
+        assert!(!chat.can_write());
+        chat.archived = true;
+        assert_eq!(chat.import_source(), None);
+        chat.archived = false;
+        chat.permission = "editor".into();
+        assert_eq!(chat.import_source(), None);
+        assert!(!chat.can_write());
+        chat.imported = false;
+        assert!(chat.can_write());
+        assert_eq!(chat.import_source(), None);
     }
 
     #[test]

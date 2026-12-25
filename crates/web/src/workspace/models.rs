@@ -114,22 +114,29 @@ fn service_model(
     details: &'static str,
 ) {
     load(query, json!({}), move |data| {
-        let mut choices = vec![(tr("Ausgeschaltet").to_owned(), json!({}))];
-        for model in rows(&data, "choices") {
-            choices.push((
-                describe(model),
-                json!({"modelId":model["modelId"],"providerId":model["providerId"]}),
-            ));
-        }
-        let search = choices.len() > 6;
-        let mut form = Form::new(title, tr("Speichern"), save, json!({}))
-            .note(details)
-            .select("choice", tr("Modell"), choices, &data["choice"]);
-        if search {
-            form = form.searchable("choice", tr("Modelle suchen"));
-        }
-        form.save();
+        let form = Form::new(title, tr("Speichern"), save, json!({})).note(details);
+        select_released(form, &data, Some((tr("Ausgeschaltet"), json!({})))).save();
     });
+}
+
+pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, Value)>) -> Form {
+    let mut choices = Vec::new();
+    if let Some((label, value)) = default {
+        choices.push((label.to_owned(), value));
+    }
+    for model in rows(data, "choices") {
+        choices.push((
+            describe(model),
+            json!({"modelId":model["modelId"],"providerId":model["providerId"]}),
+        ));
+    }
+    let search = choices.len() > 6;
+    let form = form.select("choice", tr("Modell"), choices, &data["choice"]);
+    if search {
+        form.searchable("choice", tr("Modelle suchen"))
+    } else {
+        form
+    }
 }
 
 fn picker(data: Value, target: Value, project: String) {
@@ -249,14 +256,6 @@ pub(super) use browser::browse;
 
 fn search(source: &Value, project: &str, target: Value) {
     catalog::open(vec![source.clone()], project, target)
-}
-
-pub(super) fn choose(mut args: Value) {
-    let Value::Array(sources) = args["providers"].take() else {
-        return;
-    };
-    let project = args["projectId"].take();
-    catalog::open(sources, project.as_str().unwrap_or(""), args)
 }
 
 pub(super) const HUMANIZER_MODELS: [(&str, &str); 2] = [

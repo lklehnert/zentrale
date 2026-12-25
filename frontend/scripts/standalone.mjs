@@ -242,8 +242,10 @@ try {
     email: "browser@example.test",
   });
   const imported = await api("conversation", { id: "imported" });
+  expect(imported.conversation.imported).toBe(true);
   expect(imported.conversation.messages[0].content).toBe("vor dem Import");
   expect(imported.conversation.messages[0]).not.toHaveProperty("wire");
+  expect(imported.conversation.messages[0]).not.toHaveProperty("attachments");
   expect(
     (
       await call("submitInput", {
@@ -772,6 +774,85 @@ try {
     JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text).content
       .length,
   ).toBe(length);
+  const fromConversation = "imported";
+  const originalChat = await api("conversation", { id: fromConversation });
+  const previous = requests.length;
+  expect((await call("createConversation", { fromConversation })).ok()).toBe(
+    false,
+  );
+  expect(
+    (
+      await call("createConversation", {
+        fromConversation,
+        choice: { ...model, modelId: "unknown" },
+      })
+    ).ok(),
+  ).toBe(false);
+  expect(
+    (
+      await call("createConversation", { fromConversation: id, choice: model })
+    ).ok(),
+  ).toBe(false);
+  expect(
+    (
+      await call("renameAgent", { id: fromConversation, name: "überschreiben" })
+    ).ok(),
+  ).toBe(false);
+  await page.goto("about:blank");
+  events.length = 0;
+  await page.goto("/#/chats/imported");
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
+  await expect
+    .poll(
+      () =>
+        events.some(
+          (e) => e.result?.data?.conversation?.agent?.id === fromConversation,
+        ),
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  await expect(draft).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await search.fill("In neuer Unterhaltung fortsetzen");
+  await search.press("Enter");
+  const release = page.locator('select[name="choice"]');
+  await expect(release).toBeVisible();
+  expect(await release.locator("option").count()).toBe(2);
+  await release.selectOption({ index: 0 });
+  await page
+    .getByRole("button", { name: "Unterhaltung starten", exact: true })
+    .click();
+  await expect(page).not.toHaveURL(/chats\/imported$/);
+  await expect(draft).toBeVisible();
+  const resumed = page.url().split("/").at(-1);
+  const dialogue = async () =>
+    (await api("conversation", { id: resumed })).conversation;
+  const copied = await dialogue();
+  expect(copied.imported).toBe(false);
+  expect(copied.permission).toBe("owner");
+  expect(copied.messages).toHaveLength(1);
+  expect(copied.messages[0]).toMatchObject({
+    role: "user",
+    content: "vor dem Import",
+    changes: [],
+  });
+  expect(copied.messages[0].id).not.toBe("a");
+  for (const hidden of ["activities", "attachments", "wire"]) {
+    expect(copied.messages[0]).not.toHaveProperty(hidden);
+  }
+  expect(requests).toHaveLength(previous);
+  await draft.fill("Weiter mit der Kopie");
+  await draft.press("Enter");
+  await expect.poll(async () => (await dialogue()).messages.length).toBe(3);
+  expect(requests.at(-1).messages.filter((m) => m.role !== "system")).toEqual([
+    { role: "user", content: "vor dem Import" },
+    { role: "user", content: "Weiter mit der Kopie" },
+  ]);
+  expect(await api("conversation", { id: fromConversation })).toEqual(
+    originalChat,
+  );
+
   const other = await api("saveUser", {
     input: {
       username: "bob",
@@ -796,6 +877,17 @@ try {
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
+  for (const source of ["one", fromConversation]) {
+    expect(
+      (
+        await call("createConversation", {
+          fromConversation: source,
+          choice: model,
+        })
+      ).ok(),
+    ).toBe(false);
+  }
+  expect((await call("conversation", { id: resumed })).ok()).toBe(false);
   expect((await call("setHumanizer", humanizer)).ok()).toBe(false);
   expect((await context.request.get(deliveredUrl)).ok()).toBe(false);
   expect((await api("shortChatMemory")).shortChatMemory.entries).toEqual([]);

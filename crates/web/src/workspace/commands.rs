@@ -31,6 +31,20 @@ impl Workspace {
             if self.has_status() {
                 commands.push(Command("/status", tr("Aktueller Stand"), Self::status));
             }
+            if self.chat.imported {
+                commands.extend([
+                    activity,
+                    Command("/export", tr("Verlauf als HTML speichern"), Self::export),
+                ]);
+                if self.chat.import_source().is_some() {
+                    commands.push(Command(
+                        "continue-import",
+                        tr("In neuer Unterhaltung fortsetzen"),
+                        Self::continue_import,
+                    ));
+                }
+                return commands;
+            }
             if !self.chat.can_write()
                 || agent.is_none_or(|a| a.role != "main")
                 || self.replying.is_some()
@@ -86,8 +100,8 @@ impl Workspace {
             ),
             Command("/usage", tr("Verbrauch und Diagnose"), Self::usage),
             Command("/jobs", tr("Aufträge"), Self::jobs),
-            Command("/new", tr("Neue Unterhaltung mit Kontext"), |_| {
-                create::open()
+            Command("/new", tr("Neue Unterhaltung mit Modellwahl"), |_| {
+                create::open(None)
             }),
         ]);
         if self.account["role"] == "admin" {

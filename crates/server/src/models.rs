@@ -182,7 +182,7 @@ pub fn available(db: &Connection, agent: &Value) -> Result<()> {
     Ok(())
 }
 
-fn released(db: &Connection) -> Result<Vec<Value>> {
+pub fn released(db: &Connection) -> Result<Vec<Value>> {
     let config = policy(db)?;
     Ok(config["presets"]
         .as_array()

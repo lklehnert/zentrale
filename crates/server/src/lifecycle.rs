@@ -4,6 +4,76 @@ use super::*;
 use chat::{GONE, rows, sql};
 use zentrale_engine::storage::inbox;
 
+pub fn imported(a: &Value) -> bool {
+    a["providerId"] != "native"
+        || !a["nativeEndpoint"].is_string()
+        || !text(a, "projectId").is_empty()
+}
+
+pub fn create(
+    db: &Connection,
+    owner: &str,
+    args: &Value,
+    runner: &turns::Runner,
+) -> Result<String> {
+    if !text(args, "workspaceId").is_empty() || !text(args, "githubUrl").is_empty() {
+        return Err("Diese Konfiguration ist nicht verfügbar.".into());
+    }
+    let tx = db.unchecked_transaction()?;
+    let key = id()?;
+    let mut agent = json!({"id":key,"name":"New chat","chatOwnerId":owner,"projectId":"","role":"main",
+        "status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
+    let source = text(args, "fromConversation");
+    if !source.is_empty() {
+        let (old, permission, archived, _) = chat::header(&tx, owner, source, "")?;
+        if permission != "owner"
+            || archived
+            || old["role"] != "main"
+            || !imported(&old)
+            || !args["choice"].is_object()
+        {
+            return Err(GONE.into());
+        }
+        let title = text(&old, "name").chars().take(72).collect::<String>();
+        agent["name"] = format!("{title} · Kopie").into();
+        agent["chatNamed"] = true.into();
+        agent["requireVpn"] = (old["requireVpn"] == true).into();
+    }
+    models::defaults(&tx, owner, &mut agent, &args["choice"])?;
+    tx.query_row(
+        sql("create"),
+        params![key, "", agent, timestamp(&tx)?, owner, owner],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(GONE)?;
+    if !source.is_empty() {
+        // Copy only the text the owner can see. Keep all identities, tool
+        // results, files, queues and access grants on the original chat.
+        let page = chat::messages(&tx, source, "", false)?;
+        for (index, item) in page.iter().rev().enumerate() {
+            let role = text(item, "role");
+            let body = text(item, "content");
+            if !matches!(role, "user" | "assistant") || body.is_empty() {
+                continue;
+            }
+            let message = format!("{key}-{index:03}");
+            let clean = json!({"id":message,"agentId":key,"role":role,"content":body,"createdAt":item["createdAt"]});
+            if tx.execute(
+                "INSERT INTO transcript(kind,id,parent_id,data,created_at)
+                SELECT 'message',?1,?2,?3,created_at FROM transcript
+                WHERE kind='message' AND parent_id=?4 AND id=?5 AND role=?6",
+                params![message, key, clean, source, text(item, "id"), role],
+            )? != 1
+            {
+                return Err(GONE.into());
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(key)
+}
+
 pub fn branches(db: &Connection, owner: &str, agent: &str) -> Result<Vec<Value>> {
     rows(
         db,

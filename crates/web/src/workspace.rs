@@ -1158,6 +1158,14 @@ impl Render for Workspace {
             }
         }
         area = area.child(history);
+        if private.is_none() && chat.import_source().is_some() {
+            area = area.child(button(
+                tr("In neuer Unterhaltung fortsetzen"),
+                true,
+                cx,
+                Self::continue_import,
+            ));
+        }
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let editable = writable || private.is_some_and(|p| !p.session.model.is_empty());
         let show_editor = editable && !side_only && !(narrow && sidebar);
