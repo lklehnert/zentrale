@@ -6270,6 +6270,7 @@ name = "zentrale"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64ct",
  "flate2",
  "getrandom 0.4.4",
  "rusqlite",

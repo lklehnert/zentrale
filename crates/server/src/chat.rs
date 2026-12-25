@@ -4,7 +4,7 @@ use rusqlite::named_params;
 use std::sync::LazyLock;
 use zentrale_engine::{effort, storage};
 static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
-fn sql(name: &str) -> &'static str {
+pub fn sql(name: &str) -> &'static str {
     SQL["conversation"][name].as_str().unwrap()
 }
 pub const GONE: &str = "Unterhaltung nicht verfügbar.";
@@ -15,7 +15,7 @@ pub fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<V
         .query_map(args, |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
-fn project(v: &Value, fields: &str) -> Value {
+pub fn project(v: &Value, fields: &str) -> Value {
     Value::Object(
         fields
             .split_whitespace()
@@ -36,7 +36,7 @@ pub fn access(db: &Connection, user: &str, id: &str) -> Result<()> {
     .optional()?
     .ok_or(GONE.into())
 }
-fn header(
+pub fn header(
     db: &Connection,
     user: &str,
     id: &str,
@@ -53,12 +53,14 @@ fn header(
         .ok_or(GONE)?)
 }
 static PAGE: LazyLock<String> = LazyLock::new(|| {
-    SQL["transcript"].as_str().unwrap().replace("@projection@",&format!(
-    "json_object('id',r.id,'role',r.role,'content',data->>'content','createdAt',data->>'createdAt',
-    'callId',data->>'callId','toolName',data->>'toolName','toolCommand',{},
-    'attachments',data->'attachments','activities',data->'activities','change',data->'change','changes',data->'changes')",SQL["toolCommand"].as_str().unwrap()))
+    let view =
+        include_str!("message.sql").replace("@command@", SQL["toolCommand"].as_str().unwrap());
+    SQL["transcript"]
+        .as_str()
+        .unwrap()
+        .replace("@projection@", &view)
 });
-fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
+pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
     Ok(db.prepare(&PAGE)?.query_map(named_params!{":agent":agent,":before":before,":prompts":prompts,":limit":100},|row|{
         let mut v:Value=row.get(1)?;
         if row.get::<_,bool>(2)?{
@@ -69,6 +71,10 @@ fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result
         if let Some(files)=v["attachments"].as_array_mut(){
             for file in files{*file=project(file,"id name mimeType")}
         }
+        for a in v["activities"].as_array_mut().into_iter().flatten(){
+            *a=project(a,"name arguments content justification network")
+        }
+        if v["activities"].is_null(){v.as_object_mut().unwrap().remove("activities");}
         Ok(v)
     })?.collect::<rusqlite::Result<_>>()?)
 }
@@ -202,7 +208,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             json!({query:project(&value,"id status command output error")})
         }
         "conversationShares" => {
-            json!({query:rows(db,sql("recipients"),[text(args,"agentId"),caller])?})
+            json!({query:rows(db,sql("recipients"),[id,caller])?})
         }
         "shortChatSystemPrompt" => {
             admin(user)?;
@@ -302,7 +308,7 @@ pub fn write(
             db.execute(
                 sql("share"),
                 params![
-                    get("agentId"),
+                    get("id"),
                     caller,
                     recipient,
                     get("permission"),

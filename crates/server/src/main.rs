@@ -1,6 +1,7 @@
 //! HTTP, live updates and the offline importer run in the same Rust executable.
 mod accounts;
 mod chat;
+mod files;
 mod turns;
 
 use axum::{
@@ -117,6 +118,18 @@ struct Service {
 impl Service {
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>> {
         self.store.lock().map_err(|_| Error::Internal)
+    }
+    fn require(&self, db: &Connection, headers: &HeaderMap) -> Result<Value> {
+        let user = self
+            .account(db, &accounts::cookie(headers))?
+            .ok_or(Error::Session)?;
+        if headers
+            .get("x-zentrale-account")
+            .is_some_and(|id| id != text(&user, "id"))
+        {
+            return Err(Error::Session);
+        }
+        Ok(user)
     }
     fn same_origin(&self, headers: &HeaderMap) -> bool {
         headers
@@ -457,6 +470,7 @@ async fn main() -> database::Result<()> {
         .route("/events", get(events))
         .fallback(get(assets))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .merge(files::routes())
         .with_state(app.clone());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("Zentrale listening on {}", listener.local_addr()?);

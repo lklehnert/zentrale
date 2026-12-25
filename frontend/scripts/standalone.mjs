@@ -20,6 +20,10 @@ execFileSync("python3", [
     'db.executescript(pathlib.Path("crates/server/tests/v1.sql").read_text())',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent","imported","",sys.argv[2]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("message","a","imported",sys.argv[3]))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("file_change","diff","imported",sys.argv[4]))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("tool_activity","a","imported",sys.argv[5]))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("project","shared","",sys.argv[6]))',
+    'for key in ["one","two"]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent",key,"shared",sys.argv[7].replace("KEY",key)))',
     "db.commit()",
   ].join("\n"),
   old,
@@ -37,6 +41,20 @@ execFileSync("python3", [
     content: "vor dem Import",
     wire: "hidden",
   }),
+  JSON.stringify({
+    id: "diff",
+    agentId: "imported",
+    messageId: "a",
+    patch: "+some old work",
+    path: "draft.txt",
+  }),
+  JSON.stringify({
+    id: "a",
+    agentId: "imported",
+    activities: [{ name: "exec", content: "test", wire: "hidden" }],
+  }),
+  JSON.stringify({ id: "shared", ownerId: "initial-admin", name: "Legacy" }),
+  JSON.stringify({ id: "KEY", role: "main", projectId: "shared", name: "KEY" }),
 ]);
 const original = readFileSync(old);
 execFileSync(binary, ["-migrate-from", old, "-db", file]);
@@ -174,6 +192,10 @@ try {
       })
     ).status(),
   ).toBe(400);
+  expect(imported.conversation.messages[0].activities).toEqual([
+    { name: "exec", content: "test" },
+  ]);
+  expect(imported.conversation.messages[0].changes[0].path).toBe("draft.txt");
   expect(requests).toHaveLength(0);
   await page.keyboard.press("Control+k");
   const search = page.locator("#palette-search");
@@ -250,6 +272,38 @@ try {
     chatPinned: true,
   });
   expect((await chat()).messages).toHaveLength(7);
+  const url = "/attachments/" + id + "/example";
+  const download = url + "?download=1";
+  const payload = "Hello, résumé <script>alert(1)</script>";
+  const upload = (data, account = "initial-admin") =>
+    context.request.post(url + "?name=r%C3%A9sum%C3%A9.txt", {
+      data: Buffer.from(data),
+      headers: { Origin: baseURL, "X-Zentrale-Account": account },
+    });
+  expect((await upload(payload, "wrong")).status()).toBe(401);
+  expect((await upload(payload)).ok()).toBe(true);
+  expect((await upload(payload)).ok()).toBe(true);
+  expect((await upload("changed")).ok()).toBe(false);
+  expect((await context.request.get(url)).status()).toBe(404);
+  const bytes = await context.request.get(download);
+  expect(bytes.headers()["content-security-policy"]).toContain("sandbox");
+  expect(await bytes.text()).toBe(payload);
+  await api("submitInput", {
+    ...input,
+    text: "lesen",
+    id: "attachment",
+    attachmentIds: ["example"],
+  });
+  await expect.poll(async () => (await chat()).messages.length).toBe(9);
+  expect(
+    JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text),
+  ).toEqual({ filename: "résumé.txt", content: payload });
+  const archive = "/transcript-export/" + id;
+  const snapshot = await (await context.request.get(archive)).json();
+  expect(snapshot.threads[0].messages).toHaveLength(9);
+  expect(
+    Buffer.from(snapshot.attachments[id].example, "base64").toString(),
+  ).toBe(payload);
   const other = await api("saveUser", {
     input: {
       username: "bob",
@@ -261,10 +315,27 @@ try {
     password,
   });
   expect(other.saveUser.id).toBeTruthy();
+  await api("setConversationShare", {
+    id: "one",
+    username: "bob",
+    permission: "reader",
+    related: false,
+  });
+  expect(
+    (await api("conversationShares", { id: "one" })).conversationShares[0]
+      .username,
+  ).toBe("bob");
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
-  expect((await api("sidebar")).chats).toEqual([]);
+  expect((await api("sidebar")).chats.map((c) => c.id)).toEqual(["one"]);
+  expect(
+    (await api("conversation", { id: "one" })).conversation.permission,
+  ).toBe("reader");
+  expect((await call("conversation", { id: "two" })).ok()).toBe(false);
+  expect((await context.request.get(download)).ok()).toBe(false);
+  expect((await context.request.get(archive)).ok()).toBe(false);
+  expect((await upload(payload, other.saveUser.id)).ok()).toBe(false);
   expect((await call("conversation", { id })).status()).toBe(400);
   expect((await call("users")).status()).toBe(400);
   expect((await call("submitInput", input)).status()).toBe(400);

@@ -139,11 +139,11 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(resource.process.returncode)
 
     async def test_output_cursor_can_be_reattached_after_lost_reader(self):
-        await self.request("create", kind="process", command="printf first; sleep 0.1; printf second", merge=True)
+        await self.request("create", kind="process", command="printf first; cat >/dev/null; printf second", merge=True)
         first = await self.request("read", offset=0)
         self.assertEqual(base64.b64decode(first["data"]), b"first")
-        # Reconstruct only an attachment: the command is never created again.
-        await asyncio.sleep(0.2)
+        # Release the second write only after the first cursor has been read.
+        await self.request("write", offset=0, eof=True)
         second = await self.request("read", offset=first["offset"])
         self.assertEqual(base64.b64decode(second["data"]), b"second")
         replay = await self.request("read", offset=0)

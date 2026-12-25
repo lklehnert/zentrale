@@ -57,8 +57,8 @@ allowlist. Review those releases before using an imported configuration.
 ## Coverage
 
 Local password accounts, live session checks, imported conversation history,
-ordinary text chats, steering, queued delivery, retry, pinning and renaming
-run in Rust. A newly configured endpoint cannot automatically receive
+ordinary chats, live replies, steering, queued delivery, retry, pinning and renaming
+run in Rust. Uploads and downloads are bound to the conversation. The service sends attachments with the active input, and includes the referenced files, tool activities and changes in the authenticated offline export. A newly configured endpoint cannot automatically receive
 imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 

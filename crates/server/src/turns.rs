@@ -192,9 +192,13 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
     }
     let mut history = chat::rows(
         &tx,
-        "SELECT json_object('role',role,'content',data->>'content') FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,rowid DESC LIMIT 100",
+        "SELECT json_object('role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,rowid DESC LIMIT 100",
         [agent],
     )?;
+    for message in &mut history {
+        message["content"] = files::content(&tx, agent, message)?;
+        message.as_object_mut().unwrap().remove("attachments");
+    }
     let prompt = tx
         .query_row(
             "SELECT value FROM settings WHERE name='short_chat_system_prompt'",
