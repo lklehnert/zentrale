@@ -15,9 +15,73 @@ pub struct Stream {
     message: Value,
     usage: Value,
     finish: String,
+    function: Option<Function>,
+    invalid_function: bool,
+}
+
+/// Only the native tool dispatcher needs these fields. They never enter
+/// the public text projection or the ordinary provider reply.
+#[derive(Default)]
+pub struct Function {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+impl Function {
+    fn append(&mut self, call: &Value) -> Option<()> {
+        if call["index"] != 0
+            || (!call["type"].is_null() && call["type"] != "function")
+            || !call["function"].is_object()
+        {
+            return None;
+        }
+        let function = &call["function"];
+        for (target, fragment, max) in [
+            (&mut self.id, &call["id"], 128),
+            (&mut self.name, &function["name"], 64),
+            (&mut self.arguments, &function["arguments"], 1024 * 1024),
+        ] {
+            if !fragment.is_null() {
+                let s = fragment.as_str()?;
+                if target.len() + s.len() > max {
+                    return None;
+                }
+                target.push_str(s);
+            }
+        }
+        Some(())
+    }
 }
 
 impl Stream {
+    /// Only call after a successful terminal event. Parallel calls are not
+    /// requested, so a second call or a legacy format invalidates the batch.
+    pub fn take_function(&mut self) -> Option<Function> {
+        if self.finish != "tool_calls" || self.invalid_function {
+            return None;
+        }
+        self.function.take().filter(|f| {
+            crate::attachments::valid_id(&f.id) && !f.name.is_empty() && !f.arguments.is_empty()
+        })
+    }
+
+    fn chat_delta(&mut self, delta: &Value) {
+        self.visible.chat(delta);
+        self.invalid_function |= !delta["function_call"].is_null();
+        if delta["tool_calls"].is_null() {
+            return;
+        }
+        match list(&delta["tool_calls"]) {
+            [call] => {
+                let f = self.function.get_or_insert_default();
+                self.invalid_function |= f.append(call).is_none();
+            }
+            [] if delta["tool_calls"].is_array() => (),
+            _ => self.invalid_function = true,
+        }
+    }
+
     pub fn visible_text(&self) -> &str {
         &self.visible.body
     }
@@ -160,7 +224,7 @@ impl Stream {
                         self.finish = text(&item[key]).to_owned();
                     }
                     if protocol == Chat {
-                        self.visible.chat(&item["delta"])
+                        self.chat_delta(&item["delta"])
                     } else {
                         self.visible.gemini(item)
                     }
@@ -227,6 +291,38 @@ fn interrupted() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tool_arguments_are_separate_from_text_and_release_only_on_completion() {
+        let mut s = Stream::default();
+        for (delta, reason) in [
+            (
+                json!({"index":0,"type":"function","id":"c_1","function":{"name":"deliver_file","arguments":"{\"name\":"}}),
+                Value::Null,
+            ),
+            (
+                json!({"index":0,"function":{"arguments":"\"private.txt\"}"}}),
+                json!("tool_calls"),
+            ),
+        ] {
+            assert!(s.take_function().is_none());
+            let chunk =
+                json!({"choices":[{"delta":{"tool_calls":[delta]},"finish_reason":reason}]});
+            s.line(Chat, Some(&format!("data: {chunk}")));
+            assert!(s.line(Chat, Some("")).is_none());
+        }
+        let event = s.line(Chat, None).unwrap();
+        assert!(!event.to_string().contains("private"));
+        assert_eq!(s.visible_text(), "");
+        let f = s.take_function().unwrap();
+        assert_eq!(f.name, "deliver_file");
+        assert_eq!(f.arguments, r#"{"name":"private.txt"}"#);
+        for invalid in [
+            json!({"index":1,"function":{}}),
+            json!({"index":0,"function":{"arguments":123}}),
+        ] {
+            assert!(Function::default().append(&invalid).is_none());
+        }
+    }
     #[test]
     fn gradio_waits_for_a_complete_event_and_never_relays_errors() {
         let mut s = Stream::default();

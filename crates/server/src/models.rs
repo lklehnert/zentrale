@@ -69,6 +69,13 @@ pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<
         )?;
         tx.execute(query("publishModels"), params!["native", json!(list)])?;
         tx.execute(query("catalogReady"), ["native"])?;
+        if !runner.private_model.is_empty() {
+            let initial = json!({"providerId":"native","modelId":runner.private_model,"nativeEndpoint":runner.destination()});
+            tx.execute(
+                "INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO NOTHING",
+                params![PRIVATE, initial],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
@@ -175,17 +182,66 @@ pub fn available(db: &Connection, agent: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn options(db: &Connection, agent: &Value) -> Result<Value> {
+fn released(db: &Connection) -> Result<Vec<Value>> {
     let config = policy(db)?;
-    let choices = config["presets"]
+    Ok(config["presets"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|m| m["providerId"] == "native")
         .map(|m| describe(text(m, "modelId"), text(m, "reasoningLevel"), false))
-        .collect::<Vec<_>>();
+        .collect())
+}
+
+pub const PRIVATE: &str = "native_private";
+pub const HUMANIZER: &str = "native_humanizer";
+
+/// Both optional services use the installed endpoint, with explicit model
+/// selection. A different endpoint or revoked release disables the choice.
+pub fn selected(db: &Connection, name: &str) -> Result<Value> {
+    let choice: Value = db
+        .query_row("SELECT value FROM settings WHERE name=?", [name], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_else(|| json!({}));
+    if choice["modelId"].is_string() {
+        match available(db, &choice) {
+            Ok(()) => return Ok(choice),
+            Err(Error::Invalid(_)) => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(json!({}))
+}
+
+pub fn service_options(db: &Connection, name: &str) -> Result<Value> {
+    let current = selected(db, name)?;
+    Ok(json!({"choice":chat::project(&current,"providerId modelId"),"choices":released(db)?}))
+}
+
+pub fn configure(
+    db: &Connection,
+    name: &str,
+    choice: &Value,
+    runner: &turns::Runner,
+) -> Result<Value> {
+    let mut model = json!({});
+    if choice != &json!({}) {
+        if name == PRIVATE && runner.vpn.is_none() {
+            return Err("Für private Chats fehlt die VPN-Konfiguration.".into());
+        }
+        model = json!({"providerId":"native","nativeEndpoint":runner.destination()});
+        assign(db, &mut model, choice, false)?;
+    }
+    db.execute("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        params![name,model])?;
+    Ok(json!(true))
+}
+
+pub fn options(db: &Connection, agent: &Value) -> Result<Value> {
     Ok(
-        json!({"conversationModels":current(db,agent)?,"conversationModelPresets":choices,"modelProviders":[]}),
+        json!({"conversationModels":current(db,agent)?,"conversationModelPresets":released(db)?,"modelProviders":[]}),
     )
 }
 

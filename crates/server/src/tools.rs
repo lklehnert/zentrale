@@ -1,0 +1,202 @@
+//! Native tools operate on request data only. No shell, host path or
+//! provider-selected URL is accepted. Only a summary goes into the activity log.
+use super::*;
+use base64ct::{Base64, Encoding};
+use zentrale_engine::{
+    attachments,
+    humanizer::{self, Decision},
+    stream::Function,
+};
+
+const DELIVER: &str = "deliver_file";
+const HUMANIZE: &str = "humanize_text";
+
+pub fn declarations(rewrite: bool) -> Value {
+    let mut list = vec![json!({"type":"function","function":{
+        "name":DELIVER,"description":"Give the user a downloadable UTF-8 text file. Supply a filename and its complete contents.",
+        "parameters":{"type":"object","properties":{"name":{"type":"string"},"content":{"type":"string"}},
+          "required":["name","content"],"additionalProperties":false}
+    }})];
+    if rewrite {
+        list.push(json!({"type":"function","function":{
+            "name":HUMANIZE,"description":"Rewrite only the passages the user requested. Up to 24 passages, 12000 UTF-8 bytes each, 64000 total. Set network=true.",
+            "parameters":{"type":"object","properties":{"texts":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"string"}},"network":{"type":"boolean","enum":[true]}},
+            "required":["texts","network"],"additionalProperties":false}
+        }}));
+    }
+    list.into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    name: String,
+    content: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    texts: Vec<String>,
+    network: bool,
+}
+pub enum Job {
+    Deliver(File),
+    Rewrite(Vec<String>),
+}
+pub struct Call {
+    pub function: Function,
+    pub job: Job,
+}
+impl Call {
+    pub fn parse(f: Function, declarations: &Value) -> Option<Self> {
+        if !declarations
+            .as_array()?
+            .iter()
+            .any(|d| d["function"]["name"] == f.name)
+        {
+            return None;
+        }
+        let job = match f.name.as_str() {
+            DELIVER => {
+                let file: File = serde_json::from_str(&f.arguments).ok()?;
+                attachments::filename(&file.name)?;
+                if file.name.chars().any(char::is_control) || file.content.contains('\0') {
+                    return None;
+                }
+                Job::Deliver(file)
+            }
+            HUMANIZE => {
+                let Batch { texts, network } = serde_json::from_str(&f.arguments).ok()?;
+                if !network
+                    || !(1..=24).contains(&texts.len())
+                    || texts.iter().any(|s| s.trim().is_empty() || s.len() > 12000)
+                    || texts.iter().map(String::len).sum::<usize>() > 64000
+                {
+                    return None;
+                }
+                Job::Rewrite(texts)
+            }
+            _ => return None,
+        };
+        Some(Self { function: f, job })
+    }
+}
+
+/// A completed tool is independent of the model's next request. Regular
+/// chats commit the activity and file in one transaction. Private sockets
+/// pass the same activity directly to the connected client.
+pub struct Activity {
+    summary: Value,
+    file: Option<File>,
+}
+
+impl Activity {
+    pub fn deliver(file: File) -> (Value, Self) {
+        let output = json!({"name":file.name,"size":file.content.len()});
+        let summary = json!({"name":DELIVER,"arguments":output.to_string(),"content":"delivered"});
+        (
+            output,
+            Self {
+                summary,
+                file: Some(file),
+            },
+        )
+    }
+    pub fn rewritten(texts: Vec<String>) -> (Value, Self) {
+        let args = json!({"passages":texts.len(),"network":true});
+        let summary = json!({"name":HUMANIZE,"arguments":args.to_string(),"content":"completed","network":true});
+        (
+            json!({"texts":texts}),
+            Self {
+                summary,
+                file: None,
+            },
+        )
+    }
+    pub fn attach(self, db: &Connection, agent: &str, message: &mut Value) -> Result<()> {
+        message["role"] = "tool".into();
+        message["toolName"] = self.summary["name"].clone();
+        message["activities"] = json!([self.summary]);
+        if let Some(file) = self.file {
+            let key = format!("delivered-{}", text(message, "id"));
+            let meta = files::store(db, agent, &key, &file.name, file.content.as_bytes())?;
+            message["attachments"] = json!([meta]);
+        }
+        Ok(())
+    }
+    pub fn private_frames(self) -> Result<Vec<Value>> {
+        let mut frames = vec![json!({"type":"tool","id":id()?,"activity":self.summary})];
+        if let Some(file) = self.file {
+            frames.push(json!({"type":"file","file":{"name":file.name,"data":Base64::encode_string(file.content.as_bytes()),"mimeType":"text/plain"}}));
+        }
+        Ok(frames)
+    }
+}
+
+/// A chat transcript, tool result, imported goal or queued input cannot
+/// authorize a new transfer. Read the owner's active receipts newest first.
+pub fn permitted(db: &Connection, a: &Value) -> Result<Option<String>> {
+    let choice = models::selected(db, models::HUMANIZER)?;
+    if !choice["modelId"].is_string() {
+        return Ok(None);
+    }
+    let mut q = db.prepare(
+        "SELECT data->>'text' FROM work_queue
+        WHERE parent_id=? AND kind='agent_input' AND state='active' AND data->>'userId'=?
+        ORDER BY created_at DESC,rowid DESC",
+    )?;
+    for raw in q.query_map([text(a, "id"), text(a, "chatOwnerId")], |r| {
+        r.get::<_, String>(0)
+    })? {
+        match humanizer::decide(&raw?, "prompt", "", "Permission refused") {
+            Decision::Allow => return Ok(Some(text(&choice, "modelId").into())),
+            Decision::Withhold => break,
+            _ => (),
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(name: &str, args: Value, rewrite: bool) -> Option<Job> {
+        Call::parse(
+            Function {
+                id: "call".into(),
+                name: name.into(),
+                arguments: args.to_string(),
+            },
+            &declarations(rewrite),
+        )
+        .map(|c| c.job)
+    }
+    #[test]
+    fn only_declared_tools_and_safe_arguments_are_accepted() {
+        let batch = json!({"network":true,"texts":["one","two"]});
+        assert!(parse(HUMANIZE, batch.clone(), false).is_none());
+        assert!(parse(HUMANIZE, batch, true).is_some());
+        assert!(parse(HUMANIZE, json!({"network":false,"texts":["one"]}), true).is_none());
+        assert!(
+            parse(
+                HUMANIZE,
+                json!({"network":true,"texts":["x".repeat(12001)]}),
+                true
+            )
+            .is_none()
+        );
+        assert!(parse(DELIVER, json!({"name":"../out","content":"x"}), false).is_none());
+        assert!(parse(DELIVER, json!({"name":"out","path":"/etc/passwd"}), false).is_none());
+    }
+    #[test]
+    fn private_transfer_has_separate_redacted_activity_and_download() {
+        let (_, action) = Activity::deliver(File {
+            name: "test.txt".into(),
+            content: "some text".into(),
+        });
+        let frames = action.private_frames().unwrap();
+        assert_eq!(frames[0]["activity"]["name"], DELIVER);
+        assert!(!frames[0].to_string().contains("some text"));
+        assert_eq!(frames[1]["file"]["data"], "c29tZSB0ZXh0");
+    }
+}

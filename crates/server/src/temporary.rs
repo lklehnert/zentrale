@@ -3,10 +3,11 @@
 //! no durable receipts, background jobs, account memories or transcript writes.
 use super::*;
 use axum::extract::ws::CloseFrame;
+use base64ct::{Base64, Encoding};
 use std::{collections::HashSet, pin::Pin};
 use tokio::{sync::mpsc, time::Instant};
 use turns::{Completion, Update};
-use zentrale_engine::{effort, receipt, seed};
+use zentrale_engine::{attachments, effort, receipt, seed};
 
 struct Access {
     token: String,
@@ -35,9 +36,14 @@ impl Access {
         blocking(move || {
             let state = app.store()?;
             let chat = a.check(&app, &state.db)?;
-            if chat.is_some_and(|agent| {
-                (agent["requireVpn"] == true) != vpn || agent["modelId"] != model
-            }) {
+            let valid = match chat {
+                Some(agent) => (agent["requireVpn"] == true) == vpn && agent["modelId"] == model,
+                None => {
+                    app.turns.vpn.is_some()
+                        && models::selected(&state.db, models::PRIVATE)?["modelId"] == model
+                }
+            };
+            if !valid {
                 return Err(Error::Session);
             }
             Ok(())
@@ -91,21 +97,34 @@ pub async fn connect(
                     false,
                 )
             } else {
-                Session::new(&app.turns.private_model, "", vec![], true, true)
+                let choice = models::selected(&store.db, models::PRIVATE)?;
+                Session::new(
+                    text(&choice, "modelId"),
+                    text(&choice, "reasoningLevel"),
+                    vec![],
+                    true,
+                    true,
+                )
             };
             Ok((access, chat))
         }
     })
     .await?;
+    let frame_limit = 400_000
+        + if chat.private {
+            (attachments::MAX_FILE as usize).div_ceil(3) * 4
+        } else {
+            0
+        };
     Ok(ws
-        .max_message_size(400_000)
-        .max_frame_size(400_000)
+        .max_message_size(frame_limit)
+        .max_frame_size(frame_limit)
         .on_upgrade(move |mut socket| async move {
             let (code, reason) = if chat.model.is_empty() {
                 (4403, "unconfigured")
             } else if chat.private && !zentrale_worker::swap_disabled() {
                 (4403, "swap")
-            } else if chat.vpn && !vpn::available(chat.private).await {
+            } else if chat.vpn && (app.turns.vpn.is_none() || !vpn::available(chat.private).await) {
                 (4403, "vpn")
             } else {
                 match chat.listen(&app, &access, &mut socket).await {
@@ -132,6 +151,8 @@ struct Session {
     seen: HashSet<String>,
     active: String,
     pending: usize,
+    files: Vec<(usize, Value)>,
+    bytes: i64,
 }
 enum Action {
     Answer(Value),
@@ -149,6 +170,8 @@ impl Session {
             seen: HashSet::new(),
             active: String::new(),
             pending: 0,
+            files: Vec::new(),
+            bytes: 0,
         }
     }
     fn ready(&self) -> Value {
@@ -159,7 +182,7 @@ impl Session {
             .split_whitespace()
             .collect();
         json!({"type":"ready","model":self.model,"providerKind":"openai","effort":self.effort,
-            "levels":levels,"search":"off","vm":false})
+            "levels":levels,"search":"off","vm":false,"uploads":true})
     }
     fn accept(&mut self, frame: Value) -> Result<Action> {
         let kind = text(&frame, "type");
@@ -181,11 +204,21 @@ impl Session {
             "steer" if self.private => {}
             _ => return Err(Error::Session),
         }
+        let file = &frame["file"];
+        let name = text(file, "name");
+        let upload = if self.private && !file.is_null() && attachments::filename(name).is_some() {
+            file["data"]
+                .as_str()
+                .and_then(|s| Base64::decode_vec(s).ok())
+        } else {
+            None
+        };
+        let size = upload.as_ref().map_or(-1, |b| b.len() as i64);
         let valid = config::valid_id(id)
-            && frame["file"].is_null()
+            && (file.is_null() || upload.is_some())
             && self.seen.len() < 4096
             && if self.private {
-                receipt::admit_private(id, body, "", -1, self.pending, 0)
+                receipt::admit_private(id, body, name, size, self.pending, self.bytes)
             } else {
                 !busy && !body.trim().is_empty() && body.len() <= 16_000
             };
@@ -196,12 +229,32 @@ impl Session {
                 json!({"type":"error","id":id,"error":"Ungültige Nebenfrage."})
             }));
         }
+        if let Some(bytes) = upload {
+            self.bytes += size;
+            self.files
+                .push((self.history.len(), files::part(name, &bytes)));
+        }
         self.history.push(json!({"role":"user","content":body}));
         self.active = id.into();
         self.pending += 1;
         Ok(Action::Run)
     }
+    fn completion(&self) -> Completion {
+        let mut history = self.history.clone();
+        for (index, part) in &self.files {
+            let item = &mut history[*index];
+            item["content"] = json!([{"type":"text","text":item["content"]},part]);
+        }
+        let mut request =
+            Completion::new(&self.model, &self.effort, history, self.vpn, self.private);
+        if self.private {
+            request.enable_tools(None);
+        }
+        request
+    }
     fn finish(&mut self, reply: Option<&str>) -> Value {
+        self.files.clear();
+        self.bytes = 0;
         let id = std::mem::take(&mut self.active);
         let valid = reply.filter(|s| s.len() <= if self.private { 1_000_000 } else { 48_000 });
         if let Some(answer) = valid {
@@ -241,7 +294,7 @@ impl Session {
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
-        type InFlight = Pin<Box<dyn Future<Output = Result<Option<Value>>> + Send>>;
+        type InFlight = Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>>;
         let mut active: Option<InFlight> = None;
         let mut frames = mpsc::unbounded_channel::<Value>().1;
         send(socket, self.ready().to_string()).await?;
@@ -294,17 +347,21 @@ impl Session {
                             }
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
-                            let request=Completion::new(&self.model,&self.effort,self.history.clone(),self.vpn,self.private);
+                            let request=self.completion();
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
                                 let mut sent=0;
-                                turns::infer(&app.turns,&request,|update|{
+                                turns::infer(&app.turns,request,|update|{
                                     let frame=match update{
                                         Update::Preview(text)=>{
                                             if !private&&text.len()>48_000{return Ok(())}
                                             let fragment=text.get(sent..).ok_or(Error::Internal)?;
                                             sent=text.len();
                                             json!({"type":if private{"preview"}else{"delta"},"id":id,"text":fragment})
+                                        }
+                                        Update::Next=>{
+                                            sent=0;
+                                            json!({"type":"discard","id":id})
                                         }
                                         Update::Retry=>{
                                             sent=0;
@@ -314,7 +371,10 @@ impl Session {
                                         Update::Resuming=>return Ok(())
                                     };
                                     tx.send(frame).map_err(|_|Error::Session)
-                                }).await
+                                }, |activity| std::future::ready(activity.private_frames().and_then(|frames|{
+                                    for frame in frames{tx.send(frame).map_err(|_|Error::Session)?;}
+                                    Ok(true)
+                                }))).await
                             }));
                         }
                     }
@@ -326,7 +386,8 @@ impl Session {
                     active=None;
                     access.validate(app,self.vpn,&self.model).await?;
                     let reply=result?;
-                    let end=self.finish(reply.as_ref().map(|r|text(r,"text")));
+                    while let Ok(frame)=frames.try_recv(){send(socket,frame.to_string()).await?;}
+                    let end=self.finish(reply.as_deref());
                     send(socket,end.to_string()).await?;
                 }
             }
@@ -338,6 +399,22 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachments_live_only_until_the_active_inputs_finish() {
+        let mut private = Session::new("fixture", "", vec![], true, true);
+        let mut side = Session::new("fixture", "", vec![], false, false);
+        let mut frame = json!({"type":"question","id":"a","text":"read","file":{"name":"test.txt","data":"YWJj"}});
+        assert!(matches!(side.accept(frame.clone()), Ok(Action::Answer(_))));
+        assert!(matches!(private.accept(frame.clone()), Ok(Action::Run)));
+        assert_eq!(private.bytes, 3);
+        assert!(private.files[0].1.to_string().contains("abc"));
+        assert!(!private.history[0].to_string().contains("abc"));
+        frame["id"] = "b".into();
+        frame["file"]["data"] = "invalid base64".into();
+        assert!(matches!(private.accept(frame), Ok(Action::Answer(_))));
+        private.finish(Some("ok"));
+        assert!(private.files.is_empty() && private.bytes == 0);
+    }
     #[test]
     fn private_steering_stays_in_one_socket() {
         let mut chat = Session::new("gpt-5.3", "", vec![], true, true);

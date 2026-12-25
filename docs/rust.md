@@ -33,8 +33,10 @@ checks the first text fragment and the final reply after a 502, sends
 steering and queued messages, replays a receipt, restarts the server and
 checks isolation with a second account. It checks read-only side questions,
 retry after a second synthetic 502, private login refusal, branch rollback,
-attachment copies, memory revision conflicts, deletion and expiry. No paid model or external test
-credentials are necessary.
+attachment copies, memory revision conflicts, deletion and expiry. A scripted
+tool exchange verifies a Humanizer rewrite, download during a stalled
+follow-up, access after cancellation and restart, undeclared tool rejection
+and an 11 MiB upload. No paid model or external test credentials are necessary.
 
 ## Offline import
 
@@ -74,6 +76,22 @@ records a blocked instruction so its owner can choose a different released
 model and resume without duplicating the user message. The browser test
 checks this with two models and two accounts.
 
+## Model tools
+
+Regular and private chats can deliver a generated UTF-8 file with
+`deliver_file`. The model supplies the content inline, with at most 1 MiB
+of encoded arguments. The tool has no host filesystem access. Each completed
+tool has its own activity. A regular download is committed with its activity
+before the next model request. The private socket sends both to the tab.
+Side questions have no tools.
+
+Administrators can select a released Chat Completions model for the Humanizer
+in Settings. Only an explicit instruction in the owner's active input enables
+`humanize_text` in a regular chat. Only the supplied passages go to the
+rewrite model. Its requests inherit the conversation's network route.
+Activities contain a passage count. No model is selected by default.
+This integration does not deploy a GPU or invoke a hosted Modal function.
+
 ## Temporary conversations and VPN
 
 A side question uses a bounded snapshot of the visible dialogue and runs
@@ -87,11 +105,12 @@ Protected requests require a preconfigured WireGuard interface named
 Set `ZENTRALE_VPN_IP` to that provider's fixed IP. The service checks the
 device, binds protected transfers to it and supplies the address directly
 to curl. It does not configure routes. For a local development run install
-iproute2. The container already includes it. Enable private text chats by
-setting `ZENTRALE_PRIVATE_MODEL` to an explicitly approved model on that
-same endpoint. Disable swap for the service and its children. The model
-provider still receives the text and applies its own retention policy.
-There is no private file or tool support without a VM.
+iproute2. The container already includes it. Select a released model
+under Private Chats in Settings. `ZENTRALE_PRIVATE_MODEL` optionally seeds
+the first selection. Removing the release closes existing sessions.
+Disable swap for the service and its children. Each upload stays in memory
+for the active request and its steering inputs, with a combined 25 MiB limit.
+The model provider receives the text and files and applies its retention policy.
 
 ## SSH identities
 
@@ -124,7 +143,7 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, OIDC, managed providers and TEE sessions, Humanizer, repository
+Private VMs, OIDC, managed providers and TEE sessions, hosted GPU jobs, repository
 and remote machine operations, external services and accounting still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 

@@ -213,6 +213,17 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         "conversationShares" => {
             json!({query:rows(db,sql("recipients"),[id,caller])?})
         }
+        "humanizerSettings" | "privateChatSettings" => {
+            admin(user)?;
+            models::service_options(
+                db,
+                if query == "privateChatSettings" {
+                    models::PRIVATE
+                } else {
+                    models::HUMANIZER
+                },
+            )?
+        }
         "shortChatSystemPrompt" => {
             admin(user)?;
             json!({query:db.query_row("SELECT value FROM settings WHERE name='short_chat_system_prompt'",[],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default()})
@@ -243,6 +254,19 @@ pub fn write(
     let mut wake = None;
     let data = match query.as_str() {
         "conversationKeys" => identity::keys(store, caller, get("id"), args["compatible"] == true)?,
+        "setHumanizer" | "savePrivateChatSettings" => {
+            admin(user)?;
+            models::configure(
+                db,
+                if query == "savePrivateChatSettings" {
+                    models::PRIVATE
+                } else {
+                    models::HUMANIZER
+                },
+                &args["choice"],
+                runner,
+            )?
+        }
         "setModelPresetPolicy" => {
             admin(user)?;
             models::save(db, &args, None)?

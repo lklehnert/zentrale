@@ -6,6 +6,7 @@ mod identity;
 mod lifecycle;
 mod models;
 mod temporary;
+mod tools;
 mod turns;
 mod vpn;
 
@@ -190,7 +191,7 @@ async fn api(
             }
             let user=app.require(&store.db,&headers)?;
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
-            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser");
+            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer");
             let result=chat::write(&mut store,&user,req,&app.turns)?;
             if permissions{app.permissions.send_replace(());}
             app.changed.send_replace(());

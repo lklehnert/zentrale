@@ -166,7 +166,7 @@ impl PrivateChat {
             || (String::new(), -1),
             |u| (u.file.name(), u.file.size() as i64),
         );
-        if (size >= 0 && !self.session.vm)
+        if (size >= 0 && !self.session.uploads)
             || !zentrale_engine::receipt::admit_private(&id, &text, &name, size, 0, 0)
         {
             return Err(tr("Maximal 64.000 Byte Text und 25 MiB pro Datei.").into());

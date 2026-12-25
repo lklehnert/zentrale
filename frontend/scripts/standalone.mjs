@@ -84,6 +84,60 @@ const provider = createServer(async (req, res) => {
     "data: " +
     JSON.stringify({ choices: [{ delta: { content }, finish_reason }] }) +
     "\n\n";
+  const last = input.messages.at(-1);
+  const func = (name, args) => {
+    const encoded = JSON.stringify(args);
+    const id = "call-" + name;
+    const event = (tool, finish_reason) =>
+      "data: " +
+      JSON.stringify({
+        choices: [
+          { delta: { tool_calls: [{ index: 0, ...tool }] }, finish_reason },
+        ],
+      }) +
+      "\n\n";
+    res.write(
+      event(
+        {
+          type: "function",
+          id,
+          function: { name, arguments: encoded.slice(0, 8) },
+        },
+        null,
+      ),
+    );
+    res.end(
+      event({ function: { arguments: encoded.slice(8) } }, "tool_calls") +
+        "data: [DONE]\n\n",
+    );
+  };
+  if (last.content === "Nutze den Humanizer. Gib mir das Ergebnis als Datei.") {
+    return func("humanize_text", { texts: ["test passage"], network: true });
+  }
+  if (last.role === "tool" && last.tool_call_id === "call-humanize_text") {
+    return func("deliver_file", {
+      name: "Brief.txt",
+      content: JSON.parse(last.content).texts[0],
+    });
+  }
+  if (last.tool_call_id === "call-deliver_file") {
+    res.write(delta("Antwort noch nicht fertig"));
+    return;
+  }
+  if (last.content === "test passage") {
+    res.end(delta("Überarbeiteter Text", "stop") + "data: [DONE]\n\n");
+    return;
+  }
+  if (
+    last.content === "Fehlerhafte Funktion" &&
+    requests.filter((r) => r.messages.at(-1).content === last.content)
+      .length === 1
+  ) {
+    return func("humanize_text", {
+      texts: ["nicht freigegeben"],
+      network: true,
+    });
+  }
   res.write(delta("Erster Teil"));
   await sleep(input.messages.at(-1).content === "warten" ? 3000 : 350);
   res.end(delta(" und zweiter Teil", "stop") + "data: [DONE]\n\n");
@@ -430,10 +484,12 @@ try {
     "ready",
     "reset",
     "delta",
+    "delta",
     "done",
   ]);
   expect(side.data[2]).toMatchObject({ text: "Erster Teil", id: "q1" });
-  expect(side.data[3]).toMatchObject({
+  expect(side.data[3]).toMatchObject({ text: " und zweiter Teil", id: "q1" });
+  expect(side.data[4]).toMatchObject({
     text: "Erster Teil und zweiter Teil",
     id: "q1",
   });
@@ -607,6 +663,115 @@ try {
   expect(
     (await suspended()).messages.filter((m) => m.role === "user"),
   ).toHaveLength(1);
+  const humanizer = { choice: secondModel };
+  expect(
+    (
+      await call("setHumanizer", { choice: { ...model, modelId: "unknown" } })
+    ).ok(),
+  ).toBe(false);
+  expect((await api("privateChatSettings")).choice).toEqual({});
+  expect((await call("savePrivateChatSettings", { choice: model })).ok()).toBe(
+    false,
+  );
+  await api("setHumanizer", humanizer);
+  expect((await api("humanizerSettings")).choice).toEqual({
+    modelId: secondModel.modelId,
+    providerId: "native",
+  });
+  const countTools = requests.length;
+  await api("submitInput", {
+    ...input,
+    id: "deliver",
+    text: "Nutze den Humanizer. Gib mir das Ergebnis als Datei.",
+  });
+  await expect
+    .poll(async () => (await chat()).messages[0]?.attachments?.[0]?.name, {
+      timeout: 13000,
+    })
+    .toBe("Brief.txt");
+  await expect.poll(() => requests.length).toBe(countTools + 4);
+  const during = await chat();
+  expect(during.agent.status).toBe("running");
+  const delivered = during.messages[0];
+  const activities = during.messages
+    .slice(0, 2)
+    .reverse()
+    .flatMap((m) => m.activities);
+  expect(activities.map((a) => a.name)).toEqual([
+    "humanize_text",
+    "deliver_file",
+  ]);
+  expect(JSON.stringify(activities)).not.toContain("test passage");
+  expect(JSON.stringify(activities)).not.toContain("Überarbeiteter Text");
+  const calls = requests.slice(countTools);
+  expect(calls).toHaveLength(4);
+  expect(calls[0].tools.map((t) => t.function.name)).toEqual([
+    "deliver_file",
+    "humanize_text",
+  ]);
+  expect(calls[1].model).toBe(secondModel.modelId);
+  expect(calls[1].messages.map((m) => m.role)).toEqual(["system", "user"]);
+  expect(calls[1].messages.at(-1).content).toBe("test passage");
+  expect(calls[1]).not.toHaveProperty("tools");
+  expect(calls[3].messages.at(-1).tool_call_id).toBe("call-deliver_file");
+  const deliveredUrl =
+    "/attachments/" + id + "/" + delivered.attachments[0].id + "?download=1";
+  expect(await (await context.request.get(deliveredUrl)).text()).toBe(
+    "Überarbeiteter Text",
+  );
+  await api("stopAgent", { agentId: id });
+  await stop();
+  await start();
+  expect((await chat()).agent.status).toBe("stopped");
+  expect(await (await context.request.get(deliveredUrl)).text()).toBe(
+    "Überarbeiteter Text",
+  );
+  await api("submitInput", {
+    ...input,
+    agentId: sensitive,
+    id: "undeclared",
+    text: "Fehlerhafte Funktion",
+  });
+  await expect
+    .poll(async () => (await suspended()).messages.length, { timeout: 10000 })
+    .toBe(4);
+  expect(requests.length).toBe(countTools + 6);
+  expect(requests.at(-1).tools.map((t) => t.function.name)).toEqual([
+    "deliver_file",
+  ]);
+  expect(requests.at(-2)).toEqual(requests.at(-1));
+  expect(JSON.stringify(requests.slice(countTools + 4))).not.toContain(
+    "nicht freigegeben",
+  );
+  await api("setHumanizer", { choice: {} });
+  // This request exceeds curl's config line length limit.
+  const length = 11 * 1024 * 1024;
+  const large = Buffer.alloc(length, 65);
+  expect(
+    (
+      await context.request.post(
+        "/attachments/" + sensitive + "/large?name=example.txt",
+        {
+          headers: { Origin: baseURL },
+          data: large,
+        },
+      )
+    ).ok(),
+  ).toBe(true);
+  await api("submitInput", {
+    ...input,
+    agentId: sensitive,
+    id: "large",
+    text: "Datei prüfen",
+    attachmentIds: ["large"],
+  });
+  await expect
+    .poll(async () => (await suspended()).messages.length, { timeout: 15000 })
+    .toBe(6);
+  expect(
+    JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text).content
+      .length,
+  ).toBe(length);
   const other = await api("saveUser", {
     input: {
       username: "bob",
@@ -631,6 +796,8 @@ try {
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
+  expect((await call("setHumanizer", humanizer)).ok()).toBe(false);
+  expect((await context.request.get(deliveredUrl)).ok()).toBe(false);
   expect((await api("shortChatMemory")).shortChatMemory.entries).toEqual([]);
   expect((await call("deleteConversation", { id, stop: true })).ok()).toBe(
     false,

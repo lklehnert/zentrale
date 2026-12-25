@@ -107,18 +107,6 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
         tr("Modelle suchen"),
         tr("Sprachmodelle"),
         move |mut choice| {
-            if target["role"] == "humanizer" {
-                let model = json!({"providerId":choice["providerId"],"modelId":choice["id"]});
-                Form::new(
-                    tr("Humanizer-Modell"),
-                    tr("Speichern"),
-                    HUMANIZER,
-                    json!({"input":{"model":model}}),
-                )
-                .note(text(&choice, "id"))
-                .show(|_| humanizer());
-                return;
-            }
             let saved = &target["current"];
             choice["reasoningLevel"] = if zentrale_engine::models::same(&choice, saved) {
                 saved["reasoningLevel"].clone()

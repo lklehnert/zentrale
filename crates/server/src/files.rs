@@ -51,22 +51,42 @@ async fn upload(
     if attachments::request(&file, true, false, true, bytes.len() as i64) != Transfer::Upload {
         return Err("Ungültiger Anhang".into());
     }
-    blocking(move||{
-        let kind=mime(&bytes);
-        let store=app.store()?;
-        let db=&store.db;
-        let user=app.require(db,&headers)?;
-        let (a,permission,archived,_)=chat::header(db,text(&user,"id"),&agent,"")?;
-        if permission!="owner"||archived||a["providerId"]!="native"||!text(&a,"projectId").is_empty(){return Err(chat::GONE.into())}
-        let meta=json!({"name":name,"id":file,"size":bytes.len(),"mimeType":kind,"agentId":agent,"projectId":""});
-        let inserted=db.execute("INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
-            VALUES(?1,'',?2,?3,?4) ON CONFLICT(agent_id,id) DO NOTHING",params![agent,file,meta,bytes.as_ref()])?;
-        if inserted==0&&!db.query_row("SELECT metadata=? AND bytes=? FROM attachments WHERE agent_id=? AND id=?",
-                params![meta,bytes.as_ref(),agent,file],|r|r.get::<_,bool>(0))?{
-            return Err("Diese Dateikennung ist bereits vergeben.".into())
+    blocking(move || {
+        let guard = app.store()?;
+        let db = &guard.db;
+        let user = app.require(db, &headers)?;
+        let (a, permission, archived, _) = chat::header(db, text(&user, "id"), &agent, "")?;
+        if permission != "owner"
+            || archived
+            || a["providerId"] != "native"
+            || !text(&a, "projectId").is_empty()
+        {
+            return Err(chat::GONE.into());
         }
+        let meta = store(db, &agent, &file, &name, &bytes)?;
         Ok(Json(meta).into_response())
-    }).await
+    })
+    .await
+}
+
+pub fn store(db: &Connection, agent: &str, file: &str, name: &str, bytes: &[u8]) -> Result<Value> {
+    let kind = mime(bytes);
+    let meta = json!({"name":name,"id":file,"size":bytes.len(),"mimeType":kind,"agentId":agent,"projectId":""});
+    let inserted = db.execute(
+        "INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
+            VALUES(?1,'',?2,?3,?4) ON CONFLICT(agent_id,id) DO NOTHING",
+        params![agent, file, meta, bytes],
+    )?;
+    if inserted == 0
+        && !db.query_row(
+            "SELECT metadata=? AND bytes=? FROM attachments WHERE agent_id=? AND id=?",
+            params![meta, bytes, agent, file],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err("Diese Dateikennung ist bereits vergeben.".into());
+    }
+    Ok(meta)
 }
 
 fn load(db: &Connection, agent: &str, file: &str) -> Result<Option<(String, Vec<u8>)>> {
@@ -137,6 +157,20 @@ async fn download(
     .await
 }
 
+pub fn part(name: &str, bytes: &[u8]) -> Value {
+    let kind = mime(bytes);
+    if kind == "text/plain" {
+        json!({"type":"text","text":json!({"filename":name,"content":std::str::from_utf8(bytes).unwrap()}).to_string()})
+    } else {
+        let data = format!("data:{kind};base64,{}", Base64::encode_string(bytes));
+        if kind.starts_with("image/") {
+            json!({"type":"image_url","image_url":{"url":data}})
+        } else {
+            json!({"type":"file","file":{"filename":name,"file_data":data}})
+        }
+    }
+}
+
 pub fn content(db: &Connection, agent: &str, message: &Value) -> Result<Value> {
     let Some(files) = message["attachments"].as_array().filter(|v| !v.is_empty()) else {
         return Ok(message["content"].clone());
@@ -147,17 +181,7 @@ pub fn content(db: &Connection, agent: &str, message: &Value) -> Result<Value> {
     }
     for file in files {
         let (name, bytes) = load(db, agent, text(file, "id"))?.ok_or("Anhang nicht verfügbar.")?;
-        let kind = mime(&bytes);
-        let part = if kind == "text/plain" {
-            json!({"type":"text","text":json!({"filename":name,"content":std::str::from_utf8(&bytes).unwrap()}).to_string()})
-        } else {
-            let data = format!("data:{kind};base64,{}", Base64::encode_string(&bytes));
-            if kind.starts_with("image/") {
-                json!({"type":"image_url","image_url":{"url":data}})
-            } else {
-                json!({"type":"file","file":{"filename":name,"file_data":data}})
-            }
-        };
+        let part = part(&name, &bytes);
         parts.push(part)
     }
     Ok(parts.into())

@@ -1,6 +1,5 @@
 use super::*;
 use forms::{load, rows, text};
-use zentrale_engine::provider::hosted;
 
 const SAVE: &str = "setConversationModel";
 const CHOICES: &str = "modelOptions";
@@ -86,28 +85,56 @@ pub(super) fn metadata(model: &Value) {
     .save();
 }
 
-const PRIVATE: &str = "savePrivateChatSettings";
-
 pub(super) fn private_settings() {
-    load("privateChatSettings", json!({}), |mut data| {
-        let config = data["privateChatSettings"].take();
-        let model = &config["model"];
-        if !text(model, "modelId").is_empty() {
-            data["conversationModels"]["private"] = model.clone();
-            data["conversationModelPresets"] = json!([model]);
+    service_model(
+        "privateChatSettings",
+        "savePrivateChatSettings",
+        tr("Private Chats"),
+        tr(
+            "Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.",
+        ),
+    )
+}
+
+pub(super) fn humanizer() {
+    service_model(
+        "humanizerSettings",
+        "setHumanizer",
+        "Humanizer",
+        tr(
+            "Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen.",
+        ),
+    )
+}
+
+fn service_model(
+    query: &'static str,
+    save: &'static str,
+    title: &'static str,
+    details: &'static str,
+) {
+    load(query, json!({}), move |data| {
+        let mut choices = vec![(tr("Ausgeschaltet").to_owned(), json!({}))];
+        for model in rows(&data, "choices") {
+            choices.push((
+                describe(model),
+                json!({"modelId":model["modelId"],"providerId":model["providerId"]}),
+            ));
         }
-        picker(
-            data,
-            json!({"role":"private","search":config["searchProvider"]}),
-            String::new(),
-        )
-    })
+        let search = choices.len() > 6;
+        let mut form = Form::new(title, tr("Speichern"), save, json!({}))
+            .note(details)
+            .select("choice", tr("Modell"), choices, &data["choice"]);
+        if search {
+            form = form.searchable("choice", tr("Modelle suchen"));
+        }
+        form.save();
+    });
 }
 
 fn picker(data: Value, target: Value, project: String) {
     use zentrale_engine::models::same;
     let role = text(&target, "role");
-    let private = role == "private";
     let review = role == "approver";
     let presets = &data["conversationModelPresets"];
     let current = &data["conversationModels"][role];
@@ -131,9 +158,7 @@ fn picker(data: Value, target: Value, project: String) {
         options.push((describe(&item), item));
     }
     for provider in rows(&data, "modelProviders") {
-        if !allowed(&provider["id"])
-            || (!private && !presets.is_null() && provider["personal"] != true)
-        {
+        if !allowed(&provider["id"]) || (!presets.is_null() && provider["personal"] != true) {
             continue;
         }
         let label = format!(
@@ -154,16 +179,7 @@ fn picker(data: Value, target: Value, project: String) {
             json!({"auto":true}),
         ));
     }
-    if private && !text(current, "modelId").is_empty() {
-        options.push((
-            tr("Private Chats deaktivieren").to_owned(),
-            json!({"disable":true}),
-        ));
-    }
-    let title = match role {
-        "private" => tr("Private Chats"),
-        _ => tr("Modelle der Unterhaltung"),
-    };
+    let title = tr("Modelle der Unterhaltung");
     if options.is_empty() {
         actions::inspect(title, tr("Keine Modelle für diese Auswahl verfügbar."));
         return;
@@ -174,12 +190,7 @@ fn picker(data: Value, target: Value, project: String) {
         "",
         json!({}),
     );
-    if private {
-        form = form.note(
-            tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel."),
-        );
-    }
-    if !private {
+    {
         let heading = if review {
             tr("Aktives Prüfmodell")
         } else {
@@ -203,47 +214,33 @@ fn picker(data: Value, target: Value, project: String) {
         let id = text(&target, "agentId").to_owned();
         let group = project.clone();
         form = form.secondary(button, move || conversation(&id, &group, next));
-    } else if !text(current, "modelId").is_empty() {
-        form = form.note(&format!("{} · {}", tr("Aktuell"), text(current, "modelId")));
     }
-    let form = form.select("source", tr("Modell oder Katalog"), options, &selection);
-    let form = if !private {
-        form.searchable(
+    form.select("source", tr("Modell oder Katalog"), options, &selection)
+        .searchable(
             "source",
             crate::appearance::variant("Modelle suchen", "Find models"),
         )
-    } else {
-        form
-    };
-    form.show(move |mut args| {
-        let source = args["source"].take();
-        if source["disable"] == true {
-            Form::new(
-                tr("Private Chats deaktivieren?"),
-                crate::appearance::variant("Deaktivieren", "Disable"),
-                PRIVATE,
-                json!({"choice":{},"search":"off"}),
-            )
-            .save();
-        } else if source["auto"] == true {
-            let mut vars = target.clone();
-            vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
-            Form::new(
-                tr("Automatische Prüfung"),
-                tr("Übernehmen"),
-                SAVE,
-                vars.clone(),
-            )
-            .note(tr(
-                "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
-            ))
-            .show(move |_| saved(&vars));
-        } else if source["modelId"].is_string() {
-            effort_form(target.clone(), &source);
-        } else {
-            search(&source, &project, target.clone());
-        }
-    });
+        .show(move |mut args| {
+            let source = args["source"].take();
+            if source["auto"] == true {
+                let mut vars = target.clone();
+                vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
+                Form::new(
+                    tr("Automatische Prüfung"),
+                    tr("Übernehmen"),
+                    SAVE,
+                    vars.clone(),
+                )
+                .note(tr(
+                    "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
+                ))
+                .show(move |_| saved(&vars));
+            } else if source["modelId"].is_string() {
+                effort_form(target.clone(), &source);
+            } else {
+                search(&source, &project, target.clone());
+            }
+        });
 }
 
 mod browser;
@@ -262,131 +259,10 @@ pub(super) fn choose(mut args: Value) {
     catalog::open(sources, project.as_str().unwrap_or(""), args)
 }
 
-const HUMANIZER: &str = "setHumanizer";
-
-pub(super) fn humanizer() {
-    load("humanizerSettings", json!({}), humanizer_sources);
-}
-
-fn humanizer_sources(mut data: Value) {
-    let old = data["humanizerSettings"].take();
-    let mut current = Value::Null;
-    let mut options = Vec::new();
-    let mut summary = tr("Ausgeschaltet").to_owned();
-    for key in ["model", "hosted"] {
-        let id = text(&old[key], "providerId");
-        if id.is_empty() {
-            continue;
-        }
-        let source = rows(&data, "providers").iter().find(|p| p["id"] == id);
-        let name = source.map_or(id, |p| text(p, "name"));
-        summary = format!("{} · {}", name, text(&old[key], "modelId"));
-        if let Some(p) = source {
-            current = p.clone();
-        }
-    }
-    for p in rows(&data, "providers")
-        .iter()
-        .filter(|p| p["connected"] == true)
-    {
-        let kind = text(p, "kind");
-        let suffix = if hosted(kind) {
-            "GPU"
-        } else if p["modelCount"].as_u64().unwrap_or_default() > 0 {
-            trust(kind).0
-        } else {
-            continue;
-        };
-        options.push((format!("{} · {suffix}", text(p, "name")), p.clone()));
-    }
-    options.push(("Hugging Face Space".to_owned(), json!("space")));
-    options.push((tr("Deaktivieren").to_owned(), json!("off")));
-    if !text(&old, "spaceUrl").is_empty() {
-        current = json!("space");
-        summary = format!(
-            "{}/{}",
-            text(&old, "spaceUrl").trim_end_matches('/'),
-            text(&old, "spaceEndpoint").trim_start_matches('/')
-        );
-    }
-    Form::new("Humanizer",crate::appearance::variant("Weiter","Next"),"",json!({})).note(&summary)
-        .note(tr("Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen."))
-        .select("source",crate::appearance::variant("Ziel","Destination"),options,&current)
-        .show(move|data|{
-            let p=&data["source"];
-            if p=="off"{
-                Form::new(tr("Humanizer deaktivieren?"),tr("Deaktivieren"),HUMANIZER,json!({"input":{}})).show(|_|humanizer());
-            }else if p=="space"{
-                let endpoint=text(&old,"spaceEndpoint");
-                Form::new("Hugging Face Space",tr("Speichern"),HUMANIZER,json!({"input":{}}))
-                    .note(tr("Verwende eine .hf.space-Adresse. Für Stapel muss der Gradio-Endpunkt eine Textliste annehmen und zurückgeben."))
-                    .field("input.spaceUrl",tr("Space-Adresse"),"url",text(&old,"spaceUrl"))
-                    .field("input.spaceEndpoint",tr("Gradio-Endpunkt"),"text",if endpoint.is_empty(){"predict"}else{endpoint})
-                    .check("input.spaceBatch",tr("Textliste in einem Auftrag verarbeiten"),old["spaceBatch"]==true)
-                    .check("input.useHuggingFaceAccount",tr("Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden"),old["useHuggingFaceAccount"]==true)
-                    .show(|_|humanizer());
-            }else if hosted(text(p,"kind")){
-                hosted_humanizer(p,&old["hosted"]);
-            }else{search(p,"",json!({"role":"humanizer"}))}
-        })
-}
-
 pub(super) const HUMANIZER_MODELS: [(&str, &str); 2] = [
     ("Jialin", "jialinyyzz/humanizer"),
     ("Smaug", "abacusai/Smaug-Humanizer"),
 ];
-
-fn hosted_humanizer(provider: &Value, old: &Value) {
-    let saved = provider["id"] == old["providerId"];
-    let model = text(provider, "modalModelId");
-    let mut form = Form::new(
-        "GPU-Humanizer",
-        tr("Speichern"),
-        HUMANIZER,
-        json!({"hosted":{"providerId":provider["id"],"modelId":model}}),
-    )
-    .note(text(provider, "name"))
-    .note(tr(
-        "Der Endpunkt muss den gesamten Stapel in einem Auftrag verarbeiten können.",
-    ));
-    if model.is_empty() {
-        form = form.field(
-            "hosted.modelId",
-            tr("Modell-ID"),
-            "text",
-            if saved {
-                text(old, "modelId")
-            } else {
-                HUMANIZER_MODELS[0].1
-            },
-        );
-        let list = forms::append(&form.controls, "datalist", "");
-        list.set_id("humanizer-models");
-        form.control::<web_sys::Element>("hosted.modelId")
-            .set_attribute("list", &list.id())
-            .unwrap();
-        for (name, id) in HUMANIZER_MODELS {
-            forms::append(&list, "option", name)
-                .set_attribute("value", id)
-                .unwrap()
-        }
-    } else {
-        form = form.note(model)
-    }
-    if provider["kind"] != "modal" {
-        form = form.field(
-            "hosted.target",
-            tr("Modell- oder Deployment-ID"),
-            "text",
-            if saved { text(old, "target") } else { "" },
-        );
-    }
-    form.prepare(|args| {
-        *args = json!({"input":args.take()});
-        Ok(())
-    })
-    .show(|_| humanizer())
-}
 
 pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
     use zentrale_engine::provider::{Transport, profile};
@@ -432,23 +308,6 @@ fn effort_form(mut target: Value, choice: &Value) {
         return catalog::draft(&target, choice);
     }
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
-    if target["role"] == "private" {
-        Form::new(
-            tr("Private Chats"),
-            tr("Speichern"),
-            PRIVATE,
-            json!({"choice":target["choice"]}),
-        )
-        .note(&format!(
-            "{} · {}",
-            text(choice, "modelId"),
-            trust(text(choice, "providerKind")).0
-        ))
-        .effort("choice.reasoningLevel", tr("Denkaufwand"), choice)
-        .search_service(&target, true)
-        .save();
-        return;
-    }
     let title = if target["role"] == "approver" {
         tr("Automatische Prüfung")
     } else {

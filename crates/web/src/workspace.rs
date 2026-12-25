@@ -256,7 +256,7 @@ impl Workspace {
                     return Ok(());
                 }
                 let draft = if let Some(p) = &mut self.private {
-                    if owner != p.owner || !p.session.vm || p.locked() {
+                    if owner != p.owner || !p.session.uploads || p.locked() {
                         return Ok(());
                     }
                     if files.len() != 1 || !p.uploads.is_empty() {
@@ -1161,7 +1161,7 @@ impl Render for Workspace {
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let editable = writable || private.is_some_and(|p| !p.session.model.is_empty());
         let show_editor = editable && !side_only && !(narrow && sidebar);
-        let allow_file = reply.is_none() && private.is_none_or(|p| p.session.vm);
+        let allow_file = reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let target = reply.map(|q| format!("answer/{}", q.id));
         self.web.editor(
             if editable {

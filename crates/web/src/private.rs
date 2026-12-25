@@ -18,6 +18,8 @@ pub enum Update {
         levels: Value,
         search: String,
         vm: bool,
+        #[serde(default)]
+        uploads: bool,
     },
     Repository {
         accepted: bool,
@@ -98,6 +100,7 @@ pub struct Session {
     pub levels: Value,
     pub search: String,
     pub vm: bool,
+    pub uploads: bool,
     pub busy: bool,
     pub stopping: bool,
     pub files: HashMap<String, String>,
@@ -159,6 +162,7 @@ impl Session {
                 levels,
                 search,
                 vm,
+                uploads,
             } => {
                 self.provider_kind = provider_kind;
                 self.effort = effort;
@@ -166,6 +170,7 @@ impl Session {
                 self.model = model;
                 self.search = search;
                 self.vm = vm;
+                self.uploads = uploads || vm;
             }
             Update::Repository { accepted, sources } => {
                 if !accepted {
