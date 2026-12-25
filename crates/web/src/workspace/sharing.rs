@@ -13,7 +13,7 @@ impl Workspace {
 }
 
 pub(super) fn archive(id: &str, name: &str, pending: bool) {
-    let title = if crate::browser::preference("zentrale-locale", "en") {
+    let title = if crate::appearance::current().english {
         format!("Archive {name}")
     } else {
         format!("{name} archivieren")

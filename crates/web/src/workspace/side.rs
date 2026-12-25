@@ -268,8 +268,8 @@ impl Workspace {
             .flex()
             .flex_col()
             .border_l_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(WHITE))
+            .border_color(color(LINE))
+            .bg(color(SURFACE))
             .child(
                 div()
                     .h(px(68.))
@@ -282,13 +282,18 @@ impl Workspace {
                     .child(button("Schließen", false, cx, Self::close_side)),
             )
             .child(history)
-            .child(div().px_4().py_1().text_sm().text_color(rgb(MUTED)).child(
-                if state.error.is_empty() {
-                    status.to_owned()
-                } else {
-                    state.error.clone()
-                },
-            ))
+            .child(
+                div()
+                    .px_4()
+                    .py_1()
+                    .text_sm()
+                    .text_color(color(MUTED))
+                    .child(if state.error.is_empty() {
+                        status.to_owned()
+                    } else {
+                        state.error.clone()
+                    }),
+            )
             .child(
                 div()
                     .flex()
@@ -300,7 +305,7 @@ impl Workspace {
                     .justify_end()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(LINE))
+                    .border_color(color(LINE))
                     .px_3()
                     .when(!state.closed, |d| {
                         d.child(button("Fragen", true, cx, Self::send_side))

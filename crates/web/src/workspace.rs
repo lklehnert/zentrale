@@ -25,7 +25,7 @@ mod side;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
-use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -71,13 +71,23 @@ const SUBMIT: &str =
 const STOP: &str = "mutation($agentId:String!){stopAgent(agentId:$agentId)}";
 const RESUME: &str = "mutation($agentId:String!){resumeInputs(agentId:$agentId)}";
 
-const BONE: u32 = 0xfafbf9;
-const INK: u32 = 0x172924;
-const MUTED: u32 = 0x62736e;
-const LINE: u32 = 0xdce3df;
-const TEAL: u32 = 0x006854;
-const TINT: u32 = 0xd9eee7;
-const WHITE: u32 = 0xffffff;
+type Tone = (u32, u32);
+fn color(tone: Tone) -> gpui::Rgba {
+    gpui::rgb(if crate::appearance::current().dark {
+        tone.1
+    } else {
+        tone.0
+    })
+}
+const BACKGROUND: Tone = (0xfafbf9, 0x101915);
+const INK: Tone = (0x172924, 0xeef7f3);
+const MUTED: Tone = (0x5d706b, 0xb0c3ba);
+const LINE: Tone = (0xdce3df, 0x37594d);
+const TEAL: Tone = (0x006854, 0x8de1c7);
+const TINT: Tone = (0xd9eee7, 0x204b40);
+const SURFACE: Tone = (0xffffff, 0x17241f);
+const NAVIGATION: Tone = (0xf0f3f0, 0x13201b);
+const CODE: Tone = (0xeff4f1, 0x273b32);
 const SIDE: f32 = 264.;
 
 #[derive(Default)]
@@ -112,6 +122,7 @@ impl Workspace {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
             Event::Palette => self.directory(),
+            Event::Appearance => (),
             Event::QuickAction(key) => self.quick_action(&key),
             Event::Side => {
                 if self.side_scroll.max_offset().y + self.side_scroll.offset().y < px(40.) {
@@ -458,8 +469,8 @@ impl Workspace {
                 .flex_shrink_0()
                 .p_4()
                 .rounded_lg()
-                .bg(rgb(TINT))
-                .child(div().text_sm().text_color(rgb(TEAL)).child(
+                .bg(color(TINT))
+                .child(div().text_sm().text_color(color(TEAL)).child(
                     if question.mode == "advisory" {
                         "Rückfrage · Arbeit läuft weiter"
                     } else {
@@ -508,14 +519,14 @@ impl Workspace {
             .rounded_md()
             .cursor_pointer()
             .flex_shrink_0()
-            .bg(rgb(if active { TINT } else { 0xf0f3f0 }))
-            .hover(|s| s.bg(rgb(0xe0e9e5)))
-            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(rgb(
+            .bg(color(if active { TINT } else { NAVIGATION }))
+            .hover(|s| s.bg(color((0xe0e9e5, 0x284136))))
+            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(color(
                 match item.status.as_str() {
-                    "running" | "waiting" => 0x079777,
-                    "error" => 0xbb5036,
+                    "running" | "waiting" => (0x079777, 0x5fddaf),
+                    "error" => (0xbb5036, 0xff9f84),
                     _ if active => TEAL,
-                    _ => 0xb5c3be,
+                    _ => (0xb5c3be, 0x657a70),
                 },
             )))
             .child(
@@ -561,11 +572,11 @@ impl Workspace {
             .flex_shrink_0()
             .w(px(SIDE))
             .h_full()
-            .bg(rgb(0xf0f3f0))
+            .bg(color(NAVIGATION))
             .p_3()
             .gap_2()
             .border_r_1()
-            .border_color(rgb(LINE))
+            .border_color(color(LINE))
             .child(
                 div()
                     .flex()
@@ -574,8 +585,8 @@ impl Workspace {
                     .p_2()
                     .child(
                         div()
-                            .bg(rgb(TEAL))
-                            .text_color(rgb(WHITE))
+                            .bg(color(TEAL))
+                            .text_color(color(SURFACE))
                             .text_lg()
                             .rounded_md()
                             .px_2()
@@ -624,7 +635,7 @@ fn section(label: &'static str) -> impl IntoElement {
         .px_3()
         .py_1()
         .text_xs()
-        .text_color(rgb(MUTED))
+        .text_color(color(MUTED))
         .child(label.to_uppercase())
 }
 
@@ -647,11 +658,11 @@ fn button(
         .py_2()
         .text_sm()
         .flex_shrink_0()
-        .bg(rgb(if primary { TEAL } else { WHITE }))
-        .text_color(rgb(if primary { WHITE } else { INK }))
+        .bg(color(if primary { TEAL } else { SURFACE }))
+        .text_color(color(if primary { SURFACE } else { INK }))
         .border_1()
-        .border_color(rgb(if primary { TEAL } else { LINE }))
-        .hover(move |style| style.bg(rgb(if primary { 0x005143 } else { TINT })))
+        .border_color(color(if primary { TEAL } else { LINE }))
+        .hover(move |style| style.bg(color(if primary { (0x005143, 0x68c8a9) } else { TINT })))
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             click(this);
@@ -668,8 +679,17 @@ fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
         .flex_shrink_0()
         .rounded_lg()
         .p_4()
-        .bg(rgb(if user { 0xebf3ef } else { BONE }))
-        .child(div().text_xs().text_color(rgb(TEAL)).child(name.to_owned()))
+        .bg(color(if user {
+            (0xebf3ef, 0x20372d)
+        } else {
+            BACKGROUND
+        }))
+        .child(
+            div()
+                .text_xs()
+                .text_color(color(TEAL))
+                .child(name.to_owned()),
+        )
         .child(div().line_height(px(24.)).child(text.to_owned()))
 }
 
@@ -716,9 +736,9 @@ impl Render for Workspace {
             .flex_shrink_0()
             .gap_3()
             .px_4()
-            .bg(rgb(WHITE))
+            .bg(color(SURFACE))
             .border_b_1()
-            .border_color(rgb(LINE));
+            .border_color(color(LINE));
         if narrow {
             header = header.child(button("Menü", false, cx, |this| this.menu = !this.menu));
         }
@@ -736,7 +756,7 @@ impl Render for Workspace {
                 agent.is_some_and(|a| a.require_vpn),
             )
         };
-        let (security, color) = models::trust(kind);
+        let (security, security_tone) = models::trust(kind);
         let caption = format!(
             "{}{} · {}",
             if vpn { "VPN · " } else { "" },
@@ -763,7 +783,7 @@ impl Render for Workspace {
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_xs()
-                            .text_color(rgb(color))
+                            .text_color(color(security_tone))
                             .child(caption),
                     )
                 }),
@@ -808,7 +828,7 @@ impl Render for Workspace {
             .child(header)
             .when(self.actions, |d| d.child(self.toolbar(cx)));
         if (private.is_none() && self.offline) || self.error.is_some() {
-            area = area.child(div().bg(rgb(0xffeed9)).px_5().py_3().child(
+            area = area.child(div().bg(color((0xffeed9, 0x583f25))).px_5().py_3().child(
                 if self.offline && private.is_none() {
                     "Verbindung unterbrochen. Neuer Versuch läuft …".into()
                 } else {
@@ -821,7 +841,7 @@ impl Render for Workspace {
                 div()
                     .px_5()
                     .py_3()
-                    .bg(rgb(TINT))
+                    .bg(color(TINT))
                     .text_sm()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -859,7 +879,7 @@ impl Render for Workspace {
                     .flex_shrink_0()
                     .p_3()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(color(MUTED))
                     .child(info),
             );
         } else if chat.messages.is_empty() && live.is_none() {
@@ -888,7 +908,7 @@ impl Render for Workspace {
                     } else {
                         "Zentrale"
                     }))
-                    .child(div().text_color(rgb(MUTED)).child(info))
+                    .child(div().text_color(color(MUTED)).child(info))
                     .when(welcome, |d| {
                         d.child(button("Neue Unterhaltung", true, cx, Self::new_chat))
                     }),
@@ -1050,7 +1070,12 @@ impl Render for Workspace {
             .and_then(|a| a.error.as_ref())
             .filter(|s| !s.is_empty())
         {
-            history = history.child(div().px_4().text_color(rgb(0xad402b)).child(e.clone()));
+            history = history.child(
+                div()
+                    .px_4()
+                    .text_color(color((0xad402b, 0xffac99)))
+                    .child(e.clone()),
+            );
         }
         if writable {
             for input in chat.agent_inputs.iter().filter(|i| i.waiting()) {
@@ -1062,7 +1087,7 @@ impl Render for Workspace {
                         .gap_2()
                         .items_center()
                         .p_2()
-                        .bg(rgb(TINT))
+                        .bg(color(TINT))
                         .flex_shrink_0()
                         .child(
                             div()
@@ -1140,7 +1165,7 @@ impl Render for Workspace {
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(MUTED))
+                                    .text_color(color(MUTED))
                                     .child(file.size_label()),
                             )
                             .children(self.draft_preview(file, cx))
@@ -1175,7 +1200,7 @@ impl Render for Workspace {
                 }
                 _ => "",
             };
-            let hint = div().mx_4().py_1().text_sm().text_color(rgb(MUTED));
+            let hint = div().mx_4().py_1().text_sm().text_color(color(MUTED));
             let hint = if let Some(q) = reply {
                 hint.flex()
                     .items_center()
@@ -1203,9 +1228,9 @@ impl Render for Workspace {
                     .flex()
                     .justify_end()
                     .items_center()
-                    .bg(rgb(WHITE))
+                    .bg(color(SURFACE))
                     .border_1()
-                    .border_color(rgb(LINE))
+                    .border_color(color(LINE))
                     .rounded_lg()
                     .px_3()
                     .gap_2()
@@ -1242,8 +1267,8 @@ impl Render for Workspace {
             .flex()
             .font_family("Ubuntu")
             .text_size(px(15.))
-            .text_color(rgb(INK))
-            .bg(rgb(BONE))
+            .text_color(color(INK))
+            .bg(color(BACKGROUND))
             .when(sidebar, |root| root.child(self.sidebar(cx)))
             .when(!side_only && narrow && self.menu, |root| {
                 root.child(
@@ -1331,6 +1356,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
 
 #[wasm_bindgen]
 pub async fn start() {
+    crate::appearance::current().apply();
     forms::mount();
     // Preserve bookmarks for screens that still use the original client.
     let hash = location();

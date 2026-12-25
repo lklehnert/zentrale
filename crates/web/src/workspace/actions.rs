@@ -38,7 +38,7 @@ impl Workspace {
             .gap_2()
             .px_4()
             .py_2()
-            .bg(rgb(WHITE))
+            .bg(color(SURFACE))
             .max_h(px(185.))
             .overflow_y_scroll();
         if let Some(agent) = &self.chat.agent {

@@ -1,6 +1,6 @@
-import { Label, ListBox, Select, Switch } from "@heroui/react";
+import { loadRust } from "./rust";
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, useRef } from "react";
 
 import { english, germanErrors } from "./messages";
 
@@ -48,15 +48,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
-
-    try {
-      localStorage.setItem("zentrale-locale", locale);
-      localStorage.setItem("zentrale-theme", theme);
-      localStorage.setItem("zentrale-log-diagnostics", String(showDiagnostics));
-    } catch {
-      /* Storage may be disabled by browser policy. */
-    }
-  }, [locale, theme, showDiagnostics]);
+  }, [locale, theme]);
 
   return (
     <PreferencesContext.Provider
@@ -74,21 +66,43 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function LogDiagnosticsControl() {
-  const { t, showDiagnostics, setShowDiagnostics } = useI18n();
+export function PreferenceControls({
+  diagnostics = false,
+}: {
+  diagnostics?: boolean;
+}) {
+  const { setLocale, setTheme, setShowDiagnostics } = useI18n();
+  const host = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void loadRust()
+      .then((rust) => {
+        if (!active || !host.current) return;
+        rust.display_controls(
+          host.current,
+          diagnostics,
+          (locale: Locale, theme: Theme, details: boolean) => {
+            if (!active) return;
+            setLocale(locale);
+            setTheme(theme);
+            setShowDiagnostics(details);
+          },
+        );
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [diagnostics, setLocale, setTheme, setShowDiagnostics]);
   return (
-    <Switch
-      isSelected={showDiagnostics}
-      onChange={setShowDiagnostics}
-      className="mt-6"
-    >
-      <Switch.Content className="min-h-11">
-        <Switch.Control>
-          <Switch.Thumb />
-        </Switch.Control>
-        <Label>{t("Diagnosedetails im Verlauf")}</Label>
-      </Switch.Content>
-    </Switch>
+    <>
+      <link rel="stylesheet" href="/app/panel.css" />
+      <div ref={host} />
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }
 
@@ -136,68 +150,4 @@ export function useI18n() {
     t,
     numberLocale: locale === "de" ? "de-DE" : "en-US",
   };
-}
-
-export function PreferenceControls() {
-  const { locale, theme, setLocale, setTheme, t } = useI18n();
-  return (
-    <div className="grid grid-cols-2 gap-2">
-      <Select
-        className="min-w-0 gap-1.5"
-        value={locale}
-        onChange={(selection) => setLocale(selection === "en" ? "en" : "de")}
-      >
-        <Label>{t("Sprache")}</Label>
-        <Select.Trigger className="min-h-11">
-          <Select.Value>
-            {({ selectedText, isPlaceholder }) =>
-              isPlaceholder ? t("Auswählen") : selectedText
-            }
-          </Select.Value>
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            <ListBox.Item id="de" textValue="Deutsch">
-              Deutsch
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-            <ListBox.Item id="en" textValue="English">
-              English
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-          </ListBox>
-        </Select.Popover>
-      </Select>
-      <Select
-        className="min-w-0 gap-1.5"
-        value={theme}
-        onChange={(selection) =>
-          setTheme(selection === "light" ? "light" : "dark")
-        }
-      >
-        <Label>{t("Design")}</Label>
-        <Select.Trigger className="min-h-11">
-          <Select.Value>
-            {({ selectedText, isPlaceholder }) =>
-              isPlaceholder ? t("Auswählen") : selectedText
-            }
-          </Select.Value>
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            <ListBox.Item id="light" textValue={t("Hell")}>
-              {t("Hell")}
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-            <ListBox.Item id="dark" textValue={t("Dunkel")}>
-              {t("Dunkel")}
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-          </ListBox>
-        </Select.Popover>
-      </Select>
-    </div>
-  );
 }

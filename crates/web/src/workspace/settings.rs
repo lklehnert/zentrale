@@ -22,6 +22,28 @@ pub(super) fn pick(items: &[(&str, &str)]) -> Vec<(String, Value)> {
 }
 
 impl Workspace {
+    pub(super) fn appearance(&mut self) {
+        let notify = self.web.notify.clone().unwrap();
+        let form = Form::new(
+            label("Darstellung und Sprache", "Appearance and language"),
+            label("Schließen", "Close"),
+            "",
+            json!({}),
+        );
+        crate::appearance::controls(&form.controls, true, move |_| {
+            forms::element("heading").set_text_content(Some(label(
+                "Darstellung und Sprache",
+                "Appearance and language",
+            )));
+            forms::element("apply").set_text_content(Some(label("Schließen", "Close")));
+            notify(Event::Appearance);
+        });
+        form.save();
+        forms::element("dismiss")
+            .unchecked_into::<web_sys::HtmlButtonElement>()
+            .set_hidden(true);
+    }
+
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let admin = self.account["role"] == "admin";
         div()
@@ -44,6 +66,12 @@ impl Workspace {
             .child(button("Meine Anbieter", false, cx, |this| {
                 providers::list(text(&this.account, "id").to_owned())
             }))
+            .child(button(
+                label("Darstellung und Sprache", "Appearance and language"),
+                false,
+                cx,
+                Self::appearance,
+            ))
             .when(admin, |d| {
                 d.child(button("Meine Modellstandards", false, cx, |_| {
                     models::releases::open(true)

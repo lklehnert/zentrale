@@ -93,11 +93,10 @@ async function selectPreference(page: Page, label: RegExp, value: string) {
   const dialog = page.getByRole("dialog", {
     name: /^(Darstellung und Sprache|Appearance and language)$/,
   });
-  const control = dialog.getByRole("button", { name: label });
-  await control.click();
-  await page.getByRole("option", { name: value, exact: true }).click();
-
-  await expect(page.getByRole("listbox")).toHaveCount(0);
+  const control = dialog.getByRole("combobox", { name: label });
+  await control.focus();
+  await control.selectOption({ label: value });
+  await expect(control.locator("option:checked")).toHaveText(value);
   await expect(control).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

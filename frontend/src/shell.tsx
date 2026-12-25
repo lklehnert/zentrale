@@ -24,11 +24,7 @@ import {
 } from "./command-palette";
 import { useAPI } from "./api";
 import { useRoute } from "./navigation";
-import {
-  LogDiagnosticsControl,
-  PreferenceControls,
-  useI18n,
-} from "./preferences";
+import { PreferenceControls, useI18n } from "./preferences";
 import { Icon } from "./icons";
 import { useMediaQuery } from "./media";
 import { RustDialog } from "./rust-dialog";
@@ -490,8 +486,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
         if (compact) setMenuOpen(false);
       }}
     >
-      <PreferenceControls />
-      <LogDiagnosticsControl />
+      <PreferenceControls diagnostics />
     </Inspect>
   );
 

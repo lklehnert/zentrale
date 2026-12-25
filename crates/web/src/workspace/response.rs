@@ -44,12 +44,12 @@ fn inline(block: &Block, confirmed: bool) -> InteractiveText {
         (
             range.clone(),
             HighlightStyle {
-                color: style.link.as_ref().map(|_| rgb(TEAL).into()),
+                color: style.link.as_ref().map(|_| color(TEAL).into()),
                 underline: style.link.as_ref().map(|_| UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
                 }),
-                background_color: style.code.then(|| rgb(0xe5efeb).into()),
+                background_color: style.code.then(|| color(CODE).into()),
                 font_weight: style.strong.then_some(FontWeight::BOLD),
                 font_style: style.emphasis.then_some(FontStyle::Italic),
                 strikethrough: style.strike.then(|| StrikethroughStyle {
@@ -71,9 +71,9 @@ fn select(label: &'static str, text: &str) -> impl IntoElement {
     div()
         .id(label)
         .text_xs()
-        .text_color(rgb(MUTED))
+        .text_color(color(MUTED))
         .cursor_pointer()
-        .hover(|s| s.text_color(rgb(TEAL)).underline())
+        .hover(|s| s.text_color(color(TEAL)).underline())
         .child(label)
         .on_click(move |_, _, _| {
             Form::new(label, "Schließen", "", json!({}))
@@ -100,7 +100,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         .justify_between()
         .items_center()
         .text_xs()
-        .text_color(rgb(TEAL))
+        .text_color(color(TEAL))
         .child("Zentrale");
     if let Some(text) = source {
         header = header.child(select("Text auswählen", text));
@@ -122,13 +122,13 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
             .line_height(px(24.))
             .ml(px(b.indent as f32 * 16.));
         if b.rule {
-            row = row.h(px(1.)).bg(rgb(LINE));
+            row = row.h(px(1.)).bg(color(LINE));
         } else if let Some(lang) = &b.code {
             let code = b.text.strip_suffix('\n').unwrap_or(&b.text);
             let mut title = div()
                 .flex()
                 .justify_between()
-                .text_color(rgb(MUTED))
+                .text_color(color(MUTED))
                 .text_xs()
                 .child(if lang.is_empty() {
                     "Code".to_owned()
@@ -143,7 +143,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .bg(rgb(0xeff4f1))
+                .bg(color(CODE))
                 .rounded_md()
                 .child(title)
                 .child(
@@ -161,7 +161,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 .w_full()
                 .overflow_x_scroll()
                 .border_b_1()
-                .border_color(rgb(LINE));
+                .border_color(color(LINE));
             for (index, cell) in b.cells.iter().enumerate() {
                 row = row.child(
                     div()
@@ -177,9 +177,9 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
             if b.quote {
                 row = row
                     .border_l_2()
-                    .border_color(rgb(TEAL))
+                    .border_color(color(TEAL))
                     .pl_3()
-                    .text_color(rgb(MUTED));
+                    .text_color(color(MUTED));
             }
             if b.heading > 0 {
                 row = row

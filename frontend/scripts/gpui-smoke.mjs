@@ -75,6 +75,20 @@ try {
   const headers = (await wasm).headers();
   expect(headers["content-type"]).toBe("application/wasm");
   expect(headers["content-encoding"]).toBe("gzip");
+  const appearance = page.locator("#login-display");
+  await appearance
+    .getByRole("combobox", { name: "Sprache" })
+    .selectOption({ label: "English" });
+  await expect(
+    page.getByRole("heading", { name: "Set up Zentrale" }),
+  ).toBeVisible();
+  await appearance
+    .getByRole("combobox", { name: "Theme" })
+    .selectOption({ label: "Dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await appearance
+    .getByRole("combobox", { name: "Language" })
+    .selectOption({ label: "Deutsch" });
   const password = randomUUID();
   await page.locator('[name="password"]').fill(password);
   await page.locator('[name="confirm"]').fill("different");
@@ -124,6 +138,40 @@ try {
     await page.goto("/#/chats/legacy-chat");
     const composer = page.getByRole("textbox", { name: "Nachricht" });
     await expect(composer).toBeVisible({ timeout: 30000 });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await composer.fill("/appearance");
+    await composer.press("Enter");
+    const display = page.getByRole("dialog", {
+      name: "Darstellung und Sprache",
+    });
+    const language = display.getByRole("combobox", {
+      name: /Sprache|Language/,
+    });
+    await language.selectOption({ label: "English" });
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page
+      .getByRole("combobox", { name: "Theme" })
+      .selectOption({ label: "Light" });
+    await page
+      .getByRole("switch", { name: "Show diagnostics in activity logs" })
+      .check();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(
+      page.getByRole("textbox", { name: "Message", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const quick = page.getByRole("textbox", {
+      name: "Search actions and conversations",
+    });
+    await quick.fill("/appearance");
+    await quick.press("Enter");
+    await expect(page.getByRole("switch")).toBeChecked();
+    await page.getByRole("switch").uncheck();
+    await page
+      .getByRole("combobox", { name: "Language" })
+      .selectOption({ label: "Deutsch" });
+    await page.keyboard.press("Escape");
     await composer.fill("Unsent draft");
     await composer.press("Meta+k");
     await finder.fill("/activity");

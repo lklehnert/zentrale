@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{label, post, preference, window};
+use crate::browser::{label, post, window};
 use forms::{load, text};
 use wasm_bindgen_futures::spawn_local;
 
@@ -132,15 +132,8 @@ pub(super) fn launch(target: Editor, account: Value) {
         .unwrap()
         .get_element_by_id("startup")
         .unwrap();
-    let dark = preference("zentrale-theme", "dark");
+    let dark = crate::appearance::current().dark;
     let document = status.owner_document().unwrap();
-    let _ = document
-        .document_element()
-        .unwrap()
-        .set_attribute("lang", label("de", "en"));
-    if dark {
-        document.body().unwrap().set_class_name("dark");
-    }
     if let Some(cancel) = document.get_element_by_id("dismiss") {
         cancel.set_text_content(Some(label("Abbrechen", "Cancel")));
     }

@@ -243,3 +243,9 @@ html.dark #panel #feedback { color: #88dbbd; }
 #results small {max-width:40%; opacity:.75; flex-shrink:0}
 #panel #results [role=option]:hover {background:#8096901c}
 #panel #results [role=option][data-focused] {background:#007c6326; box-shadow:inset 3px 0 #008269}
+
+.display-settings { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:12px; }
+.display-settings label {font-size:14px}
+.display-settings label:has(input) {grid-column:1/-1; display:flex; align-items:center; gap:10px; cursor:pointer}
+.display-settings input {accent-color:#007b68}
+.display-settings select {font:inherit; width:100%; display:block; min-height:42px; margin-top:5px; background:inherit; color:inherit; border:1px solid #879b93; border-radius:8px; padding:6px 12px}

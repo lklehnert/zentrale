@@ -712,7 +712,20 @@ pub async fn account() -> Option<Value> {
         let _ = window().location().replace("/auth/oidc/start");
         return None;
     }
-    account::authenticate(status["needsSetup"] == true, reload);
+    let setup = status["needsSetup"] == true;
+    if let Some(host) = window()
+        .document()
+        .unwrap()
+        .get_element_by_id("login-display")
+    {
+        let language = std::cell::Cell::new(crate::appearance::current().english);
+        crate::appearance::controls(&host, false, move |prefs| {
+            if language.replace(prefs.english) != prefs.english {
+                account::authenticate(setup, reload);
+            }
+        });
+    }
+    account::authenticate(setup, reload);
     None
 }
 

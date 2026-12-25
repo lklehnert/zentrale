@@ -43,8 +43,8 @@ impl Workspace {
                 "Approval reviews",
             ));
             let view = zentrale_transcript::activity::View {
-                english: crate::browser::preference("zentrale-locale", "en"),
-                diagnostics: crate::browser::preference("zentrale-log-diagnostics", "true"),
+                english: crate::appearance::current().english,
+                diagnostics: crate::appearance::current().diagnostics,
             };
             crate::audit::view::show(&host, &data, view, false)
         };
@@ -68,7 +68,7 @@ impl Workspace {
             .private
             .as_ref()
             .map_or(&self.chat, |p| &p.session.chat);
-        let english = crate::browser::preference("zentrale-locale", "en");
+        let english = crate::appearance::current().english;
         let body = panel(crate::browser::label(
             "Aktivitäten und Änderungen",
             "Activity and changes",

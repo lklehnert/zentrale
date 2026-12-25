@@ -7,7 +7,11 @@ const ACTIVITY: Command = Command("/activity", "Werkzeuge und Änderungen", Work
 
 impl Workspace {
     fn choices(&self) -> Vec<Command> {
-        let mut commands = Vec::new();
+        let mut commands = vec![Command(
+            "/appearance",
+            crate::browser::label("Darstellung und Sprache", "Appearance and language"),
+            Self::appearance,
+        )];
         let private = self.private.as_ref().map(|p| &p.session);
         let agent = self.chat.agent.as_ref();
         if let Some(session) = private {
@@ -151,7 +155,7 @@ impl Workspace {
             .max_h(px(198.))
             .mx_4()
             .overflow_y_scroll()
-            .bg(rgb(WHITE))
+            .bg(color(SURFACE))
             .flex_shrink_0()
             .rounded_md();
         for Command(key, label, run) in self.choices() {
@@ -164,8 +168,8 @@ impl Workspace {
                         .py_2()
                         .px_3()
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(TINT)))
-                        .child(div().w(px(110.)).text_color(rgb(TEAL)).child(key))
+                        .hover(|style| style.bg(color(TINT)))
+                        .child(div().w(px(110.)).text_color(color(TEAL)).child(key))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.execute(run);

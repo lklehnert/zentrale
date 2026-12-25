@@ -31,7 +31,8 @@ impl Workspace {
             "Verlauf und Anhänge werden für die Offline-Ansicht vorbereitet …",
         );
         spawn_local(async move {
-            let result = archive(&id, "de", "light", false).await;
+            let prefs = crate::appearance::current();
+            let result = archive(&id, prefs.locale(), prefs.theme(), prefs.diagnostics).await;
             if !status.is_connected() {
                 return;
             }

@@ -424,10 +424,13 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
     .show(|_| humanizer())
 }
 
-pub(super) fn trust(kind: &str) -> (&'static str, u32) {
+pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
-        return (tr("TEE bis zum Gateway", "TEE up to gateway"), 0x74531b);
+        return (
+            tr("TEE bis zum Gateway", "TEE up to gateway"),
+            (0x74531b, 0xffdb92),
+        );
     }
     if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
         (
@@ -435,7 +438,10 @@ pub(super) fn trust(kind: &str) -> (&'static str, u32) {
             TEAL,
         )
     } else {
-        (tr("Kein TEE-Nachweis", "No TEE proof"), 0x9b4424)
+        (
+            tr("Kein TEE-Nachweis", "No TEE proof"),
+            (0x9b4424, 0xffac99),
+        )
     }
 }
 
