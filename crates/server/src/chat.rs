@@ -145,7 +145,9 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         }
         "shortChatMemory" => json!({query:accounts::memory(db,caller)?}),
         "conversationBranches" => json!({query:lifecycle::branches(db,caller,id)?}),
-        "sidebar" => json!({"chats":rows(db,&sql::SIDEBAR,[caller])?}),
+        "sidebar" => {
+            json!({"chats":rows(db,&sql::SIDEBAR,[caller])?, "start":models::start(db,caller)?})
+        }
         "conversationDirectory" => {
             json!({"conversationDirectory":rows(db,&sql::DIRECTORY,[caller])?})
         }
@@ -181,12 +183,19 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             let (a, ..) = header(db, caller, agent, "")?;
             models::options(db, &a)?
         }
+        "grants" => {
+            admin(user)?;
+            json!({"targets":targets::choices(db,user,true)?,"grants":targets::grants(db,id)?})
+        }
         "agentRemovalBusy" | "placement" | "repositories" => {
-            let (a, ..) = header(db, caller, id, "")?;
+            access(db, caller, id)?;
             match query {
                 "agentRemovalBusy" => json!({query:lifecycle::busy(db,id)?}),
-                "placement" => json!({"agent":project(&a,"executionTarget"),"targets":[]}),
-                _ => json!({"agent":project(&a,"repositories")}),
+                "placement" => {
+                    let a = editable(db, caller, id)?;
+                    json!({"agent":project(&a,"preferredTarget"),"targets":targets::choices(db,user,false)?})
+                }
+                _ => json!({"agent":project(&editable(db,caller,id)?,"repositories")}),
             }
         }
         "jobs" => {
@@ -231,7 +240,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         "shortChatSettings" => {
             admin(user)?;
             let settings:Value=db.query_row("SELECT json_object('retentionDays',retention_days,'vmLifetimeDays',lifetime_days,'vmTarget',target) FROM conversation_settings",[],|r|r.get(0))?;
-            json!({query:settings,"targets":[]})
+            json!({query:settings,"targets":targets::choices(db,user,true)?})
         }
         _ => return Ok(None),
     };
@@ -306,6 +315,11 @@ pub fn write(
             db.execute("INSERT INTO settings(name,value) VALUES('short_chat_system_prompt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",[prompt])?;
             json!(true)
         }
+        "setTargetGrants" => {
+            admin(user)?;
+            targets::set_grants(db, user, &args)?;
+            json!(true)
+        }
         "saveShortChatSettings" => {
             admin(user)?;
             let s = &args["input"];
@@ -316,7 +330,7 @@ pub fn write(
                     .ok_or("Ungültige Aufbewahrungsfrist")
             };
             if !matches!(text(s, "vmTarget"), "disabled" | "local") {
-                return Err("Unbekanntes Ziel".into());
+                targets::validate(db, user, text(s, "vmTarget"), true)?;
             }
             db.execute(
                 "UPDATE conversation_defaults SET retention=?,lifetime=?,target=? WHERE id=1",
@@ -390,7 +404,12 @@ pub fn write(
             }
             json!(true)
         }
-        "renameAgent" | "setConversationVPN" | "setConversationPinned" | "setConversationModel" => {
+        "renameAgent"
+        | "setConversationVPN"
+        | "setConversationPinned"
+        | "setConversationModel"
+        | "setConversationRepository"
+        | "setConversationTarget" => {
             let agent = if args["agentId"].is_string() {
                 get("agentId")
             } else {
@@ -398,6 +417,25 @@ pub fn write(
             };
             let mut a = editable(db, caller, agent)?;
             match query.as_str() {
+                "setConversationTarget" | "setConversationRepository" => {
+                    if lifecycle::busy(db, agent)? {
+                        return Err("Die Unterhaltung läuft noch.".into());
+                    }
+                    if query == "setConversationTarget" {
+                        targets::select(
+                            db,
+                            user,
+                            &mut a,
+                            args["target"].as_str().ok_or("Unbekanntes Ziel")?,
+                        )?;
+                    } else {
+                        let list = zentrale_engine::access::repositories(&a["repositories"].to_string(),
+                              get("url").trim(),args["remove"]==true,args["writable"]==true)
+                              .ok_or("Eine gültige SSH- oder öffentliche HTTPS-Adresse angeben. Push erfordert SSH.")?;
+                        a["repositories"] =
+                            serde_json::from_str(&list).map_err(|_| Error::Internal)?;
+                    }
+                }
                 "renameAgent" => {
                     a["name"] = config::display_name(get("name"))
                         .ok_or("Ungültiger Name")?

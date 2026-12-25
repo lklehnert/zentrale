@@ -11,6 +11,40 @@ The [reference revision](https://github.com/lklehnert/zentrale/tree/a6c75e731753
 preserves the previous application, its behavior tests and the DuckDB importer.
 Production remains on its existing release.
 
+## Disposable development server
+
+Run `scripts/dev` with rootless Podman on Linux and Python 3.11+ with SQLite.
+Open [localhost](http://localhost:8080) or [127.0.0.1](http://127.0.0.1:8080)
+and sign in as `john.doe` with password `123456`.
+The default database contains only this test administrator and no provider
+credentials. Use `--port 18080` to run alongside another instance.
+
+To start with your own offline Zentrale SQLite snapshot, use one of these forms.
+
+```sh
+scripts/dev --db ~/.local/share/zentrale/dev/seed.sqlite
+ZENTRALE_DEV_DB=/path/to/example.sqlite scripts/dev
+```
+
+The command-line path takes precedence. An override preserves its own accounts
+and passwords. Keep the snapshot and any matching `<database>.credentials.key`
+(mode 0600) outside the checkout. Close the source database first so all writes
+are checkpointed. The script sends the snapshot and keys to container tmpfs over stdin.
+The server migrates legacy snapshots there. No SSH access is needed.
+Use a private machine for snapshots with real credentials.
+
+For replies, set `ZENTRALE_CHAT_URL`, `ZENTRALE_MODEL`, and optionally
+`ZENTRALE_MODELS` and `ZENTRALE_API_KEY_FILE` before running the script.
+With no explicit endpoint, a legacy snapshot can supply one global OpenRouter
+connection at the official endpoint. Only its released chat models are
+mapped in the disposable copy. If the default belongs to another provider,
+choose a model before sending. A real request can incur costs. With no
+connection the UI shows setup instructions.
+
+Press **Ctrl+C** to discard all changes. The script removes its container,
+images and private build storage on normal exit, errors, INT, TERM and HUP.
+A power loss or SIGKILL can prevent cleanup.
+
 ## Local trial
 
 ```sh

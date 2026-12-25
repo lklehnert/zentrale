@@ -271,7 +271,6 @@ impl Workspace {
                 self.close_side();
                 self.private = Some(session);
                 self.command.clear();
-                self.actions = false;
                 self.settings_open = false;
                 self.menu = false;
                 self.error = None;

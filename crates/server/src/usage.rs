@@ -13,7 +13,7 @@ pub fn counters(model: &Value, purpose: &str, reply: &Value) -> Value {
     entry["modelId"] = model.clone();
     entry["purpose"] = purpose.into();
     entry["outcome"] = "completed".into();
-    // An arbitrary compatible endpoint supplies no verified currency or tariff.
+    // A configured tariff can price these counters before settlement.
     entry["costKnown"] = false.into();
     entry
 }

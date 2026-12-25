@@ -1,11 +1,13 @@
 //! HTTP, live updates and the offline importer run in the same Rust executable.
 mod accounts;
+mod budget;
 mod chat;
 mod files;
 mod identity;
 mod lifecycle;
 mod models;
 mod oidc;
+mod targets;
 mod temporary;
 mod tools;
 mod turns;
@@ -125,7 +127,7 @@ struct Service {
     auth: accounts::Limiter,
     oidc: Option<oidc::Provider>,
     root: PathBuf,
-    origin: String,
+    origins: Origins,
     changed: watch::Sender<()>,
     permissions: watch::Sender<()>,
     live: broadcast::Sender<(String, String)>,
@@ -151,16 +153,55 @@ impl Service {
         self.oidc.as_ref().map_or("", |o| o.issuer())
     }
     fn same_origin(&self, headers: &HeaderMap) -> bool {
-        headers
-            .get(h::ORIGIN)
-            .is_some_and(|o| o == self.origin.as_str())
-            && headers.get(h::HOST).is_some_and(|host| {
-                Some(host.as_bytes())
-                    == self
-                        .origin
-                        .split_once("://")
-                        .map(|(_, authority)| authority.as_bytes())
-            })
+        self.origins.accepts(headers)
+    }
+}
+
+const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+
+struct Origins {
+    allowed: Vec<String>,
+    secure: bool,
+}
+
+impl Origins {
+    fn new(uri: &Uri) -> database::Result<Self> {
+        let secure = uri.scheme_str() == Some("https");
+        let local = uri.scheme_str() == Some("http")
+            && uri.host().is_some_and(|host| LOOPBACK.contains(&host));
+        if uri.authority().is_none_or(|a| a.as_str().contains('@'))
+            || uri.path() != "/"
+            || uri.query().is_some()
+            || !(secure || local)
+        {
+            return Err(
+                "set ZENTRALE_ORIGIN to the external HTTPS origin without a trailing slash".into(),
+            );
+        }
+        let allowed = if local {
+            let port = match uri.port_u16() {
+                Some(port) if port != 80 => format!(":{port}"),
+                _ => String::new(),
+            };
+            LOOPBACK
+                .iter()
+                .map(|host| format!("http://{host}{port}"))
+                .collect()
+        } else {
+            vec![uri.to_string().trim_end_matches('/').to_owned()]
+        };
+        Ok(Self { allowed, secure })
+    }
+
+    fn accepts(&self, headers: &HeaderMap) -> bool {
+        let Some(origin) = headers.get(h::ORIGIN).and_then(|v| v.to_str().ok()) else {
+            return false;
+        };
+        let Some((_, authority)) = origin.split_once("://") else {
+            return false;
+        };
+        headers.get(h::HOST).is_some_and(|host| host == authority)
+            && self.allowed.iter().any(|allowed| allowed == origin)
     }
 }
 
@@ -197,7 +238,7 @@ async fn api(
             }
             let user=app.require(&store.db,&headers)?;
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
-            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer");
+            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants");
             let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
             if permissions{app.permissions.send_replace(());}
             app.changed.send_replace(());
@@ -453,18 +494,7 @@ async fn main() -> database::Result<()> {
     }
     let origin = env::var("ZENTRALE_ORIGIN").unwrap_or_else(|_| format!("http://{addr}"));
     let uri = origin.parse::<Uri>()?;
-    if uri.authority().is_none()
-        || uri.path() != "/"
-        || uri.query().is_some()
-        || uri.authority().unwrap().as_str().contains('@')
-        || !(uri.scheme_str() == Some("https")
-            || uri.scheme_str() == Some("http")
-                && matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]")))
-    {
-        return Err(
-            "set ZENTRALE_ORIGIN to the external HTTPS origin without a trailing slash".into(),
-        );
-    }
+    let origins = Origins::new(&uri)?;
     let mut store = Store::new(database::prepare(&path)?, &path, false)?;
     let oidc = oidc::Provider::configured(origin.trim_end_matches('/'))?;
     accounts::bootstrap(&store.db, oidc.as_ref().map_or("", oidc::Provider::issuer))?;
@@ -482,7 +512,7 @@ async fn main() -> database::Result<()> {
         auth: Default::default(),
         oidc,
         root,
-        origin: origin.trim_end_matches('/').to_owned(),
+        origins,
         changed: watch::channel(()).0,
         permissions: watch::channel(()).0,
         live: broadcast::channel(128).0,
@@ -509,4 +539,33 @@ async fn main() -> database::Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[test]
+fn local_aliases_still_require_the_same_host_and_port() {
+    let local = Origins::new(&"http://127.0.0.1:8080".parse().unwrap()).unwrap();
+    let public = Origins::new(&"https://chat.example".parse().unwrap()).unwrap();
+    assert!(Origins::new(&"http://other.test:8080".parse().unwrap()).is_err());
+    let accepts = |allowed: &Origins, host: &str, origin: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(h::HOST, host.parse().unwrap());
+        headers.insert(h::ORIGIN, origin.parse().unwrap());
+        allowed.accepts(&headers)
+    };
+    for host in LOOPBACK {
+        let authority = format!("{host}:8080");
+        assert!(accepts(&local, &authority, &format!("http://{authority}")));
+    }
+    assert!(!accepts(&local, "127.0.0.1:8080", "http://localhost:8080"));
+    assert!(!accepts(&local, "localhost:8081", "http://localhost:8081"));
+    assert!(!accepts(
+        &local,
+        "other.test:8080",
+        "http://other.test:8080"
+    ));
+    assert!(!accepts(&local, "localhost:8080", "null"));
+    assert!(!local.accepts(&HeaderMap::new()));
+    assert!(accepts(&public, "chat.example", "https://chat.example"));
+    assert!(!accepts(&public, "localhost", "http://localhost"));
+    assert!(!accepts(&public, "chat.example", "http://chat.example"));
 }

@@ -21,6 +21,12 @@ impl Access {
             .filter(|u| u["id"] == self.account)
             .ok_or(Error::Session)?;
         app.turns.account_allowed(&user)?;
+        // These sockets deliberately have no persistent usage ledger.
+        if user["monthlyTokenLimit"].as_i64().unwrap_or_default() > 0
+            || user["monthlyCostLimit"].as_f64().unwrap_or_default() > 0.
+        {
+            return Err("Temporäre Sitzungen können kein Monatslimit abrechnen.".into());
+        }
         let Some(agent) = &self.source else {
             return Ok(None);
         };
@@ -349,7 +355,7 @@ impl Session {
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
                                 let mut sent=0;
-                                turns::infer(&app.turns,request,|update|{
+                                turns::infer(&app,request,|update|{
                                     let frame=match update{
                                         Update::Preview(text)=>{
                                             if !private&&text.len()>48_000{return Ok(())}

@@ -23,6 +23,7 @@ pub enum Event {
     Submit(bool),
     Command(String),
     Palette,
+    HomeModel(Value),
     Appearance,
     QuickAction(String),
     Private(String, crate::workspace::private_chat::Action),
@@ -486,7 +487,7 @@ impl Browser {
             input.set_placeholder(if owner.starts_with("answer/") {
                 "Eigene Antwort …"
             } else {
-                "Nachricht oder / für Befehle …"
+                label("Nachricht schreiben …")
             });
             let private = owner.starts_with("private/");
             if crate::conversation::valid_id(owner) {
@@ -508,6 +509,12 @@ impl Browser {
         let style = input.style();
         let _ = style.set_property("left", &format!("{left}px"));
         let _ = style.set_property("width", &format!("calc(100% - {}px)", left + right));
+    }
+
+    pub fn position_draft(&self, bottom: f32) {
+        let _ = input()
+            .style()
+            .set_property("bottom", &format!("{bottom}px"));
     }
 
     pub fn draft(&self) -> (&str, String) {

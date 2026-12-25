@@ -39,68 +39,167 @@ impl Workspace {
             .set_hidden(true);
     }
 
-    pub(super) fn settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn settings(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let admin = self.account["role"] == "admin";
-        div()
-            .id("settings")
+        let global = admin && self.admin_settings;
+        let mut tabs = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .border_b_1()
+            .border_color(color(LINE));
+        for (is_admin, title) in [(false, tr("Persönlich")), (true, "Administration")] {
+            if is_admin && !admin {
+                continue;
+            }
+            let active = global == is_admin;
+            tabs = tabs.child(
+                div()
+                    .id(title)
+                    .py_3()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(color(if active { ACCENT } else { MUTED }))
+                    .cursor_pointer()
+                    .hover(|d| d.text_color(color(ACCENT)))
+                    .when(active, |d| d.border_b_2().border_color(color(ACCENT)))
+                    .child(title)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.admin_settings = is_admin;
+                        cx.notify()
+                    })),
+            );
+        }
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .max_w(px(720.))
+            .min_w_0()
+            .h_full()
+            .px(px(if narrow { 16. } else { 36. }))
+            .pt(px(if narrow { 12. } else { 40. }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pb_3()
+                    .child(
+                        div()
+                            .text_size(px(if narrow { 23. } else { 28. }))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(tr("Einstellungen")),
+                    )
+                    .child(icon_button(CLOSE, cx, |this| this.settings_open = false)),
+            );
+        if admin {
+            page = page.child(tabs);
+        }
+        let rows = div()
+            .id(if global {
+                "admin-options"
+            } else {
+                "personal-options"
+            })
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .gap_1()
-            .child(section(tr("Persönlich")))
-            .child(button(tr("Verbindungen"), false, cx, Self::identity))
-            .child(button(tr("Erinnerungen"), false, cx, |_| memory()))
-            .child(button(tr("SSH-Schlüssel"), false, cx, |_| {
-                keys::open(true, false)
-            }))
-            .child(button(tr("Maschinen und Pools"), false, cx, |this| {
-                this.machines(true)
-            }))
-            .child(button(tr("Meine Anbieter"), false, cx, |this| {
-                providers::list(text(&this.account, "id").to_owned())
-            }))
-            .child(button(
+            .pt_2()
+            .pb_6();
+        let rows = if global {
+            rows.child(option(tr("Benutzer"), USER, cx, |_| overview("accounts")))
+                .child(option(tr("Verbrauch"), CHART, cx, |_| report::open()))
+                .child(option(tr("Modellfreigaben"), LAYERS, cx, |_| {
+                    models::releases::open(false)
+                }))
+                .child(option(tr("Globale Anbieter"), LINK, cx, |_| {
+                    providers::list(String::new())
+                }))
+                .child(option("Humanizer", EDIT, cx, |_| models::humanizer()))
+                .child(option(tr("Unterhaltungen"), BUBBLE, cx, |_| {
+                    short_chat_settings()
+                }))
+                .child(option(tr("Private Chats"), LOCK, cx, |_| {
+                    models::private_settings()
+                }))
+                .child(option(tr("Globale Maschinen"), SERVER, cx, |this| {
+                    this.machines(false)
+                }))
+                .child(option(tr("Globale SSH-Schlüssel"), KEY, cx, |_| {
+                    keys::open(false, false)
+                }))
+                .child(option("VPN", SHIELD, cx, |_| vpn()))
+                .child(option(tr("Wissen und Dienste"), BOOK, cx, |_| {
+                    services::open()
+                }))
+                .child(option(tr("Websuche"), SEARCH, cx, |_| web_search()))
+                .child(option(tr("Dateifreigaben"), CLIP, cx, |_| shares()))
+        } else {
+            rows.child(option(
                 tr("Darstellung und Sprache"),
-                false,
+                SETTINGS,
                 cx,
                 Self::appearance,
             ))
-            .child(button(tr("Meine Modellstandards"), false, cx, |_| {
+            .child(option(tr("Erinnerungen"), BOOK, cx, |_| memory()))
+            .child(option(tr("Meine Modellstandards"), LAYERS, cx, |_| {
                 models::releases::open(true)
             }))
-            .when(admin, |d| {
-                d.child(section("Administration"))
-                    .child(button(tr("Verbrauch"), false, cx, |_| report::open()))
-                    .child(button(tr("Benutzer"), false, cx, |_| overview("accounts")))
-                    .child(button(tr("Globale SSH-Schlüssel"), false, cx, |_| {
-                        keys::open(false, false)
-                    }))
-                    .child(button(tr("Globale Maschinen"), false, cx, |this| {
-                        this.machines(false)
-                    }))
-                    .child(button("Humanizer", false, cx, |_| models::humanizer()))
-                    .child(button(tr("Globale Anbieter"), false, cx, |_| {
-                        providers::list(String::new())
-                    }))
-                    .child(button(tr("Private Chats"), false, cx, |_| {
-                        models::private_settings()
-                    }))
-                    .child(button(tr("Modellfreigaben"), false, cx, |_| {
-                        models::releases::open(false)
-                    }))
-                    .child(button(tr("Unterhaltungen"), false, cx, |_| {
-                        short_chat_settings()
-                    }))
-                    .child(button(tr("Wissen und Dienste"), false, cx, |_| {
-                        services::open()
-                    }))
-                    .child(button(tr("Websuche"), false, cx, |_| web_search()))
-                    .child(button("VPN", false, cx, |_| vpn()))
-                    .child(button(tr("Dateifreigaben"), false, cx, |_| shares()))
-            })
+            .child(option(tr("Meine Anbieter"), LINK, cx, |this| {
+                providers::list(text(&this.account, "id").to_owned())
+            }))
+            .child(option(tr("Verbindungen"), FORK, cx, Self::identity))
+            .child(option(tr("Maschinen und Pools"), SERVER, cx, |this| {
+                this.machines(true)
+            }))
+            .child(option(tr("SSH-Schlüssel"), KEY, cx, |_| {
+                keys::open(true, false)
+            }))
+        };
+        div()
+            .flex()
+            .justify_center()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(page.child(rows))
     }
+}
+const USER: &str = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7";
+const CHART: &str = "M5 19v-7m7 7V4m7 15V9";
+const LAYERS: &str = "m3 8 9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5";
+const SERVER: &str = "M3 4h18v6H3ZM3 14h18v6H3ZM7 7h1m-1 10h1";
+const KEY: &str = "M21 8a5 5 0 0 1-6.5 4.8L7 20H3v-4l8-7A5 5 0 1 1 21 8ZM16 8h.1";
+const BOOK: &str = "M5 3h14v18H5q-2 0-2-2V5q0-2 2-2ZM3 19q0-2 2-2h14M8 3v14";
+const LINK: &str = "m10 13 4-4M7 10l-2 2a5 5 0 0 0 7 7l2-2M10 7l2-2a5 5 0 0 1 7 7l-2 2";
+
+fn option(
+    title: &'static str,
+    path: &'static str,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(title)
+        .flex()
+        .flex_shrink_0()
+        .h(px(57.))
+        .items_center()
+        .gap_3()
+        .px_3()
+        .rounded_lg()
+        .cursor_pointer()
+        .hover(|d| d.bg(color(NAVIGATION)))
+        .child(icon(path, 20., MUTED))
+        .child(div().flex_1().child(title))
+        .child(icon("m9 6 6 6-6 6", 16., MUTED))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            click(this);
+            cx.notify()
+        }))
 }
 
 pub(super) fn memory() {

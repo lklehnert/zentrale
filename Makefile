@@ -15,6 +15,7 @@ dev: web
 
 test:
 	cargo test --locked
+	python3 -B -m unittest discover -s scripts
 	cd frontend && npm test
 	python3 -m unittest discover -s deploy/wireguard -p 'test_*.py'
 	python3 -m unittest discover -s backend/agent/scripts -p 'test_*.py'

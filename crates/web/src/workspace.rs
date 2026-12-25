@@ -1,5 +1,7 @@
 use crate::browser::label as tr;
 mod actions;
+mod ui;
+use ui::*;
 mod activity;
 mod catalog;
 mod commands;
@@ -52,16 +54,18 @@ fn color(tone: Tone) -> gpui::Rgba {
         tone.0
     })
 }
-const BACKGROUND: Tone = (0xfafbf9, 0x101915);
-const INK: Tone = (0x172924, 0xeef7f3);
-const MUTED: Tone = (0x5d706b, 0xb0c3ba);
-const LINE: Tone = (0xdce3df, 0x37594d);
-const TEAL: Tone = (0x006854, 0x8de1c7);
-const TINT: Tone = (0xd9eee7, 0x204b40);
-const SURFACE: Tone = (0xffffff, 0x17241f);
-const NAVIGATION: Tone = (0xf0f3f0, 0x13201b);
-const CODE: Tone = (0xeff4f1, 0x273b32);
-const SIDE: f32 = 264.;
+const BACKGROUND: Tone = (0xffffff, 0x17181d);
+const INK: Tone = (0x212232, 0xf2f2f7);
+const MUTED: Tone = (0x686b7d, 0xadafc2);
+const LINE: Tone = (0xe6e6ee, 0x32333e);
+const ACCENT: Tone = (0x5949cf, 0xb7adff);
+const HOVER: Tone = (0x4637b5, 0xd4ccff);
+const TINT: Tone = (0xece9fc, 0x35314e);
+const SURFACE: Tone = (0xffffff, 0x23242c);
+const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
+const CODE: Tone = (0xf4f4f8, 0x292a34);
+const SIDE: f32 = 256.;
+const HOME_DRAFT: &str = "draft/home";
 
 #[derive(Default)]
 struct Workspace {
@@ -84,8 +88,9 @@ struct Workspace {
     generation: u64,
     menu: bool,
     loading_page: bool,
-    actions: bool,
     settings_open: bool,
+    admin_settings: bool,
+    home_model: Value,
     command: String,
     scroll: ScrollHandle,
 }
@@ -95,6 +100,7 @@ impl Workspace {
         match event {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
+            Event::HomeModel(model) => self.home_model = model,
             Event::Palette => self.directory(),
             Event::Appearance => (),
             Event::QuickAction(key) => self.quick_action(&key),
@@ -123,12 +129,12 @@ impl Workspace {
                     .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
                 self.generation += 1;
                 self.route = Route::parse(&location());
+                self.home_model = Value::Null;
                 self.chat = Conversation::default();
                 self.visit = None;
                 self.replying = None;
                 self.error = None;
                 self.menu = false;
-                self.actions = false;
                 self.settings_open = false;
                 self.loading_page = false;
                 self.scroll = ScrollHandle::default();
@@ -325,6 +331,13 @@ impl Workspace {
                 let result = result?;
                 self.error = None;
                 if let Some(id) = result["createConversation"]["id"].as_str() {
+                    if let Some(text) = args["firstDraft"].as_str() {
+                        self.outbox.send(id, text, "steer", Vec::new())?;
+                        self.web.clear(HOME_DRAFT, text);
+                        if self.route != Route::Home || self.private.is_some() {
+                            return Ok(());
+                        }
+                    }
                     navigate(&Route::Chat(id.into()).path());
                 } else if result["answerQuestion"] == true
                     && let Some(id) = args["id"].as_str()
@@ -367,6 +380,24 @@ impl Workspace {
         }
         let (owner, text) = self.web.draft();
         if self.pending.is_some() || self.offline || owner.is_empty() {
+            return;
+        }
+        if owner == HOME_DRAFT && self.route == Route::Home && !text.trim().is_empty() {
+            if self.start_model().is_empty() {
+                self.choose_home_model();
+                return;
+            }
+            self.pending = Some(json!({"firstDraft":text}));
+            self.error = None;
+            self.web
+                .mutate("createConversation", json!({"choice":self.home_model}));
+            return;
+        }
+        if self.replying.is_none()
+            && self.chat.can_write()
+            && forms::text(&self.chat.conversation_models["main"], "modelId").is_empty()
+        {
+            self.model("main");
             return;
         }
         if let Some(id) = self.replying.clone() {
@@ -437,6 +468,29 @@ impl Workspace {
         self.request(ANSWER, args);
     }
 
+    fn start_model(&self) -> &str {
+        self.home_model["modelId"]
+            .as_str()
+            .unwrap_or_else(|| forms::text(&self.index.start, "model"))
+    }
+
+    fn choose_home_model(&mut self) {
+        let notify = self.web.notify.clone().unwrap();
+        let choice = json!({"providerId":"native","modelId":self.start_model()});
+        forms::load("releasedModels", json!({}), move |mut data| {
+            if forms::rows(&data, "choices").is_empty() {
+                return actions::inspect(
+                    tr("Modell wählen"),
+                    tr("Keine Modelle für diese Auswahl verfügbar."),
+                );
+            }
+            data["choice"] = choice;
+            let form = Form::new(tr("Modell wählen"), tr("Übernehmen"), "", json!({}));
+            models::select_released(form, &data, None)
+                .show(move |mut args| notify(Event::HomeModel(args["choice"].take())));
+        });
+    }
+
     fn new_chat(&mut self) {
         self.end_private();
         self.request("createConversation", json!({}));
@@ -444,24 +498,23 @@ impl Workspace {
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
         let id = question.id.clone();
-        let mut card =
-            div()
-                .id(SharedString::from(id.clone()))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .flex_shrink_0()
-                .p_4()
-                .rounded_lg()
-                .bg(color(TINT))
-                .child(div().text_sm().text_color(color(TEAL)).child(
-                    if question.mode == "advisory" {
-                        tr("Rückfrage · Arbeit läuft weiter")
-                    } else {
-                        tr("Antwort erforderlich")
-                    },
-                ))
-                .child(question.title.clone());
+        let mut card = div()
+            .id(SharedString::from(id.clone()))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_shrink_0()
+            .p_4()
+            .rounded_lg()
+            .bg(color(TINT))
+            .child(div().text_sm().text_color(color(ACCENT)).child(
+                if question.mode == "advisory" {
+                    tr("Rückfrage · Arbeit läuft weiter")
+                } else {
+                    tr("Antwort erforderlich")
+                },
+            ))
+            .child(question.title.clone());
         for option in &question.options {
             let (id, value) = (id.clone(), option.clone());
             card = card.child(button(value.clone(), false, cx, move |this| {
@@ -491,7 +544,7 @@ impl Workspace {
     }
 
     fn row(&self, item: &Item, route: Route, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.private.is_none() && route == self.route;
+        let active = !self.settings_open && self.private.is_none() && route == self.route;
         let path = route.path();
         div()
             .id(SharedString::from(path.clone()))
@@ -503,16 +556,19 @@ impl Workspace {
             .rounded_md()
             .cursor_pointer()
             .flex_shrink_0()
-            .bg(color(if active { TINT } else { NAVIGATION }))
-            .hover(|s| s.bg(color((0xe0e9e5, 0x284136))))
-            .child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(color(
+            .text_sm()
+            .when(active, |d| d.bg(color(TINT)).text_color(color(ACCENT)))
+            .hover(|s| s.bg(color(TINT)))
+            .child(icon(
+                if item.chat_pinned { PIN } else { BUBBLE },
+                15.,
                 match item.status.as_str() {
-                    "running" | "waiting" => (0x079777, 0x5fddaf),
-                    "error" => (0xbb5036, 0xff9f84),
-                    _ if active => TEAL,
-                    _ => (0xb5c3be, 0x657a70),
+                    "running" | "waiting" => (0x138661, 0x70d7b3),
+                    "error" => (0xbf4728, 0xffab90),
+                    _ if active => ACCENT,
+                    _ => MUTED,
                 },
-            )))
+            ))
             .child(
                 div()
                     .text_ellipsis()
@@ -525,7 +581,7 @@ impl Workspace {
             }))
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div()
             .id("navigation")
             .flex()
@@ -550,74 +606,100 @@ impl Workspace {
                 list = list.child(self.row(item, route, cx));
             }
         }
+        let account = forms::text(&self.account, "username");
+        let initial = account
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
         div()
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .w(px(SIDE))
+            .when(narrow, |d| d.w_full())
+            .when(!narrow, |d| d.w(px(SIDE)))
             .h_full()
             .bg(color(NAVIGATION))
             .p_3()
-            .gap_2()
+            .gap_1()
             .border_r_1()
             .border_color(color(LINE))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .p_2()
+                    .gap_2()
+                    .px_2()
+                    .h(px(50.))
+                    .mb_2()
+                    .child(mark(31.))
                     .child(
                         div()
-                            .bg(color(TEAL))
-                            .text_color(color(SURFACE))
-                            .text_lg()
-                            .rounded_md()
-                            .px_2()
-                            .py_1()
-                            .child("Z"),
+                            .text_xl()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("Zentrale"),
                     )
-                    .child(div().text_xl().child("Zentrale")),
+                    .when(narrow, |d| {
+                        d.child(div().flex_1())
+                            .child(icon_button(CLOSE, cx, |this| this.menu = false))
+                    }),
             )
-            .child(button(tr("+  Neuer Chat"), true, cx, Self::new_chat))
-            .when(!self.settings_open && self.private.is_none(), |d| {
-                d.child(button(tr("Privater Chat"), false, cx, Self::start_private))
+            .child(nav(tr("Neuer Chat"), PLUS, cx, Self::new_chat))
+            .when(self.private.is_none(), |d| {
+                d.child(nav(tr("Privater Chat"), LOCK, cx, Self::start_private))
             })
-            .when(self.settings_open, |d| d.child(self.settings(cx)))
-            .when(!self.settings_open, |d| {
-                d.child(list.child(button(
-                    tr("Suchen   Strg / Cmd + K"),
-                    false,
-                    cx,
-                    Self::directory,
-                )))
-            })
-            .child(button(
-                if self.settings_open {
-                    tr("Zurück zu Unterhaltungen")
-                } else {
-                    tr("Einstellungen")
-                },
-                false,
-                cx,
-                |this| {
-                    this.end_private();
-                    this.settings_open = !this.settings_open
-                },
-            ))
-            .child(button(
-                format!(
-                    "{} · {}",
-                    tr("Konto"),
-                    self.account["username"].as_str().unwrap_or("")
-                ),
-                false,
-                cx,
-                Self::account,
-            ))
+            .child(nav(tr("Suchen"), SEARCH, cx, Self::directory))
+            .child(list)
+            .child(div().h(px(1.)).bg(color(LINE)).mx_2().my_1())
+            .child(
+                div()
+                    .rounded_lg()
+                    .when(self.settings_open, |d| d.bg(color(TINT)))
+                    .child(nav(tr("Einstellungen"), SETTINGS, cx, |this| {
+                        this.menu = false;
+                        this.settings_open = !this.settings_open;
+                    })),
+            )
+            .child(
+                div()
+                    .id("account")
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_2()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(TINT)))
+                    .child(
+                        div()
+                            .size(px(30.))
+                            .rounded_full()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .bg(color(TINT))
+                            .text_color(color(ACCENT))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(initial),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_sm()
+                            .child(account.to_owned()),
+                    )
+                    .child(div().text_color(color(MUTED)).child("···"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.account();
+                        cx.notify()
+                    })),
+            )
     }
 }
-
 fn section(label: &'static str) -> impl IntoElement {
     div()
         .mt_4()
@@ -625,7 +707,8 @@ fn section(label: &'static str) -> impl IntoElement {
         .py_1()
         .text_xs()
         .text_color(color(MUTED))
-        .child(label.to_uppercase())
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(label)
 }
 
 fn button(
@@ -647,11 +730,11 @@ fn button(
         .py_2()
         .text_sm()
         .flex_shrink_0()
-        .bg(color(if primary { TEAL } else { SURFACE }))
+        .bg(color(if primary { ACCENT } else { SURFACE }))
         .text_color(color(if primary { SURFACE } else { INK }))
         .border_1()
-        .border_color(color(if primary { TEAL } else { LINE }))
-        .hover(move |style| style.bg(color(if primary { (0x005143, 0x68c8a9) } else { TINT })))
+        .border_color(color(if primary { ACCENT } else { LINE }))
+        .hover(move |style| style.bg(color(if primary { HOVER } else { TINT })))
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             click(this);
@@ -663,30 +746,38 @@ fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
     div()
         .w_full()
         .flex()
-        .flex_col()
-        .gap_2()
         .flex_shrink_0()
-        .rounded_lg()
-        .p_4()
-        .bg(color(if user {
-            (0xebf3ef, 0x20372d)
-        } else {
-            BACKGROUND
-        }))
+        .when(user, |d| d.justify_end())
         .child(
             div()
-                .text_xs()
-                .text_color(color(TEAL))
-                .child(name.to_owned()),
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .rounded(px(18.))
+                .px_4()
+                .py_3()
+                .when(user, |d| d.max_w(gpui::relative(0.9)).bg(color(CODE)))
+                .when(!user, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(color(ACCENT))
+                            .child(name.to_owned()),
+                    )
+                })
+                .child(div().line_height(px(25.)).child(text.to_owned())),
         )
-        .child(div().line_height(px(24.)).child(text.to_owned()))
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
-        let split = self.side.is_some() && width >= 790.;
-        let side_only = self.side.is_some() && !split;
+        let split = !self.settings_open && self.side.is_some() && width >= 790.;
+        let side_only = !self.settings_open && self.side.is_some() && !split;
+        if self.side.is_some() {
+            side::draft().set_hidden(self.settings_open);
+        }
         let side_width = if split {
             (width * 0.44).min(510.)
         } else if side_only {
@@ -697,6 +788,10 @@ impl Render for Workspace {
         let narrow = width - side_width < 740.;
         let sidebar = !side_only && (!narrow || self.menu);
         let private = self.private.as_ref();
+        let home = self.route == Route::Home && private.is_none();
+        let wide_sidebar = if sidebar { SIDE } else { 0. };
+        let gutter =
+            ((width - wide_sidebar - side_width - 760.) * 0.5).max(if narrow { 12. } else { 32. });
         let chat = private.map_or(&self.chat, |p| &p.session.chat);
         let agent = chat.agent.as_ref();
         let id = private
@@ -718,10 +813,24 @@ impl Render for Workspace {
         if !chat.workspace_name.is_empty() {
             title = format!("{}  /  {title}", chat.workspace_name);
         }
+        let disconnected =
+            (home || writable) && private.is_none() && self.index.start["connected"] == false;
+        let empty = chat.messages.is_empty()
+            && chat.agent_inputs.is_empty()
+            && !self.outbox.items().iter().any(|item| item.agent_id == id)
+            && self.live.visible(chat).is_none();
+        let intro = (home || writable || private.is_some()) && empty;
+        let bottom = if intro && self.command.is_empty() && self.error.is_none() {
+            (f32::from(window.viewport_size().height) * 0.40 - 32.).max(20.)
+        } else if narrow {
+            12.
+        } else {
+            24.
+        };
         let mut header = div()
             .flex()
             .items_center()
-            .h(px(68.))
+            .h(px(64.))
             .flex_shrink_0()
             .gap_3()
             .px_4()
@@ -729,9 +838,7 @@ impl Render for Workspace {
             .border_b_1()
             .border_color(color(LINE));
         if narrow {
-            header = header.child(button(tr("Menü"), false, cx, |this| {
-                this.menu = !this.menu
-            }));
+            header = header.child(icon_button(MENU, cx, |this| this.menu = !this.menu));
         }
         let main = &chat.conversation_models["main"];
         let (kind, model, vpn) = if let Some(p) = private {
@@ -765,8 +872,9 @@ impl Render for Workspace {
                     div()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .text_lg()
-                        .child(title),
+                        .text_base()
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .child(if home { "Zentrale".into() } else { title }),
                 )
                 .when(!model.is_empty(), |d| {
                     d.child(
@@ -775,7 +883,11 @@ impl Render for Workspace {
                             .text_ellipsis()
                             .text_xs()
                             .text_color(color(security_tone))
-                            .child(caption),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icon(SHIELD, 13., security_tone))
+                            .child(div().overflow_hidden().text_ellipsis().child(caption)),
                     )
                 }),
         );
@@ -796,27 +908,22 @@ impl Render for Workspace {
             if p.session.busy {
                 header = header.child(button(tr("Stoppen"), false, cx, Self::stop_private));
             }
-            header = header.child(button(
-                if narrow {
-                    tr("Löschen")
-                } else {
-                    tr("Jetzt löschen")
-                },
-                false,
-                cx,
-                Self::end_private,
-            ));
-        } else {
-            header = header.child(button(
-                if self.actions {
-                    tr("Schließen")
-                } else {
-                    tr("Mehr")
-                },
-                false,
-                cx,
-                |this| this.actions = !this.actions,
-            ));
+            header = header
+                .child(icon_button(LOCK, cx, |this| {
+                    actions::inspect(tr("Privater Chat"), &this.private_notice());
+                }))
+                .child(button(
+                    if narrow {
+                        tr("Löschen")
+                    } else {
+                        tr("Jetzt löschen")
+                    },
+                    false,
+                    cx,
+                    Self::end_private,
+                ));
+        } else if !home {
+            header = header.child(icon_button(MORE, cx, Self::conversation_actions));
         }
         let mut area = div()
             .flex()
@@ -824,8 +931,7 @@ impl Render for Workspace {
             .flex_1()
             .h_full()
             .min_w_0()
-            .child(header)
-            .when(self.actions, |d| d.child(self.toolbar(cx)));
+            .when(!home || narrow, |d| d.child(header));
         if (private.is_none() && self.offline) || self.error.is_some() {
             area = area.child(div().bg(color((0xffeed9, 0x583f25))).px_5().py_3().child(
                 if self.offline && private.is_none() {
@@ -863,67 +969,23 @@ impl Render for Workspace {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(if narrow { px(8.) } else { px(32.) })
+            .px(px(gutter))
             .py_4()
             .gap_2();
         let live = self.live.visible(chat);
-        if let Some(p) = private {
-            let info = if p.session.model.is_empty() {
-                tr("Verbindung wird aufgebaut …").to_owned()
+        if empty {
+            if intro {
+                history = history.child(self.welcome(narrow, disconnected, model, cx));
             } else {
-                format!(
-                    "{} · {} {}\n{}",
-                    p.session.model,
-                    tr("Suche"),
-                    if p.session.search == "off" {
-                        tr("aus")
-                    } else {
-                        p.session.search.as_str()
-                    },
-                    tr(
-                        "Verlauf und Dateien werden beim Schließen, bei Verbindungsverlust oder nach 30 Minuten Inaktivität verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten."
-                    )
-                )
-            };
-            history = history.child(
-                div()
-                    .flex_shrink_0()
-                    .p_3()
-                    .text_sm()
-                    .text_color(color(MUTED))
-                    .child(info),
-            );
-        } else if chat.messages.is_empty() && live.is_none() {
-            let welcome = self.route == Route::Home;
-            let info = if welcome {
-                tr("Wähle eine Unterhaltung oder beginne eine neue.")
-            } else if writable {
-                tr("Schreibe die erste Nachricht.")
-            } else if archived {
-                tr("Diese Unterhaltung ist archiviert.")
-            } else if agent.is_some() {
-                tr("Diese Unterhaltung ist schreibgeschützt.")
-            } else {
-                tr("Unterhaltung wird geladen …")
-            };
-            history = history.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .justify_center()
-                    .items_center()
-                    .gap_4()
-                    .child(div().text_2xl().child(if welcome {
-                        tr("Womit möchtest du anfangen?")
-                    } else {
-                        "Zentrale"
-                    }))
-                    .child(div().text_color(color(MUTED)).child(info))
-                    .when(welcome, |d| {
-                        d.child(button(tr("Neue Unterhaltung"), true, cx, Self::new_chat))
-                    }),
-            );
+                let info = if archived {
+                    tr("Diese Unterhaltung ist archiviert.")
+                } else if agent.is_some() {
+                    tr("Diese Unterhaltung ist schreibgeschützt.")
+                } else {
+                    tr("Unterhaltung wird geladen …")
+                };
+                history = history.child(div().py_4().text_color(color(MUTED)).child(info));
+            }
         }
         if let Some(a) = agent.filter(|a| !a.task_sources.is_empty()) {
             let sources = a.task_sources.clone();
@@ -960,6 +1022,7 @@ impl Render for Workspace {
         for m in chat.messages.iter().rev().filter(|_| !reviewer) {
             let mut row = div()
                 .id(SharedString::from(m.id.clone()))
+                .group("turn")
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
@@ -1059,10 +1122,13 @@ impl Render for Workspace {
                         .flex()
                         .gap_2()
                         .justify_end()
-                        .child(button(tr("Abzweigen"), false, cx, move |this| {
+                        .when(!narrow, |d| {
+                            d.opacity(0.).group_hover("turn", |s| s.opacity(1.))
+                        })
+                        .child(action(tr("Abzweigen"), FORK, cx, move |this| {
                             this.branch(&fork, false)
                         }))
-                        .child(button(tr("Bearbeiten"), false, cx, move |this| {
+                        .child(action(tr("Bearbeiten"), EDIT, cx, move |this| {
                             this.branch(&edit, true)
                         })),
                 );
@@ -1120,37 +1186,34 @@ impl Render for Workspace {
                         tr("Übernahme noch nicht bestätigt. Wird erneut versucht.")
                     }
                     Status::Accepted => tr("Vom Server übernommen"),
-                    Status::Failed => tr("Noch nicht übernommen"),
+                    Status::Failed => tr("Nicht gesendet"),
                 };
                 let receipt = item.id.clone();
-                let message = if item.error.is_empty() {
-                    state.to_string()
+                let tone = if item.status == Status::Failed {
+                    (0xab4326, 0xffac92)
                 } else {
-                    format!("{state} · {}", item.error)
+                    MUTED
                 };
                 let mut row = div()
                     .flex()
-                    .gap_2()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
-                    .p_2()
-                    .bg(color(TINT))
+                    .gap_1()
                     .flex_shrink_0()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(format!("{message} · {}", item.text)),
-                    );
+                    .text_sm()
+                    .text_color(color(tone))
+                    .child(if item.error.is_empty() {
+                        state.to_string()
+                    } else {
+                        item.error.clone()
+                    });
                 if item.retryable() {
-                    row = row.child(button(
-                        tr("Nachricht erneut senden"),
-                        false,
-                        cx,
-                        move |this| this.outbox.retry(&receipt),
-                    ));
+                    row = row.child(action(tr("Erneut senden"), SEND, cx, move |this| {
+                        this.outbox.retry(&receipt)
+                    }));
                 }
+                history = history.child(message(tr("Du"), &item.text, true));
                 history = history.child(row);
             }
             for question in chat.open_questions() {
@@ -1166,29 +1229,25 @@ impl Render for Workspace {
                 Self::continue_import,
             ));
         }
-        let wide_sidebar = if sidebar { SIDE } else { 0. };
-        let editable = writable || private.is_some_and(|p| !p.session.model.is_empty());
-        let show_editor = editable && !side_only && !(narrow && sidebar);
-        let allow_file = reply.is_none() && private.is_none_or(|p| p.session.uploads);
+        let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
+        let show_editor =
+            editable && !disconnected && !self.settings_open && !side_only && !(narrow && sidebar);
+        let allow_file = !home && reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let target = reply.map(|q| format!("answer/{}", q.id));
         self.web.editor(
-            if editable {
+            if home {
+                HOME_DRAFT
+            } else if editable {
                 target.as_deref().unwrap_or(id)
             } else {
                 ""
             },
-            wide_sidebar
-                + if !allow_file {
-                    22.
-                } else if narrow {
-                    76.
-                } else {
-                    122.
-                },
-            side_width + if queue { 226. } else { 118. },
+            wide_sidebar + gutter + if allow_file { 58. } else { 12. },
+            side_width + gutter + if queue { 170. } else { 60. },
             show_editor,
-            private.is_some_and(|p| p.locked()),
+            private.is_some_and(|p| p.locked()) || (home && self.pending.is_some()),
         );
+        self.web.position_draft(bottom + 39.);
         if show_editor {
             if !self.command.is_empty() && reply.is_none() {
                 area = area.child(self.commands(cx));
@@ -1280,30 +1339,25 @@ impl Render for Workspace {
             };
             area = area.child(hint).child(
                 div()
-                    .h(px(74.))
-                    .mx_4()
-                    .mb_4()
+                    .h(px(78.))
+                    .mx(px(gutter))
+                    .mb(px(bottom))
                     .flex_shrink_0()
                     .flex()
-                    .justify_end()
                     .items_center()
                     .bg(color(SURFACE))
                     .border_1()
-                    .border_color(color(LINE))
-                    .rounded_lg()
+                    .border_color(color((0xd9d9e3, 0x444450)))
+                    .rounded(px(20.))
+                    .shadow_sm()
                     .px_3()
                     .gap_2()
                     .when(allow_file, |d| {
-                        d.child(button(
-                            if narrow { "+" } else { tr("+ Datei") },
-                            false,
-                            cx,
-                            |this| {
-                                if this.pending.is_none() {
-                                    this.web.pick_files();
-                                }
-                            },
-                        ))
+                        d.child(icon_button(CLIP, cx, |this| {
+                            if this.pending.is_none() {
+                                this.web.pick_files()
+                            }
+                        }))
                     })
                     .child(div().flex_1())
                     .when(queue, |d| {
@@ -1311,16 +1365,7 @@ impl Render for Workspace {
                             this.compose(true)
                         }))
                     })
-                    .child(button(
-                        if self.pending.is_some() {
-                            "…"
-                        } else {
-                            tr("Senden")
-                        },
-                        true,
-                        cx,
-                        |this| this.compose(false),
-                    )),
+                    .child(icon_button(SEND, cx, |this| this.compose(false))),
             );
         }
         div()
@@ -1330,16 +1375,15 @@ impl Render for Workspace {
             .text_size(px(15.))
             .text_color(color(INK))
             .bg(color(BACKGROUND))
-            .when(sidebar, |root| root.child(self.sidebar(cx)))
-            .when(!side_only && narrow && self.menu, |root| {
-                root.child(
-                    div()
-                        .p_3()
-                        .child(button(tr("Zurück"), false, cx, |this| this.menu = false)),
-                )
+            .when(sidebar, |root| root.child(self.sidebar(narrow, cx)))
+            .when(!(side_only || narrow && self.menu), |root| {
+                if self.settings_open {
+                    root.child(self.settings(narrow, cx))
+                } else {
+                    root.child(area)
+                }
             })
-            .when(!(side_only || narrow && self.menu), |root| root.child(area))
-            .when(self.side.is_some(), |root| {
+            .when(!self.settings_open && self.side.is_some(), |root| {
                 root.child(self.side_panel(side_width, cx))
             })
     }

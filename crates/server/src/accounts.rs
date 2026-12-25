@@ -241,11 +241,7 @@ impl Service {
     }
 
     fn session_cookie(&self, token: &str, age: i64) -> String {
-        let secure = if self.origin.starts_with("https://") {
-            "; Secure"
-        } else {
-            ""
-        };
+        let secure = if self.origins.secure { "; Secure" } else { "" };
         let same = if self.oidc.is_some() { "Lax" } else { "Strict" };
         format!(
             "zentrale_session={token}; Max-Age={age}; Path=/; HttpOnly; SameSite={same}{secure}"

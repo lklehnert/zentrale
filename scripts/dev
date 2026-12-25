@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Build a disposable local Zentrale from an optional local SQLite snapshot."""
+import argparse
+import json
+import os
+import re
+import resource
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+# Public test password 123456, Argon2id. Never change the production password policy.
+PASSWORD = "$argon2id$v=19$m=65536,t=3,p=2$WmVudHJhbGUtbG9jYWwtMQ$fjeakl1T5pT6XgI4nxskQHIB84MLvXjHd16XugbpFbU"
+IMAGE = "localhost/zentrale-dev:test"
+
+
+def seed(path):
+    if path is None:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript((ROOT / "crates/server/tests/v1.sql").read_text())
+            db.execute("""INSERT INTO users(id,username,name,role,password_hash)
+                          VALUES('initial-admin','john.doe','John Doe','admin',?)""", (PASSWORD,))
+            db.execute("""INSERT INTO settings VALUES('commit_identity',
+                          '{"name":"John Doe","email":"john.doe@example.test"}')""")
+            db.commit()
+            return "seed.sqlite", os.urandom(32) + db.serialize()
+
+    # Only accept offline snapshots. Opening a live WAL database as immutable
+    # would silently omit committed transactions that have not been checkpointed.
+    path = path.expanduser().resolve(strict=True)
+    for suffix in ("-wal", "-journal"):
+        sidecar = Path(str(path) + suffix)
+        if sidecar.exists() and sidecar.stat().st_size:
+            raise ValueError("use a closed SQLite snapshot without a pending WAL or journal")
+    key_path = Path(str(path) + ".credentials.key")
+    with closing(sqlite3.connect(path.as_uri() + "?immutable=1&mode=ro", uri=True)) as db:
+        native = db.execute("PRAGMA user_version").fetchone()[0] != 0
+        if key_path.exists():
+            if key_path.stat().st_mode & 0o077:
+                raise ValueError(f"restrict permissions with chmod 600 {key_path}")
+            key = key_path.read_bytes()
+            if len(key) != 32:
+                raise ValueError("invalid credential key length")
+        elif db.execute("SELECT 1 FROM credential_records LIMIT 1").fetchone():
+            raise ValueError(f"missing credential key {key_path}")
+        else:
+            key = os.urandom(32)
+        return ("zentrale.sqlite" if native else "seed.sqlite"), key + db.serialize()
+
+
+def model_config(filename, payload):
+    """Bind the disposable copy to one released, global Chat Completions provider."""
+    endpoint = os.environ.get("ZENTRALE_CHAT_URL")
+    if endpoint:
+        model = os.environ.get("ZENTRALE_MODEL")
+        if not model:
+            raise ValueError("set ZENTRALE_MODEL alongside ZENTRALE_CHAT_URL")
+        key = os.environ.get("ZENTRALE_API_KEY_FILE")
+        return endpoint, model, os.environ.get("ZENTRALE_MODELS", ""), Path(key).read_bytes() if key else b"", payload
+    offline = ("", "", "", b"", payload)
+    if filename != "seed.sqlite":
+        return offline
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(payload[32:])
+        row = db.execute("SELECT value FROM settings WHERE name='model_presets:chat'").fetchone()
+        if not row:
+            return offline
+        policy = json.loads(row[0])
+        if policy.get("configured") is not True:
+            return offline
+        choices = policy.get("presets") or []
+        allowed = {m["providerId"] for m in choices if m and m.get("modelId")}
+        providers = []
+        for pid, raw in db.execute("SELECT id,data FROM resources WHERE kind='provider'"):
+            data = json.loads(raw)
+            if (pid in allowed and not data.get("ownerId") and data.get("kind") == "openrouter"
+                    and data.get("baseUrl", "").rstrip("/") == "https://openrouter.ai/api/v1"
+                    and data.get("authMode") in ("api", "browser") and data.get("credential")):
+                providers.append((pid, data["credential"]))
+        if len(providers) != 1 or "native" in allowed:
+            return offline
+        pid, key = providers[0]
+        if not isinstance(key, str) or not re.fullmatch(r"sk-[a-zA-Z0-9._-]{8,500}", key):
+            return offline
+        models = []
+        for item in choices:
+            if item and item.get("providerId") == pid:
+                model = item["modelId"]
+                if not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,256}", model):
+                    return offline
+                models.append(model)
+                item["providerId"] = "native"
+        models = list(dict.fromkeys(models))
+        # Never substitute a different provider for an unavailable default.
+        for item in (policy.get("defaults") or {}).values():
+            if item and item.get("providerId") == pid and item.get("modelId") in models:
+                item["providerId"] = "native"
+        db.execute("UPDATE settings SET value=? WHERE name='model_presets:chat'", (json.dumps(policy),))
+        db.commit()
+        return ("https://openrouter.ai/api/v1/chat/completions", models[0],
+                ",".join(models[1:]),
+                key.encode(), payload[:32] + db.serialize())
+
+
+def execute(cmd, data=None):
+    # Forward cancellation even when the caller sends TERM only to this script.
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE if data else subprocess.DEVNULL,
+                          start_new_session=True) as child:
+        try:
+            child.communicate(input=data)
+        except BaseException:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+            raise
+        if child.returncode:
+            raise SystemExit(child.returncode)
+
+
+def stop(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=os.environ.get("ZENTRALE_DEV_DB") or None,
+                        help="local SQLite template (default: ZENTRALE_DEV_DB or clean john.doe)")
+    parser.add_argument("--port", type=int, default=8080, help="loopback port (default: 8080)")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    address = f"127.0.0.1:{args.port}"
+    if not shutil.which("podman"):
+        sys.exit("Install Podman first.")
+    if os.getuid() == 0:
+        sys.exit("Run scripts/dev as a normal user with rootless Podman.")
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:
+        filename, data = seed(args.db)
+        endpoint, model, extra, key, data = model_config(filename, data)
+        if len(key) > 4000:
+            raise ValueError("invalid API key file size")
+        options = []
+        if endpoint:
+            options = ["--env", f"ZENTRALE_CHAT_URL={endpoint}", "--env", f"ZENTRALE_MODEL={model}",
+                       "--env", f"ZENTRALE_MODELS={extra}", "--env", "ZENTRALE_API_KEY_FILE=/data/model.key"]
+    except (OSError, ValueError, sqlite3.Error) as error:
+        parser.error(str(error))
+    os.chdir(ROOT)
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    for sig in signals:
+        signal.signal(sig, stop)
+    work = Path(tempfile.mkdtemp(dir=ROOT, prefix=".zentrale-dev-"))
+    pod = ["podman", "--root", str(work / "images"), "--runroot", str(work / "run"),
+           "--tmpdir", str(work / "tmp"), "--storage-driver", "overlay"]
+    name = work.name[1:]
+    try:
+        # Use the normal Dockerfile without persistent BuildKit cache mounts.
+        recipe = (ROOT / "Dockerfile").read_text()
+        recipe = re.sub(r"--mount=type=cache,\S+ ", "", recipe)
+        recipe = re.sub(r"(?m)^FROM (?:--platform=\$BUILDPLATFORM )?(rust|node|debian):",
+                        r"FROM docker.io/library/\1:", recipe)
+        file = work / "Containerfile"
+        file.write_text(recipe)
+        execute(pod + ["build", "--no-cache", "--layers=false", "--force-rm",
+                       "--jobs=3", "-t", IMAGE, "-f", str(file), "."])
+        print(f"Zentrale · http://{address} · Ctrl+C to discard", flush=True)
+        execute(pod + [
+            "run", "--rm", "-i", "--init", "--stop-timeout=2", "--name", name, "--pull=never", "--image-volume=ignore",
+            "--publish", f"{address}:8080", "--env", f"ZENTRALE_ORIGIN=http://{address}",
+            *options, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ulimit=core=0:0",
+            "--tmpfs", "/data:rw,mode=1777,noexec,nosuid,nodev,size=256m",
+            "--tmpfs", "/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m",
+            "--entrypoint", "/bin/sh", IMAGE, "-ec", """
+                umask 077
+                cd /data
+                dd iflag=fullblock bs=32 count=1 status=none of="$1.credentials.key"
+                dd iflag=fullblock bs=1 count="$2" status=none of=model.key
+                cat >"$1"
+                if [ "$1" = seed.sqlite ]; then
+                    zentrale -migrate-from /data/seed.sqlite -db /data/zentrale.sqlite >/dev/null
+                    rm seed.sqlite seed.sqlite.credentials.key
+                fi
+                exec zentrale -addr 0.0.0.0:8080 -db /data/zentrale.sqlite -frontend /app/frontend
+            """, "dev", filename, str(len(key)),
+        ], data[:32] + key + data[32:])
+    finally:
+        for sig in signals:
+            signal.signal(sig, signal.SIG_IGN)
+        # Subordinate UID files in overlay layers require the rootless user namespace.
+        subprocess.run(pod + ["rm", "--force", "--ignore", "--volumes", name],
+                       stdout=subprocess.DEVNULL)
+        subprocess.run(pod + ["unshare", "sh", "-ec", """
+            if mountpoint -q "$1/images/overlay"; then umount -R "$1/images/overlay"; fi
+            rm -rf -- "$1"
+        """, "cleanup", str(work)], check=True)
+        # Some Podman versions recreate lock files when unshare exits.
+        if work.exists():
+            shutil.rmtree(work)
+        print("Development container and private image storage removed.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

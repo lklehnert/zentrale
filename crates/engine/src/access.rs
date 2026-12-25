@@ -30,13 +30,29 @@ impl<'a> Repository<'a> {
             {
                 return Some(Self::Public(raw));
             }
-        } else if raw.starts_with("ssh://")
-            || (!raw.contains("://")
-                && raw
-                    .split_once(':')
-                    .is_some_and(|(host, path)| host.contains('@') && !path.is_empty()))
-        {
-            return Some(Self::Ssh(raw));
+        } else {
+            let (authority, path) = if let Some(ssh) = raw.strip_prefix("ssh://") {
+                ssh.split_once('/')?
+            } else {
+                let (host, path) = raw.split_once(':')?;
+                if !host.contains('@') || path.contains('@') {
+                    return None;
+                }
+                (host, path)
+            };
+            let (user, host) = authority.split_once('@').unwrap_or(("git", authority));
+            if !user.is_empty()
+                && !user.starts_with('-')
+                && user
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                && !host.is_empty()
+                && !host.starts_with('-')
+                && !host.contains(['@', '%', '/'])
+                && !path.trim_matches('/').is_empty()
+            {
+                return Some(Self::Ssh(raw));
+            }
         }
         None
     }
@@ -148,6 +164,11 @@ mod tests {
         assert!(repositories(&b, public, false, true).is_none());
         for url in [
             "file:///etc",
+            "ssh://git:password@example.org/repo",
+            "ssh://git%3Atoken@example.org/repo",
+            "ssh://git@",
+            "ssh://git@example.org/",
+            "ssh://git@bad@host/repo",
             "https://x:y@example.org/src",
             "https://example.org/src?token=x",
             "git@a:repo\nignore",

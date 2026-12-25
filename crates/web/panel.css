@@ -1,14 +1,14 @@
 :is(#panel, #terminal) {
   margin: auto;
   color-scheme: light;
-  color: #182924;
+  color: #212232;
   width: min(430px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   padding: clamp(18px, 5vw, 32px);
   background: white;
-  border: 1px solid #dce3df;
+  border: 1px solid #e6e6ee;
   border-radius: 14px;
-  box-shadow: 0 16px 70px #12382c1c;
+  box-shadow: 0 16px 70px #2621461c;
 }
 :is(#panel, #terminal):has(.preview) {
   width: min(940px, calc(100vw - 32px));
@@ -32,11 +32,11 @@
   white-space: pre-wrap;
   overflow: auto;
   padding: 14px;
-  background: #f3f6f5;
+  background: #f4f4f8;
   font: 14px/1.5 monospace;
 }
 :is(#panel, #terminal)::backdrop {
-  background: #10251c55;
+  background: #14132b44;
 }
 :is(#panel, #terminal) h1 {
   font-size: 22px;
@@ -58,7 +58,7 @@
 :is(#panel, #terminal) button:not(:where(.code-editor *)) {
   font: inherit;
   color: inherit;
-  border: 1px solid #c7d7d0;
+  border: 1px solid #d7d7e3;
   background: white;
   border-radius: 7px;
   padding: 10px 12px;
@@ -78,10 +78,10 @@
 }
 :is(#panel, #terminal) input[type="checkbox"]:not(:where(.code-editor *)) {
   margin-left: 12px;
-  accent-color: #006854;
+  accent-color: #5949cf;
 }
 :is(#panel, #terminal) :focus-visible:not(:where(.code-editor *)) {
-  outline: 2px solid #007b68;
+  outline: 2px solid #6653e5;
   outline-offset: 2px;
 }
 :is(#panel, #terminal) footer {
@@ -95,9 +95,9 @@
   font-size: 15px;
 }
 :is(#panel, #terminal) button[type="submit"]:not(:where(.code-editor *)) {
-  background: #006854;
+  background: #5949cf;
   color: white;
-  border-color: #006854;
+  border-color: #5949cf;
 }
 :is(#panel, #terminal) button:disabled:not(:where(.code-editor *)) {
   opacity: 0.6;
@@ -113,14 +113,14 @@
 
 html.dark #panel {
   color-scheme: dark;
-  color: #eef7f3;
-  background: #17241f;
-  border-color: #37594d;
+  color: #f2f2f7;
+  background: #23242c;
+  border-color: #32333e;
 }
 html.dark #panel :is(input, select, textarea, button[type="button"]):not(.code-editor *) {
-  background: #253b34;
-  color: #eef7f3;
-  border-color: #557266;
+  background: #292a34;
+  color: #f2f2f7;
+  border-color: #474957;
 }
 html.dark #panel #problem { color: #ffafac; }
 
@@ -147,7 +147,7 @@ html.dark #panel #problem { color: #ffafac; }
   border: 1px solid #fff9;
 }
 #panel button[aria-checked="true"]::after {
-  background: radial-gradient(circle at 1.15rem, #006854 .33rem, transparent .37rem) #c1fae1;
+  background: radial-gradient(circle at 1.15rem, #5949cf .33rem, transparent .37rem) #c1fae1;
 }
 
 #panel #feedback { color: #00745c; }
@@ -166,7 +166,7 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel [data-editor="provider"] label:not(fieldset label) { margin-block: 20px; }
 #panel [data-editor="provider"] fieldset { display:flex; flex-wrap:wrap; gap:.8rem; border:0; padding:0; margin:1rem 0; }
 #panel [data-editor="provider"] fieldset label { display:flex; align-items:center; min-height:44px; gap:.5rem; cursor:pointer; margin:0; }
-#panel input[type="radio"] { order:-1; accent-color:#006854; }
+#panel input[type="radio"] { order:-1; accent-color:#5949cf; }
 #panel label:has(input[name="input.restricted"]:not(:checked)) + label:has(textarea[name="input.models"]) { display:none; }
 #panel #advanced { min-height:44px; }
 #panel #advanced::after { content:" +"; }
@@ -234,7 +234,7 @@ html.dark #panel #feedback { color: #88dbbd; }
 .usage-report button { cursor: pointer; }
 .usage-report .filters label:has(select) { flex: 1 1 9rem; }
 .usage-report section .filters label { margin-left: auto; max-width: 15rem; }
-#panel .usage-report button[aria-pressed=true], .usage-report button[aria-pressed=true] { color: white; background: #006854; }
+#panel .usage-report button[aria-pressed=true], .usage-report button[aria-pressed=true] { color: white; background: #5949cf; }
 .usage-report section, .usage-report .totals > div { padding: 1rem; border: 1px solid var(--edge); border-radius: .8rem; position: relative; }
 .usage-report .totals > div { flex: 1 1 10rem; }
 .usage-report .totals dd { font-weight: 550; font-size: 1.25rem; }
@@ -281,13 +281,13 @@ html.dark #panel #feedback { color: #88dbbd; }
 }
 #results :is(span, small) {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 #results small {max-width:40%; opacity:.75; flex-shrink:0}
-#panel #results [role=option]:hover {background:#8096901c}
-#panel #results [role=option][data-focused] {background:#007c6326; box-shadow:inset 3px 0 #008269}
+#panel #results [role=option]:hover {background:#7966ef12}
+#panel #results [role=option][data-focused] {background:#7966ef20; box-shadow:inset 3px 0 #7966ef}
 
 .display-settings { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:12px; }
 .display-settings label {font-size:14px}
 .display-settings label:has(input) {grid-column:1/-1; display:flex; align-items:center; gap:10px; cursor:pointer}
-.display-settings input {accent-color:#007b68}
+.display-settings input {accent-color:#6653e5}
 .display-settings select {font:inherit; width:100%; display:block; min-height:42px; margin-top:5px; background:inherit; color:inherit; border:1px solid #879b93; border-radius:8px; padding:6px 12px}
 
 /* The document body is shared by the chat, attachments and workspace files. */

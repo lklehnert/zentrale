@@ -26,6 +26,7 @@ execFileSync("python3", [
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("project","shared","",sys.argv[6]))',
     'for key in ["one","two"]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent",key,"shared",sys.argv[7].replace("KEY",key)))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("inference_trace","trace","imported",sys.argv[8]))',
+    'for key, attrs in [("personal",{"ownerId":"initial-admin"}),("shared",{}),("jump",{"jumpHostOnly":True})]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("machine",key,"",__import__("json").dumps(dict(attrs,id=key,name=key))))',
     "db.commit()",
   ].join("\n"),
   old,
@@ -94,6 +95,14 @@ const provider = createServer(async (req, res) => {
     JSON.stringify({ choices: [{ delta: { content }, finish_reason }] }) +
     "\n\n";
   const last = input.messages.at(-1);
+  if (input.messages[0]?.content?.startsWith("Check the user's instruction")) {
+    const { instruction } = JSON.parse(last.content);
+    res.end(
+      delta(instruction.includes("Ablehnung") ? "DENY" : "ALLOW", "stop") +
+        "data: [DONE]\n\n",
+    );
+    return;
+  }
   const func = (name, args) => {
     const encoded = JSON.stringify(args);
     const id = "call-" + name;
@@ -120,7 +129,10 @@ const provider = createServer(async (req, res) => {
         "data: [DONE]\n\n",
     );
   };
-  if (last.content === "Nutze den Humanizer. Gib mir das Ergebnis als Datei.") {
+  if (
+    last.content === "Nutze den Humanizer. Gib mir das Ergebnis als Datei." ||
+    last.content === "Nutze den Humanizer. Ablehnung testen."
+  ) {
     return func("humanize_text", { texts: ["test passage"], network: true });
   }
   if (last.role === "tool" && last.tool_call_id === "call-humanize_text") {
@@ -261,6 +273,19 @@ try {
     name: "Browser Test",
     email: "browser@example.test",
   });
+  expect((await api("sidebar")).start).toEqual({
+    connected: true,
+    model: "fixture",
+  });
+  const draft = page.locator("#draft");
+  await expect(draft).toBeVisible();
+  await draft.fill("Ungesendeter Entwurf");
+  await page.mouse.click(100, 642);
+  await expect(draft).toBeHidden();
+  await page.mouse.click(100, 642);
+  await expect(draft).toBeVisible();
+  await expect(draft).toHaveValue("Ungesendeter Entwurf");
+  await draft.fill("");
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -299,6 +324,41 @@ try {
   const id = page.url().split("/").at(-1);
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
+  const placement = async (id) =>
+    (await api("placement", { id })).targets.map((t) => t.id);
+  expect(await placement(id)).toEqual(["personal", "shared"]);
+  await api("setConversationTarget", { id, target: "machine:personal" });
+  expect((await api("placement", { id })).agent.preferredTarget).toBe(
+    "machine:personal",
+  );
+  expect(
+    (await call("setConversationTarget", { id, target: "machine:jump" })).ok(),
+  ).toBe(false);
+  await api("setConversationTarget", { id, target: "" });
+  const ssh = "git@example.org:group/code.git",
+    https = "https://example.org/other.git";
+  const repo = (url, options = {}) =>
+    api("setConversationRepository", { id, url, ...options });
+  const sources = async () =>
+    (await api("repositories", { id })).agent.repositories;
+  await repo(ssh, { writable: true });
+  await repo(https);
+  expect(await sources()).toEqual([
+    { url: ssh, readOnly: false },
+    { url: https, readOnly: true },
+  ]);
+  expect(
+    (
+      await call("setConversationRepository", {
+        id,
+        url: https,
+        writable: true,
+      })
+    ).ok(),
+  ).toBe(false);
+  await repo(https, { remove: true });
+  expect(await sources()).toEqual([{ url: ssh, readOnly: false }]);
+  await repo(ssh, { remove: true });
   const primary = await keys(id);
   expect(primary.publicKey).toMatch(/^ssh-mldsa44-ed25519 [A-Za-z0-9+/=]+$/);
   expect(primary.compatiblePublicKey).toBe("");
@@ -373,7 +433,6 @@ try {
   expect((await chat()).conversationModels.approver.modelId).toBe(
     secondModel.modelId,
   );
-  const draft = page.locator("#draft");
   await expect(draft).toBeVisible();
   await draft.fill("meine erste Nachricht");
   await draft.press("Enter");
@@ -790,31 +849,38 @@ try {
       timeout: 13000,
     })
     .toBe("Brief.txt");
-  await expect.poll(() => requests.length).toBe(countTools + 4);
+  await expect.poll(() => requests.length).toBe(countTools + 5);
   const during = await chat();
   expect(during.agent.status).toBe("running");
   const delivered = during.messages[0];
   const activities = during.messages
-    .slice(0, 2)
+    .slice(0, 3)
     .reverse()
     .flatMap((m) => m.activities);
   expect(activities.map((a) => a.name)).toEqual([
+    "review",
     "humanize_text",
     "deliver_file",
   ]);
   expect(JSON.stringify(activities)).not.toContain("test passage");
   expect(JSON.stringify(activities)).not.toContain("Überarbeiteter Text");
   const calls = requests.slice(countTools);
-  expect(calls).toHaveLength(4);
+  expect(calls).toHaveLength(5);
   expect(calls[0].tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
     "humanize_text",
   ]);
-  expect(calls[1].model).toBe(secondModel.modelId);
-  expect(calls[1].messages.map((m) => m.role)).toEqual(["system", "user"]);
-  expect(calls[1].messages.at(-1).content).toBe("test passage");
+  expect(calls[1]).toMatchObject({
+    model: secondModel.modelId,
+    reasoning_effort: "low",
+  });
   expect(calls[1]).not.toHaveProperty("tools");
-  expect(calls[3].messages.at(-1).tool_call_id).toBe("call-deliver_file");
+  expect(JSON.stringify(calls[1])).not.toContain("test passage");
+  expect(calls[2].model).toBe(secondModel.modelId);
+  expect(calls[2].messages.map((m) => m.role)).toEqual(["system", "user"]);
+  expect(calls[2].messages.at(-1).content).toBe("test passage");
+  expect(calls[2]).not.toHaveProperty("tools");
+  expect(calls[4].messages.at(-1).tool_call_id).toBe("call-deliver_file");
   const deliveredUrl =
     "/attachments/" + id + "/" + delivered.attachments[0].id + "?download=1";
   expect(await (await context.request.get(deliveredUrl)).text()).toBe(
@@ -836,12 +902,12 @@ try {
   await expect
     .poll(async () => (await suspended()).messages.length, { timeout: 10000 })
     .toBe(4);
-  expect(requests.length).toBe(countTools + 6);
+  expect(requests.length).toBe(countTools + 7);
   expect(requests.at(-1).tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
   ]);
   expect(requests.at(-2)).toEqual(requests.at(-1));
-  expect(JSON.stringify(requests.slice(countTools + 4))).not.toContain(
+  expect(JSON.stringify(requests.slice(countTools + 5))).not.toContain(
     "nicht freigegeben",
   );
   const measured = await report();
@@ -854,6 +920,34 @@ try {
     }),
   ]);
   expect(JSON.stringify(measured)).not.toContain("hidden usage field");
+  const refusal = (await api("createConversation")).createConversation.id;
+  await api("setConversationModel", {
+    agentId: refusal,
+    role: "approver",
+    choice: { ...secondModel, reasoningLevel: "medium" },
+  });
+  const beforeReview = requests.length;
+  await api("submitInput", {
+    ...input,
+    agentId: refusal,
+    id: "deny",
+    text: "Nutze den Humanizer. Ablehnung testen.",
+  });
+  await expect
+    .poll(
+      async () =>
+        (await api("conversation", { id: refusal })).conversation.agent.status,
+    )
+    .toBe("error");
+  expect(requests.length).toBe(beforeReview + 2);
+  expect(requests.at(-1)).toMatchObject({
+    model: secondModel.modelId,
+    reasoning_effort: "medium",
+  });
+  expect(
+    (await api("conversation", { id: refusal })).conversation.messages[0]
+      .activities[0].content,
+  ).toBe("denied");
   await api("setHumanizer", { choice: {} });
   // This request exceeds curl's config line length limit.
   const length = 11 * 1024 * 1024;
@@ -967,12 +1061,19 @@ try {
       username: "bob",
       name: "Bob",
       role: "user",
-      monthlyTokenLimit: 0,
+      monthlyTokenLimit: 3000,
       monthlyCostLimit: 0,
     },
     password,
   });
   expect(other.saveUser.id).toBeTruthy();
+  const grant = (targets) =>
+    call("setTargetGrants", { id: other.saveUser.id, targets });
+  expect((await grant(["machine:shared"])).ok()).toBe(true);
+  expect((await grant(["machine:personal"])).ok()).toBe(false);
+  expect((await api("grants", { id: other.saveUser.id })).grants).toEqual([
+    "machine:shared",
+  ]);
   await api("setConversationShare", {
     id: "one",
     username: "bob",
@@ -1033,9 +1134,46 @@ try {
     defaults: { main: { ...secondModel, reasoningLevel: "low" } },
   });
   const personal = (await api("createConversation")).createConversation.id;
+  expect(await placement(personal)).toEqual(["shared"]);
+  expect(
+    (
+      await call("setConversationTarget", {
+        id: personal,
+        target: "machine:personal",
+      })
+    ).ok(),
+  ).toBe(false);
+  expect(
+    (await call("setConversationRepository", { id: "one", url: https })).ok(),
+  ).toBe(false);
   expect(
     (await api("conversationModels", { id: personal })).conversationModels.main,
   ).toMatchObject({ ...secondModel, reasoningLevel: "low" });
+  const countBefore = requests.length;
+  await api("submitInput", {
+    ...input,
+    id: "limited",
+    agentId: personal,
+    text: "Budgettest",
+  });
+  const limited = async () =>
+    (await api("conversation", { id: personal })).conversation;
+  await expect
+    .poll(async () => (await limited()).messages[0]?.role)
+    .toBe("assistant");
+  expect(requests.at(-1).max_completion_tokens).toBeGreaterThan(0);
+  expect(requests.at(-1).max_completion_tokens).toBeLessThan(3000);
+  await api("submitInput", {
+    ...input,
+    id: "over-budget",
+    agentId: personal,
+    text: "x".repeat(3500),
+  });
+  await expect
+    .poll(async () => (await limited()).agentInputs[0]?.status)
+    .toBe("blocked");
+  expect(requests.length).toBe(countBefore + 1);
+  expect((await limited()).agent.error).toContain("Tokenlimit");
   expect(errors).toEqual([]);
   console.log(
     "native migration, GPUI, sessions, streaming, retry, steering, restart and access checks passed",

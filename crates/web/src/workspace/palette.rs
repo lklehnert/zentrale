@@ -160,7 +160,9 @@ fn render(entries: &[Entry]) {
             group = append(&list, "div", "");
             group.set_attribute("role", "group").unwrap();
             group.set_attribute("aria-label", last).unwrap();
-            append(&group, "strong", last);
+            if entries.iter().any(|entry| entry.group != last) {
+                append(&group, "strong", last);
+            }
         }
         let button = Form::action(&group, "", &row.target);
         button.set_id(&format!("option-{i}"));
@@ -207,10 +209,24 @@ fn key(event: KeyboardEvent) {
     });
 }
 
-pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
-    let form = Form::new(tr("Befehlspalette"), tr("Öffnen"), "", json!({})).field(
+pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + 'static) {
+    let form = Form::new(
+        if include_chats {
+            tr("Befehlspalette")
+        } else {
+            tr("Aktionen")
+        },
+        tr("Öffnen"),
+        "",
+        json!({}),
+    )
+    .field(
         "filter",
-        tr("Aktionen und Unterhaltungen suchen"),
+        if include_chats {
+            tr("Aktionen und Unterhaltungen suchen")
+        } else {
+            tr("Suchen")
+        },
         "blank",
         "",
     );
@@ -251,6 +267,9 @@ pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
     };
     update(&Value::Null);
     let _ = search.focus();
+    if !include_chats {
+        return;
+    }
     element("feedback").set_text_content(Some(tr("Suche …")));
     crate::watch::subscribe(
         "conversationDirectory",

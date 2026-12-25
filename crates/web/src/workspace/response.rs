@@ -44,7 +44,7 @@ fn inline(block: &Block, confirmed: bool) -> InteractiveText {
         (
             range.clone(),
             HighlightStyle {
-                color: style.link.as_ref().map(|_| color(TEAL).into()),
+                color: style.link.as_ref().map(|_| color(ACCENT).into()),
                 underline: style.link.as_ref().map(|_| UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
@@ -73,7 +73,7 @@ fn select(label: &'static str, text: &str) -> impl IntoElement {
         .text_xs()
         .text_color(color(MUTED))
         .cursor_pointer()
-        .hover(|s| s.text_color(color(TEAL)).underline())
+        .hover(|s| s.text_color(color(ACCENT)).underline())
         .child(label)
         .on_click(move |_, _, _| {
             Form::new(label, tr("Schließen"), "", json!({}))
@@ -100,8 +100,17 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         .justify_between()
         .items_center()
         .text_xs()
-        .text_color(color(TEAL))
-        .child("Zentrale");
+        .text_color(color(INK))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(mark(22.))
+                .child("Zentrale"),
+        );
     if let Some(text) = source {
         header = header.child(select(tr("Text auswählen"), text));
     }
@@ -111,8 +120,9 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         .w_full()
         .min_w_0()
         .flex_shrink_0()
-        .p_4()
-        .gap_2()
+        .py_3()
+        .px_1()
+        .gap_3()
         .child(header);
     for (i, b) in blocks.iter().enumerate() {
         let mut row = div()
@@ -177,7 +187,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
             if b.quote {
                 row = row
                     .border_l_2()
-                    .border_color(color(TEAL))
+                    .border_color(color(ACCENT))
                     .pl_3()
                     .text_color(color(MUTED));
             }

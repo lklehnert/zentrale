@@ -11,6 +11,21 @@ pub const REPORT: &str = concat!(
     include_str!("usage/report.sql")
 );
 
+pub const MONTH: &str = concat!(
+    "WITH usage_window AS (
+        SELECT id,parent_id,data,created_at FROM usage_ledger
+        WHERE kind='usage' AND created_at>=date('now','start of month')
+            AND created_at<date('now','start of month','+1 month')
+    ), attributed AS (",
+    include_str!("usage/attributed.sql"),
+    ")
+    SELECT coalesce(sum((data->>'inputTokens')+(data->>'outputTokens')),0),
+           coalesce(sum(data->>'realCost'),0),
+           count(*) FILTER(WHERE NOT coalesce(data->>'tokensKnown',false) OR data->>'inputTokens' IS NULL OR data->>'outputTokens' IS NULL)>0,
+           count(*) FILTER(WHERE NOT coalesce(data->>'costKnown',false) OR data->>'realCost' IS NULL)>0
+    FROM attributed WHERE user_id=:owner"
+);
+
 const MILLION: f64 = 1_000_000.0;
 
 #[derive(Clone, Copy, Default)]

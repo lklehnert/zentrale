@@ -133,9 +133,28 @@ impl Activity {
     }
 }
 
+#[derive(PartialEq)]
+pub struct Grant {
+    pub model: String,
+    pub reviewer: String,
+    pub effort: String,
+    pub instruction: String,
+}
+
+impl Activity {
+    pub fn review(grant: &Grant, allowed: bool) -> Self {
+        let summary = json!({"name":"review","arguments":json!({"tool":HUMANIZE,"model":grant.reviewer}).to_string(),
+            "content":if allowed {"approved"} else {"denied"}});
+        Self {
+            summary,
+            file: None,
+        }
+    }
+}
+
 /// A chat transcript, tool result, imported goal or queued input cannot
 /// authorize a new transfer. Read the owner's active receipts newest first.
-pub fn permitted(db: &Connection, a: &Value) -> Result<Option<String>> {
+pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
     let choice = models::selected(db, models::HUMANIZER)?;
     if !choice["modelId"].is_string() {
         return Ok(None);
@@ -148,8 +167,21 @@ pub fn permitted(db: &Connection, a: &Value) -> Result<Option<String>> {
     for raw in q.query_map([text(a, "id"), text(a, "chatOwnerId")], |r| {
         r.get::<_, String>(0)
     })? {
-        match humanizer::decide(&raw?, "prompt", "", "Permission refused") {
-            Decision::Allow => return Ok(Some(text(&choice, "modelId").into())),
+        let instruction = raw?;
+        match humanizer::decide(&instruction, "prompt", "", "Permission refused") {
+            Decision::Allow => {
+                let review = &models::current(db, a)?["approver"];
+                models::available(
+                    db,
+                    &json!({"providerId":"native","modelId":review["modelId"],"nativeEndpoint":a["nativeEndpoint"]}),
+                )?;
+                return Ok(Some(Arc::new(Grant {
+                    model: text(&choice, "modelId").into(),
+                    reviewer: text(review, "modelId").into(),
+                    effort: text(review, "reasoningLevel").into(),
+                    instruction,
+                })));
+            }
             Decision::Withhold => break,
             _ => (),
         }

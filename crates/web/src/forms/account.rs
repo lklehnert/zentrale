@@ -152,7 +152,12 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
     };
     let query = if setup { SETUP } else { LOGIN };
     let mut form = Form::new(title, label("Anmelden"), query, json!({}))
-        .field("username", label("Benutzername"), "username", "admin")
+        .field(
+            "username",
+            label("Benutzername"),
+            "username",
+            if setup { "admin" } else { "" },
+        )
         .field(
             "password",
             label("Passwort"),
@@ -217,7 +222,7 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
     if setup {
         step(false);
     } else {
-        let _ = field("password").focus();
+        let _ = field("username").focus();
     }
 }
 

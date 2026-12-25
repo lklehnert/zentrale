@@ -122,14 +122,14 @@ impl Target {
             });
             Form::new(tr("Git-Quelle entfernen"),tr("Entfernen"),query,args)
                 .select("url",tr("Quelle"),options,&Value::Null)
-                .note(tr("Lokale Dateien bleiben erhalten. Einen hinterlegten öffentlichen Schlüssel kannst du beim Git-Anbieter löschen."))
+                .note(tr("Entfernt die Adresse aus diesem Chat. Hinterlegte Schlüssel musst du beim Git-Anbieter löschen."))
         } else {
             let target = self.clone();
             Form::new(tr("Git-Quelle hinzufügen"),tr("Speichern"),query,args)
                 .field("url",tr("SSH-Adresse oder öffentliche HTTPS-Adresse"),"text",url)
                 .secondary(tr("Git-Konto durchsuchen"),move||target.clone().accounts())
                 .check("writable",tr("Push über SSH erlauben"),false)
-                .note(tr("Für SSH hinterlege den öffentlichen Schlüssel aus /ssh beim Git-Anbieter. Jede Unterhaltung hat einen eigenen Schlüssel."))
+                .note(tr("Speichert die Adresse und die Berechtigung. Der automatische Checkout ist noch nicht verfügbar."))
         };
         form.show(move|data|if let Self::Private(send)=&self{
             send(json!({"type":"repository","text":data["url"],"remove":data["remove"],"writable":data["writable"]}));

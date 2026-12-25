@@ -94,8 +94,7 @@ The configured default is available until the first release policy is
 saved. Administrators can select models from this endpoint's configured
 catalog. A release applies to every supported reasoning level. A personal
 default may only use a released model. The reviewer preference follows the
-conversation model at low effort unless overridden. The actual agent tool
-reviewer is still pending integration. Every account can change its personal
+conversation model at low effort unless overridden. The Humanizer uses this reviewer. Every account can change its personal
 defaults in Settings.
 
 Removing a model from the release list interrupts active requests. The queue
@@ -113,8 +112,14 @@ It records no request or reply text in the ledger.
 Deleting a conversation removes its link to these totals. Private and side
 sessions leave no usage entries. Missing counts and prices are marked as
 unknown. Imported prices remain visible. Providers may bill interrupted
-requests, so these totals cannot replace a provider invoice. Accounts with
-monthly limits stay blocked until budget enforcement is available.
+requests, so these totals cannot replace a provider invoice. Regular chats reserve monthly headroom across concurrent requests. The server
+estimates input tokens from request bytes, caps output, then settles known
+usage after each successful call. Set `ZENTRALE_MODEL_RATES` to a JSON object
+such as `{"model-id":{"input":1.0,"output":2.0,"cached":0.5}}` in USD per
+million tokens. The cached price defaults to the input price. A cost limit
+requires known rates. Missing monthly usage blocks further limited requests.
+Private and side sessions remain unavailable to accounts with monthly limits
+because these sessions have no persistent usage ledger.
 
 ## Model tools
 
@@ -127,8 +132,8 @@ Side questions have no tools.
 
 Administrators can select a released Chat Completions model for the Humanizer
 in Settings. Only an explicit instruction in the owner's active input enables
-`humanize_text` in a regular chat. Only the supplied passages go to the
-rewrite model. Its requests inherit the conversation's network route.
+`humanize_text` in a regular chat. The reviewer checks the active instruction and passage counts and sizes.
+Only an explicit ALLOW sends the supplied passages to the rewrite model. Its requests inherit the conversation's network route.
 Activities contain a passage count. No model is selected by default.
 This integration does not deploy a GPU or invoke a hosted Modal function.
 
@@ -160,7 +165,10 @@ ECDSA P-521 key for older hosts on request. Only the owner can retrieve
 the public keys. Regular chats keep their encrypted keys across restarts.
 Branches get independent identities. Expiry and deletion remove the stored
 keys. A private socket keeps its own keys in memory until it closes.
-Granting a public key access on a Git host does not yet start a checkout.
+Owners can add and remove sources with `/add-repo` and `/remove-repo`.
+Only SSH sources can request write access. The `/machine` picker stores a
+preference among personal and granted machines and pools. Neither selection
+starts a remote session or a checkout yet.
 
 ## Coverage
 
@@ -184,7 +192,7 @@ confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
 Private VMs, managed providers and TEE sessions, hosted GPU jobs, repository
-and remote machine operations, external services, billing and budget limits still need
+and remote machine operations, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

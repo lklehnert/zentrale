@@ -25,83 +25,6 @@ pub(super) fn inspect(title: &str, body: &str) {
 }
 
 impl Workspace {
-    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut bar = div()
-            .id("conversation-actions")
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .bg(color(SURFACE))
-            .max_h(px(185.))
-            .overflow_y_scroll();
-        if let Some(agent) = &self.chat.agent {
-            bar = bar
-                .child(button(tr("Zweige"), false, cx, Self::branches))
-                .child(button(tr("Aufträge"), false, cx, Self::jobs))
-                .child(button(tr("Verbrauch"), false, cx, Self::usage))
-                .child(button(tr("Als HTML exportieren"), false, cx, Self::export));
-            if self.has_status() {
-                bar = bar.child(button(tr("Aktueller Stand"), false, cx, Self::status));
-            }
-            if !agent.approver_id.is_empty() && agent.role == "main" {
-                let id = agent.approver_id.clone();
-                bar = bar.child(button(tr("Freigabeprüfungen"), false, cx, move |_| {
-                    open(&id)
-                }));
-            }
-            if agent.role == "approver" && !agent.parent_id.is_empty() {
-                let id = agent.parent_id.clone();
-                bar = bar.child(button(tr("Zur Unterhaltung"), false, cx, move |_| {
-                    open(&id)
-                }));
-            }
-            if !self.chat.archived
-                && agent.role != "approver"
-                && (self.chat.permission == "reader" || agent.role != "main")
-            {
-                bar = bar.child(button(tr("Git-Änderungen"), false, cx, Self::review));
-            }
-            if self.chat.can_write() && agent.role == "main" {
-                bar = bar
-                    .child(button(tr("Umbenennen"), false, cx, Self::rename))
-                    .child(button(tr("Modell"), false, cx, |this| this.model("main")));
-                if agent.project_id.is_empty() {
-                    bar = bar.child(button(
-                        if agent.chat_pinned {
-                            tr("Loslösen")
-                        } else {
-                            tr("Anheften")
-                        },
-                        false,
-                        cx,
-                        Self::pin,
-                    ));
-                } else {
-                    bar = bar.child(button(tr("Prüfmodell"), false, cx, |this| {
-                        this.model("approver")
-                    }));
-                }
-                bar = bar.child(button(tr("Löschen"), false, cx, Self::remove_conversation));
-            }
-        }
-        if let Some(agent) = &self.chat.agent
-            && !agent.project_id.is_empty()
-            && !self.chat.archived
-            && self.chat.permission == "owner"
-        {
-            let id = agent.project_id.clone();
-            let name = self.chat.workspace_name.clone();
-            bar = bar
-                .child(button(tr("Teilen"), false, cx, Self::share))
-                .child(button(tr("Archivieren"), false, cx, move |_| {
-                    sharing::archive(&id, &name, false)
-                }));
-        }
-        bar
-    }
-
     pub(super) fn rename(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
@@ -115,11 +38,10 @@ impl Workspace {
                 "setConversationPinned",
                 json!({"id":agent.id,"pinned":!agent.chat_pinned}),
             );
-            self.actions = false;
         }
     }
 
-    fn remove_conversation(&mut self) {
+    pub(super) fn remove_conversation(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };
@@ -169,7 +91,7 @@ impl Workspace {
         form.show(move |result| open(text(&result["branchConversation"], "id")));
     }
 
-    fn branches(&mut self) {
+    pub(super) fn branches(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };

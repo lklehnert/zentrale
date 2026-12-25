@@ -28,6 +28,13 @@ impl Workspace {
                 return commands;
             }
         } else {
+            if self.route == Route::Home {
+                commands.push(Command(
+                    "/model",
+                    tr("Modell wählen"),
+                    Self::choose_home_model,
+                ));
+            }
             if self.has_status() {
                 commands.push(Command("/status", tr("Aktueller Stand"), Self::status));
             }
@@ -139,6 +146,41 @@ impl Workspace {
 
     fn quick_actions(&self) -> Vec<Command> {
         let mut options = self.choices();
+        if let Some(a) = self.chat.agent.as_ref().filter(|_| self.private.is_none()) {
+            options.push(Command("branches", tr("Zweige"), Self::branches));
+            if !self.chat.can_write() || self.chat.imported || a.role != "main" {
+                options.extend([
+                    Command("jobs", tr("Aufträge"), Self::jobs),
+                    Command("usage", tr("Verbrauch"), Self::usage),
+                ]);
+                if !self.chat.imported {
+                    options.push(Command("export", tr("Als HTML exportieren"), Self::export));
+                }
+                if !self.chat.archived && a.role != "approver" {
+                    options.push(Command("diff", tr("Git-Änderungen"), Self::review));
+                }
+            }
+            if !a.approver_id.is_empty() && a.role == "main" {
+                options.push(Command("review", tr("Freigabeprüfungen"), |w| {
+                    w.related_chat(true)
+                }));
+            }
+            if !a.parent_id.is_empty() && a.role == "approver" {
+                options.push(Command("parent", tr("Zur Unterhaltung"), |w| {
+                    w.related_chat(false)
+                }));
+            }
+            if !a.project_id.is_empty() && !self.chat.archived && self.chat.permission == "owner" {
+                options.push(Command("archive", tr("Archivieren"), |w| {
+                    if let Some(a) = &w.chat.agent {
+                        sharing::archive(&a.project_id, &w.chat.workspace_name, false)
+                    }
+                }));
+            }
+            if self.chat.can_write() && a.role == "main" {
+                options.push(Command("delete", tr("Löschen"), Self::remove_conversation));
+            }
+        }
         options.push(Command("new-chat", tr("Neue Unterhaltung"), Self::new_chat));
         if self.private.is_none() {
             options.push(Command("private", tr("Privater Chat"), Self::start_private));
@@ -146,14 +188,42 @@ impl Workspace {
         options
     }
 
+    fn related_chat(&mut self, reviewer: bool) {
+        if let Some(a) = &self.chat.agent {
+            let id = if reviewer {
+                &a.approver_id
+            } else {
+                &a.parent_id
+            };
+            if valid_id(id) {
+                self.select_chat(&Route::Chat(id.clone()).path())
+            }
+        }
+    }
+
     pub(super) fn directory(&mut self) {
+        self.palette(true);
+    }
+
+    pub(super) fn conversation_actions(&mut self) {
+        self.palette(false);
+    }
+
+    fn palette(&self, include_chats: bool) {
         let actions: Vec<_> = self
             .quick_actions()
             .into_iter()
+            .filter(|command| {
+                include_chats
+                    || !matches!(
+                        command.0,
+                        "private" | "new-chat" | "/appearance" | "/new" | "/report"
+                    )
+            })
             .map(|Command(id, label, _)| json!({"id":id,"label":label}))
             .collect();
         let notify = self.web.notify.clone().unwrap();
-        palette::open(json!({"commands":actions}), move |key| {
+        palette::open(json!({"commands":actions}), include_chats, move |key| {
             notify(Event::QuickAction(key))
         });
     }
@@ -167,7 +237,7 @@ impl Workspace {
         // shortcut must not clear an unrelated draft.
         if let Some(Command(_, _, run)) = self.quick_actions().into_iter().find(|c| c.0 == key) {
             self.menu = false;
-            self.actions = false;
+            self.settings_open = false;
             self.error = None;
             run(self)
         }
@@ -193,7 +263,7 @@ impl Workspace {
                         .px_3()
                         .cursor_pointer()
                         .hover(|style| style.bg(color(TINT)))
-                        .child(div().w(px(110.)).text_color(color(TEAL)).child(key))
+                        .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
                         .child(label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.execute(run);
@@ -248,7 +318,6 @@ impl Workspace {
         self.web.clear(&target, &text);
         self.command.clear();
         self.error = None;
-        self.actions = false;
         run(self);
     }
 
@@ -278,8 +347,16 @@ impl Workspace {
             if options.len() == 1 {
                 form = form.note(tr("Für dein Konto ist keine weitere Maschine verfügbar."));
             }
-            form.select("target",tr("Code ausführen auf"),options,&data["agent"]["executionTarget"])
-                .note(tr("Jede Auswahl hat ein eigenes Arbeitsverzeichnis. Beim Wechsel bleiben Dateien am bisherigen Ort.")).save();
+            form.select(
+                "target",
+                tr("Bevorzugtes Ziel"),
+                options,
+                &data["agent"]["preferredTarget"],
+            )
+            .note(tr(
+                "Die Auswahl speichert das Ziel. Sie startet noch keine Remote-Sitzung.",
+            ))
+            .save();
         });
     }
 

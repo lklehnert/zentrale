@@ -58,7 +58,7 @@ pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<
         return Err("unbound imported models use the reserved provider ID native".into());
     }
     if !list.is_empty() {
-        let provider = json!({"id":"native","name":"Chat Completions","kind":"openai","authMode":"api",
+        let provider = json!({"id":"native","name":runner.provider_name(),"kind":"openai","authMode":"api",
             "defaultModel":runner.model(),"nativeEndpoint":runner.destination()});
         tx.execute(
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider','native',?)",
@@ -179,14 +179,43 @@ pub fn available(db: &Connection, agent: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Resolve the same default as create() before the first message is sent.
+pub fn start(db: &Connection, user: &str) -> Result<Value> {
+    let endpoint: Option<String> = db
+        .query_row(
+            "SELECT data->>'nativeEndpoint' FROM model_catalog
+        WHERE kind='provider' AND id='native' AND data->>'nativeEndpoint' IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(endpoint) = endpoint else {
+        return Ok(json!({"connected":false}));
+    };
+    let mut agent = json!({"providerId":"native","nativeEndpoint":endpoint});
+    defaults(db, user, &mut agent, &Value::Null)?;
+    Ok(json!({"connected":true,"model":agent["modelId"]}))
+}
+
 pub fn released(db: &Connection) -> Result<Vec<Value>> {
     let config = policy(db)?;
+    let Some(provider) = providers(db)?.pop() else {
+        return Ok(Vec::new());
+    };
+    let installed: std::collections::HashSet<String> = db
+        .prepare("SELECT model_id FROM discovered_models WHERE provider_id='native'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(config["presets"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| m["providerId"] == "native")
-        .map(|m| describe(text(m, "modelId"), text(m, "reasoningLevel"), false))
+        .filter(|m| m["providerId"] == "native" && installed.contains(text(m, "modelId")))
+        .map(|m| {
+            let mut item = describe(text(m, "modelId"), text(m, "reasoningLevel"), false);
+            item["providerName"] = provider["name"].clone();
+            item
+        })
         .collect())
 }
 

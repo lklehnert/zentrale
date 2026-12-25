@@ -100,7 +100,7 @@ impl Drop for SideChat {
     }
 }
 
-fn draft() -> HtmlTextAreaElement {
+pub(super) fn draft() -> HtmlTextAreaElement {
     window()
         .document()
         .unwrap()
@@ -144,7 +144,6 @@ impl Workspace {
             Ok(side) => {
                 self.side = Some(side);
                 self.side_scroll = ScrollHandle::default();
-                self.actions = false;
                 let input = draft();
                 input.set_hidden(false);
                 let notify = self.web.notify.clone().unwrap();

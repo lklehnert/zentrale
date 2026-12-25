@@ -103,6 +103,7 @@ impl Item {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Index {
+    pub start: serde_json::Value,
     pub chats: Vec<Item>,
 }
 

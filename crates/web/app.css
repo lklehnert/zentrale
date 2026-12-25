@@ -8,8 +8,8 @@ body {
   margin: 0;
   height: 100dvh;
   overflow: hidden;
-  background: #fcfcfa;
-  color: #182924;
+  background: #fff;
+  color: #212232;
   font:
     16px system-ui,
     sans-serif;
@@ -20,7 +20,7 @@ body {
   text-align: center;
 }
 a {
-  color: #006a58;
+  color: #5949cf;
 }
 #draft,
 #side-draft {
@@ -31,7 +31,7 @@ a {
   resize: none;
   font: inherit;
   line-height: 23px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   outline: 0;
   border: 0;
   color: inherit;
@@ -40,28 +40,36 @@ a {
 #side-draft {
   right: 112px;
 }
-#draft:focus,
-#side-draft:focus {
-  box-shadow: inset 0 -2px #007b68;
+#draft, #side-draft { caret-color: #7966ef; }
+#draft {
+  field-sizing: content;
+  height: auto;
+  min-height: 35px;
+  max-height: 58px;
+  transform: translateY(50%);
 }
+#draft::placeholder { color: #777989; }
+#draft:focus-visible { outline: none; }
+#side-draft:focus-visible { box-shadow: inset 0 -2px #6653e5; }
+
 
 body.login #startup {
   display: none;
 }
 body.login {
-  background: #eff5f1;
+  background: #f7f7fc;
 }
-body.login dialog::backdrop {
+body.login #panel::backdrop {
   background: transparent;
 }
 
 .activity { overflow: auto; font-size: 14px; user-select: text; }
-.activity details { border-top: 1px solid #dce5e0; padding: 12px 0; }
+.activity details { border-top: 1px solid #e6e6ee; padding: 12px 0; }
 .activity summary { font-weight: 550; cursor: pointer; }
 .activity pre {
   overflow: auto;
   padding: 12px;
-  background: #f3f6f5;
+  background: #f4f4f8;
   white-space: pre-wrap;
   font: 13px/1.55 monospace;
   border-radius: 6px;
@@ -72,14 +80,14 @@ body.login dialog::backdrop {
   grid-template-columns: 1fr auto;
   gap: 8px;
   padding: 16px;
-  background: #f3f6f5;
+  background: #f4f4f8;
   border-radius: 10px;
 }
 .activity dd { text-align: right; font-variant-numeric: tabular-nums; }
 .activity h2 { font-size: 14px; margin: 20px 0 8px; }
 
-html.dark body, html.dark body dialog { color-scheme: dark; background: #17241f; color: #eef7f3; }
-html.dark body a { color: #8de1c7; }
+html.dark body, html.dark body dialog { color-scheme: dark; background: #23242c; color: #f2f2f7; }
+html.dark body a { color: #b7adff; }
 html.dark body #problem { color: #ffafac; }
 
 #terminal[open] {
@@ -98,6 +106,24 @@ html.dark body #problem { color: #ffafac; }
 
 #login-display {display:none}
 body.login #login-display {display:flex;justify-content:flex-end;padding:12px}
-html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#22362d}
-html.dark #panel a {color:#8de1c7}
-html.dark :is(#draft,#side-draft)::placeholder {color:#b0c3ba}
+html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a34}
+html.dark #panel a {color:#b7adff}
+html.dark :is(#draft,#side-draft)::placeholder {color:#adafc2}
+
+body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }
+body.login #panel { border-radius: 22px; padding: clamp(24px, 5vw, 38px); }
+body.login #panel::before {
+  content: "Zentrale";
+  display: block;
+  background: url(./brand.svg) left center / 32px no-repeat;
+  padding-left: 40px;
+  margin-bottom: 30px;
+  line-height: 34px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -.5px;
+}
+body.login #panel h1 { font-size: 25px; letter-spacing: -.7px; font-weight: 650; }
+body.login #apply { width: 100%; padding: 13px; font-weight: 600; border-radius: 10px; }
+body.login #controls input { padding: 12px; border-radius: 10px; }
+html.dark body.login { background: #17181d; }

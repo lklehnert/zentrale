@@ -124,14 +124,33 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
     if let Some((label, value)) = default {
         choices.push((label.to_owned(), value));
     }
-    for model in rows(data, "choices") {
+    let models = rows(data, "choices");
+    let single_provider = models.first().filter(|first| {
+        models
+            .iter()
+            .all(|m| m["providerId"] == first["providerId"])
+    });
+    for model in models {
         choices.push((
-            describe(model),
+            if single_provider.is_some() {
+                text(model, "modelId").to_owned()
+            } else {
+                describe(model)
+            },
             json!({"modelId":model["modelId"],"providerId":model["providerId"]}),
         ));
     }
     let search = choices.len() > 6;
     let form = form.select("choice", tr("Modell"), choices, &data["choice"]);
+    let form = if let Some(provider) = single_provider {
+        form.note(&format!(
+            "{} · {}",
+            text(provider, "providerName"),
+            trust(text(provider, "providerKind")).0
+        ))
+    } else {
+        form
+    };
     if search {
         form.searchable("choice", tr("Modelle suchen"))
     } else {
@@ -269,7 +288,7 @@ pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
         return (tr("TEE bis zum Gateway"), (0x74531b, 0xffdb92));
     }
     if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
-        (tr("TEE-Prüfung erforderlich"), TEAL)
+        (tr("TEE-Prüfung erforderlich"), ACCENT)
     } else {
         (tr("Kein TEE-Nachweis"), (0x9b4424, 0xffac99))
     }
