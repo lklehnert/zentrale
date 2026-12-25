@@ -27,25 +27,11 @@ export class API {
   readonly responses = new LiveResponses();
   readonly reasoning = new LiveResponses();
 
-  readonly inputs = new InputDelivery(
-    async (query, variables) => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 15000);
-
-      try {
-        return await this.query(query, variables, controller.signal, true);
-      } catch (error) {
-        if (controller.signal.aborted) {
-          this.connection.reportFailure();
-          throw new ConnectionError(error);
-        }
-        throw error;
-      } finally {
-        clearTimeout(timeout);
-      }
-    },
-    () => this.invalidateQueries(),
-  );
+  readonly inputs = new InputDelivery((event) => {
+    if (event === "signIn") this.expireSession();
+    if (event === "offline") this.connection.reportFailure();
+    if (event === "accepted") this.invalidateQueries();
+  });
 
   readonly connection = new ConnectionMonitor(
     async () => {
@@ -314,7 +300,9 @@ export class API {
     file: File,
     signal: AbortSignal,
   ) {
-    return this.request(() => uploadAttachment(agentId, id, file, signal));
+    return this.request(() =>
+      uploadAttachment(agentId, id, file, signal, this.inputs.account),
+    );
   }
 
   // Non-GraphQL callers share session handling without retrying the operation.

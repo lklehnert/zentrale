@@ -4,6 +4,7 @@ use crate::attachments::{self, valid_id};
 
 pub const MAX_TEXT: usize = 100_000;
 pub const CAPACITY: usize = 100;
+pub const RETRY_SECONDS: [u32; 6] = [1, 5, 10, 30, 90, 300];
 
 pub fn admit(id: &str, mode: &str, text: &str, files: usize) -> Result<&'static str, &'static str> {
     if !valid_id(id) || text.len() > MAX_TEXT || (files == 0 && text.trim().is_empty()) {

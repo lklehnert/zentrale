@@ -66,6 +66,7 @@ export async function uploadAttachment(
   id: string,
   file: File,
   signal: AbortSignal,
+  account: string,
 ): Promise<Attachment> {
   const response = await fetch(
     `${attachmentPath(agentId, id)}?name=${encodeURIComponent(file.name)}`,
@@ -73,7 +74,10 @@ export async function uploadAttachment(
       method: "POST",
       credentials: "same-origin",
       redirect: "error",
-      headers: { "Content-Type": file.type || "application/octet-stream" },
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        ...(account && { "X-Zentrale-Account": account }),
+      },
       body: file,
       signal,
     },

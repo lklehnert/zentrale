@@ -69,9 +69,7 @@ const CHAT: &str = transcript!(
 const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
 const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
     answerQuestion(id:$id,answer:$text,status:$status)}";
-const SUBMIT: &str =
-    "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!,$attachmentIds:[String!]){
-    submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode,attachmentIds:$attachmentIds){id}}";
+use crate::outbox::{Outbox, SUBMIT, Status, Update};
 const STOP: &str =
     "mutation($agentId:String!,$goalId:String){stopAgent(agentId:$agentId,goalId:$goalId)}";
 const RESUME: &str =
@@ -111,7 +109,7 @@ struct Workspace {
     error: Option<String>,
     offline: bool,
     pending: Option<Value>,
-    receipts: HashMap<String, Value>,
+    outbox: Outbox,
     uploads: HashMap<String, Vec<Upload>>,
     web: Browser,
     generation: u64,
@@ -170,6 +168,7 @@ impl Workspace {
             Event::Connected => {
                 self.offline = false;
                 self.web.connected();
+                self.outbox.flush();
                 self.web.send(
                     json!({"type":"subscribe","requestId":"index","query":INDEX,"variables":{}}),
                 );
@@ -229,6 +228,17 @@ impl Workspace {
                         }
                         let opening = self.chat.agent.is_none()
                             && chat.agent.as_ref().is_some_and(|a| a.role == "approver");
+                        if let Some(agent) = &chat.agent {
+                            self.outbox.acknowledge(
+                                &agent.id,
+                                chat.agent_inputs.iter().map(|m| m.id.clone()).chain(
+                                    chat.messages
+                                        .iter()
+                                        .filter(|m| m.role == "user")
+                                        .map(|m| m.id.clone()),
+                                ),
+                            );
+                        }
                         self.chat.replace_recent(chat);
                         self.refresh_status();
                         if opening {
@@ -320,20 +330,33 @@ impl Workspace {
                 );
                 self.error = None;
             }
+            Event::Delivery(update) => match update {
+                Update::SignIn => {
+                    let _ = crate::browser::window().location().reload();
+                }
+                Update::Accepted => self.scroll.scroll_to_bottom(),
+                Update::Offline | Update::Changed => {}
+            },
+            Event::Uploaded(result) => {
+                let args = self.pending.take().unwrap_or_default();
+                let files = result?;
+                if let (Some(owner), Some(text), Some(mode)) = (
+                    args["agentId"].as_str(),
+                    args["text"].as_str(),
+                    args["mode"].as_str(),
+                ) {
+                    self.outbox.send(owner, text, mode, files)?;
+                    self.web.clear(owner, text);
+                    self.uploads.remove(owner);
+                    self.scroll.scroll_to_bottom();
+                }
+            }
             Event::Finished(result) => {
                 let args = self.pending.take().unwrap_or_default();
                 let result = result?;
                 self.error = None;
                 if let Some(id) = result["createConversation"]["id"].as_str() {
                     navigate(&Route::Chat(id.into()).path());
-                } else if let Some(id) = result["submitInput"]["id"].as_str()
-                    && args["id"] == id
-                    && let Some(owner) = args["agentId"].as_str()
-                {
-                    self.web
-                        .clear(owner, args["text"].as_str().unwrap_or_default());
-                    self.receipts.remove(owner);
-                    self.uploads.remove(owner);
                 } else if result["answerQuestion"] == true
                     && let Some(id) = args["id"].as_str()
                 {
@@ -362,16 +385,7 @@ impl Workspace {
         }
         self.pending = Some(args.clone());
         self.error = None;
-        let files = if query == SUBMIT {
-            args["agentId"]
-                .as_str()
-                .and_then(|owner| self.uploads.get(owner))
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        self.web.mutate(query, args, files);
+        self.web.mutate(query, args);
     }
 
     fn compose(&mut self, queue: bool) {
@@ -396,39 +410,28 @@ impl Workspace {
             return;
         }
         let mode = if queue { "queue" } else { "steer" };
-        let ids: Vec<_> = self
-            .uploads
-            .get(owner)
-            .into_iter()
-            .flatten()
-            .map(|f| &f.id)
-            .collect();
-        if text.trim().is_empty() && ids.is_empty() {
+        let files = self.uploads.get(owner).cloned().unwrap_or_default();
+        if text.trim().is_empty() && files.is_empty() {
             return;
         }
-        let ids = json!(ids);
-        let receipt = self.receipts.entry(owner.into()).or_default();
-        if receipt["text"] != text || receipt["mode"] != mode || receipt["attachmentIds"] != ids {
-            let id = match receipt_id() {
-                Ok(id) => id,
-                Err(e) => {
-                    self.error = Some(e);
-                    return;
+        self.error = None;
+        if files.is_empty() {
+            match self.outbox.send(owner, &text, mode, Vec::new()) {
+                Ok(()) => {
+                    let owner = owner.to_owned();
+                    self.web.clear(&owner, &text);
+                    self.scroll.scroll_to_bottom();
                 }
-            };
-            if let Err(message) = zentrale_engine::receipt::admit(
-                &id,
-                mode,
-                &text,
-                ids.as_array().map_or(0, Vec::len),
-            ) {
-                self.error = Some(message.to_owned());
-                return;
+                Err(message) => self.error = Some(message),
             }
-            *receipt = json!({"id":id,"text":text,"agentId":owner,"mode":mode,"attachmentIds":ids});
+        } else {
+            self.pending = Some(json!({"agentId":owner,"text":text,"mode":mode}));
+            self.web.prepare(
+                owner.into(),
+                self.account["id"].as_str().unwrap_or_default().into(),
+                files,
+            );
         }
-        let args = receipt.clone();
-        self.request(SUBMIT, args);
     }
 
     fn older(&mut self) {
@@ -1154,6 +1157,46 @@ impl Render for Workspace {
                         })),
                 );
             }
+            for item in self.outbox.items().iter().filter(|i| i.agent_id == id) {
+                let state = match item.status {
+                    Status::Sending => tr("Wird gesendet …"),
+                    Status::Unconfirmed => {
+                        tr("Übernahme noch nicht bestätigt. Wird erneut versucht.")
+                    }
+                    Status::Accepted => tr("Vom Server übernommen"),
+                    Status::Failed => tr("Noch nicht übernommen"),
+                };
+                let receipt = item.id.clone();
+                let message = if item.error.is_empty() {
+                    state.to_string()
+                } else {
+                    format!("{state} · {}", item.error)
+                };
+                let mut row = div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .p_2()
+                    .bg(color(TINT))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(format!("{message} · {}", item.text)),
+                    );
+                if item.retryable() {
+                    row = row.child(button(
+                        tr("Nachricht erneut senden"),
+                        false,
+                        cx,
+                        move |this| this.outbox.retry(&receipt),
+                    ));
+                }
+                history = history.child(row);
+            }
             for question in chat.open_questions() {
                 history = history.child(self.question(question, cx));
             }
@@ -1478,6 +1521,16 @@ pub async fn start() {
                             cx.notify();
                         });
                     }),
+                );
+                let notify = workspace.web.notify.clone().unwrap();
+                workspace.outbox = Outbox::open(
+                    workspace.account["id"].as_str().unwrap_or_default(),
+                    move |event| {
+                        let notify = notify.clone();
+                        wasm_bindgen_futures::spawn_local(
+                            async move { notify(Event::Delivery(event)) },
+                        );
+                    },
                 );
                 workspace
             })

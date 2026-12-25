@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 
 import type { Message } from "../src/generated";
 import {
+  adminStatus,
   agent,
   agents,
   config,
@@ -244,13 +245,7 @@ for (const variant of [
       }
 
       if (query.includes("status{")) {
-        return send({
-          status: {
-            needsSetup: false,
-            authenticated: true,
-            githubConnected: false,
-          },
-        });
+        return send({ status: adminStatus });
       }
 
       if (isTranscriptQuery(query)) {

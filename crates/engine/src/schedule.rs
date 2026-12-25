@@ -73,7 +73,7 @@ pub extern "C" fn zentrale_schedule(
     let resume = ready || continuation || delivery == Delivery::Queued;
     // At exhaustion, retain the receipt so the user can resume it manually.
     let delay_seconds = if ready || continuation {
-        [1, 5, 10, 30, 90, 300]
+        crate::receipt::RETRY_SECONDS
             .get(attempt as usize)
             .copied()
             .unwrap_or(0)

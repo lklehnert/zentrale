@@ -299,13 +299,13 @@ export function AgentView({
   const recapJob = data.jobs.find((job) => job.id === recapJobId);
 
   useEffect(() => {
-    api.inputs.acknowledge(
-      new Set([
-        ...(data.agentInputs ?? []).map((input) => input.id),
-        ...data.messages.map((message) => message.id),
-      ]),
-    );
-  }, [api, data]);
+    api.inputs.acknowledge(agentId, [
+      ...(data.agentInputs ?? []).map((input) => input.id),
+      ...data.messages
+        .filter((m) => m.role === "user")
+        .map((message) => message.id),
+    ]);
+  }, [api, data, agentId]);
 
   const detailsTitle = t("Schrittdetails");
   const inspectModel = useCallback(
@@ -480,7 +480,11 @@ export function AgentView({
           }}
           onClose={(text) => {
             if (text && !readOnly && current.role === "main")
-              api.inputs.submit(agentId, text, "queue");
+              void action.run(
+                () => api.inputs.submit(agentId, text, "queue"),
+                "review",
+                { announce: false },
+              );
             setReview(false);
           }}
         />

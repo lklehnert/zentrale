@@ -29,6 +29,8 @@ pub enum Event {
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),
     Finished(Result<Value, String>),
+    Uploaded(Result<Vec<Value>, String>),
+    Delivery(crate::outbox::Update),
 }
 
 pub type Notify = Rc<dyn Fn(Event)>;
@@ -89,10 +91,33 @@ pub fn download_path(path: &str) {
 }
 
 pub async fn upload(path: &str, file: &File) -> Result<Value, String> {
+    upload_as(path, file, None).await
+}
+
+async fn upload_as(path: &str, file: &File, account: Option<&str>) -> Result<Value, String> {
     let query = UrlSearchParams::new().map_err(|_| label("Ungültiger Dateiname"))?;
     query.set("name", &file.name());
     let url = format!("{path}?{}", query.to_string());
-    request_json(&url, "application/octet-stream", file).await
+    request(&url, "application/octet-stream", file, account)
+        .await
+        .map_err(problem)
+}
+
+pub enum Failure {
+    Interrupted,
+    Session,
+    Rejected(String),
+}
+
+fn problem(error: Failure) -> String {
+    match error {
+        Failure::Session => {
+            let _ = window().location().reload();
+            "Anmeldung erforderlich".into()
+        }
+        Failure::Interrupted => label("Verbindung unterbrochen").into(),
+        Failure::Rejected(message) => message,
+    }
 }
 
 pub(super) async fn request_json(
@@ -100,6 +125,18 @@ pub(super) async fn request_json(
     content_type: &str,
     body: &JsValue,
 ) -> Result<Value, String> {
+    request(path, content_type, body, None)
+        .await
+        .map_err(problem)
+}
+
+async fn request(
+    path: &str,
+    content_type: &str,
+    body: &JsValue,
+    account: Option<&str>,
+) -> Result<Value, Failure> {
+    use Failure::*;
     let options = RequestInit::new();
     if body.is_undefined() {
         options.set_method("GET")
@@ -107,48 +144,77 @@ pub(super) async fn request_json(
         options.set_method("POST");
         options.set_body(body);
     }
+    if account.is_some() && path == "/graphql" {
+        options.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(15_000)));
+        if body.as_string().is_some_and(|s| s.len() < 60_000) {
+            let _ = web_sys::js_sys::Reflect::set(&options, &"keepalive".into(), &JsValue::TRUE);
+        }
+    }
     options.set_redirect(RequestRedirect::Error);
-    let request =
-        Request::new_with_str_and_init(path, &options).map_err(|_| label("Ungültige Anfrage"))?;
+    let invalid = |_| Rejected(label("Ungültige Anfrage").into());
+    let request = Request::new_with_str_and_init(path, &options).map_err(invalid)?;
     request
         .headers()
         .set("Content-Type", content_type)
-        .map_err(|_| label("Ungültige Anfrage"))?;
+        .map_err(invalid)?;
+    if let Some(id) = account.filter(|s| !s.is_empty()) {
+        request
+            .headers()
+            .set("X-Zentrale-Account", id)
+            .map_err(invalid)?;
+    }
     let response: Response = JsFuture::from(window().fetch_with_request(&request))
         .await
-        .map_err(|_| label("Verbindung unterbrochen"))?
+        .map_err(|_| Interrupted)?
         .unchecked_into();
-    if response.status() == 401 {
-        let _ = window().location().reload();
-        return Err("Anmeldung erforderlich".into());
+    let status = response.status();
+    if status == 401 {
+        return Err(Session);
     }
-    let text = JsFuture::from(response.text().map_err(|_| label("Keine Antwort"))?)
+    if path == "/graphql" && matches!(status, 404 | 502..=504) {
+        return Err(Interrupted);
+    }
+    let text = JsFuture::from(response.text().map_err(|_| Interrupted)?)
         .await
-        .map_err(|_| label("Unvollständige Antwort"))?;
+        .map_err(|_| Interrupted)?;
     let result: Value = serde_json::from_str(&text.as_string().unwrap_or_default())
-        .map_err(|_| format!("HTTP {}", response.status()))?;
+        .map_err(|_| Rejected(format!("HTTP {status}")))?;
     if !response.ok() {
-        return Err(result["message"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("HTTP {}", response.status())));
+        return Err(Rejected(
+            result["message"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("HTTP {status}")),
+        ));
     }
     Ok(result)
 }
 
 pub async fn post(query: &str, variables: Value) -> Result<Value, String> {
+    post_as(query, variables, None).await.map_err(problem)
+}
+
+pub async fn post_as(
+    query: &str,
+    variables: Value,
+    account: Option<&str>,
+) -> Result<Value, Failure> {
     let body = json!({"query":query,"variables":variables});
-    let mut result = request_json(
+    let mut result = request(
         "/graphql",
         "application/json",
         &JsValue::from_str(&body.to_string()),
+        account,
     )
     .await?;
+    if result["errors"][0]["extensions"]["code"] == "UNAUTHENTICATED" {
+        return Err(Failure::Session);
+    }
     if let Some(message) = result["errors"][0]["message"].as_str() {
-        return Err(message.into());
+        return Err(Failure::Rejected(message.into()));
     }
     if result["data"].is_null() {
-        return Err("Keine Antwort erhalten".into());
+        return Err(Failure::Rejected("Keine Antwort erhalten".into()));
     }
     Ok(result["data"].take())
 }
@@ -159,7 +225,7 @@ pub async fn post(query: &str, variables: Value) -> Result<Value, String> {
 pub struct Upload {
     pub id: String,
     pub file: File,
-    acknowledged: Rc<Cell<bool>>,
+    acknowledged: Rc<std::cell::OnceCell<Value>>,
 }
 
 impl Upload {
@@ -182,14 +248,19 @@ impl Upload {
         })
     }
 
-    async fn persist(&self, agent: &str) -> Result<(), String> {
-        if self.acknowledged.get() {
-            return Ok(());
+    async fn persist(&self, agent: &str, account: &str) -> Result<Value, String> {
+        if let Some(metadata) = self.acknowledged.get() {
+            return Ok(metadata.clone());
         }
         if !crate::conversation::valid_id(agent) {
             return Err("Ungültige Unterhaltung".into());
         }
-        let metadata = upload(&format!("/attachments/{agent}/{}", self.id), &self.file).await?;
+        let metadata = upload_as(
+            &format!("/attachments/{agent}/{}", self.id),
+            &self.file,
+            Some(account),
+        )
+        .await?;
         if metadata["id"] != self.id
             || metadata["agentId"] != agent
             || metadata["name"] != self.file.name()
@@ -197,8 +268,8 @@ impl Upload {
         {
             return Err("Ungültige Upload-Bestätigung".into());
         }
-        self.acknowledged.set(true);
-        Ok(())
+        let _ = self.acknowledged.set(metadata.clone());
+        Ok(metadata)
     }
 }
 
@@ -382,19 +453,25 @@ impl Browser {
         });
     }
 
-    pub fn mutate(&self, query: &'static str, variables: Value, files: Vec<Upload>) {
+    pub fn mutate(&self, query: &'static str, variables: Value) {
+        let notify = self.notify.clone().unwrap();
+        spawn_local(async move { notify(Event::Finished(post(query, variables).await)) });
+    }
+
+    pub fn prepare(&self, agent: String, account: String, files: Vec<Upload>) {
         let notify = self.notify.clone().unwrap();
         spawn_local(async move {
+            let mut uploads = Vec::new();
             for file in files {
-                if let Err(e) = file
-                    .persist(variables["agentId"].as_str().unwrap_or_default())
-                    .await
-                {
-                    notify(Event::Finished(Err(format!("{} · {e}", file.file.name()))));
-                    return;
+                match file.persist(&agent, &account).await {
+                    Ok(metadata) => uploads.push(metadata),
+                    Err(e) => {
+                        notify(Event::Uploaded(Err(format!("{} · {e}", file.file.name()))));
+                        return;
+                    }
                 }
             }
-            notify(Event::Finished(post(query, variables).await));
+            notify(Event::Uploaded(Ok(uploads)));
         });
     }
 

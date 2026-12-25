@@ -30,6 +30,9 @@ func (server *Server) attachment(w http.ResponseWriter, r *http.Request, agentID
 	if !ok {
 		return reject(http.StatusUnauthorized, "authentication required")
 	}
+	if expected := r.Header.Get("X-Zentrale-Account"); expected != "" && expected != user.ID {
+		return reject(http.StatusConflict, "account changed")
+	}
 	if server.agentAccess(user, agentID, r.Method == http.MethodPost) != nil {
 		return reject(http.StatusNotFound)
 	}

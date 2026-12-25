@@ -170,6 +170,32 @@ func TestCodexContinuesNativeGoalInSameSession(t *testing.T) {
 		blocked   = "The second stage is blocked on the fixture dependency."
 		final     = "Both stages are done and the result is verified."
 	)
+	// Codex sends the next inference request and the goal notification over
+	// independent connections. Subscribe before reading so neither ordering
+	// can lose the committed projection while the provider waits.
+	awaitActiveGoal := func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		events, unsubscribe := engine.Subscribe()
+		defer unsubscribe()
+		for {
+			goal, err := engine.CurrentGoal(chat.ID)
+			if err != nil {
+				return err
+			}
+			if goal != nil && goal.Status == "active" && !goal.CodexResumeRequested && goal.Objective == objective {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("missing active goal projection: %+v: %w", goal, ctx.Err())
+			case _, ok := <-events:
+				if !ok {
+					return fmt.Errorf("event subscription closed before the goal became active")
+				}
+			}
+		}
+	}
 	var requests atomic.Int32
 	useCodexTestProvider(t, engine, providerFunction(func(ctx context.Context, _ providers.Request) (providers.Result, error) {
 		step := requests.Add(1)
@@ -181,9 +207,8 @@ func TestCodexContinuesNativeGoalInSameSession(t *testing.T) {
 		case 2:
 			return providers.Result{Text: progress}, nil
 		case 3:
-			goal, err := engine.CurrentGoal(chat.ID)
-			if err != nil || goal == nil || goal.Status != "active" || goal.Objective != objective {
-				t.Errorf("missing active goal projection: %+v, %v", goal, err)
+			if err := awaitActiveGoal(ctx); err != nil {
+				t.Error(err)
 			}
 			return providers.Result{Calls: []providers.Call{
 				{ID: "block-goal", Name: "update_goal", Arguments: map[string]any{"status": "blocked"}},
@@ -191,21 +216,8 @@ func TestCodexContinuesNativeGoalInSameSession(t *testing.T) {
 		case 4:
 			return providers.Result{Text: blocked}, nil
 		case 5:
-			deadline := time.Now().Add(2 * time.Second)
-			for {
-				goal, err := engine.CurrentGoal(chat.ID)
-				if err != nil || goal == nil || time.Now().After(deadline) {
-					t.Errorf("Codex did not acknowledge the resumed goal: %+v, %v", goal, err)
-					break
-				}
-				if goal.Status == "active" && !goal.CodexResumeRequested {
-					break
-				}
-				select {
-				case <-ctx.Done():
-					return providers.Result{}, ctx.Err()
-				case <-time.After(10 * time.Millisecond):
-				}
+			if err := awaitActiveGoal(ctx); err != nil {
+				t.Error(err)
 			}
 			return providers.Result{Calls: []providers.Call{
 				{ID: "inspect-resumed-goal", Name: "get_goal", Arguments: map[string]any{}},

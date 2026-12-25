@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
+import { composerCommand } from "./composer-commands";
 import { loadRust } from "./rust";
 
 type Composer = {
@@ -58,7 +59,19 @@ export function useComposer(
     edit(text: string) {
       recall.current = null;
       typed.current = text;
-      editor.current?.edit(text);
+      if (editor.current) editor.current.edit(text);
+      else if (account && owner) {
+        // A navigation can finish before the Wasm module has even arrived.
+        // Match the native tab key for this short bootstrap window.
+        try {
+          const key = ["zentrale:draft", account, "prompt", owner].join(":");
+          if (text && composerCommand(text)?.command.name !== "side")
+            sessionStorage.setItem(key, text);
+          else sessionStorage.removeItem(key);
+        } catch {
+          /* The in-memory editor remains available. */
+        }
+      }
       setPrompt(text);
     },
     navigate(event: KeyboardEvent<HTMLTextAreaElement>) {

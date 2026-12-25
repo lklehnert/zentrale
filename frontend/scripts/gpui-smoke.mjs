@@ -444,6 +444,51 @@ try {
   await expect(draft).toBeVisible({ timeout: 30000 });
   await expect(page.locator("canvas")).toBeVisible();
   await expect(draft).toHaveAttribute("data-conversation", first.id);
+  {
+    // An HTTP proxy can go away while the subscription socket stays open.
+    // Never send the next draft with a retried receipt.
+    const owner = (await graphql("{status{user{id}}}")).status.user.id;
+    const outboxKey = "zentrale:outgoing-inputs:" + owner;
+    const pending = () =>
+      page.evaluate(
+        (k) => JSON.parse(localStorage.getItem(k) ?? "[]"),
+        outboxKey,
+      );
+    const attempts = [];
+    const outage = async (route) => {
+      const request = route.request();
+      const { query, variables } = request.postDataJSON();
+      if (!query.includes("submitInput(")) return route.fallback();
+      expect(request.headers()["x-zentrale-account"]).toBe(owner);
+      attempts.push(variables);
+      if (attempts.length === 1)
+        return route.fulfill({ status: 502, body: "Bad gateway" });
+      return route.fulfill({
+        json: {
+          data: {
+            submitInput: { id: variables.id, agentId: variables.agentId },
+          },
+        },
+      });
+    };
+    await page.route("**/graphql", outage);
+    await draft.fill("Probe nach Verbindungsabbruch");
+    await draft.press("Control+Enter");
+    await expect(draft).toHaveValue("");
+    await draft.fill("Nicht mitsenden");
+    await expect.poll(() => attempts.length).toBe(2);
+    expect(attempts[0]).toMatchObject({
+      agentId: first.id,
+      mode: "queue",
+      text: "Probe nach Verbindungsabbruch",
+    });
+    expect(attempts[1]).toEqual(attempts[0]);
+    await expect.poll(pending).toEqual([]);
+    await expect(draft).toHaveValue("Nicht mitsenden");
+    await page.unroute("**/graphql", outage);
+    await page.reload();
+    await expect(draft).toHaveValue("Nicht mitsenden", { timeout: 30000 });
+  }
   const text = "Entwurf im ersten Gespräch";
   await draft.fill(text);
   const uploads = [];

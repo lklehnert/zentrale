@@ -1,6 +1,4 @@
-import { ConnectionError } from "./connection";
-import { newResourceId } from "./resource-id";
-import type { AgentInput } from "./generated";
+import { loadRust } from "./rust";
 import type { Attachment } from "./attachments";
 
 export type OutgoingInput = {
@@ -15,60 +13,49 @@ export type OutgoingInput = {
   error: string;
 };
 
-const storageKey = "zentrale:outgoing-inputs";
+type Outbox = {
+  list(agent: string): string;
+  submit(agent: string, text: string, mode: string, files: string): void;
+  retry(id: string): void;
+  ack(agent: string, ids: string[]): void;
+  flush(): void;
+  free(): void;
+};
 
-const mutation =
-  "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!,$attachmentIds:[String!]){submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode,attachmentIds:$attachmentIds){id agentId text mode status createdAt deliveredAt projectId attachments{id name mimeType size path machineId}}}";
-
-// This delivery service outlives the composer and navigation. Only this
-// idempotent mutation is replayed after a lost response, with the original ID.
+// The native queue owns the requests, receipt state and account storage.
+// This view only bridges subscription and connection events to React.
 export class InputDelivery {
-  private inputs: OutgoingInput[] = [];
-  private listeners = new Set<() => void>();
-
-  private active = new Set<string>();
-  private account = "";
+  private outbox?: Outbox;
   private generation = 0;
   private version = 0;
+  private listeners = new Set<() => void>();
+  account = "";
 
-  constructor(
-    private send: (
-      query: string,
-      variables: Record<string, unknown>,
-    ) => Promise<{ submitInput: AgentInput }>,
-    private refresh: () => void,
-  ) {}
+  constructor(private event: (type: string) => void) {}
 
   setAccount(account: string) {
     if (this.account === account) return;
-
     this.account = account;
     this.generation++;
-    this.inputs = [];
-    this.active.clear();
+    this.outbox?.free();
+    this.outbox = undefined;
+    this.changed();
+  }
 
-    try {
-      const saved = JSON.parse(
-        account
-          ? (localStorage.getItem(`${storageKey}:${account}`) ?? "[]")
-          : "[]",
-      );
-      if (Array.isArray(saved))
-        this.inputs = saved
-          .filter(
-            (input) =>
-              input &&
-              typeof input.id === "string" &&
-              typeof input.agentId === "string" &&
-              typeof input.text === "string" &&
-              ["steer", "queue"].includes(input.mode),
-          )
-          .map((input) => ({ ...input, status: "unconfirmed", error: "" }));
-    } catch {
-      /* Storage may be unavailable. */
-    }
+  private changed() {
+    this.version++;
+    this.listeners.forEach((listener) => listener());
+  }
 
-    this.notify();
+  private async open() {
+    const generation = this.generation;
+    const rust = await loadRust();
+    if (generation !== this.generation) return;
+    return (this.outbox ??= new rust.Outbox(this.account, (type: string) => {
+      if (generation !== this.generation) return;
+      this.changed();
+      this.event(type);
+    }) as Outbox);
   }
 
   subscribe = (listener: () => void) => {
@@ -78,111 +65,40 @@ export class InputDelivery {
 
   snapshot = () => this.version;
 
-  forAgent = (id: string) =>
-    this.inputs.filter((input) => input.agentId === id);
+  forAgent = (id: string): OutgoingInput[] =>
+    this.outbox ? JSON.parse(this.outbox.list(id)) : [];
 
-  submit(
-    agentId: string,
+  async submit(
+    agent: string,
     text: string,
     mode: "steer" | "queue",
-    attachments: Attachment[] = [],
+    files: Attachment[] = [],
   ) {
-    const input: OutgoingInput = {
-      id: newResourceId(),
-      agentId,
-      text,
-      mode,
-      attachments,
-      status: "sending",
-      error: "",
-    };
-    this.inputs = [...this.inputs, input];
-    this.changed();
-    void this.deliver(input.id);
+    const queue = this.outbox ?? (await this.open());
+    if (!queue || queue !== this.outbox) return false;
+    try {
+      queue.submit(agent, text, mode, JSON.stringify(files));
+      return true;
+    } catch (error) {
+      throw new Error(String(error));
+    }
   }
 
   flush = () => {
-    for (const input of this.inputs)
-      if (input.status === "unconfirmed") void this.deliver(input.id);
+    void this.open()
+      .then((queue) => {
+        if (queue && queue === this.outbox) {
+          queue.flush();
+          this.changed();
+        }
+      })
+      .catch(() => {
+        /* An explicit send reports module errors. */
+      });
   };
 
-  acknowledge(ids: Set<string>) {
-    const next = this.inputs.filter((input) => !ids.has(input.id));
-    if (next.length !== this.inputs.length) {
-      this.inputs = next;
-      this.changed();
-    }
+  acknowledge(agent: string, ids: string[]) {
+    this.outbox?.ack(agent, ids);
   }
-
-  retry = (id: string) => {
-    void this.deliver(id);
-  };
-
-  private async deliver(id: string) {
-    const input = this.inputs.find((input) => input.id === id);
-    if (!input || this.active.has(id)) {
-      return;
-    }
-
-    this.active.add(id);
-    const generation = this.generation;
-    this.update(id, { status: "sending", error: "" });
-
-    try {
-      const result = await this.send(mutation, {
-        agentId: input.agentId,
-        id,
-        text: input.text,
-        mode: input.mode,
-        attachmentIds: Array.isArray(input.attachments)
-          ? input.attachments.map((attachment) => attachment.id)
-          : [],
-      });
-      if (generation !== this.generation) return;
-
-      if (result.submitInput?.id !== input.id) {
-        throw new Error("Server did not confirm the message receipt");
-      }
-
-      this.update(id, { status: "accepted", error: "" });
-      this.refresh();
-    } catch (error) {
-      if (generation !== this.generation) return;
-
-      this.update(id, {
-        status: error instanceof ConnectionError ? "unconfirmed" : "failed",
-        error: (error as Error).message,
-      });
-    } finally {
-      if (generation === this.generation) this.active.delete(id);
-    }
-  }
-
-  private update(id: string, values: Partial<OutgoingInput>) {
-    this.inputs = this.inputs.map((input) =>
-      input.id === id ? { ...input, ...values } : input,
-    );
-    this.changed();
-  }
-
-  private changed() {
-    try {
-      if (this.account)
-        localStorage.setItem(
-          `${storageKey}:${this.account}`,
-          JSON.stringify(
-            this.inputs.filter((input) => input.status !== "accepted"),
-          ),
-        );
-    } catch {
-      /* The live request still runs if storage is unavailable. */
-    }
-
-    this.notify();
-  }
-
-  private notify() {
-    this.version++;
-    this.listeners.forEach((listener) => listener());
-  }
+  retry = (id: string) => this.outbox?.retry(id);
 }

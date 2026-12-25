@@ -267,13 +267,7 @@ for (const mobile of [false, true]) {
       }
 
       if (query.includes("status{")) {
-        return send({
-          status: {
-            needsSetup: false,
-            authenticated: true,
-            githubConnected: false,
-          },
-        });
+        return send({ status: adminStatus });
       }
 
       if (isTranscriptQuery(query)) {

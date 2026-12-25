@@ -113,6 +113,11 @@ func (server *Server) graph(w http.ResponseWriter, r *http.Request, schema graph
 
 	user, receipt := server.Auth.Session(server.token(r))
 	valid := receipt != ""
+	// A tab can outlive its login cookie. A replay must still belong to the
+	// same account, even if both users may write to this conversation.
+	if expected := r.Header.Get("X-Zentrale-Account"); valid && expected != "" && expected != user.ID {
+		return reject(http.StatusConflict, "account changed")
+	}
 	if err := ValidateQuery(request.Query, request.OperationName, valid); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, errAuthenticationRequired) {

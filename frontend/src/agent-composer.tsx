@@ -66,7 +66,7 @@ export const AgentComposer = memo(function AgentComposer({
   );
   const attachments = useComposerAttachments(
     agentId,
-    draftKey ? `zentrale:draft-files:${user?.id ?? ""}:${draftKey}` : null,
+    draftKey && user?.id ? `zentrale:draft-files:${user.id}:${draftKey}` : null,
   );
   const sending = useRef(false);
   const createdChatId = useRef("");
@@ -154,11 +154,21 @@ export const AgentComposer = memo(function AgentComposer({
       const uploaded = await attachments.upload(targetId);
       if (!uploaded || !mounted.current) return;
 
-      api.inputs.submit(targetId, text, mode, uploaded);
-      edit("");
-      attachments.clear();
-      latest();
-      onShortChatStarted?.(targetId);
+      await action.run(
+        async () => {
+          if (
+            !(await api.inputs.submit(targetId, text, mode, uploaded)) ||
+            !mounted.current
+          )
+            return;
+          edit("");
+          attachments.clear();
+          latest();
+          onShortChatStarted?.(targetId);
+        },
+        "enqueue",
+        { announce: false },
+      );
     } finally {
       sending.current = false;
     }

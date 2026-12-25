@@ -186,6 +186,27 @@ func requireData(t testing.TB, result map[string]any) map[string]any {
 	return data
 }
 
+func TestStaleTabCannotSendAsAnotherAccount(t *testing.T) {
+	f := newAPIFixture(t)
+	requireData(t, f.query(t, `mutation{setup(password:"correct test password",commitIdentity:{name:"Test Agent",email:"agent@example.test"})}`, nil))
+	for _, path := range []string{"/graphql", "/attachments/other/chat-file"} {
+		request, err := http.NewRequest(http.MethodPost, f.server.URL+path, strings.NewReader(`{"query":"mutation{createConversation{id}}"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Zentrale-Account", "previous-account")
+		resp, err := f.client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict {
+			t.Errorf("%s unexpected status %d", path, resp.StatusCode)
+		}
+	}
+}
+
 func TestCompleteAuthenticatedResourceAndAgentFlow(t *testing.T) {
 	fixture := newAPIFixture(t)
 	status := requireData(t, fixture.query(t, `query{status{needsSetup authenticated}}`, nil))["status"].(map[string]any)
