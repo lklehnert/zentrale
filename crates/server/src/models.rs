@@ -132,9 +132,23 @@ fn personal(db: &Connection, owner: &str) -> Result<Value> {
         .unwrap_or_else(|| json!({})))
 }
 
-pub fn settings(db: &Connection, owner: &str) -> Result<Value> {
+pub fn settings(db: &Connection, owner: &str, personal_only: bool) -> Result<Value> {
+    let mut defaults = personal(db, owner)?;
+    let policy = if personal_only {
+        // Imported releases may refer to a different transport. Never offer a
+        // stale choice here or rewrite the installation policy on a user save.
+        let choices = released(db)?;
+        for role in ["main", "approver"] {
+            if !choices.iter().any(|m| same(m, &defaults[role])) {
+                defaults[role] = json!({});
+            }
+        }
+        json!({"configured":true,"presets":choices})
+    } else {
+        policy(db)?
+    };
     Ok(
-        json!({"modelPresetPolicy":policy(db)?,"personalModelDefaults":personal(db,owner)?,"modelProviders":providers(db)?}),
+        json!({"modelPresetPolicy":policy,"personalModelDefaults":defaults,"modelProviders":providers(db)?}),
     )
 }
 
@@ -274,7 +288,7 @@ pub fn options(db: &Connection, agent: &Value) -> Result<Value> {
 pub fn save(db: &Connection, args: &Value, owner: Option<&str>) -> Result<Value> {
     let tx = db.unchecked_transaction()?;
     let mut choices = if owner.is_some() {
-        policy(&tx)?["presets"].take()
+        json!(released(&tx)?)
     } else {
         args["presets"].clone()
     };

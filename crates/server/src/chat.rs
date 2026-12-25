@@ -166,7 +166,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             if args["personal"] != true {
                 admin(user)?
             }
-            models::settings(db, caller)?
+            models::settings(db, caller, args["personal"] == true)?
         }
         "releasedModels" => json!({"choices":models::released(db)?}),
         "modelProviders" => json!({query:models::providers(db)?}),

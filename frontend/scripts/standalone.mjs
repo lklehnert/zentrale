@@ -1130,6 +1130,28 @@ try {
       })
     ).ok(),
   ).toBe(false);
+  // A migrated release from an unavailable transport must not break personal defaults.
+  await stop();
+  const mixed = new DatabaseSync(file);
+  try {
+    mixed.exec(
+      "INSERT INTO released_models VALUES('imported','unavailable','default',999)",
+    );
+  } finally {
+    mixed.close();
+  }
+  await start();
+  const personalChoices = (await api("modelPresetPolicy", { personal: true }))
+    .modelPresetPolicy.presets;
+  expect(personalChoices).toEqual((await api("releasedModels")).choices);
+  expect(personalChoices.every((m) => m.providerId === "native")).toBe(true);
+  expect(
+    (
+      await call("setPersonalModelDefaults", {
+        defaults: { main: { providerId: "imported", modelId: "unavailable" } },
+      })
+    ).ok(),
+  ).toBe(false);
   await api("setPersonalModelDefaults", {
     defaults: { main: { ...secondModel, reasoningLevel: "low" } },
   });
