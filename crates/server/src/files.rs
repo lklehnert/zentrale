@@ -199,7 +199,7 @@ async fn export(
         let caller=text(&user,"id");
         let (a,_,_,workspace)=chat::header(&db,caller,&agent,"")?;
         let group=text(&a,"projectId");
-        let mut threads=chat::rows(&db,chat::sql("exportThreads"),[caller,group,&agent])?;
+        let mut threads=chat::rows(&db,zentrale_engine::conversations::EXPORT_THREADS,[caller,group,&agent])?;
         let mut attachments=json!({});
         for thread in &mut threads{
             let id=text(thread,"id");

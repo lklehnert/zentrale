@@ -2,8 +2,7 @@
 -- the shared environment. Return the permission the composer can use.
 SELECT json_remove(a.data,'$.summary'),
         coalesce(a.shared_permission,'reader'),
-        coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name',''),coalesce(a.workspace->>'directory',''),
-        CASE WHEN ?4 AND a.shared_permission IS NOT NULL THEN a.workspace END
+        coalesce(a.workspace->>'archived',0),coalesce(a.workspace->>'name','')
     FROM authorized_conversations a WHERE a.user_id=?1 AND a.id=coalesce(nullif(?2,''),(
         SELECT c.id FROM conversations c INDEXED BY conversation_main
         JOIN conversation_grants r ON r.conversation_id=c.id AND r.user_id=?1

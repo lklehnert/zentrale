@@ -1,13 +1,30 @@
 //! A branch owns its copy of the dialogue. It shares no queue, credentials,
 //! placement or access grants with its source.
 use super::*;
-use chat::{GONE, rows, sql};
+use chat::{GONE, rows};
+use zentrale_engine::conversations;
 use zentrale_engine::storage::inbox;
 
 pub fn imported(a: &Value) -> bool {
     a["providerId"] != "native"
         || !a["nativeEndpoint"].is_string()
         || !text(a, "projectId").is_empty()
+}
+
+// Only imports may carry a legacy workspace. New conversations and
+// branches always belong to one active account.
+fn insert(db: &Connection, owner: &str, agent: &Value, at: &str) -> Result<()> {
+    if db.execute(
+        "INSERT INTO conversations(kind,id,parent_id,data,created_at)
+         SELECT 'agent',?1->>'id','',?1,?2 FROM users
+         WHERE id=?3 AND disabled=0 AND ?1->>'chatOwnerId'=id
+           AND ?1->>'projectId'='' AND ?1->>'role'='main' AND ?1->>'status'='idle'",
+        params![agent, at, owner],
+    )? != 1
+    {
+        return Err(GONE.into());
+    }
+    Ok(())
 }
 
 pub fn create(
@@ -40,13 +57,7 @@ pub fn create(
         agent["requireVpn"] = (old["requireVpn"] == true).into();
     }
     models::defaults(&tx, owner, &mut agent, &args["choice"])?;
-    tx.query_row(
-        sql("create"),
-        params![key, "", agent, timestamp(&tx)?, owner, owner],
-        |_| Ok(()),
-    )
-    .optional()?
-    .ok_or(GONE)?;
+    insert(&tx, owner, &agent, &timestamp(&tx)?)?;
     if !source.is_empty() {
         // Copy only the text the owner can see. Keep all identities, tool
         // results, files, queues and access grants on the original chat.
@@ -146,13 +157,7 @@ pub fn branch(
         .clone(),
     );
     let at = timestamp(&tx)?;
-    tx.query_row(
-        sql("create"),
-        params![branch, "", new, at, owner, owner],
-        |_| Ok(()),
-    )
-    .optional()?
-    .ok_or(GONE)?;
+    insert(&tx, owner, &new, &at)?;
     let mut copied = std::collections::HashSet::new();
     let mut found = false;
     {
@@ -258,7 +263,11 @@ fn prune(db: &Connection, after: &str) -> Result<(String, bool)> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let candidates = rows(&tx, sql("expired"), params![after, cutoff, unpinned, 64])?;
+    let candidates = rows(
+        &tx,
+        conversations::EXPIRED,
+        params![after, cutoff, unpinned, 64],
+    )?;
     let mut changed = false;
     for entry in &candidates {
         match remove(&tx, text(entry, "owner"), text(entry, "id"), false) {

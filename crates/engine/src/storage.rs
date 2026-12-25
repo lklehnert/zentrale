@@ -1,9 +1,8 @@
 //! The native engine owns the SQLite schema and the mapping from historical
 //! document types. Only these static names are ever used as SQL identifiers.
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 pub mod accounts;
+pub mod catalog;
 pub mod credentials;
 pub mod database;
 pub mod inbox;
@@ -76,7 +75,7 @@ const DOMAINS: &[(&str, &str, &str)] = &[
     ("extensions", "", ""),
 ];
 
-pub mod import;
+mod import;
 
 const UTC: &str =
     "(length(created_at)=35 AND substr(created_at,11,1)=' ' AND substr(created_at,30)='+00:00')";
@@ -96,66 +95,15 @@ fn save(table: &str) -> String {
     statement
 }
 
-pub fn schema() -> Value {
-    let mut tables = Vec::new();
-    let mut routes = BTreeMap::new();
-    for &(table, names, _) in DOMAINS {
-        tables.push(table);
-        for kind in names.split_ascii_whitespace() {
-            assert!(routes.insert(kind, table).is_none());
-        }
-    }
-    let transcript = include_str!("transcript.sql")
+pub fn transcript(projection: &str) -> String {
+    let view = projection.replace("@command@", include_str!("tool_command.sql"));
+    include_str!("transcript.sql")
+        .replace("@projection@", &view)
         .replace("@utc@", UTC)
         .replace(
             "@wanted@",
             "(:prompts=0 OR (role='user' AND trim(data->>'content',char(9,10,13,32))<>''))",
-        );
-    let ssh = include_str!("key_usage.sql");
-    let catalog = |query: &str| format!("{}\n{query}", include_str!("catalog.sql"));
-    let restricted = |requested: &str, query: &str| {
-        catalog(&format!(
-            ", requested(provider_id,model_id,position,choice) AS MATERIALIZED ({requested})\n{}\n{query}",
-            include_str!("restrictions.sql")
-        ))
-    };
-    let choice = include_str!("choice.sql");
-    let releases = restricted(
-        "SELECT value->>'providerId',value->>'modelId',key,value FROM json_each(?1)",
-        choice,
-    );
-    json!({
-        "keyUsage": format!("{ssh} SELECT key_id,uses FROM usage"),
-        "keyList": format!("{ssh}
-            SELECT k.id,k.x509_data,k.purpose,k.purpose_id,coalesce(l.data->>'name',''),coalesce(u.uses,'[]')
-            FROM private_ssh_keys k LEFT JOIN personal_ssh_keys p ON p.key_id=k.id
-            LEFT JOIN targets l ON l.kind='ssh_key_name' AND l.id=CAST(k.id AS TEXT)
-            LEFT JOIN usage u ON u.key_id=k.id
-            WHERE ?1 IS NULL OR coalesce(p.owner_id,'')=?1 ORDER BY k.id"),
-        "usage":crate::usage::queries(),
-        "seed":include_str!("seed.sql"), "transcript":transcript,
-        "toolCommand":include_str!("tool_command.sql"),
-        "publishModels":"INSERT INTO discovered_models(provider_id,model_id,data)
-            SELECT ?1,value->>'id',value FROM json_each(?2) WHERE true
-            ON CONFLICT(provider_id,model_id) DO UPDATE SET data=excluded.data",
-        "catalogReady":"UPDATE model_catalog SET data=json_set(data,'$.catalogStatus','ready','$.catalogError','',
-            '$.modelCount',(SELECT count(*) FROM discovered_models WHERE provider_id=?1))
-            WHERE kind='provider' AND id=?1",
-        "estimate":"INSERT INTO model_estimates(provider_id,model_id,data)
-            SELECT provider_id,model_id,?3 FROM discovered_models WHERE provider_id=?1 AND model_id=?2
-            ON CONFLICT(provider_id,model_id) DO UPDATE SET data=excluded.data",
-        "choice":restricted("VALUES(?1,?3,0,NULL)",choice),
-        "releases":format!("SELECT json_group_array(json(checked)) FROM ({releases})"),
-        "searchModels":restricted("VALUES(?1,NULL,0,NULL)",include_str!("search_models.sql")),
-        "modelProviders":include_str!("model_providers.sql"),
-        "describeModels":catalog(include_str!("describe_models.sql")),
-        "checkModels":catalog(include_str!("check_models.sql")),
-        "memoryReceipt":include_str!("memory_receipt.sql"),
-        "conversation":crate::conversations::queries(),
-        "account":accounts::queries(),
-        "writes":tables.iter().map(|t|(*t,save(t))).collect::<BTreeMap<_,_>>(),
-        "tables":tables, "routes":routes,
-    })
+        )
 }
 
 #[cfg(test)]
@@ -163,13 +111,15 @@ mod tests {
     use super::*;
     #[test]
     fn only_known_types_have_sql_routes() {
-        let plan = schema();
-        assert_eq!(plan["routes"]["agent"], "conversations");
-        assert_eq!(plan["routes"]["message"], "transcript");
-        assert_eq!(plan["routes"]["agent_input"], "work_queue");
-        assert!(plan["routes"]["unrecognized"].is_null());
-        for table in plan["routes"].as_object().unwrap().values() {
-            assert!(plan["tables"].as_array().unwrap().contains(table));
+        let mut routes = std::collections::BTreeMap::new();
+        for &(table, kinds, _) in DOMAINS {
+            for kind in kinds.split_ascii_whitespace() {
+                assert!(routes.insert(kind, table).is_none());
+            }
         }
+        assert_eq!(routes["agent"], "conversations");
+        assert_eq!(routes["message"], "transcript");
+        assert_eq!(routes["agent_input"], "work_queue");
+        assert!(!routes.contains_key("unrecognized"));
     }
 }

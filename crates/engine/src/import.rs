@@ -1,4 +1,4 @@
-//! Both offline importers use an isolated staging directory on the destination
+//! The offline importer uses an isolated staging directory on the destination
 //! filesystem. Only the last hard link makes a verified installation bootable.
 use crate::history;
 use std::fs::{self, DirBuilder, File};
@@ -31,8 +31,6 @@ pub struct Import {
     source: PathBuf,
     target: PathBuf,
     staging: PathBuf,
-    snapshot: String,
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_created: bool,
     key_linked: bool,
 }
@@ -73,8 +71,6 @@ impl Import {
             source,
             target,
             staging,
-            snapshot: String::new(),
-            cancelled: Default::default(),
             state_created: false,
             key_linked: false,
         })
@@ -82,76 +78,58 @@ impl Import {
 
     // A clean SQLite database can be opened immutable. With uncheckpointed
     // writes SQLite must recover a writable copy, never the source volume.
-    pub fn paths(&mut self, sqlite: bool) -> io::Result<String> {
+    fn snapshot(&self) -> io::Result<String> {
         let mut input = self.source.clone();
-        // The DuckDB driver splits the raw file name at '?' but parses options
-        // as a URL. Either delimiter can redirect or disable read-only mode.
-        if !sqlite && self.source.to_string_lossy().contains(['?', '#']) {
-            return Err(Error::other(
-                "move the DuckDB source and its companions to a path without '?' or '#'",
-            ));
-        }
-        if sqlite {
-            for suffix in ["-wal", "-journal"] {
-                let sidecar = adjacent(&self.source, suffix);
-                match fs::symlink_metadata(&sidecar) {
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                    Err(e) => return Err(e),
-                    Ok(m) if !m.is_file() => return Err(Error::other("invalid SQLite sidecar")),
-                    Ok(m) if m.len() == 0 => continue,
-                    Ok(_) => {}
-                }
-                if input == self.source {
-                    input = self.staging.join("snapshot");
-                    history::copy_file(&self.source, &input)?;
-                }
-                history::copy_file(&sidecar, &adjacent(&input, suffix))?;
+        for suffix in ["-wal", "-journal"] {
+            let sidecar = adjacent(&self.source, suffix);
+            match fs::symlink_metadata(&sidecar) {
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+                Ok(m) if !m.is_file() => return Err(Error::other("invalid SQLite sidecar")),
+                Ok(m) if m.len() == 0 => continue,
+                Ok(_) => {}
             }
-            // Escape the three URI delimiters before adding our own options.
-            // Only a private recovery copy may be opened for writing.
-            let mode = if input == self.source {
-                "ro&immutable=1"
-            } else {
-                "rw"
-            };
-            let path = input
-                .to_str()
-                .ok_or_else(|| Error::other("invalid import path"))?
-                .replace('%', "%25")
-                .replace('?', "%3F")
-                .replace('#', "%23");
-            self.snapshot = format!("file:{path}?mode={mode}");
-            return Ok(String::new());
+            if input == self.source {
+                input = self.staging.join("snapshot");
+                history::copy_file(&self.source, &input)?;
+            }
+            history::copy_file(&sidecar, &adjacent(&input, suffix))?;
         }
-        Ok(serde_json::json!({
-            "input":input,"database":self.staging.join("database"),
-            "plan":crate::storage::import::plan(false)
-        })
-        .to_string())
+        // Escape the three URI delimiters before adding our own options.
+        // Only a private recovery copy may be opened for writing.
+        let mode = if input == self.source {
+            "ro&immutable=1"
+        } else {
+            "rw"
+        };
+        let path = input
+            .to_str()
+            .ok_or_else(|| Error::other("invalid import path"))?
+            .replace('%', "%25")
+            .replace('?', "%3F")
+            .replace('#', "%23");
+        Ok(format!("file:{path}?mode={mode}"))
     }
 
-    pub fn cancel(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub fn migrate(&self) -> crate::storage::database::Result<String> {
-        crate::storage::database::migrate(
+    pub fn run(mut self) -> crate::storage::database::Result<String> {
+        let report = crate::storage::database::migrate(
             &self.staging.join("database"),
-            &self.snapshot,
+            &self.snapshot()?,
             &self.source,
-            self.cancelled.clone(),
-        )
+        )?;
+        self.sessions()?;
+        self.publish()?;
+        Ok(report)
     }
 
-    pub fn sessions(&mut self) -> io::Result<()> {
+    fn sessions(&mut self) -> io::Result<()> {
         let dir = adjacent(&self.target, STATE);
         DirBuilder::new().mode(0o700).create(&dir)?;
         self.state_created = true;
         history::copy(&adjacent(&self.source, STATE), &dir)
     }
 
-    pub fn publish(&mut self) -> io::Result<()> {
+    fn publish(&mut self) -> io::Result<()> {
         if !self.state_created {
             return Err(Error::other("missing session state"));
         }

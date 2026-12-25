@@ -1,7 +1,8 @@
 //! The installed endpoint defines what can be selected. Administrators
 //! release a subset, independently of users' preferred reasoning levels.
 use super::*;
-use chat::{SQL, rows};
+use chat::rows;
+use zentrale_engine::storage::catalog as sql;
 use zentrale_engine::{
     effort,
     models::{publish, same},
@@ -13,10 +14,6 @@ fn levels(model: &str) -> Vec<&'static str> {
         .split_whitespace()
         .collect()
 }
-fn query(key: &str) -> &'static str {
-    SQL[key].as_str().unwrap()
-}
-
 pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<()> {
     let tx = db.transaction()?;
     let installed=tx.query_row(
@@ -67,8 +64,8 @@ pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider','native',?)",
             [provider],
         )?;
-        tx.execute(query("publishModels"), params!["native", json!(list)])?;
-        tx.execute(query("catalogReady"), ["native"])?;
+        tx.execute(sql::PUBLISH, params!["native", json!(list)])?;
+        tx.execute(sql::READY, ["native"])?;
         if !runner.private_model.is_empty() {
             let initial = json!({"providerId":"native","modelId":runner.private_model,"nativeEndpoint":runner.destination()});
             tx.execute(
@@ -95,7 +92,7 @@ pub fn catalog(db: &Connection, args: &Value) -> Result<Vec<Value>> {
     let search = format!("%{}%", text(args, "search").to_lowercase());
     rows(
         db,
-        query("searchModels"),
+        sql::SEARCH,
         params!["native", search, "", limit, offset],
     )
 }
@@ -160,7 +157,7 @@ pub fn current(db: &Connection, a: &Value) -> Result<Value> {
         }
         let details = rows(
             db,
-            query("describeModels"),
+            sql::DESCRIBE,
             [json!([active["main"], active["approver"]])],
         )?;
         for (role, m) in ["main", "approver"].iter().zip(details) {
@@ -280,7 +277,7 @@ pub fn save(db: &Connection, args: &Value, owner: Option<&str>) -> Result<Value>
             .and_then(|i| i32::try_from(i).ok())
             .ok_or("Ungültige Version")?
     };
-    let checked: String = tx.query_row(query("releases"), params![choices, false], |r| r.get(0))?;
+    let checked: String = tx.query_row(sql::RELEASES, params![choices, false], |r| r.get(0))?;
     let saved = publish(&checked, revision, count).map_err(|_| UNAVAILABLE)?;
     let result = if let Some(user) = owner {
         let policy: Value = serde_json::from_str(&saved).map_err(|_| Error::Internal)?;

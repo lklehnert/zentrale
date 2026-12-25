@@ -437,11 +437,8 @@ async fn main() -> database::Result<()> {
         }
     }
     if let Some(source) = from {
-        let mut import = Import::begin(&source, &db, &id().map_err(|_| "randomness unavailable")?)?;
-        import.paths(true)?;
-        let report = import.migrate()?;
-        import.sessions()?;
-        import.publish()?;
+        let report =
+            Import::begin(&source, &db, &id().map_err(|_| "randomness unavailable")?)?.run()?;
         println!("{report}");
         return Ok(());
     }

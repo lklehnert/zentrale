@@ -228,31 +228,12 @@ fn prepare_database(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-// The host supplies a read-only URI or the path to the isolated recovery
-// copy. DuckDB has already delivered its rows using its separate reader.
-pub fn migrate(
-    path: &Path,
-    source: &str,
-    original: &Path,
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Result<String> {
-    use std::sync::atomic::Ordering;
-    if cancelled.load(Ordering::Relaxed) {
-        return Err("import cancelled".into());
-    }
-    let mut db = if source.is_empty() {
-        connect(path)?
-    } else {
-        prepare(path)?
-    };
-    db.progress_handler(10_000, Some(move || cancelled.load(Ordering::Relaxed)))?;
+// The importer supplies a read-only URI or an isolated recovery copy.
+pub(crate) fn migrate(path: &Path, source: &str, original: &Path) -> Result<String> {
+    let mut db = prepare(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let counts = if source.is_empty() {
-        String::new()
-    } else {
-        tx.execute("ATTACH DATABASE ? AS prior", [source])?;
-        copy(&tx)?
-    };
+    tx.execute("ATTACH DATABASE ? AS prior", [source])?;
+    let counts = copy(&tx)?;
     for sql in [
         RETIRE_SESSIONS,
         include_str!("../import_recipients.sql"),
@@ -294,7 +275,7 @@ fn copy(db: &Connection) -> Result<String> {
     if scalar::<String>(db, "PRAGMA prior.quick_check")? != "ok" {
         return Err("source integrity check failed".into());
     }
-    let plan = super::import::plan(true);
+    let plan = super::import::plan();
     if !scalar::<bool>(db, &plan.validate)? {
         return Err("source contains missing or unrecognized tables, views or columns".into());
     }

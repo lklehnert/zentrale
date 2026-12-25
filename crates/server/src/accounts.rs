@@ -1,16 +1,12 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::{net::IpAddr, sync::LazyLock, time::Instant};
+use std::{net::IpAddr, time::Instant};
 use zentrale_engine::{
     password::{self, Record},
     session,
-    storage::accounts::queries,
+    storage::accounts as sql,
 };
 
-static SQL: LazyLock<Value> = LazyLock::new(queries);
-fn sql(key: &str) -> &'static str {
-    SQL[key].as_str().unwrap()
-}
 pub fn digest(token: &str) -> String {
     use std::fmt::Write;
     Sha256::digest(token.as_bytes())
@@ -94,7 +90,7 @@ pub fn bootstrap(db: &Connection, issuer: &str) -> database::Result<()> {
         }
         return Ok(());
     }
-    if !db.query_row(sql("hasUsers"), [], |r| r.get::<_, bool>(0))? {
+    if !db.query_row(sql::HAS_USERS, [], |r| r.get::<_, bool>(0))? {
         let hash = db
             .query_row(
                 "SELECT value FROM settings WHERE name='login_argon2id'",
@@ -107,7 +103,7 @@ pub fn bootstrap(db: &Connection, issuer: &str) -> database::Result<()> {
         if let Some(hash) = hash {
             Record::parse(&hash).ok_or("invalid initial password hash")?;
             db.query_row(
-                sql("first"),
+                sql::FIRST,
                 params![
                     "initial-admin",
                     "admin",
@@ -134,7 +130,7 @@ fn public(row: &rusqlite::Row) -> rusqlite::Result<Value> {
 }
 pub fn users(db: &Connection) -> Result<Vec<Value>> {
     Ok(db
-        .prepare(sql("list"))?
+        .prepare(sql::LIST)?
         .query_map([], public)?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -164,9 +160,9 @@ pub fn save(db: &Connection, actor: &str, args: &Value, issuer: &str) -> Result<
     } else {
         hash(password)?
     };
-    let op = if create { "insert" } else { "update" };
+    let op = if create { sql::INSERT } else { sql::UPDATE };
     db.query_row(
-        sql(op),
+        op,
         params![
             key,
             profile["username"].as_str(),
@@ -224,11 +220,11 @@ impl Service {
         let age = session::lifetime(oidc);
         let token =
             session::issue(&self.key, &random()?, account, now, oidc).ok_or(Error::Internal)?;
-        tx.execute(sql("expire"), [])?;
+        tx.execute(sql::EXPIRE, [])?;
         let expires: String =
             tx.query_row("SELECT datetime(?,'unixepoch')", [now + age], |r| r.get(0))?;
         tx.query_row(
-            sql("issue"),
+            sql::ISSUE,
             params![
                 digest(&token),
                 account,
@@ -269,14 +265,14 @@ impl Service {
         let mut store = self.store()?;
         let tx = store.db.transaction()?;
         let lookup = || {
-            tx.query_row(sql("oidc"), [issuer, &subject], |r| r.get::<_, String>(0))
+            tx.query_row(sql::OIDC, [issuer, &subject], |r| r.get::<_, String>(0))
                 .optional()
         };
         let account = if let Some(key) = lookup()? {
             key
         } else {
             let preferred = config::username(&username).unwrap_or_default();
-            if !tx.query_row(sql("hasUsers"), [], |r| r.get::<_, bool>(0))? {
+            if !tx.query_row(sql::HAS_USERS, [], |r| r.get::<_, bool>(0))? {
                 let user = if preferred.is_empty() {
                     "admin"
                 } else {
@@ -284,7 +280,7 @@ impl Service {
                 };
                 let display = config::display_name(&name).unwrap_or(user);
                 tx.query_row(
-                    sql("first"),
+                    sql::FIRST,
                     params![
                         "initial-admin",
                         user,
@@ -306,7 +302,7 @@ impl Service {
                     .or_else(|| config::display_name(&username))
                     .unwrap_or(&fallback);
                 tx.execute(
-                    sql("register"),
+                    sql::REGISTER,
                     params![
                         key,
                         fallback,
@@ -337,7 +333,7 @@ impl Service {
         };
         Ok(db
             .query_row(
-                sql("session"),
+                sql::SESSION,
                 [digest(token), self.issuer().to_string(), user],
                 public,
             )
@@ -347,7 +343,7 @@ impl Service {
         let name = req.query.as_str();
         let args = &req.variables;
         let (token, age) = if name == "logout" {
-            self.store()?.db.execute(sql("logout"), [digest(token)])?;
+            self.store()?.db.execute(sql::LOGOUT, [digest(token)])?;
             (String::new(), 0)
         } else {
             if self.oidc.is_some() {
@@ -365,7 +361,7 @@ impl Service {
                 let found = self
                     .store()?
                     .db
-                    .query_row(sql("password"), [&user], |r| {
+                    .query_row(sql::PASSWORD, [&user], |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, String>(7)?))
                     })
                     .optional()?;
@@ -384,7 +380,7 @@ impl Service {
             let tx = store.db.transaction()?;
             if name == "setup" {
                 tx.query_row(
-                    sql("first"),
+                    sql::FIRST,
                     params![id, user, user, "admin", false, 0, 0, hash, "", ""],
                     |_| Ok(()),
                 )

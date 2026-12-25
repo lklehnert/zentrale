@@ -74,10 +74,11 @@ pub async fn connect(
             });
             let agent = access.check(&app, &store.db)?;
             let chat = if let Some(agent) = agent {
-                let raw: String =
-                    store
-                        .db
-                        .query_row(chat::seed(), [text(&agent, "id"), ""], |r| r.get(0))?;
+                let raw: String = store.db.query_row(
+                    zentrale_engine::conversations::SEED,
+                    [text(&agent, "id"), ""],
+                    |r| r.get(0),
+                )?;
                 let context = seed::side("", "", &raw, 24 * 1024).ok_or(Error::Internal)?;
                 let mut history = vec![
                     json!({"role":"system","content":context["params"]["developerInstructions"]}),

@@ -2,14 +2,7 @@
 use super::*;
 use rusqlite::named_params;
 use std::sync::LazyLock;
-use zentrale_engine::storage;
-pub fn seed() -> &'static str {
-    SQL["seed"].as_str().unwrap()
-}
-pub(super) static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
-pub fn sql(name: &str) -> &'static str {
-    SQL["conversation"][name].as_str().unwrap()
-}
+use zentrale_engine::{conversations as sql, storage};
 pub const GONE: &str = "Unterhaltung nicht verfügbar.";
 pub const ZERO: &str = "0001-01-01T00:00:00Z";
 pub fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Value>> {
@@ -49,20 +42,13 @@ pub fn header(
         return Err(GONE.into());
     }
     Ok(db
-        .query_row(sql("header"), params![user, id, legacy, false], |r| {
+        .query_row(sql::HEADER, params![user, id, legacy], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
         .optional()?
         .ok_or(GONE)?)
 }
-static PAGE: LazyLock<String> = LazyLock::new(|| {
-    let view =
-        include_str!("message.sql").replace("@command@", SQL["toolCommand"].as_str().unwrap());
-    SQL["transcript"]
-        .as_str()
-        .unwrap()
-        .replace("@projection@", &view)
-});
+static PAGE: LazyLock<String> = LazyLock::new(|| storage::transcript(include_str!("message.sql")));
 pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
     Ok(db.prepare(&PAGE)?.query_map(named_params!{":agent":agent,":before":before,":prompts":prompts,":limit":100},|row|{
         let mut v:Value=row.get(1)?;
@@ -146,9 +132,9 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let data = match query {
         "shortChatMemory" => json!({query:accounts::memory(db,caller)?}),
         "conversationBranches" => json!({query:lifecycle::branches(db,caller,id)?}),
-        "sidebar" => json!({"chats":rows(db,sql("sidebar"),[caller])?}),
+        "sidebar" => json!({"chats":rows(db,&sql::SIDEBAR,[caller])?}),
         "conversationDirectory" => {
-            json!({"conversationDirectory":rows(db,sql("directory"),[caller])?})
+            json!({"conversationDirectory":rows(db,&sql::DIRECTORY,[caller])?})
         }
         "conversation" => json!({"conversation":snapshot(db,caller,args)?}),
         "recentMessages" | "prompts" => {
@@ -212,7 +198,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             json!({query:project(&value,"id status command output error")})
         }
         "conversationShares" => {
-            json!({query:rows(db,sql("recipients"),[id,caller])?})
+            json!({query:rows(db,sql::RECIPIENTS,[id,caller])?})
         }
         "humanizerSettings" | "privateChatSettings" => {
             admin(user)?;
@@ -340,7 +326,7 @@ pub fn write(
                 .optional()?
                 .ok_or(GONE)?;
             db.execute(
-                sql("share"),
+                sql::SHARE,
                 params![
                     get("id"),
                     caller,
