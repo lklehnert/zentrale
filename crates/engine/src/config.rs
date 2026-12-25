@@ -5,6 +5,12 @@ use std::collections::HashSet;
 
 type Check = Result<(), String>;
 
+pub const MAX_PASSWORD_BYTES: usize = 1024;
+
+pub fn valid_password(bytes: usize) -> bool {
+    (10..=MAX_PASSWORD_BYTES).contains(&bytes)
+}
+
 pub fn valid_id(id: &str) -> bool {
     (1..=80).contains(&id.len())
         && id.as_bytes()[0].is_ascii_alphanumeric()

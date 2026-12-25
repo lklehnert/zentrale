@@ -31,6 +31,8 @@ mod memory;
 pub mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod outbound;
+#[cfg(not(target_arch = "wasm32"))]
+mod password;
 pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]

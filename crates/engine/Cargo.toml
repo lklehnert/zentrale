@@ -11,7 +11,10 @@ crate-type = ["staticlib", "rlib"]
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-base64 = "0.23"
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+base64ct = { version = "1.8", features = ["alloc"] }
+ctutils = "0.4"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 hmac = "0.13"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"

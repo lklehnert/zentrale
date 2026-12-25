@@ -4,6 +4,9 @@ package auth
 #cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
+char *zentrale_password_hash(_GoString_, const unsigned char *);
+bool zentrale_password_valid(_GoString_);
+bool zentrale_password_verify(_GoString_, _GoString_);
 long long zentrale_session_ttl(bool);
 char *zentrale_session_issue(const unsigned char *,const unsigned char *,_GoString_,long long,bool);
 char *zentrale_session_subject(const unsigned char *,_GoString_,long long);
@@ -20,6 +23,27 @@ import (
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
+
+func Hash(password string) (string, error) {
+	var salt [16]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		return "", err
+	}
+	raw := C.zentrale_password_hash(password, (*C.uchar)(&salt[0]))
+	if raw == nil {
+		return "", errors.New("password must contain 10–1024 bytes")
+	}
+	defer C.zentrale_free(raw)
+	return C.GoString(raw), nil
+}
+
+func validHash(encoded string) bool {
+	return bool(C.zentrale_password_valid(encoded))
+}
+
+func Verify(encoded, password string) bool {
+	return bool(C.zentrale_password_verify(encoded, password))
+}
 
 func newSessionService(store *datastore.Instance, issuer string) (*Service, error) {
 	key, err := store.SessionSigningKey()

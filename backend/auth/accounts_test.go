@@ -62,11 +62,9 @@ func TestLegacyAccountMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { store.Close() })
 
-	const password = "legacy password"
-	hash, err := Hash(password)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A historical account issued by x/crypto/argon2 before this migration.
+	const password = "Wald & Küste 🦀"
+	const hash = "$argon2id$v=19$m=65536,t=3,p=2$ZGVtby13aW5kb3dzLTkheA$seP66uHdODGEizcGNHLPWhgaHBiB5vaCuapAV+3gkQ0"
 	if err := store.SetSetting("login_argon2id", hash); err != nil {
 		t.Fatal(err)
 	}

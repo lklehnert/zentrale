@@ -26,13 +26,16 @@ impl Text {
         }
     }
 
-    fn read(&self) -> Option<&str> {
+    fn bytes(&self) -> &[u8] {
         if self.len == 0 {
-            return Some("");
+            return &[];
         }
         // SAFETY: Go keeps these strings live for the duration of this call.
-        let bytes = unsafe { std::slice::from_raw_parts(self.ptr, self.len) };
-        std::str::from_utf8(bytes).ok()
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    fn read(&self) -> Option<&str> {
+        std::str::from_utf8(self.bytes()).ok()
     }
 }
 
@@ -117,6 +120,27 @@ extern "C" fn zentrale_memory(
             .unwrap_or_else(|error| serde_json::json!({"error":error}))
             .to_string(),
     )
+}
+
+#[no_mangle]
+extern "C" fn zentrale_password_hash(password: Text, salt: &[u8; 16]) -> *mut c_char {
+    crate::password::hash(password.bytes(), salt).map_or(std::ptr::null_mut(), |s| owned(&s))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_password_valid(encoded: Text) -> bool {
+    encoded
+        .read()
+        .and_then(crate::password::Record::parse)
+        .is_some()
+}
+
+#[no_mangle]
+extern "C" fn zentrale_password_verify(encoded: Text, password: Text) -> bool {
+    encoded
+        .read()
+        .and_then(crate::password::Record::parse)
+        .is_some_and(|record| record.verify(password.bytes()))
 }
 
 #[no_mangle]

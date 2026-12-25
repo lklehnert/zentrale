@@ -2,22 +2,15 @@
 package auth
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/argon2"
 
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -63,10 +56,8 @@ func NewWithIssuer(store *datastore.Instance, envHash, issuer string) (*Service,
 		return newSessionService(store, issuer)
 	}
 
-	if envHash != "" {
-		if _, _, _, _, _, err := parse(envHash); err != nil {
-			return nil, fmt.Errorf("LOGIN_ARGON2ID: %w", err)
-		}
+	if envHash != "" && !validHash(envHash) {
+		return nil, errors.New("LOGIN_ARGON2ID: invalid argon2id PHC hash")
 	}
 
 	// Existing single-user installations keep the same password. Previously
@@ -87,84 +78,6 @@ func initialAccount(username, passwordHash string) datastore.Account {
 	return datastore.Account{User: domain.User{
 		ID: domain.InitialUserID, Username: username, Name: username, Role: domain.RoleAdmin,
 	}, PasswordHash: passwordHash}
-}
-
-func Hash(password string) (string, error) {
-	if len(password) < 10 || len(password) > 1024 {
-		return "", errors.New("password must contain 10–1024 bytes")
-	}
-
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-
-	key := argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32)
-
-	return fmt.Sprintf(
-		"$argon2id$v=19$m=65536,t=3,p=2$%s$%s",
-		base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(key),
-	), nil
-}
-
-func parse(hash string) (uint32, uint32, uint8, []byte, []byte, error) {
-	fail := func() (uint32, uint32, uint8, []byte, []byte, error) {
-		return 0, 0, 0, nil, nil, errors.New("invalid argon2id PHC hash")
-	}
-
-	p := strings.Split(hash, "$")
-	if len(p) != 6 || p[1] != "argon2id" || p[2] != "v=19" {
-		return fail()
-	}
-
-	params := strings.Split(p[3], ",")
-	if len(params) != 3 {
-		return fail()
-	}
-
-	v := map[string]uint64{}
-	for _, param := range params {
-		kv := strings.Split(param, "=")
-		if len(kv) != 2 {
-			return fail()
-		}
-
-		n, err := strconv.ParseUint(kv[1], 10, 32)
-		if err != nil {
-			return fail()
-		}
-
-		v[kv[0]] = n
-	}
-
-	m, t, lanes := v["m"], v["t"], v["p"]
-	if len(v) != 3 || lanes < 1 || lanes > 16 || m < 8*lanes || m > 256*1024 || t < 1 || t > 10 {
-		return fail()
-	}
-
-	salt, err := base64.RawStdEncoding.DecodeString(p[4])
-	if err != nil || len(salt) < 8 || len(salt) > 64 {
-		return fail()
-	}
-
-	key, err := base64.RawStdEncoding.DecodeString(p[5])
-	if err != nil || len(key) < 16 || len(key) > 64 {
-		return fail()
-	}
-
-	return uint32(m), uint32(t), uint8(lanes), salt, key, nil
-}
-
-func Verify(hash, password string) bool {
-	m, t, p, salt, key, err := parse(hash)
-	if err != nil || len(password) > 1024 {
-		return false
-	}
-
-	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(key)))
-
-	return subtle.ConstantTimeCompare(got, key) == 1
 }
 
 func (s *Service) NeedsSetup() (bool, error) {

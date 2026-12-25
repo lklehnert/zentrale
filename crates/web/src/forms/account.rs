@@ -3,6 +3,7 @@
 use super::*;
 use std::cell::RefCell;
 use web_sys::{HtmlElement, HtmlInputElement};
+use zentrale_engine::config;
 
 pub const IDENTITY: &str = "{commitIdentity{name email}}";
 const SAVE: &str = "mutation($input:CommitIdentityInput!){setCommitIdentity(input:$input)}";
@@ -194,7 +195,7 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
             "",
         );
     field("username").set_max_length(64);
-    field("password").set_max_length(1024);
+    field("password").set_max_length(config::MAX_PASSWORD_BYTES as i32);
     if setup {
         form = form
             .note(label(
@@ -231,7 +232,7 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
                     })));
                 }
                 if first {
-                    if !(10..=1024).contains(&text(&args, "password").len()) {
+                    if !config::valid_password(text(&args, "password").len()) {
                         return Ok(reject("password must contain 10–1024 bytes".into()));
                     }
                     return Ok(Submitted::Update(Box::new(|| step(true))));

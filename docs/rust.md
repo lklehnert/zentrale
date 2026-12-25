@@ -29,6 +29,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
 
 ## What has moved
 
+- Local password setup and login use RustCrypto Argon2id. Existing version 19
+  hashes keep their own bounded parameters. The setup form and server share
+  the byte limits for new passwords. The server still checks imported records
+  against their original passwords. OIDC and live session revocation remain
+  separate from password verification.
 - The native engine issues and verifies the installation’s session cookies.
   It accepts only Zentrale’s fixed HS256 header and claims. Every login,
   browser callback and authenticated request still requires a live SQLite

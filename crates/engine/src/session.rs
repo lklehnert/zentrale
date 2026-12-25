@@ -1,7 +1,7 @@
 //! The installation's own session cookie. External OIDC tokens are handled
 //! separately. Verification only accepts the header and claims we issue.
 //! The caller must also check the live receipt and account on each request.
-use base64::prelude::{Engine, BASE64_URL_SAFE_NO_PAD as URL};
+use base64ct::{Base64UrlUnpadded as Url, Encoding};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -43,12 +43,12 @@ pub fn issue(key: &[u8; 32], nonce: &[u8; 32], id: &str, now: i64, oidc: bool) -
         sub: id.into(),
         exp: now.checked_add(lifetime(oidc))?,
         iat: now,
-        jti: URL.encode(nonce),
+        jti: Url::encode_string(nonce),
     };
-    let body = URL.encode(serde_json::to_vec(&claims).ok()?);
-    let data = format!("{}.{body}", URL.encode(HEADER));
+    let body = Url::encode_string(&serde_json::to_vec(&claims).ok()?);
+    let data = format!("{}.{body}", Url::encode_string(HEADER.as_bytes()));
     let tag = signature(key, &data).finalize().into_bytes();
-    let token = format!("{data}.{}", URL.encode(tag));
+    let token = format!("{data}.{}", Url::encode_string(&tag));
     (token.len() <= MAX_TOKEN).then_some(token)
 }
 
@@ -58,13 +58,13 @@ pub fn subject(key: &[u8; 32], token: &str, now: i64) -> Option<String> {
     }
     let (data, tag) = token.rsplit_once('.')?;
     let (header, payload) = data.split_once('.')?;
-    if header != URL.encode(HEADER) {
+    if header != Url::encode_string(HEADER.as_bytes()) {
         return None;
     }
     signature(key, data)
-        .verify_slice(&URL.decode(tag).ok()?)
+        .verify_slice(&Url::decode_vec(tag).ok()?)
         .ok()?;
-    let claims: Claims = serde_json::from_slice(&URL.decode(payload).ok()?).ok()?;
+    let claims: Claims = serde_json::from_slice(&Url::decode_vec(payload).ok()?).ok()?;
     (claims.iss == ISSUER
         && !claims.sub.is_empty()
         && !claims.sub.contains('\0')
