@@ -10,6 +10,55 @@ pub(super) fn panel(title: &str) -> Element {
 }
 
 impl Workspace {
+    pub(super) fn review_history(&mut self) {
+        let Some(agent) = self.chat.agent.as_ref().filter(|a| a.role == "approver") else {
+            return;
+        };
+        let messages = self
+            .chat
+            .messages
+            .iter()
+            .rev()
+            .map(|m| {
+                let mut item = json!({
+                    "id":m.id, "createdAt":m.created_at, "callId":m.call_id,
+                    "content":m.content, "role":m.role, "toolName":m.tool_name,
+                    "activities":m.activities,"changes":m.changes
+                });
+                if let Some(cmd) = &m.tool_command {
+                    item["arguments"] = json!({"command":cmd});
+                }
+                item
+            })
+            .collect();
+        let working = agent.status == "running";
+        let reviewer = agent.id.clone();
+        let show = move |result: Result<Value, String>| {
+            let mut data = result.unwrap_or_else(|error| json!({"error":error}));
+            data["messages"] = Value::Array(messages);
+            data["reviewer"] = json!(reviewer);
+            data["working"] = json!(working);
+            let host = panel(crate::browser::label(
+                "Freigabeprüfungen",
+                "Approval reviews",
+            ));
+            let view = zentrale_transcript::activity::View {
+                english: crate::browser::preference("zentrale-locale", "en"),
+                diagnostics: crate::browser::preference("zentrale-log-diagnostics", "true"),
+            };
+            crate::audit::view::show(&host, &data, view, false)
+        };
+        if valid_id(&agent.parent_id) {
+            forms::load_result(
+                crate::audit::view::QUERY,
+                json!({"id":agent.parent_id}),
+                show,
+            );
+        } else {
+            show(Ok(json!({})));
+        }
+    }
+
     pub(super) fn activity(&mut self) {
         self.details(None)
     }

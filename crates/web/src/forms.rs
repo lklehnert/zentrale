@@ -716,6 +716,24 @@ pub async fn account() -> Option<Value> {
 }
 
 pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static) {
+    load_result(query, args, move |result| match result {
+        Ok(data) => open(data),
+        Err(error) => Form::new(
+            label("Anfrage fehlgeschlagen", "Request failed"),
+            label("Schließen", "Close"),
+            "",
+            json!({}),
+        )
+        .note(&error)
+        .save(),
+    })
+}
+
+pub fn load_result(
+    query: &'static str,
+    args: Value,
+    open: impl FnOnce(Result<Value, String>) + 'static,
+) {
     let location = crate::browser::location();
     let scope = DISMISSED.get();
     let _ = panel().set_attribute("data-loading", "");
@@ -725,17 +743,7 @@ pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static
             return;
         }
         let _ = panel().remove_attribute("data-loading");
-        match result {
-            Ok(data) => open(data),
-            Err(error) => Form::new(
-                label("Anfrage fehlgeschlagen", "Request failed"),
-                label("Schließen", "Close"),
-                "",
-                json!({}),
-            )
-            .note(&error)
-            .save(),
-        }
+        open(result);
     })
 }
 

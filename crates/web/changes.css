@@ -109,3 +109,15 @@ dialog#panel .review { max-height:none; height:100%; display:flex; flex-directio
   #review-actions input { flex-basis:100%; }
   #review-file {min-height:0;}
 }
+
+.audit-log { overflow-wrap: anywhere; font-size: .9rem; line-height: 1.55; }
+.audit-log > ol { list-style: none; padding: 0; margin: 0; }
+.audit-log > ol > li { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: 1rem 0; }
+.audit-log li > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .75rem; }
+.audit-log h3 { margin: 0 auto 0 0; font-size: 1em; font-weight: 600; }
+.audit-log strong, .audit-log time { font-size: .8rem; }
+.audit-log strong { font-weight: 550; }
+.audit-log strong.positive { color: light-dark(#136340, #86dfbb); }
+.audit-log strong.negative { color: light-dark(#a13026, #ffc3bf); }
+.audit-log li > p, .audit-log pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.audit-log summary { padding: .6rem 0; cursor: pointer; }

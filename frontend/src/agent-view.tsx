@@ -545,6 +545,7 @@ export function AgentView({
           <ApproverLog
             messages={visibleMessages}
             parentId={current.parentId}
+            reviewer={current.id}
             working={current.status === "running"}
             onInspect={inspectModel}
           />

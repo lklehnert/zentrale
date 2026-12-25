@@ -36,7 +36,7 @@ macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
             $prefix,
-            "{id role content toolName toolCommand attachments{id name mimeType}
+            "{id role content createdAt callId toolName toolCommand attachments{id name mimeType}
             activities{name arguments content justification network}
             change{path patch notice added removed truncated} changes{path patch notice added removed truncated}}",
             $suffix
@@ -51,7 +51,7 @@ const CHAT: &str = transcript!(
     "query($id:String!, $legacy:String) {
     conversation(id:$id,legacy:$legacy) {
       permission archived workspaceName
-      agent { id name status role error chatNamed chatPinned requireVpn projectId }
+      agent { id name status role parentId approverId error chatNamed chatPinned requireVpn projectId }
       conversationModels { main { modelId reasoningLevel providerKind } }
       agentRunState { phase }
       messages ",
@@ -203,7 +203,12 @@ impl Workspace {
                         {
                             self.replying = None;
                         }
+                        let opening = self.chat.agent.is_none()
+                            && chat.agent.as_ref().is_some_and(|a| a.role == "approver");
                         self.chat.replace_recent(chat);
+                        if opening {
+                            self.review_history();
+                        }
                         if !self.can_write() {
                             self.close_side();
                         }
@@ -894,7 +899,16 @@ impl Render for Workspace {
         }
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
-        for m in chat.messages.iter().rev() {
+        let reviewer = agent.is_some_and(|a| a.role == "approver");
+        if reviewer {
+            history = history.child(button(
+                "Freigabeprüfungen ansehen",
+                true,
+                cx,
+                Self::review_history,
+            ));
+        }
+        for m in chat.messages.iter().rev().filter(|_| !reviewer) {
             let mut row = div()
                 .id(SharedString::from(m.id.clone()))
                 .flex()

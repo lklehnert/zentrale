@@ -99,6 +99,20 @@ try {
       id: "m",
       content: "Before migration",
     });
+    await page.goto("/#/chats/reviewer");
+    const log = page.getByRole("list", { name: "Freigabeprüfungen" });
+    const entries = log.locator(":scope > li");
+    await expect(entries).toHaveCount(2);
+    await expect(entries.first()).toContainText("Keine Freigabe erfasst");
+    await expect(entries.last()).toContainText("Abgelehnt");
+    await expect(log).not.toContainText("Genehmigt");
+    await expect(log).toContainText("Not permitted");
+    await entries
+      .last()
+      .getByRole("button", { name: "Anfrage ansehen" })
+      .click();
+    await expect(entries.last().locator("pre")).toHaveText("echo audit");
+    await page.keyboard.press("Escape");
     await page.goto("/#/chats/legacy-chat");
     const composer = page.getByRole("textbox", { name: "Nachricht" });
     await expect(composer).toBeVisible({ timeout: 30000 });

@@ -1,4 +1,4 @@
-import names from "../../crates/transcript/src/activity/tools.json";
+import names from "../../crates/transcript/src/activity/tools.json" with { type: "json" };
 
 // German source labels are stable translation keys. Keep technical identifiers,
 // user content and provider model names outside this dictionary.
@@ -182,7 +182,6 @@ export const english: Record<string, string> = {
   "Ziel verwerfen": "Discard goal",
   Ausgeführt: "Executed",
   "Noch kein Ziel gesetzt": "No goal set yet",
-  "Keine Abschlussprüfung erfasst": "No completion review recorded",
   Nachrichtenwarteschlange: "Message queue",
   "Wartende Nachrichten": "Pending messages",
   "Wird gesendet …": "Sending …",
@@ -731,16 +730,6 @@ export const english: Record<string, string> = {
   "Einstellungen öffnen": "Open settings",
   Seitenleiste: "Sidebar",
   "Diagnosedetails im Verlauf": "Show diagnostics in activity logs",
-  "Noch keine Aktionen geprüft.": "No actions reviewed yet.",
-  "{count} Prüfungen im angezeigten Verlauf":
-    "{count} reviews in the displayed history",
-  Freigabeprüfungen: "Approval reviews",
-  "Anfrage aus älterem Verlauf": "Request from earlier history",
-  "Wird geprüft": "Under review",
-  "Keine Freigabe erfasst": "No approval recorded",
-  "Wiederholtes Lesen erlaubt": "Repeated reads allowed",
-  "Anfrage ansehen": "View request",
-  Prüfschritte: "Review steps",
   "Keine gültige Prüfentscheidung erhalten.":
     "No valid review decision received.",
   "Eigene Schlüssel erlauben den Zugriff auf Maschinen und Repositories. Jeder Schlüssel hat einen eigenen Zweck.":

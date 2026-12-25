@@ -47,6 +47,14 @@ impl Workspace {
                 .child(button("Aufträge", false, cx, Self::jobs))
                 .child(button("Verbrauch", false, cx, Self::usage))
                 .child(button("Als HTML exportieren", false, cx, Self::export));
+            if !agent.approver_id.is_empty() && agent.role == "main" {
+                let id = agent.approver_id.clone();
+                bar = bar.child(button("Freigabeprüfungen", false, cx, move |_| open(&id)));
+            }
+            if agent.role == "approver" && !agent.parent_id.is_empty() {
+                let id = agent.parent_id.clone();
+                bar = bar.child(button("Zur Unterhaltung", false, cx, move |_| open(&id)));
+            }
             if !self.chat.archived
                 && agent.role != "approver"
                 && (self.chat.permission == "reader" || agent.role != "main")

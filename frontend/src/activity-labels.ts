@@ -1,6 +1,6 @@
 import { record, structured } from "./agent-activity";
 
-import names from "../../crates/transcript/src/activity/tools.json";
+import names from "../../crates/transcript/src/activity/tools.json" with { type: "json" };
 
 const toolLabels = new Map(
   Object.entries(names).flatMap(([aliases, [label]]) =>

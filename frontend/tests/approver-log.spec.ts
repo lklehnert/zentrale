@@ -119,7 +119,7 @@ for (const english of [false, true]) {
               questions: [],
               jobs: [],
             }
-          : query.startsWith("query($id:String!){approvals")
+          : query.includes("approvals(agentId:")
             ? { approvals }
             : query.includes("agents(projectId:")
               ? { project, agents: [agents[0], approver] }

@@ -300,6 +300,19 @@ jobs:
               ('agent','legacy-chat','','{"id":"legacy-chat","role":"main","chatOwnerId":"initial-admin","chatPinned":true}'),
               ('message','m','legacy-chat','{"id":"m","agentId":"legacy-chat","role":"user","content":"Before migration"}');
           """)
+          # The reviewer proposed both calls. Only the second has a recorded
+          # decision, denying it a fraction of a millisecond after the request.
+          def add(kind, id, parent, **fields):
+              db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)", (kind,id,parent,json.dumps(dict(id=id,**fields))))
+          add("project","audit-history","",name="Protokolle",ownerId="initial-admin")
+          add("agent","original","audit-history",role="main",projectId="audit-history",approverId="reviewer")
+          add("agent","reviewer","audit-history",role="approver",projectId="audit-history",parentId="original")
+          args = dict(command="echo audit")
+          for n in (1,2):
+              for k,(role,content) in enumerate([("event",dict(action="exec",arguments=args)),("assistant",dict(allowed=True))]):
+                  timestamp = f"2025-03-01T00:00:00.123000{n}{k}0Z"
+                  add("message",f"audit-{n}-{k}","reviewer",agentId="reviewer",role=role,content=json.dumps(content),createdAt=timestamp)
+          add("approval","receipt","original",agentId="original",tool="exec",arguments=json.dumps(args),allowed=False,reason="Not permitted",createdAt="2025-03-01T00:00:00.123000220Z")
           call = dict(id="shell", name="exec", arguments=dict(command="echo imported-command"))
           tool = dict(id="tool", role="tool", agentId="legacy-chat", toolName="exec", callId="shell", wire=json.dumps(call), content="imported-result")
           db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('message','tool','legacy-chat',?)", (json.dumps(tool),))

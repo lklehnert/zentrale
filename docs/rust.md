@@ -159,6 +159,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   `effort.rs` resolves reasoning levels for both types of conversations and the reviewer. Explicit catalog capabilities take precedence over inferred levels.
   `instructions.rs` derives the short base prompt and tool guidance from the
   session capabilities. The dispatcher checks grants on each use.
+- Imported reviewer transcripts use the same Rust audit log in both clients.
+  The log distinguishes model proposals from recorded decisions. Tool names
+  and structured arguments must match within the request interval, including
+  nanosecond boundaries. Conflicting receipts remain unconfirmed. A goal
+  review must refer to the displayed reviewer and request. The server
+  checks access to the parent conversation separately.
 - `crates/web` renders regular and private chats with the same GPUI components. Rust also manages the WebSocket, subscriptions, HTTP requests, draft
   isolation and message IDs. The browser only needs the Wasm loader and
   generated bindings. It uses a browser text area for keyboard and IME input. Enter sends,
