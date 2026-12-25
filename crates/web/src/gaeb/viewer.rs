@@ -144,7 +144,15 @@ impl State {
                     .ok()?
                     .as_string()
             })
-            .unwrap_or_else(|| label.to_owned())
+            .unwrap_or_else(|| {
+                if self.de {
+                    label.to_owned()
+                } else {
+                    crate::translation::lookup(label)
+                        .unwrap_or(label)
+                        .to_owned()
+                }
+            })
     }
     fn money(&self, s: &str) -> String {
         number(s, Some(&self.doc.currency), self.de)

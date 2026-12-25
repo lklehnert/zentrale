@@ -1,9 +1,11 @@
 use super::*;
 use crate::browser::window;
+use crate::document::{Document, Widget};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     File, RequestInit, RequestRedirect, Response, Url, UrlSearchParams, js_sys::Uint8Array,
 };
+use zentrale_engine::attachments::workspace_limit;
 
 // Decode at most 192 KiB, even when the file is a large log.
 const LIMIT: usize = 192 * 1024;
@@ -20,7 +22,7 @@ fn text(bytes: &[u8], truncated: bool) -> String {
 
 enum Source {
     Delivered(String),
-    Draft(File),
+    Draft(File, bool),
     Private(String),
 }
 
@@ -36,7 +38,7 @@ impl Source {
     fn url(&self, kind: Preview) -> Option<String> {
         match self {
             Self::Delivered(path) => Some(path.clone()),
-            Self::Draft(file) => {
+            Self::Draft(file, _) => {
                 let url = Url::create_object_url_with_blob(file).ok()?;
                 release_on_close(LocalUrl(url.clone()));
                 Some(url)
@@ -62,7 +64,7 @@ impl Source {
                 bytes.truncate(limit);
                 return Some((bytes, truncated));
             }
-            Self::Draft(file) => file
+            Self::Draft(file, _) => file
                 .slice_with_f64_and_f64(0., (limit + 1) as f64)
                 .ok()?
                 .array_buffer(),
@@ -93,11 +95,11 @@ impl Source {
             name,
             kind,
             Form::new(name, tr("Schließen"), "", json!({})),
-            None,
+            Document::default(),
         )
     }
 
-    fn present(self, name: &str, kind: Preview, panel: Form, line: Option<u32>) {
+    fn present(self, name: &str, kind: Preview, panel: Form, document: Document) {
         match kind {
             Preview::Image(_) | Preview::Pdf => {
                 let Some(url) = self.url(kind) else { return };
@@ -117,61 +119,74 @@ impl Source {
                 }
             }
             Preview::Text | Preview::Gaeb => {
-                let output = if kind == Preview::Text {
-                    panel.preview("pre")
+                let private = matches!(self, Self::Private(_) | Self::Draft(_, true));
+                let filename = name.to_ascii_lowercase();
+                let markdown = !private
+                    && filename
+                        .rsplit_once('.')
+                        .is_some_and(|(_, ext)| matches!(ext, "md" | "markdown" | "mdown"));
+                let output = panel.preview(if kind == Preview::Gaeb || markdown {
+                    "div"
                 } else {
-                    let host = panel.preview("div");
-                    host.set_class_name("preview activity");
-                    host
-                };
+                    "pre"
+                });
                 output.set_text_content(Some(tr("Wird geladen …")));
+                let limit = match kind {
+                    Preview::Gaeb => workspace_limit("gaeb") as usize,
+                    _ if markdown => workspace_limit("text") as usize,
+                    _ => LIMIT,
+                };
                 let name = name.to_owned();
-                let code = matches!(self, Self::Delivered(_));
                 spawn_local(async move {
-                    let data = self
-                        .read(if kind == Preview::Text {
-                            LIMIT
-                        } else {
-                            20 * 1024 * 1024
-                        })
-                        .await;
+                    let data = self.read(limit).await;
                     if !output.is_connected() {
                         return;
                     }
-                    if let Some((bytes, truncated)) = data {
-                        if kind == Preview::Text {
-                            output.set_text_content(Some(&text(&bytes, truncated)));
-                            if code
-                                && !truncated
-                                && (line.is_some() || !name.to_ascii_lowercase().ends_with(".txt"))
-                            {
-                                if let Some(line) = line {
-                                    let _ = output.set_attribute("data-line", &line.to_string());
-                                }
-                                code_editor(output, &name, false)
-                            }
-                            return;
-                        }
+                    let Some((bytes, truncated)) = data else {
+                        return output.set_text_content(Some(tr(ERROR)));
+                    };
+                    if kind == Preview::Gaeb {
+                        output.set_class_name("preview activity");
                         if !truncated
                             && let Ok(viewer) = crate::gaeb::GaebViewer::new(
                                 output.clone(),
                                 &name,
                                 &bytes,
-                                true,
+                                !crate::appearance::current().english,
                                 None,
                             )
                         {
                             release_on_close(viewer);
+                        } else {
+                            output.set_text_content(Some(tr(ERROR)))
+                        }
+                        return;
+                    }
+                    let source = text(&bytes, truncated);
+                    if markdown && !truncated {
+                        document.render(&output, &source, document_control);
+                    } else {
+                        output.set_text_content(Some(&source));
+                        if !private && !truncated && !filename.ends_with(".txt") {
+                            if let Some(line) = document.line {
+                                let _ = output.set_attribute("data-line", &line.to_string());
+                            }
+                            code_editor(output, &name, false);
                             return;
                         }
+                        if let Some(line) = document.line {
+                            crate::document::plain_text(&output, &source, line);
+                        }
                     }
-                    output.set_text_content(Some(tr(ERROR)));
+                    if let Ok(Some(mark)) = output.query_selector("[data-line]") {
+                        mark.scroll_into_view();
+                    }
                 });
             }
             Preview::Office(editor) => {
                 let source = match self {
                     Self::Delivered(path) => path.into(),
-                    Self::Draft(file) => file.into(),
+                    Self::Draft(file, _) => file.into(),
                     Self::Private(_) => return,
                 };
                 let frame = panel
@@ -188,7 +203,12 @@ impl Source {
                 let result = crate::office::OfficeViewer::attach(
                     frame,
                     editor.into(),
-                    "de-DE".into(),
+                    if crate::appearance::current().english {
+                        "en-US"
+                    } else {
+                        "de-DE"
+                    }
+                    .into(),
                     move |event| {
                         if !show.is_connected() {
                             return;
@@ -218,23 +238,85 @@ impl Source {
     }
 }
 
+// Do not consume a parent's close handler or a late close event from
+// the path picker that opened this viewer.
 fn release_on_close(viewer: impl 'static + Sized) {
-    let release = Closure::once_into_js(move || {
-        forms::panel().set_onclose(None);
-        drop(viewer);
+    let outer = forms::panel().onclose();
+    let resource = std::cell::Cell::new(Some(viewer));
+    let release = Closure::<dyn Fn()>::new(move || {
+        let panel = forms::panel();
+        if panel.open() {
+            return;
+        }
+        resource.take();
+        panel.set_onclose(outer.as_ref());
+        if let Some(restore) = &outer {
+            let _ = restore.call0(&JsValue::NULL);
+        }
     });
-    forms::panel().set_onclose(Some(release.unchecked_ref()));
+    forms::panel().set_onclose(Some(release.into_js_value().unchecked_ref()));
+}
+
+fn document_control(target: &web_sys::Element, widget: Widget) {
+    match widget {
+        Widget::Code(_, body) => {
+            forms::append(target, "pre", &body);
+        }
+        Widget::Math(expression) => target.set_text_content(Some(expression)),
+        Widget::Link(href, location, children) => {
+            let link = forms::append(target, "a", "");
+            link.append_child(&children).unwrap();
+            if let Some((_, mut url, line)) = location {
+                if let Some(n) = line {
+                    url.push_str(&format!("#L{n}"))
+                }
+                link.set_attribute("href", &url).unwrap();
+                let click = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+                    event.prevent_default();
+                    forms::child(|| open_workspace(&url), |_| {});
+                });
+                link.unchecked_into::<web_sys::HtmlElement>()
+                    .set_onclick(Some(click.into_js_value().unchecked_ref()));
+            } else if let Ok(url) = Url::new(href)
+                && matches!(url.protocol().as_str(), "https:" | "http:")
+                && url.username().is_empty()
+                && url.password().is_empty()
+            {
+                link.set_attribute("href", &url.href()).unwrap();
+                link.set_attribute("target", "_blank").unwrap();
+                link.set_attribute("rel", "noopener noreferrer").unwrap();
+            }
+        }
+    }
 }
 
 pub(super) fn open_workspace(target: &str) {
     let (url, line) = target
         .split_once("#L")
         .map_or((target, None), |(url, n)| (url, n.parse().ok()));
-    let Some(path) = url
-        .split_once('?')
-        .and_then(|(_, query)| UrlSearchParams::new_with_str(query).ok()?.get("path"))
+    let Some((route, query)) = url
+        .strip_prefix("/workspace-file/")
+        .and_then(|route| route.split_once('?'))
     else {
         return;
+    };
+    let Ok(query) = UrlSearchParams::new_with_str(query) else {
+        return;
+    };
+    let Some(path) = query.get("path") else {
+        return;
+    };
+    let (group, agent) = if let Some(id) = route.strip_prefix("chat/") {
+        (String::new(), id.to_owned())
+    } else {
+        (route.to_owned(), query.get("agent").unwrap_or_default())
+    };
+    let document = Document {
+        group,
+        agent,
+        document: path.clone(),
+        line,
+        ..Document::default()
     };
     let name = path.rsplit('/').next().unwrap_or(&path);
     let panel = Form::new(name, tr("Schließen"), "", json!({})).link(tr("Herunterladen"), url);
@@ -248,7 +330,7 @@ pub(super) fn open_workspace(target: &str) {
         Preview::Office(_) => "office",
         Preview::Gaeb => "gaeb",
     };
-    Source::Delivered(format!("{url}&preview={preview}")).present(name, kind, panel, line);
+    Source::Delivered(format!("{url}&preview={preview}")).present(name, kind, panel, document);
 }
 
 impl Workspace {
@@ -317,7 +399,7 @@ impl Workspace {
         let owner = self.private.as_ref().map(|chat| chat.owner.clone());
         Some(button(tr("Ansehen"), false, cx, move |w| {
             if w.private.as_ref().map(|chat| &chat.owner) == owner.as_ref() {
-                Source::Draft(file.clone()).show(&file.name(), kind)
+                Source::Draft(file.clone(), owner.is_some()).show(&file.name(), kind)
             }
         }))
     }

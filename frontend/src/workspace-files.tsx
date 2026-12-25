@@ -371,24 +371,28 @@ function DocumentPreview({
 }
 
 function WorkspaceTextPreview({ text, line }: { text: string; line?: number }) {
-  const lines = line === undefined ? undefined : text.split(/\r\n|\n|\r/);
+  const host = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const pre = host.current!;
+    pre.textContent = text;
+    if (!line) return;
+    let active = true;
+    void loadRust()
+      .then((rust) => {
+        if (!active) return;
+        rust.plain_text(pre, text, line);
+        pre.querySelector("mark")?.scrollIntoView({ block: "center" });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [text, line]);
   return (
-    <pre className="whitespace-pre-wrap break-words font-mono text-sm">
-      {lines && line !== undefined && line <= lines.length ? (
-        <>
-          {line > 1 && `${lines.slice(0, line - 1).join("\n")}\n`}
-          <mark
-            className="rounded bg-accent-soft text-foreground empty:inline-block empty:h-[1em] empty:w-2"
-            data-line={line}
-          >
-            {lines[line - 1]}
-          </mark>
-          {line < lines.length && `\n${lines.slice(line).join("\n")}`}
-        </>
-      ) : (
-        text
-      )}
-    </pre>
+    <pre
+      ref={host}
+      className="whitespace-pre-wrap break-words font-mono text-sm"
+    />
   );
 }
 

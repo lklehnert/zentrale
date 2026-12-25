@@ -243,14 +243,19 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Long writes are already included in the write count.
   Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. Both clients use the Rust Markdown parser in `crates/transcript`.
-  The classic adapter connects its structural events to interactive file links,
-  syntax highlighting and the local formula renderer. It renders HTML as inert text
-  and never loads remote images automatically. The live preview enables
-  navigation and text selection only after a confirmed message arrives.
+  A shared Rust document renderer builds headings, tables, footnotes and
+  line markers for Markdown files and the classic transcript. HTML remains
+  text. The classic adapter mounts code, formula and file controls. Only
+  workspace documents can load inline images from their own file route.
+  Drafts and attachments lack a workspace directory. Provisional replies
+  cannot open links or offer copy controls.
 
 - Sign-in, initial setup and Git identity editing use the same Rust forms in
   both clients. Password confirmation stays in the browser. Incoming account
-  updates and late save responses preserve local edits.
+  updates and late save responses preserve local edits. Both clients and the
+  server use Rust to validate login names, limits and account changes.
+  The write checks the current administrator and authentication mode. Editing
+  a profile with no new password preserves the current credential.
 - Both clients use the same Rust forms for accounts, target grants,
   conversation retention, instructions, the knowledge base, private model
   selection, web search, sharing, archiving, memory, mail, WireGuard, file
@@ -272,7 +277,11 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   machine grants, retention, the knowledge base, file shares, mail, web search and WireGuard. OIDC records the original application in the
   server-side login flow and returns to it after sign-in.
 
-The GPUI view currently uses German. GPUI previews images and plain text in both chat types. Regular chats also open PDF and Office attachments.
+GPUI and the classic view share German and English interface preferences.
+Both chat types can preview images and text. Regular chats can open PDF,
+Markdown and Office files. A Markdown document opened through /file
+resolves relative links inside the same workspace. Escape returns to the
+parent document and focuses the link. Private text files stay plain text.
 Both clients use the Rust Office session controller and a local converter.
 Only the sandboxed, read-only editor frame receives the converted document.
 Private files stay on the owning socket. HTML and SVG appear as text, and

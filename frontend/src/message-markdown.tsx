@@ -1,12 +1,13 @@
 import { Link } from "@heroui/react";
+import { createPortal } from "react-dom";
 import {
-  createElement,
-  Fragment,
   lazy,
   memo,
   Suspense,
   useContext,
-  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
   type ReactNode,
 } from "react";
 import { useI18n } from "./preferences";
@@ -85,214 +86,98 @@ type Props = {
   renderMath?: boolean;
   preview?: boolean;
 };
-type Token = [string, string, boolean];
-const styles: Record<string, string> = {
-  ul: "list-disc space-y-1 pl-5",
-  ol: "list-decimal space-y-1 pl-5",
-  blockquote: "border-l-2 border-border pl-4 text-muted",
-  th: "border-b border-border bg-default px-3 py-2 font-medium",
-  td: "border-b border-border px-3 py-2 align-top",
-};
-
-// The Rust parser emits a closed set of structural tags. Raw HTML is text.
-// Keep browser-specific actions on confirmed answers only.
 function PlainText({ content }: Props) {
   return <span className="whitespace-pre-wrap">{content}</span>;
 }
+
+// Rust owns the document. The remaining widgets need the conversation's
+// React contexts for attachments, syntax highlighting and formulas.
 const RichText = lazy(async () => {
   const rust = await loadRust().catch(() => null);
   if (!rust) return { default: PlainText };
-  const { markup, workspace_location } = rust;
   function Body({ content, documentPath, line, renderMath, preview }: Props) {
     const { t } = useI18n();
     const files = useContext(WorkspaceFileContext);
-    const id = useId();
-    const tokens: Token[] = JSON.parse(
-      markup(content, !!renderMath, line ?? 0),
-    );
-    let i = 0;
-    function element(
-      tag: string,
-      value: string,
-      nodes: ReactNode[],
-    ): ReactNode {
-      const children = nodes.length === 1 ? nodes[0] : nodes;
-      switch (tag) {
-        case "text":
-          return value;
-        case "heading":
-          return value === "h1" || value === "h2" ? (
-            <h3
-              className={
-                value === "h1"
-                  ? "pt-2 text-lg font-medium"
-                  : "pt-2 text-base font-medium"
-              }
-            >
-              {children}
-            </h3>
-          ) : (
-            <h4 className="pt-2 font-medium">{children}</h4>
-          );
-        case "math":
-          return <MessageMath source={value} />;
-        case "code":
-          return (
-            <code className="rounded bg-default px-1 py-0.5 font-mono text-[0.9em]">
-              {value}
-            </code>
-          );
-        case "pre":
-          return (
-            <CodeSnippet
-              text={nodes.join("").replace(/\n$/, "")}
-              label={value || t("Code")}
-              copyDisabled={preview}
-            />
-          );
-        case "thead":
-          return (
-            <thead>
-              <tr>{children}</tr>
-            </thead>
-          );
-        case "table":
-          return (
-            <div
-              role="region"
-              aria-label={t("Tabelle aus der Agentenantwort")}
-              tabIndex={0}
-              className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              <table className="w-full text-left text-sm">
-                {nodes[0]}
-                <tbody>{nodes.slice(1)}</tbody>
-              </table>
-            </div>
-          );
-        case "br":
-          return (
-            <>
-              <br />
-              {"\n"}
-            </>
-          );
-        case "hr":
-          return <hr />;
-        case "task":
-          return <input type="checkbox" disabled checked={value === "true"} />;
-        case "footnote":
-          return (
-            <aside id={id + value}>
-              <sup>{value}</sup> {children}
-            </aside>
-          );
-        case "reference":
-          return (
-            <sup>
-              {preview ? (
-                value
-              ) : (
-                <button
-                  type="button"
-                  className={linkStyle}
-                  onClick={() =>
-                    document
-                      .getElementById(id + value)
-                      ?.scrollIntoView({ block: "center" })
-                  }
-                >
-                  {value}
-                </button>
-              )}
-            </sup>
-          );
-        case "img":
-        case "a": {
-          const label = nodes.length
-            ? children
-            : tag === "img"
-              ? t("Bild öffnen")
-              : value;
-          if (preview) return <span className={linkStyle}>{label}</span>;
-          const resolved =
-            files &&
-            workspace_location(
-              value,
-              files.projectId,
-              files.agentId,
-              files.directory,
-              documentPath ?? "",
-            );
-          const location: WorkspaceFileLocation | undefined =
-            resolved && JSON.parse(resolved);
-          if (tag === "img" && location && documentPath) {
-            return (
-              <img
-                src={location.url + "&preview=image"}
-                alt={typeof label === "string" ? label : ""}
-                loading="lazy"
-                decoding="async"
-                className="h-auto max-w-full"
+    const host = useRef<HTMLDivElement>(null);
+    const code = t("Code");
+    const { projectId, agentId, directory } = files ?? {};
+    const { root, widgets } = useMemo(() => {
+      const root = document.createElement("div");
+      const widgets: ReactNode[] = [];
+      rust.render_document(
+        root,
+        content,
+        JSON.stringify({
+          group: projectId,
+          agent: agentId,
+          directory,
+          document: documentPath,
+          line,
+          math: renderMath,
+          preview,
+        }),
+        (
+          slot: HTMLElement,
+          kind: string,
+          value: string,
+          body: HTMLElement | string | null,
+          resolved?: string,
+        ) => {
+          let child: ReactNode;
+          if (kind === "math") child = <MessageMath source={value} />;
+          else if (kind === "code")
+            child = (
+              <CodeSnippet
+                text={String(body)}
+                label={value || code}
+                copyDisabled={preview}
               />
             );
+          else if (body instanceof HTMLElement) {
+            const label = body.childElementCount ? (
+              <span
+                ref={(el) => {
+                  el?.replaceChildren(body);
+                }}
+              />
+            ) : (
+              body.textContent
+            );
+            child = (
+              <MessageLink
+                href={value}
+                location={resolved ? JSON.parse(resolved) : undefined}
+              >
+                {label}
+              </MessageLink>
+            );
           }
-          return (
-            <MessageLink href={value} location={location}>
-              {label}
-            </MessageLink>
-          );
-        }
-        default:
-          return createElement(
-            tag,
-            {
-              className: styles[tag],
-              start: tag === "ol" ? Number(value) : undefined,
-            },
-            children,
-          );
-      }
-    }
-    function parse(root = false): ReactNode[] {
-      const nodes: ReactNode[] = [];
-      while (i < tokens.length) {
-        const index = i;
-        const [tag, value, marked] = tokens[i++];
-        if (tag === "/") break;
-        // Block and hard breaks must survive text selection and copy.
-        if (root && nodes.length) nodes.push("\n");
-        if (tag === "text" && !marked) {
-          nodes.push(value);
-          continue;
-        }
-        const leaf = [
-          "text",
-          "math",
-          "code",
-          "task",
-          "reference",
-          "br",
-          "hr",
-        ].includes(tag);
-        const child = element(tag, value, leaf ? [] : parse());
-        nodes.push(
-          marked ? (
-            <div
-              key={index}
-              data-line={line}
-              className="rounded bg-accent-soft"
-            >
-              {child}
-            </div>
-          ) : (
-            <Fragment key={index}>{child}</Fragment>
-          ),
-        );
-      }
-      return nodes;
-    }
-    return <>{parse(true)}</>;
+          widgets.push(createPortal(child, slot));
+        },
+      );
+      return { root, widgets };
+    }, [
+      content,
+      documentPath,
+      projectId,
+      agentId,
+      directory,
+      line,
+      renderMath,
+      preview,
+      code,
+    ]);
+    useLayoutEffect(() => {
+      host.current?.replaceChildren(root);
+      if (line)
+        root.querySelector("[data-line]")?.scrollIntoView({ block: "center" });
+    }, [root, line]);
+    return (
+      <>
+        <div ref={host} />
+        {widgets}
+      </>
+    );
   }
   return { default: Body };
 });

@@ -7,7 +7,11 @@ static ENGLISH: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
 });
 
 pub fn english(key: &'static str) -> &'static str {
-    ENGLISH.get(key).map_or(key, String::as_str)
+    lookup(key).unwrap_or(key)
+}
+
+pub fn lookup(key: &str) -> Option<&'static str> {
+    ENGLISH.get(key).map(String::as_str)
 }
 
 // Insert each argument once. Braces inside a model or tool value are data.

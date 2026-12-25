@@ -96,6 +96,8 @@ pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
     let host = panel();
     let parent = element("fields");
     let cancel = host.oncancel();
+    let outer = host.onclose();
+    let nested = host.has_attribute("data-parent");
     let trigger = host.owner_document().and_then(|d| d.active_element());
     let saved = host.return_value();
     parent.remove();
@@ -106,9 +108,11 @@ pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
             return;
         }
         let result = host.return_value();
-        host.set_onclose(None);
+        host.set_onclose(outer.as_ref());
         host.set_oncancel(cancel.as_ref());
-        host.remove_attribute("data-parent").unwrap();
+        if !nested {
+            host.remove_attribute("data-parent").unwrap();
+        }
         host.set_return_value(if result == "saved" { "saved" } else { &saved });
         host.set_text_content(None);
         host.append_child(&parent).unwrap();

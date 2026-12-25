@@ -7,6 +7,8 @@ mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
 mod conversation;
 #[cfg(target_arch = "wasm32")]
+mod document;
+#[cfg(target_arch = "wasm32")]
 mod forms;
 #[cfg(any(target_arch = "wasm32", test))]
 mod gaeb;
@@ -42,10 +44,4 @@ pub fn tool_details(data: &str, english: bool, diagnostics: bool) -> String {
     }
     .parts(&data);
     serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn markup(source: &str, math: bool, line: usize) -> String {
-    serde_json::to_string(&zentrale_transcript::markup::tokens(source, math, line)).unwrap()
 }

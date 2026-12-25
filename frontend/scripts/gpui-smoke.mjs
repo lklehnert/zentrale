@@ -211,8 +211,25 @@ try {
     await page.keyboard.press("Escape");
     const requested = [];
     await page.route("**/workspace-file/chat/legacy-chat?*", (route) => {
-      requested.push([...new URL(route.request().url()).searchParams]);
-      return route.fulfill({ body: "Inhalt der Arbeitsdatei" });
+      const params = new URL(route.request().url()).searchParams;
+      requested.push([...params]);
+      const body =
+        {
+          "docs/start.md":
+            "# Einstieg\n\n[Weiter](details/info.md#L3)\n\n[Ausbruch](../../secret.txt)\n\n![Lokal](img.png)\n\n<img src=/unexpected>",
+          "docs/details/info.md":
+            "# Details\n\n## Abschnitt\n\n[Text](../notes.txt:2)",
+          "docs/notes.txt": "eins\r\nzwei\r\ndrei",
+          "docs/img.png": Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        }[params.get("path")] ?? "Inhalt der Arbeitsdatei";
+      return route.fulfill({
+        body,
+        contentType:
+          params.get("preview") === "image" ? "image/png" : "text/plain",
+      });
     });
     await composer.fill("/file");
     await composer.press("Enter");
@@ -236,6 +253,32 @@ try {
       "/workspace-file/chat/legacy-chat?path=docs%2F%C3%9Cbersicht+%232.txt",
     );
     await page.keyboard.press("Escape");
+    await composer.fill("/file");
+    await composer.press("Enter");
+    await file.locator("[name=path]").fill("docs/start.md");
+    await page.locator("#apply").click();
+    await expect(file.getByRole("heading", { name: "Einstieg" })).toBeVisible();
+    await expect(file.getByRole("link", { name: "Ausbruch" })).toHaveCount(0);
+    await expect(file.locator("img")).toHaveCount(1);
+    await expect(file.locator("img")).toHaveJSProperty("naturalWidth", 1);
+    await file.getByRole("link", { name: "Weiter" }).click();
+    await expect(file.locator('[data-line="3"]')).toHaveText("Abschnitt");
+    await file.getByRole("link", { name: "Text" }).click();
+    await expect(file.locator('mark[data-line="2"]')).toHaveText("zwei");
+    await page.keyboard.press("Escape");
+    await expect(file.getByRole("link", { name: "Text" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(file.getByRole("link", { name: "Weiter" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(file).toHaveCount(0);
+    expect(
+      requested.slice(1).map((items) => Object.fromEntries(items)),
+    ).toEqual([
+      { path: "docs/start.md", preview: "text" },
+      { path: "docs/img.png", preview: "image" },
+      { path: "docs/details/info.md", preview: "text" },
+      { path: "docs/notes.txt", preview: "text" },
+    ]);
     const sent = [];
     let shells = 0;
     await page.routeWebSocket("**/terminal/chat/legacy-chat*", (socket) => {

@@ -119,7 +119,7 @@ mod browser {
         url(group, agent, &resolve(path, group, "", "")?)
     }
 
-    fn location(
+    pub(crate) fn location(
         href: &str,
         group: &str,
         agent: &str,
@@ -133,20 +133,6 @@ mod browser {
         Some((path, url, line))
     }
 
-    // Both clients use the same decoder and scope checks, including references
-    // inside a Markdown document. Only explicitly activated links open a viewer.
-    #[wasm_bindgen::prelude::wasm_bindgen]
-    pub fn workspace_location(
-        href: &str,
-        group: &str,
-        agent: &str,
-        directory: &str,
-        document: &str,
-    ) -> Option<String> {
-        let (path, url, line) = location(href, group, agent, directory, document)?;
-        Some(serde_json::json!({"path":path,"url":url,"line":line}).to_string())
-    }
-
     pub(crate) fn link(href: &str, group: &str, agent: &str) -> Option<String> {
         let (_, mut url, line) = location(href, group, agent, "", "")?;
         if let Some(n) = line {
@@ -156,7 +142,7 @@ mod browser {
     }
 }
 #[cfg(target_arch = "wasm32")]
-pub(crate) use browser::{link, manual};
+pub(crate) use browser::{link, location, manual};
 
 #[cfg(test)]
 mod tests {
