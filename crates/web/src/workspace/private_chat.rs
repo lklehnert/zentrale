@@ -332,6 +332,7 @@ impl Workspace {
                 self.end_private();
                 return Err(match reason.as_str() {
                     "unconfigured" => tr("Für private Chats ist noch kein Modell eingerichtet."),
+                    "swap" => tr("Private Chats benötigen einen Server ohne Auslagerungsspeicher."),
                     "vpn" => tr("Private Chats benötigen eine aktive VPN-Verbindung."),
                     _ if ready => tr("Verbindung getrennt. Der private Chat wurde gelöscht."),
                     _ => tr("Privater Chat nicht verfügbar."),

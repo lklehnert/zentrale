@@ -54,7 +54,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cp "target/$target/release/codex-worker" "target/$target/release/share-dialer" /out/
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl iproute2 \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
 WORKDIR /app
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale

@@ -3,6 +3,9 @@ use super::*;
 use rusqlite::named_params;
 use std::sync::LazyLock;
 use zentrale_engine::{effort, storage};
+pub fn seed() -> &'static str {
+    SQL["seed"].as_str().unwrap()
+}
 static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
 pub fn sql(name: &str) -> &'static str {
     SQL["conversation"][name].as_str().unwrap()

@@ -14,6 +14,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A private process must never page conversation content to disk.
+pub fn swap_disabled() -> bool {
+    fs::read_to_string("/proc/swaps")
+        .is_ok_and(|s| s.starts_with("Filename") && s.trim().lines().count() == 1)
+        || fs::read_to_string("/sys/fs/cgroup/memory.swap.max").is_ok_and(|s| s.trim() == "0")
+}
+
 pub fn serve(path: &Path, mode: u32, accept: impl Fn(UnixStream)) -> io::Result<()> {
     let dir = File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     dir.try_lock()?;

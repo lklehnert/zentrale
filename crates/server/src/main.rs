@@ -3,7 +3,9 @@ mod accounts;
 mod chat;
 mod files;
 mod lifecycle;
+mod temporary;
 mod turns;
+mod vpn;
 
 use axum::{
     Json, Router,
@@ -475,6 +477,8 @@ async fn main() -> database::Result<()> {
     let router = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
+        .route("/private-chat", get(temporary::connect))
+        .route("/side/{agent}", get(temporary::connect))
         .fallback(get(assets))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .merge(files::routes())

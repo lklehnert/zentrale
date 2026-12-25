@@ -9,6 +9,8 @@ use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS, stream::Strea
 pub struct Runner {
     slots: Mutex<HashMap<String, watch::Sender<u64>>>,
     endpoint: String,
+    pub private_model: String,
+    pub vpn: Option<vpn::Route>,
     fingerprint: String,
     model: String,
     key: Zeroizing<String>,
@@ -42,10 +44,23 @@ impl Runner {
         } else if !model.is_empty() || !key.is_empty() {
             return Err("missing ZENTRALE_CHAT_URL".into());
         }
+        let private_model = env::var("ZENTRALE_PRIVATE_MODEL").unwrap_or_default();
+        let vpn = env::var("ZENTRALE_VPN_IP")
+            .ok()
+            .map(|ip| vpn::Route::new(&endpoint, &ip))
+            .transpose()?;
+        if private_model.len() > 256
+            || private_model.chars().any(char::is_control)
+            || (!private_model.is_empty() && vpn.is_none())
+        {
+            return Err("private chats require a valid model and a VPN route".into());
+        }
         let fingerprint = accounts::digest(&endpoint);
         Ok(Self {
             slots: Mutex::new(HashMap::new()),
             endpoint,
+            private_model,
+            vpn,
             fingerprint,
             model,
             key,
@@ -58,9 +73,20 @@ impl Runner {
         &self.model
     }
     pub fn allowed(&self, user: &Value, agent: &Value) -> Result<()> {
-        if agent["requireVpn"] == true {
+        if agent["requireVpn"] == true && self.vpn.is_none() {
             return Err("Kein bestätigter VPN-Tunnel verfügbar.".into());
         }
+        self.account_allowed(user)?;
+        if agent["providerId"] != "native"
+            || agent["nativeEndpoint"] != self.fingerprint
+            || agent["modelId"] != self.model
+            || agent["chatOwnerId"] != user["id"]
+        {
+            return Err("Das ursprüngliche Modell ist nicht verbunden.".into());
+        }
+        Ok(())
+    }
+    pub fn account_allowed(&self, user: &Value) -> Result<()> {
         if user["disabled"] == true
             || user["monthlyTokenLimit"].as_i64().unwrap_or_default() != 0
             || user["monthlyCostLimit"].as_f64().unwrap_or_default() != 0.0
@@ -69,13 +95,6 @@ impl Runner {
         }
         if self.endpoint.is_empty() {
             return Err("Kein Modellserver konfiguriert.".into());
-        }
-        if agent["providerId"] != "native"
-            || agent["nativeEndpoint"] != self.fingerprint
-            || agent["modelId"] != self.model
-            || agent["chatOwnerId"] != user["id"]
-        {
-            return Err("Das ursprüngliche Modell ist nicht verbunden.".into());
         }
         Ok(())
     }
@@ -144,7 +163,21 @@ fn status(db: &Connection, agent: &str, state: &str, error: &str) -> Result<()> 
     Ok(())
 }
 
-fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
+pub struct Completion {
+    body: Value,
+    vpn: bool,
+    private: bool,
+}
+impl Completion {
+    pub fn new(model: &str, level: &str, history: Vec<Value>, vpn: bool, private: bool) -> Self {
+        let mut body = json!({"model":model,"stream":true,"messages":history});
+        if !matches!(level, "" | "default") {
+            body["reasoning_effort"] = level.into();
+        }
+        Self { body, vpn, private }
+    }
+}
+fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     let mut guard = app.store()?;
     let tx = guard.db.transaction()?;
     let Some((a,user))=tx.query_row("SELECT a.data,json_object('id',u.id,'monthlyCostLimit',u.monthly_cost_limit,'monthlyTokenLimit',u.monthly_token_limit)
@@ -218,10 +251,13 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Value>> {
         history.push(json!({"role":"system","content":prompt}))
     }
     history.reverse();
-    let mut body = json!({"model":app.turns.model,"stream":true,"messages":history});
-    if let Some(effort) = a["reasoningLevel"].as_str().filter(|s| *s != "default") {
-        body["reasoning_effort"] = effort.into()
-    }
+    let body = Completion::new(
+        app.turns.model(),
+        text(&a, "reasoningLevel"),
+        history,
+        a["requireVpn"] == true,
+        false,
+    );
     status(&tx, agent, "running", "")?;
     tx.commit()?;
     app.changed.send_replace(());
@@ -242,42 +278,31 @@ async fn run(
     else {
         return Ok(false);
     };
-    let mut result = None;
+    if *signals.borrow() != generation {
+        return Ok(true);
+    }
     let mut response = id()?;
-    for attempt in 0..=RETRY_SECONDS.len() {
-        if *signals.borrow() != generation {
-            return Ok(true);
-        }
-        let round = response.clone();
-        let request = stream(app, agent, &round, &body);
-        tokio::pin!(request);
-        let turn = loop {
-            tokio::select! {
-                value=&mut request=>break value,
-                _=signals.changed()=>if *signals.borrow()!=generation{
-                    publish(app,agent,&response,"","cancelled");
-                    return Ok(true)
-                }
+    let result = {
+        let request = infer(&app.turns, &body, |update| {
+            match update {
+                Update::Preview(visible) => publish(app, agent, &response, visible, "running"),
+                Update::Retry => publish(app, agent, &response, "", "cancelled"),
+                Update::Resuming => response = id()?,
             }
-        };
-        if let Ok(value) = turn {
-            result = Some(value);
-            break;
-        }
-        publish(app, agent, &response, "", "cancelled");
-        let Some(delay) = RETRY_SECONDS.get(attempt) else {
-            break;
-        };
-        let wait = tokio::time::sleep(Duration::from_secs(*delay as u64));
-        tokio::pin!(wait);
+            Ok(())
+        });
+        tokio::pin!(request);
         loop {
             tokio::select! {
-                _=&mut wait=>break,
-                _=signals.changed()=>if *signals.borrow()!=generation{return Ok(true)}
+                result=&mut request=>break result,
+                _=signals.changed()=>if *signals.borrow()!=generation{break Err(Error::Session)}
             }
         }
-        response = id()?;
-    }
+    };
+    let Ok(result) = result else {
+        publish(app, agent, &response, "", "cancelled");
+        return Ok(true);
+    };
     let (app, agent) = (app.clone(), agent.to_string());
     blocking(move||{
         let mut store=app.store()?;
@@ -308,12 +333,48 @@ fn publish(app: &Service, agent: &str, id: &str, body: &str, state: &str) {
     ));
 }
 
-// No shell, credentials in arguments, environment inherited from the server,
-// redirects or proxy discovery. Cancellation drops the transport immediately.
-async fn stream(app: &Service, agent: &str, id: &str, body: &Value) -> std::io::Result<Value> {
+pub enum Update<'a> {
+    Preview(&'a str),
+    Retry,
+    Resuming,
+}
+
+/// Every conversation uses the same retry schedule. The caller owns the
+/// future so steering, cancellation and logout also drop the child process.
+pub async fn infer(
+    runner: &Runner,
+    request: &Completion,
+    mut notify: impl FnMut(Update<'_>) -> Result<()>,
+) -> Result<Option<Value>> {
+    for attempt in 0..=RETRY_SECONDS.len() {
+        if request.vpn && !vpn::available(request.private).await {
+            return Ok(None);
+        }
+        if attempt > 0 {
+            notify(Update::Resuming)?
+        }
+        if let Ok(reply) = stream(runner, request, |body| notify(Update::Preview(body))).await {
+            return Ok(Some(reply));
+        }
+        notify(Update::Retry)?;
+        let Some(delay) = RETRY_SECONDS.get(attempt) else {
+            break;
+        };
+        tokio::time::sleep(Duration::from_secs(*delay as u64)).await;
+    }
+    Ok(None)
+}
+
+// Credentials and prompt travel over stdin. Output, inherited proxies,
+// configuration files and redirects cannot override the configured route.
+async fn stream(
+    runner: &Runner,
+    request: &Completion,
+    mut preview: impl FnMut(&str) -> Result<()>,
+) -> std::io::Result<Value> {
     use std::io::Error;
     let bad = || Error::other("incomplete model response");
-    let runner = &app.turns;
+    let body = &request.body;
     let mut config = Zeroizing::new(String::new());
     if !runner.key.is_empty() {
         config.push_str(&format!(
@@ -322,10 +383,14 @@ async fn stream(app: &Service, agent: &str, id: &str, body: &Value) -> std::io::
         ));
     }
     config.push_str(&format!("data-binary = {}\n", json!(body.to_string())));
-    let mut child = tokio::process::Command::new("curl")
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.arg("-q");
+    if request.vpn {
+        runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd);
+    }
+    let mut child = cmd
         .env_clear()
         .args([
-            "-q",
             "--silent",
             "--no-buffer",
             "--fail",
@@ -372,7 +437,7 @@ async fn stream(app: &Service, agent: &str, id: &str, body: &Value) -> std::io::
             return Err(bad());
         }
         if visible.len() > last && (last == 0 || tick.elapsed() >= Duration::from_millis(60)) {
-            publish(app, agent, id, visible, "running");
+            preview(visible).map_err(|_| bad())?;
             last = visible.len();
             tick = tokio::time::Instant::now();
         }

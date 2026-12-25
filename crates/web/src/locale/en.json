@@ -807,6 +807,7 @@
   "Preise": "Pricing",
   "Privat": "Private",
   "Private Chats": "Private chats",
+  "Private Chats benötigen einen Server ohne Auslagerungsspeicher.": "Private chats require a server with swap disabled.",
   "Private Chats benötigen eine aktive VPN-Verbindung.": "Private chats require an active VPN.",
   "Private Chats deaktivieren": "Disable private chats",
   "Private Chats deaktivieren?": "Disable private chats?",

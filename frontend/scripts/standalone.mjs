@@ -5,6 +5,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -69,7 +70,12 @@ const provider = createServer(async (req, res) => {
   }
   const input = JSON.parse(data);
   requests.push(input);
-  if (requests.length === 1) {
+  if (
+    requests.length === 1 ||
+    (input.messages.at(-1).content === "Nebenfrage" &&
+      requests.filter((r) => r.messages.at(-1).content === "Nebenfrage")
+        .length === 1)
+  ) {
     res.writeHead(502).end();
     return;
   }
@@ -305,6 +311,58 @@ try {
     Buffer.from(snapshot.attachments[id].example, "base64").toString(),
   ).toBe(payload);
 
+  const side = await page.evaluate(async (id) => {
+    const endpoint = (path) => location.origin.replace(/^http/, "ws") + path;
+    const closed = await new Promise((resolve, reject) => {
+      const socket = new WebSocket(endpoint("/private-chat"));
+      socket.onmessage = () => reject(Error("unexpected private model"));
+      socket.onclose = (e) => resolve(e.reason);
+    });
+    const data = await new Promise((resolve, reject) => {
+      const events = [];
+      const socket = new WebSocket(endpoint("/side/" + id));
+      const timeout = setTimeout(
+        () => reject(Error("side question timed out")),
+        12000,
+      );
+      socket.onmessage = ({ data }) => {
+        const msg = JSON.parse(data);
+        events.push(msg);
+        if (msg.type === "ready" && msg.readOnly === true) {
+          socket.send(
+            JSON.stringify({ type: "question", text: "Nebenfrage", id: "q1" }),
+          );
+        } else if (msg.type === "done") {
+          clearTimeout(timeout);
+          socket.close();
+          resolve(events);
+        } else if (msg.type === "error") {
+          reject(Error(msg.error));
+        }
+      };
+    });
+    return { data, closed };
+  }, id);
+  expect(side.closed).toBe("unconfigured");
+  expect(side.data.map((e) => e.type)).toEqual([
+    "ready",
+    "reset",
+    "delta",
+    "done",
+  ]);
+  expect(side.data[2]).toMatchObject({ text: "Erster Teil", id: "q1" });
+  expect(side.data[3]).toMatchObject({
+    text: "Erster Teil und zweiter Teil",
+    id: "q1",
+  });
+  expect(requests.at(-1).messages).toContainEqual({
+    role: "user",
+    content: "Korrektur",
+  });
+  expect(JSON.stringify(requests.at(-1))).not.toContain("Hello, résumé");
+  expect((await chat()).messages).toHaveLength(9);
+  expect((await call("graphql")).ok()).toBe(false);
+  expect((await context.request.get("/graphql")).status()).toBe(404);
   const fork = { id, message: "attachment" };
   for (const invalid of [
     { ...fork, text: " ".repeat(100001) },
@@ -388,16 +446,18 @@ try {
   await api("setConversationPinned", { id: recentlyUnpinned, pinned: true });
   await api("setConversationPinned", { id: recentlyUnpinned, pinned: false });
   await stop();
-  execFileSync("python3", [
-    "-c",
-    [
-      "import sqlite3,sys",
-      "db=sqlite3.connect(sys.argv[1])",
-      "for table in ['conversations','work_queue','transcript']: db.execute('UPDATE '+table+' SET created_at=?',('2020-01-01 00:00:00.000000000+00:00',))",
-      "db.commit()",
-    ].join("\n"),
-    file,
-  ]);
+  const fixture = new DatabaseSync(file);
+  try {
+    fixture.exec("BEGIN IMMEDIATE");
+    for (const table of ["conversations", "work_queue", "transcript"]) {
+      fixture
+        .prepare("UPDATE " + table + " SET created_at=?")
+        .run("2020-01-01 00:00:00.000000000+00:00");
+    }
+    fixture.exec("COMMIT");
+  } finally {
+    fixture.close();
+  }
   await start();
   await expect
     .poll(async () => (await call("conversation", { id: changed })).status())

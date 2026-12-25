@@ -9,7 +9,7 @@ installation key and imported Codex state live together on the data volume.
 ## Development
 
 Use Rust 1.100.1, the wasm32-unknown-unknown target, wasm-bindgen-cli 0.2.130,
-a C toolchain for SQLite, Node 22.12 or later, Make, curl, gzip, OpenSSL and
+a C toolchain for SQLite, Node 22.13 or later, Make, curl, gzip, OpenSSL and
 Python 3. The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
@@ -27,7 +27,8 @@ The browser smoke test starts a disposable process and a loopback model
 fixture. It imports the unversioned schema, exercises the real GPUI canvas,
 checks the first text fragment and the final reply after a 502, sends
 steering and queued messages, replays a receipt, restarts the server and
-checks isolation with a second account. It also checks branch rollback,
+checks isolation with a second account. It checks read-only side questions,
+retry after a second synthetic 502, private login refusal, branch rollback,
 attachment copies, memory revision conflicts, deletion and expiry. No paid model or external test
 credentials are necessary.
 
@@ -54,6 +55,25 @@ Project membership is converted to conversation grants on import. Disabled
 or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
+
+## Temporary conversations and VPN
+
+A side question uses a bounded snapshot of the visible dialogue and runs
+without tools. The socket owns its history. Closing it cancels inference.
+A private chat starts with no history, skips memories and never writes a
+receipt. It supports text, live output, steering, cancellation and thinking
+levels. It closes after 30 minutes without activity.
+
+Protected requests require a preconfigured WireGuard interface named
+`wg0` in the server network namespace and a provider with an HTTPS hostname.
+Set `ZENTRALE_VPN_IP` to that provider's fixed IP. The service checks the
+device, binds protected transfers to it and supplies the address directly
+to curl. It does not configure routes. For a local development run install
+iproute2. The container already includes it. Enable private text chats by
+setting `ZENTRALE_PRIVATE_MODEL` to an explicitly approved model on that
+same endpoint. Disable swap for the service and its children. The model
+provider still receives the text and applies its own retention policy.
+There is no private file or tool support without a VM.
 
 ## Coverage
 

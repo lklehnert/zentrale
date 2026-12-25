@@ -143,10 +143,6 @@ impl Scratch {
     fn new(private: bool) -> io::Result<Self> {
         let root = env::temp_dir();
         if private {
-            let swap_off = fs::read_to_string("/proc/swaps")
-                .is_ok_and(|s| s.starts_with("Filename") && s.trim().lines().count() == 1)
-                || fs::read_to_string("/sys/fs/cgroup/memory.swap.max")
-                    .is_ok_and(|s| s.trim() == "0");
             let fd = fs::File::open(&root)?;
             let mut stat = std::mem::MaybeUninit::uninit();
             // SAFETY: fstatfs initializes stat on success, fd is held open.
@@ -154,7 +150,7 @@ impl Scratch {
                 libc::fstatfs(fd.as_raw_fd(), stat.as_mut_ptr()) == 0
                     && stat.assume_init().f_type as u64 == 0x01021994
             };
-            if !root.is_absolute() || !swap_off || !tmpfs {
+            if !root.is_absolute() || !zentrale_worker::swap_disabled() || !tmpfs {
                 return Err(io::Error::other(
                     "private chats require tmpfs and disabled swap",
                 ));

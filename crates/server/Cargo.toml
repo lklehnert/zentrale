@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+zentrale-worker = { path = "../worker" }
 zentrale-engine = { path = "../engine" }
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "hooks", "serde_json"] }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "ws", "tokio", "query"] }

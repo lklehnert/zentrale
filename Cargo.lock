@@ -6279,6 +6279,7 @@ dependencies = [
  "sha2",
  "tokio",
  "zentrale-engine",
+ "zentrale-worker",
  "zeroize",
 ]
 
