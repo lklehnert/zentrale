@@ -1,0 +1,111 @@
+/* Source and diff colors use the GitHub syntax palette, independent of controls. */
+.syntax-highlight {
+  color: var(--foreground);
+}
+
+.syntax-highlight .hljs-comment,
+.syntax-highlight .hljs-quote {
+  color: light-dark(#57606a, #8b949e);
+}
+
+.syntax-highlight .hljs-keyword,
+.syntax-highlight .hljs-selector-tag,
+.syntax-highlight .hljs-doctag {
+  color: light-dark(#cf222e, #ff7b72);
+}
+
+.syntax-highlight .hljs-string,
+.syntax-highlight .hljs-regexp,
+.syntax-highlight .hljs-meta .hljs-string {
+  color: light-dark(#0a3069, #a5d6ff);
+}
+
+.syntax-highlight .hljs-title,
+.syntax-highlight .hljs-section {
+  color: light-dark(#8250df, #d2a8ff);
+}
+
+.syntax-highlight .hljs-number,
+.syntax-highlight .hljs-literal,
+.syntax-highlight .hljs-attr,
+.syntax-highlight .hljs-attribute,
+.syntax-highlight .hljs-variable {
+  color: light-dark(#0550ae, #79c0ff);
+}
+
+.syntax-highlight .hljs-built_in,
+.syntax-highlight .hljs-type,
+.syntax-highlight .hljs-name {
+  color: light-dark(#116329, #7ee787);
+}
+
+.syntax-highlight .hljs-symbol,
+.syntax-highlight .hljs-meta {
+  color: light-dark(#953800, #ffa657);
+}
+
+.syntax-highlight .hljs-emphasis {
+  font-style: italic;
+}
+
+.syntax-highlight .hljs-strong {
+  font-weight: 600;
+}
+
+.file-diff { max-width: 100%; overflow: auto; user-select: text; }
+.file-diff table { width: max-content; min-width: 100%; border-collapse: collapse; font: 13px/1.85 ui-monospace, monospace; }
+.file-diff :is(thead,caption) { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+.file-diff td { white-space: pre; padding: 0 .4rem; }
+.file-diff td:not(:last-child) { width: 3.2em; text-align:right; user-select:none; opacity:.72; }
+.file-diff td:nth-child(3) { width: 2em; text-align:center; }
+.file-diff tr.added { background: light-dark(#dafbe1, #123f2a); }
+.file-diff tr.removed { background: light-dark(#ffebe9, #532829); }
+.file-diff tr.hunk { background: light-dark(#ddf0ff,#173557); }
+.file-diff tr.note { opacity:.78; }
+#panel .file-diff td button[type=button] {
+  width: 100%; background:none; border:none; font:inherit; padding:0;
+  color:inherit; text-decoration:underline; text-underline-offset:.2em;
+}
+#panel .file-diff tr:focus-within { outline: 1px solid #009c80; outline-offset: -1px; }
+dialog#panel:has(.review) {
+  box-sizing: border-box; padding: 12px 16px; height: calc(100dvh - 16px); max-height: none;
+  width: calc(100vw - 16px); max-width:none;
+}
+dialog#panel:has(.review) #fields { height:100%; display:flex; flex-direction:column; }
+dialog#panel:has(.review) #controls { flex:1; min-height:0; }
+dialog#panel:has(.review) :is(footer,h1,p,h2) { margin:0; }
+dialog#panel:has(.review) footer { position:absolute; right:14px; top:8px; }
+dialog#panel:has(.review) h1 { font-size:1.15rem; min-height:2.5rem; }
+dialog#panel .review { max-height:none; height:100%; display:flex; flex-direction:column; gap:8px; overflow:auto; }
+#panel .review :is(button,input,select) { font-size:.875rem; padding:.5rem .75rem; margin:0; }
+#panel .review button:disabled { opacity:.5; cursor:default; }
+#review-bar, #review-actions, #review-comments li { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+#review-bar select { max-width:50%; }
+#review-tree { display:flex; flex:1; min-height:120px; overflow:hidden; border-block:1px solid #849d963b; }
+#review-tree > p { margin:auto !important; }
+#review-tree aside { width:clamp(210px,26%,340px); overflow:auto; border-right:1px solid #849d963b; padding:.5rem; }
+#panel #review-tree button[role=option]:not([hidden]) {
+  display:flex; width:100%; text-align:left; gap:8px; min-height:44px;
+  align-items:center; border-color:transparent; background:transparent;
+}
+#panel #review-tree button[role=option][aria-selected=true] { background:#21957930; }
+#panel #review-tree button[role=option]:hover { background:#21957918; }
+#review-tree button span, #review-comments p { flex:1; overflow-wrap:anywhere; }
+#review-tree strong, #review-tree small { font:11px ui-monospace,monospace; white-space:nowrap; }
+#review-file { flex:1; min-width:0; overflow:auto; }
+#review-file h2 { font:600 14px ui-monospace,monospace; padding:.8rem; }
+#review-file pre { padding:.65rem; overflow:auto; user-select:text; }
+#review-actions input { min-width:120px; flex:1; }
+#review-notes { max-height:35dvh; overflow:auto; }
+#review-notes:has(#review-draft:empty):has(#review-comments:empty), #review-toggle {display:none;}
+#review-comments ul { list-style:none; padding:0; }
+#review-comments li { border-top:1px solid #849d963b; padding:.4rem; font-size:.875rem; }
+@media (max-width:760px) {
+  dialog#panel:has(.review) { padding:12px; }
+  #review-tree {flex-direction:column;}
+  #review-tree aside { display:none; }
+  #review-tree[data-open] aside { display:block; width:100%; max-height:42%; }
+  #review-toggle {display:block;}
+  #review-actions input { flex-basis:100%; }
+  #review-file {min-height:0;}
+}

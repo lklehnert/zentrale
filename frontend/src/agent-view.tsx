@@ -39,7 +39,6 @@ import { ActionsMenu } from "./actions-menu";
 import { ChatPage, ChatTranscript } from "./chat-layout";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
-import { ChangeReview } from "./change-review";
 import {
   FullscreenDialogAction,
   fullscreenActionClass,
@@ -195,7 +194,7 @@ export function AgentView({
     current?.role === "main"
       ? data?.questions.find((question) => question.status === "open")?.id
       : undefined;
-  const canReview = Boolean(project && current && current.role !== "approver");
+  const canReview = Boolean(current && current.role !== "approver");
   const goal = data?.goal;
   const codexGoal = goal?.id.startsWith("codex-goal:") ? goal : null;
   const reviewingGoal = data?.agentRunState?.phase === "goal_review";
@@ -483,20 +482,19 @@ export function AgentView({
           />
         )}
       {canReview && review && (
-        <ChangeReview
+        <RustDialog
           key={`review:${agentId}`}
-          agentId={agentId}
-          readOnly={readOnly}
-          onClose={() => setReview(false)}
-          onSend={
-            !readOnly && current?.role === "main"
-              ? (text) => {
-                  // The shared outbox owns delivery and retry under the same ID.
-                  api.inputs.submit(agentId, text, "queue");
-                  setReview(false);
-                }
-              : undefined
-          }
+          mode="review"
+          value={{
+            agentId,
+            write: !readOnly && Boolean(project),
+            comment: !readOnly && current?.role === "main",
+          }}
+          onClose={(text) => {
+            if (text && !readOnly && current?.role === "main")
+              api.inputs.submit(agentId, text, "queue");
+            setReview(false);
+          }}
         />
       )}
       {recapJob && (

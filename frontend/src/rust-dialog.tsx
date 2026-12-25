@@ -25,6 +25,10 @@ type Dialog =
   | { mode: "model-policy" | "provider-login"; value: { id: string } }
   | { mode: "git-choice"; value: { id: string; repositoryId?: string } }
   | { mode: "git-connect" | "git-configure"; value: GitConnection }
+  | {
+      mode: "review";
+      value: { agentId: string; write: boolean; comment: boolean };
+    }
   | { mode: "conversation"; value: { agentId: string; projectId?: string } }
   | { mode: "archive" | "share"; value: Project }
   | { mode: "user" | "grants"; value: User }
@@ -123,7 +127,9 @@ export function RustDialog({
             if (trigger)
               document.getElementById(trigger)?.focus({ preventScroll: true });
             onClose(
-              mode === "model-choice" || mode === "git-choice"
+              mode === "model-choice" ||
+                mode === "git-choice" ||
+                mode === "review"
                 ? dialog.returnValue || undefined
                 : dialog.dataset.savedId,
             );

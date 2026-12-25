@@ -1,13 +1,6 @@
-import { Fragment, lazy, Suspense, type ReactNode } from "react";
+import { Fragment, lazy, Suspense } from "react";
 
 export type SyntaxToken = { text: string; className?: string };
-
-export type DiffSourceLine = {
-  kind: string;
-  text: string;
-  oldLine?: number;
-  newLine?: number;
-};
 
 function loadHighlighter() {
   return import("./syntax-highlight").catch(() => {
@@ -20,16 +13,8 @@ const HighlightedSource = lazy(async () => ({
   default: (await loadHighlighter())?.HighlightedSource ?? PlainSource,
 }));
 
-const HighlightedDiff = lazy(async () => ({
-  default: (await loadHighlighter())?.HighlightedDiff ?? PlainDiff,
-}));
-
 function PlainSource({ text }: { text: string }) {
   return text;
-}
-
-function PlainDiff({ children }: { children: () => ReactNode }) {
-  return children();
 }
 
 export function SyntaxTokens({ tokens }: { tokens: SyntaxToken[] }) {
@@ -61,24 +46,6 @@ export function SourceCode({
         language={language}
         startLine={startLine}
       />
-    </Suspense>
-  );
-}
-
-export function DiffSyntax({
-  lines,
-  language,
-  children,
-}: {
-  lines: DiffSourceLine[];
-  language: string;
-  children: (tokens?: SyntaxToken[][]) => ReactNode;
-}) {
-  return (
-    <Suspense fallback={children()}>
-      <HighlightedDiff lines={lines} language={language}>
-        {children}
-      </HighlightedDiff>
     </Suspense>
   );
 }

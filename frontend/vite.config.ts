@@ -16,12 +16,13 @@ export default defineConfig({
       input: {
         index: "index.html",
         terminal: "src/terminal-screen.ts",
+        "diff-syntax": "src/diff-syntax.ts",
         "office-runtime": "src/office-runtime.ts",
       },
       preserveEntrySignatures: "exports-only",
       output: {
         entryFileNames: (chunk) =>
-          ["terminal", "office-runtime"].includes(chunk.name)
+          ["terminal", "office-runtime", "diff-syntax"].includes(chunk.name)
             ? "[name].js"
             : "assets/[name]-[hash].js",
       },
@@ -33,6 +34,7 @@ export default defineConfig({
       "/oauth/callback": backend,
       "/office-runtime.js": backend,
       "/terminal.js": backend,
+      "/diff-syntax.js": backend,
       "/graphql": backend,
       "/transcript-export/": backend,
       "/office/": backend,

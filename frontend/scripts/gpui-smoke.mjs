@@ -98,18 +98,16 @@ try {
     await expect(composer).toBeVisible({ timeout: 30000 });
     await composer.fill("/activity");
     await composer.press("Enter");
-    const patch = page.locator("#controls .patch");
-    await expect(patch.locator("span")).toHaveCount(80);
-    await expect(patch.locator(".removed")).toHaveAttribute(
-      "data-lines",
-      /^\s*8\s*$/,
-    );
-    await patch.getByRole("button", { name: "Weitere Zeilen" }).click();
+    const patch = page.locator("#controls .file-diff");
+    await expect(patch.locator("tbody tr")).toHaveCount(80);
+    await expect(patch.locator(".removed td").first()).toHaveText("8");
+    await patch
+      .getByRole("button", { name: "Weitere Zeilen" })
+      .scrollIntoViewIfNeeded();
     await expect(patch.locator(".added")).toHaveCount(87);
-    await expect(patch.locator(".added").last()).toHaveAttribute(
-      "data-lines",
-      /^\s*104$/,
-    );
+    await expect(
+      patch.locator(".added").last().locator("td").nth(1),
+    ).toHaveText("104");
     await expect(patch).toContainText("<img src=x>");
     await expect(patch.locator("img")).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -820,30 +818,91 @@ try {
   {
     const review = "**/workspace-changes/" + first.id + "*";
     const path = "repo/notes #1 & draft.txt";
+    let revision = 1;
+    const received = [];
+    const handleFeedback = async (route) => {
+      const { query, variables } = route.request().postDataJSON();
+      if (!query.includes("submitInput(")) return route.fallback();
+      received.push(variables);
+      await route.fulfill({
+        json:
+          received.length === 1
+            ? { errors: [{ message: "Keine Empfangsbestätigung" }] }
+            : { data: { submitInput: { id: variables.id } } },
+      });
+    };
+    await page.route("**/graphql", handleFeedback);
     await page.route(review, (route) => {
       const params = new URL(route.request().url()).searchParams;
       expect(route.request().method()).toBe("GET");
       if (params.has("path")) {
         expect(params.get("path")).toBe(path);
         return route.fulfill({
-          json: { diff: { path, patch: "+<img src=x>", added: 1, removed: 0 } },
+          json: {
+            diff: {
+              id: "snapshot-" + revision,
+              path,
+              patch:
+                "@@ -6 +8 @@\n-previous\n+" +
+                (revision === 1 ? "<img src=x>" : "updated") +
+                "\n",
+              added: 1,
+              removed: 1,
+            },
+          },
         });
       }
       return route.fulfill({
         json: {
           files: [{ repository: "repo", path }],
-          repositories: [{ path: "repo", branch: "main", canPush: true }],
+          repositories: [
+            {
+              path: "repo",
+              branch: "main",
+              canPush: true,
+              pushTarget: "origin/main",
+              revision: "a".repeat(64),
+            },
+          ],
         },
       });
     });
     await command("/diff");
-    await page.getByRole("button", { name: path }).click();
-    await expect(page.locator("pre.patch")).toContainText("+<img src=x>");
-    await expect(page.locator("pre.patch img")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Push", exact: true }),
-    ).toHaveCount(0);
-    await submitForm();
+    await page.getByRole("option", { name: path }).click();
+    const diff = page.locator("#review-file .file-diff");
+    await expect(diff).toContainText("<img src=x>");
+    await expect(diff.locator("img")).toHaveCount(0);
+    await expect(page.locator("#review-actions button")).toHaveCount(0);
+    await page.getByRole("button", { name: "Neue Zeile 8" }).click();
+    await page
+      .getByPlaceholder("Zeile kommentieren …")
+      .fill("Bitte diesen Text prüfen.");
+    await page.getByRole("button", { name: "Kommentar hinzufügen" }).click();
+    revision++;
+    await page
+      .getByRole("button", { name: "Aktualisieren", exact: true })
+      .click();
+    await expect(diff).toContainText("updated");
+    const send = page.getByRole("button", {
+      name: "Review als Nachricht senden",
+    });
+    await send.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Keine Empfangsbestätigung",
+    );
+    await send.click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    expect(received).toHaveLength(2);
+    expect(received[1]).toEqual(received[0]);
+    expect(received[0]).toMatchObject({
+      agentId: first.id,
+      mode: "queue",
+      attachmentIds: [],
+    });
+    expect(received[0].text).toContain("new:8 · diff snapshot-1");
+    expect(received[0].text).toContain('Reviewed line: "<img src=x>"');
+    expect(received[0].text).not.toContain("updated");
+    await page.unroute("**/graphql", handleFeedback);
     await page.unroute(review);
   }
   await command("/machine");

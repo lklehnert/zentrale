@@ -1,4 +1,5 @@
 @import url("./panel.css");
+@import url("./changes.css");
 @import url("./patch.css");
 * {
   box-sizing: border-box;

@@ -187,6 +187,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   loaded history. File changes preserve both line numbers across pages of
   80 lines. Use /diff to inspect an existing checkout in a regular chat.
   The VM exposes only that chat's directory, mounted read-only and offline.
+  Both views use the same Rust working-tree review, patch table and file filter.
+  You can collect comments from multiple files and send one message to the
+  agent. Each comment records the line, its position and the ID of the
+  reviewed diff. A retry of the same message reuses the same receipt.
   Older workspaces retain revision-checked commit and push actions for editors.
   Use /editor there to open VS Code, preview the web application on a selected
   port or stop a session. The Rust launcher verifies the returned session URL
@@ -199,7 +203,7 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
   embeds a standalone Rust WebAssembly viewer. Both clients use the same
-  packager and viewer. It shares Markdown, tool output and diff rendering with GPUI.
+  packager and viewer. It shares Markdown, tool output and patch coordinates with GPUI.
   Each thread must have its own access grant. Revoked or unrelated branches
   are excluded.
   Regular chats also offer /jobs and /usage for request costs,

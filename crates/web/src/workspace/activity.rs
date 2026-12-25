@@ -1,7 +1,6 @@
 use super::*;
 use forms::{append, load, rows, text};
 use web_sys::Element;
-pub(super) use zentrale_transcript::dom::diff;
 use zentrale_transcript::dom::{activity, block, section};
 
 pub(super) fn panel(title: &str) -> Element {
@@ -42,7 +41,13 @@ impl Workspace {
                 .iter()
                 .chain(item.change.iter().filter(|_| item.changes.is_empty()))
             {
-                diff(&body, change);
+                let title = format!(
+                    "{}   +{}  −{}",
+                    text(change, "path"),
+                    change["added"],
+                    change["removed"]
+                );
+                review::diff::show(&section(&body, &title, true), change, None);
             }
         }
         if body.child_element_count() == 0 {

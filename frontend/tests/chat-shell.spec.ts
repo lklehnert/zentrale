@@ -636,6 +636,12 @@ test("the command palette opens the diff review and sends one batch of line feed
   };
   const extraPatch = { ...patch, id: "patch-3", path: "src/extra.ts" };
   const stalePath = "temporary.py";
+  const secondary = Array.from({ length: 10 }, (_, i) => ({
+    ...patch,
+    path: "tools/tool" + i + ".py",
+    repository: "tools",
+    id: "tools-" + i,
+  }));
   const gitReads: string[] = [];
   const sent: Array<{ id: string; text: string }> = [];
   const gitActions: Array<Record<string, string>> = [];
@@ -673,24 +679,33 @@ test("the command palette opens the diff review and sends one batch of line feed
       json: {
         files: committed
           ? []
-          : changedFiles.map(({ path, added, removed }) => ({
-              path,
-              status: " M",
-              repository: ".",
-              stats: { added, removed },
-            })),
+          : [
+              ...changedFiles.map(({ path, added, removed }) => ({
+                path,
+                status: " M",
+                repository: ".",
+                stats: { added, removed },
+              })),
+              ...secondary,
+            ],
         repositories: [
           {
             path: ".",
             branch: "main",
-            revision: committed ? "new-tree" : "old-tree",
+            revision: committed ? "b".repeat(64) : "a".repeat(64),
             pushTarget: "origin/main",
             canPush: true,
+          },
+          {
+            path: "tools",
+            branch: "feature",
+            revision: "c".repeat(64),
+            canPush: false,
           },
         ],
         truncated: false,
         diff: patches.find((file) => file.path === path) ?? null,
-        diffs: !path && !committed ? [patch, configPatch] : [],
+        diffs: !path && !committed ? [patch, configPatch, ...secondary] : [],
       },
     });
   });
@@ -723,7 +738,7 @@ test("the command palette opens the diff review and sends one batch of line feed
   const files = review.getByRole("listbox", { name: "Dateien" });
   await expect(files.getByRole("option")).toHaveCount(4);
   const viewport = page.viewportSize()!;
-  const modal = (await review.locator("..").boundingBox())!;
+  const modal = (await review.boundingBox())!;
   expect([
     modal.x,
     modal.y,
@@ -792,6 +807,26 @@ test("the command palette opens the diff review and sends one batch of line feed
   await expect(reviewShortcut).toHaveText("");
   await expect(reviewShortcut.locator("svg")).toHaveCount(1);
   await reviewShortcut.click();
+  const repo = review.getByRole("combobox", { name: "Repository" });
+  await repo.selectOption("tools");
+  await page.setViewportSize({ width: 390, height: 812 });
+  await review.getByRole("button", { name: "Dateiliste" }).click();
+  const filter = review.getByRole("searchbox", { name: "Dateien filtern" });
+  await filter.fill("tool8");
+  await expect(files.getByRole("option")).toHaveCount(1);
+  await filter.press("ArrowDown");
+  await expect(files.getByRole("option")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    review.getByRole("heading", { name: "tools/tool8.py" }),
+  ).toBeVisible();
+  expect(
+    await review.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await review.getByLabel("Commit-Nachricht").fill("Separate draft");
+  await repo.selectOption(".");
+  await expect(review.getByLabel("Commit-Nachricht")).toHaveValue("");
+  await page.setViewportSize(viewport);
   await review
     .getByRole("textbox", { name: "Commit-Nachricht" })
     .fill("Save reviewed changes");
@@ -807,9 +842,9 @@ test("the command palette opens the diff review and sends one batch of line feed
     {
       action: "commit",
       repository: ".",
-      revision: "old-tree",
+      revision: "a".repeat(64),
       message: "Save reviewed changes",
     },
-    { action: "push", repository: ".", revision: "new-tree", message: "" },
+    { action: "push", repository: ".", revision: "b".repeat(64), message: "" },
   ]);
 });

@@ -20,22 +20,57 @@ fn hunk(line: &str) -> Option<(u64, u64)> {
     Some((range(left, '-')?, range(right, '+')?))
 }
 
+pub struct Line<'a> {
+    pub kind: &'static str,
+    pub text: &'a str,
+    pub old: Option<u64>,
+    pub new: Option<u64>,
+}
+
 impl Coordinates {
-    pub fn line(&mut self, line: &str) -> (&'static str, String) {
+    pub fn parse<'a>(&mut self, line: &'a str) -> Line<'a> {
+        let mut item = Line {
+            kind: "metadata",
+            text: line,
+            old: None,
+            new: None,
+        };
         if line.starts_with("@@") || line.starts_with("diff ") {
             self.0 = hunk(line);
+            if self.0.is_some() {
+                item.kind = "hunk"
+            }
+            return item;
         }
         let Some((old, new)) = self.0 else {
-            return ("metadata", String::new());
+            return item;
         };
-        let (kind, number, advance) = match line.as_bytes().first() {
-            Some(b'+') => ("added", format!("       {new:>6}"), (0, 1)),
-            Some(b'-') => ("removed", format!("{old:>6}       "), (1, 0)),
-            Some(b' ') => ("context", format!("{old:>6} {new:>6}"), (1, 1)),
-            _ => return ("metadata", String::new()),
+        item.kind = match line.as_bytes().first() {
+            Some(b'+') => "added",
+            Some(b'-') => "removed",
+            Some(b' ') => "context",
+            _ => {
+                item.kind = "note";
+                return item;
+            }
         };
-        self.0 = old.checked_add(advance.0).zip(new.checked_add(advance.1));
-        (kind, number)
+        item.text = &line[1..];
+        item.old = (item.kind != "added").then_some(old);
+        item.new = (item.kind != "removed").then_some(new);
+        self.0 = old
+            .checked_add(item.old.is_some() as u64)
+            .zip(new.checked_add(item.new.is_some() as u64));
+        item
+    }
+
+    pub fn line(&mut self, line: &str) -> (&'static str, String) {
+        let item = self.parse(line);
+        match (item.old, item.new) {
+            (Some(old), Some(new)) => (item.kind, format!("{old:>6} {new:>6}")),
+            (Some(old), None) => (item.kind, format!("{old:>6}       ")),
+            (None, Some(new)) => (item.kind, format!("       {new:>6}")),
+            _ => ("metadata", String::new()),
+        }
     }
 }
 

@@ -35,6 +35,12 @@ impl Workspace {
                 .child(button("Aufträge", false, cx, Self::jobs))
                 .child(button("Verbrauch", false, cx, Self::usage))
                 .child(button("Als HTML exportieren", false, cx, Self::export));
+            if !self.chat.archived
+                && agent.role != "approver"
+                && (self.chat.permission == "reader" || agent.role != "main")
+            {
+                bar = bar.child(button("Git-Änderungen", false, cx, Self::review));
+            }
             if self.can_write() && agent.role == "main" {
                 bar = bar
                     .child(button("Umbenennen", false, cx, Self::rename))
@@ -80,9 +86,6 @@ impl Workspace {
                 .child(button("Archivieren", false, cx, move |_| {
                     sharing::archive(&id, &name, false)
                 }));
-        }
-        if !self.chat.archived && self.chat.permission == "reader" && self.chat.agent.is_some() {
-            bar = bar.child(button("Git-Änderungen", false, cx, Self::review));
         }
         bar.child(button("Bisherige Ansicht", false, cx, |this| {
             this.classic()

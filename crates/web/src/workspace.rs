@@ -1198,6 +1198,12 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
     });
     match mode {
         "provider" => providers::edit(forms::text(&value, "owner"), &value["initial"]),
+        "review" => review::open(
+            forms::text(&value, "agentId"),
+            value["write"] == true,
+            value["comment"] == true,
+            true,
+        ),
         "model-choice" => models::choose(value),
         "git-choice" => git::choose(value),
         "model-policy" => providers::policy(value["id"].clone()),
