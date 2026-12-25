@@ -524,10 +524,12 @@ for (const variant of [
       })
       .fill(models[0].id);
 
-    await expect(dialog.getByRole("option")).toHaveCount(1);
-
+    const modelList = dialog.getByRole("listbox");
+    await expect(modelList.getByRole("option")).toHaveCount(1);
+    await expect(modelList).toContainText(models[0].id);
     await shot("model-picker");
-    await dialog.getByRole("option").click();
+    await modelList.selectOption({ index: 0 });
+    await dialog.getByRole("button", { name: label("Weiter", "Next") }).click();
 
     await dialog
       .getByRole("button", {

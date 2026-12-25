@@ -77,7 +77,9 @@ test("switches between catalog, hosted GPU, and ZeroGPU Humanizers", async ({
   };
   await expect(dialog.getByText("Ausgeschaltet")).toBeVisible();
   await choose(/Featherless/);
-  await dialog.getByRole("button", { name: "Suchen" }).click();
+  await expect(
+    dialog.getByRole("listbox", { name: "Sprachmodelle" }),
+  ).toBeVisible();
   await expect(dialog.locator("select option:checked")).toContainText(
     "Smaug Humanizer",
   );

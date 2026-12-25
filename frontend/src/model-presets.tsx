@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useAPI, useQuery } from "./api";
 import type { ModelProvider as CatalogProvider, Provider } from "./generated";
 import {
+  modelSelectionKey as key,
   type ModelSelection as ModelChoice,
   type ModelSelections as ModelDefaults,
 } from "./model-selection";
@@ -18,12 +19,6 @@ type Policy = {
   presets: ModelChoice[];
   defaults: ModelDefaults;
 };
-function key(choice: ModelChoice) {
-  return choice.modelId
-    ? JSON.stringify([choice.providerId, choice.modelId])
-    : "";
-}
-
 const roles = ["main", "approver"] as const;
 const emptyChoice: ModelChoice = {
   providerId: "",
@@ -137,7 +132,7 @@ function ScopeSettings({
     `query($scope:String!,$personal:Boolean!){
     modelPresetPolicy(scope:$scope){configured presets{${choiceFields}} defaults{${defaultsFields}}}
     personalModelDefaults(scope:$scope) @include(if:$personal){${defaultsFields}}
-    modelProviders(includePersonal:$personal){id name personal}
+    modelProviders(includePersonal:$personal){id name kind personal}
   }`,
     { scope, personal },
   );

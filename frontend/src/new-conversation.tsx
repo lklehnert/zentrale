@@ -57,7 +57,7 @@ export function NewConversation({
     Pick<Config, "modelDefaults"> & { modelProviders: ModelProvider[] }
   >(
     `query($projectId:String!){
-      modelProviders(projectId:$projectId,includePersonal:true){id name personal}
+      modelProviders(projectId:$projectId,includePersonal:true){id name kind personal}
       modelDefaults(projectId:$projectId){main{modelId}}
     }`,
     { projectId: permittedID },

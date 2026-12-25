@@ -73,16 +73,19 @@ test("personal standards can use a private model without global releases", async
   });
   const roles = [
     { label: "Standardmodell", shown: "high", choose: "low" },
-    { label: "Auto-Approver", shown: "medium", choose: "high" },
+    { label: "Auto-Approver", shown: "low", choose: "high" },
   ];
   for (const [index, role] of roles.entries()) {
     await select.nth(index).click();
     const chooser = page.getByRole("dialog", { name: role.label, exact: true });
-    await chooser.getByRole("option", { name: /MOAT model/ }).click();
-    const thinking = chooser.getByRole("button", { name: /Denkintensität/ });
-    await expect(thinking).toContainText(role.shown);
-    await thinking.click();
-    await page.getByRole("option", { name: role.choose, exact: true }).click();
+    await expect(
+      chooser.getByRole("option", { name: /MOAT model/ }),
+    ).toHaveCount(1);
+    await chooser.getByRole("listbox").selectOption({ index: 0 });
+    await chooser.getByRole("button", { name: "Weiter" }).click();
+    const thinking = chooser.getByRole("combobox", { name: /Denkintensität/ });
+    await expect(thinking.locator("option:checked")).toHaveText(role.shown);
+    await thinking.selectOption({ label: role.choose });
     await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
   }
   await chatSettings
@@ -200,8 +203,10 @@ test("a shared project's private model is selectable alongside released presets"
   const filter = panel.getByRole("textbox", { name: "Modelle suchen" });
   await filter.fill("Private account");
   await next.click();
-  await panel.getByRole("button", { name: "Suchen", exact: true }).click();
-  const list = panel.getByRole("listbox", { name: "Modell", exact: true });
+  const list = panel.getByRole("listbox", {
+    name: "Sprachmodelle",
+    exact: true,
+  });
   await expect(list.getByRole("option")).toHaveCount(catalog.length);
   await expect(next).toBeInViewport();
   await list.getByRole("option").last().scrollIntoViewIfNeeded();
@@ -267,7 +272,9 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
     if (query.includes("models(providerId:"))
       return {
         models: models.filter(
-          (model) => model.providerId === variables.providerId,
+          (model) =>
+            model.providerId === variables.providerId &&
+            model.id.includes(variables.search || ""),
         ),
       };
     if (query.includes("model(providerId:"))
@@ -311,8 +318,13 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
   await expect(active).toContainText("xhigh");
   await search.fill("Weiterer Provider");
   await step("Weiter");
-  await step("Suchen");
+  await expect(
+    panel.getByRole("listbox", { name: "Sprachmodelle" }),
+  ).toBeVisible();
   await search.fill("new-main");
+  await expect(panel.locator("select option:checked")).toContainText(
+    "new-main",
+  );
   await step("Weiter");
   await panel.getByLabel("Stufe").selectOption({ label: "high" });
   await step("Übernehmen");
@@ -322,9 +334,14 @@ test("the conversation menu sets reasoning and a same-provider Codex reviewer", 
   await expect(panel.getByRole("option", { name: /OpenAI/ })).toHaveCount(0);
   await search.fill("Weiterer Provider");
   await step("Weiter");
-  await step("Suchen");
+  await expect(
+    panel.getByRole("listbox", { name: "Sprachmodelle" }),
+  ).toBeVisible();
   await expect(panel.getByRole("option", { name: /original/ })).toHaveCount(0);
   await search.fill("new-reviewer");
+  await expect(panel.locator("select option:checked")).toContainText(
+    "new-reviewer",
+  );
   await step("Weiter");
   await expect(panel.locator("select option:checked")).toHaveText("low");
   await step("Übernehmen");
@@ -436,7 +453,7 @@ for (const known of [true, false]) {
       name: "Modell freigeben",
     });
     const dialog = page.getByRole("dialog", { name: "Modell freigeben" });
-    const thinking = dialog.getByRole("button", { name: /Denkintensität/ });
+    const thinking = dialog.getByRole("combobox", { name: /Denkintensität/ });
 
     // Editing the initial effort keeps the same release and selection.
     const choices = known
@@ -444,15 +461,15 @@ for (const known of [true, false]) {
       : [mainChoice, reviewChoice];
     for (const { modelId, reasoningLevel } of choices) {
       await release.click();
-      await dialog.getByRole("option").filter({ hasText: modelId }).click();
-      await expect(thinking).toContainText(
+      const list = dialog.getByRole("listbox");
+      const option = list.getByRole("option").filter({ hasText: modelId });
+      await list.selectOption({ label: (await option.textContent())! });
+      await dialog.getByRole("button", { name: "Weiter" }).click();
+      await expect(thinking.locator("option:checked")).toHaveText(
         known ? "xhigh" : "Provider-Standard",
       );
       if (known) {
-        await thinking.click();
-        await page
-          .getByRole("option", { name: reasoningLevel, exact: true })
-          .click();
+        await thinking.selectOption({ label: reasoningLevel });
       }
       await dialog.getByRole("button", { name: "Auswahl übernehmen" }).click();
       await expect(dialog).toHaveCount(0);

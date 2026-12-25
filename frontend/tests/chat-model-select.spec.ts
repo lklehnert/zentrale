@@ -72,7 +72,11 @@ test("a private model shows its catalog context limit in the chat draft", async 
     .getByRole("menuitem", { name: "Persönliches Modell", exact: true })
     .click();
   const chooser = page.getByRole("dialog", { name: "Persönliches Modell" });
-  await chooser.getByRole("option", { name: /Private Code/ }).click();
+  await chooser.getByRole("listbox").selectOption({ index: 0 });
+  await expect(
+    chooser.getByRole("option", { name: /Private Code/ }),
+  ).toHaveCount(1);
+  await chooser.getByRole("button", { name: "Weiter" }).click();
   await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
   await openChatContext(page, false);
   await expect(
@@ -208,7 +212,6 @@ test("chat model popover uses catalog names and disambiguates by provider", asyn
   await search.fill("Persönlich");
   await expect(matches.getByRole("option")).toHaveCount(1);
   await dialog.getByRole("button", { name: "Weiter" }).click();
-  await page.getByRole("button", { name: "Suchen", exact: true }).click();
   const catalog = page.getByRole("dialog", { name: "Modellkatalog" });
   await expect(
     catalog.getByRole("option", { name: /Private Code/ }),
@@ -348,4 +351,85 @@ test("title-only notices fit their text and center the title between the control
   expect(box.width).toBeGreaterThan(geometry.width);
   expect(box.x).toBeGreaterThanOrEqual(15);
   expect(box.x + box.width).toBeLessThanOrEqual(305);
+});
+
+test("catalog keeps the chosen provider when an earlier result arrives late", async ({
+  page,
+}) => {
+  const sources = [
+    privateProvider,
+    { id: "second-provider", name: "Second", personal: true },
+  ];
+  const reads = (query: string) => {
+    if (query.includes("status{")) return { status: adminStatus };
+    if (query.includes("shortChatModelOptions"))
+      return {
+        shortChatModelOptions: { presets, defaults: { main: alpha } },
+        modelProviders: sources,
+      };
+    return config;
+  };
+  await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
+  await installPushFixture(page, reads);
+  let release!: () => void;
+  const wait = new Promise<void>((done) => {
+    release = done;
+  });
+  let first = false;
+  await page.route("**/graphql", async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (!query.includes("models(providerId:"))
+      return route.fulfill({ json: { data: reads(query) } });
+    const old = variables.providerId === privateProvider.id;
+    if (old) {
+      first = true;
+      await wait;
+    }
+    const name = old ? "Old model" : "Chosen model";
+    return route.fulfill({
+      json: {
+        data: {
+          models: [
+            {
+              ...privateModel,
+              id: "same-id",
+              providerId: variables.providerId,
+              name,
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto("/#/chats");
+  await page
+    .getByRole("button", { name: "Unterhaltungsaktionen", exact: true })
+    .click();
+  await page
+    .getByRole("menuitem", { name: "Persönliches Modell", exact: true })
+    .click();
+  const chooser = page.getByRole("dialog", { name: "Persönliches Modell" });
+  await expect.poll(() => first).toBe(true);
+  await chooser
+    .getByRole("combobox", { name: "Provider" })
+    .selectOption({ index: 1 });
+  const list = chooser.getByRole("listbox");
+  await expect(list).toContainText("Chosen model");
+  const delivered = page.waitForResponse(
+    (r) =>
+      r.request().postData()?.includes("models(providerId:") === true &&
+      r.request().postDataJSON().variables.providerId === privateProvider.id,
+  );
+  release();
+  await (await delivered).finished();
+  await expect(list.getByRole("option")).toHaveCount(1);
+  await expect(list).not.toContainText("Old model");
+  await chooser.getByRole("button", { name: "Weiter" }).click();
+  await expect(chooser).toContainText("Second");
+  await expect(chooser).not.toContainText("Old model");
+  await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
+  await expect(chooser).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Chosen model/ }),
+  ).toBeVisible();
 });

@@ -259,17 +259,18 @@ fn picker(data: Value, target: Value, project: String) {
     });
 }
 
-fn search(source: &Value, project: &str, mut target: Value) {
-    let filter = json!({"projectId":project,"providerId":source["id"],"offset":0});
-    target["kind"] = source["kind"].clone();
-    Form::new(
-        tr("Modellkatalog", "Model catalog"),
-        tr("Suchen", "Search"),
-        "",
-        filter,
-    )
-    .field("search", tr("Name oder ID", "Name or ID"), "search", "")
-    .show(move |values| catalog(target.clone(), values));
+mod catalog;
+
+fn search(source: &Value, project: &str, target: Value) {
+    catalog::open(vec![source.clone()], project, target)
+}
+
+pub(super) fn choose(mut args: Value) {
+    let Value::Array(sources) = args["providers"].take() else {
+        return;
+    };
+    let project = args["projectId"].take();
+    catalog::open(sources, project.as_str().unwrap_or(""), args)
 }
 
 const HUMANIZER: &str = "mutation($input:HumanizerSettingsInput!){setHumanizer(input:$input)}";
@@ -406,76 +407,6 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
     .show(|_| humanizer())
 }
 
-fn catalog(target: Value, filter: Value) {
-    const QUERY:&str="query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!){
-        models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:100){id name reasoningLevels}}";
-    load(QUERY, filter.clone(), move |data| {
-        let models = rows(&data, "models");
-        if models.is_empty() {
-            actions::inspect(
-                tr("Modellkatalog", "Model catalog"),
-                tr("Keine Treffer.", "No results."),
-            );
-            return;
-        }
-        let assurance = trust(text(&target, "kind")).0;
-        let mut options: Vec<_> = models
-            .iter()
-            .map(|m| {
-                (
-                    format!("{} · {} · {assurance}", text(m, "name"), text(m, "id")),
-                    m.clone(),
-                )
-            })
-            .collect();
-        if models.len() == 100 {
-            options.push((
-                tr("Weitere Modelle …", "More models …").to_owned(),
-                Value::Null,
-            ));
-        }
-        let form = Form::new(
-            tr("Modellkatalog", "Model catalog"),
-            tr("Weiter", "Next"),
-            "",
-            json!({}),
-        )
-        .select("selection", tr("Modell", "Model"), options, &Value::Null);
-        let form = if target["agentId"].is_string() {
-            form.searchable("selection", tr("Modelle suchen", "Find models"))
-        } else {
-            form
-        };
-        form.show(move |mut result| {
-                let mut choice=result["selection"].take();
-                if choice.is_null() {
-                    let mut next = filter.clone();
-                    next["offset"] = json!(next["offset"].as_i64().unwrap_or_default() + 100);
-                    catalog(target.clone(), next);
-                    return;
-                }
-                if target["role"]=="humanizer" {
-                    Form::new(tr("Humanizer-Modell","Humanizer model"),tr("Speichern","Save"),HUMANIZER,
-                        json!({"input":{"model":{"providerId":filter["providerId"],"modelId":choice["id"]}}}))
-                        .note(text(&choice,"id")).show(|_|humanizer());
-                    return;
-                }
-                choice["modelId"] = choice["id"].clone();
-                choice["providerId"] = filter["providerId"].clone();
-                let mut dest = target.clone();
-                choice["providerKind"] = dest["kind"].take();
-                dest.as_object_mut().unwrap().remove("kind");
-                choice["reasoningLevel"] = if dest["role"] == "approver" {
-                    json!("low")
-                } else {
-                    json!("default")
-                };
-                effort_form(dest, &choice);
-            },
-        );
-    })
-}
-
 pub(super) fn trust(kind: &str) -> (&'static str, u32) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
@@ -502,23 +433,29 @@ impl Form {
             .collect();
         if options.is_empty() {
             options.extend(
-                std::iter::once("default")
-                    .chain(zentrale_engine::effort::LEVELS)
-                    .map(|l| (l.to_string(), json!(l))),
+                std::iter::once((
+                    tr("Provider-Standard", "Provider default").into(),
+                    json!("default"),
+                ))
+                .chain(zentrale_engine::effort::LEVELS.map(|l| (l.to_string(), json!(l)))),
             );
         }
-        let current = text(choice, "reasoningLevel");
-        let initial = options
+        let requested = text(choice, "reasoningLevel");
+        let supported = levels
             .iter()
-            .find(|(_, v)| v == current)
-            .unwrap_or(&options[0])
-            .1
-            .clone();
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let current = zentrale_engine::effort::resolve("", "", &supported, requested, false);
+        let initial = json!(current);
         self.select(field, label, options, &initial)
     }
 }
 
 fn effort_form(mut target: Value, choice: &Value) {
+    if target["title"].is_string() {
+        return catalog::draft(&target, choice);
+    }
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
     if target["role"] == "private" {
         Form::new(

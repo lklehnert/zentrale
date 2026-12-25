@@ -312,7 +312,13 @@ test("setup, project creation, Codex short chat and responsive navigation", asyn
       .getByRole("button", { name: "Modell freigeben" })
       .click();
     const chooser = page.getByRole("dialog", { name: "Modell freigeben" });
-    await chooser.getByRole("option", { name: new RegExp(model) }).click();
+    const option = chooser
+      .getByRole("listbox")
+      .getByRole("option", { name: new RegExp(model) });
+    await chooser
+      .getByRole("listbox")
+      .selectOption({ label: (await option.textContent())! });
+    await chooser.getByRole("button", { name: "Weiter" }).click();
     await chooser.getByRole("button", { name: "Auswahl übernehmen" }).click();
     await expect(chooser).toHaveCount(0);
   }

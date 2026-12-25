@@ -734,7 +734,7 @@ try {
   await openAdmin(302, "Private Chats");
   await heading("Modellkatalog");
   await page.locator("[name=search]").fill("fixture-main");
-  await apply.click();
+  await expect(page.locator("[name=selection] option")).toHaveCount(1);
   await page.locator("[name=selection]").waitFor();
   await heading("Private Chats");
   await page
@@ -793,7 +793,7 @@ try {
   await source.selectOption({ index: 0 });
   await heading("Modellkatalog");
   await page.locator("[name=search]").fill("fixture-main");
-  await apply.click();
+  await expect(page.locator("[name=selection] option")).toHaveCount(1);
   const options = page.locator("[name=selection]");
   await options.selectOption({ index: 0 });
   await heading("Denkaufwand");

@@ -161,8 +161,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   dismiss questions. Free-text answers use a separate draft for each question.
   Regular chats support pinning, rename, branching, edited prompts, model
   selection, native goal display, cancellation and transcript pagination.
-  Both views use the same Rust picker for the active model and reviewer.
-  Search keeps the original provider and model IDs. The reviewer can use
+  Both views use one Rust catalog for new conversations, presets, service
+  models and live model changes. A delayed result can only update the panel
+  and filter that requested it. The picker preserves the provider and model
+  IDs independently of the chosen effort. The reviewer can use
   a different model from the same connection or follow the main model
   with low effort.
   The GPUI route is `#/chats/<agent-id>`. Old project links resolve to the

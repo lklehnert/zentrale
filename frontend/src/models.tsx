@@ -1,40 +1,27 @@
-import {
-  Button,
-  Card,
-  Input,
-  Label,
-  ListBox,
-  Select,
-  TextField,
-} from "@heroui/react";
-import { useEffect, useState, type ReactNode } from "react";
-import { Autocomplete } from "react-aria-components";
+import { Button, Card, Input, Label, TextField } from "@heroui/react";
+import { useEffect, useState } from "react";
+import { RustDialog } from "./rust-dialog";
 
 import { useAPI, useQuery } from "./api";
 import type { LanguageModel, Provider } from "./generated";
 import type { ModelSelection as ModelChoice } from "./model-selection";
 import { ModelMetadataEditor } from "./model-metadata";
-import { ReasoningSelect } from "./reasoning";
 import { ActionsMenu } from "./actions-menu";
 import { useI18n } from "./preferences";
-import { Empty, Failure, Inspect, Loading, useAction } from "./ui";
+import { Empty, Failure, Loading, useAction } from "./ui";
 import { Icon } from "./icons";
 
 const modelFields =
   "id name providerId contextWindow inputPrice outputPrice cachedPrice pricesKnown metadataEstimated reasoningLevels";
 
-export function useModels(
-  providerId: string,
-  totalModels?: number,
-  projectId = "",
-) {
+function useModels(providerId: string, totalModels: number) {
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
-  const key = projectId + ":" + providerId + ":" + search;
+  const key = JSON.stringify([providerId, search]);
   const pageSize = 50;
   const result = useQuery<{ models: LanguageModel[] }>(
-    `query($providerId:String!,$search:String!,$offset:Int!,$projectId:String!){models(providerId:$providerId,search:$search,limit:50,offset:$offset,projectId:$projectId){${modelFields}}}`,
-    { providerId, search, offset, projectId },
+    `query($providerId:String!,$search:String!,$offset:Int!){models(providerId:$providerId,search:$search,limit:50,offset:$offset){${modelFields}}}`,
+    { providerId, search, offset },
   );
   const [collection, setCollection] = useState<{
     key: string;
@@ -76,279 +63,47 @@ export function useModels(
     more: () => setOffset((value) => value + pageSize),
     hasMore: Boolean(
       current?.hasMore &&
-      (search !== "" || current.models.length < (totalModels ?? Infinity)),
+      (search !== "" || current.models.length < totalModels),
     ),
   };
 }
 
-type ModelChoiceFormProps = {
-  providers: Pick<Provider, "id" | "name">[];
-  value: ModelChoice;
-  role?: "main" | "approver" | "policy_handover";
-  showReasoning?: boolean;
-  projectId?: string;
-  secondaryAction?: ReactNode;
-  onApply: (choice: ModelChoice, model?: LanguageModel) => void | Promise<void>;
-};
-
+export type CatalogModel = Pick<
+  LanguageModel,
+  "id" | "name" | "providerId" | "contextWindow" | "reasoningLevels"
+>;
 export function ModelChooser({
   title,
-  onChange,
-  onClose,
-  ...form
-}: Omit<ModelChoiceFormProps, "onApply"> & {
-  title: string;
-  onChange: (choice: ModelChoice, model?: LanguageModel) => void;
-  onClose: () => void;
-}) {
-  return (
-    <Inspect title={title} onClose={onClose} placement="top">
-      <ModelChoiceForm
-        {...form}
-        onApply={(choice, model) => {
-          onChange(choice, model);
-          onClose();
-        }}
-      />
-    </Inspect>
-  );
-}
-
-function ModelChoiceForm({
   providers,
   value,
   role = "main",
-  showReasoning = true,
   projectId,
-  secondaryAction,
-  onApply,
-}: ModelChoiceFormProps) {
-  const { t } = useI18n();
-  const action = useAction();
-  const [draft, setDraft] = useState(value);
-  const [catalogModel, setCatalogModel] = useState<LanguageModel>();
-  const [providerId, setProviderId] = useState(
-    providers.some((provider) => provider.id === value.providerId)
-      ? value.providerId
-      : providers[0]?.id || "",
-  );
-
-  const providerPicker =
-    providers.length > 1 ? (
-      <Select
-        value={providerId || null}
-        onChange={(id) => setProviderId(String(id ?? ""))}
-        className="min-w-0 flex-1 sm:max-w-52"
-      >
-        <Label className="sr-only">{t("Provider")}</Label>
-        <Select.Trigger className="h-10 min-w-0">
-          <Select.Value className="truncate" />
-          <Select.Indicator className="shrink-0" />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox>
-            {providers.map((provider) => (
-              <ListBox.Item
-                key={provider.id}
-                id={provider.id}
-                textValue={provider.name}
-              >
-                <Label>{provider.name}</Label>
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            ))}
-          </ListBox>
-        </Select.Popover>
-      </Select>
-    ) : null;
-
-  return (
-    <div className="space-y-3">
-      {providers.length === 1 && (
-        <p className="truncate text-xs font-medium text-muted">
-          {providers[0].name}
-        </p>
-      )}
-      {providerId && (
-        <ModelChoiceList
-          key={providerId}
-          providerId={providerId}
-          projectId={projectId}
-          value={draft}
-          providerPicker={providerPicker}
-          onChoose={(model) => {
-            setCatalogModel(model);
-            setDraft((previous) =>
-              previous.providerId === providerId &&
-              previous.modelId === model.id
-                ? previous
-                : { providerId, modelId: model.id, reasoningLevel: "" },
-            );
-          }}
-        />
-      )}
-      <Failure message={action.error} />
-      <div className="flex flex-wrap items-end gap-3">
-        {showReasoning &&
-          role !== "policy_handover" &&
-          draft.modelId &&
-          draft.providerId === providerId && (
-            <div className="min-w-0 flex-1 basis-36">
-              <ReasoningSelect
-                choice={draft}
-                onChange={setDraft}
-                role={role}
-                projectId={projectId}
-              />
-            </div>
-          )}
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {secondaryAction}
-          <Button
-            className="min-h-11"
-            isPending={action.busy}
-            isDisabled={!draft.modelId || draft.providerId !== providerId}
-            onPress={() =>
-              action.run(
-                async () => {
-                  await onApply(draft, catalogModel);
-                },
-                "default",
-                { announce: false },
-              )
-            }
-          >
-            {t("Auswahl übernehmen")}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ModelSearch() {
-  const { t } = useI18n();
-  return (
-    <TextField aria-label={t("Modelle suchen")} className="min-w-0 flex-1">
-      <div className="relative">
-        <Icon
-          name="search"
-          className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
-        />
-        <Input
-          className="h-10 w-full pl-9"
-          placeholder={t("Name oder Modell-ID")}
-        />
-      </div>
-    </TextField>
-  );
-}
-
-function ModelChoiceList({
-  providerId,
-  projectId,
-  value,
-  providerPicker,
-  onChoose,
+  onChange,
+  onClose,
 }: {
-  providerId: string;
-  projectId?: string;
+  title: string;
+  providers: Pick<Provider, "id" | "name">[];
   value: ModelChoice;
-  providerPicker: ReactNode;
-  onChoose: (model: LanguageModel) => void;
+  role?: "main" | "approver";
+  projectId?: string;
+  onChange: (choice: ModelChoice, model: CatalogModel) => void;
+  onClose: () => void;
 }) {
-  const { t, numberLocale } = useI18n();
-  const api = useAPI();
-  const models = useModels(providerId, undefined, projectId);
-
-  function choose(id: string) {
-    const model = models.data?.models.find((candidate) => candidate.id === id);
-    if (model) onChoose(model);
-  }
-
   return (
-    <Autocomplete inputValue={models.search} onInputChange={models.setSearch}>
-      <div className="space-y-2.5">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          {providerPicker}
-          <ModelSearch />
-        </div>
-        <div className="h-[min(36dvh,17rem)] min-h-28 overflow-y-auto overscroll-contain rounded-xl border border-separator p-1 [scrollbar-width:thin]">
-          <Failure message={models.error} onRetry={() => api.refresh()} />
-          {models.loading ? (
-            <div className="flex h-full items-center justify-center">
-              <Loading />
-            </div>
-          ) : models.error && !models.data ? null : !models.data?.models
-              .length ? (
-            <Empty>{t("Keine passenden Modelle")}</Empty>
-          ) : (
-            <ListBox
-              aria-label={t("Sprachmodelle")}
-              selectionMode="single"
-              selectedKeys={
-                new Set(
-                  value.providerId === providerId && value.modelId
-                    ? [value.modelId]
-                    : [],
-                )
-              }
-              onSelectionChange={(keys) => {
-                if (keys === "all") {
-                  return;
-                }
-
-                const [key] = keys;
-                if (key !== undefined) choose(String(key));
-              }}
-              onAction={(key) => choose(String(key))}
-              className="max-h-none"
-            >
-              {models.data.models.map((model) => (
-                <ListBox.Item
-                  key={model.id}
-                  id={model.id}
-                  textValue={`${model.name} ${model.id}`}
-                  className="min-h-11 gap-2 rounded-lg py-1.5 ps-2.5 pe-8 data-[selected]:bg-accent/10"
-                >
-                  <div className="min-w-0 flex-1">
-                    <Label className="block truncate text-sm font-medium">
-                      {model.name || model.id}
-                    </Label>
-                    {model.name &&
-                      model.name.toLowerCase() !== model.id.toLowerCase() && (
-                        <p className="truncate font-mono text-xs text-muted">
-                          {model.id}
-                        </p>
-                      )}
-                  </div>
-                  {model.contextWindow > 0 && (
-                    <span
-                      title={t("Tokens Kontext")}
-                      className="shrink-0 text-xs tabular-nums text-muted"
-                    >
-                      {model.contextWindow.toLocaleString(numberLocale)}{" "}
-                      {t("Tokens")}
-                    </span>
-                  )}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          )}
-          {models.hasMore && (
-            <Button
-              variant="secondary"
-              className="mt-1 min-h-10 w-full"
-              isDisabled={models.fetching}
-              onPress={models.more}
-            >
-              {t("Mehr anzeigen")}
-            </Button>
-          )}
-        </div>
-      </div>
-    </Autocomplete>
+    <RustDialog
+      mode="model-choice"
+      value={{ title, providers, current: value, role, projectId }}
+      onClose={(result) => {
+        if (result) {
+          const {
+            choice,
+            model,
+          }: { choice: ModelChoice; model: CatalogModel } = JSON.parse(result);
+          onChange(choice, model);
+        }
+        onClose();
+      }}
+    />
   );
 }
 

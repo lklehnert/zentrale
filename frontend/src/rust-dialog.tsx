@@ -12,6 +12,16 @@ type Dialog =
       mode: "provider";
       value: { initial: Record<string, unknown>; owner?: string };
     }
+  | {
+      mode: "model-choice";
+      value: {
+        title: string;
+        providers: { id: string; name: string }[];
+        role: string;
+        current: unknown;
+        projectId?: string;
+      };
+    }
   | { mode: "model-policy" | "provider-login"; value: { id: string } }
   | { mode: "git-connect" | "git-configure"; value: GitConnection }
   | { mode: "conversation"; value: { agentId: string; projectId?: string } }
@@ -111,7 +121,11 @@ export function RustDialog({
             if (dialog.returnValue === "saved") api.invalidateQueries();
             if (trigger)
               document.getElementById(trigger)?.focus({ preventScroll: true });
-            onClose(dialog.dataset.savedId);
+            onClose(
+              mode === "model-choice"
+                ? dialog.returnValue || undefined
+                : dialog.dataset.savedId,
+            );
           }}
         />
       </>,

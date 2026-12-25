@@ -9,10 +9,10 @@ import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
 import { MoreButton } from "./batches";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
-import type { LanguageModel, ModelChoice, ModelProvider } from "./generated";
+import type { ModelChoice, ModelProvider } from "./generated";
 import { Icon } from "./icons";
 import { modelSelectionKey, type ModelSelection } from "./model-selection";
-import { ModelChooser } from "./models";
+import { ModelChooser, type CatalogModel } from "./models";
 import { useRoute } from "./navigation";
 import { useI18n } from "./preferences";
 import { RenameConversation } from "./rename-conversation";
@@ -55,7 +55,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
   }, [focusDraft, closePrivate]);
   const draftURL = location.href;
   const [choice, setChoice] = useState<ModelSelection>();
-  const [catalogModel, setCatalogModel] = useState<LanguageModel>();
+  const [catalogModel, setCatalogModel] = useState<CatalogModel>();
   const [picking, setPicking] = useState(false);
   const [showContext, setShowContext] = useState(false);
   const { data, error } = useQuery<{
@@ -69,7 +69,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
       presets { ${chatModelFields} contextWindow }
       defaults { main { ${chatModelFields} contextWindow } }
     }
-    modelProviders(includePersonal:true) { id name personal }
+    modelProviders(includePersonal:true) { id name kind personal }
   }`);
   const options = data?.shortChatModelOptions;
   const privateProviders = (data?.modelProviders ?? []).filter(
@@ -94,7 +94,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
       ? {
           ...choice,
           providerName: privateProvider.name,
-          providerKind: null,
+          providerKind: privateProvider.kind,
           reasoningLevels: model?.reasoningLevels ?? null,
           displayName: model?.name || choice.modelId,
           contextWindow: model?.contextWindow ?? null,
@@ -161,7 +161,7 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
           value={choice ?? { providerId: "", modelId: "", reasoningLevel: "" }}
           onChange={(choice, model) => {
             setChoice(choice);
-            if (model) setCatalogModel(model);
+            setCatalogModel(model);
           }}
           onClose={() => setPicking(false)}
         />

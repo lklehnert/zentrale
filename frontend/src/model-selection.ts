@@ -13,6 +13,6 @@ export type ModelSelections = {
 
 export function modelSelectionKey(choice: ModelSelection) {
   return choice.modelId
-    ? JSON.stringify([choice.providerId, choice.modelId, choice.reasoningLevel])
+    ? JSON.stringify([choice.providerId, choice.modelId])
     : "";
 }
