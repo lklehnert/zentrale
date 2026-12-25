@@ -115,6 +115,45 @@ async function openChat(
   await page.goto(`/#/chats/${chat.id}`);
 }
 
+test("chat links open only this conversation’s files and resolve nested paths", async ({
+  page,
+}) => {
+  const paths: string[] = [];
+  await page.route("**/workspace-file/**", (route) => {
+    const url = new URL(route.request().url());
+    expect(url.pathname).toBe("/workspace-file/chat/" + chat.id);
+    expect([...url.searchParams.keys()]).toEqual(["path", "preview"]);
+    const path = url.searchParams.get("path")!;
+    paths.push(path);
+    return route.fulfill({
+      body:
+        path === "docs/Übersicht #2.md"
+          ? "[Ergebnis](../out.txt)"
+          : "Textdatei im Chat",
+    });
+  });
+  await openChat(page, [], undefined, {
+    content:
+      "[Anleitung](/home/zentrale/project/docs/%C3%9Cbersicht%20%232.md) [Anderer Chat](/workspace-file/chat/other?path=test) [Geheim](%2e%2e/private) [Scratch](/tmp/zentrale/test)",
+    attachments: [],
+  });
+  const guide = page.getByRole("link", { name: "Anleitung", exact: true });
+  await expect(guide).toHaveAttribute(
+    "href",
+    "/workspace-file/chat/" + chat.id + "?path=docs%2F%C3%9Cbersicht+%232.md",
+  );
+  await expect(
+    page.getByRole("link", { name: /Anderer Chat|Geheim|Scratch/ }),
+  ).toHaveCount(0);
+  expect(paths).toEqual([]);
+  await guide.click();
+  await page.getByRole("link", { name: "Ergebnis", exact: true }).click();
+  await expect(page.getByRole("dialog").last()).toContainText(
+    "Textdatei im Chat",
+  );
+  expect(paths).toEqual(["docs/Übersicht #2.md", "out.txt"]);
+});
+
 test("delivered JSON uses Monaco and keeps the original download", async ({
   page,
 }) => {

@@ -34,7 +34,6 @@ import { isOfficeFile, OpenOfficePreview } from "./office-preview";
 import { useI18n } from "./preferences";
 import {
   WorkspaceFileContext,
-  workspaceFileURL,
   type WorkspaceFileLocation,
 } from "./workspace-file-links";
 
@@ -57,9 +56,8 @@ export function WorkspaceFiles({
   const openOffice = office?.open;
   const warm = office?.warm;
   const open = useCallback(
-    ({ path, line }: WorkspaceFileLocation) => {
+    ({ path, line, url }: WorkspaceFileLocation) => {
       if (openOffice && isOfficeFile(path)) {
-        const url = workspaceFileURL(projectId, agentId, path);
         openOffice({
           name: path.split("/").at(-1) ?? path,
           url: `${url}&preview=office`,
@@ -68,9 +66,9 @@ export function WorkspaceFiles({
         return;
       }
       const id = next.current++;
-      setStack((files) => [...files, { id, path, line }]);
+      setStack((files) => [...files, { id, path, line, url }]);
     },
-    [agentId, openOffice, projectId, stack.length],
+    [openOffice, stack.length],
   );
   const close = (id: number) =>
     setStack((files) => (files.at(-1)?.id === id ? files.slice(0, -1) : files));
@@ -81,12 +79,12 @@ export function WorkspaceFiles({
   return (
     <WorkspaceFileContext.Provider value={links}>
       {children}
-      {stack.map(({ id, path, line }, index) => (
+      {stack.map(({ id, path, line, url }, index) => (
         <FilePreviewDialog
           key={id}
           path={path}
           line={line}
-          url={workspaceFileURL(projectId, agentId, path)}
+          url={url}
           nested={index > 0}
           onClose={() => close(id)}
         />

@@ -147,6 +147,33 @@ try {
     );
     await expect(primary).toHaveValue(originalKey);
     await page.keyboard.press("Escape");
+    const requested = [];
+    await page.route("**/workspace-file/chat/legacy-chat?*", (route) => {
+      requested.push([...new URL(route.request().url()).searchParams]);
+      return route.fulfill({ body: "Inhalt der Arbeitsdatei" });
+    });
+    await composer.fill("/file");
+    await composer.press("Enter");
+    const file = page.getByRole("dialog");
+    await file.locator("[name=path]").fill("../anderer-chat");
+    await page.locator("#apply").click();
+    await expect(file).toContainText("Gib einen Pfad");
+    await file.locator("[name=path]").fill("docs/Übersicht #2.txt");
+    await page.locator("#apply").click();
+    await expect(file).toContainText("Inhalt der Arbeitsdatei");
+    expect(requested).toEqual([
+      [
+        ["path", "docs/Übersicht #2.txt"],
+        ["preview", "text"],
+      ],
+    ]);
+    await expect(
+      file.getByRole("link", { name: "Herunterladen" }),
+    ).toHaveAttribute(
+      "href",
+      "/workspace-file/chat/legacy-chat?path=docs%2F%C3%9Cbersicht+%232.txt",
+    );
+    await page.keyboard.press("Escape");
     const sent = [];
     let shells = 0;
     await page.routeWebSocket("**/terminal/chat/legacy-chat*", (socket) => {

@@ -22,6 +22,8 @@ mod terminal;
 mod watch;
 #[cfg(target_arch = "wasm32")]
 mod workspace;
+#[cfg(any(target_arch = "wasm32", test))]
+mod workspace_link;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]

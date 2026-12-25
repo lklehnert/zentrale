@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -14,28 +13,20 @@ import (
 
 var errShortChatFileNotFound = errors.New("regular file not found in this chat's code workspace")
 
-func shortChatDeliveryPath(filename string) (string, error) {
-	filename = strings.TrimPrefix(filename, "./")
-	if filename == "" || len(filename) > 4096 || path.IsAbs(filename) ||
-		strings.ContainsAny(filename, "\x00\r\n\\") {
-		return "", errShortChatFileNotFound
+// A direct preview uses the same pinned directory as the delivery tool.
+// It never stores the bytes in the transcript or provisions a VM.
+func (engine *Engine) ReadChatFile(ctx context.Context, target WorkspaceTarget, filename string, limit int64, send func(string, int64, io.Reader) error) error {
+	relative, err := shortChatDeliveryPath(filename)
+	if err != nil {
+		return ErrWorkspaceFileNotFound
 	}
-
-	for component := range strings.SplitSeq(filename, "/") {
-		if component == "" || component == "." || component == ".." {
-			return "", errShortChatFileNotFound
-		}
-	}
-
-	if _, err := attachmentFilename(path.Base(filename)); err != nil {
-		return "", errShortChatFileNotFound
-	}
-
-	return filename, nil
+	return engine.withChatWorkspace(target, func(chat domain.Agent) error {
+		return engine.readChatFile(ctx, chat, relative, target.target, limit, func(size int64, stream io.Reader) error {
+			return send(path.Base(relative), size, stream)
+		})
+	})
 }
 
-// Read from the exact existing synthetic workspace on its pinned host. This
-// is neither a guest invocation nor permission to prepare a new workspace.
 func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agent, filename string) (domain.FileDelivery, error) {
 	var delivery domain.FileDelivery
 	filename, err := shortChatDeliveryPath(filename)
@@ -43,46 +34,7 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 		return delivery, err
 	}
 
-	if err := engine.verifyShortChatVMOwner(chat); err != nil {
-		return delivery, err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	stop := context.AfterFunc(engine.ctx, cancel)
-	defer stop()
-
-	scope, chatDirectory := engine.shortChatWorkspace(chat)
-	operation := engine.shortChatOperation(scope)
-	if err := operation.Lock(ctx); err != nil {
-		return delivery, err
-	}
-	defer operation.Unlock()
-
-	if err := engine.verifyShortChatVMOwner(chat); err != nil {
-		return delivery, err
-	}
-
-	settings, err := engine.chatExecution(chat)
-	if err != nil || !settings.enabled() {
-		return delivery, errors.New("short-chat execution is disabled")
-	}
-
-	if err := engine.expireShortChatVM(ctx, vmAccount(chat), scope, settings.VMLifetimeDays); err != nil {
-		return delivery, errors.New("could not retire the expired short-chat VM")
-	}
-	machineID, poolID := settings.executionTarget()
-	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
-	if err != nil {
-		return delivery, err
-	}
-	if !pinned {
-		return delivery, errShortChatFileNotFound
-	}
-
-	// Include the chat directory in the descriptor-relative traversal; even
-	// if it has been replaced by a symlink, the reader rejects the entire path.
-	err = engine.streamShortChatFile(ctx, placement.MemberID, vmAccount(chat), scope, chatDirectory+"/"+filename, func(size int64, stream io.Reader) error {
+	err = engine.readChatFile(ctx, chat, filename, "", MaxAttachmentBytes, func(size int64, stream io.Reader) error {
 		id := domain.DeliveredAttachmentPrefix + NewID()
 		attachment, err := engine.uploadAttachment(ctx, chat.ID, id, path.Base(filename), size, stream)
 		if err != nil {
@@ -106,8 +58,49 @@ func (engine *Engine) deliverShortChatFile(ctx context.Context, chat domain.Agen
 	}
 }
 
-func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, account, scope, relative string, send func(int64, io.Reader) error) error {
-	connection, _, err := engine.dialShortChatVM(ctx, memberID, account)
+// Read exactly one regular file from the existing placement. Include the
+// chat directory in the descriptor walk to reject a swapped root symlink.
+func (engine *Engine) readChatFile(ctx context.Context, chat domain.Agent, filename, expectedTarget string, limit int64, send func(int64, io.Reader) error) error {
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(engine.ctx, cancel)
+	defer stop()
+
+	scope, chatDirectory := engine.shortChatWorkspace(chat)
+	operation := engine.shortChatOperation(scope)
+	if err := operation.Lock(ctx); err != nil {
+		return err
+	}
+	defer operation.Unlock()
+
+	if err := engine.verifyShortChatVMOwner(chat); err != nil {
+		return err
+	}
+
+	settings, err := engine.chatExecution(chat)
+	if err != nil || !settings.enabled() || (expectedTarget != "" && settings.VMTarget != expectedTarget) {
+		return errors.New("short-chat execution is disabled")
+	}
+
+	if err := engine.expireShortChatVM(ctx, vmAccount(chat), scope, settings.VMLifetimeDays); err != nil {
+		return errors.New("could not retire the expired short-chat VM")
+	}
+	machineID, poolID := settings.executionTarget()
+	placement, pinned, err := engine.loadShortChatPlacement(vmAccount(chat), machineID, poolID)
+	if err != nil {
+		return err
+	}
+	if !pinned {
+		return ErrWorkspaceFileNotFound
+	}
+
+	relative := chatDirectory + "/" + filename
+	memberID := placement.MemberID
+	connection, _, err := engine.dialShortChatVM(ctx, memberID, vmAccount(chat))
 	if err != nil {
 		return err
 	}
@@ -118,8 +111,8 @@ func (engine *Engine) streamShortChatFile(ctx context.Context, memberID, account
 	}
 
 	if memberID == remote.LocalShortChatMachineID {
-		return streamLocalChatFile(workspace, relative, send)
+		return streamLocalChatFile(workspace, relative, limit, send)
 	}
-	command := remote.WorkspaceFileCommand(workspace, relative, MaxAttachmentBytes)
-	return streamWorkspaceFile(ctx, connection, command, MaxAttachmentBytes, send)
+	command := remote.WorkspaceFileCommand(workspace, relative, limit)
+	return streamWorkspaceFile(ctx, connection, command, limit, send)
 }

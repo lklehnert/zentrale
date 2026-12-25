@@ -168,7 +168,7 @@ func TestShortChatLocalVMExpiryRemovesDiskAndWorkspaceWithoutBoot(t *testing.T) 
 		}
 	}
 
-	if err := streamLocalChatFile(workspace, directory+"/answer.txt", func(size int64, reader io.Reader) error {
+	if err := streamLocalChatFile(workspace, directory+"/answer.txt", MaxAttachmentBytes, func(size int64, reader io.Reader) error {
 		data, err := io.ReadAll(reader)
 		if err != nil || size != 4 || string(data) != "demo" {
 			t.Fatalf("unexpected local file: %d, %q, %v", size, data, err)
@@ -180,7 +180,7 @@ func TestShortChatLocalVMExpiryRemovesDiskAndWorkspaceWithoutBoot(t *testing.T) 
 	if err := os.Symlink(installation, filepath.Join(workspace, directory, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	if err := streamLocalChatFile(workspace, directory+"/alias/irrelevant.txt", func(int64, io.Reader) error {
+	if err := streamLocalChatFile(workspace, directory+"/alias/irrelevant.txt", MaxAttachmentBytes, func(int64, io.Reader) error {
 		t.Fatal("local reader followed a symlink")
 		return nil
 	}); !errors.Is(err, ErrWorkspaceFileNotFound) {

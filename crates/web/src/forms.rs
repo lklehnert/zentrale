@@ -196,6 +196,7 @@ impl Form {
         if url.starts_with("https://")
             || url.starts_with("/#/editor/")
             || url.starts_with("/preview/")
+            || url.starts_with("/workspace-file/")
         {
             let link = append(&self.controls, "a", label);
             for (key, value) in [

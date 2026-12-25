@@ -499,7 +499,7 @@ func (chat *PrivateChat) tool(ctx context.Context, name string, args map[string]
 		if err != nil {
 			return nil, err
 		}
-		err = streamLocalChatFile(workspace, path.Join(chat.directory, filename), func(size int64, r io.Reader) error {
+		err = streamLocalChatFile(workspace, path.Join(chat.directory, filename), MaxAttachmentBytes, func(size int64, r io.Reader) error {
 			if int64(chat.outputBytes)+size > MaxAttachmentBytes {
 				return ErrWorkspaceFileTooLarge
 			}

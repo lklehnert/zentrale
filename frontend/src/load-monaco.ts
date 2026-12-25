@@ -134,6 +134,7 @@ export async function panelEditor(
       locale,
       input,
       language: input ? "yaml" : undefined,
+      line: Number(source.dataset.line) || undefined,
       dark: document.documentElement.classList.contains("dark"),
       text: input ? "" : (source.textContent ?? ""),
     },

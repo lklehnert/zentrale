@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/graphql-go/graphql"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -194,6 +195,31 @@ func (server *Server) withEnvironment(r *http.Request, id string, next func(*htt
 		return next(r)
 	}
 	return server.whileAuthorized(r, func() error { return server.checkEnvironment(token, id, "") }, next)
+}
+
+// Both sessions and streaming downloads recheck this exact scope after
+// subscribing to revocations and whenever a resource changes.
+func (server *Server) workspaceAccess(token, owner, projectID, agentID string) (agent.WorkspaceTarget, func() error, error) {
+	var target agent.WorkspaceTarget
+	if projectID != "" {
+		check := func() error { return server.checkEnvironment(token, projectID, agentID) }
+		return target, check, check()
+	}
+	target, err := server.Engine.ChatWorkspaceTarget(owner, agentID)
+	if err != nil {
+		return target, nil, reject(http.StatusNotFound)
+	}
+	check := func() error {
+		current, ok := server.Auth.User(token)
+		if !ok || current.ID != owner {
+			return reject(http.StatusUnauthorized)
+		}
+		if now, err := server.Engine.ChatWorkspaceTarget(current.ID, agentID); err != nil || now != target {
+			return reject(http.StatusNotFound)
+		}
+		return nil
+	}
+	return target, check, nil
 }
 
 func (server *Server) whileAuthorized(r *http.Request, check func() error, next func(*http.Request) error) error {

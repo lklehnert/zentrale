@@ -29,6 +29,33 @@ pub fn check(sizes: impl IntoIterator<Item = i64>) -> Limit {
     Limit::Allowed
 }
 
+/// The agent and browser use the same mounted directory. Internal scratch
+/// storage is masked in the guest and must stay hidden on host-side reads.
+pub fn chat_path(path: &str) -> Option<&str> {
+    let relative = path.strip_prefix("./").unwrap_or(path);
+    if relative.is_empty()
+        || relative.len() > 4096
+        || relative.contains(['\\', '\0', '\r', '\n'])
+        || relative.split('/').any(|p| matches!(p, "" | "." | ".."))
+        || relative.split('/').next() == Some(".zentrale-tmp")
+    {
+        return None;
+    }
+    filename(relative.rsplit('/').next()?)?;
+    Some(relative)
+}
+
+pub fn workspace_limit(preview: &str) -> i64 {
+    match preview {
+        "text" => 2 << 20,
+        "gaeb" => 20 << 20,
+        "pdf" => 32 << 20,
+        "office" | "image" => MAX_FILE,
+        // The relay's 64 MiB ceiling includes framing.
+        _ => (64 << 20) - 4096,
+    }
+}
+
 pub fn valid_id(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id
@@ -94,6 +121,32 @@ pub fn request(id: &str, upload: bool, download: bool, chat: bool, size: i64) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_regular_workspace_paths_can_be_requested() {
+        assert_eq!(
+            super::chat_path("./docs/résultat #2.txt"),
+            Some("docs/résultat #2.txt")
+        );
+        for bad in [
+            "",
+            "./",
+            "/etc/passwd",
+            "./../key",
+            "dir//file",
+            "dir/./file",
+            "dir/../key",
+            "./.zentrale-tmp/key",
+            "bad\nname",
+            "dir\\file",
+            "file\0",
+            "././key",
+        ] {
+            assert!(super::chat_path(bad).is_none());
+        }
+        assert!(super::chat_path(&"x".repeat(256)).is_none());
+        assert_eq!(super::workspace_limit("pdf"), 32 << 20);
+    }
+
     use super::*;
     #[test]
     fn exact_boundaries_and_partial_batches() {

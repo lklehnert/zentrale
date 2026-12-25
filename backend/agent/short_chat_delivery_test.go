@@ -123,6 +123,48 @@ func TestShortChatDeliverFileUsesOnlyPinnedWorkspace(t *testing.T) {
 		t.Fatalf("oversized file was not rejected: %v", err)
 	}
 
+	target, err := engine.ChatWorkspaceTarget(owner, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.ChatWorkspaceTarget(otherOwner, chat.ID); err == nil {
+		t.Fatal("foreign chat accessible")
+	}
+	read := func(name string, want error) {
+		t.Helper()
+		sent := false
+		err := engine.ReadChatFile(ctx, target, name, WorkspaceFileLimit("text"), func(label string, size int64, source io.Reader) error {
+			sent = true
+			if want != nil || label != filename || size != int64(len(content)) {
+				t.Fatal("unexpected file delivered", label, size)
+			}
+			data, err := io.ReadAll(source)
+			if err != nil || string(data) != content {
+				t.Fatal("incorrect file contents", err)
+			}
+			return nil
+		})
+		if !errors.Is(err, want) || sent != (want == nil) {
+			t.Errorf("preview %q: sent=%t error=%v want %v", name, sent, err, want)
+		}
+	}
+	read("files/"+filename, nil)
+	read("large.bin", ErrWorkspaceFileTooLarge)
+	read("linked-dir/"+filename, ErrWorkspaceFileNotFound)
+	read("linked.txt", ErrWorkspaceFileNotFound)
+	before := reads.Load()
+	read(".zentrale-tmp/file", ErrWorkspaceFileNotFound)
+	if err := engine.SetConversationVPN(owner, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	read("files/"+filename, errConversationUnavailable)
+	if before != reads.Load() {
+		t.Fatal("stale policy or hidden path reached the remote host")
+	}
+	if err := engine.SetConversationVPN(owner, chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
 	result, err := engine.shortChatTool(ctx, chat, providers.Call{
 		Name: domain.DeliverFileTool, Arguments: map[string]any{"path": "./files/" + filename},
 	})

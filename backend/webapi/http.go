@@ -60,7 +60,9 @@ func (server *Server) dispatch(w http.ResponseWriter, r *http.Request, schema gr
 	case "side":
 		return server.side(w, r, id)
 	case "file":
-		return server.workspaceFile(w, r, id)
+		return server.workspaceFile(w, r, id, r.URL.Query().Get("agent"))
+	case "chat-file":
+		return server.workspaceFile(w, r, "", path[2])
 	case "editor", "preview":
 		return server.withEnvironment(r, id, func(r *http.Request) error {
 			if op == "editor" {

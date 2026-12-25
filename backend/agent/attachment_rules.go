@@ -12,6 +12,8 @@ size_t zentrale_max_files(void);
 Limit zentrale_attachments(const int64_t *sizes, size_t count);
 Transfer zentrale_attachment(Text, bool, bool, bool, int64_t);
 char *zentrale_filename(Text);
+char *zentrale_chat_path(_GoString_);
+int64_t zentrale_workspace_limit(_GoString_);
 void zentrale_free(char *);
 static Text text(_GoString_ s) { return (Text){_GoStringPtr(s), _GoStringLen(s)}; }
 static char *filename(_GoString_ s) { return zentrale_filename(text(s)); }
@@ -46,6 +48,19 @@ const (
 
 func AttachmentRequest(id string, upload, download, chat bool, size int64) Transfer {
 	return Transfer(C.transfer(id, C.bool(upload), C.bool(download), C.bool(chat), C.int64_t(size)))
+}
+
+func WorkspaceFileLimit(preview string) int64 {
+	return int64(C.zentrale_workspace_limit(preview))
+}
+
+func shortChatDeliveryPath(filename string) (string, error) {
+	value := C.zentrale_chat_path(filename)
+	if value == nil {
+		return "", errShortChatFileNotFound
+	}
+	defer C.zentrale_free(value)
+	return C.GoString(value), nil
 }
 
 func attachmentFilename(name string) (string, error) {

@@ -44,31 +44,31 @@ func (server *Server) workspaceChanges(w http.ResponseWriter, r *http.Request, a
 	return writeJSON(w, http.StatusOK, changes)
 }
 
-func (server *Server) workspaceFile(w http.ResponseWriter, r *http.Request, projectID string) error {
-	response := w
-	committed := false
+func (server *Server) workspaceFile(response http.ResponseWriter, r *http.Request, projectID, agentID string) error {
 	response.Header().Set("Cache-Control", "private, no-store")
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		return reject(http.StatusForbidden)
 	}
-	if err := server.checkEnvironment(server.token(r), projectID, r.URL.Query().Get("agent")); err != nil {
+	token := server.token(r)
+	user, ok := server.Auth.User(token)
+	if !ok {
+		return reject(http.StatusUnauthorized)
+	}
+	target, check, err := server.workspaceAccess(token, user.ID, projectID, agentID)
+	if err != nil {
 		return err
 	}
 	query := r.URL.Query()
-	preview := query.Get("preview")
-	// Leave room for the size header in the daemon's 64 MiB output budget.
-	limit := int64((64 << 20) - 4096)
-	switch preview {
-	case "text":
-		limit = 2 << 20
-	case "gaeb":
-		limit = 20 << 20
-	case "pdf":
-		limit = 32 << 20
-	case "office", "image":
-		limit = 25 << 20
+	if projectID == "" && query.Has("agent") {
+		return reject(http.StatusBadRequest)
 	}
-	err := server.Engine.ReadWorkspaceFile(r.Context(), projectID, query.Get("agent"), query.Get("path"), limit, func(name string, size int64, source io.Reader) error {
+	preview, filename := query.Get("preview"), query.Get("path")
+	limit := agent.WorkspaceFileLimit(preview)
+	committed := false
+	send := func(name string, size int64, source io.Reader) error {
+		if err := check(); err != nil {
+			return err
+		}
 		headers := response.Header()
 		contentType := "application/octet-stream"
 		if preview == "image" {
@@ -85,19 +85,30 @@ func (server *Server) workspaceFile(w http.ResponseWriter, r *http.Request, proj
 		response.WriteHeader(http.StatusOK)
 		_, err := io.CopyN(response, source, size)
 		return err
-	})
-	switch {
-	case err == nil || r.Context().Err() != nil:
-		return nil
-	case errors.Is(err, agent.ErrWorkspaceFileNotFound):
-		return reject(http.StatusNotFound)
-	case errors.Is(err, agent.ErrWorkspaceFileTooLarge):
-		return reject(http.StatusRequestEntityTooLarge)
-	default:
-		slog.Warn("workspace file transfer failed", "project", projectID, "error", err)
-		if committed {
-			return nil
-		}
-		return reject(http.StatusBadGateway, "workspace file unavailable")
 	}
+	return server.whileAuthorized(r, check, func(r *http.Request) error {
+		var err error
+		if projectID == "" {
+			err = server.Engine.ReadChatFile(r.Context(), target, filename, limit, send)
+		} else {
+			err = server.Engine.ReadWorkspaceFile(r.Context(), projectID, agentID, filename, limit, send)
+		}
+		var failure httpFailure
+		switch {
+		case err == nil, committed && r.Context().Err() != nil:
+			return nil
+		case errors.As(err, &failure):
+			return failure
+		case r.Context().Err() != nil, errors.Is(err, agent.ErrWorkspaceFileNotFound):
+			return reject(http.StatusNotFound)
+		case errors.Is(err, agent.ErrWorkspaceFileTooLarge):
+			return reject(http.StatusRequestEntityTooLarge)
+		default:
+			slog.Warn("workspace file transfer failed", "project", projectID, "error", err)
+			if committed {
+				return nil
+			}
+			return reject(http.StatusBadGateway, "workspace file unavailable")
+		}
+	})
 }

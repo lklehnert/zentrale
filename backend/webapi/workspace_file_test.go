@@ -11,10 +11,44 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/internal/testssh"
 	"github.com/lklehnert/zentrale/remote"
 )
+
+func TestChatFileRequiresCurrentOwnerAndPlacement(t *testing.T) {
+	admin, user, owner := settingsAccounts(t)
+	if _, err := admin.engine.SaveShortChatSettings(agent.ShortChatSettings{VMTarget: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	saveBootstrapResource(t, admin, "agent", "file-chat", "", map[string]any{"role": "main", "chatOwnerId": owner})
+	get := func(client *http.Client, extra, site string, want int) {
+		t.Helper()
+		req, err := http.NewRequest("GET", admin.server.URL+"/workspace-file/chat/file-chat?path="+extra, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Sec-Fetch-Site", site)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want || resp.Header.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s %s returned %d want %d", site, extra, resp.StatusCode, want)
+		}
+	}
+	get(http.DefaultClient, "report.md", "same-origin", 401)
+	get(user.client, "report.md", "cross-site", 403)
+	get(user.client, "report.md&agent=other", "same-origin", 400)
+	get(admin.client, "report.md&agent=other", "same-origin", 404)
+	get(user.client, "%2E%2E%2Freport.md", "same-origin", 404)
+	get(user.client, "report.md&preview=text", "same-origin", 404)
+	if owners, err := admin.engine.Store.ShortChatVMOwners(); err != nil || len(owners) > 0 {
+		t.Fatal("preview touched VM placements", owners, err)
+	}
+}
 
 func TestWorkspaceFileStreamsOnlyProjectFiles(t *testing.T) {
 	fixture := newAPIFixture(t)

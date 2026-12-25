@@ -256,6 +256,18 @@ extern "C" fn zentrale_attachment(
 }
 
 #[no_mangle]
+extern "C" fn zentrale_workspace_limit(preview: Text) -> i64 {
+    attachments::workspace_limit(preview.read().unwrap_or_default())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_chat_path(path: Text) -> *mut c_char {
+    path.read()
+        .and_then(attachments::chat_path)
+        .map_or(std::ptr::null_mut(), owned)
+}
+
+#[no_mangle]
 extern "C" fn zentrale_filename(name: Text) -> *mut c_char {
     match name.read().and_then(attachments::filename) {
         Some(name) => owned(&name),

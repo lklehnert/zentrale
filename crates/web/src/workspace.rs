@@ -933,9 +933,13 @@ impl Render for Workspace {
                     }
                 }
                 "assistant" if !m.content.is_empty() => {
-                    let blocks = m
-                        .formatted
-                        .get_or_init(|| crate::markdown::parse(&m.content));
+                    let blocks = m.formatted.get_or_init(|| {
+                        crate::markdown::parse_links(&m.content, |href| {
+                            let a = agent
+                                .filter(|_| writable && !m.streaming && self.private.is_none())?;
+                            crate::workspace_link::link(href, &a.project_id, &a.id)
+                        })
+                    });
                     row = row.child(response::answer(
                         blocks,
                         (!m.streaming).then_some(m.content.as_str()),

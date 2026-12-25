@@ -75,6 +75,11 @@ pub fn endpoint(method: &str, path: &str, oidc: bool) -> &'static str {
         {
             "preview"
         }
+        ("GET", [Some("workspace-file"), Some("chat"), Some(id), None, ..])
+            if crate::attachments::valid_id(id) =>
+        {
+            "chat-file"
+        }
         ("GET" | "POST", [Some("terminal"), Some("chat"), Some(id), None, ..])
             if crate::attachments::valid_id(id) =>
         {
@@ -264,6 +269,9 @@ mod tests {
             ("POST", "/attachments/a/b", "attachment"),
             ("POST", "/attachments//b", "missing"),
             ("POST", "/attachments/a/b/c", "missing"),
+            ("GET", "/workspace-file/chat/a", "chat-file"),
+            ("GET", "/workspace-file/chat/a/b", "browser"),
+            ("POST", "/workspace-file/chat/a", "missing"),
             ("POST", "/workspace-file/a", "missing"),
             ("GET", "/ide/a/session/", "editor"),
             ("PATCH", "/ide/a/session/path/to/file", "editor"),

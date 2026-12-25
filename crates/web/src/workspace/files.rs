@@ -88,7 +88,15 @@ impl Source {
     }
 
     fn show(self, name: &str, kind: Preview) {
-        let panel = Form::new(name, "Schließen", "", json!({}));
+        self.present(
+            name,
+            kind,
+            Form::new(name, "Schließen", "", json!({})),
+            None,
+        )
+    }
+
+    fn present(self, name: &str, kind: Preview, panel: Form, line: Option<u32>) {
         match kind {
             Preview::Image(_) | Preview::Pdf => {
                 let Some(url) = self.url(kind) else { return };
@@ -132,7 +140,13 @@ impl Source {
                     if let Some((bytes, truncated)) = data {
                         if kind == Preview::Text {
                             output.set_text_content(Some(&text(&bytes, truncated)));
-                            if code && !truncated && !name.to_ascii_lowercase().ends_with(".txt") {
+                            if code
+                                && !truncated
+                                && (line.is_some() || !name.to_ascii_lowercase().ends_with(".txt"))
+                            {
+                                if let Some(line) = line {
+                                    let _ = output.set_attribute("data-line", &line.to_string());
+                                }
                                 code_editor(output, &name, false)
                             }
                             return;
@@ -211,7 +225,65 @@ fn release_on_close(viewer: impl 'static + Sized) {
     forms::panel().set_onclose(Some(release.unchecked_ref()));
 }
 
+pub(super) fn open_workspace(target: &str) {
+    let (url, line) = target
+        .split_once("#L")
+        .map_or((target, None), |(url, n)| (url, n.parse().ok()));
+    let Some(path) = url
+        .split_once('?')
+        .and_then(|(_, query)| UrlSearchParams::new_with_str(query).ok()?.get("path"))
+    else {
+        return;
+    };
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let panel = Form::new(name, "Schließen", "", json!({})).link("Herunterladen", url);
+    let Some(kind) = Preview::workspace(name) else {
+        return panel.save();
+    };
+    let preview = match kind {
+        Preview::Pdf => "pdf",
+        Preview::Text => "text",
+        Preview::Image(_) => "image",
+        Preview::Office(_) => "office",
+        Preview::Gaeb => "gaeb",
+    };
+    Source::Delivered(format!("{url}&preview={preview}")).present(name, kind, panel, line);
+}
+
 impl Workspace {
+    pub(super) fn workspace_file(&mut self) {
+        let Some(a) = self
+            .chat
+            .agent
+            .as_ref()
+            .filter(|_| self.can_write() && self.private.is_none())
+        else {
+            return;
+        };
+        Form::new(
+            "Datei öffnen",
+            "Öffnen",
+            "",
+            json!({"group":a.project_id,"agent":a.id}),
+        )
+        .field("path", "Pfad im Arbeitsverzeichnis", "text", "")
+        .prepare(|v| {
+            let url = crate::workspace_link::manual(
+                v["group"].as_str().unwrap_or_default(),
+                v["agent"].as_str().unwrap_or_default(),
+                v["path"].as_str().unwrap_or_default(),
+            )
+            .ok_or("Gib einen Pfad im Arbeitsverzeichnis dieser Unterhaltung ein.")?;
+            v["url"] = url.into();
+            Ok(())
+        })
+        .show(|v| {
+            if let Some(url) = v["url"].as_str() {
+                open_workspace(url)
+            }
+        })
+    }
+
     pub(super) fn preview_file(&self, owner: &str, id: &str, name: &str, kind: Preview) {
         let source = match &self.private {
             Some(chat) if chat.owner == owner => {

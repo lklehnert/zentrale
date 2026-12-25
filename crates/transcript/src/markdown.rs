@@ -112,7 +112,7 @@ pub fn parse(input: &str) -> Vec<Block> {
     parse_links(input, |_| None)
 }
 
-pub(crate) fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
+pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current = Block::default();
     let mut table = Block::default();

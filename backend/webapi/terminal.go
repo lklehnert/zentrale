@@ -100,8 +100,6 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 	if err != nil || cursor < 0 || (attachmentID != "" && !remote.ValidID(attachmentID)) {
 		return reject(http.StatusBadRequest, "invalid terminal attachment")
 	}
-	check := func() error { return server.checkEnvironment(token, projectID, agentID) }
-	var target agent.TerminalTarget
 	if projectID == "" {
 		// This PTY lives exactly as long as its socket. A stale browser must
 		// never reissue queued keystrokes to a newly started shell.
@@ -109,21 +107,9 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 		if query.Has("session") || query.Has("agent") || query.Has("cursor") {
 			return reject(http.StatusBadRequest, "chat terminals cannot be reattached")
 		}
-		target, err = server.Engine.ChatTerminalTarget(user.ID, agentID)
-		if err != nil {
-			return reject(http.StatusNotFound)
-		}
-		check = func() error {
-			current, ok := server.Auth.User(token)
-			if !ok || current.ID != user.ID {
-				return reject(http.StatusUnauthorized)
-			}
-			if now, err := server.Engine.ChatTerminalTarget(current.ID, agentID); err != nil || now != target {
-				return reject(http.StatusNotFound)
-			}
-			return nil
-		}
-	} else if err := check(); err != nil {
+	}
+	target, check, err := server.workspaceAccess(token, user.ID, projectID, agentID)
+	if err != nil {
 		return err
 	}
 	// Browsers hide the HTTP status of rejected WebSocket handshakes. This
@@ -137,7 +123,7 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 	})
 }
 
-func (server *Server) openTerminal(w http.ResponseWriter, request *http.Request, projectID, agentID string, cols, rows int, attachment agent.TerminalAttachment, target agent.TerminalTarget, check func() error) error {
+func (server *Server) openTerminal(w http.ResponseWriter, request *http.Request, projectID, agentID string, cols, rows int, attachment agent.TerminalAttachment, target agent.WorkspaceTarget, check func() error) error {
 	var explicitlyClosed atomic.Bool
 	connection, err := (&websocket.Upgrader{CheckOrigin: server.terminalOrigin, ReadBufferSize: 4096, WriteBufferSize: 32768}).Upgrade(w, request, nil)
 	if err != nil {

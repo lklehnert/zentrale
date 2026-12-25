@@ -16,7 +16,7 @@ import { Failure, Inspect, Loading, useAction } from "./ui";
 import { JobsPanel } from "./jobs-panel";
 import { TerminalDialog } from "./terminal-launcher";
 import { AgentControls } from "./agent-controls";
-import { ConversationFiles } from "./workspace-files";
+import { ConversationFiles, WorkspaceFiles } from "./workspace-files";
 import { AgentConversation } from "./agent-conversation";
 import { RustDialog } from "./rust-dialog";
 import { ApproverLog } from "./approver-log";
@@ -694,7 +694,13 @@ export function AgentView({
   );
   return (
     <ConversationFiles key={agentId} messages={visibleMessages}>
-      {view}
+      {!project && !readOnly && current?.role === "main" ? (
+        <WorkspaceFiles projectId="" agentId={agentId} directory="">
+          {view}
+        </WorkspaceFiles>
+      ) : (
+        view
+      )}
     </ConversationFiles>
   );
 }

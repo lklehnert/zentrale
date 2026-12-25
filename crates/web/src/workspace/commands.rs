@@ -65,6 +65,11 @@ impl Workspace {
             Command("/diff", "Git-Änderungen prüfen", Self::review),
             Command("/export", "Verlauf als HTML speichern", Self::export),
             Command("/terminal", "VM-Terminal öffnen", Self::terminal),
+            Command(
+                "/file",
+                "Datei im Arbeitsverzeichnis öffnen",
+                Self::workspace_file,
+            ),
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
         ]);

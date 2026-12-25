@@ -232,7 +232,7 @@ func TestChatTerminalOnlyLocksStartupAndRetainsWorkspaceUntilClose(t *testing.T)
 	}
 	scope, _ := engine.shortChatWorkspace(chat)
 	op := engine.shortChatOperation(scope)
-	target, err := engine.ChatTerminalTarget(owner, chat.ID)
+	target, err := engine.ChatWorkspaceTarget(owner, chat.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestChatTerminalOnlyLocksStartupAndRetainsWorkspaceUntilClose(t *testing.T)
 	if err := engine.ChatTerminal(ctx, target, 80, 25, deny); err == nil {
 		t.Fatal("stale policy accepted")
 	}
-	target, err = engine.ChatTerminalTarget(owner, chat.ID)
+	target, err = engine.ChatWorkspaceTarget(owner, chat.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

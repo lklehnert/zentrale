@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func streamLocalChatFile(workspace, relative string, send func(int64, io.Reader) error) error {
+func streamLocalChatFile(workspace, relative string, limit int64, send func(int64, io.Reader) error) error {
 	if _, err := shortChatDeliveryPath(relative); err != nil {
 		return ErrWorkspaceFileNotFound
 	}
@@ -44,7 +44,7 @@ func streamLocalChatFile(workspace, relative string, send func(int64, io.Reader)
 	if err != nil || !info.Mode().IsRegular() {
 		return ErrWorkspaceFileNotFound
 	}
-	if info.Size() > MaxAttachmentBytes {
+	if info.Size() > limit {
 		return ErrWorkspaceFileTooLarge
 	}
 	return send(info.Size(), io.LimitReader(file, info.Size()))

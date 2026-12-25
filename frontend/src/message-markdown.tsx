@@ -17,19 +17,18 @@ import { MessageMath } from "./message-math";
 import { loadRust } from "./rust";
 import {
   WorkspaceFileContext,
-  workspaceFileURL,
-  workspaceLink,
+  type WorkspaceFileLocation,
 } from "./workspace-file-links";
 
 const linkStyle = "inline break-all text-sm underline underline-offset-4";
 
 function MessageLink({
   href,
-  documentPath,
+  location,
   children,
 }: {
   href?: string;
-  documentPath?: string;
+  location?: WorkspaceFileLocation;
   children: ReactNode;
 }) {
   const links = useContext(AttachmentLinks);
@@ -47,13 +46,12 @@ function MessageLink({
       );
   }
 
-  const location = files && workspaceLink(href, files, documentPath);
-  if (location) {
+  if (location && files) {
     return (
       <FileLink
         path={location.path}
         line={location.line}
-        href={workspaceFileURL(files.projectId, files.agentId, location.path)}
+        href={location.url}
         onOpen={() => files.open(location)}
         onWarm={() => files.warm?.(location.path)}
       >
@@ -65,7 +63,7 @@ function MessageLink({
   if (
     !href ||
     /[\x00-\x1f\x7f\\]/.test(href) ||
-    (/^[^/?#]*:/.test(href) && !/^(?:https?|mailto|irc|ircs|xmpp):/i.test(href))
+    !/^(?:https?:\/\/|(?:mailto|irc|ircs|xmpp):|#)/i.test(href)
   )
     return <>{children}</>;
   return (
@@ -104,7 +102,7 @@ function PlainText({ content }: Props) {
 const RichText = lazy(async () => {
   const rust = await loadRust().catch(() => null);
   if (!rust) return { default: PlainText };
-  const { markup } = rust;
+  const { markup, workspace_location } = rust;
   function Body({ content, documentPath, line, renderMath, preview }: Props) {
     const { t } = useI18n();
     const files = useContext(WorkspaceFileContext);
@@ -217,27 +215,30 @@ const RichText = lazy(async () => {
               ? t("Bild öffnen")
               : value;
           if (preview) return <span className={linkStyle}>{label}</span>;
-          if (tag === "img" && files && documentPath) {
-            const location = workspaceLink(value, files, documentPath);
-            if (location)
-              return (
-                <img
-                  src={
-                    workspaceFileURL(
-                      files.projectId,
-                      files.agentId,
-                      location.path,
-                    ) + "&preview=image"
-                  }
-                  alt={typeof label === "string" ? label : ""}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-auto max-w-full"
-                />
-              );
+          const resolved =
+            files &&
+            workspace_location(
+              value,
+              files.projectId,
+              files.agentId,
+              files.directory,
+              documentPath ?? "",
+            );
+          const location: WorkspaceFileLocation | undefined =
+            resolved && JSON.parse(resolved);
+          if (tag === "img" && location && documentPath) {
+            return (
+              <img
+                src={location.url + "&preview=image"}
+                alt={typeof label === "string" ? label : ""}
+                loading="lazy"
+                decoding="async"
+                className="h-auto max-w-full"
+              />
+            );
           }
           return (
-            <MessageLink href={value} documentPath={documentPath}>
+            <MessageLink href={value} location={location}>
               {label}
             </MessageLink>
           );

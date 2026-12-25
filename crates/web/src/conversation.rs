@@ -178,6 +178,24 @@ pub enum Preview {
     Office(&'static str),
 }
 
+impl Preview {
+    pub fn workspace(name: &str) -> Option<Self> {
+        let lower = name.to_ascii_lowercase();
+        let ext = lower.rsplit('.').next()?;
+        let mime = match ext {
+            "png" => "image/png", "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp", "gif" => "image/gif", "pdf" => "application/pdf",
+            _ if "readme license dockerfile makefile gemfile rakefile".split_whitespace().any(|f| f==lower)
+                || concat!("md markdown mdown rst log txt tsv csv json jsonl xml svg html css js ts jsx tsx mjs cjs vue mdx ",
+                  "rs go c cc cpp h hpp py sh bash php sql diff patch java rb toml ini conf yaml yml swift ",
+                  "tex kt lua r graphql cs scala pl ps1 gitignore gitconfig gitmodules gitattributes editorconfig")
+                    .split_whitespace().any(|s| s==ext) => "text/plain",
+            _ => "",
+        };
+        Attachment::kind(name, mime, false)
+    }
+}
+
 pub fn office_editor(name: &str) -> Option<&'static str> {
     match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
         "doc" | "docx" => Some("documenteditor"),
@@ -546,6 +564,16 @@ mod tests {
         assert_eq!(office_editor("name.xlsx.html"), None);
         assert_eq!(file("application/pdf").preview(true), None);
         assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
+        for (name, preview) in [
+            ("report.PDF", Some(Preview::Pdf)),
+            ("hello.rs", Some(Preview::Text)),
+            ("plan.x83", Some(Preview::Gaeb)),
+            ("year.xlsx", Some(Preview::Office("spreadsheeteditor"))),
+            ("drawing.svg", Some(Preview::Text)),
+            ("archive.zip", None),
+        ] {
+            assert_eq!(Preview::workspace(name), preview);
+        }
     }
 
     #[test]
