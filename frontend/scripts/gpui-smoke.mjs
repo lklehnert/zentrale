@@ -118,6 +118,33 @@ try {
     await expect(patch).toContainText("<img src=x>");
     await expect(patch.locator("img")).toHaveCount(0);
     await page.keyboard.press("Escape");
+    const sent = [];
+    let shells = 0;
+    await page.routeWebSocket("**/terminal/chat/legacy-chat*", (socket) => {
+      shells++;
+      const params = new URL(socket.url()).searchParams;
+      expect([...params.keys()].sort()).toEqual(["cols", "rows"]);
+      socket.onMessage((raw) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.type === "input") {
+          sent.push(Buffer.from(frame.data, "base64").toString());
+          socket.close();
+        }
+      });
+      socket.send(JSON.stringify({ type: "status", status: "ready" }));
+      socket.send(Buffer.from("standalone-shell\\r\\n"));
+    });
+    await composer.fill("/terminal");
+    await composer.press("Enter");
+    const shell = page.getByRole("dialog", { name: "VM-Terminal" });
+    await expect(shell.getByRole("group")).toContainText("standalone-shell");
+    await page.keyboard.type("x");
+    await expect(shell.locator("output")).toContainText(
+      "unerwartet unterbrochen",
+    );
+    expect(sent).toEqual(["x"]);
+    expect(shells).toBe(1);
+    await shell.getByRole("button", { name: "Schließen" }).click();
     await composer.fill("/usage");
     await composer.press("Enter");
     await expect(page.getByRole("dialog")).toContainText("Letzte Modellrunden");

@@ -29,12 +29,15 @@ function terminalURL(
   const preview =
     (globalThis as typeof globalThis & { __ZENTRALE_PREVIEW_BASE__?: string })
       .__ZENTRALE_PREVIEW_BASE__ ?? "/";
+  const target = projectId
+    ? encodeURIComponent(projectId)
+    : "chat/" + encodeURIComponent(agentId);
   const url = new URL(
-    `${preview.replace(/\/?$/, "/")}terminal/${encodeURIComponent(projectId)}`,
+    `${preview.replace(/\/?$/, "/")}terminal/${target}`,
     location.origin,
   );
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  if (agentId) url.searchParams.set("agent", agentId);
+  if (projectId && agentId) url.searchParams.set("agent", agentId);
   url.searchParams.set("cols", String(Math.min(500, Math.max(2, cols))));
   url.searchParams.set("rows", String(Math.min(300, Math.max(2, rows))));
   return url;

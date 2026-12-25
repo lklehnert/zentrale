@@ -32,7 +32,9 @@ pub struct Shell(Rc<Transport>);
 #[wasm_bindgen]
 impl Shell {
     pub fn open(url: Url, notify: Function, write: Function) -> Result<Self, JsValue> {
-        url.search_params().set("session", &receipt_id()?);
+        if !url.pathname().contains("/terminal/chat/") {
+            url.search_params().set("session", &receipt_id()?);
+        }
         let wire = Rc::new(Transport {
             state: RefCell::new(Terminal::begin()),
             url,
@@ -118,9 +120,11 @@ impl Transport {
         .unchecked_into()
     }
     fn connect(self: &Rc<Self>) -> Result<(), JsValue> {
-        self.url
-            .search_params()
-            .set("cursor", &self.state.borrow().cursor().to_string());
+        if self.url.search_params().has("session") {
+            self.url
+                .search_params()
+                .set("cursor", &self.state.borrow().cursor().to_string());
+        }
         let socket = WebSocket::new(&self.url.href())?;
         socket.set_binary_type(BinaryType::Arraybuffer);
         socket.set_onopen(Some(&self.callback(|wire| {
@@ -157,6 +161,9 @@ impl Transport {
         if !self.state.borrow().opened {
             self.event("diagnose", &self.url.href());
             return;
+        }
+        if !self.url.search_params().has("session") {
+            return self.event("error", LOST);
         }
         let delay = self.state.borrow_mut().reconnect(now());
         if delay == 0 {

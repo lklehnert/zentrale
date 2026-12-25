@@ -70,20 +70,47 @@ func StartTerminal(ctx context.Context, connection *Connection, machine domain.M
 	if err != nil {
 		return nil, err
 	}
-	terminal := &Terminal{Process: process}
-	keepaliveContext, stopKeepalive := context.WithCancel(ctx)
-	process.OnClose(stopKeepalive)
-	go func() {
-		// WebSocket pings cover only the browser/backend hop, not an idle SSH
-		// transport. A lost SSH peer must also unblock the terminal's readers.
-		err := terminalKeepalive(keepaliveContext, 20*time.Second, 14*time.Minute, connection.Ping)
-		if err != nil && keepaliveContext.Err() == nil {
-			terminal.failureMu.Lock()
-			terminal.failure = fmt.Errorf("terminal SSH connection lost: %w", err)
-			terminal.failureMu.Unlock()
-			terminal.Close()
+	return negotiateTerminal(ctx, connection, process, cols, rows, reattaching)
+}
+
+// Use the framed relay inside the chat mount namespace, never an SSH PTY.
+func StartChatTerminal(ctx context.Context, connection *Connection, machine domain.Machine, scope, directory string, cols, rows int) (*Terminal, error) {
+	if !ValidTerminalSize(cols, rows) {
+		return nil, errors.New("invalid terminal dimensions")
+	}
+	if connection.localShortChatRoot == "" {
+		retained, err := connection.Retain()
+		if err != nil {
+			return nil, err
 		}
-	}()
+		connection = retained
+	}
+	process, err := StartChatProtocol(ctx, connection, machine, scope, directory, terminalCommandWithProtocol("exec /bin/sh -i", true), true)
+	if err != nil {
+		connection.Close()
+		return nil, err
+	}
+	process.OnClose(connection.Close)
+	return negotiateTerminal(ctx, connection, process, cols, rows, false)
+}
+
+func negotiateTerminal(ctx context.Context, connection *Connection, process *Process, cols, rows int, reattaching bool) (*Terminal, error) {
+	terminal := &Terminal{Process: process}
+	if connection.localShortChatRoot == "" {
+		keepaliveContext, stopKeepalive := context.WithCancel(ctx)
+		process.OnClose(stopKeepalive)
+		go func() {
+			// WebSocket pings cover only the browser/backend hop, not an idle SSH
+			// transport. A lost SSH peer must also unblock the terminal's readers.
+			err := terminalKeepalive(keepaliveContext, 20*time.Second, 14*time.Minute, connection.Ping)
+			if err != nil && keepaliveContext.Err() == nil {
+				terminal.failureMu.Lock()
+				terminal.failure = fmt.Errorf("terminal SSH connection lost: %w", err)
+				terminal.failureMu.Unlock()
+				terminal.Close()
+			}
+		}()
+	}
 	if reattaching {
 		if err := terminal.Resize(cols, rows); err != nil {
 			terminal.Close()
@@ -185,10 +212,15 @@ func (terminal *Terminal) Exit(ctx context.Context) *int {
 		code := 0
 		if terminal.exitError != nil {
 			var status interface{ ExitStatus() int }
-			if !errors.As(terminal.exitError, &status) {
+			var local interface{ ExitCode() int }
+			switch {
+			case errors.As(terminal.exitError, &status):
+				code = status.ExitStatus()
+			case errors.As(terminal.exitError, &local) && local.ExitCode() >= 0:
+				code = local.ExitCode()
+			default:
 				return nil
 			}
-			code = status.ExitStatus()
 		}
 		return &code
 	}

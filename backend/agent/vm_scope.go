@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -11,8 +12,9 @@ import (
 )
 
 type vmOperation struct {
-	gate    chan struct{}
-	stopped bool
+	gate      chan struct{}
+	stopped   bool
+	terminals atomic.Int32
 }
 
 func (operation *vmOperation) Lock(ctx context.Context) error {

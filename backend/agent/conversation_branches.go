@@ -41,7 +41,7 @@ func (engine *Engine) branchSource(userID, agentID string) (domain.Agent, error)
 		return domain.Agent{}, err
 	}
 
-	if engine.AgentWorkerActive(source.ID) || source.Status == "running" || source.Status == "waiting" {
+	if engine.agentsAreBusy(map[string]bool{source.ID: true}) || source.Status == "running" || source.Status == "waiting" {
 		return domain.Agent{}, errors.New("stop the conversation before branching")
 	}
 

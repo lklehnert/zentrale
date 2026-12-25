@@ -84,6 +84,9 @@ func (engine *Engine) reconcileShortChatVMs(ctx context.Context) {
 // The per-owner VM operation lock is held by the caller. Idle stops and new
 // commands never renew the lifetime of the disk or its shared scratch data.
 func (engine *Engine) expireShortChatVM(ctx context.Context, ownerID, scope string, days int) error {
+	if engine.shortChatOperation(scope).terminals.Load() > 0 {
+		return nil
+	}
 	cutoff := time.Now().Add(-time.Duration(days) * shortChatDay)
 	expired, err := engine.Store.ShortChatVMExpired(ownerID, cutoff)
 	if err != nil || !expired {
@@ -110,6 +113,9 @@ func (engine *Engine) expireShortChatVM(ctx context.Context, ownerID, scope stri
 }
 
 func (engine *Engine) stopIdleShortChatVM(ctx context.Context, ownerID, scope string) {
+	if engine.shortChatOperation(scope).terminals.Load() > 0 {
+		return
+	}
 	var placement shortChatVMPlacement
 	if engine.Store.Load(shortChatVMKind, ownerID, &placement) != nil || placement.Stopped {
 		return

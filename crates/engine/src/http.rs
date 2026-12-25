@@ -75,6 +75,11 @@ pub fn endpoint(method: &str, path: &str, oidc: bool) -> &'static str {
         {
             "preview"
         }
+        ("GET" | "POST", [Some("terminal"), Some("chat"), Some(id), None, ..])
+            if crate::attachments::valid_id(id) =>
+        {
+            "chat-terminal"
+        }
         (verb, [Some(name), Some(id), None, ..]) if !id.is_empty() => match (verb, name) {
             ("GET", "short-chat-knowledge") => "document",
             ("GET", "transcript-export") => "export",

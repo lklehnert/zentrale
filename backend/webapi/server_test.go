@@ -47,6 +47,7 @@ func TestProtectedEndpointsRequireSession(t *testing.T) {
 	fixture := newAPIFixture(t)
 	for _, target := range []string{
 		"GET /events", "GET /private-chat", "GET /terminal/w", "POST /terminal/w",
+		"GET /terminal/chat/a", "POST /terminal/chat/a",
 		"GET /side/a", "HEAD /side/a", "GET /ide/w/s/", "PUT /ide/w/s/file",
 		"GET /preview/w/s/8080", "PATCH /preview/w/s/8080/a/b",
 		"GET /workspace-file/w", "GET /workspace-changes/a", "POST /workspace-changes/a",

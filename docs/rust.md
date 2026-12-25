@@ -200,11 +200,13 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Use /editor there to open VS Code, preview the web application on a selected
   port or stop a session. The Rust launcher verifies the returned session URL
   and prompts before trusting a new or rotated SSH host key.
-  /terminal opens a full-screen interactive shell in the same environment.
-  Both views use the Rust WebSocket client for session recovery, heartbeats,
-  output position and input acknowledgements. A browser adapter connects the
-  existing WTerm renderer and keyboard handlers. Closing a tab or losing a
-  network connection does not confirm pending input.
+  /terminal opens an interactive shell on the selected machine or pool.
+  A regular chat uses the same isolated directory and VPN policy as its agent.
+  Only its owner can open the shell. Closing the tab or losing the connection
+  ends that shell. Opening a new one never replays input. Private chats have
+  no terminal endpoint. Shared workspaces retain session recovery on their
+  existing relay. Both views use the Rust WebSocket client for heartbeats,
+  output position and input acknowledgements with the WTerm renderer.
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
   embeds a standalone Rust WebAssembly viewer. Both clients use the same

@@ -6,6 +6,7 @@ package remote
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
 bool zentrale_resource_id(_GoString_);
+char *zentrale_sandbox(_GoString_,_GoString_,_GoString_);
 char *zentrale_check(_GoString_,_GoString_);
 void zentrale_free(char *);
 */
@@ -31,6 +32,22 @@ const (
 
 func ValidID(id string) bool     { return bool(C.zentrale_resource_id(id)) }
 func validTCPPort(port int) bool { return port >= 1 && port <= 65535 }
+
+type guestInvocation struct {
+	Command             string
+	ProtocolIO, Network bool
+}
+
+func chatGuest(chat, operation, helper string) (guestInvocation, error) {
+	var plan guestInvocation
+	p := C.zentrale_sandbox(chat, operation, helper)
+	if p == nil {
+		return plan, errors.New("invalid conversation sandbox request")
+	}
+	defer C.zentrale_free(p)
+	err := json.Unmarshal([]byte(C.GoString(p)), &plan)
+	return plan, err
+}
 
 func check(kind, data string) error {
 	msg := C.zentrale_check(kind, data)

@@ -79,10 +79,10 @@ func terminalGeometry(request *http.Request) (int, int, error) {
 	return dimensions[0], dimensions[1], nil
 }
 
-func (server *Server) terminal(w http.ResponseWriter, request *http.Request, projectID string) error {
+func (server *Server) terminal(w http.ResponseWriter, request *http.Request, projectID, agentID string) error {
 	token := server.token(request)
-	agentID := request.URL.Query().Get("agent")
-	if !server.Auth.Valid(token) {
+	user, ok := server.Auth.User(token)
+	if !ok {
 		return reject(http.StatusUnauthorized)
 	}
 	if !server.terminalOrigin(request) {
@@ -100,17 +100,45 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 	if err != nil || cursor < 0 || (attachmentID != "" && !remote.ValidID(attachmentID)) {
 		return reject(http.StatusBadRequest, "invalid terminal attachment")
 	}
-	if err := server.checkEnvironment(token, projectID, agentID); err != nil {
+	check := func() error { return server.checkEnvironment(token, projectID, agentID) }
+	var target agent.TerminalTarget
+	if projectID == "" {
+		// This PTY lives exactly as long as its socket. A stale browser must
+		// never reissue queued keystrokes to a newly started shell.
+		query := request.URL.Query()
+		if query.Has("session") || query.Has("agent") || query.Has("cursor") {
+			return reject(http.StatusBadRequest, "chat terminals cannot be reattached")
+		}
+		target, err = server.Engine.ChatTerminalTarget(user.ID, agentID)
+		if err != nil {
+			return reject(http.StatusNotFound)
+		}
+		check = func() error {
+			current, ok := server.Auth.User(token)
+			if !ok || current.ID != user.ID {
+				return reject(http.StatusUnauthorized)
+			}
+			if now, err := server.Engine.ChatTerminalTarget(current.ID, agentID); err != nil || now != target {
+				return reject(http.StatusNotFound)
+			}
+			return nil
+		}
+	} else if err := check(); err != nil {
 		return err
 	}
-
-	var explicitlyClosed atomic.Bool
 	// Browsers hide the HTTP status of rejected WebSocket handshakes. This
 	// authenticated, same-origin probe uses the very same guards and route,
 	// but never provisions a VM or opens a shell.
 	if request.Method == http.MethodPost {
 		return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
+	return server.whileAuthorized(request, check, func(r *http.Request) error {
+		return server.openTerminal(w, r, projectID, agentID, cols, rows, agent.TerminalAttachment{ID: attachmentID, OutputOffset: cursor}, target, check)
+	})
+}
+
+func (server *Server) openTerminal(w http.ResponseWriter, request *http.Request, projectID, agentID string, cols, rows int, attachment agent.TerminalAttachment, target agent.TerminalTarget, check func() error) error {
+	var explicitlyClosed atomic.Bool
 	connection, err := (&websocket.Upgrader{CheckOrigin: server.terminalOrigin, ReadBufferSize: 4096, WriteBufferSize: 32768}).Upgrade(w, request, nil)
 	if err != nil {
 		return nil // The upgrader owns the HTTP error response.
@@ -180,8 +208,8 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := server.checkEnvironment(token, projectID, agentID); err != nil {
-					markEnd("project_access_revoked")
+				if err := check(); err != nil {
+					markEnd("access_revoked")
 					cancel()
 					connection.Close()
 					return
@@ -209,8 +237,8 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 				markEnd(terminalWebSocketReadReason(err))
 				return
 			}
-			if err := server.checkEnvironment(token, projectID, agentID); err != nil {
-				markEnd("project_access_revoked")
+			if err := check(); err != nil {
+				markEnd("access_revoked")
 				return
 			}
 
@@ -273,7 +301,10 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 	if err := event(map[string]string{"type": "status", "status": "starting"}); err != nil {
 		return nil
 	}
-	err = server.Engine.TerminalAttached(ctx, projectID, agentID, agent.TerminalAttachment{ID: attachmentID, OutputOffset: cursor, KeepOnDisconnect: func() bool { return !explicitlyClosed.Load() }}, cols, rows, func(sessionContext context.Context, terminal *remote.Terminal) error {
+	use := func(sessionContext context.Context, terminal *remote.Terminal) error {
+		if err := check(); err != nil {
+			return err
+		}
 		stop := context.AfterFunc(sessionContext, func() { connection.Close() })
 		defer stop()
 		receiptMu.Lock()
@@ -340,7 +371,13 @@ func (server *Server) terminal(w http.ResponseWriter, request *http.Request, pro
 				}{"exit", *code})
 			}
 		}
-	})
+	}
+	if projectID == "" {
+		err = server.Engine.ChatTerminal(ctx, target, cols, rows, use)
+	} else {
+		attachment.KeepOnDisconnect = func() bool { return !explicitlyClosed.Load() }
+		err = server.Engine.TerminalAttached(ctx, projectID, agentID, attachment, cols, rows, use)
+	}
 	markEnd("environment_or_terminal_error")
 	if err != nil && ctx.Err() == nil {
 		fail(err)

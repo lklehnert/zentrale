@@ -348,6 +348,12 @@ extern "C" fn zentrale_resource_id(id: Text) -> bool {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_sandbox(chat: Text, operation: Text, helper: Text) -> *mut c_char {
+    let plan = (|| crate::sandbox::guest(chat.read()?, operation.read()?, helper.read()?))();
+    plan.map_or(std::ptr::null_mut(), |p| owned(&p.to_string()))
+}
+
+#[no_mangle]
 extern "C" fn zentrale_check(kind: Text, data: Text) -> *mut c_char {
     use crate::config;
     let result = (|| -> Result<(), String> {

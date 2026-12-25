@@ -3,6 +3,8 @@ package remote
 import (
 	"archive/tar"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLocalShortChatStageReturnsRecoverableVMError(t *testing.T) {
@@ -72,6 +75,18 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	launcher := func(ctx context.Context, chat, operation, helper string) *exec.Cmd {
+		t.Helper()
+		plan, err := chatGuest(chat, operation, helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := strings.NewReplacer(
+			"/usr/bin/bwrap", Quote(bwrap),
+			ManagedGuestWorkspace+"/"+chat, filepath.Join(workspace, chat),
+		).Replace(plan.Command)
+		return exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	}
 	run := func(chat, script string, withAttachment bool) ShortChatShellResult {
 		t.Helper()
 		source := filepath.Join(t.TempDir(), "script")
@@ -83,11 +98,7 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer fd.Close()
-		command := strings.NewReplacer(
-			"/usr/bin/bwrap", Quote(bwrap),
-			ManagedGuestWorkspace+"/"+chat, filepath.Join(workspace, chat),
-		).Replace(shortChatShellCommand(chat, withAttachment))
-		process := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
+		process := launcher(t.Context(), chat, shellOperation(withAttachment), "")
 		process.ExtraFiles = []*os.File{fd}
 		process.Env = append(os.Environ(), "ZENTRALE_SHORT_CHAT_SCRIPT_FD=3")
 		if withAttachment {
@@ -117,6 +128,33 @@ func TestShortChatShellIsolatesWorkspacesAndRestoresAttachments(t *testing.T) {
 	if second.ExitCode != 0 || second.Output != contents {
 		t.Fatalf("unexpected view of the persistent workspace: %+v", second)
 	}
+	// Exercise the real relay and controlling PTY through the same guest mount.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pty := launcher(ctx, chat, "network", terminalCommandWithProtocol("exec /bin/sh -i", true))
+	stdin, err := pty.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	var screen bytes.Buffer
+	pty.Stdout = &screen
+	pty.Stderr = &screen
+	if err := pty.Start(); err != nil {
+		t.Fatal(err)
+	}
+	send := json.NewEncoder(stdin)
+	if err := send.Encode(map[string]int{"cols": 101, "rows": 27}); err != nil {
+		t.Fatal(err)
+	}
+	line := "test -t 0 && test ! -e ../" + sibling + "/private.txt && test ! -e /tmp/attachments/test/source.txt && stty size && cat result.txt && exit 0; exit 1\n"
+	if err := send.Encode(map[string]any{"type": "input", "data": []byte(line)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pty.Wait(); err != nil || !strings.HasPrefix(screen.String(), "\x00ZENTRALE_TERMINAL_READY\n") || !strings.Contains(screen.String(), "27 101") || !strings.Contains(screen.String(), contents) {
+		t.Fatalf("isolated PTY failed: %v, %q", err, screen.String())
+	}
+
 	branch := "chat-" + strings.Repeat("c", 64)
 	if err := CopyShortChatDirectory(t.Context(), connection, scope, chat, branch); err != nil {
 		t.Fatal(err)

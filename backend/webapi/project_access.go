@@ -205,9 +205,13 @@ func (server *Server) withEnvironment(r *http.Request, id string, next func(*htt
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		return next(r)
 	}
+	return server.whileAuthorized(r, func() error { return server.checkEnvironment(token, id, "") }, next)
+}
+
+func (server *Server) whileAuthorized(r *http.Request, check func() error, next func(*http.Request) error) error {
 	changes, unsubscribe := server.Engine.Subscribe()
 	defer unsubscribe()
-	if err := server.checkEnvironment(token, id, ""); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -218,7 +222,7 @@ func (server *Server) withEnvironment(r *http.Request, id string, next func(*htt
 			case <-ctx.Done():
 				return
 			case event, open := <-changes:
-				if !open || ((event.Type == "resources" || event.Type == "resource_changed") && server.checkEnvironment(token, id, "") != nil) {
+				if !open || ((event.Type == "resources" || event.Type == "resource_changed") && check() != nil) {
 					cancel()
 					return
 				}

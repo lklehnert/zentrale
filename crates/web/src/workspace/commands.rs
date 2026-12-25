@@ -61,6 +61,7 @@ impl Workspace {
             Command("/rename", "Unterhaltung umbenennen", Self::rename),
             Command("/diff", "Git-Änderungen prüfen", Self::review),
             Command("/export", "Verlauf als HTML speichern", Self::export),
+            Command("/terminal", "VM-Terminal öffnen", Self::terminal),
             Command("/usage", "Verbrauch und Diagnose", Self::usage),
             Command("/jobs", "Aufträge", Self::jobs),
         ]);
@@ -74,7 +75,6 @@ impl Workspace {
                 commands.push(Command("/share", "Freigaben verwalten", Self::share));
             }
             commands.push(Command("/editor", "VS Code und Vorschau", Self::editor));
-            commands.push(Command("/terminal", "VM-Terminal öffnen", Self::terminal));
         }
         if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
             commands.extend([

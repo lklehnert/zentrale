@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -279,6 +280,57 @@ func TestTerminalGeometryBounds(t *testing.T) {
 	cols, rows, err := terminalGeometry(httptest.NewRequest("GET", "/terminal/p", nil))
 	if err != nil || cols != 80 || rows != 24 {
 		t.Fatal(cols, rows, err)
+	}
+}
+
+func TestChatTerminalProbeOnlyAcceptsTheOwnerOfAnEnabledChat(t *testing.T) {
+	f := newAPIFixture(t)
+	token := newTerminalSession(t, f.engine.Store)
+	for _, owner := range []string{"initial-admin", "other"} {
+		if owner == "other" {
+			if err := f.engine.Store.InsertAccount(datastore.Account{User: domain.User{ID: owner, Username: owner, Name: owner, Role: domain.RoleUser}, PasswordHash: "test-only-hash"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saveBootstrapResource(t, f, "agent", "chat-"+owner, "", map[string]any{"role": "main", "chatOwnerId": owner})
+	}
+	saveBootstrapResource(t, f, "project", "disk", "", map[string]any{"ownerId": "initial-admin"})
+	saveBootstrapResource(t, f, "agent", "shared", "disk", map[string]any{"projectId": "disk", "role": "main"})
+	probe := func(path string, want int) {
+		t.Helper()
+		req, err := http.NewRequest("POST", f.server.URL+"/terminal/chat/"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", f.server.URL)
+		req.AddCookie(&http.Cookie{Name: "zentrale_session", Value: token})
+		res, err := f.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want || res.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d want %d", path, res.StatusCode, want)
+		}
+	}
+	configure := func(target string) {
+		if _, err := f.engine.SaveShortChatSettings(agent.ShortChatSettings{VMTarget: target}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const mine = "chat-initial-admin"
+	configure("local")
+	probe(mine, 200)
+	probe("chat-other", 404)
+	probe("shared", 404)
+	probe("missing", 404)
+	for _, extra := range []string{"agent=shared", "session=old", "cursor=1", "cols=0"} {
+		probe(mine+"?"+extra, 400)
+	}
+	configure("disabled")
+	probe(mine, 404)
+	if owners, err := f.engine.Store.ShortChatVMOwners(); err != nil || len(owners) > 0 {
+		t.Fatal("probe touched VM placements", owners, err)
 	}
 }
 

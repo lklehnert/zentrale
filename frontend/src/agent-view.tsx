@@ -14,6 +14,7 @@ import { HostKeyTrust } from "./ssh-trust";
 import { useI18n } from "./preferences";
 import { Failure, Inspect, Loading, useAction } from "./ui";
 import { JobsPanel } from "./jobs-panel";
+import { TerminalDialog } from "./terminal-launcher";
 import { AgentControls } from "./agent-controls";
 import { ConversationFiles } from "./workspace-files";
 import { AgentConversation } from "./agent-conversation";
@@ -287,7 +288,7 @@ export function AgentView({
         icon: "chat",
         run: () => jumpToTaskItem(`task-question-${questionId}`),
       });
-    if (project && onProjectDialog && !readOnly)
+    if (!readOnly && (project ? onProjectDialog : current?.role === "main"))
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
@@ -300,6 +301,7 @@ export function AgentView({
     questionId,
     project?.id,
     Boolean(onProjectDialog),
+    current?.role,
     readOnly,
     t,
   ]);
@@ -403,6 +405,15 @@ export function AgentView({
             />
           )}
         </ChatHeader>
+      )}
+      {terminalOpen && !project && current && !readOnly && (
+        <TerminalDialog
+          projectId=""
+          projectName={current.name}
+          agentId={current.id}
+          hasRepository={false}
+          onClose={() => setTerminalOpen(false)}
+        />
       )}
       {(chatDialog === "models" || chatDialog === "share") && (
         <RustDialog

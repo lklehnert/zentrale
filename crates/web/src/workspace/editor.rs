@@ -34,7 +34,7 @@ impl Workspace {
         if !self.can_write()
             || self.private.is_some()
             || !valid_id(&a.id)
-            || !valid_id(&a.project_id)
+            || (!a.project_id.is_empty() && !valid_id(&a.project_id))
         {
             return;
         }

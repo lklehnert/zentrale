@@ -54,7 +54,9 @@ func (server *Server) dispatch(w http.ResponseWriter, r *http.Request, schema gr
 	case "ssh":
 		return server.agentSSHAccess(w, r, id)
 	case "terminal":
-		return server.terminal(w, r, id)
+		return server.terminal(w, r, id, r.URL.Query().Get("agent"))
+	case "chat-terminal":
+		return server.terminal(w, r, "", path[2])
 	case "side":
 		return server.side(w, r, id)
 	case "file":

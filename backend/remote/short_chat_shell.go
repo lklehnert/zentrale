@@ -27,7 +27,7 @@ type ShortChatShellResult struct {
 // The inner sandbox sees only this chat's workspace and its selected inputs.
 func RunShortChatShell(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, script string, attachments io.Reader) (ShortChatShellResult, error) {
 	var result ShortChatShellResult
-	invocation, err := stageChat(ctx, connection, machine, scope, chat, shortChatShellCommand(chat, attachments != nil), script, attachments != nil, true)
+	invocation, err := stageChat(ctx, connection, machine, scope, chat, shellOperation(attachments != nil), "", script)
 	if err != nil {
 		return result, err
 	}
@@ -48,8 +48,7 @@ func RunShortChatShell(ctx context.Context, connection *Connection, machine doma
 // InspectChat runs the trusted review helper without a network or writeable
 // host mounts. It cannot create a missing chat directory or read a sibling.
 func InspectChat(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command string) (string, error) {
-	body := chatSandbox(chat, false, true) + "-- " + command
-	invocation, err := stageChat(ctx, connection, machine, scope, chat, body, "", false, false)
+	invocation, err := stageChat(ctx, connection, machine, scope, chat, "inspect", command, "")
 	if err != nil {
 		return "", err
 	}
@@ -63,9 +62,20 @@ func runChatInvocation(ctx context.Context, connection *Connection, machine doma
 	return RunPipe(ctx, connection, runMicroVMCommand(machine, invocation), input)
 }
 
-func stageChat(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command, script string, protocol, network bool) (string, error) {
+func shellOperation(attachments bool) string {
+	if attachments {
+		return "attachments"
+	}
+	return "shell"
+}
+
+func stageChat(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, operation, helper, script string) (string, error) {
+	plan, err := chatGuest(chat, operation, helper)
+	if err != nil {
+		return "", err
+	}
 	workspace, err := ShortChatWorkspacePath(connection, scope)
-	if err != nil || !shortChatDirectoryPattern.MatchString(chat) {
+	if err != nil {
 		return "", errors.New("invalid short-chat VM scope")
 	}
 	machine, err = ChatMachineFor(machine, machine.OwnerID)
@@ -80,19 +90,21 @@ func stageChat(ctx context.Context, connection *Connection, machine domain.Machi
 	}
 	execution := Execution{
 		ProjectID: scope, Workspace: workspace, TemporaryDirectory: temporary,
-		Command: command, shortChatScript: script,
+		Command: plan.Command, shortChatScript: script,
 		// Selected chat attachments can exceed the normal stdin mailbox.
-		ProtocolIO: protocol, Network: network,
+		ProtocolIO: plan.ProtocolIO, Network: plan.Network,
 	}
 	ReportStartupPhase(ctx, "sandbox")
 	return stageMicroVM(ctx, connection, machine, execution)
 }
 
-// Git and its SSH stream use the same directory boundary as run_code.
-// Only the transport invocation can reach the network. Neither sees a key.
+// Git, SSH transport and the PTY share the same directory boundary as run_code.
 func StartChatProtocol(ctx context.Context, connection *Connection, machine domain.Machine, scope, chat, command string, network bool) (*Process, error) {
-	body := chatSandbox(chat, network, false) + "-- /bin/sh -c " + Quote(command)
-	invocation, err := stageChat(ctx, connection, machine, scope, chat, body, "", true, network)
+	operation := "git"
+	if network {
+		operation = "network"
+	}
+	invocation, err := stageChat(ctx, connection, machine, scope, chat, operation, command, "")
 	if err != nil {
 		return nil, err
 	}
@@ -137,39 +149,4 @@ if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE
 		" && " + PrepareProjectScratchCommand(temporary)
 	_, err := Run(ctx, connection, prepare)
 	return err
-}
-
-func shortChatShellCommand(chat string, attachments bool) string {
-	body := ""
-	if attachments {
-		body = "umask 077; tar -xf - -C /tmp/attachments --no-same-owner --no-same-permissions || exit 78\n"
-	}
-	body += "/bin/sh /run/zentrale-command 2>&1\nprintf '" + shortChatExitMarker + "%s\\n' \"$?\"\n"
-	return chatSandbox(chat, true, false) + "--ro-bind-data \"$ZENTRALE_SHORT_CHAT_SCRIPT_FD\" /run/zentrale-command -- /bin/sh -c " + Quote(body)
-}
-
-func chatSandbox(chat string, network, inspect bool) string {
-	directory := Quote(ManagedGuestWorkspace + "/" + chat)
-	share, create, scratch := "", "", "[ ! -L .zentrale-tmp ] || exit 78\n"
-	mounts := "--ro-bind . /home/zentrale/project --tmpfs /tmp "
-	if !inspect {
-		if network {
-			share = "--share-net "
-		}
-		create = "mkdir -p -- " + directory + " && "
-		scratch += "mkdir -p -- .zentrale-tmp || exit 78\n" +
-			"[ ! -L .zentrale-tmp/attachments ] || exit 78\n"
-		mounts = "--bind . /home/zentrale/project --bind .zentrale-tmp /tmp --tmpfs /tmp/attachments "
-	}
-	return "umask 077\n" +
-		"if [ -L " + directory + " ]; then exit 78; fi\n" +
-		create + "cd -- " + directory + " || exit 78\n" +
-		"[ \"$(pwd -P)\" = " + directory + " ] || exit 78\n" + scratch +
-		"exec /usr/bin/bwrap --unshare-all " + share + "--die-with-parent --new-session --clearenv " +
-		"--ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt/zentrale /opt/zentrale " +
-		"--symlink usr/bin /bin --symlink usr/sbin /sbin --symlink usr/lib /lib --symlink usr/lib64 /lib64 " +
-		"--dev /dev --proc /proc " +
-		"--setenv HOME /home/zentrale/project --setenv PATH /usr/local/bin:/opt/zentrale/bin:/home/zentrale/project/.local/bin:/home/zentrale/project/.cargo/bin:/usr/bin:/bin --setenv TMPDIR /tmp " +
-		mounts +
-		"--tmpfs /home/zentrale/project/.zentrale-tmp --chdir /home/zentrale/project "
 }

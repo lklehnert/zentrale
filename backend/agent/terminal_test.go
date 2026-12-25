@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -173,5 +175,110 @@ func TestTerminalSurvivesAgentConnectionRelease(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("terminal stopped responding after agent connection release")
+	}
+}
+
+func TestChatTerminalOnlyLocksStartupAndRetainsWorkspaceUntilClose(t *testing.T) {
+	engine, _, project := vmExecutionTestEngine(t, nil, func(command string, input io.Reader, stdout, stderr io.Writer) int {
+		command = strings.ReplaceAll(command, `'"'"'`, `'`)
+		switch {
+		case strings.Contains(command, "short-chat workspace is not a private directory"):
+			return 0
+		case strings.Contains(command, " 'stage'"):
+			var request struct {
+				Execution struct {
+					Command, ProjectID, ShortChatScript string
+					Network, ProtocolIO, GuestRoot      bool
+				}
+			}
+			if err := json.NewDecoder(input).Decode(&request); err != nil {
+				t.Error(err)
+				return 1
+			}
+			e := request.Execution
+			if !strings.HasPrefix(e.ProjectID, "shortchat-") || !e.Network || !e.ProtocolIO || e.GuestRoot || e.ShortChatScript != "" || !strings.Contains(e.Command, "--bind . /home/zentrale/project") || !strings.Contains(e.Command, "--protocol") {
+				t.Error("terminal did not use the isolated conversation relay")
+				return 1
+			}
+			fmt.Fprintln(stdout, "/tmp/test-vm/session/requests/0123456789abcdef0123456789abcdef")
+		case strings.Contains(command, " 'run'"):
+			decoder := json.NewDecoder(input)
+			var size struct{ Cols, Rows int }
+			if err := decoder.Decode(&size); err != nil || size.Cols != 80 || size.Rows != 25 {
+				t.Error("wrong geometry", size, err)
+				return 1
+			}
+			io.WriteString(stdout, "\x00ZENTRALE_TERMINAL_READY\n")
+			var frame struct {
+				Type string
+				Data []byte
+			}
+			if err := decoder.Decode(&frame); err != nil || frame.Type != "input" {
+				t.Error("input failed", err)
+				return 1
+			}
+			stdout.Write(frame.Data)
+			io.Copy(io.Discard, input)
+		default:
+			t.Error("unexpected host operation")
+			return 1
+		}
+		return 0
+	})
+	owner := addTestChatUser(t, engine, "shell-owner")
+	chat := createTestShortChat(t, engine, owner)
+	if _, err := engine.SaveShortChatSettings(ShortChatSettings{VMTarget: "machine:" + project.MachineIDs[0]}); err != nil {
+		t.Fatal(err)
+	}
+	scope, _ := engine.shortChatWorkspace(chat)
+	op := engine.shortChatOperation(scope)
+	target, err := engine.ChatTerminalTarget(owner, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	err = engine.ChatTerminal(ctx, target, 80, 25, func(ctx context.Context, terminal *remote.Terminal) error {
+		boot, stop := context.WithTimeout(ctx, time.Second)
+		defer stop()
+		if err := op.Lock(boot); err != nil {
+			t.Fatal("terminal blocked other chats", err)
+		}
+		op.Unlock()
+		if busy, err := engine.AgentRemovalBusy(chat.ID); err != nil || !busy || op.terminals.Load() != 1 {
+			t.Fatal("missing terminal hold", err)
+		}
+		if err := engine.SetConversationVPN(owner, chat.ID, true); err == nil {
+			t.Fatal("changed VPN with active PTY")
+		}
+		if err := terminal.Input([]byte("test")); err != nil {
+			return err
+		}
+		b := make([]byte, 4)
+		if _, err := io.ReadFull(terminal, b); err != nil || string(b) != "test" {
+			t.Fatal("remote session did not survive startup", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if busy, err := engine.AgentRemovalBusy(chat.ID); err != nil || busy || op.terminals.Load() != 0 {
+		t.Fatal("activity leaked", err)
+	}
+	if err := engine.SetConversationVPN(owner, chat.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	engine.acquireVPN = nil
+	deny := func(context.Context, *remote.Terminal) error { t.Fatal("unexpected session"); return nil }
+	if err := engine.ChatTerminal(ctx, target, 80, 25, deny); err == nil {
+		t.Fatal("stale policy accepted")
+	}
+	target, err = engine.ChatTerminalTarget(owner, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.ChatTerminal(ctx, target, 80, 25, deny); !errors.Is(err, ErrVPNRequired) {
+		t.Fatal(err)
 	}
 }

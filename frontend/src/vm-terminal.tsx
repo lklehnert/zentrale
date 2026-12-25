@@ -48,7 +48,10 @@ export default function VMTerminal({
   const [exitCode, setExitCode] = useState<number>();
   const [checkingRepository, setCheckingRepository] = useState(false);
 
-  useEffect(() => api.suspendConversation(projectId), [api, projectId]);
+  useEffect(
+    () => (projectId ? api.suspendConversation(projectId) : undefined),
+    [api, projectId],
+  );
 
   useEffect(() => {
     host.current?.classList.toggle("theme-light", theme === "light");

@@ -75,7 +75,7 @@ func (engine *Engine) runShortChatShell(request context.Context, chat domain.Age
 		}
 		result, err = remote.RunShortChatShell(ctx, connection, machine, scope, directory, command, input)
 		var recovery *remote.VMRecoveryRequired
-		if !turn.recoveryAttempted && errors.As(err, &recovery) && recovery.Reason == "unresponsive" && ctx.Err() == nil {
+		if !turn.recoveryAttempted && engine.shortChatOperation(scope).terminals.Load() == 0 && errors.As(err, &recovery) && recovery.Reason == "unresponsive" && ctx.Err() == nil {
 			// stage reported that the guest had no attached jobs. Retry only this
 			// unstaged invocation, keeping its input and the VM's workspace intact.
 			turn.recoveryAttempted = true
@@ -110,7 +110,9 @@ type workspaceAction func(context.Context, *remote.Connection, domain.Machine, s
 func (engine *Engine) withConversationVM(request context.Context, chat domain.Agent, turn *shortChatShellTurn, run workspaceAction) (failure error) {
 	ctx, cancel := context.WithTimeout(request, 5*time.Minute)
 	defer cancel()
-	if !turn.inspect {
+	if turn == nil {
+		turn = &shortChatShellTurn{}
+	} else if !turn.inspect {
 		ctx = remote.WithStartupProgress(ctx, func(phase string) {
 			_ = engine.setToolRunPhase(ctx, chat.ID, phase)
 		})
