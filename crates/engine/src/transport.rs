@@ -653,14 +653,57 @@ extern "C" fn zentrale_level(level: Text) -> bool {
         .is_some_and(|s| crate::effort::LEVELS.contains(&s))
 }
 
+use crate::import::Import;
+
 #[no_mangle]
-extern "C" fn zentrale_copy_history(source: Text, target: Text) -> *mut c_char {
-    let Some((source, target)) = source.read().zip(target.read()) else {
-        return owned("invalid session path");
+extern "C" fn zentrale_import_begin(
+    source: Text,
+    target: Text,
+    nonce: Text,
+    sqlite: i32,
+    handle: &mut *mut Import,
+) -> *mut c_char {
+    *handle = std::ptr::null_mut();
+    let prepare = || {
+        let [Some(src), Some(dst), Some(id)] = [&source, &target, &nonce].map(Text::read) else {
+            return Err(std::io::Error::other("invalid import path"));
+        };
+        let stage = Import::begin(src, dst, id)?;
+        let paths = stage.paths(sqlite != 0)?;
+        Ok((stage, paths))
     };
-    match crate::history::copy(Path::new(source), Path::new(target)) {
-        Ok(()) => std::ptr::null_mut(),
-        Err(err) => owned(&err.to_string()),
+    match prepare() {
+        Ok((stage, paths)) => {
+            *handle = Box::into_raw(Box::new(stage));
+            owned(&paths)
+        }
+        Err(e) => owned(&e.to_string()),
+    }
+}
+
+fn file_error(result: std::io::Result<()>) -> *mut c_char {
+    result
+        .err()
+        .map_or(std::ptr::null_mut(), |e| owned(&e.to_string()))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_import_sessions(stage: &mut Import) -> *mut c_char {
+    file_error(stage.sessions())
+}
+
+#[no_mangle]
+extern "C" fn zentrale_import_publish(stage: &mut Import, key: i32) -> *mut c_char {
+    file_error(stage.publish(key != 0))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_import_free(stage: *mut Import) {
+    if !stage.is_null() {
+        // SAFETY: begin hands the host exclusive ownership until its one deferred free.
+        unsafe {
+            drop(Box::from_raw(stage));
+        }
     }
 }
 

@@ -24,17 +24,7 @@ fn copy_directory(source: &Path, target: &Path) -> io::Result<()> {
             DirBuilder::new().mode(0o700).create(&dst)?;
             copy_directory(&src, &dst)?;
         } else if kind.is_file() {
-            let mut input = File::open(&src)?;
-            let info = input.metadata()?;
-            let mut output = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600 | (info.permissions().mode() & 0o100))
-                .open(dst)?;
-            if io::copy(&mut input, &mut output)? != info.len() {
-                return Err(io::Error::other("Codex session changed during import"));
-            }
-            output.sync_all()?;
+            copy_file(&src, &dst)?;
         } else if !kind.is_socket() && !(kind.is_symlink() && temporary_alias(&src)) {
             return Err(io::Error::other(
                 "unexpected link or device in Codex history",
@@ -42,6 +32,30 @@ fn copy_directory(source: &Path, target: &Path) -> io::Result<()> {
         }
     }
     File::open(target)?.sync_all()
+}
+
+pub fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let before = fs::symlink_metadata(src)?;
+    if !before.is_file() {
+        return Err(io::Error::other("expected regular import file"));
+    }
+    let mut input = File::open(src)?;
+    let info = input.metadata()?;
+    if (info.dev(), info.ino()) != (before.dev(), before.ino()) {
+        return Err(io::Error::other("source replaced during import"));
+    }
+    let mut output = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600 | (info.permissions().mode() & 0o100))
+        .open(dst)?;
+    if io::copy(&mut input, &mut output)? != info.len()
+        || input.metadata()?.modified()? != info.modified()?
+    {
+        return Err(io::Error::other("source changed during import"));
+    }
+    output.sync_all()
 }
 
 // Active workers and unclean exits can leave command aliases in

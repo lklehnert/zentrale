@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/lklehnert/zentrale/domain"
@@ -238,7 +239,7 @@ func TestRetireCreationFlagWithoutRestoringMembership(t *testing.T) {
 }
 
 func TestImportSQLiteFailsClosed(t *testing.T) {
-	for _, name := range []string{"cancelled", "missing key", "wrong key", "unrecognized table", "unrecognized column", "generated column", "substituted view", "invalid policy", "ambiguous target", "malformed permissions", "invalid creation flag", "invalid retention", "link", "already current"} {
+	for _, name := range []string{"cancelled", "key pipe", "linked WAL", "missing key", "wrong key", "unrecognized table", "unrecognized column", "generated column", "substituted view", "invalid policy", "ambiguous target", "malformed permissions", "invalid creation flag", "invalid retention", "link", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			src, dest := priorDatabase(t, map[string]string{
@@ -259,6 +260,12 @@ func TestImportSQLiteFailsClosed(t *testing.T) {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
+			case "linked WAL":
+				err = os.Symlink(src, src+"-wal")
+			case "key pipe":
+				if err = os.Remove(src + ".credentials.key"); err == nil {
+					err = syscall.Mkfifo(src+".credentials.key", 0600)
+				}
 			case "missing key":
 				err = os.Remove(src + ".credentials.key")
 			case "wrong key":
@@ -272,11 +279,68 @@ func TestImportSQLiteFailsClosed(t *testing.T) {
 			if _, err := ImportSQLite(ctx, src, dest); err == nil {
 				t.Fatal("partial migration accepted")
 			}
-			for _, suffix := range []string{"", ".credentials.key", ".codex", "-wal", "-shm"} {
-				if _, err := os.Lstat(dest + suffix); !os.IsNotExist(err) {
-					t.Fatal("left partial destination", suffix, err)
-				}
+			checkFailedImport(t, dest, "none")
+		})
+	}
+}
+
+func checkFailedImport(t *testing.T, dest, existing string) {
+	t.Helper()
+	for _, suffix := range []string{"", ".credentials.key", ".codex", "-wal", "-shm", "-journal", ".wal"} {
+		if suffix == existing {
+			if data, err := os.ReadFile(dest + suffix); err != nil || string(data) != "foreign" {
+				t.Fatal("foreign file changed", suffix, err)
 			}
+		} else if _, err := os.Lstat(dest + suffix); !os.IsNotExist(err) {
+			t.Fatal("left partial destination", suffix, err)
+		}
+	}
+	if paths, err := filepath.Glob(filepath.Join(filepath.Dir(dest), ".zentrale-import-*")); err != nil || len(paths) > 0 {
+		t.Fatal("left staging files", paths, err)
+	}
+}
+
+func TestImportProtectsSourceCompanions(t *testing.T) {
+	src, dest := priorDatabase(t, "")
+	before, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(src+".codex", dest); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{src + "-wal", src + "-journal", src + "-shm", src + ".wal", filepath.Join(dest, "db")} {
+		if _, err := ImportSQLite(t.Context(), src, path); err == nil {
+			t.Fatal("accepted overlapping path", path)
+		}
+		checkFailedImport(t, path, "none")
+	}
+	if after, err := os.ReadFile(src); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("source changed", err)
+	}
+	if state, err := os.ReadFile(src + ".codex/session/rollout.jsonl"); err != nil || string(state) != "recorded" {
+		t.Fatal("native history changed", err)
+	}
+}
+
+func TestImportDestinationClaimedDuringCopy(t *testing.T) {
+	for _, suffix := range []string{"", "-wal", ".credentials.key", ".codex"} {
+		t.Run("db"+suffix, func(t *testing.T) {
+			src, dest := priorDatabase(t, "")
+			_, err := importDatabase(t.Context(), src, dest, func(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
+				counts, err := copySQLite(ctx, paths, store)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dest+suffix, []byte("foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return counts, nil
+			})
+			if err == nil {
+				t.Fatal("published despite conflicting file")
+			}
+			checkFailedImport(t, dest, suffix)
 		})
 	}
 }

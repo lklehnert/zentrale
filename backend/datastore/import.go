@@ -2,103 +2,72 @@ package datastore
 
 /*
 #include "../agent/libzentrale_engine.h"
-char *zentrale_copy_history(_GoString_ source, _GoString_ target);
+typedef struct ZentraleImport ZentraleImport;
+char *zentrale_import_begin(_GoString_ source, _GoString_ target,_GoString_ nonce,int sqlite, ZentraleImport **stage);
+char *zentrale_import_sessions(ZentraleImport *);
+char *zentrale_import_publish(ZentraleImport *,int key);
+void zentrale_import_free(ZentraleImport *);
 void zentrale_free(char *);
 */
 import "C"
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 )
 
-// Imports are offline. Stage the DB on the destination filesystem, authenticate
-// every secret and publish its sidecars before the no-replace database link.
-func importDatabase(ctx context.Context, source, destination string, copyData func(context.Context, string, *Instance) (map[string]int64, error)) (map[string]int64, error) {
+type importPaths struct{ Source, Input, Database string }
+type snapshotReader func(context.Context, importPaths, *Instance) (map[string]int64, error)
+
+// Rust owns the isolated staging directory, WAL recovery copies and final
+// no-replace publication. Only the database driver sees the credential key.
+func importDatabase(ctx context.Context, source, destination string, read snapshotReader) (map[string]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	source, err := filepath.EvalSymlinks(source)
-	if err != nil {
+	var stage *C.ZentraleImport
+	var sqlite C.int
+	if read == nil {
+		read = copySQLite
+		sqlite = 1
+	}
+	raw := C.zentrale_import_begin(source, destination, rand.Text(), sqlite, &stage)
+	defer C.zentrale_free(raw)
+	if stage == nil {
+		return nil, errors.New(C.GoString(raw))
+	}
+	defer C.zentrale_import_free(stage)
+	var paths importPaths
+	if err := json.Unmarshal([]byte(C.GoString(raw)), &paths); err != nil {
 		return nil, err
 	}
-	source, err = filepath.Abs(source)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	destination, err = filepath.Abs(destination)
-	if err != nil {
-		return nil, err
-	}
-	src, err := os.Stat(source)
-	if err != nil || !src.Mode().IsRegular() {
-		return nil, errors.New("source must be a regular file")
-	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(destination))
-	if err != nil {
-		return nil, err
-	}
-	destination = filepath.Join(dir, filepath.Base(destination))
-	oldState, newState := source+".codex", destination+".codex"
-	relative, err := filepath.Rel(oldState, destination)
-	if err != nil || filepath.IsLocal(relative) {
-		return nil, errors.New("destination inside source state")
-	}
-	for _, path := range []string{destination, destination + ".credentials.key", destination + "-shm", destination + "-wal", destination + "-journal", destination + ".codex"} {
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			return nil, fmt.Errorf("destination must not exist: %s", path)
-		}
-	}
-	staging, err := os.CreateTemp(filepath.Dir(destination), ".zentrale-import-*.sqlite")
-	if err != nil {
-		return nil, err
-	}
-	stage := staging.Name()
-	_ = staging.Close()
-	defer func() {
-		for _, suffix := range []string{"", "-wal", "-shm", "-journal", ".credentials.key"} {
-			_ = os.Remove(stage + suffix)
-		}
-	}()
-	store, err := Open(stage)
+	store, err := Open(paths.Database)
 	if err != nil {
 		return nil, err
 	}
 	defer store.Close()
-	counts, err := copyData(ctx, source, store)
+	counts, err := read(ctx, paths, store)
 	if err != nil {
 		return nil, err
 	}
 	if err := store.importGrants(ctx); err != nil {
 		return nil, fmt.Errorf("migrate grants: %w", err)
 	}
-	key, err := readCredentialKey(source + ".credentials.key")
+	key, err := readCredentialKey(paths.Source + ".credentials.key")
 	if err != nil && (!os.IsNotExist(err) || counts["credential_records"] != 0) {
 		return nil, fmt.Errorf("original credential key required: %w", err)
 	}
+	defer clear(key)
 	if err := verifyImport(ctx, store, key); err != nil {
 		return nil, err
-	}
-	published := false
-	if err := os.Mkdir(newState, 0700); err != nil {
-		return nil, err
-	}
-	defer func() {
-		if !published {
-			_ = os.RemoveAll(destination + ".codex")
-		}
-	}()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if failure := C.zentrale_copy_history(oldState, newState); failure != nil {
-		defer C.zentrale_free(failure)
-		return nil, fmt.Errorf("copy native conversations: %s", C.GoString(failure))
 	}
 	var busy, frames, written int
 	if err := store.db.QueryRowContext(ctx, "PRAGMA main.wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &written); err != nil {
@@ -113,68 +82,25 @@ func importDatabase(ctx context.Context, source, destination string, copyData fu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := syncImportFile(stage); err != nil {
-		return nil, err
-	}
-	directory, err := os.Open(filepath.Dir(destination))
-	if err != nil {
-		return nil, err
-	}
-	defer directory.Close()
-	// Publish complete, synced files without overwriting anything, key first.
+	var hasKey C.int
 	if len(key) > 0 {
-		if err := os.WriteFile(stage+".credentials.key", key, 0600); err != nil {
+		if err := os.WriteFile(paths.Database+".credentials.key", key, 0600); err != nil {
 			return nil, err
 		}
-		if err := syncImportFile(stage + ".credentials.key"); err != nil {
-			return nil, err
-		}
-		if err := os.Link(stage+".credentials.key", destination+".credentials.key"); err != nil {
-			return nil, err
-		}
-		// Make the key's directory entry durable before publishing the database.
-		if err := directory.Sync(); err != nil {
-			_ = os.Remove(destination + ".credentials.key")
-			return nil, err
-		}
+		hasKey = 1
 	}
-	if err := os.Link(stage, destination); err != nil {
-		if len(key) > 0 {
-			_ = os.Remove(destination + ".credentials.key")
-		}
+	if failure := C.zentrale_import_sessions(stage); failure != nil {
+		defer C.zentrale_free(failure)
+		return nil, fmt.Errorf("copy native conversations: %s", C.GoString(failure))
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	published = true
-	if err := directory.Sync(); err != nil {
-		return nil, err
+	if failure := C.zentrale_import_publish(stage, hasKey); failure != nil {
+		defer C.zentrale_free(failure)
+		return nil, fmt.Errorf("publish import: %s", C.GoString(failure))
 	}
 	return counts, nil
-}
-
-func syncImportFile(path string) error {
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	return file.Sync()
-}
-
-func copyPrivateFile(path, dest string) error {
-	in, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	if err == nil {
-		err = out.Sync()
-	}
-	return errors.Join(err, out.Close())
 }
 
 func verifyImport(ctx context.Context, store *Instance, key []byte) error {

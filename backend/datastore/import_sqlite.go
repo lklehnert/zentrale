@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -15,36 +13,13 @@ import (
 // ImportSQLite runs before startup. A server never upgrades a database in
 // place and never sees the new path until all SQL and file checks have passed.
 func ImportSQLite(ctx context.Context, source, destination string) (map[string]int64, error) {
-	return importDatabase(ctx, source, destination, copySQLite)
+	return importDatabase(ctx, source, destination, nil)
 }
 
-func copySQLite(ctx context.Context, source string, store *Instance) (map[string]int64, error) {
-	// The stopped source may be on a read-only mount. A clean file needs no
-	// SQLite locks or sidecars. Recover outstanding WAL/rollback pages only
-	// on a private scratch copy, never against the source volume.
-	src := url.URL{Scheme: "file", Path: source, RawQuery: "mode=ro&immutable=1"}
-	for _, suffix := range []string{"-wal", "-journal"} {
-		info, err := os.Lstat(source + suffix)
-		if os.IsNotExist(err) || err == nil && info.Size() == 0 && info.Mode().IsRegular() {
-			continue
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("invalid SQLite sidecar %s", suffix)
-		}
-		if src.Path == source {
-			dir, err := os.MkdirTemp(filepath.Dir(store.path), ".zentrale-recovery-*")
-			if err != nil {
-				return nil, err
-			}
-			defer os.RemoveAll(dir)
-			src.Path, src.RawQuery = filepath.Join(dir, "snapshot"), "mode=rw"
-			if err := copyPrivateFile(source, src.Path); err != nil {
-				return nil, err
-			}
-		}
-		if err := copyPrivateFile(source+suffix, src.Path+suffix); err != nil {
-			return nil, err
-		}
+func copySQLite(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
+	src := url.URL{Scheme: "file", Path: paths.Input, RawQuery: "mode=ro&immutable=1"}
+	if paths.Input != paths.Source {
+		src.RawQuery = "mode=rw"
 	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {

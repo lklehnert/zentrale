@@ -23,6 +23,8 @@ mod http;
 #[cfg(not(target_arch = "wasm32"))]
 mod humanizer;
 #[cfg(not(target_arch = "wasm32"))]
+mod import;
+#[cfg(not(target_arch = "wasm32"))]
 mod inference;
 #[cfg(not(target_arch = "wasm32"))]
 mod instructions;

@@ -17,8 +17,8 @@ func ImportDuckDB(ctx context.Context, source, destination string) (map[string]i
 	return importDatabase(ctx, source, destination, copyDuckDB)
 }
 
-func copyDuckDB(ctx context.Context, source string, store *Instance) (map[string]int64, error) {
-	old, err := sql.Open("duckdb", source+"?access_mode=read_only")
+func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
+	old, err := sql.Open("duckdb", paths.Input+"?access_mode=read_only")
 	if err != nil {
 		return nil, err
 	}
