@@ -213,7 +213,7 @@ func BenchmarkConversationSmallListsLargeHistory(b *testing.B) {
 	seedBootstrapHistory(b, f, 300, 3000, 1000)
 	for _, item := range []struct{ name, query string }{
 		{"projects", `query { projects(limit:500) { id name } }`},
-		{"agents", `query { conversations(workspaceId:"history-project",limit:500) { id projectId parentId approverId name role status } }`},
+		{"conversations", `query { conversations(workspaceId:"history-project",limit:500) { id projectId parentId approverId name role status } }`},
 	} {
 		b.Run(item.name, func(b *testing.B) {
 			b.ReportAllocs()
