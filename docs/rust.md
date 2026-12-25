@@ -338,7 +338,11 @@ compares stored tables against a clean in-memory copy of the Rust schema.
 It checks views, triggers and unique indexes before serving a current database.
 A missing permission table stops startup without creating an empty replacement.
 An ordinary missing index can be rebuilt. SQLite and DuckDB imports use the
-same source mapping and derive column names from the new schema.
+same frozen list of historical tables and columns. Rust generates explicit
+projections for each format and checks the source catalog before copying
+rows. SQLite also compares every inserted row against the snapshot by row ID.
+Rust stages recovery files on the destination volume and publishes the
+database last, after syncing the native sessions and any credential key.
 Opening a conversation resolves access and its header in a single SQLite
 snapshot, without listing other agents. The GPUI sidebar asks for
 up to 100 pinned and 100 recent conversations after access checks. Search

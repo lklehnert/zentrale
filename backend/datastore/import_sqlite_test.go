@@ -327,7 +327,7 @@ func TestImportDestinationClaimedDuringCopy(t *testing.T) {
 	for _, suffix := range []string{"", "-wal", ".credentials.key", ".codex"} {
 		t.Run("db"+suffix, func(t *testing.T) {
 			src, dest := priorDatabase(t, "")
-			_, err := importDatabase(t.Context(), src, dest, func(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
+			_, err := importDatabase(t.Context(), src, dest, sqliteSource, func(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
 				counts, err := copySQLite(ctx, paths, store)
 				if err != nil {
 					t.Fatal(err)

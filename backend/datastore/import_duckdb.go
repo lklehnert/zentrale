@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -14,7 +13,7 @@ import (
 // It never opens the source for writing or replaces an existing destination.
 // DuckDB is linked only into the explicitly tagged import command.
 func ImportDuckDB(ctx context.Context, source, destination string) (map[string]int64, error) {
-	return importDatabase(ctx, source, destination, copyDuckDB)
+	return importDatabase(ctx, source, destination, duckDBSource, copyDuckDB)
 }
 
 func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[string]int64, error) {
@@ -34,22 +33,12 @@ func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[st
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := paths.validate(ctx, snapshot); err != nil {
+		return nil, err
+	}
 	counts := map[string]int64{}
-	for _, table := range layout.Sources {
-		if !table.Duck {
-			continue
-		}
-		columns, err := importColumns(ctx, tx, "main", table.Target)
-		if err != nil {
-			return nil, err
-		}
-		projection := append([]string(nil), columns...)
-		for n, column := range columns {
-			if column == "data" || column == "metadata" {
-				projection[n] = "CAST(" + column + " AS VARCHAR)"
-			}
-		}
-		rows, err := snapshot.QueryContext(ctx, "SELECT "+strings.Join(projection, ",")+" FROM "+table.Name)
+	for _, table := range paths.Plan.Tables {
+		rows, err := snapshot.QueryContext(ctx, table.SQL)
 		if err != nil {
 			return nil, err
 		}
@@ -62,8 +51,8 @@ func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[st
 				}
 			}()
 			for rows.Next() {
-				values := make([]any, len(columns))
-				pointers := make([]any, len(columns))
+				values := make([]any, table.Width)
+				pointers := make([]any, table.Width)
 				for n := range values {
 					pointers[n] = &values[n]
 				}
@@ -89,7 +78,7 @@ func copyDuckDB(ctx context.Context, paths importPaths, store *Instance) (map[st
 				statement := statements[target]
 				if statement == nil {
 					var err error
-					statement, err = tx.PrepareContext(ctx, "INSERT INTO "+target+" ("+strings.Join(columns, ",")+") VALUES ("+strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",")+")")
+					statement, err = tx.PrepareContext(ctx, "INSERT INTO "+target+" "+table.Parameters)
 					if err != nil {
 						return err
 					}

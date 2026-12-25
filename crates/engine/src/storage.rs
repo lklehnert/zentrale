@@ -70,33 +70,7 @@ const DOMAINS: &[(&str, &str, &str)] = &[
     ("extensions", "", ""),
 ];
 
-// Source order follows foreign keys. Both importers read column names
-// from the destination schema and route historical resources by kind.
-fn sources() -> Value {
-    let mut entries = Vec::new();
-    for (name, target, duck) in [
-        ("private_ssh_keys", "", true),
-        ("known_ssh_keys", "", true),
-        ("personal_ssh_keys", "", false),
-        ("ssh_key_rotations", "", false),
-        ("personal_known_ssh_keys", "", false),
-        ("settings", "", true),
-        ("credential_records", "", true),
-        ("sessions", "legacy_sessions", true),
-        ("users", "", false),
-        ("user_sessions", "account_sessions", false),
-        ("short_chat_memory", "account_memory", false),
-        ("attachment_blobs", "attachments", true),
-        ("short_chat_documents", "documents", false),
-        ("short_chat_reference_sections", "document_search", false),
-        ("events", "", true),
-        ("resources", "conversations", true),
-    ] {
-        let target = if target.is_empty() { name } else { target };
-        entries.push(json!({"name":name,"target":target,"duck":duck}));
-    }
-    Value::Array(entries)
-}
+pub mod import;
 
 pub fn schema() -> Value {
     let mut ddl = String::from(include_str!("schema.sql"));
@@ -205,8 +179,7 @@ pub fn schema() -> Value {
     );
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
-        "sources":sources(), "validate":include_str!("validate.sql"),
-        "archiveAccounts":archive_accounts("prior"),
+        "validate":include_str!("validate.sql"),
         "keyUsage": format!("{ssh} SELECT key_id,uses FROM usage"),
         "keyList": format!("{ssh}
             SELECT k.id,k.x509_data,k.purpose,k.purpose_id,coalesce(l.data->>'name',''),coalesce(u.uses,'[]')

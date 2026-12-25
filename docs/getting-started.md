@@ -254,11 +254,14 @@ with its original volume. Later writes and remote changes do not flow back.
 Stop the old Zentrale server and back up the database and its adjacent
 `.credentials.key` file. Keep the original key alongside the source database;
 encrypted credentials cannot be recovered without it. The importer never
-changes the source or overwrites an existing destination.
+changes the source or overwrites an existing destination. It refuses to drop
+unrecognized tables, views or columns. Use a DuckDB path without `?` or `#`,
+since the driver treats those characters as connection option delimiters.
 
 From a checkout, with CGO and the C/C++ toolchain installed:
 
 ```sh
+sh crates/engine/build.sh
 cd backend/cmd/import-duckdb
 go run -tags duckdb_import . \
   -source ../../../zentrale.duckdb -target ../../../zentrale.sqlite

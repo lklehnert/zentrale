@@ -80,6 +80,13 @@ impl Import {
     // writes SQLite must recover a writable copy, never the source volume.
     pub fn paths(&self, sqlite: bool) -> io::Result<String> {
         let mut input = self.source.clone();
+        // The DuckDB driver splits the raw file name at '?' but parses options
+        // as a URL. Either delimiter can redirect or disable read-only mode.
+        if !sqlite && self.source.to_string_lossy().contains(['?', '#']) {
+            return Err(Error::other(
+                "move the DuckDB source and its companions to a path without '?' or '#'",
+            ));
+        }
         if sqlite {
             for suffix in ["-wal", "-journal"] {
                 let sidecar = adjacent(&self.source, suffix);
@@ -97,7 +104,11 @@ impl Import {
                 history::copy_file(&sidecar, &adjacent(&input, suffix))?;
             }
         }
-        Ok(serde_json::json!({"source":self.source,"input":input,"database":self.staging.join("database")}).to_string())
+        Ok(serde_json::json!({
+            "source":self.source,"input":input,"database":self.staging.join("database"),
+            "plan":crate::storage::import::plan(sqlite)
+        })
+        .to_string())
     }
 
     pub fn sessions(&mut self) -> io::Result<()> {

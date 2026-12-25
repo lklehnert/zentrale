@@ -21,22 +21,43 @@ import (
 	"os"
 )
 
-type importPaths struct{ Source, Input, Database string }
+type importPaths struct {
+	Source, Input, Database string
+	Plan                    struct {
+		Validate, Finish string
+		Tables           []struct {
+			Name, Target, SQL, Check, Parameters string
+			Width                                int
+		}
+	}
+}
+
+func (p importPaths) validate(ctx context.Context, tx *sql.Tx) error {
+	var matched bool
+	if err := tx.QueryRowContext(ctx, p.Plan.Validate).Scan(&matched); err != nil {
+		return err
+	}
+	if !matched {
+		return errors.New("source contains missing or unrecognized tables, views or columns")
+	}
+	return nil
+}
+
+const (
+	duckDBSource = iota
+	sqliteSource
+)
+
 type snapshotReader func(context.Context, importPaths, *Instance) (map[string]int64, error)
 
 // Rust owns the isolated staging directory, WAL recovery copies and final
 // no-replace publication. Only the database driver sees the credential key.
-func importDatabase(ctx context.Context, source, destination string, read snapshotReader) (map[string]int64, error) {
+func importDatabase(ctx context.Context, source, destination string, format int, read snapshotReader) (map[string]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var stage *C.ZentraleImport
-	var sqlite C.int
-	if read == nil {
-		read = copySQLite
-		sqlite = 1
-	}
-	raw := C.zentrale_import_begin(source, destination, rand.Text(), sqlite, &stage)
+	raw := C.zentrale_import_begin(source, destination, rand.Text(), C.int(format), &stage)
 	defer C.zentrale_free(raw)
 	if stage == nil {
 		return nil, errors.New(C.GoString(raw))

@@ -25,22 +25,18 @@ type schemaPlan struct {
 		Create, Access, Header, Environment, ExportThreads, Directory, Sidebar, ByUser, ByWorkspace                                                   string
 		Workspace, HasRecipients, Recipients, Share, Owned, Activity, VmExpired, Retire, Hosts, Owners, Expired, HasModel, PendingCleanup, Workspaces string
 	}
-	PreviousPolicy, ModelProviders, Releases         string
-	PublishModels, CatalogReady, Estimate            string
-	KeyList, KeyUsage                                string
-	Application, Version                             int
-	Usage                                            struct{ Save, Report, Shared, Monthly, Detach, Summary string }
-	Transcript, ToolCommand                          string
-	DDL, ImportGrants, Seed                          string
-	Upgrades                                         map[int]struct{ Before, After string }
-	Tables                                           []string
-	DescribeModels, SearchModels, CheckModels        string
-	ArchiveAccounts, Validate, Choice, MemoryReceipt string
-	Sources                                          []struct {
-		Name, Target string
-		Duck         bool
-	}
-	Routes map[string]string
+	PreviousPolicy, ModelProviders, Releases  string
+	PublishModels, CatalogReady, Estimate     string
+	KeyList, KeyUsage                         string
+	Application, Version                      int
+	Usage                                     struct{ Save, Report, Shared, Monthly, Detach, Summary string }
+	Transcript, ToolCommand                   string
+	DDL, ImportGrants, Seed                   string
+	Upgrades                                  map[int]struct{ Before, After string }
+	Tables                                    []string
+	DescribeModels, SearchModels, CheckModels string
+	Validate, Choice, MemoryReceipt           string
+	Routes                                    map[string]string
 }
 
 // The plan is constant across all connections. There is no native call or

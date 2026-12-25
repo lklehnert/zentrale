@@ -117,6 +117,36 @@ func TestImportDuckDBPreservesDataCredentialsAndWatermarks(t *testing.T) {
 	if _, err := datastore.ImportDuckDB(context.Background(), source, target); err == nil {
 		t.Fatal("overwrote existing database")
 	}
+	for _, change := range []string{
+		"ALTER TABLE resources ADD COLUMN extra VARCHAR",
+		"CREATE SCHEMA other; CREATE TABLE other.unmapped(id INTEGER)",
+		"CREATE VIEW unmapped AS SELECT * FROM resources",
+	} {
+		copyPath := filepath.Join(directory, "unsupported.duckdb")
+		if err := os.WriteFile(copyPath, before, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(copyPath+".credentials.key", key, 0600); err != nil {
+			t.Fatal(err)
+		}
+		extra, err := sql.Open("duckdb", copyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := extra.Exec(change); err != nil {
+			t.Fatal(err)
+		}
+		if err := extra.Close(); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(directory, "incomplete.sqlite")
+		if _, err := datastore.ImportDuckDB(t.Context(), copyPath, out); err == nil {
+			t.Fatal("silently dropped unrecognized data", change)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatal("published incomplete database", err)
+		}
+	}
 	if err := os.Remove(source + ".credentials.key"); err != nil {
 		t.Fatal(err)
 	}
