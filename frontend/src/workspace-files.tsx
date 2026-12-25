@@ -1,7 +1,6 @@
 import {
   useCallback,
   useContext,
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -15,13 +14,10 @@ import {
   FullscreenDialogAction,
   FullscreenDialogHeader,
   FullscreenDownload,
-  FullscreenLoading,
 } from "./fullscreen-dialog";
 import { loadRust } from "./rust";
-import { fileError, useFileDownload } from "./file-download";
-import { ImagePreviewContent } from "./image-preview";
-import { CodePreview } from "./code-preview";
-import { hasGaebRoot, previewType, sourceLanguage } from "./file-preview-type";
+import { useFileDownload } from "./file-download";
+import { usePreviewType } from "./file-preview-type";
 import {
   AttachmentLinks,
   OpenAttachmentPreview,
@@ -123,42 +119,6 @@ export function ConversationFiles({
   );
 }
 
-function GaebPreview({ name, bytes }: { name: string; bytes: Uint8Array }) {
-  const { t, numberLocale } = useI18n();
-  const translate = useEffectEvent((label: string) => t(label));
-  const host = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    let viewer: { free(): void } | undefined;
-    loadRust()
-      .then(({ GaebViewer }) => {
-        if (!cancelled && host.current)
-          viewer = new GaebViewer(
-            host.current,
-            name,
-            bytes,
-            numberLocale === "de-DE",
-            translate,
-          );
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-      viewer?.free();
-    };
-  }, [name, bytes, numberLocale]);
-  return failed ? (
-    <p role="alert" className="p-4 text-sm text-danger">
-      {t("Diese GAEB-Datei ist ungültig oder wird nicht unterstützt.")}
-    </p>
-  ) : (
-    <div ref={host} />
-  );
-}
-
 function FilePreviewDialog({
   path,
   line,
@@ -174,92 +134,44 @@ function FilePreviewDialog({
   nested: boolean;
   onClose: () => void;
 }) {
-  const { t, theme } = useI18n();
-  const format = attachment?.format ?? previewType(path);
+  const { t, theme, locale } = useI18n();
   const name = attachment?.name ?? path.split("/").at(-1) ?? path;
-  const [preview, setPreview] = useState<{
-    gaeb?: Uint8Array;
-    text?: string;
-    image?: string;
-    error?: string;
-  }>({});
+  const format = usePreviewType(name, attachment?.mimeType);
   const { download, downloading, downloadError } = useFileDownload(url, name);
-
-  useEffect(() => {
-    if (!format || format === "pdf" || attachment?.image) return;
-    const request = new AbortController();
-    let image: string | undefined;
-    const limit = format === "gaeb" ? 20 * 1024 * 1024 : 2 * 1024 * 1024;
-    async function readDocument(file: Blob) {
-      if (request.signal.aborted) return;
-      if (file.size > limit) {
-        setPreview({ error: fileError(413, true) });
-        return;
-      }
-      if (format !== "gaeb") {
-        const text = await file.text();
-        if (request.signal.aborted) return;
-        // Some exporters use a generic XML extension. Only opt in if the
-        // document root is GAEB, keeping ordinary XML in the source viewer.
-        if (!/\.xml$/i.test(name) || !hasGaebRoot(text)) {
-          setPreview({ text });
-          return;
-        }
-      }
-      const bytes = await file.arrayBuffer();
-      if (!request.signal.aborted) setPreview({ gaeb: new Uint8Array(bytes) });
-    }
-    void (async () => {
-      try {
-        if (attachment && attachment.size > limit) {
-          setPreview({ error: fileError(413, true) });
-          return;
-        }
-        if (attachment?.local) {
-          await readDocument(attachment.local);
-          return;
-        }
-        const response = await fetch(
-          attachment
-            ? url
-            : `${url}&preview=${format === "image" || format === "gaeb" ? format : "text"}`,
-          {
-            signal: request.signal,
-            redirect: "error",
-          },
+  const host = useRef<HTMLDivElement>(null);
+  const [markdown, setMarkdown] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const notify = useEffectEvent((text?: string) =>
+    text === undefined ? onClose() : setMarkdown(text),
+  );
+  useLayoutEffect(() => {
+    if (!format) return;
+    let active = true;
+    let view: { free(): void } | undefined;
+    void loadRust()
+      .then((rust) => {
+        if (!active || !host.current) return;
+        view = rust.file_preview(
+          host.current,
+          JSON.stringify({
+            name,
+            url: attachment?.image ?? url,
+            line,
+            mime: attachment?.mimeType,
+            size: attachment?.size,
+          }),
+          attachment?.local,
+          notify,
         );
-        if (!response.ok) {
-          if (!request.signal.aborted)
-            setPreview({
-              error: fileError(response.status, true, !!attachment),
-            });
-          return;
-        }
-        if (format === "image") {
-          const blob = await response.blob();
-          if (!request.signal.aborted) {
-            image = URL.createObjectURL(blob);
-            setPreview({ image });
-          }
-          return;
-        }
-        await readDocument(await response.blob());
-      } catch {
-        if (!request.signal.aborted)
-          setPreview({ error: "Die Datei konnte nicht geladen werden." });
-      }
-    })();
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
     return () => {
-      request.abort();
-      if (image) URL.revokeObjectURL(image);
+      active = false;
+      view?.free();
     };
-  }, [format, url, attachment, name]);
-
-  const image = attachment?.image ?? preview.image;
-  const language =
-    preview.text && format !== "markdown"
-      ? sourceLanguage(name, preview.text, attachment?.mimeType)
-      : undefined;
+  }, [format, url, line, name, attachment, theme, locale]);
   return (
     <FullscreenDialog
       onClose={onClose}
@@ -290,215 +202,29 @@ function FilePreviewDialog({
         </p>
       )}
       <div className="relative min-h-0 flex-1 overflow-auto">
-        {format === "pdf" ? (
-          <PDFViewer
-            name={name}
-            url={attachment?.local ? `${url}#${encodeURIComponent(name)}` : url}
-            onClose={onClose}
-          />
+        {failed ? (
+          <p role="alert" className="p-4 text-sm text-danger">
+            {t("Die Datei konnte nicht geladen werden.")}
+          </p>
         ) : !format ? (
           <p className="p-4 text-sm text-muted">
             {t("Für diesen Dateityp gibt es keine Vorschau.")}
           </p>
-        ) : preview.error ? (
-          <p role="alert" className="p-4 text-sm text-danger">
-            {t(preview.error)}
-          </p>
-        ) : image ? (
-          <ImagePreviewContent name={name} src={image} />
-        ) : preview.gaeb ? (
-          <GaebPreview name={name} bytes={preview.gaeb} />
-        ) : preview.text === "" ? (
-          <p className="p-4 text-sm text-muted">{t("Leere Datei.")}</p>
-        ) : preview.text !== undefined ? (
-          format === "code" || language ? (
-            <CodePreview
-              name={name}
-              text={preview.text}
-              language={language}
-              line={line}
-            >
-              <DocumentPreview text={preview.text} line={line} />
-            </CodePreview>
-          ) : (
-            <DocumentPreview
-              text={preview.text}
-              line={line}
-              markdown={format === "markdown"}
-              documentPath={attachment ? undefined : path}
-            />
-          )
         ) : (
-          <FullscreenLoading label={t("Datei wird geladen …")} />
+          <>
+            <div ref={host} hidden={markdown !== undefined} />
+            {markdown !== undefined && (
+              <div className="mx-auto max-w-5xl p-4 sm:p-8">
+                <MessageMarkdown
+                  content={markdown}
+                  documentPath={attachment ? undefined : path}
+                  line={line}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
     </FullscreenDialog>
-  );
-}
-
-function DocumentPreview({
-  text,
-  line,
-  markdown,
-  documentPath,
-}: {
-  text: string;
-  line?: number;
-  markdown?: boolean;
-  documentPath?: string;
-}) {
-  const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (line !== undefined) {
-      content.current?.querySelector("[data-line]")?.scrollIntoView({
-        block: "center",
-      });
-    }
-  }, [line, text]);
-  return (
-    <div ref={content} className="mx-auto max-w-5xl p-4 sm:p-8">
-      {markdown ? (
-        <MessageMarkdown
-          content={text}
-          documentPath={documentPath}
-          line={line}
-        />
-      ) : (
-        <WorkspaceTextPreview text={text} line={line} />
-      )}
-    </div>
-  );
-}
-
-function WorkspaceTextPreview({ text, line }: { text: string; line?: number }) {
-  const host = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => {
-    const pre = host.current!;
-    pre.textContent = text;
-    if (!line) return;
-    let active = true;
-    void loadRust()
-      .then((rust) => {
-        if (!active) return;
-        rust.plain_text(pre, text, line);
-        pre.querySelector("mark")?.scrollIntoView({ block: "center" });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [text, line]);
-  return (
-    <pre
-      ref={host}
-      className="whitespace-pre-wrap break-words font-mono text-sm"
-    />
-  );
-}
-
-type PDFViewerWindow = Window & {
-  PDFViewerApplication?: {
-    initializedPromise: Promise<void>;
-    eventBus: {
-      on: (event: string, handler: () => void) => void;
-      off: (event: string, handler: () => void) => void;
-    };
-  };
-};
-
-function PDFViewer({
-  name,
-  url,
-  onClose,
-}: {
-  name: string;
-  url: string;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [loading, setLoading] = useState(true);
-  const dismiss = useEffectEvent(onClose);
-  useLayoutEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    const finish = () => setLoading(false);
-    const keydown = (event: KeyboardEvent) => {
-      // Let PDF.js handle Escape in its own dialogs and toolbars first.
-      if (
-        event.key === "Escape" &&
-        !event.repeat &&
-        !element.contentDocument?.querySelector("dialog[open]")
-      ) {
-        setTimeout(() => {
-          if (!signal.aborted && !event.defaultPrevented) dismiss();
-        }, 0);
-      }
-    };
-    const listen = () => {
-      element.contentWindow?.addEventListener("keydown", keydown, {
-        capture: true,
-        signal,
-      });
-    };
-    document.addEventListener(
-      "webviewerloaded",
-      async (event) => {
-        const view = (event as CustomEvent<{ source: PDFViewerWindow }>).detail
-          .source;
-        if (view !== element.contentWindow) return;
-        listen();
-        const app = view.PDFViewerApplication;
-        if (!app) return;
-        // A password prompt also needs to be visible before the first page.
-        view.document.getElementById("passwordDialog")?.addEventListener(
-          "toggle",
-          () => {
-            if (view.document.querySelector("#passwordDialog[open]")) finish();
-          },
-          { signal },
-        );
-        await app.initializedPromise;
-        if (signal.aborted) return;
-        app.eventBus.on("pagerendered", finish);
-        app.eventBus.on("documenterror", finish);
-        signal.addEventListener(
-          "abort",
-          () => {
-            app.eventBus.off("pagerendered", finish);
-            app.eventBus.off("documenterror", finish);
-          },
-          { once: true },
-        );
-      },
-      { signal },
-    );
-    element.addEventListener(
-      "load",
-      () => {
-        listen();
-        if (
-          !(element.contentWindow as PDFViewerWindow | null)
-            ?.PDFViewerApplication
-        )
-          finish();
-      },
-      { signal },
-    );
-    return () => listeners.abort();
-  }, []);
-  return (
-    <>
-      <iframe
-        ref={frame}
-        title={name}
-        src={`/pdfjs/web/viewer.html?${new URLSearchParams({ file: url })}`}
-        className="block h-full w-full border-0"
-        inert={loading}
-      />
-      {loading && <FullscreenLoading label={t("Datei wird geladen …")} />}
-    </>
   );
 }

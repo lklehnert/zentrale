@@ -3,15 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { useI18n } from "./preferences";
 
-export function fileError(
-  status: number,
-  preview: boolean,
-  attachment = false,
-) {
-  if (status === 413)
-    return preview
-      ? "Die Datei ist zu groß für die Vorschau."
-      : "Die Datei ist zu groß für den Download.";
+function fileError(status: number, attachment = false) {
+  if (status === 413) return "Die Datei ist zu groß für den Download.";
   if (status === 404 && !attachment)
     return "Die Datei wurde im Projekt nicht gefunden.";
   return "Die Datei konnte nicht geladen werden.";
@@ -47,7 +40,7 @@ export function useFileDownload(url: string, name: string, attachment = false) {
         redirect: "error",
       });
       if (!response.ok) {
-        setDownloadError(fileError(response.status, false, attachment));
+        setDownloadError(fileError(response.status, attachment));
         return;
       }
       const blob = await response.blob();
@@ -56,7 +49,7 @@ export function useFileDownload(url: string, name: string, attachment = false) {
       saveFile(href, name);
       setTimeout(() => URL.revokeObjectURL(href), 1000);
     } catch {
-      if (!request.signal.aborted) setDownloadError(fileError(0, false));
+      if (!request.signal.aborted) setDownloadError(fileError(0));
     } finally {
       active.current = null;
       if (!request.signal.aborted) setDownloading(false);

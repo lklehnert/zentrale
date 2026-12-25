@@ -31,7 +31,6 @@ fn text(parent: &Element, s: &str) {
     parent.append_child(&node).unwrap();
 }
 
-#[wasm_bindgen]
 pub fn plain_text(host: &Element, content: &str, line: u32) {
     let Some(n) = line.checked_sub(1) else { return };
     let normalized = content.replace("\r\n", "\n").replace('\r', "\n");

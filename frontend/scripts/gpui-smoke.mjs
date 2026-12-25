@@ -2,6 +2,7 @@
 import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { twoPagePDF } from "../tests/fixtures/pdf.mjs";
 import { gunzipSync } from "node:zlib";
 import { strToU8, zipSync } from "fflate";
 
@@ -218,7 +219,8 @@ try {
           "docs/start.md":
             "# Einstieg\n\n[Weiter](details/info.md#L3)\n\n[Ausbruch](../../secret.txt)\n\n![Lokal](img.png)\n\n<img src=/unexpected>",
           "docs/details/info.md":
-            "# Details\n\n## Abschnitt\n\n[Text](../notes.txt:2)",
+            "# Details\n\n## Abschnitt\n\n[Text](../notes.txt:2)\n\n[Bericht](../paper.pdf)",
+          "docs/paper.pdf": twoPagePDF(),
           "docs/notes.txt": "eins\r\nzwei\r\ndrei",
           "docs/img.png": Buffer.from(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -228,7 +230,11 @@ try {
       return route.fulfill({
         body,
         contentType:
-          params.get("preview") === "image" ? "image/png" : "text/plain",
+          params.get("preview") === "image"
+            ? "image/png"
+            : params.get("preview") === "pdf"
+              ? "application/pdf"
+              : "text/plain",
       });
     });
     await composer.fill("/file");
@@ -267,6 +273,17 @@ try {
     await expect(file.locator('mark[data-line="2"]')).toHaveText("zwei");
     await page.keyboard.press("Escape");
     await expect(file.getByRole("link", { name: "Text" })).toBeFocused();
+    const report = file.getByRole("link", { name: "Bericht" });
+    await report.click();
+    const pdf = file.frameLocator("iframe");
+    await expect(
+      pdf.locator('.page[data-page-number="1"] canvas').first(),
+    ).toBeVisible();
+    await expect(file.locator("iframe")).not.toHaveAttribute("inert");
+    await pdf.locator("#next").click();
+    await expect(pdf.locator("#pageNumber")).toHaveValue("2");
+    await page.keyboard.press("Escape");
+    await expect(report).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(file.getByRole("link", { name: "Weiter" })).toBeFocused();
     await page.keyboard.press("Escape");
@@ -278,6 +295,7 @@ try {
       { path: "docs/img.png", preview: "image" },
       { path: "docs/details/info.md", preview: "text" },
       { path: "docs/notes.txt", preview: "text" },
+      { path: "docs/paper.pdf", preview: "pdf" },
     ]);
     const sent = [];
     let shells = 0;

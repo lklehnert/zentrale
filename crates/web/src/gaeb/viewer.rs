@@ -2,9 +2,7 @@ use super::*;
 use crate::{browser::window, forms::append};
 use std::{cell::RefCell, collections::BTreeSet};
 use wasm_bindgen::prelude::*;
-use web_sys::{
-    Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, MediaQueryList, js_sys::Function,
-};
+use web_sys::{Element, Event, HtmlElement, HtmlInputElement, KeyboardEvent, MediaQueryList};
 
 const BATCH: usize = 60;
 fn attr(el: &Element, key: &str, value: &str) {
@@ -25,7 +23,6 @@ fn action(parent: &Element, title: &str, key: &str, symbol: &str) {
 struct State {
     doc: Bill,
     de: bool,
-    translate: Option<Function>,
     media: MediaQueryList,
     bar: Element,
     body: Element,
@@ -37,7 +34,6 @@ struct State {
     limit: usize,
 }
 
-#[wasm_bindgen]
 pub struct GaebViewer {
     root: Element,
     media: MediaQueryList,
@@ -45,16 +41,8 @@ pub struct GaebViewer {
 }
 
 const EVENTS: [&str; 3] = ["click", "input", "keydown"];
-#[wasm_bindgen]
 impl GaebViewer {
-    #[wasm_bindgen(constructor)]
-    pub fn new(
-        root: Element,
-        name: &str,
-        bytes: &[u8],
-        de: bool,
-        translate: Option<Function>,
-    ) -> Result<GaebViewer, JsValue> {
+    pub fn new(root: Element, name: &str, bytes: &[u8], de: bool) -> Result<GaebViewer, JsValue> {
         let doc = Bill::read(bytes).ok_or(JsValue::from_str("invalid-gaeb"))?;
         let media = window()
             .match_media("(width < 48rem)")?
@@ -91,7 +79,6 @@ impl GaebViewer {
             shown: (0..doc.rows.len()).collect(),
             doc,
             de,
-            translate,
             media: media.clone(),
             bar,
             body,
@@ -137,22 +124,13 @@ impl Drop for GaebViewer {
 
 impl State {
     fn t(&self, label: &str) -> String {
-        self.translate
-            .as_ref()
-            .and_then(|f| {
-                f.call1(&JsValue::NULL, &JsValue::from_str(label))
-                    .ok()?
-                    .as_string()
-            })
-            .unwrap_or_else(|| {
-                if self.de {
-                    label.to_owned()
-                } else {
-                    crate::translation::lookup(label)
-                        .unwrap_or(label)
-                        .to_owned()
-                }
-            })
+        if self.de {
+            label.to_owned()
+        } else {
+            crate::translation::lookup(label)
+                .unwrap_or(label)
+                .to_owned()
+        }
     }
     fn money(&self, s: &str) -> String {
         number(s, Some(&self.doc.currency), self.de)

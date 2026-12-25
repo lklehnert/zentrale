@@ -39,7 +39,13 @@ export async function mountEditor(
 ) {
   const { monaco, editorLanguage } = await loadMonaco(options.locale);
   if (signal.aborted || !host.isConnected) return;
-  const { name, text, language, line, input } = options;
+  const { name, text, line, input } = options;
+  let language = options.language;
+  if (!input && (text.startsWith("#!") || !language)) {
+    const { languageFor } = await import("./syntax-language");
+    language = languageFor(name, text) || language;
+    signal.throwIfAborted();
+  }
   // Read the current draft. The plain editor stays editable during the import.
   const editor = monaco.editor.create(host, {
     value: input?.value ?? text,

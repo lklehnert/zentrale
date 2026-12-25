@@ -13,10 +13,6 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_ATTACHMENT_TOTAL = 100 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 30;
 
-export function isPreviewImage(mimeType: string) {
-  return /^image\/(png|jpeg|gif|webp)$/.test(mimeType);
-}
-
 export function attachedFiles(value: {
   id: string;
   attachments?: Attachment[];

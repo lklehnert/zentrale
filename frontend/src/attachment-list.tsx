@@ -15,7 +15,7 @@ import type { DraftAttachment } from "./composer-attachments";
 import { FileDownloadButton } from "./file-download";
 import { FileIcon } from "./file-icon";
 import { FileLink } from "./file-link";
-import { previewType, type PreviewType } from "./file-preview-type";
+import { usePreviewType } from "./file-preview-type";
 import { Icon } from "./icons";
 import { isOfficeFile, OpenOfficePreview } from "./office-preview";
 import { useI18n } from "./preferences";
@@ -28,7 +28,6 @@ export const AttachmentLinks = createContext<ReadonlyMap<
 export type AttachmentPreview = {
   name: string;
   size: number;
-  format: PreviewType;
   mimeType: string;
   url: string;
   image?: string;
@@ -52,7 +51,7 @@ function useAttachment(agentId: string, item: Item) {
   const file = itemFile(item);
   const { name, size } = file;
   const mimeType = "mimeType" in file ? file.mimeType : file.type;
-  const format = previewType(name, mimeType);
+  const format = usePreviewType(name, mimeType);
   const path = attachmentPath(agentId, item.id);
   const url = draft?.localURL ?? path + "?download=1";
   const image = format === "image" ? (draft?.localURL ?? path) : undefined;
@@ -60,7 +59,7 @@ function useAttachment(agentId: string, item: Item) {
   let open: (() => void) | undefined;
   if (editor) open = () => editor.open({ name, url, local });
   else if (preview && format) {
-    open = () => preview({ name, size, format, mimeType, url, image, local });
+    open = () => preview({ name, size, mimeType, url, image, local });
   }
   const warm = editor ? () => editor.warm(name) : undefined;
   return {

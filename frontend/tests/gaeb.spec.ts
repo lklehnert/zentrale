@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { hasGaebRoot, previewType } from "../src/file-preview-type";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import { installPushFixture } from "./fixtures/push-fixture";
 import {
@@ -58,13 +57,6 @@ function dFile(phase: string) {
 
 // Native parser tests in crates/web/src/gaeb/tests.rs cover exact decimal
 // strings, fixed-width preambles, CP850, RTF, nesting and invalid records.
-test("D86 and the early exchange phases are previewable", () => {
-  expect(previewType("Beispiel.D86")).toBe("gaeb");
-  for (const phase of ["81", "82", "83"])
-    for (const prefix of ["D", "P", "X"])
-      expect(previewType("a." + prefix + phase, "text/plain")).toBe("gaeb");
-});
-
 function pFile(phase: string) {
   return Buffer.from(`#begin[GAEB]1
     #begin[PrjInfo]2[Bez]Schulhof[end]#end[PrjInfo]
@@ -95,14 +87,29 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
  <Item RNoPart="0020"><Qty>0</Qty><QU>m</QU><Description><OutlineText><OutlTxt>Leisten</OutlTxt></OutlineText><DetailTxt><Text><p>Kanten brechen.</p></Text></DetailTxt></Description></Item>
  </Itemlist></BoQBody></BoQCtgy></BoQBody></BoQ></Award></GAEB>`;
 
-test("generic XML requires a GAEB root", () => {
-  expect(hasGaebRoot(xml)).toBe(true);
-  expect(hasGaebRoot('<!-- source --><g:GAEB xmlns:g="urn:example"/>')).toBe(
-    true,
-  );
-  expect(hasGaebRoot("<!-- <GAEB> --><config><GAEB/></config>")).toBe(false);
-  expect(previewType("settings.xml")).toBe("code");
-  expect(previewType("export.xml", "application/vnd.gaeb+xml")).toBe("gaeb");
+test("generic XML opens the bill only for a GAEB root", async ({ page }) => {
+  await openProject(page);
+  await page.locator('input[type="file"]').setInputFiles([
+    {
+      name: "Lokal.xml",
+      mimeType: "application/xml",
+      buffer: Buffer.from(xml),
+    },
+    {
+      name: "Config.xml",
+      mimeType: "application/xml",
+      buffer: Buffer.from("<!-- <GAEB> --><config><GAEB/></config>"),
+    },
+  ]);
+  await page.getByRole("button", { name: "Lokal.xml", exact: true }).click();
+  await expect(
+    page.getByRole("dialog").getByRole("heading", { name: "Innenausbau" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Config.xml", exact: true }).click();
+  await expect(
+    page.getByRole("dialog").locator('[data-mode-id="xml"]'),
+  ).toBeVisible();
 });
 
 async function openProject(page: Page) {

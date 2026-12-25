@@ -196,7 +196,7 @@ pub(super) fn pool(id: &str, personal: bool) {
             },
             |_| {},
         );
-        files::code_editor(source, "YAML", true);
+        files::yaml_editor(source);
     };
     if id.is_empty() {
         let key = if personal {

@@ -171,70 +171,7 @@ pub struct Attachment {
     pub name: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Preview {
-    Image(&'static str),
-    Text,
-    Pdf,
-    Gaeb,
-    Office(&'static str),
-}
-
-impl Preview {
-    pub fn workspace(name: &str) -> Option<Self> {
-        let lower = name.to_ascii_lowercase();
-        let ext = lower.rsplit('.').next()?;
-        let mime = match ext {
-            "png" => "image/png", "jpg" | "jpeg" => "image/jpeg",
-            "webp" => "image/webp", "gif" => "image/gif", "pdf" => "application/pdf",
-            _ if "readme license dockerfile makefile gemfile rakefile".split_whitespace().any(|f| f==lower)
-                || concat!("md markdown mdown rst log txt tsv csv json jsonl xml svg html css js ts jsx tsx mjs cjs vue mdx ",
-                  "rs go c cc cpp h hpp py sh bash php sql diff patch java rb toml ini conf yaml yml swift ",
-                  "tex kt lua r graphql cs scala pl ps1 gitignore gitconfig gitmodules gitattributes editorconfig")
-                    .split_whitespace().any(|s| s==ext) => "text/plain",
-            _ => "",
-        };
-        Attachment::kind(name, mime, false)
-    }
-}
-
-pub fn office_editor(name: &str) -> Option<&'static str> {
-    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "doc" | "docx" => Some("documenteditor"),
-        "xls" | "xlsx" => Some("spreadsheeteditor"),
-        "ppt" | "pptx" => Some("presentationeditor"),
-        _ => None,
-    }
-}
-
-impl Attachment {
-    // Inline image and text display uses the detected type. Office files
-    // always go through the isolated converter, even when labeled as ZIP.
-    pub fn preview(&self, private: bool) -> Option<Preview> {
-        Self::kind(&self.name, &self.mime_type, private)
-    }
-    pub fn kind(name: &str, mime: &str, private: bool) -> Option<Preview> {
-        match mime.split(';').next()?.trim() {
-            "image/png" => Some(Preview::Image("image/png")),
-            "image/jpeg" => Some(Preview::Image("image/jpeg")),
-            "image/gif" => Some(Preview::Image("image/gif")),
-            "image/webp" => Some(Preview::Image("image/webp")),
-            mime if crate::gaeb::matches(name, mime) => Some(Preview::Gaeb),
-            // The embedded PDF viewer has its own persistent history.
-            "application/pdf" if !private => Some(Preview::Pdf),
-            mime if mime.starts_with("text/")
-                || matches!(
-                    mime,
-                    "application/json" | "application/xml" | "image/svg+xml"
-                ) =>
-            {
-                Some(Preview::Text)
-            }
-            _ if !private => office_editor(name).map(Preview::Office),
-            _ => None,
-        }
-    }
-}
+pub use crate::preview::{Preview, office_editor};
 
 #[derive(Deserialize)]
 pub struct Goal {
@@ -559,7 +496,11 @@ mod tests {
         for private in [true, false] {
             assert_eq!(
                 file("text/html; charset=utf-8").preview(private),
-                Some(Preview::Text)
+                Some(if private {
+                    Preview::Text
+                } else {
+                    Preview::Code("html")
+                })
             );
             assert_eq!(file("image/svg+xml").preview(private), Some(Preview::Text));
             assert_eq!(
@@ -574,7 +515,11 @@ mod tests {
             );
             assert_eq!(
                 Attachment::kind("Angebot.x84.html", "text/html", private),
-                Some(Preview::Text)
+                Some(if private {
+                    Preview::Text
+                } else {
+                    Preview::Code("xml")
+                })
             );
         }
         let workbook = Attachment {
@@ -591,10 +536,10 @@ mod tests {
         assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
         for (name, preview) in [
             ("report.PDF", Some(Preview::Pdf)),
-            ("hello.rs", Some(Preview::Text)),
+            ("hello.rs", Some(Preview::Code("rust"))),
             ("plan.x83", Some(Preview::Gaeb)),
             ("year.xlsx", Some(Preview::Office("spreadsheeteditor"))),
-            ("drawing.svg", Some(Preview::Text)),
+            ("drawing.svg", Some(Preview::Code("xml"))),
             ("archive.zip", None),
         ] {
             assert_eq!(Preview::workspace(name), preview);

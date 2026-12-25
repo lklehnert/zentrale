@@ -288,8 +288,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   server-side login flow and returns to it after sign-in.
 
 GPUI and the classic view share German and English interface preferences.
+One Rust file viewer serves workspace links, drafts and delivered files in
+both clients. It selects a renderer from the detected type and filename,
+checks the preview size and cancels pending requests when the viewer closes.
 Both chat types can preview images and text. Regular chats can open PDF,
-Markdown and Office files. A Markdown document opened through /file
+Markdown and Office files. The PDF viewer waits for a rendered page,
+a password prompt or an error. Escape closes an open PDF control first. A Markdown document opened through /file
 resolves relative links inside the same workspace. Escape returns to the
 parent document and focuses the link. Private text files stay plain text.
 Both clients use the Rust Office session controller and a local converter.

@@ -15,6 +15,8 @@ mod gaeb;
 #[cfg(target_arch = "wasm32")]
 mod office;
 #[cfg(any(target_arch = "wasm32", test))]
+mod preview;
+#[cfg(any(target_arch = "wasm32", test))]
 use zentrale_transcript::markdown;
 #[cfg(any(target_arch = "wasm32", test))]
 mod private;

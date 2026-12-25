@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 
 import { languageFor } from "./syntax-language";
-import { isGaebFile } from "./file-preview-type";
+import { usePreviewType } from "./file-preview-type";
 
 const languageMarks: Record<string, [string, string]> = {
   python: ["Py", "text-blue-700 dark:text-blue-300"],
@@ -46,6 +46,7 @@ export function FileIcon({
   const filename = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   const extension = filename.split(".").at(-1);
   const language = extension === "tex" ? "latex" : languageFor(path);
+  const preview = usePreviewType(filename);
   const mark = language ? languageMarks[language] : undefined;
   if (mark) {
     const [label, tone] = mark;
@@ -61,7 +62,7 @@ export function FileIcon({
 
   let Glyph = File;
   let tone = "text-muted";
-  if (isGaebFile(filename)) {
+  if (preview === "gaeb") {
     Glyph = ClipboardList;
     tone = "text-teal-700 dark:text-teal-300";
   } else if (extension === "pdf") {

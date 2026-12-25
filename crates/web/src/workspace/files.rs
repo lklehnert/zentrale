@@ -1,24 +1,10 @@
 use super::*;
-use crate::browser::window;
+mod pane;
 use crate::document::{Document, Widget};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{
-    File, RequestInit, RequestRedirect, Response, Url, UrlSearchParams, js_sys::Uint8Array,
-};
-use zentrale_engine::attachments::workspace_limit;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{File, Url, UrlSearchParams};
 
-// Decode at most 192 KiB, even when the file is a large log.
-const LIMIT: usize = 192 * 1024;
 const ERROR: &str = "Die Vorschau ist nicht verfügbar. Du kannst die Datei herunterladen.";
-
-fn text(bytes: &[u8], truncated: bool) -> String {
-    let mut content = String::from_utf8_lossy(bytes).into_owned();
-    if truncated {
-        content.push_str("\n\n");
-        content.push_str(tr("… Vorschau gekürzt"));
-    }
-    content
-}
 
 enum Source {
     Delivered(String),
@@ -26,70 +12,7 @@ enum Source {
     Private(String),
 }
 
-struct LocalUrl(String);
-
-impl Drop for LocalUrl {
-    fn drop(&mut self) {
-        let _ = Url::revoke_object_url(&self.0);
-    }
-}
-
 impl Source {
-    fn url(&self, kind: Preview) -> Option<String> {
-        match self {
-            Self::Delivered(path) => Some(path.clone()),
-            Self::Draft(file, _) => {
-                let url = Url::create_object_url_with_blob(file).ok()?;
-                release_on_close(LocalUrl(url.clone()));
-                Some(url)
-            }
-            Self::Private(data) => match kind {
-                Preview::Image(mime) => Some(format!("data:{mime};base64,{data}")),
-                _ => None,
-            },
-        }
-    }
-
-    async fn read(self, limit: usize) -> Option<(Vec<u8>, bool)> {
-        let promise = match self {
-            Self::Private(data) => {
-                let slice = data.get(..data.len().min(limit.div_ceil(3) * 4))?;
-                let raw = window().atob(slice).ok()?;
-                let mut bytes = raw
-                    .chars()
-                    .map(|c| c as u8)
-                    .take(limit + 1)
-                    .collect::<Vec<_>>();
-                let truncated = data.len() > slice.len() || bytes.len() > limit;
-                bytes.truncate(limit);
-                return Some((bytes, truncated));
-            }
-            Self::Draft(file, _) => file
-                .slice_with_f64_and_f64(0., (limit + 1) as f64)
-                .ok()?
-                .array_buffer(),
-            Self::Delivered(path) => {
-                let options = RequestInit::new();
-                options.set_redirect(RequestRedirect::Error);
-                let response: Response =
-                    JsFuture::from(window().fetch_with_str_and_init(&path, &options))
-                        .await
-                        .ok()?
-                        .dyn_into()
-                        .ok()?;
-                if !response.ok() {
-                    return None;
-                }
-                response.array_buffer().ok()?
-            }
-        };
-        let bytes = Uint8Array::new(&JsFuture::from(promise).await.ok()?);
-        Some((
-            bytes.subarray(0, limit as u32).to_vec(),
-            bytes.length() as usize > limit,
-        ))
-    }
-
     fn show(self, name: &str, kind: Preview) {
         self.present(
             name,
@@ -100,140 +23,58 @@ impl Source {
     }
 
     fn present(self, name: &str, kind: Preview, panel: Form, document: Document) {
-        match kind {
-            Preview::Image(_) | Preview::Pdf => {
-                let Some(url) = self.url(kind) else { return };
-                if kind == Preview::Pdf {
-                    let params = UrlSearchParams::new().unwrap();
-                    params.set("file", &url);
-                    let frame = panel.preview("iframe");
-                    let _ = frame.set_attribute("title", name);
-                    let _ = frame.set_attribute(
-                        "src",
-                        &format!("/pdfjs/web/viewer.html?{}", params.to_string()),
-                    );
+        if let Preview::Office(editor) = kind {
+            let source = match self {
+                Self::Delivered(path) => path.into(),
+                Self::Draft(file, false) => file.into(),
+                Self::Private(_) | Self::Draft(_, true) => return,
+            };
+            let frame = panel
+                .preview("iframe")
+                .unchecked_into::<web_sys::HtmlIFrameElement>();
+            let info = forms::append(
+                &frame.parent_element().unwrap(),
+                "output",
+                tr("Office-Vorschau wird gestartet …"),
+            );
+            frame.set_title(&format!("Euro-Office · {name}"));
+            let _ = frame.style().set_property("visibility", "hidden");
+            let show = frame.clone();
+            let result = crate::office::OfficeViewer::attach(
+                frame,
+                editor.into(),
+                if crate::appearance::current().english {
+                    "en-US"
                 } else {
-                    let image = panel.preview("img");
-                    let _ = image.set_attribute("alt", name);
-                    let _ = image.set_attribute("src", &url);
+                    "de-DE"
                 }
-            }
-            Preview::Text | Preview::Gaeb => {
-                let private = matches!(self, Self::Private(_) | Self::Draft(_, true));
-                let filename = name.to_ascii_lowercase();
-                let markdown = !private
-                    && filename
-                        .rsplit_once('.')
-                        .is_some_and(|(_, ext)| matches!(ext, "md" | "markdown" | "mdown"));
-                let output = panel.preview(if kind == Preview::Gaeb || markdown {
-                    "div"
-                } else {
-                    "pre"
-                });
-                output.set_text_content(Some(tr("Wird geladen …")));
-                let limit = match kind {
-                    Preview::Gaeb => workspace_limit("gaeb") as usize,
-                    _ if markdown => workspace_limit("text") as usize,
-                    _ => LIMIT,
-                };
-                let name = name.to_owned();
-                spawn_local(async move {
-                    let data = self.read(limit).await;
-                    if !output.is_connected() {
+                .into(),
+                move |event| {
+                    if !show.is_connected() {
                         return;
                     }
-                    let Some((bytes, truncated)) = data else {
-                        return output.set_text_content(Some(tr(ERROR)));
-                    };
-                    if kind == Preview::Gaeb {
-                        output.set_class_name("preview activity");
-                        if !truncated
-                            && let Ok(viewer) = crate::gaeb::GaebViewer::new(
-                                output.clone(),
-                                &name,
-                                &bytes,
-                                !crate::appearance::current().english,
-                                None,
-                            )
-                        {
-                            release_on_close(viewer);
-                        } else {
-                            output.set_text_content(Some(tr(ERROR)))
+                    match event {
+                        "dismiss" => forms::close(),
+                        "ready" => {
+                            let _ = show.style().remove_property("visibility");
+                            info.remove();
                         }
-                        return;
-                    }
-                    let source = text(&bytes, truncated);
-                    if markdown && !truncated {
-                        document.render(&output, &source, document_control);
-                    } else {
-                        output.set_text_content(Some(&source));
-                        if !private && !truncated && !filename.ends_with(".txt") {
-                            if let Some(line) = document.line {
-                                let _ = output.set_attribute("data-line", &line.to_string());
-                            }
-                            code_editor(output, &name, false);
-                            return;
+                        "error" => {
+                            info.set_text_content(Some(tr(ERROR)));
+                            show.remove();
                         }
-                        if let Some(line) = document.line {
-                            crate::document::plain_text(&output, &source, line);
-                        }
+                        _ => info.set_text_content(Some(tr("Datei wird geladen …"))),
                     }
-                    if let Ok(Some(mark)) = output.query_selector("[data-line]") {
-                        mark.scroll_into_view();
-                    }
-                });
+                },
+            );
+            if let Ok(viewer) = result {
+                viewer.open(name.into(), source);
+                release_on_close(viewer);
+            } else {
+                forms::close();
             }
-            Preview::Office(editor) => {
-                let source = match self {
-                    Self::Delivered(path) => path.into(),
-                    Self::Draft(file, _) => file.into(),
-                    Self::Private(_) => return,
-                };
-                let frame = panel
-                    .preview("iframe")
-                    .unchecked_into::<web_sys::HtmlIFrameElement>();
-                let info = forms::append(
-                    &frame.parent_element().unwrap(),
-                    "output",
-                    tr("Office-Vorschau wird gestartet …"),
-                );
-                frame.set_title(&format!("Euro-Office · {name}"));
-                let _ = frame.style().set_property("visibility", "hidden");
-                let show = frame.clone();
-                let result = crate::office::OfficeViewer::attach(
-                    frame,
-                    editor.into(),
-                    if crate::appearance::current().english {
-                        "en-US"
-                    } else {
-                        "de-DE"
-                    }
-                    .into(),
-                    move |event| {
-                        if !show.is_connected() {
-                            return;
-                        }
-                        match event {
-                            "dismiss" => forms::close(),
-                            "ready" => {
-                                let _ = show.style().remove_property("visibility");
-                                info.remove();
-                            }
-                            "error" => {
-                                info.set_text_content(Some(tr(ERROR)));
-                                show.remove();
-                            }
-                            _ => info.set_text_content(Some(tr("Datei wird geladen …"))),
-                        }
-                    },
-                );
-                if let Ok(viewer) = result {
-                    viewer.open(name.into(), source);
-                    release_on_close(viewer);
-                } else {
-                    forms::close();
-                }
-            }
+        } else {
+            release_on_close(self.mount(panel.preview("div"), name, kind, document, None, None));
         }
     }
 }
@@ -323,14 +164,7 @@ pub(super) fn open_workspace(target: &str) {
     let Some(kind) = Preview::workspace(name) else {
         return panel.save();
     };
-    let preview = match kind {
-        Preview::Pdf => "pdf",
-        Preview::Text => "text",
-        Preview::Image(_) => "image",
-        Preview::Office(_) => "office",
-        Preview::Gaeb => "gaeb",
-    };
-    Source::Delivered(format!("{url}&preview={preview}")).present(name, kind, panel, document);
+    Source::workspace(url, kind).present(name, kind, panel, document);
 }
 
 impl Workspace {
@@ -421,28 +255,27 @@ extern "C" {
 }
 
 // The plain text remains available throughout loading and on failure.
-pub(super) fn code_editor(source: web_sys::Element, name: &str, editable: bool) {
+pub(super) fn yaml_editor(source: web_sys::Element) {
     let host = forms::append(&forms::element("controls"), "div", "");
     host.set_class_name("code-editor");
     host.set_attribute("hidden", "").unwrap();
-    let name = name.to_owned();
     spawn_local(async move {
-        let result = code(&host, &source, &name, crate::appearance::current().locale()).await;
+        let result = code(
+            &host,
+            &source,
+            "YAML",
+            crate::appearance::current().locale(),
+        )
+        .await;
         if !source.is_connected() {
             return;
         }
         if result.is_err() {
             host.remove();
-            if editable {
-                forms::element("feedback").set_text_content(Some(tr("Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten.")))
-            }
+            forms::element("feedback").set_text_content(Some(tr("Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten."))) ;
             return;
         }
-        let plain = if editable {
-            source.parent_element().unwrap()
-        } else {
-            source
-        };
+        let plain = source.parent_element().unwrap();
         let _ = plain.set_attribute("hidden", "");
         let _ = host.remove_attribute("hidden");
     })
