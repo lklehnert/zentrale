@@ -14,6 +14,10 @@ import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | {
+      mode: "palette";
+      value: { current: string; commands: { id: string; label: string }[] };
+    }
   | { mode: "create"; value: { workspaceId: string } }
   | { mode: "authenticate"; value: { setup: boolean } }
   | { mode: "rename"; value: { id: string; name: string } }
@@ -102,6 +106,27 @@ export function RustDialog({
   );
   const panel = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
+  const closed = useRef(false);
+  function finish(dialog: HTMLDialogElement) {
+    if (
+      dialog !== panel.current ||
+      closed.current ||
+      dialog.open ||
+      dialog.hasAttribute("data-loading") ||
+      dialog.hasAttribute("data-parent")
+    )
+      return;
+    closed.current = true;
+    if (mode !== "authenticate" && dialog.returnValue === "saved")
+      api.invalidateQueries();
+    if (trigger)
+      document.getElementById(trigger)?.focus({ preventScroll: true });
+    onClose(
+      mode === "model-choice" || mode === "review" || mode === "palette"
+        ? dialog.returnValue || undefined
+        : dialog.dataset.savedId,
+    );
+  }
   useLayoutEffect(() => {
     let active = true;
     let close: (() => void) | undefined;
@@ -155,25 +180,29 @@ export function RustDialog({
         ref={panel}
         aria-labelledby="heading"
         onSubmit={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
-        onClose={(event) => {
-          const dialog = event.currentTarget;
+        onKeyDown={(event) => {
+          event.stopPropagation();
           if (
-            dialog.open ||
-            dialog.hasAttribute("data-loading") ||
-            dialog.hasAttribute("data-parent")
-          )
-            return;
-          if (mode !== "authenticate" && dialog.returnValue === "saved")
-            api.invalidateQueries();
-          if (trigger)
-            document.getElementById(trigger)?.focus({ preventScroll: true });
-          onClose(
-            mode === "model-choice" || mode === "review"
-              ? dialog.returnValue || undefined
-              : dialog.dataset.savedId,
-          );
+            mode === "palette" &&
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === "k" &&
+            !event.altKey &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing
+          ) {
+            event.preventDefault();
+            if (!event.repeat) event.currentTarget.close();
+          }
         }}
+        onBeforeToggle={(event) => {
+          if (event.newState === "closed") {
+            const dialog = event.currentTarget;
+            // Native close fires on a later frame. Let Rust finish setting
+            // the result or opening a child before releasing this host.
+            queueMicrotask(() => finish(dialog));
+          }
+        }}
+        onClose={(event) => finish(event.currentTarget)}
       />
     </>
   );

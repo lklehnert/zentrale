@@ -266,21 +266,18 @@ export function AgentView({
       entries.push({
         id: "changes",
         label: t("Änderungen"),
-        icon: "git",
         run: () => setReview(true),
       });
     if (questionId)
       entries.push({
         id: "question",
         label: t("Offene Rückfrage"),
-        icon: "chat",
         run: () => jumpToTaskItem(`task-question-${questionId}`),
       });
     if (!readOnly && (project ? onProjectDialog : current.role === "main"))
       entries.push({
         id: "terminal",
         label: t("Terminal in der VM öffnen"),
-        icon: "terminal",
         run: () => setTerminalOpen(true),
       });
     return entries;

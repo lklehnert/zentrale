@@ -13,6 +13,7 @@ mod legacy;
 mod login;
 mod machines;
 mod models;
+mod palette;
 pub(super) mod private_chat;
 mod providers;
 mod report;
@@ -110,6 +111,8 @@ impl Workspace {
         match event {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
+            Event::Palette => self.directory(),
+            Event::QuickAction(key) => self.quick_action(&key),
             Event::Side => {
                 if self.side_scroll.max_offset().y + self.side_scroll.offset().y < px(40.) {
                     self.side_scroll.scroll_to_bottom();
@@ -485,6 +488,13 @@ impl Workspace {
         )
     }
 
+    fn select_chat(&mut self, path: &str) {
+        self.menu = false;
+        self.settings_open = false;
+        self.end_private();
+        navigate(path);
+    }
+
     fn row(&self, item: &Item, route: Route, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.private.is_none() && route == self.route;
         let path = route.path();
@@ -515,9 +525,7 @@ impl Workspace {
                     .child(item.display_name()),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = false;
-                this.end_private();
-                navigate(&path);
+                this.select_chat(&path);
                 cx.notify()
             }))
     }
@@ -582,7 +590,7 @@ impl Workspace {
             })
             .when(self.settings_open, |d| d.child(self.settings(cx)))
             .when(!self.settings_open, |d| {
-                d.child(list.child(button("Alle Unterhaltungen", false, cx, Self::directory)))
+                d.child(list.child(button("Suchen   ⌘ / Strg + K", false, cx, Self::directory)))
             })
             .child(button(
                 if self.settings_open {
@@ -1260,6 +1268,7 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         let _ = send.call1(&JsValue::NULL, &frame.to_string().into());
     });
     match mode {
+        "palette" => palette::open(value, true, |key| forms::panel().set_return_value(&key)),
         "provider" => providers::edit(forms::text(&value, "owner"), &value["initial"]),
         "review" => review::open(
             forms::text(&value, "agentId"),

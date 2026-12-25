@@ -20,6 +20,8 @@ pub enum Event {
     Message(String),
     Submit(bool),
     Command(String),
+    Palette,
+    QuickAction(String),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),
@@ -229,6 +231,33 @@ impl Browser {
         let hash = notify.clone();
         let change = Closure::<dyn Fn()>::new(move || hash(Event::Route));
         window().set_onhashchange(Some(change.into_js_value().unchecked_ref()));
+        let palette = notify.clone();
+        let shortcut = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
+            if (e.ctrl_key() || e.meta_key())
+                && !e.shift_key()
+                && !e.alt_key()
+                && !e.is_composing()
+                && e.key().eq_ignore_ascii_case("k")
+            {
+                e.prevent_default();
+                if e.repeat() {
+                    return;
+                }
+                let doc = window().document().unwrap();
+                if doc.get_element_by_id("palette-search").is_some() {
+                    crate::forms::close()
+                } else if doc
+                    .query_selector("dialog[open],dialog[data-loading]")
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    palette(Event::Palette)
+                }
+            }
+        });
+        let _ = window()
+            .add_event_listener_with_callback("keydown", shortcut.into_js_value().unchecked_ref());
         let keys = notify.clone();
         let key = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
             if e.key() == "Enter" && !e.shift_key() && !e.is_composing() {

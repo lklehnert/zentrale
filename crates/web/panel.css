@@ -228,3 +228,18 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel textarea[name="yaml"] {font:14px/1.5 monospace; overflow: auto;}
 #panel:has(.code-editor) footer {position: sticky; bottom: 0; background-color: inherit;}
 #panel .code-editor:has([aria-invalid=true]) {border-color:#c33436;}
+
+#panel:has(#palette-search) {
+  width: min(590px, calc(100vw - 24px));
+  padding: clamp(14px, 3vw, 24px);
+}
+#panel #results {overflow-y:auto; max-height:min(44dvh, 360px); overscroll-behavior:contain}
+#results strong {display:block; padding: 12px 10px 4px; font-size:12px; opacity:.72}
+#panel #results button[role=option] {
+  display:flex; text-align:left; width:100%; align-items:center;
+  gap:12px; justify-content:space-between; border:0; background:transparent
+}
+#results :is(span, small) {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+#results small {max-width:40%; opacity:.75; flex-shrink:0}
+#panel #results [role=option]:hover {background:#8096901c}
+#panel #results [role=option][data-focused] {background:#007c6326; box-shadow:inset 3px 0 #008269}

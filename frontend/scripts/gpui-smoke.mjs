@@ -99,7 +99,15 @@ try {
       id: "m",
       content: "Before migration",
     });
-    await page.goto("/#/chats/reviewer");
+    await page.keyboard.press("Control+k");
+    const finder = page.getByRole("textbox", {
+      name: "Aktionen und Unterhaltungen suchen",
+    });
+    await expect(finder).toBeFocused();
+    await finder.fill("reviewer");
+    await expect(page.getByRole("option", { name: /reviewer/ })).toBeVisible();
+    await finder.press("Enter");
+    await expect(page).toHaveURL(/#\/chats\/reviewer$/);
     const log = page.getByRole("list", { name: "Freigabeprüfungen" });
     const entries = log.locator(":scope > li");
     await expect(entries).toHaveCount(2);
@@ -116,8 +124,14 @@ try {
     await page.goto("/#/chats/legacy-chat");
     const composer = page.getByRole("textbox", { name: "Nachricht" });
     await expect(composer).toBeVisible({ timeout: 30000 });
-    await composer.fill("/activity");
-    await composer.press("Enter");
+    await composer.fill("Unsent draft");
+    await composer.press("Meta+k");
+    await finder.fill("/activity");
+    await expect(
+      page.getByRole("option", { name: /\/activity/ }),
+    ).toBeVisible();
+    await finder.press("Enter");
+    await expect(composer).toHaveValue("Unsent draft");
     const activity = page.getByRole("dialog");
     await expect(activity).toContainText("echo imported-command");
     await expect(activity).toContainText("imported-result");

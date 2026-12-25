@@ -7,6 +7,13 @@ use std::cell::RefCell;
 const CREATE: &str = "mutation($workspaceId:String,$name:String,$choice:ModelChoiceInput,$githubUrl:String,$separateWorktree:Boolean){
     createConversation(workspaceId:$workspaceId,name:$name,choice:$choice,githubUrl:$githubUrl,separateWorktree:$separateWorktree){id projectId}}";
 
+pub(super) fn writable(w: &Value) -> bool {
+    valid_id(text(w, "id"))
+        && w["archived"] != true
+        && w["permission"] != "reader"
+        && w["operation"]["active"] != true
+}
+
 pub(super) fn open(preferred: Value, classic: bool) {
     forms::load(
         "{projects(limit:500){id name archived permission operation{active}}}",
@@ -14,12 +21,7 @@ pub(super) fn open(preferred: Value, classic: bool) {
         move |data| {
             let mut options = rows(&data, "projects")
                 .iter()
-                .filter(|w| {
-                    valid_id(text(w, "id"))
-                        && w["archived"] != true
-                        && w["permission"] != "reader"
-                        && w["operation"]["active"] != true
-                })
+                .filter(|w| writable(w))
                 .map(|w| (text(w, "name").to_owned(), w["id"].clone()))
                 .collect::<Vec<_>>();
             let mut form = Form::new(

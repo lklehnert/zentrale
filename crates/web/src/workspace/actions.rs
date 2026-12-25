@@ -258,31 +258,4 @@ impl Workspace {
             forms::account::edit_identity(form);
         })
     }
-
-    pub(super) fn directory(&mut self) {
-        load(
-            "{conversationDirectory{id name projectName}}",
-            json!({}),
-            |data| {
-                let items = rows(&data, "conversationDirectory");
-                if items.is_empty() {
-                    inspect("Unterhaltungen", "Keine Unterhaltungen vorhanden.");
-                    return;
-                }
-                let options = items.iter().map(|item| {
-                    let project = text(item, "projectName");
-                    let name = text(item, "name");
-                    let label = if project.is_empty() {
-                        name.to_owned()
-                    } else {
-                        format!("{project} · {name}")
-                    };
-                    (label, item.clone())
-                });
-                Form::new("Alle Unterhaltungen", "Öffnen", "", json!({}))
-                    .select("agent", "Unterhaltung", options, &Value::Null)
-                    .show(|d| open(text(&d["agent"], "id")));
-            },
-        );
-    }
 }

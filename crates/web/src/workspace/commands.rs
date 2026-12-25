@@ -109,6 +109,42 @@ impl Workspace {
         commands
     }
 
+    fn quick_actions(&self) -> Vec<Command> {
+        let mut options = self.choices();
+        options.push(Command("new-chat", "Neue Unterhaltung", Self::new_chat));
+        if self.private.is_none() {
+            options.push(Command("private", "Privater Chat", Self::start_private));
+        }
+        options
+    }
+
+    pub(super) fn directory(&mut self) {
+        let actions: Vec<_> = self
+            .quick_actions()
+            .into_iter()
+            .map(|Command(id, label, _)| json!({"id":id,"label":label}))
+            .collect();
+        let notify = self.web.notify.clone().unwrap();
+        palette::open(json!({"commands":actions}), false, move |key| {
+            notify(Event::QuickAction(key))
+        });
+    }
+
+    pub(super) fn quick_action(&mut self, key: &str) {
+        if key.starts_with("#/") {
+            self.select_chat(key);
+            return;
+        }
+        // Re-evaluate the live permissions. Unlike slash completion, a
+        // shortcut must not clear an unrelated draft.
+        if let Some(Command(_, _, run)) = self.quick_actions().into_iter().find(|c| c.0 == key) {
+            self.menu = false;
+            self.actions = false;
+            self.error = None;
+            run(self)
+        }
+    }
+
     pub(super) fn commands(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut menu = div()
             .id("commands")

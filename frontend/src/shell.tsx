@@ -420,6 +420,7 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
       if (
         (event.metaKey || event.ctrlKey) &&
         !event.altKey &&
+        !event.isComposing &&
         !event.shiftKey &&
         event.key.toLowerCase() === "k"
       ) {
@@ -590,7 +591,6 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
             {
               id: "new-agent",
               label: t("Neuer Agent"),
-              icon: "plus",
               run: () => {
                 setMenuOpen(false);
                 setCompose({
@@ -601,7 +601,6 @@ export function ApplicationShell({ children }: { children: ReactNode }) {
             {
               id: "new-chat",
               label: t("Neue Unterhaltung"),
-              icon: "compose",
               run: () => {
                 location.hash = newChatHref;
                 setMenuOpen(false);
