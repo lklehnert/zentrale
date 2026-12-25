@@ -237,13 +237,14 @@ impl Workspace {
     pub(super) fn identity(&mut self) {
         load("{commitIdentity{name email}}", json!({}), |data| {
             Form::new(
-                "Git-Identität",
+                "Git-Identität und Verbindungen",
                 "Speichern",
                 "mutation($identity:CommitIdentityInput!){setCommitIdentity(input:$identity)}",
                 json!({}),
             )
             .identity(&data["commitIdentity"])
             .secondary("Git-Verbindungen", git::settings)
+            .secondary("Hugging Face", || huggingface::open(""))
             .save()
         })
     }

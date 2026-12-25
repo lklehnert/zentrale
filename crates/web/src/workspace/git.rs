@@ -122,7 +122,7 @@ impl Target {
                 form = form.secondary("Git-Verbindungen verwalten", settings)
             }
             if accounts.is_empty() {
-                form.note("Kein verbundenes Konto. Unter Einstellungen → Git-Identität kannst du ein Konto verbinden.").show(move|_|self.clone().edit(None,""));
+                form.note("Kein verbundenes Konto. Unter Einstellungen → Verbindungen kannst du ein Konto verbinden.").show(move|_|self.clone().edit(None,""));
             } else {
                 form.choose("Konto", accounts, move |id| self.clone().search(id))
             }
@@ -332,7 +332,7 @@ fn configure(account: Value) {
         )
     });
 }
-fn callback() -> String {
+pub(super) fn callback() -> String {
     format!(
         "{}/oauth/callback",
         window().location().origin().unwrap_or_default()

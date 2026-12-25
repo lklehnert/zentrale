@@ -140,7 +140,7 @@ impl Form {
         self
     }
 
-    pub fn button(parent: &Element, label: &str, action: impl Fn() + 'static) {
+    pub fn button(parent: &Element, label: &str, action: impl Fn() + 'static) -> HtmlButtonElement {
         let button: HtmlButtonElement = append(parent, "button", label).unchecked_into();
         button.set_type("button");
         let click = Closure::<dyn Fn()>::new(move || {
@@ -152,6 +152,7 @@ impl Form {
             }
         });
         button.set_onclick(Some(click.into_js_value().unchecked_ref()));
+        button
     }
 
     // A check submits the same validated draft as a save. Only a committed

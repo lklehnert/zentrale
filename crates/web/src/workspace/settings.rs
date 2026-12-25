@@ -33,7 +33,7 @@ impl Workspace {
             .overflow_y_scroll()
             .gap_1()
             .child(section("Persönlich"))
-            .child(button("Git-Identität", false, cx, Self::identity))
+            .child(button("Verbindungen", false, cx, Self::identity))
             .child(button("Erinnerungen", false, cx, |_| memory()))
             .child(button("SSH-Schlüssel", false, cx, |_| keys(true)))
             .child(button("Maschinen und Pools", false, cx, |this| {
@@ -117,7 +117,7 @@ pub(super) fn memory() {
                     Form::button(&row, name, move || {
                         forms::close();
                         edit_memory(revision, &item, delete)
-                    })
+                    });
                 }
             }
             form.toggle(enabled, |_| memory());

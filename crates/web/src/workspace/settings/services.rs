@@ -66,7 +66,7 @@ pub(in crate::workspace) fn documents(offset: usize) {
                     .note(&name)
                     .on_dismiss(move || documents(offset))
                     .show(move |_| documents(back))
-                })
+                });
             }
             if offset > 0 {
                 form = form.secondary(label("Zurück", "Back"), move || documents(offset - PAGE));

@@ -5,6 +5,7 @@ mod editor;
 mod export;
 mod files;
 mod git;
+mod huggingface;
 mod machines;
 mod models;
 pub(super) mod private_chat;
@@ -1209,6 +1210,10 @@ pub fn open_panel(mode: &str, data: &str) -> Result<(), JsValue> {
             forms::text(&value, "projectId"),
             "main",
         ),
+        "hf-token" => huggingface::open("token"),
+        "hf-oauth" => huggingface::open("oauth"),
+        "hf-configure" => huggingface::open("configure"),
+        "hf-disconnect" => huggingface::disconnect(),
         "humanizer" => models::humanizer(),
         "web" => settings::web_search(),
         "private" => models::private_settings(),

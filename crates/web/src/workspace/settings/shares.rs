@@ -78,7 +78,7 @@ fn list(data: Value) {
             .note(text(&s, "name"))
             .on_dismiss(shares)
             .show(|_| shares())
-        })
+        });
     }
     form.save()
 }

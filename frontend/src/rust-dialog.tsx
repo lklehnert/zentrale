@@ -13,6 +13,10 @@ type Dialog =
   | { mode: "user" | "grants"; value: User }
   | {
       mode:
+        | "hf-token"
+        | "hf-oauth"
+        | "hf-configure"
+        | "hf-disconnect"
         | "humanizer"
         | "shares"
         | "vpn"

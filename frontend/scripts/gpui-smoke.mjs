@@ -491,6 +491,44 @@ try {
   expect(scope.global).toEqual([]);
   expect(scope.machines).toEqual([{ gpuDevices: ["0000:01:0d.2"] }]);
 
+  // Check OAuth configuration against this account's real encrypted store.
+  // Never start the external login or send any credentials to a provider.
+  await click(120, 196);
+  await page.getByRole("button", { name: "Hugging Face", exact: true }).click();
+  await page.getByRole("tab", { name: "Browser-Anmeldung" }).click();
+  const client = page.getByLabel("Hugging-Face-OAuth-Client-ID");
+  await client.fill("local-browser-client");
+  const isPublic = page.getByLabel("Öffentliche OAuth-App ohne Client-Secret");
+  await isPublic.uncheck();
+  const secret = page.getByLabel("Hugging-Face-OAuth-Client-Secret");
+  await secret.fill("discard-before-save");
+  await isPublic.check();
+  await expect(secret).toBeHidden();
+  await isPublic.uncheck();
+  await expect(secret).toHaveValue("");
+  await isPublic.check();
+  await page.getByRole("button", { name: "OAuth-App speichern" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mit Hugging Face anmelden" }),
+  ).toBeEnabled();
+  expect(
+    (
+      await graphql(
+        "{huggingFaceConnection{oauthClientId oauthConfidential connected}}",
+      )
+    ).huggingFaceConnection,
+  ).toEqual({
+    oauthClientId: "local-browser-client",
+    oauthConfidential: false,
+    connected: false,
+  });
+  await client.clear();
+  await page.getByRole("button", { name: "OAuth-App speichern" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mit Hugging Face anmelden" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+
   // Set up an account, change its label without reading back the key, then
   // select the local model for private sessions only. No inference is run.
   await page.mouse.move(110, 391);
