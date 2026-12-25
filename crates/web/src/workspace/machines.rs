@@ -29,15 +29,15 @@ impl Workspace {
         .to_owned();
         load(TARGETS, json!({"personal":personal}), move |data| {
             let mut options = vec![
-                ("Maschine hinzufügen".into(), json!({"kind":"machine"})),
-                ("Pool hinzufügen".into(), json!({"kind":"pool"})),
+                (tr("Maschine hinzufügen").into(), json!({"kind":"machine"})),
+                (tr("Pool hinzufügen").into(), json!({"kind":"pool"})),
                 (
                     "SSH-Hostschlüssel verwalten".into(),
                     json!({"kind":"trust"}),
                 ),
             ];
             for (list, kind, label) in [
-                ("machines", "machine", "Maschine"),
+                ("machines", "machine", tr("Maschine")),
                 ("pools", "pool", "Pool"),
             ] {
                 options.extend(rows(&data, list).iter().map(|v| {
@@ -48,59 +48,63 @@ impl Workspace {
                 }));
             }
             let title = if personal {
-                "Meine Maschinen und Pools"
+                tr("Meine Maschinen und Pools")
             } else {
-                "Globale Maschinen und Pools"
+                tr("Globale Maschinen und Pools")
             };
-            Form::new(title, "Weiter", "", json!({})).choose("Ziel", options, move |mut entry| {
-                let v = entry["item"].take();
-                let kind = text(&entry, "kind").to_owned();
-                if kind == "trust" {
-                    return keys::open(personal, true);
-                }
-                if v.is_null() {
-                    return if kind == "pool" {
-                        pool("", personal)
-                    } else {
-                        machine(&data, &owner, json!({}))
-                    };
-                }
-                let key = rows(&data, "sshKeys")
-                    .iter()
-                    .find(|k| k["id"] == v["keyId"]);
-                let mut form =
-                    Form::new(text(&v, "name"), "Weiter", "", json!({})).note(text(&v, "id"));
-                if let Some(key) = key {
-                    form = form.note(text(key, "publicKey"))
-                }
-                let (owner, data) = (owner.clone(), data.clone());
-                form.choose(
-                    "Aktion",
-                    pick(&[
-                        ("Bearbeiten", "edit"),
-                        ("Verbindung testen", "test"),
-                        ("Löschen", "delete"),
-                    ]),
-                    move |op| {
-                        let id = text(&v, "id");
-                        match op.as_str() {
-                            Some("delete") => remove(&kind, &v),
-                            Some("test") if kind == "pool" => probe_pool(id, owner.clone()),
-                            Some("test") => probe(id, owner.clone()),
-                            _ if kind == "pool" => pool(id, personal),
-                            _ => machine(&data, &owner, v.clone()),
-                        }
-                    },
-                )
-            });
+            Form::new(title, tr("Weiter"), "", json!({})).choose(
+                "Ziel",
+                options,
+                move |mut entry| {
+                    let v = entry["item"].take();
+                    let kind = text(&entry, "kind").to_owned();
+                    if kind == "trust" {
+                        return keys::open(personal, true);
+                    }
+                    if v.is_null() {
+                        return if kind == "pool" {
+                            pool("", personal)
+                        } else {
+                            machine(&data, &owner, json!({}))
+                        };
+                    }
+                    let key = rows(&data, "sshKeys")
+                        .iter()
+                        .find(|k| k["id"] == v["keyId"]);
+                    let mut form = Form::new(text(&v, "name"), tr("Weiter"), "", json!({}))
+                        .note(text(&v, "id"));
+                    if let Some(key) = key {
+                        form = form.note(text(key, "publicKey"))
+                    }
+                    let (owner, data) = (owner.clone(), data.clone());
+                    form.choose(
+                        tr("Aktion"),
+                        pick(&[
+                            (tr("Bearbeiten"), "edit"),
+                            (tr("Verbindung testen"), "test"),
+                            (tr("Löschen"), "delete"),
+                        ]),
+                        move |op| {
+                            let id = text(&v, "id");
+                            match op.as_str() {
+                                Some("delete") => remove(&kind, &v),
+                                Some("test") if kind == "pool" => probe_pool(id, owner.clone()),
+                                Some("test") => probe(id, owner.clone()),
+                                _ if kind == "pool" => pool(id, personal),
+                                _ => machine(&data, &owner, v.clone()),
+                            }
+                        },
+                    )
+                },
+            );
         })
     }
 }
 
 pub(super) fn remove(kind: &str, v: &Value) {
     Form::new(
-        "Eintrag löschen?",
-        "Endgültig löschen",
+        tr("Eintrag löschen?"),
+        tr("Endgültig löschen"),
         "mutation($kind:String!,$id:String!){deleteResource(kind:$kind,id:$id)}",
         json!({"kind":kind,"id":v["id"]}),
     )
@@ -122,10 +126,7 @@ pub(super) fn configure(owner: &str, id: &str) {
             {
                 record.clone()
             } else {
-                return inspect(
-                    "SSH",
-                    crate::browser::label("Maschine nicht gefunden.", "Machine not found."),
-                );
+                return inspect("SSH", tr("Maschine nicht gefunden."));
             };
             machine(&data, &owner, initial)
         },
@@ -133,24 +134,22 @@ pub(super) fn configure(owner: &str, id: &str) {
 }
 
 pub(super) fn pool(id: &str, personal: bool) {
-    use crate::browser::{label as tr, post};
+    use crate::browser::post;
     use forms::{Submitted, append, element};
     use web_sys::{Element, HtmlElement};
 
     const SAVE: &str = "mutation($yaml:String!,$poolId:String,$personal:Boolean!){savePool(yaml:$yaml,poolId:$poolId,personal:$personal){id}}";
     let mut args = json!({"personal":personal});
     let title = if id.is_empty() {
-        tr("Pool-Konfiguration", "Pool configuration")
+        tr("Pool-Konfiguration")
     } else {
         args["poolId"] = json!(id);
-        tr("Pool bearbeiten", "Edit pool")
+        tr("Pool bearbeiten")
     };
     let edit = move |yaml: &str| {
-        let form = Form::new(title,tr("Speichern","Save"),SAVE,args)
-            .note(tr("Zentrale verwaltet den SSH-Schlüssel. Hostschlüssel und CAs gehören unter known_hosts.",
-                     "Zentrale manages the SSH key. Add host keys and CAs under known_hosts."))
-            .note(tr("workspace_root muss auf allen Maschinen dieselbe dauerhafte Freigabe bezeichnen. Bei gemeinsamem Home ist ein Pfad unter ~/ möglich.",
-                     "workspace_root must refer to the same persistent storage on all machines. With a shared home you can use a path below ~/."))
+        let form = Form::new(title,tr("Speichern"),SAVE,args)
+            .note(tr("Zentrale verwaltet den SSH-Schlüssel. Hostschlüssel und CAs gehören unter known_hosts."))
+            .note(tr("workspace_root muss auf allen Maschinen dieselbe dauerhafte Freigabe bezeichnen. Bei gemeinsamem Home ist ein Pfad unter ~/ möglich."))
             .multiline("yaml","YAML",yaml);
         let source: Element = form.control("yaml");
         let input = || {
@@ -180,7 +179,7 @@ pub(super) fn pool(id: &str, personal: bool) {
         form.execute(
             move |args, _| async move {
                 let result = if text(&args, "yaml").trim().is_empty() {
-                    Err(tr("Bitte YAML eingeben.", "Please enter YAML.").into())
+                    Err(tr("Bitte YAML eingeben.").into())
                 } else {
                     post(SAVE, args).await
                 };
@@ -242,12 +241,12 @@ fn probe_pool(id: &str, owner: String) {
             {
                 "OK"
             } else {
-                "Fehler"
+                tr("Fehler")
             };
             (format!("{} · {status}", text(m, "name")), m.clone())
         });
-        Form::new("Pool-Verbindungen", "Details", "", json!({})).choose(
-            "Maschine",
+        Form::new(tr("Pool-Verbindungen"), "Details", "", json!({})).choose(
+            tr("Maschine"),
             options,
             move |m| result(text(&m, "machineId").to_owned(), owner.clone(), &m),
         )
@@ -269,11 +268,11 @@ fn result(id: String, owner: String, check: &Value) {
     }
     let sandbox = &check["sandbox"];
     let title = if check["connected"] == true {
-        "SSH verbunden"
+        tr("SSH verbunden")
     } else {
-        "Keine SSH-Verbindung"
+        tr("Keine SSH-Verbindung")
     };
-    Form::new(title, "Schließen", "", json!({}))
+    Form::new(title, tr("Schließen"), "", json!({}))
         .note(text(check, "error"))
         .note(text(sandbox, "mode"))
         .note(text(sandbox, "level"))
@@ -282,38 +281,31 @@ fn result(id: String, owner: String, check: &Value) {
 }
 
 pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
-    use crate::browser::label;
     let (title, mutation, args) = if !text(k, "repositorySourceId").is_empty() {
-        (label("Git-Host-Schlüssel prüfen","Review Git host key"),
+        (tr("Git-Host-Schlüssel prüfen"),
         "mutation($sourceId:String!,$host:String!,$publicKey:String!,$previousFingerprint:String!){
         trustRepositoryHostKey(sourceId:$sourceId,host:$host,publicKey:$publicKey,previousFingerprint:$previousFingerprint)}",
         json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}))
     } else {
         (
-            label("Host-Schlüssel prüfen", "Review host key"),
+            tr("Host-Schlüssel prüfen"),
             keys::TRUST,
             json!({"publicKey":k["publicKey"],"trust":"trust","personal":!text(k,"ownerId").is_empty()}),
         )
     };
     let mut form = Form::new(
         title,
-        label(
-            "Schlüssel vertrauen und erneut verbinden",
-            "Trust key and reconnect",
-        ),
+        tr("Schlüssel vertrauen und erneut verbinden"),
         mutation,
         args,
     )
     .note(text(k, "host"));
     let previous = text(k, "previousFingerprint");
     if !previous.is_empty() {
-        form = form
-            .note(label("Bisheriger Fingerabdruck", "Previous fingerprint"))
-            .note(previous);
+        form = form.note(tr("Bisheriger Fingerabdruck")).note(previous);
     }
-    form.note(label(
+    form.note(tr(
         "Vergleiche den neuen Fingerabdruck mit einer vertrauenswürdigen Quelle.",
-        "Check the new fingerprint against a trusted source.",
     ))
     .note(text(k, "fingerprint"))
     .note(text(k, "publicKey"))

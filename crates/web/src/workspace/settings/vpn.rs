@@ -9,10 +9,10 @@ const CHANGE: &str = "mutation($action:String!,$profile:String){configureVpn(act
 const LIMIT: usize = 16 * 1024;
 
 fn probe() -> &'static str {
-    label("Verbindung testen", "Test connection")
+    tr("Verbindung testen")
 }
 fn enable() -> &'static str {
-    label("VPN aktivieren", "Enable VPN")
+    tr("VPN aktivieren")
 }
 
 pub(in crate::workspace) fn vpn() {
@@ -25,40 +25,24 @@ pub(in crate::workspace) fn vpn() {
             let stored = s["configured"] == true;
             let state = text(s, "state");
             let status = match state {
-                "active" => label("Tunnel aktiv", "Tunnel active"),
-                "off" => label(
-                    "VPN aus · direkte Verbindung",
-                    "VPN off · direct connection",
-                ),
-                "legacy" => label(
-                    "Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen.",
-                    "An external profile is active. Remove the profile mount to manage it here.",
-                ),
-                "blocked" => label(
-                    "Verkehr gesperrt. VPN erneut aktivieren oder deaktivieren.",
-                    "Traffic blocked. Reactivate the tunnel or disable the VPN.",
-                ),
-                _ => label(
-                    "Die VPN-Steuerung ist nicht verfügbar.",
-                    "VPN controls are unavailable.",
-                ),
+                "active" => tr("Tunnel aktiv"),
+                "off" => tr("VPN aus · direkte Verbindung"),
+                "legacy" => tr("Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen."),
+                "blocked" => tr("Verkehr gesperrt. VPN erneut aktivieren oder deaktivieren."),
+                _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
             };
-            let mut form=Form::new("WireGuard",label("Status aktualisieren","Refresh status"),"",json!({}))
-            .note(label("Gilt für die gesamte Zentrale und lokale VMs. Fernmaschinen nutzen ihr eigenes Netzwerk. Explizite Ausnahmen für SSO und Freigaben bleiben direkt erreichbar.",
-            "Applies to Zentrale and local VMs. Remote machines use their own network. Explicit SSO and share exceptions remain direct."));
+            let mut form=Form::new("WireGuard",tr("Status aktualisieren"),"",json!({}))
+            .note(tr("Gilt für die gesamte Zentrale und lokale VMs. Fernmaschinen nutzen ihr eigenes Netzwerk. Explizite Ausnahmen für SSO und Freigaben bleiben direkt erreichbar."));
             append(&form.controls, "strong", status);
             for (key, name) in [
-                ("endpoint", label("Endpunkt", "Endpoint")),
-                ("addresses", label("Tunneladressen", "Tunnel addresses")),
+                ("endpoint", tr("Endpunkt")),
+                ("addresses", tr("Tunneladressen")),
                 ("dns", "DNS"),
-                (
-                    "lastHandshake",
-                    label("Letzter Handshake", "Last handshake"),
-                ),
+                ("lastHandshake", tr("Letzter Handshake")),
             ] {
                 let value = text(s, key);
                 if key == "lastHandshake" && active && value.is_empty() {
-                    form = form.note(label("Noch kein Handshake", "No handshake yet"))
+                    form = form.note(tr("Noch kein Handshake"))
                 } else if !value.is_empty() {
                     form = form.note(&format!("{name} · {value}"))
                 }
@@ -66,9 +50,9 @@ pub(in crate::workspace) fn vpn() {
             if s["available"] == true {
                 form = form.secondary(
                     if stored {
-                        label("Profil wechseln", "Replace profile")
+                        tr("Profil wechseln")
                     } else {
-                        label("Profil importieren", "Import profile")
+                        tr("Profil importieren")
                     },
                     move || import(active),
                 );
@@ -88,34 +72,26 @@ pub(in crate::workspace) fn vpn() {
 
 fn title(action: &str) -> &'static str {
     match action {
-        "disable" => label("VPN deaktivieren", "Disable VPN"),
-        "delete" => label("Profil löschen", "Delete profile"),
+        "disable" => tr("VPN deaktivieren"),
+        "delete" => tr("Profil löschen"),
         "probe" => probe(),
         _ => enable(),
     }
 }
 
 fn warning() -> &'static str {
-    label(
+    tr(
         "Der Tunnel schützt den ausgehenden Verkehr und sperrt ihn bei Ausfall. Prüfe vorher die Erreichbarkeit von SSH und SSO.",
-        "The tunnel blocks outbound traffic on failure. Check access to SSH and SSO first.",
     )
 }
 
 fn confirm(action: &'static str) {
     let info = match action {
-        "disable" => label(
+        "disable" => tr(
             "Zentrale und lokale VMs verbinden sich anschließend direkt. Der Schutz bei Tunnelausfall endet sofort.",
-            "Zentrale and local VMs will connect directly. The kill switch will turn off immediately.",
         ),
-        "delete" => label(
-            "Das gespeicherte Profil und seine Schlüssel werden gelöscht.",
-            "This deletes the saved profile and its keys.",
-        ),
-        "probe" => label(
-            "Gespeichertes Profil prüfen. Die Einstellungen bleiben unverändert.",
-            "Test the saved profile without changing settings.",
-        ),
+        "delete" => tr("Das gespeicherte Profil und seine Schlüssel werden gelöscht."),
+        "probe" => tr("Gespeichertes Profil prüfen. Die Einstellungen bleiben unverändert."),
         _ => warning(),
     };
     Form::new(title(action), title(action), CHANGE, json!({}))
@@ -130,27 +106,22 @@ async fn change(action: &str, profile: Option<String>) -> Result<Submitted, Stri
         args["profile"] = Value::String(value)
     }
     let result = post(CHANGE, args).await.map_err(|e| match e.as_str() {
-        "invalid WireGuard profile" => label(
-            "Ungültiges Profil. Prüfe Schlüssel, Adressen, DNS und Endpunkt.",
-            "Invalid profile. Check keys, addresses, DNS and endpoint.",
-        )
-        .to_owned(),
-        "WireGuard handshake timed out" => label(
-            "Der VPN-Server hat nicht rechtzeitig geantwortet. Prüfe Endpunkt und Schlüssel.",
-            "The VPN server timed out. Check the endpoint and keys.",
-        )
-        .to_owned(),
-        "WireGuard network configuration failed" => label(
-            "Prüfe WireGuard, nftables und Container-Rechte.",
-            "Check WireGuard, nftables and container permissions.",
-        )
-        .to_owned(),
+        "invalid WireGuard profile" => {
+            tr("Ungültiges Profil. Prüfe Schlüssel, Adressen, DNS und Endpunkt.").to_owned()
+        }
+        "WireGuard handshake timed out" => {
+            tr("Der VPN-Server hat nicht rechtzeitig geantwortet. Prüfe Endpunkt und Schlüssel.")
+                .to_owned()
+        }
+        "WireGuard network configuration failed" => {
+            tr("Prüfe WireGuard, nftables und Container-Rechte.").to_owned()
+        }
         _ => e,
     })?;
     if action == "probe" {
         Ok(Submitted::Status(format!(
             "{} · {}",
-            label("Handshake erfolgreich", "Handshake successful"),
+            tr("Handshake erfolgreich"),
             text(&result["configureVpn"], "endpoint")
         )))
     } else {
@@ -167,16 +138,11 @@ enum Profile {
 }
 
 fn import(active: bool) {
-    let form=Form::new(label("WireGuard-Profil importieren","Import WireGuard profile"),if active {label("VPN wechseln","Switch VPN")}else{enable()},CHANGE,json!({}))
-        .note(label("Ein Peer mit numerischem Endpunkt, DNS und Standardroute. Gespeicherte Profile werden verschlüsselt.",
-        "Include one peer with a numeric endpoint, DNS and a default route. Stored profiles are encrypted."))
+    let form=Form::new(tr("WireGuard-Profil importieren"),if active {tr("VPN wechseln")}else{enable()},CHANGE,json!({}))
+        .note(tr("Ein Peer mit numerischem Endpunkt, DNS und Standardroute. Gespeicherte Profile werden verschlüsselt."))
         .note(warning()).on_dismiss(vpn);
     let picker: HtmlInputElement = append(
-        &append(
-            &form.controls,
-            "label",
-            label("WireGuard-Datei", "WireGuard file"),
-        ),
+        &append(&form.controls, "label", tr("WireGuard-Datei")),
         "input",
         "",
     )
@@ -184,11 +150,7 @@ fn import(active: bool) {
     picker.set_type("file");
     picker.set_accept(".conf,text/plain");
     let paste: HtmlTextAreaElement = append(
-        &append(
-            &form.controls,
-            "label",
-            label("Profiltext einfügen", "Paste profile text"),
-        ),
+        &append(&form.controls, "label", tr("Profiltext einfügen")),
         "textarea",
         "",
     )
@@ -209,18 +171,13 @@ fn import(active: bool) {
             let valid = (1..=LIMIT).contains(&size);
             profile.replace(valid.then_some(source));
             paste.set_placeholder(if valid {
-                label(
-                    "Profil eingelesen · Schlüssel verborgen",
-                    "Profile loaded · keys hidden",
-                )
+                tr("Profil eingelesen · Schlüssel verborgen")
             } else {
                 "[Interface] …"
             });
             if size > LIMIT {
-                forms::element("problem").set_text_content(Some(label(
-                    "Das Profil darf höchstens 16 KiB groß sein.",
-                    "Maximum profile size is 16 KiB.",
-                )))
+                forms::element("problem")
+                    .set_text_content(Some(tr("Das Profil darf höchstens 16 KiB groß sein.")))
             }
         })
     };
@@ -246,16 +203,13 @@ fn import(active: bool) {
     actions.set_class_name("actions");
     Form::action(&actions, probe(), "probe");
     if !active {
-        Form::action(&actions, label("Nur speichern", "Save only"), "save");
+        Form::action(&actions, tr("Nur speichern"), "save");
     }
     form.execute(
         move |_, action| {
             let source = profile.borrow().clone();
             async move {
-                let invalid = label(
-                    "Bitte ein Profil bis 16 KiB auswählen.",
-                    "Select a profile of up to 16 KiB.",
-                );
+                let invalid = tr("Bitte ein Profil bis 16 KiB auswählen.");
                 let data = match source.ok_or(invalid)? {
                     Profile::File(file) => JsFuture::from(file.text())
                         .await

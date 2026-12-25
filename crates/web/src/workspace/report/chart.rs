@@ -16,7 +16,7 @@ impl Report {
     fn controls(self: &Rc<Self>, root: &Element) {
         let controls = append(root, "div", "");
         controls.set_class_name("filters");
-        for (cost, caption) in [(false, "Tokens"), (true, tr("Kosten", "Cost"))] {
+        for (cost, caption) in [(false, "Tokens"), (true, tr("Kosten"))] {
             let b = button(&controls, caption);
             attr(
                 &b,
@@ -39,13 +39,11 @@ impl Report {
             b.set_onclick(Some(click.into_js_value().unchecked_ref()));
         }
         let group: HtmlSelectElement =
-            field(&controls, tr("Aufschlüsselung", "Breakdown"), "select").unchecked_into();
-        for (key, label) in KEYS.iter().zip([
-            tr("Benutzer", "User"),
-            tr("Projekt", "Project"),
-            tr("Modell", "Model"),
-            "Provider",
-        ]) {
+            field(&controls, tr("Aufschlüsselung"), "select").unchecked_into();
+        for (key, label) in
+            KEYS.iter()
+                .zip([tr("Benutzer"), tr("Projekt"), tr("Modell"), "Provider"])
+        {
             option(&group, key, label)
         }
         group.set_selected_index(self.group.get() as i32);
@@ -73,7 +71,7 @@ impl Report {
 
     pub(super) fn chart(self: &Rc<Self>, data: &Value, items: &[&Value]) {
         let root = append(&self.content, "section", "");
-        attr(&root, "aria-label", tr("Verbrauch pro Tag", "Daily usage"));
+        attr(&root, "aria-label", tr("Verbrauch pro Tag"));
         self.controls(&root);
         let key = KEYS[self.group.get()];
         let days = self.days.borrow();
@@ -160,7 +158,7 @@ impl Report {
         }
         if !series.is_empty() {
             let legend = append(&root, "ul", "");
-            attr(&legend, "aria-label", tr("Legende", "Legend"));
+            attr(&legend, "aria-label", tr("Legende"));
             for (j, (_, caption)) in series.iter().enumerate() {
                 style(
                     &append(&legend, "li", caption),
@@ -201,7 +199,7 @@ fn tooltip(
             style(&append(&groups, "dt", label), &format!("--series:{color}"));
             append(&groups, "dd", amount);
         }
-        append(&tip, "strong", &format!("{} {total}", tr("Summe", "Total")));
+        append(&tip, "strong", &format!("{} {total}", tr("Summe")));
         let bar = target.get_bounding_client_rect();
         let container = root.get_bounding_client_rect();
         let left = (bar.x() - container.x() + bar.width() / 2. - tip.client_width() as f64 / 2.)

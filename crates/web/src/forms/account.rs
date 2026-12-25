@@ -23,24 +23,23 @@ fn identity(form: Form, saved: &Value) -> Form {
     let form = form
         .note(label(
             "Agenten verwenden diesen Namen und diese E-Mail-Adresse für Git-Commits.",
-            "Agents use this name and email address for Git commits.",
         ))
         .field(
             "identity.name",
-            label("Name für Commits", "Commit name"),
+            label("Name für Commits"),
             "text",
             text(saved, "name"),
         )
         .field(
             "identity.email",
-            label("E-Mail für Commits", "Commit email"),
+            label("E-Mail für Commits"),
             "email",
             text(saved, "email"),
         );
     let name = field("identity.name");
     name.set_max_length(200);
     name.set_autocomplete("name");
-    name.set_placeholder(label("z. B. Entwicklungsteam", "e.g. Development team"));
+    name.set_placeholder(label("z. B. Entwicklungsteam"));
     let email = field("identity.email");
     email.set_max_length(254);
     email.set_placeholder("dev@example.org");
@@ -62,50 +61,29 @@ fn reject(error: String) -> Submitted {
                     "identity.name",
                     label(
                         "Einen Commit-Namen mit 1–200 Zeichen ohne spitze Klammern oder Zeilenumbrüche eingeben.",
-                        "Enter a commit name of 1–200 characters without line breaks or angle brackets.",
                     ),
                 )
             }
             "commit email must be a valid email address" => (
                 "identity.email",
-                label(
-                    "Eine gültige E-Mail-Adresse für Commits eingeben.",
-                    "Enter a valid commit email address.",
-                ),
+                label("Eine gültige E-Mail-Adresse für Commits eingeben."),
             ),
-            "invalid username or password" => (
-                "password",
-                label(
-                    "Benutzername oder Passwort falsch.",
-                    "Incorrect username or password.",
-                ),
-            ),
-            "invalid password" => (
-                "password",
-                label(
-                    "Falsches Passwort. Erneut versuchen.",
-                    "Incorrect password. Try again.",
-                ),
-            ),
+            "invalid username or password" => {
+                ("password", label("Benutzername oder Passwort falsch."))
+            }
+            "invalid password" => ("password", label("Falsches Passwort. Erneut versuchen.")),
             "password must contain 10–1024 bytes" => (
                 "password",
-                label(
-                    "Das Passwort muss 10–1024 Bytes lang sein.",
-                    "Use a password of 10–1024 bytes.",
-                ),
+                label("Das Passwort muss 10–1024 Bytes lang sein."),
             ),
             "too many login attempts; retry in one minute" => (
                 "",
-                label(
-                    "Zu viele Anmeldeversuche. Bitte in einer Minute erneut versuchen.",
-                    "Too many attempts. Try again in one minute.",
-                ),
+                label("Zu viele Anmeldeversuche. Bitte in einer Minute erneut versuchen."),
             ),
             s if s.starts_with("username must contain") => (
                 "username",
                 label(
                     "Benutzername mit 1–64 Zeichen, beginnend mit einem Buchstaben oder einer Zahl. Erlaubt sind auch Punkt, Bindestrich und Unterstrich.",
-                    "Use 1–64 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
                 ),
             ),
             _ => ("", error.as_str()),
@@ -155,38 +133,30 @@ fn step(author: bool) {
             .set_hidden(identity != author);
     }
     element("heading").set_text_content(Some(if author {
-        label(
-            "Schritt 2 von 2 · Git-Identität",
-            "Step 2 of 2 · Git identity",
-        )
+        label("Schritt 2 von 2 · Git-Identität")
     } else {
-        label("Zentrale einrichten", "Set up Zentrale")
+        label("Zentrale einrichten")
     }));
     element("apply").set_text_content(Some(if author {
-        label("Einrichtung abschließen", "Complete setup")
+        label("Einrichtung abschließen")
     } else {
-        label("Weiter", "Continue")
+        label("Weiter")
     }));
     let _ = field(if author { "identity.name" } else { "password" }).focus();
 }
 
 pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
     let title = if setup {
-        label("Zentrale einrichten", "Set up Zentrale")
+        label("Zentrale einrichten")
     } else {
-        label("Anmelden", "Sign in")
+        label("Anmelden")
     };
     let query = if setup { SETUP } else { LOGIN };
-    let mut form = Form::new(title, label("Anmelden", "Sign in"), query, json!({}))
-        .field(
-            "username",
-            label("Benutzername", "Username"),
-            "username",
-            "admin",
-        )
+    let mut form = Form::new(title, label("Anmelden"), query, json!({}))
+        .field("username", label("Benutzername"), "username", "admin")
         .field(
             "password",
-            label("Passwort", "Password"),
+            label("Passwort"),
             if setup {
                 "new-password"
             } else {
@@ -200,16 +170,10 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
         form = form
             .note(label(
                 "Schritt 1 von 2 · Passwort mit mindestens 10 Bytes wählen.",
-                "Step 1 of 2 · Choose a password of at least 10 bytes.",
             ))
-            .field(
-                "confirm",
-                label("Passwort wiederholen", "Confirm password"),
-                "new-password",
-                "",
-            );
+            .field("confirm", label("Passwort wiederholen"), "new-password", "");
         form = identity(form, &Value::Null);
-        Form::button(&form.controls, label("Zurück", "Back"), || step(false));
+        Form::button(&form.controls, label("Zurück"), || step(false));
     }
     input_events(|| {});
     form.execute(
@@ -225,10 +189,8 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
                         let f = field("confirm");
                         f.set_attribute("aria-invalid", "true").unwrap();
                         let _ = f.focus();
-                        element("problem").set_text_content(Some(label(
-                            "Die Passwörter stimmen nicht überein.",
-                            "The passwords do not match.",
-                        )));
+                        element("problem")
+                            .set_text_content(Some(label("Die Passwörter stimmen nicht überein.")));
                     })));
                 }
                 if first {
@@ -242,9 +204,7 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
                         Submitted::Finish(data)
                     }
                     Ok(_) => {
-                        return Err(
-                            label("Anmeldung nicht bestätigt.", "Sign-in not confirmed.").into(),
-                        );
+                        return Err(label("Anmeldung nicht bestätigt.").into());
                     }
                     Err(err) => reject(err),
                 })
@@ -262,8 +222,8 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
 pub fn identity_form(saved: &Value) -> Form {
     identity(
         Form::new(
-            label("Standard-Identität für Commits", "Default commit identity"),
-            label("Commit-Identität speichern", "Save commit identity"),
+            label("Standard-Identität für Commits"),
+            label("Commit-Identität speichern"),
             SAVE,
             json!({}),
         ),
@@ -294,19 +254,15 @@ impl Editor {
         element("discard")
             .unchecked_into::<HtmlButtonElement>()
             .set_hidden(!dirty);
-        element("feedback").set_text_content(
-            dirty.then_some(label("Nicht gespeicherte Änderungen", "Unsaved changes")),
-        );
+        element("feedback")
+            .set_text_content(dirty.then_some(label("Nicht gespeicherte Änderungen")));
     }
 }
 
 pub fn edit_identity(form: Form) {
     let editor = Rc::new(Editor(RefCell::new(current())));
     let discard = editor.clone();
-    Form::button(&form.controls, label("Verwerfen", "Discard"), move || {
-        discard.show()
-    })
-    .set_id("discard");
+    Form::button(&form.controls, label("Verwerfen"), move || discard.show()).set_id("discard");
     let edit = editor.clone();
     input_events(move || {
         if !element("controls").has_attribute("inert") {
@@ -326,7 +282,7 @@ pub fn edit_identity(form: Form) {
                 match post(SAVE, json!({"input": input})).await {
                     Err(err) => Ok(reject(err)),
                     Ok(data) if data["setCommitIdentity"] != true => {
-                        Err(label("Speichern nicht bestätigt.", "Save not confirmed.").into())
+                        Err(label("Speichern nicht bestätigt.").into())
                     }
                     Ok(_) => Ok(Submitted::Update(Box::new(move || {
                         panel().set_return_value("saved");
@@ -342,7 +298,7 @@ pub fn edit_identity(form: Form) {
         },
         |_| {},
     );
-    element("dismiss").set_text_content(Some(label("Schließen", "Close")));
+    element("dismiss").set_text_content(Some(label("Schließen")));
     editor.update();
     crate::watch::subscribe(
         IDENTITY,

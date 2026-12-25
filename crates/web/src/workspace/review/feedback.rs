@@ -13,7 +13,7 @@ impl Notes {
     pub fn new(agent: &str, classic: bool) -> Rc<Self> {
         let parent = element("review-notes");
         parent
-            .set_attribute("aria-label", tr("Zeilenkommentare", "Line comments"))
+            .set_attribute("aria-label", tr("Zeilenkommentare"))
             .unwrap();
         append(&parent, "div", "").set_id("review-draft");
         append(&parent, "div", "").set_id("review-comments");
@@ -30,9 +30,9 @@ impl Notes {
         let notes = self.clone();
         Rc::new(move |line| {
             let (side, number, title) = if line["newLine"].is_number() {
-                ("new", &line["newLine"], tr("Neue Zeile", "New line"))
+                ("new", &line["newLine"], tr("Neue Zeile"))
             } else {
-                ("old", &line["oldLine"], tr("Alte Zeile", "Old line"))
+                ("old", &line["oldLine"], tr("Alte Zeile"))
             };
             let label = format!("{} · {title} {number}", path.as_str().unwrap_or_default());
             // Capture the literal line and revision now, not when sending.
@@ -56,32 +56,28 @@ impl Notes {
         host.set_text_content(None);
         let area: HtmlTextAreaElement =
             append(&append(&host, "label", &label), "textarea", "").unchecked_into();
-        area.set_placeholder(tr("Zeile kommentieren …", "Comment on line …"));
+        area.set_placeholder(tr("Zeile kommentieren …"));
         area.set_rows(2);
         let _ = area.focus();
         let state = self.clone();
-        Form::button(&host, tr("Abbrechen", "Cancel"), move || {
+        Form::button(&host, tr("Abbrechen"), move || {
             clear("review-draft");
             state.render();
         });
         let state = self.clone();
-        Form::button(
-            &host,
-            tr("Kommentar hinzufügen", "Add comment"),
-            move || {
-                let value = area.value();
-                if value.trim().is_empty() {
-                    let _ = area.focus();
-                    return;
-                }
-                state
-                    .entries
-                    .borrow_mut()
-                    .push((label.clone(), context.clone(), value));
-                clear("review-draft");
-                state.render();
-            },
-        );
+        Form::button(&host, tr("Kommentar hinzufügen"), move || {
+            let value = area.value();
+            if value.trim().is_empty() {
+                let _ = area.focus();
+                return;
+            }
+            state
+                .entries
+                .borrow_mut()
+                .push((label.clone(), context.clone(), value));
+            clear("review-draft");
+            state.render();
+        });
         self.render();
     }
 
@@ -92,16 +88,13 @@ impl Notes {
             return;
         }
         let count = match entries.len() {
-            1 => tr("1 Kommentar", "1 comment").to_owned(),
-            n => format!("{n} {}", tr("Kommentare", "comments")),
+            1 => tr("1 Kommentar").to_owned(),
+            n => format!("{n} {}", tr("Kommentare")),
         };
         append(&host, "strong", &count);
         let list = append(&host, "ul", "");
-        list.set_attribute(
-            "aria-label",
-            tr("Vorgemerkte Kommentare", "Pending comments"),
-        )
-        .unwrap();
+        list.set_attribute("aria-label", tr("Vorgemerkte Kommentare"))
+            .unwrap();
         for (i, (label, _, text)) in entries.iter().enumerate() {
             let row = append(&list, "li", "");
             append(&row, "p", &format!("{label}\n{text}"));
@@ -110,15 +103,13 @@ impl Notes {
                 state.entries.borrow_mut().remove(i);
                 state.render();
             })
-            .set_attribute("aria-label", tr("Kommentar entfernen", "Remove comment"))
+            .set_attribute("aria-label", tr("Kommentar entfernen"))
             .unwrap();
         }
         let state = self.clone();
-        Form::button(
-            &host,
-            tr("Review als Nachricht senden", "Send review as message"),
-            move || state.send(),
-        )
+        Form::button(&host, tr("Review als Nachricht senden"), move || {
+            state.send()
+        })
         .set_disabled(element("review-draft").child_element_count() != 0);
     }
 
@@ -161,10 +152,9 @@ impl Notes {
             busy(false);
             match result {
                 Ok(data) if data["submitInput"]["id"] == id => forms::close(),
-                Ok(_) => element("problem").set_text_content(Some(tr(
-                    "Keine Bestätigung erhalten.",
-                    "No confirmation received.",
-                ))),
+                Ok(_) => {
+                    element("problem").set_text_content(Some(tr("Keine Bestätigung erhalten.")))
+                }
                 Err(err) => element("problem").set_text_content(Some(&err)),
             }
         })

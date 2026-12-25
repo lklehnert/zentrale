@@ -1,7 +1,6 @@
 //! Select the current transcript by default. Editing a shared working
 //! directory always requires an explicit grant covering its conversations.
 use super::*;
-use crate::browser::label;
 use forms::{rows, text};
 
 impl Workspace {
@@ -19,15 +18,13 @@ pub(super) fn archive(id: &str, name: &str, pending: bool) {
         format!("{name} archivieren")
     };
     let action = if pending {
-        label("Aufräumen wiederholen", "Retry cleanup")
+        tr("Aufräumen wiederholen")
     } else {
-        label("Archivieren", "Archive")
+        tr("Archivieren")
     };
     Form::new(&title,action,"mutation($id:String!){archiveProject(projectId:$id)}",json!({"id":id}))
-        .note(label("Laufende Unterhaltungen und Jobs werden gestoppt. Alle zugehörigen Unterhaltungen bleiben lesbar.",
-                    "Running conversations and jobs will stop. All related conversations will remain readable."))
-        .note(label("Wenn alle Git-Arbeitskopien sauber sind, werden VMs und Projektdaten auf den Fernmaschinen entfernt.",
-                    "Once all Git working copies are clean, the VMs and remote data will be removed."))
+        .note(tr("Laufende Unterhaltungen und Jobs werden gestoppt. Alle zugehörigen Unterhaltungen bleiben lesbar."))
+        .note(tr("Wenn alle Git-Arbeitskopien sauber sind, werden VMs und Projektdaten auf den Fernmaschinen entfernt."))
         .save()
 }
 
@@ -36,17 +33,14 @@ pub(super) fn members(id: String) {
         "query($id:String!){conversationShares(agentId:$id){username name permission partial}}",
         json!({"id":id}),
         move |data| {
-            let mut options = vec![(
-                label("Person hinzufügen", "Add a person").to_owned(),
-                Value::Null,
-            )];
+            let mut options = vec![(tr("Person hinzufügen").to_owned(), Value::Null)];
             options.extend(rows(&data, "conversationShares").iter().map(|m| {
                 let mode = if m["partial"] == true {
-                    label("Je nach Chat", "Varies by chat")
+                    tr("Je nach Chat")
                 } else if m["permission"] == "reader" {
-                    label("Nur lesen", "Read only")
+                    crate::appearance::variant("Nur lesen", "Read only")
                 } else {
-                    label("Bearbeiten", "Edit")
+                    tr("Bearbeiten")
                 };
                 (
                     format!("{} @{} · {mode}", text(m, "name"), text(m, "username")),
@@ -54,14 +48,12 @@ pub(super) fn members(id: String) {
                 )
             }));
             Form::new(
-                label("Unterhaltung teilen", "Share conversation"),
-                label("Weiter", "Next"),
+                tr("Unterhaltung teilen"),
+                crate::appearance::variant("Weiter", "Next"),
                 "",
                 json!({}),
             )
-            .choose(label("Person", "Person"), options, move |user| {
-                edit(&id, user)
-            });
+            .choose(tr("Person"), options, move |user| edit(&id, user));
         },
     );
 }
@@ -69,56 +61,44 @@ pub(super) fn members(id: String) {
 fn edit(id: &str, user: Value) {
     let name = text(&user, "username");
     let mut form = Form::new(
-        label("Zugriff auf die Unterhaltung", "Conversation access"),
-        label("Speichern", "Save"),
+        tr("Zugriff auf die Unterhaltung"),
+        tr("Speichern"),
         "mutation($id:String!,$username:String!,$permission:String!,$related:Boolean!){setConversationShare(agentId:$id,username:$username,permission:$permission,related:$related)}",
         json!({"id":id,"username":name}),
     );
     let mut choices = vec![
         (
-            label("Nur lesen", "Read only").to_owned(),
+            crate::appearance::variant("Nur lesen", "Read only").to_owned(),
             json!(["reader", false]),
         ),
         (
-            label("Alle zugehörigen Chats lesen", "Read all related chats").to_owned(),
+            tr("Alle zugehörigen Chats lesen").to_owned(),
             json!(["reader", true]),
         ),
         (
-            label(
-                "Alle zugehörigen Chats bearbeiten",
-                "Edit all related chats",
-            )
-            .to_owned(),
+            tr("Alle zugehörigen Chats bearbeiten").to_owned(),
             json!(["editor", true]),
         ),
     ];
     if name.is_empty() {
-        form = form.field("username", label("Benutzername", "Username"), "text", "");
+        form = form.field("username", tr("Benutzername"), "text", "");
     } else {
         form = form.note(name);
         if user["permission"] != "" {
-            choices.push((
-                label("Zugriff entfernen", "Remove access").into(),
-                json!(["", false]),
-            ));
+            choices.push((tr("Zugriff entfernen").into(), json!(["", false])));
         }
         choices.push((
-            label(
-                "Zugriff auf alle zugehörigen Chats entfernen",
-                "Remove access to all related chats",
-            )
-            .into(),
+            tr("Zugriff auf alle zugehörigen Chats entfernen").into(),
             json!(["", true]),
         ));
-        choices.insert(0, (label("Auswählen …", "Choose …").into(), Value::Null));
+        choices.insert(0, (tr("Auswählen …").into(), Value::Null));
     }
-    form.note(label("„Nur lesen“ gilt für diesen Verlauf. Wer alle zugehörigen Chats bearbeiten darf, kann auch Befehle im gemeinsamen Arbeitsverzeichnis ausführen.",
-        "Read only applies to this transcript. Editing all related chats also allows running commands in the shared working directory."))
-        .select("mode",label("Zugriff","Access"),choices,&Value::Null)
+    form.note(tr("„Nur lesen“ gilt für diesen Verlauf. Wer alle zugehörigen Chats bearbeiten darf, kann auch Befehle im gemeinsamen Arbeitsverzeichnis ausführen."))
+        .select("mode",tr("Zugriff"),choices,&Value::Null)
         .prepare(|args|{
             let mode=args.as_object_mut().unwrap().remove("mode").unwrap_or_default();
             if mode.is_null(){
-                return Err(label("Wähle den gewünschten Zugriff.","Choose the access to grant.").into());
+                return Err(tr("Wähle den gewünschten Zugriff.").into());
             }
             args["permission"]=mode[0].clone();
             args["related"]=mode[1].clone();

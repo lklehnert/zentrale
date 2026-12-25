@@ -21,7 +21,7 @@ fn step(index: usize, submit: &str) {
         .unchecked_into::<HtmlButtonElement>()
         .set_hidden(index == 0);
     element("apply").set_text_content(Some(if index + 1 < count {
-        label("Weiter", "Continue")
+        label("Weiter")
     } else {
         submit
     }));
@@ -88,7 +88,7 @@ impl Form {
     pub fn guided(mut self) {
         self.controls = element("controls");
         let caption = self.action;
-        Form::button(&self.controls, label("Zurück", "Back"), move || {
+        Form::button(&self.controls, label("Zurück"), move || {
             if let Some(i) = current() {
                 step(i.saturating_sub(1), caption)
             }

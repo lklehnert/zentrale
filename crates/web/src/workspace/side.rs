@@ -23,10 +23,10 @@ impl SideChat {
         expired: impl Fn(&str) + 'static,
     ) -> Result<Self, &'static str> {
         if !valid_id(id) {
-            return Err("Ungültige Unterhaltung");
+            return Err(tr("Ungültige Unterhaltung"));
         }
         let path = crate::browser::local_path(&format!("/side/{id}"));
-        let socket = WebSocket::new(&path).map_err(|_| "Nebenfrage fehlgeschlagen.")?;
+        let socket = WebSocket::new(&path).map_err(|_| tr("Nebenfrage fehlgeschlagen."))?;
         let state = Rc::new(RefCell::new(History::default()));
         let opened = Rc::new(Cell::new(false));
         let (s, emit, channel) = (state.clone(), notify.clone(), socket.clone());
@@ -225,13 +225,13 @@ impl Workspace {
             .set_property("width", &format!("{}px", (width - 137.).max(60.)));
         input.set_disabled(state.closed);
         let status = if state.closed {
-            "Nebenunterhaltung beendet"
+            tr("Nebenunterhaltung beendet")
         } else if !state.ready {
-            "Verbindung wird aufgebaut …"
+            tr("Verbindung wird aufgebaut …")
         } else if state.busy {
-            "Zentrale arbeitet …"
+            tr("Zentrale arbeitet …")
         } else {
-            "Nur lesend · temporär"
+            tr("Nur lesend · temporär")
         };
         let mut history = div()
             .id("side-history")
@@ -245,7 +245,7 @@ impl Workspace {
             .px_3()
             .py_2();
         for (i, q) in state.entries.iter().enumerate() {
-            history = history.child(message("Du", &q.text, true));
+            history = history.child(message(tr("Du"), &q.text, true));
             if !q.answer.is_empty() {
                 let done = i + 1 < state.entries.len() || !state.busy;
                 history = history.child(
@@ -278,8 +278,8 @@ impl Workspace {
                     .px_4()
                     .items_center()
                     .justify_between()
-                    .child("Nebenfrage")
-                    .child(button("Schließen", false, cx, Self::close_side)),
+                    .child(tr("Nebenfrage"))
+                    .child(button(tr("Schließen"), false, cx, Self::close_side)),
             )
             .child(history)
             .child(
@@ -308,7 +308,7 @@ impl Workspace {
                     .border_color(color(LINE))
                     .px_3()
                     .when(!state.closed, |d| {
-                        d.child(button("Fragen", true, cx, Self::send_side))
+                        d.child(button(tr("Fragen"), true, cx, Self::send_side))
                     }),
             )
     }

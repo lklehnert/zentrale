@@ -38,8 +38,8 @@ pub(super) fn git(id: Value) {
 impl Account {
     fn title(&self) -> &'static str {
         match self {
-            Self::Git(_) => label("Git verbinden", "Connect Git"),
-            Self::Provider(_) => label("Provider verbinden", "Connect provider"),
+            Self::Git(_) => label("Git verbinden"),
+            Self::Provider(_) => label("Provider verbinden"),
         }
     }
     fn begin(self) {
@@ -56,8 +56,8 @@ impl Account {
                 "beginProviderLogin",
             ),
         };
-        Form::new(self.title(), label("Schließen", "Close"), "", json!({}))
-            .note(label("Anmeldung wird gestartet …", "Starting sign-in…"))
+        Form::new(self.title(), label("Schließen"), "", json!({}))
+            .note(label("Anmeldung wird gestartet …"))
             .save();
         hide("dismiss");
         spawn_local(async move {
@@ -143,18 +143,12 @@ impl Account {
         }
         let (action, status) = match self {
             Self::Git(_) => (
-                label("Fertig", "Done"),
-                label(
-                    "Verbunden. Du kannst jetzt Repositories auswählen und erstellen.",
-                    "Connected. You can now select and create repositories.",
-                ),
+                label("Fertig"),
+                label("Verbunden. Du kannst jetzt Repositories auswählen und erstellen."),
             ),
             Self::Provider(_) => (
-                label("Modelle ansehen", "View models"),
-                label(
-                    "Provider verbunden. Die verfügbaren Modelle werden geladen.",
-                    "Provider connected. Loading available models.",
-                ),
+                label("Modelle ansehen"),
+                label("Provider verbunden. Die verfügbaren Modelle werden geladen."),
             ),
         };
         forms::panel().set_return_value("saved");
@@ -167,15 +161,12 @@ impl Account {
         let account = self.clone();
         Form::new(
             self.title(),
-            label("Anmeldung erneut starten", "Restart sign-in"),
+            label("Anmeldung erneut starten"),
             "",
             json!({}),
         )
         .error(if reason.is_empty() {
-            label(
-                "Anmeldung abgelaufen oder abgebrochen.",
-                "Sign-in expired or cancelled.",
-            )
+            label("Anmeldung abgelaufen oder abgebrochen.")
         } else {
             reason
         })
@@ -188,35 +179,35 @@ impl Account {
         let mut form = Form::new(
             self.title(),
             if manual {
-                label("Verbinden", "Connect")
+                label("Verbinden")
             } else {
-                label("Schließen", "Close")
+                label("Schließen")
             },
             "",
             json!({"id":login["id"]}),
         );
         form=form.note(if manual {
-            label("Bei OpenRouter anmelden und den angezeigten Code hier einfügen.","Sign in at OpenRouter and paste the displayed code here.")
+            label("Bei OpenRouter anmelden und den angezeigten Code hier einfügen.")
         }else if code.is_empty(){
-            label("Auf der Anmeldeseite zustimmen. Die Zentrale erkennt die Anmeldung automatisch.","Approve access on the sign-in page. Zentrale detects sign-in automatically.")
+            label("Auf der Anmeldeseite zustimmen. Die Zentrale erkennt die Anmeldung automatisch.")
         }else{
-            label("Diesen Code auf der Anmeldeseite eingeben. Die Zentrale erkennt die Anmeldung automatisch.","Enter this code on the sign-in page. Zentrale detects sign-in automatically.")
+            label("Diesen Code auf der Anmeldeseite eingeben. Die Zentrale erkennt die Anmeldung automatisch.")
         });
         if !code.is_empty() {
             let row = append(&form.controls, "div", "");
             row.set_class_name("actions");
             append(&row, "code", code);
-            forms::copy(&row, label("Code kopieren", "Copy code"), code);
+            forms::copy(&row, label("Code kopieren"), code);
         }
         form = form.link(
-            label("Anmeldeseite öffnen ↗", "Open sign-in page ↗"),
+            label("Anmeldeseite öffnen ↗"),
             text(login, "verificationUrl"),
         );
         if let Some(expiry) = login["expiresAt"].as_str().filter(|s| !s.is_empty()) {
             let time = web_sys::js_sys::Date::new(&expiry.into());
             form = form.note(&format!(
                 "{} {:02}:{:02}",
-                label("Gültig bis", "Valid until"),
+                label("Gültig bis"),
                 time.get_hours(),
                 time.get_minutes()
             ));
@@ -226,12 +217,7 @@ impl Account {
             hide("dismiss");
             return;
         }
-        let form = form.field(
-            "code",
-            label("Anmeldecode", "Authorization code"),
-            "text",
-            "",
-        );
+        let form = form.field("code", label("Anmeldecode"), "text", "");
         let input: HtmlInputElement = form.control("code");
         let account = self.clone();
         form.execute(

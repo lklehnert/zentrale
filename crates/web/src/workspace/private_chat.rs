@@ -41,20 +41,21 @@ impl PrivateChat {
 
     fn connect(owner: String, path: &str, notify: Rc<dyn Fn(Action)>) -> Result<Self, String> {
         let url = web_sys::Url::new_with_base(path, &window().location().origin().unwrap())
-            .map_err(|_| "Ungültige Adresse")?;
+            .map_err(|_| tr("Ungültige Adresse"))?;
         if url.origin() != window().location().origin().unwrap()
             || !url.pathname().ends_with("/private-chat")
             || !url.search().is_empty()
             || !url.hash().is_empty()
         {
-            return Err("Ungültige Adresse".into());
+            return Err(tr("Ungültige Adresse").into());
         }
         url.set_protocol(if url.protocol() == "https:" {
             "wss:"
         } else {
             "ws:"
         });
-        let socket = WebSocket::new(&url.href()).map_err(|_| "Privater Chat nicht verfügbar")?;
+        let socket =
+            WebSocket::new(&url.href()).map_err(|_| tr("Privater Chat nicht verfügbar"))?;
         let emit = notify.clone();
         let message = Closure::<dyn Fn(MessageEvent)>::new(move |e: MessageEvent| {
             if let Some(data) = e.data().as_string() {
@@ -154,7 +155,7 @@ impl PrivateChat {
         {
             return Ok(());
         }
-        Err("Der private Chat wurde getrennt.")
+        Err(tr("Der private Chat wurde getrennt."))
     }
 
     fn submit(&mut self, text: String, ready: bool) -> Result<bool, String> {
@@ -169,22 +170,22 @@ impl PrivateChat {
         if (size >= 0 && !self.session.vm)
             || !zentrale_engine::receipt::admit_private(&id, &text, &name, size, 0, 0)
         {
-            return Err("Maximal 64.000 Byte Text und 25 MiB pro Datei.".into());
+            return Err(tr("Maximal 64.000 Byte Text und 25 MiB pro Datei.").into());
         }
         let mut frame =
             json!({"id":id,"type":if self.session.busy{"steer"}else{"question"},"text":text});
         let mut name = None;
         if let Some(file) = self.uploads.first() {
-            const FAILED: &str = "Anhang konnte nicht gelesen werden.";
+            let failed = tr("Anhang konnte nicht gelesen werden.");
             if !ready {
                 if self.reader.is_some() {
                     return Ok(false);
                 }
-                let reader = FileReader::new().map_err(|_| FAILED)?;
+                let reader = FileReader::new().map_err(|_| failed)?;
                 let emit = self.notify.clone();
                 let done = Closure::<dyn Fn()>::new(move || emit(Action::Read));
                 reader.set_onloadend(Some(done.into_js_value().unchecked_ref()));
-                reader.read_as_data_url(&file.file).map_err(|_| FAILED)?;
+                reader.read_as_data_url(&file.file).map_err(|_| failed)?;
                 self.reader = Some(reader);
                 return Ok(false);
             }
@@ -195,8 +196,8 @@ impl PrivateChat {
                 .result()
                 .ok()
                 .and_then(|v| v.as_string())
-                .ok_or(FAILED)?;
-            let (_, data) = url.split_once(',').ok_or(FAILED)?;
+                .ok_or(failed)?;
+            let (_, data) = url.split_once(',').ok_or(failed)?;
             name = Some((file.file.name(), file.file.size() as u64));
             frame["file"] = json!({"name":file.file.name(),"data":data});
         } else if ready {
@@ -330,10 +331,10 @@ impl Workspace {
                 let ready = !p.session.model.is_empty();
                 self.end_private();
                 return Err(match reason.as_str() {
-                    "unconfigured" => "Für private Chats ist noch kein Modell eingerichtet.",
-                    "vpn" => "Private Chats benötigen eine aktive VPN-Verbindung.",
-                    _ if ready => "Verbindung getrennt. Der private Chat wurde gelöscht.",
-                    _ => "Privater Chat nicht verfügbar.",
+                    "unconfigured" => tr("Für private Chats ist noch kein Modell eingerichtet."),
+                    "vpn" => tr("Private Chats benötigen eine aktive VPN-Verbindung."),
+                    _ if ready => tr("Verbindung getrennt. Der private Chat wurde gelöscht."),
+                    _ => tr("Privater Chat nicht verfügbar."),
                 }
                 .into());
             }
@@ -341,7 +342,7 @@ impl Workspace {
             Action::Frame(raw) => {
                 let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
                 let frame = serde_json::from_str::<Update>(&raw)
-                    .map_err(|_| "Ungültige private Antwort")?;
+                    .map_err(|_| tr("Ungültige private Antwort"))?;
                 p.session.receive(frame)?;
                 if let Some((key, compatible)) = p.session.public_key.take() {
                     let send = p.control();

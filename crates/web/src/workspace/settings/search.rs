@@ -8,9 +8,9 @@ impl Form {
     pub(in crate::workspace) fn search_service(self, state: &Value, private: bool) -> Self {
         let field = if private { "search" } else { "provider" };
         let default = if private {
-            (label("Aus", "Off"), "off")
+            (tr("Aus"), "off")
         } else {
-            (label("Automatisch", "Automatic"), "auto")
+            (tr("Automatisch"), "auto")
         };
         let choices = [
             default,
@@ -25,24 +25,16 @@ impl Form {
             }
         };
         let saved = [false, stored("tinfoil"), stored("parallel")];
-        let mut form = self.select(
-            field,
-            label("Suchanbieter", "Search provider"),
-            pick(&choices),
-            &state[field],
-        );
+        let mut form = self.select(field, tr("Suchanbieter"), pick(&choices), &state[field]);
         let select: HtmlSelectElement = form.control(field);
         let hint = append(&form.controls, "p", "");
-        form = form.field("key", label("API-Schlüssel", "API key"), "password?", "");
+        form = form.field("key", tr("API-Schlüssel"), "password?", "");
         let input: HtmlInputElement = form.control("key");
         let key: HtmlElement = input.parent_element().unwrap().unchecked_into();
         let keep: HtmlElement = append(
             &form.controls,
             "p",
-            label(
-                "Leer lassen, um den gespeicherten Wert zu behalten.",
-                "Leave blank to keep the stored key.",
-            ),
+            tr("Leer lassen, um den gespeicherten Wert zu behalten."),
         )
         .unchecked_into();
         let mut remove = Vec::new();
@@ -51,18 +43,12 @@ impl Form {
                 (
                     1,
                     "removeTinfoil",
-                    label(
-                        "Gespeicherten Tinfoil-Schlüssel löschen",
-                        "Delete stored Tinfoil key",
-                    ),
+                    tr("Gespeicherten Tinfoil-Schlüssel löschen"),
                 ),
                 (
                     2,
                     "removeParallel",
-                    label(
-                        "Gespeicherten Parallel-Schlüssel löschen",
-                        "Delete stored Parallel key",
-                    ),
+                    tr("Gespeicherten Parallel-Schlüssel löschen"),
                 ),
             ] {
                 if saved[index] {
@@ -90,13 +76,10 @@ impl Form {
                 check.set_checked(false);
             }
             hint.set_text_content(Some(match index {
-                1 => label("Verschlüsselt bis zur geprüften TEE. Exa erhält gefilterte Suchbegriffe, Context.dev die vollständigen URLs. Der Filter gilt nur für Suchbegriffe.",
-                           "Encrypted up to the verified TEE. Exa receives filtered search terms. Context.dev receives full URLs. Filtering only applies to search terms."),
-                2 => label("Parallel verarbeitet Anfragen und Seitenabrufe am EU-Endpunkt ohne Speicherung der Inhalte (ZDR). URLs können die EU verlassen.",
-                           "Parallel uses the EU endpoint with zero data retention (ZDR). URLs may leave the EU."),
-                _ if private=>label("Die Websuche bleibt ausgeschaltet.","Web search stays off."),
-                _ => label("Nutzt die Modell-Websuche, sofern verfügbar. Andernfalls nutzt Zentrale die eingerichteten Suchdienste und ruft Webseiten direkt ab.",
-                           "Uses the model's web search if available. Otherwise Zentrale uses configured search services and fetches web pages directly.")
+                1 => tr("Verschlüsselt bis zur geprüften TEE. Exa erhält gefilterte Suchbegriffe, Context.dev die vollständigen URLs. Der Filter gilt nur für Suchbegriffe."),
+                2 => tr("Parallel verarbeitet Anfragen und Seitenabrufe am EU-Endpunkt ohne Speicherung der Inhalte (ZDR). URLs können die EU verlassen."),
+                _ if private=>tr("Die Websuche bleibt ausgeschaltet."),
+                _ => tr("Nutzt die Modell-Websuche, sofern verfügbar. Andernfalls nutzt Zentrale die eingerichteten Suchdienste und ruft Webseiten direkt ab.")
             }));
         };
         update(select.selected_index() as usize);

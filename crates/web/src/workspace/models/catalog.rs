@@ -66,14 +66,16 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
     let draft = target["title"].is_string();
     let title = target["title"]
         .as_str()
-        .unwrap_or_else(|| tr("Modellkatalog", "Model catalog"));
+        .unwrap_or_else(|| tr("Modellkatalog"));
     let Some(first) = sources.first() else {
-        return actions::inspect(
-            title,
-            tr("Kein Provider verfügbar.", "No providers available."),
-        );
+        return actions::inspect(title, tr("Kein Provider verfügbar."));
     };
-    let mut form = Form::new(title, tr("Weiter", "Next"), "", json!({}));
+    let mut form = Form::new(
+        title,
+        crate::appearance::variant("Weiter", "Next"),
+        "",
+        json!({}),
+    );
     if sources.len() == 1 {
         form = form.note(&format!(
             "{} · {}",
@@ -104,8 +106,8 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
     }
     .present(
         form,
-        tr("Modelle suchen", "Search models"),
-        tr("Sprachmodelle", "Language models"),
+        tr("Modelle suchen"),
+        tr("Sprachmodelle"),
         move |mut choice| {
             if target["role"] == "metadata" {
                 return metadata(&choice);
@@ -113,8 +115,8 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
             if target["role"] == "humanizer" {
                 let model = json!({"providerId":choice["providerId"],"modelId":choice["id"]});
                 Form::new(
-                    tr("Humanizer-Modell", "Humanizer model"),
-                    tr("Speichern", "Save"),
+                    tr("Humanizer-Modell"),
+                    tr("Speichern"),
                     HUMANIZER,
                     json!({"input":{"model":model}}),
                 )
@@ -140,19 +142,16 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
 pub(super) fn draft(target: &Value, choice: &Value) {
     let mut form = Form::new(
         text(target, "title"),
-        tr("Auswahl übernehmen", "Apply selection"),
+        tr("Auswahl übernehmen"),
         "",
         json!({}),
     )
     .note(&describe(choice));
     if rows(choice, "reasoningLevels").is_empty() {
-        form=form.note(tr(
-            "Die unterstützten Denkstufen sind unbekannt. Der Anbieter kann einzelne Werte ablehnen.",
-            "Supported effort levels are unknown. The provider may reject some values.",
-        ));
+        form=form.note(tr("Die unterstützten Denkstufen sind unbekannt. Der Anbieter kann einzelne Werte ablehnen."));
     }
     let choice = choice.clone();
-    form.effort("level",tr("Denkintensität","Reasoning effort"),&choice)
+    form.effort("level",tr("Denkintensität"),&choice)
         .show(move|args| {
             let level=if args["level"]=="default" && text(&choice,"reasoningLevel").is_empty() {
                 ""

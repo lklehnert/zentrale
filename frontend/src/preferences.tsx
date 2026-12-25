@@ -2,7 +2,15 @@ import { loadRust } from "./rust";
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useState, useRef } from "react";
 
-import { english, germanErrors } from "./messages";
+import names from "../../crates/transcript/src/activity/tools.json" with { type: "json" };
+import labels from "../../crates/web/src/locale/en.json" with { type: "json" };
+import errors from "../../crates/web/src/locale/de-errors.json" with { type: "json" };
+
+const english: Record<string, string> = {
+  ...Object.fromEntries(Object.values(names)),
+  ...labels,
+};
+const germanErrors: Record<string, string> = errors;
 
 type Locale = "de" | "en";
 

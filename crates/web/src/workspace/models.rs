@@ -1,5 +1,4 @@
 use super::*;
-use crate::browser::label as tr;
 use forms::{load, rows, text};
 use zentrale_engine::provider::hosted;
 
@@ -57,19 +56,19 @@ fn describe(choice: &Value) -> String {
 pub(super) fn metadata(model: &Value) {
     let title = format!(
         "{} · {}",
-        tr("Modell-Metadaten ergänzen", "Add model metadata"),
+        tr("Modell-Metadaten ergänzen"),
         text(model, "name")
     );
     let mut form = Form::new(
         &title,
-        tr("Speichern", "Save"),
+        tr("Speichern"),
         "mutation($providerId:String!,$modelId:String!,$input:ModelMetadataInput!){
             saveModelMetadata(providerId:$providerId,modelId:$modelId,input:$input)}",
         json!({"providerId":model["providerId"],"modelId":model["id"]}),
     )
     .field(
         "input.contextWindow",
-        tr("Kontextfenster (Tokens)", "Context window (tokens)"),
+        tr("Kontextfenster (Tokens)"),
         "tokens",
         &model["contextWindow"].to_string(),
     );
@@ -79,21 +78,14 @@ pub(super) fn metadata(model: &Value) {
     for (field, key, title) in [
         ("input.inputPrice", "inputPrice", "Input"),
         ("input.outputPrice", "outputPrice", "Output"),
-        (
-            "input.cachedPrice",
-            "cachedPrice",
-            tr("Cache", "Cached input"),
-        ),
+        ("input.cachedPrice", "cachedPrice", tr("Cache")),
     ] {
-        let label = format!("{title}: {}", tr("USD / 1 Mio. Tokens", "USD / 1M tokens"));
+        let label = format!("{title}: {}", tr("USD / 1 Mio. Tokens"));
         form = form.field(field, &label, "number?", &model[key].to_string());
     }
     form.check(
         "input.pricesKnown",
-        tr(
-            "Diese Preise für Kostenschätzungen verwenden",
-            "Use these prices for cost estimates",
-        ),
+        tr("Diese Preise für Kostenschätzungen verwenden"),
         model["pricesKnown"] == true,
     )
     .save();
@@ -157,9 +149,9 @@ fn picker(data: Value, target: Value, project: String) {
         let label = format!(
             "{} · {} · {}",
             if provider["personal"] == true {
-                tr("Persönlich", "Personal")
+                tr("Persönlich")
             } else {
-                tr("Katalog", "Catalog")
+                tr("Katalog")
             },
             text(provider, "name"),
             trust(text(provider, "kind")).0
@@ -168,79 +160,68 @@ fn picker(data: Value, target: Value, project: String) {
     }
     if review {
         options.push((
-            tr(
-                "Gesprächsmodell mit wenig Denkaufwand verwenden",
-                "Use conversation model with low effort",
-            )
-            .into(),
+            tr("Gesprächsmodell mit wenig Denkaufwand verwenden").into(),
             json!({"auto":true}),
         ));
     }
     if private && !text(current, "modelId").is_empty() {
         options.push((
-            tr("Private Chats deaktivieren", "Disable private chats").to_owned(),
+            tr("Private Chats deaktivieren").to_owned(),
             json!({"disable":true}),
         ));
     }
     let title = match role {
-        "private" => tr("Private Chats", "Private chats"),
-        _ => tr("Modelle der Unterhaltung", "Conversation models"),
+        "private" => tr("Private Chats"),
+        _ => tr("Modelle der Unterhaltung"),
     };
     if options.is_empty() {
-        actions::inspect(
-            title,
-            tr(
-                "Keine Modelle für diese Auswahl verfügbar.",
-                "No models are available for this selection.",
-            ),
-        );
+        actions::inspect(title, tr("Keine Modelle für diese Auswahl verfügbar."));
         return;
     }
-    let mut form = Form::new(title, tr("Weiter", "Next"), "", json!({}));
+    let mut form = Form::new(
+        title,
+        crate::appearance::variant("Weiter", "Next"),
+        "",
+        json!({}),
+    );
     if private {
         form = form.note(
-            tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.", "All private chats use this model. An active VPN tunnel is required. The provider never changes automatically."),
+            tr("Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel."),
         );
     }
     if !private {
         let heading = if review {
-            tr("Aktives Prüfmodell", "Active reviewer")
+            tr("Aktives Prüfmodell")
         } else {
-            tr("Aktives Modell", "Active model")
+            tr("Aktives Modell")
         };
         let group = forms::append(&form.controls, "section", "");
         group.set_attribute("role", "group").unwrap();
         group.set_attribute("aria-label", heading).unwrap();
         forms::append(&group, "strong", heading);
         let summary = if text(current, "modelId").is_empty() {
-            tr("Gesprächsstandard", "Conversation default").to_owned()
+            tr("Gesprächsstandard").to_owned()
         } else {
             describe(current)
         };
         forms::append(&group, "p", &summary);
         let (button, next) = if review {
-            (tr("Gesprächsmodell", "Conversation model"), "main")
+            (tr("Gesprächsmodell"), "main")
         } else {
-            (tr("Codex-Prüfmodell", "Codex reviewer"), "approver")
+            (tr("Codex-Prüfmodell"), "approver")
         };
         let id = text(&target, "agentId").to_owned();
         let group = project.clone();
         form = form.secondary(button, move || conversation(&id, &group, next));
     } else if !text(current, "modelId").is_empty() {
-        form = form.note(&format!(
-            "{} · {}",
-            tr("Aktuell", "Current"),
-            text(current, "modelId")
-        ));
+        form = form.note(&format!("{} · {}", tr("Aktuell"), text(current, "modelId")));
     }
-    let form = form.select(
-        "source",
-        tr("Modell oder Katalog", "Model or catalog"),
-        options,
-        &selection,
-    );
+    let form = form.select("source", tr("Modell oder Katalog"), options, &selection);
     let form = if !private {
-        form.searchable("source", tr("Modelle suchen", "Find models"))
+        form.searchable(
+            "source",
+            crate::appearance::variant("Modelle suchen", "Find models"),
+        )
     } else {
         form
     };
@@ -248,8 +229,8 @@ fn picker(data: Value, target: Value, project: String) {
         let source = args["source"].take();
         if source["disable"] == true {
             Form::new(
-                tr("Private Chats deaktivieren?", "Disable private chats?"),
-                tr("Deaktivieren", "Disable"),
+                tr("Private Chats deaktivieren?"),
+                crate::appearance::variant("Deaktivieren", "Disable"),
                 PRIVATE,
                 json!({"choice":{},"search":"off"}),
             )
@@ -258,14 +239,13 @@ fn picker(data: Value, target: Value, project: String) {
             let mut vars = target.clone();
             vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
             Form::new(
-                tr("Automatische Prüfung", "Automatic review"),
-                tr("Übernehmen", "Apply"),
+                tr("Automatische Prüfung"),
+                tr("Übernehmen"),
                 SAVE,
                 vars.clone(),
             )
             .note(tr(
                 "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
-                "The reviewer follows the conversation model with low effort.",
             ))
             .show(move |_| saved(&vars));
         } else if source["modelId"].is_string() {
@@ -306,7 +286,7 @@ fn humanizer_sources(mut data: Value) {
     let old = data["humanizerSettings"].take();
     let mut current = Value::Null;
     let mut options = Vec::new();
-    let mut summary = tr("Ausgeschaltet", "Off").to_owned();
+    let mut summary = tr("Ausgeschaltet").to_owned();
     for key in ["model", "hosted"] {
         let id = text(&old[key], "providerId");
         if id.is_empty() {
@@ -334,7 +314,7 @@ fn humanizer_sources(mut data: Value) {
         options.push((format!("{} · {suffix}", text(p, "name")), p.clone()));
     }
     options.push(("Hugging Face Space".to_owned(), json!("space")));
-    options.push((tr("Deaktivieren", "Turn off").to_owned(), json!("off")));
+    options.push((tr("Deaktivieren").to_owned(), json!("off")));
     if !text(&old, "spaceUrl").is_empty() {
         current = json!("space");
         summary = format!(
@@ -343,22 +323,21 @@ fn humanizer_sources(mut data: Value) {
             text(&old, "spaceEndpoint").trim_start_matches('/')
         );
     }
-    Form::new("Humanizer",tr("Weiter","Next"),"",json!({})).note(&summary)
-        .note(tr("Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen.",
-        "The Humanizer sends explicitly authorized passages to the selected provider. Charges may apply."))
-        .select("source",tr("Ziel","Destination"),options,&current)
+    Form::new("Humanizer",crate::appearance::variant("Weiter","Next"),"",json!({})).note(&summary)
+        .note(tr("Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen."))
+        .select("source",crate::appearance::variant("Ziel","Destination"),options,&current)
         .show(move|data|{
             let p=&data["source"];
             if p=="off"{
-                Form::new(tr("Humanizer deaktivieren?","Turn off Humanizer?"),tr("Deaktivieren","Turn off"),HUMANIZER,json!({"input":{}})).show(|_|humanizer());
+                Form::new(tr("Humanizer deaktivieren?"),tr("Deaktivieren"),HUMANIZER,json!({"input":{}})).show(|_|humanizer());
             }else if p=="space"{
                 let endpoint=text(&old,"spaceEndpoint");
-                Form::new("Hugging Face Space",tr("Speichern","Save"),HUMANIZER,json!({"input":{}}))
-                    .note(tr("Verwende eine .hf.space-Adresse. Für Stapel muss der Gradio-Endpunkt eine Textliste annehmen und zurückgeben.","Use a .hf.space address. For batches, the Gradio endpoint must accept and return a list of texts."))
-                    .field("input.spaceUrl",tr("Space-Adresse","Space address"),"url",text(&old,"spaceUrl"))
-                    .field("input.spaceEndpoint",tr("Gradio-Endpunkt","Gradio endpoint"),"text",if endpoint.is_empty(){"predict"}else{endpoint})
-                    .check("input.spaceBatch",tr("Textliste in einem Auftrag verarbeiten","Process a list in one job"),old["spaceBatch"]==true)
-                    .check("input.useHuggingFaceAccount",tr("Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden","Use the connected Hugging Face account and its ZeroGPU quota"),old["useHuggingFaceAccount"]==true)
+                Form::new("Hugging Face Space",tr("Speichern"),HUMANIZER,json!({"input":{}}))
+                    .note(tr("Verwende eine .hf.space-Adresse. Für Stapel muss der Gradio-Endpunkt eine Textliste annehmen und zurückgeben."))
+                    .field("input.spaceUrl",tr("Space-Adresse"),"url",text(&old,"spaceUrl"))
+                    .field("input.spaceEndpoint",tr("Gradio-Endpunkt"),"text",if endpoint.is_empty(){"predict"}else{endpoint})
+                    .check("input.spaceBatch",tr("Textliste in einem Auftrag verarbeiten"),old["spaceBatch"]==true)
+                    .check("input.useHuggingFaceAccount",tr("Verbundenes Hugging-Face-Konto und dessen ZeroGPU-Kontingent verwenden"),old["useHuggingFaceAccount"]==true)
                     .show(|_|humanizer());
             }else if hosted(text(p,"kind")){
                 hosted_humanizer(p,&old["hosted"]);
@@ -376,19 +355,18 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
     let model = text(provider, "modalModelId");
     let mut form = Form::new(
         "GPU-Humanizer",
-        tr("Speichern", "Save"),
+        tr("Speichern"),
         HUMANIZER,
         json!({"hosted":{"providerId":provider["id"],"modelId":model}}),
     )
     .note(text(provider, "name"))
     .note(tr(
         "Der Endpunkt muss den gesamten Stapel in einem Auftrag verarbeiten können.",
-        "The endpoint must support the entire batch in one job.",
     ));
     if model.is_empty() {
         form = form.field(
             "hosted.modelId",
-            tr("Modell-ID", "Model ID"),
+            tr("Modell-ID"),
             "text",
             if saved {
                 text(old, "modelId")
@@ -412,7 +390,7 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
     if provider["kind"] != "modal" {
         form = form.field(
             "hosted.target",
-            tr("Modell- oder Deployment-ID", "Model or deployment ID"),
+            tr("Modell- oder Deployment-ID"),
             "text",
             if saved { text(old, "target") } else { "" },
         );
@@ -427,21 +405,12 @@ fn hosted_humanizer(provider: &Value, old: &Value) {
 pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
-        return (
-            tr("TEE bis zum Gateway", "TEE up to gateway"),
-            (0x74531b, 0xffdb92),
-        );
+        return (tr("TEE bis zum Gateway"), (0x74531b, 0xffdb92));
     }
     if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
-        (
-            tr("TEE-Prüfung erforderlich", "TEE verification required"),
-            TEAL,
-        )
+        (tr("TEE-Prüfung erforderlich"), TEAL)
     } else {
-        (
-            tr("Kein TEE-Nachweis", "No TEE proof"),
-            (0x9b4424, 0xffac99),
-        )
+        (tr("Kein TEE-Nachweis"), (0x9b4424, 0xffac99))
     }
 }
 
@@ -456,11 +425,8 @@ impl Form {
             .collect();
         if options.is_empty() {
             options.extend(
-                std::iter::once((
-                    tr("Provider-Standard", "Provider default").into(),
-                    json!("default"),
-                ))
-                .chain(zentrale_engine::effort::LEVELS.map(|l| (l.to_string(), json!(l)))),
+                std::iter::once((tr("Provider-Standard").into(), json!("default")))
+                    .chain(zentrale_engine::effort::LEVELS.map(|l| (l.to_string(), json!(l)))),
             );
         }
         let requested = text(choice, "reasoningLevel");
@@ -482,8 +448,8 @@ fn effort_form(mut target: Value, choice: &Value) {
     target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
     if target["role"] == "private" {
         Form::new(
-            tr("Private Chats", "Private chats"),
-            tr("Speichern", "Save"),
+            tr("Private Chats"),
+            tr("Speichern"),
             PRIVATE,
             json!({"choice":target["choice"]}),
         )
@@ -492,23 +458,19 @@ fn effort_form(mut target: Value, choice: &Value) {
             text(choice, "modelId"),
             trust(text(choice, "providerKind")).0
         ))
-        .effort(
-            "choice.reasoningLevel",
-            tr("Denkaufwand", "Reasoning effort"),
-            choice,
-        )
+        .effort("choice.reasoningLevel", tr("Denkaufwand"), choice)
         .search_service(&target, true)
         .save();
         return;
     }
     let title = if target["role"] == "approver" {
-        "Automatische Prüfung"
+        tr("Automatische Prüfung")
     } else {
-        "Denkaufwand"
+        tr("Denkaufwand")
     };
-    Form::new(title, tr("Übernehmen", "Apply"), SAVE, target.clone())
+    Form::new(title, tr("Übernehmen"), SAVE, target.clone())
         .note(&describe(choice))
-        .effort("choice.reasoningLevel", tr("Stufe", "Effort"), choice)
+        .effort("choice.reasoningLevel", tr("Stufe"), choice)
         .show(move |_| saved(&target));
 }
 
@@ -518,9 +480,9 @@ impl Workspace {
             let session = &private.session;
             let send = private.control();
             let choice = json!({"reasoningLevels":session.levels,"reasoningLevel":session.effort});
-            Form::new("Denkaufwand", "Übernehmen", "", json!({}))
+            Form::new(tr("Denkaufwand"), tr("Übernehmen"), "", json!({}))
                 .note(&session.model)
-                .effort("effort", "Stufe", &choice)
+                .effort("effort", tr("Stufe"), &choice)
                 .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
             return;
         }
@@ -535,8 +497,8 @@ impl Workspace {
                 let model = &data["conversationModels"]["main"];
                 if text(model, "modelId").is_empty() {
                     super::actions::inspect(
-                        "Denkaufwand",
-                        "Wähle zuerst mit /model ein Modell aus.",
+                        tr("Denkaufwand"),
+                        tr("Wähle zuerst mit /model ein Modell aus."),
                     );
                     return;
                 }

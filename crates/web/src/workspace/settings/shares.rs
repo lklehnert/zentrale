@@ -18,12 +18,9 @@ fn access(share: &Value) -> &'static str {
 
 fn scope(key: &str) -> &'static str {
     match key {
-        "selected" => label("Ausgewählte Benutzer", "Selected users"),
-        "except" => label(
-            "Alle außer ausgewählten Benutzern",
-            "Everyone except selected users",
-        ),
-        _ => label("Alle Benutzer", "All users"),
+        "selected" => tr("Ausgewählte Benutzer"),
+        "except" => tr("Alle außer ausgewählten Benutzern"),
+        _ => tr("Alle Benutzer"),
     }
 }
 
@@ -38,19 +35,13 @@ pub(in crate::workspace) fn shares() {
 fn list(data: Value) {
     let users = Rc::new(rows(&data, "users").to_owned());
     let add = users.clone();
-    let form = Form::new(
-        label("Dateifreigaben", "File shares"),
-        label("Fertig", "Done"),
-        "",
-        json!({}),
-    )
-    .note(label(
-        "Reguläre Chats können die Freigaben ohne VM durchsuchen und lesen.",
-        "Regular chats can search and read shares without starting a VM.",
-    ))
-    .secondary(label("Freigabe hinzufügen", "Add share"), move || {
-        editor(&Value::Null, &add)
-    });
+    let form = Form::new(tr("Dateifreigaben"), tr("Fertig"), "", json!({}))
+        .note(tr(
+            "Reguläre Chats können die Freigaben ohne VM durchsuchen und lesen.",
+        ))
+        .secondary(tr("Freigabe hinzufügen"), move || {
+            editor(&Value::Null, &add)
+        });
     for share in rows(&data, "fileShares") {
         let row = append(&form.controls, "div", "");
         row.set_class_name("actions");
@@ -67,11 +58,11 @@ fn list(data: Value) {
             editor(&s, &target)
         });
         let s = share.clone();
-        Form::button(&row, label("Entfernen", "Remove"), move || {
+        Form::button(&row, tr("Entfernen"), move || {
             forms::close();
             Form::new(
-                label("Freigabe für alle entfernen?", "Remove share for everyone?"),
-                label("Entfernen", "Remove"),
+                tr("Freigabe für alle entfernen?"),
+                tr("Entfernen"),
                 "mutation($id:String!){deleteFileShare(id:$id)}",
                 json!({"id":s["id"]}),
             )
@@ -104,85 +95,66 @@ fn editor(s: &Value, users: &[Value]) {
         ("DomainShare", "domainshare"),
     ];
     let form = Form::new(
-        label("Dateifreigabe", "File share"),
-        label("Speichern", "Save"),
+        tr("Dateifreigabe"),
+        tr("Speichern"),
         SAVE,
         json!({"input":{"id":text(s,"id")}}),
     )
     .field("input.name", "Name", "text", text(s, "name"))
     .select(
         "input.protocol",
-        label("Protokoll", "Protocol"),
+        tr("Protokoll"),
         pick(&methods),
         &s["protocol"],
     )
-    .field(
-        "input.endpoint",
-        label("Adresse", "Address"),
-        "text",
-        text(s, "endpoint"),
-    )
+    .field("input.endpoint", tr("Adresse"), "text", text(s, "endpoint"))
     .field(
         "input.root",
-        label(
-            "Verzeichnis, etwa /home/{username}",
-            "Directory, e.g. /home/{username}",
-        ),
+        tr("Verzeichnis, etwa /home/{username}"),
         "blank",
         text(s, "root"),
     )
     .field(
         "input.username",
-        label("Benutzername", "Username"),
+        tr("Benutzername"),
         "blank",
         text(s, "username"),
     )
     .field(
         "input.hostKeySha256",
-        label("SSH-Fingerabdruck (SHA256)", "SSH fingerprint (SHA256)"),
+        tr("SSH-Fingerabdruck (SHA256)"),
         "blank",
         text(s, "hostKeySha256"),
     )
     .field(
         "password",
-        label("Passwort oder Agenten-Token", "Password or agent token"),
+        tr("Passwort oder Agenten-Token"),
         "new-password?",
         "",
     )
-    .note(label(
+    .note(tr(
         "Bei gleicher Adresse und gleichem Protokoll bleibt ein leeres Passwort unverändert.",
-        "Leave the password empty to keep it for the same address and protocol.",
     ));
     let hint: HtmlElement = append(
         &form.controls,
         "p",
-        label(
-            "DomainShare prüft bei jedem Zugriff das gleichnamige AD-Konto.",
-            "DomainShare checks the matching AD account on every request.",
-        ),
+        tr("DomainShare prüft bei jedem Zugriff das gleichnamige AD-Konto."),
     )
     .unchecked_into();
     let form = if s["id"].is_string() {
-        form.check(
-            "clearPassword",
-            label("Gespeicherten Zugang löschen", "Clear saved credentials"),
-            false,
-        )
+        form.check("clearPassword", tr("Gespeicherten Zugang löschen"), false)
     } else {
         form
     };
     let form = form
         .check(
             "input.bypassVpn",
-            label(
-                "Diese Freigabe direkt ohne VPN erreichen (inklusive DNS)",
-                "Connect directly without the VPN, including DNS",
-            ),
+            tr("Diese Freigabe direkt ohne VPN erreichen (inklusive DNS)"),
             s["bypassVpn"] == true,
         )
         .select(
             "mode",
-            label("Verfügbar für", "Available to"),
+            tr("Verfügbar für"),
             modes.map(|key| (scope(key).to_owned(), json!(key))),
             &json!(mode),
         )
@@ -200,20 +172,12 @@ fn editor(s: &Value, users: &[Value]) {
         );
 
     let target: HtmlSelectElement = append(
-        &append(
-            &form.controls,
-            "label",
-            label("Verbindung prüfen als", "Test connection as"),
-        ),
+        &append(&form.controls, "label", tr("Verbindung prüfen als")),
         "select",
         "",
     )
     .unchecked_into();
-    let check = Form::action(
-        &form.controls,
-        label("Verbindung prüfen", "Test connection"),
-        "test",
-    );
+    let check = Form::action(&form.controls, tr("Verbindung prüfen"), "test");
     let save: HtmlButtonElement = forms::element("apply").unchecked_into();
     let selected: HtmlSelectElement = form.control("mode");
     let protocol: HtmlSelectElement = form.control("input.protocol");
@@ -263,13 +227,9 @@ fn editor(s: &Value, users: &[Value]) {
         target.set_text_content(None);
         let all = mode == "all";
         if all {
-            append(
-                &target,
-                "option",
-                label("Angemeldeter Benutzer", "Signed-in user"),
-            )
-            .set_attribute("value", "")
-            .unwrap()
+            append(&target, "option", tr("Angemeldeter Benutzer"))
+                .set_attribute("value", "")
+                .unwrap()
         }
         let mut count = 0;
         for (item, (name, id), disabled) in &accounts {
@@ -338,19 +298,10 @@ fn editor(s: &Value, users: &[Value]) {
                         .as_u64()
                         .ok_or("Missing file share result")?;
                     return Ok(Submitted::Status(if count == 0 {
-                        label(
-                            "Verbindung OK. Für diesen Benutzer sind keine Einträge sichtbar.",
-                            "Connection OK. No entries are visible to this user.",
-                        )
-                        .into()
+                        tr("Verbindung OK. Für diesen Benutzer sind keine Einträge sichtbar.")
+                            .into()
                     } else {
-                        format!(
-                            "{} · {count}",
-                            label(
-                                "Verbindung OK. Sichtbare Einträge",
-                                "Connection OK. Visible entries"
-                            )
-                        )
+                        format!("{} · {count}", tr("Verbindung OK. Sichtbare Einträge"))
                     }));
                 }
                 post(SAVE, args).await.map(Submitted::Finish)

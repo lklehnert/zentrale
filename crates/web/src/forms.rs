@@ -28,10 +28,7 @@ pub(crate) fn copy(row: &Element, title: &str, text: &str) {
     Form::button(row, title, move || {
         let clipboard = window().navigator().clipboard();
         if clipboard.is_undefined() {
-            element("feedback").set_text_content(Some(label(
-                "Bitte den Text von Hand kopieren.",
-                "Please copy the text manually.",
-            )));
+            element("feedback").set_text_content(Some(label("Bitte den Text von Hand kopieren.")));
             return;
         }
         let scope = generation();
@@ -45,12 +42,9 @@ pub(crate) fn copy(row: &Element, title: &str, text: &str) {
                     .is_empty()
             {
                 element("feedback").set_text_content(Some(if ok {
-                    label("Kopiert", "Copied")
+                    label("Kopiert")
                 } else {
-                    label(
-                        "Bitte den Text von Hand kopieren.",
-                        "Please copy the text manually.",
-                    )
+                    label("Bitte den Text von Hand kopieren.")
                 }));
             }
         })
@@ -62,7 +56,7 @@ pub fn mount() {
     panel().set_return_value("");
     let _ = panel().remove_attribute("data-saved-id");
     panel().set_inner_html(include_str!("../panel.html"));
-    element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
+    element("dismiss").set_text_content(Some(label("Abbrechen")));
 }
 
 pub use zentrale_transcript::dom::{append, rows, text};
@@ -160,7 +154,7 @@ impl Form {
         let apply = element("apply");
         let _ = apply.remove_attribute("role");
         let _ = apply.remove_attribute("aria-checked");
-        element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
+        element("dismiss").set_text_content(Some(label("Abbrechen")));
         element("heading").set_text_content(Some(title));
         let controls = element("controls");
         controls.set_text_content(None);
@@ -527,7 +521,7 @@ impl Form {
         apply
             .set_attribute("aria-checked", if enabled { "true" } else { "false" })
             .unwrap();
-        element("dismiss").set_text_content(Some(label("Fertig", "Done")));
+        element("dismiss").set_text_content(Some(label("Fertig")));
         self.show(done)
     }
 
@@ -733,8 +727,8 @@ pub fn load(query: &'static str, args: Value, open: impl FnOnce(Value) + 'static
     load_result(query, args, move |result| match result {
         Ok(data) => open(data),
         Err(error) => Form::new(
-            label("Anfrage fehlgeschlagen", "Request failed"),
-            label("Schließen", "Close"),
+            label("Anfrage fehlgeschlagen"),
+            label("Schließen"),
             "",
             json!({}),
         )
@@ -783,7 +777,7 @@ pub(crate) fn more_rows(body: &Element, next_page: impl FnOnce(&Element) + 'stat
     let button: HtmlButtonElement = append(
         &body.parent_element().unwrap().parent_element().unwrap(),
         "button",
-        label("Weitere Zeilen", "More rows"),
+        label("Weitere Zeilen"),
     )
     .unchecked_into();
     button.set_type("button");

@@ -2,10 +2,7 @@
 //! Metric, breakdown, keyboard navigation and paging operate on local data.
 mod chart;
 use super::*;
-use crate::{
-    browser::label as tr,
-    forms::{append, rows, text},
-};
+use crate::forms::{append, rows, text};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use web_sys::{
@@ -56,14 +53,14 @@ fn format(f: &Function, v: f64) -> String {
         .unwrap()
 }
 fn locale() -> Array {
-    Array::of1(&tr("de-DE", "en-US").into())
+    Array::of1(&tr("de-DE").into())
 }
 fn options(input: &str) -> web_sys::js_sys::Object {
     JSON::parse(input).unwrap().unchecked_into()
 }
 fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
     let key = match group {
-        "projectId" if id.is_empty() => return tr("Ohne Projekt", "No project"),
+        "projectId" if id.is_empty() => return tr("Ohne Projekt"),
         "projectId" => "projects",
         "userId" => "users",
         "providerId" => "modelProviders",
@@ -96,13 +93,7 @@ struct Report {
 }
 
 pub(super) fn open() {
-    let root = Form::new(
-        tr("Verbrauch", "Usage"),
-        tr("Schließen", "Close"),
-        "",
-        json!({}),
-    )
-    .preview("div");
+    let root = Form::new(tr("Verbrauch"), tr("Schließen"), "", json!({})).preview("div");
     Report::mount(&root, None);
 }
 
@@ -126,32 +117,23 @@ impl Report {
         let root = append(host, "div", "");
         root.set_class_name("usage-report");
         if send.is_some() {
-            append(&root, "h1", tr("Verbrauch", "Usage"));
+            append(&root, "h1", tr("Verbrauch"));
         }
         append(
             &root,
             "p",
             tr(
                 "Nutzung gemeinsamer Anbieter nach Konto, Modell und Zweck. Für ältere Arbeitsbereiche zählt das Konto des Besitzers.",
-                "Shared provider usage by account, model and purpose. Older workspaces are attributed to their owners.",
             ),
         );
         let filters = append(&root, "div", "");
         filters.set_class_name("filters");
         let now = Date::now();
         let view = Rc::new(Self {
-            from: date(
-                &filters,
-                tr("Von (UTC)", "From (UTC)"),
-                &day(now - 29. * DAY),
-            ),
-            to: date(
-                &filters,
-                tr("Bis (exklusiv)", "To (exclusive)"),
-                &day(now + DAY),
-            ),
-            user: field(&filters, tr("Benutzer", "User"), "select").unchecked_into(),
-            project: field(&filters, tr("Projekt", "Project"), "select").unchecked_into(),
+            from: date(&filters, tr("Von (UTC)"), &day(now - 29. * DAY)),
+            to: date(&filters, tr("Bis (exklusiv)"), &day(now + DAY)),
+            user: field(&filters, tr("Benutzer"), "select").unchecked_into(),
+            project: field(&filters, tr("Projekt"), "select").unchecked_into(),
             content: append(&root, "div", ""),
             days: RefCell::default(),
             data: RefCell::default(),
@@ -186,14 +168,7 @@ impl Report {
         if !(1.0..=366.0).contains(&count) || count.fract() != 0. {
             self.days.borrow_mut().clear();
             attr(
-                &append(
-                    &self.content,
-                    "p",
-                    tr(
-                        "Wähle einen gültigen Zeitraum.",
-                        "Choose a valid date range.",
-                    ),
-                ),
+                &append(&self.content, "p", tr("Wähle einen gültigen Zeitraum.")),
                 "role",
                 "alert",
             );
@@ -205,7 +180,7 @@ impl Report {
                 .collect(),
         );
         let filter = |s: &HtmlSelectElement| Some(s.value()).filter(|v| !v.is_empty());
-        append(&self.content, "p", tr("Wird geladen …", "Loading…"));
+        append(&self.content, "p", tr("Wird geladen …"));
         let args = json!({"from":self.from.value(),"to":self.to.value(),"userId":filter(&self.user),"projectId":filter(&self.project)});
         if let Some(send) = &self.host {
             let _ = send.call2(&JsValue::NULL, &QUERY.into(), &args.to_string().into());
@@ -233,7 +208,7 @@ impl Report {
                     &self.content,
                     "p",
                     if error.is_empty() {
-                        tr("Keine Daten verfügbar.", "No data available.")
+                        tr("Keine Daten verfügbar.")
                     } else {
                         error
                     },
@@ -242,8 +217,12 @@ impl Report {
                 "alert",
             );
             let weak = Rc::downgrade(self);
-            let retry: HtmlButtonElement =
-                append(&self.content, "button", tr("Erneut versuchen", "Retry")).unchecked_into();
+            let retry: HtmlButtonElement = append(
+                &self.content,
+                "button",
+                crate::appearance::variant("Erneut versuchen", "Retry"),
+            )
+            .unchecked_into();
             retry.set_type("button");
             let click = Closure::<dyn Fn()>::new(move || {
                 if let Some(view) = weak.upgrade() {
@@ -259,7 +238,7 @@ impl Report {
         ] {
             let current = select.value();
             select.set_text_content(None);
-            option(select, "", tr("Alle", "All"));
+            option(select, "", tr("Alle"));
             for r in rows(&data, key) {
                 let id = text(r, "id");
                 option(select, id, name(&data, field, id))
@@ -287,25 +266,14 @@ impl Report {
         let host = &self.content;
         host.set_text_content(None);
         if items.is_empty() {
-            append(
-                host,
-                "p",
-                tr(
-                    "Für diesen Zeitraum gibt es keine Nutzung.",
-                    "No usage in this period.",
-                ),
-            );
+            append(host, "p", tr("Für diesen Zeitraum gibt es keine Nutzung."));
         }
         let totals = append(host, "dl", "");
         totals.set_class_name("totals");
         for (label, key, formatting) in [
-            (tr("Anfragen", "Requests"), "requestCount", &self.number),
-            (
-                tr("Cache-Treffer (Tokens)", "Cache hits (tokens)"),
-                "cachedTokens",
-                &self.number,
-            ),
-            (tr("Bekannte Kosten", "Known costs"), "realCost", &self.usd),
+            (tr("Anfragen"), "requestCount", &self.number),
+            (tr("Cache-Treffer (Tokens)"), "cachedTokens", &self.number),
+            (tr("Bekannte Kosten"), "realCost", &self.usd),
         ] {
             let item = append(&totals, "div", "");
             append(&item, "dt", label);
@@ -313,30 +281,27 @@ impl Report {
         }
         for (label, value, fmt) in [
             (
-                tr(
-                    "Vergleichswert für Flatrates (nicht berechnet)",
-                    "Flat-rate equivalent (not billed)",
-                ),
+                tr("Vergleichswert für Flatrates (nicht berechnet)"),
                 sum(&items, "fictionalCost"),
                 &self.usd,
             ),
             (
-                tr("Nicht gemeldete Cache-Zähler", "Missing cache counters"),
+                tr("Nicht gemeldete Cache-Zähler"),
                 sum(&items, "unknownCacheReads") + sum(&items, "unknownCacheWrites"),
                 &self.number,
             ),
             (
-                tr("Unbekannte Preise", "Unknown prices"),
+                tr("Unbekannte Preise"),
                 sum(&items, "unknownPrices"),
                 &self.number,
             ),
             (
-                tr("Geschätzte Kosten", "Estimated costs"),
+                tr("Geschätzte Kosten"),
                 sum(&items, "estimatedCosts"),
                 &self.number,
             ),
             (
-                tr("Unvollständige Tokenzählung", "Incomplete token counts"),
+                tr("Unvollständige Tokenzählung"),
                 sum(&items, "unknownTokenCounts"),
                 &self.number,
             ),
@@ -369,13 +334,13 @@ impl Report {
         let table = append(&scroll, "table", "");
         let head = append(&append(&table, "thead", ""), "tr", "");
         for column in [
-            tr("Modell / Zweck", "Model / purpose"),
-            tr("Benutzer / Projekt", "User / project"),
+            tr("Modell / Zweck"),
+            tr("Benutzer / Projekt"),
             "Input",
-            tr("Cache gelesen", "Cache read"),
-            tr("Cache geschrieben", "Cache written"),
+            tr("Cache gelesen"),
+            tr("Cache geschrieben"),
             "Output",
-            tr("Kosten", "Cost"),
+            tr("Kosten"),
         ] {
             attr(&append(&head, "th", column), "scope", "col")
         }

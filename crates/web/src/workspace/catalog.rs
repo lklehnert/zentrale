@@ -42,11 +42,9 @@ pub trait Catalog: Sized + 'static {
             offset: Cell::new(0),
         });
         let next = catalog.clone();
-        Form::button(
-            &form.controls,
-            tr("Mehr anzeigen", "Show more"),
-            move || next.fetch(true),
-        )
+        Form::button(&form.controls, tr("Mehr anzeigen"), move || {
+            next.fetch(true)
+        })
         .set_id("catalog-more");
         let state = catalog.clone();
         let refresh = Closure::<dyn Fn()>::new(move || state.fetch(false)).into_js_value();
@@ -72,7 +70,7 @@ pub trait Catalog: Sized + 'static {
                 async move {
                     selected
                         .map(Submitted::Finish)
-                        .ok_or_else(|| tr("Bitte wähle einen Eintrag.", "Select an entry.").into())
+                        .ok_or_else(|| tr("Bitte wähle einen Eintrag.").into())
                 }
             },
             done,
@@ -109,7 +107,7 @@ impl<C: Catalog> Picker<C> {
         }
         let offset = self.offset.get();
         let (query, args) = self.source.query(&search, offset);
-        element("feedback").set_text_content(Some(tr("Suche …", "Searching …")));
+        element("feedback").set_text_content(Some(tr("Suche …")));
         let catalog = self.clone();
         spawn_local(async move {
             let reply = post(query, args).await;
@@ -121,7 +119,10 @@ impl<C: Catalog> Picker<C> {
                 Ok(data) => data,
                 Err(error) => {
                     element("problem").set_text_content(Some(&error));
-                    button.set_text_content(Some(tr("Erneut versuchen", "Retry")));
+                    button.set_text_content(Some(crate::appearance::variant(
+                        "Erneut versuchen",
+                        "Retry",
+                    )));
                     button.set_hidden(false);
                     return;
                 }
@@ -140,9 +141,12 @@ impl<C: Catalog> Picker<C> {
                 items.push(row.value);
             }
             if items.is_empty() {
-                element("feedback").set_text_content(Some(tr("Keine Treffer", "No matches")));
+                element("feedback").set_text_content(Some(crate::appearance::variant(
+                    "Keine Treffer",
+                    "No matches",
+                )));
             }
-            button.set_text_content(Some(tr("Mehr anzeigen", "Show more")));
+            button.set_text_content(Some(tr("Mehr anzeigen")));
             let next = next.filter(|n| *n > offset);
             button.set_hidden(next.is_none());
             catalog.offset.set(next.unwrap_or_default());

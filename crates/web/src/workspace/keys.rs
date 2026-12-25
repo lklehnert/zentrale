@@ -1,6 +1,5 @@
 //! Public key descriptions and operations for personal and global keyrings.
 use super::*;
-use crate::browser::label as tr;
 use crate::browser::post;
 use forms::{append, element, rows, text};
 use wasm_bindgen_futures::spawn_local;
@@ -35,7 +34,7 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
         None => "SSH",
     };
     let name = if hosts {
-        tr("Vertrauenswürdiger Host", "Trusted host").to_string()
+        tr("Vertrauenswürdiger Host").to_string()
     } else {
         [key]
             .into_iter()
@@ -44,7 +43,13 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
             .map(|k| text(k, "name"))
             .find(|s| !s.is_empty())
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("{} {}", tr("Schlüssel", "Key"), key["id"]))
+            .unwrap_or_else(|| {
+                format!(
+                    "{} {}",
+                    crate::appearance::variant("Schlüssel", "Key"),
+                    key["id"]
+                )
+            })
     };
     let mut names = Vec::new();
     for used in uses {
@@ -65,47 +70,36 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
         String::new()
     } else if !names.is_empty() {
         let label = if repo.is_some() {
-            tr("Projekte:", "Projects:")
+            tr("Projekte:")
         } else {
-            tr("Verwendet von", "Used by")
+            tr("Verwendet von")
         };
         format!("{label} {}", names.join(", "))
     } else if repo.is_some() {
-        tr(
-            "Das Repository ist weiterhin verbunden.",
-            "The repository is still connected.",
-        )
-        .into()
+        tr("Das Repository ist weiterhin verbunden.").into()
     } else {
-        tr("Nicht verwendet", "Not in use").into()
+        tr("Nicht verwendet").into()
     };
     let mut badges = vec![algorithm];
     if repo.is_some() {
         badges.push("Deploy-Key")
     }
     if pool.is_some() {
-        badges.push(tr("Pool-Schlüssel", "Pool key"))
+        badges.push(tr("Pool-Schlüssel"))
     }
     let mut actions = vec![];
     if hosts {
-        actions.push(("distrust", tr("Vertrauen entziehen", "Revoke trust"), true));
+        actions.push(("distrust", tr("Vertrauen entziehen"), true));
     } else {
-        actions.push(("rename", tr("Umbenennen", "Rename"), true));
+        actions.push(("rename", tr("Umbenennen"), true));
         if key["canRevoke"] == true {
             actions.push((
                 "revoke",
-                tr(
-                    "Repo-Zugriff widerrufen und Schlüssel löschen",
-                    "Revoke repository access and delete key",
-                ),
+                tr("Repo-Zugriff widerrufen und Schlüssel löschen"),
                 true,
             ));
         }
-        actions.push((
-            "delete",
-            tr("Entfernen", "Remove"),
-            key["canDelete"] == true,
-        ));
+        actions.push(("delete", tr("Entfernen"), key["canDelete"] == true));
     }
     json!({"id":key["id"],"fingerprint":key["fingerprint"],"publicKey":key["publicKey"],"name":name,
                "badges":badges,"usage":usage,"actions":actions})
@@ -125,31 +119,29 @@ pub fn key_query(create: bool) -> String {
 pub(super) fn open(personal: bool, hosts: bool) {
     forms::load(LIST, json!({"personal":personal}), move |data| {
         let title = if personal {
-            tr("Persönliche SSH-Schlüssel", "Personal SSH keys")
+            tr("Persönliche SSH-Schlüssel")
         } else {
-            tr("Globale SSH-Schlüssel", "Global SSH keys")
+            tr("Globale SSH-Schlüssel")
         };
         let items = describe(&data, hosts);
-        let mut form = Form::new(title, tr("Weiter", "Next"), "", json!({}));
+        let mut form = Form::new(
+            title,
+            crate::appearance::variant("Weiter", "Next"),
+            "",
+            json!({}),
+        );
         let mut options = if hosts {
-            form = form.secondary(tr("Eigene Schlüssel", "My keys"), move || {
-                open(personal, false)
-            });
-            vec![(
-                tr("Host-Schlüssel hinzufügen", "Add host key").to_string(),
-                json!("trust"),
-            )]
+            form = form.secondary(
+                crate::appearance::variant("Eigene Schlüssel", "My keys"),
+                move || open(personal, false),
+            );
+            vec![(tr("Host-Schlüssel hinzufügen").to_string(), json!("trust"))]
         } else {
-            form = form.secondary(tr("Vertrauenswürdige Hosts", "Trusted hosts"), move || {
-                open(personal, true)
-            });
+            form = form.secondary(tr("Vertrauenswürdige Hosts"), move || open(personal, true));
             vec![
+                (tr("SSH-Schlüssel erzeugen").to_string(), json!("generate")),
                 (
-                    tr("SSH-Schlüssel erzeugen", "Generate SSH key").to_string(),
-                    json!("generate"),
-                ),
-                (
-                    tr("ECDSA für ältere Server", "ECDSA for older servers").to_string(),
+                    tr("ECDSA für ältere Server").to_string(),
                     json!("compatibility"),
                 ),
             ]
@@ -160,38 +152,38 @@ pub(super) fn open(personal: bool, hosts: bool) {
                 k,
             )
         }));
-        form.choose(tr("Schlüssel", "Key"), options, move |key| {
-            if let Some(action) = key.as_str() {
-                if action == "trust" {
-                    return edit(action, personal, &key);
+        form.choose(
+            crate::appearance::variant("Schlüssel", "Key"),
+            options,
+            move |key| {
+                if let Some(action) = key.as_str() {
+                    if action == "trust" {
+                        return edit(action, personal, &key);
+                    }
+                    return Form::new(
+                        title,
+                        tr("Erzeugen"),
+                        GENERATE,
+                        json!({"personal":personal,"compatibility":action=="compatibility"}),
+                    )
+                    .note(if action == "compatibility" {
+                        "ECDSA P-521"
+                    } else {
+                        "ML-DSA-44 + Ed25519"
+                    })
+                    .show(move |data| public(&data["generateSSHKey"], personal).save());
                 }
-                return Form::new(
-                    title,
-                    tr("Erzeugen", "Generate"),
-                    GENERATE,
-                    json!({"personal":personal,"compatibility":action=="compatibility"}),
-                )
-                .note(if action == "compatibility" {
-                    "ECDSA P-521"
-                } else {
-                    "ML-DSA-44 + Ed25519"
-                })
-                .show(move |data| public(&data["generateSSHKey"], personal).save());
-            }
-            public(&key, personal).save();
-        });
+                public(&key, personal).save();
+            },
+        );
     })
 }
 
 fn public(key: &Value, personal: bool) -> Form {
-    let title = tr("Öffentlicher Schlüssel", "Public key");
+    let title = tr("Öffentlicher Schlüssel");
     let value = text(key, "publicKey");
-    let mut form = Form::new(title, tr("Schließen", "Close"), "", json!({})).readonly(title, value);
-    forms::copy(
-        &form.controls,
-        tr("Öffentlichen Schlüssel kopieren", "Copy public key"),
-        value,
-    );
+    let mut form = Form::new(title, tr("Schließen"), "", json!({})).readonly(title, value);
+    forms::copy(&form.controls, tr("Öffentlichen Schlüssel kopieren"), value);
     for caption in [text(key, "fingerprint"), text(key, "usage")] {
         if !caption.is_empty() {
             form = form.note(caption)
@@ -210,51 +202,43 @@ fn public(key: &Value, personal: bool) -> Form {
 pub(super) fn edit(action: &str, personal: bool, key: &Value) {
     let args = json!({"id":key["id"]});
     let fp = text(key, "fingerprint");
-    let remove = tr("Entfernen", "Remove");
+    let remove = tr("Entfernen");
     match action {
         "trust" => Form::new(
-            tr("Host-Schlüssel hinzufügen", "Add host key"),
-            tr("Vertrauen", "Trust"),
+            tr("Host-Schlüssel hinzufügen"),
+            tr("Vertrauen"),
             TRUST,
             json!({"personal":personal,"trust":"trust"}),
         )
         .note(tr(
             "Vergleiche den Schlüssel vorher mit einer vertrauenswürdigen Quelle.",
-            "Check the key against a trusted source first.",
         ))
-        .multiline(
-            "publicKey",
-            tr("Öffentlicher Host-Schlüssel", "Public host key"),
-            "",
-        )
+        .multiline("publicKey", tr("Öffentlicher Host-Schlüssel"), "")
         .prepare(|v| trim(v, "publicKey")),
         "distrust" => Form::new(
-            tr("Vertrauen entziehen?", "Revoke trust?"),
-            tr("Entziehen", "Revoke"),
+            tr("Vertrauen entziehen?"),
+            tr("Entziehen"),
             TRUST,
             json!({"personal":personal,"trust":"distrust","publicKey":key["publicKey"]}),
         )
         .note(fp),
         "rename" => Form::new(
-            tr("SSH-Schlüssel umbenennen", "Rename SSH key"),
-            tr("Speichern", "Save"),
+            tr("SSH-Schlüssel umbenennen"),
+            tr("Speichern"),
             "mutation($id:Int!,$name:String!){renameSSHKey(id:$id,name:$name)}",
             args,
         )
         .field("name", "Name", "text", text(key, "name"))
         .prepare(|v| trim(v, "name")),
         "revoke" => Form::new(
-            tr(
-                "Repo-Zugriff widerrufen und Schlüssel löschen?",
-                "Revoke repository access and delete key?",
-            ),
+            tr("Repo-Zugriff widerrufen und Schlüssel löschen?"),
             remove,
             "mutation($id:Int!){revokeRepositoryKey(id:$id)}",
             args,
         )
         .note(fp),
         "delete" => Form::new(
-            tr("Schlüssel löschen?", "Delete key?"),
+            tr("Schlüssel löschen?"),
             remove,
             "mutation($id:Int!){deleteSSHKey(id:$id)}",
             args,
@@ -268,7 +252,7 @@ pub(super) fn edit(action: &str, personal: bool, key: &Value) {
 fn trim(v: &mut Value, k: &str) -> Result<(), String> {
     let value = text(v, k).trim();
     if value.is_empty() {
-        return Err(tr("Dieses Feld ist erforderlich.", "This field is required.").into());
+        return Err(tr("Dieses Feld ist erforderlich.").into());
     }
     v[k] = json!(value);
     Ok(())
@@ -278,7 +262,7 @@ fn add_key(select: &HtmlSelectElement, k: &Value, selected: bool) {
     let id = k["id"].to_string();
     let mut caption = text(k, "name").to_owned();
     if caption.is_empty() {
-        caption = format!("{} {id}", tr("Schlüssel", "Key"))
+        caption = format!("{} {id}", crate::appearance::variant("Schlüssel", "Key"))
     }
     let option = append(select, "option", &caption);
     option.set_attribute("value", &id).unwrap();
@@ -300,11 +284,7 @@ fn copy_selected() {
             .get_attribute("data-public")
             .filter(|s| !s.is_empty())
     {
-        forms::copy(
-            &row,
-            tr("Öffentlichen Schlüssel kopieren", "Copy public key"),
-            &key,
-        )
+        forms::copy(&row, tr("Öffentlichen Schlüssel kopieren"), &key)
     }
 }
 
@@ -322,10 +302,10 @@ pub(super) fn selector(
         } else {
             "input.keyId"
         },
-        tr("SSH-Schlüssel", "SSH key"),
+        tr("SSH-Schlüssel"),
     );
     select.set_id("auth-key");
-    append(&select, "option", tr("Bitte wählen", "Choose a key"))
+    append(&select, "option", tr("Bitte wählen"))
         .set_attribute("value", "")
         .unwrap();
     for key in rows(data, "sshKeys") {
@@ -344,13 +324,9 @@ pub(super) fn selector(
         if repo {
             tr(
                 "Hinterlege den öffentlichen Schlüssel beim Git-Server. Bestätige dessen Host-Schlüssel unter Schlüssel → Vertrauenswürdige Hosts.",
-                "Add the public key to the Git server. Verify its host key under Keys → Trusted hosts.",
             )
         } else {
-            tr(
-                "Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.",
-                "Add the public key to ~/.ssh/authorized_keys on the machine.",
-            )
+            tr("Hinterlege den öffentlichen Schlüssel auf der Maschine in ~/.ssh/authorized_keys.")
         },
     );
     let actions = append(&form.controls, "div", "");
@@ -362,42 +338,36 @@ pub(super) fn selector(
             .unchecked_ref(),
     ));
     copy_selected();
-    Form::button(
-        &actions,
-        tr("Neuen SSH-Schlüssel erzeugen", "Generate a new SSH key"),
-        move || {
-            let scope = forms::generation();
-            let controls = element("controls");
-            controls.set_attribute("inert", "").unwrap();
-            let generate = element("generate-key").unchecked_into::<HtmlButtonElement>();
-            let apply = element("apply").unchecked_into::<HtmlButtonElement>();
-            generate.set_disabled(true);
-            apply.set_disabled(true);
-            forms::clear_feedback();
-            spawn_local(async move {
-                let reply =
-                    post(GENERATE, json!({"personal":personal,"compatibility":false})).await;
-                if scope != forms::generation() {
-                    return;
+    Form::button(&actions, tr("Neuen SSH-Schlüssel erzeugen"), move || {
+        let scope = forms::generation();
+        let controls = element("controls");
+        controls.set_attribute("inert", "").unwrap();
+        let generate = element("generate-key").unchecked_into::<HtmlButtonElement>();
+        let apply = element("apply").unchecked_into::<HtmlButtonElement>();
+        generate.set_disabled(true);
+        apply.set_disabled(true);
+        forms::clear_feedback();
+        spawn_local(async move {
+            let reply = post(GENERATE, json!({"personal":personal,"compatibility":false})).await;
+            if scope != forms::generation() {
+                return;
+            }
+            controls.remove_attribute("inert").unwrap();
+            generate.set_disabled(false);
+            apply.set_disabled(false);
+            match reply {
+                Ok(data) if data["generateSSHKey"]["id"].is_number() => {
+                    add_key(
+                        &element("auth-key").unchecked_into(),
+                        &data["generateSSHKey"],
+                        true,
+                    );
+                    copy_selected();
                 }
-                controls.remove_attribute("inert").unwrap();
-                generate.set_disabled(false);
-                apply.set_disabled(false);
-                match reply {
-                    Ok(data) if data["generateSSHKey"]["id"].is_number() => {
-                        add_key(
-                            &element("auth-key").unchecked_into(),
-                            &data["generateSSHKey"],
-                            true,
-                        );
-                        copy_selected();
-                    }
-                    Ok(_) => element("problem")
-                        .set_text_content(Some(tr("Schlüssel fehlt.", "Missing key."))),
-                    Err(err) => element("problem").set_text_content(Some(&err)),
-                }
-            });
-        },
-    )
+                Ok(_) => element("problem").set_text_content(Some(tr("Schlüssel fehlt."))),
+                Err(err) => element("problem").set_text_content(Some(&err)),
+            }
+        });
+    })
     .set_id("generate-key");
 }

@@ -1,7 +1,6 @@
 //! Search the authorized directory, including conversations outside the sidebar.
 //! Search terms and results stay in this dialog, independent of chat drafts.
 use super::*;
-use crate::browser::label as tr;
 use forms::{Submitted, append, element, rows, text};
 use web_sys::{
     HtmlButtonElement, HtmlInputElement, KeyboardEvent,
@@ -86,9 +85,9 @@ fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<E
             if key.starts_with('/') {
                 key
             } else {
-                tr("Aktion", "Action")
+                tr("Aktion")
             },
-            tr("Aktionen", "Actions"),
+            tr("Aktionen"),
             true,
         );
     }
@@ -100,20 +99,20 @@ fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<E
                 add(
                     Route::Legacy(id.into(), String::new()).path(),
                     name,
-                    tr("Projekt", "Project"),
-                    tr("Projekte", "Projects"),
+                    tr("Projekt"),
+                    tr("Projekte"),
                     true,
                 );
             }
         }
     }
     let chats = rows(data, "conversationDirectory");
-    let section_title = tr("Unterhaltungen", "Conversations");
-    let agents = tr("Agenten", "Agents");
+    let section_title = tr("Unterhaltungen");
+    let agents = tr("Agenten");
     let kind = if classic {
-        tr("Kurzchat", "Quick chat")
+        tr("Kurzchat")
     } else {
-        tr("Unterhaltung", "Conversation")
+        tr("Unterhaltung")
     };
     let mut recent = 0;
     for chat in chats {
@@ -208,7 +207,7 @@ fn render(entries: &[Entry]) {
     }
     if matches.is_empty() {
         let _ = input().remove_attribute("aria-activedescendant");
-        element("feedback").set_text_content(Some(tr("Keine Treffer", "No results")));
+        element("feedback").set_text_content(Some(tr("Keine Treffer")));
     } else {
         element("feedback").set_text_content(None);
         highlight(0);
@@ -243,24 +242,15 @@ fn key(event: KeyboardEvent) {
 
 pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static) {
     let current = text(&actions, "current").to_owned();
-    let form = Form::new(
-        tr("Befehlspalette", "Command palette"),
-        tr("Öffnen", "Open"),
-        "",
-        json!({}),
-    )
-    .field(
+    let form = Form::new(tr("Befehlspalette"), tr("Öffnen"), "", json!({})).field(
         "filter",
         if classic {
-            tr(
+            crate::appearance::variant(
                 "Aktionen, Projekte und Unterhaltungen suchen",
                 "Search actions, projects and conversations",
             )
         } else {
-            tr(
-                "Aktionen und Unterhaltungen suchen",
-                "Search actions and conversations",
-            )
+            tr("Aktionen und Unterhaltungen suchen")
         },
         "blank",
         "",
@@ -272,9 +262,7 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
     let results = append(&form.controls, "div", "");
     results.set_id("results");
     results.set_attribute("role", "listbox").unwrap();
-    results
-        .set_attribute("aria-label", tr("Befehle", "Commands"))
-        .unwrap();
+    results.set_attribute("aria-label", tr("Befehle")).unwrap();
     let handler = Closure::<dyn Fn(KeyboardEvent)>::new(key);
     search.set_onkeydown(Some(handler.into_js_value().unchecked_ref()));
     form.execute(
@@ -286,7 +274,7 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
             };
             async move {
                 if target.is_empty() {
-                    return Err(tr("Keine Treffer", "No results").into());
+                    return Err(tr("Keine Treffer").into());
                 }
                 Ok(Submitted::Finish(json!(target)))
             }
@@ -308,7 +296,7 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
     };
     update(&Value::Null);
     let _ = search.focus();
-    element("feedback").set_text_content(Some(tr("Suche …", "Searching …")));
+    element("feedback").set_text_content(Some(tr("Suche …")));
     crate::watch::subscribe(
         if classic {
             "{projects(limit:500){id name archived permission operation{active}} conversationDirectory{id name projectId projectName}}"

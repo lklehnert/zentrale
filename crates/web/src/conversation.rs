@@ -89,11 +89,11 @@ pub struct Item {
 }
 
 impl Item {
-    pub fn display_name(&self) -> String {
+    pub fn display_name(&self, localize: fn(&'static str) -> &'static str) -> String {
         if self.name.trim().is_empty() {
-            "Unbenannte Unterhaltung".into()
+            localize("Unbenannte Unterhaltung").into()
         } else if !self.chat_named && self.project_id.is_empty() && self.name == "New chat" {
-            "Neuer Chat".into()
+            localize("Neuer Chat").into()
         } else {
             self.name.clone()
         }
@@ -518,11 +518,20 @@ mod tests {
             name: "New chat".into(),
             ..Default::default()
         };
-        assert_eq!(item.display_name(), "Neuer Chat");
+        assert_eq!(item.display_name(|s| s), "Neuer Chat");
         item.chat_named = true;
-        assert_eq!(item.display_name(), "New chat");
+        assert_eq!(item.display_name(|s| s), "New chat");
         item.name.clear();
-        assert_eq!(item.display_name(), "Unbenannte Unterhaltung");
+        assert_eq!(item.display_name(|s| s), "Unbenannte Unterhaltung");
+        assert_eq!(
+            item.display_name(crate::translation::english),
+            "Untitled conversation"
+        );
+        item.name = "Unterhaltungen".to_owned();
+        assert_eq!(
+            item.display_name(crate::translation::english),
+            "Unterhaltungen"
+        );
     }
 
     #[test]

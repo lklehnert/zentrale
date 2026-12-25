@@ -21,7 +21,15 @@ thread_local! {static ACTIVE:Cell<Display>=Cell::new(Display::load());}
 pub fn current() -> Display {
     ACTIVE.get()
 }
-pub fn label(de: &'static str, en: &'static str) -> &'static str {
+pub fn label(de: &'static str) -> &'static str {
+    if current().english {
+        crate::translation::english(de)
+    } else {
+        de
+    }
+}
+
+pub fn variant(de: &'static str, en: &'static str) -> &'static str {
     if current().english { en } else { de }
 }
 
@@ -63,21 +71,12 @@ impl Display {
         root.class_list().remove_2("light", "dark").unwrap();
         root.class_list().add_1(self.theme()).unwrap();
         if let Some(input) = doc.get_element_by_id("draft") {
-            let _ = input.set_attribute("aria-label", label("Nachricht", "Message"));
-            let _ = input.set_attribute(
-                "placeholder",
-                label("Nachricht schreiben …", "Write a message …"),
-            );
+            let _ = input.set_attribute("aria-label", label("Nachricht"));
+            let _ = input.set_attribute("placeholder", label("Nachricht schreiben …"));
         }
         if let Some(input) = doc.get_element_by_id("side-draft") {
-            let _ = input.set_attribute(
-                "aria-label",
-                label("Frage zum Hauptthread", "Question about the main thread"),
-            );
-            let _ = input.set_attribute(
-                "placeholder",
-                label("Nebenfrage stellen …", "Ask a side question …"),
-            );
+            let _ = input.set_attribute("aria-label", label("Frage zum Hauptthread"));
+            let _ = input.set_attribute("placeholder", label("Nebenfrage stellen …"));
         }
     }
 
@@ -131,24 +130,15 @@ pub fn controls(host: &Element, details: bool, changed: impl Fn(Display) + 'stat
                 .unwrap()
                 .set_text_content(Some(text))
         };
-        caption(locale, label("Sprache", "Language"));
-        caption(theme, label("Design", "Theme"));
-        theme
-            .item(0)
-            .unwrap()
-            .set_text_content(Some(label("Hell", "Light")));
+        caption(locale, label("Sprache"));
+        caption(theme, label("Design"));
+        theme.item(0).unwrap().set_text_content(Some(label("Hell")));
         theme
             .item(1)
             .unwrap()
-            .set_text_content(Some(label("Dunkel", "Dark")));
+            .set_text_content(Some(label("Dunkel")));
         if let Some(toggle) = diagnostics {
-            caption(
-                toggle,
-                label(
-                    "Diagnosedetails im Verlauf",
-                    "Show diagnostics in activity logs",
-                ),
-            )
+            caption(toggle, label("Diagnosedetails im Verlauf"))
         }
     };
     captions(&locale, &theme, &diagnostics);

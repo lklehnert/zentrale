@@ -87,7 +87,7 @@ pub fn download_path(path: &str) {
 }
 
 pub async fn upload(path: &str, file: &File) -> Result<Value, String> {
-    let query = UrlSearchParams::new().map_err(|_| "Ungültiger Dateiname")?;
+    let query = UrlSearchParams::new().map_err(|_| label("Ungültiger Dateiname"))?;
     query.set("name", &file.name());
     let url = format!("{path}?{}", query.to_string());
     request_json(&url, "application/octet-stream", file).await
@@ -107,22 +107,22 @@ pub(super) async fn request_json(
     }
     options.set_redirect(RequestRedirect::Error);
     let request =
-        Request::new_with_str_and_init(path, &options).map_err(|_| "Ungültige Anfrage")?;
+        Request::new_with_str_and_init(path, &options).map_err(|_| label("Ungültige Anfrage"))?;
     request
         .headers()
         .set("Content-Type", content_type)
-        .map_err(|_| "Ungültige Anfrage")?;
+        .map_err(|_| label("Ungültige Anfrage"))?;
     let response: Response = JsFuture::from(window().fetch_with_request(&request))
         .await
-        .map_err(|_| "Verbindung unterbrochen")?
+        .map_err(|_| label("Verbindung unterbrochen"))?
         .unchecked_into();
     if response.status() == 401 {
         let _ = window().location().reload();
         return Err("Anmeldung erforderlich".into());
     }
-    let text = JsFuture::from(response.text().map_err(|_| "Keine Antwort")?)
+    let text = JsFuture::from(response.text().map_err(|_| label("Keine Antwort"))?)
         .await
-        .map_err(|_| "Unvollständige Antwort")?;
+        .map_err(|_| label("Unvollständige Antwort"))?;
     let result: Value = serde_json::from_str(&text.as_string().unwrap_or_default())
         .map_err(|_| format!("HTTP {}", response.status()))?;
     if !response.ok() {
@@ -276,8 +276,8 @@ impl Browser {
     }
 
     pub fn open(&mut self) -> Result<(), String> {
-        let socket =
-            WebSocket::new("/events?after=latest").map_err(|_| "Verbindung nicht möglich")?;
+        let socket = WebSocket::new("/events?after=latest")
+            .map_err(|_| label("Verbindung nicht möglich"))?;
         let opened = self.notify.clone().unwrap();
         let message = opened.clone();
         let closed = opened.clone();
@@ -451,7 +451,7 @@ pub fn receipt_id() -> Result<String, String> {
     window()
         .crypto()
         .and_then(|c| c.get_random_values_with_u8_array(&mut id))
-        .map_err(|_| "Keine sichere Nachrichten-ID verfügbar")?;
+        .map_err(|_| label("Keine sichere Nachrichten-ID verfügbar"))?;
     Ok(format!("{:032x}", u128::from_be_bytes(id)))
 }
 
@@ -461,12 +461,12 @@ pub async fn complete_login(params: web_sys::UrlSearchParams) {
     let win = window();
     let doc = win.document().unwrap();
     let find = |selector: &str| doc.query_selector(selector).unwrap().unwrap();
-    let lang = label("de", "en");
+    let lang = crate::appearance::current().locale();
     doc.document_element()
         .unwrap()
         .set_attribute("lang", lang)
         .unwrap();
-    find("h1").set_text_content(Some(label("Browser-Anmeldung", "Browser sign-in")));
+    find("h1").set_text_content(Some(label("Browser-Anmeldung")));
     let unique = |key: &str, limit: usize| {
         params.get(key).filter(|s| {
             params.get_all(key).length() == 1 && !s.is_empty() && s.encode_utf16().count() <= limit
@@ -484,12 +484,12 @@ pub async fn complete_login(params: web_sys::UrlSearchParams) {
         .set_attribute("role", if ok { "status" } else { "alert" })
         .unwrap();
     message.set_text_content(Some(if ok{
-        label("Anmeldung übermittelt. Kehre zum ursprünglichen Fenster zurück.","Sign-in submitted. Return to the original window.")
+        label("Anmeldung übermittelt. Kehre zum ursprünglichen Fenster zurück.")
     } else {
-        label("Diese Anmeldung konnte nicht abgeschlossen werden. Starte sie im ursprünglichen Fenster erneut.","Sign-in could not be completed. Start again in the original window.")
+        crate::appearance::variant("Diese Anmeldung konnte nicht abgeschlossen werden. Starte sie im ursprünglichen Fenster erneut.","Sign-in could not be completed. Start again in the original window.")
     }));
     let button = find("button").unchecked_into::<web_sys::HtmlButtonElement>();
-    button.set_text_content(Some(label("Fenster schließen", "Close window")));
+    button.set_text_content(Some(label("Fenster schließen")));
     button.set_hidden(false);
     let close = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
         let _ = win.close();

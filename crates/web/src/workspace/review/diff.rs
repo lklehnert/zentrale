@@ -46,10 +46,7 @@ impl Patch {
         for (i, line) in self.lines.iter().enumerate().skip(start).take(80) {
             let row = append(body, "tr", "");
             row.set_class_name(text(line, "kind"));
-            for (key, label) in [
-                ("oldLine", tr("Alte Zeile", "Old line")),
-                ("newLine", tr("Neue Zeile", "New line")),
-            ] {
+            for (key, label) in [("oldLine", tr("Alte Zeile")), ("newLine", tr("Neue Zeile"))] {
                 let cell = append(&row, "td", "");
                 let Some(n) = line[key].as_u64() else {
                     continue;
@@ -82,10 +79,7 @@ impl Patch {
                 &append(&row, "td", ""),
                 "code",
                 if text(line, "kind") == "note" && value == "\\ No newline at end of file" {
-                    tr(
-                        "Kein Zeilenumbruch am Dateiende",
-                        "No newline at end of file",
-                    )
+                    tr("Kein Zeilenumbruch am Dateiende")
                 } else {
                     value
                 },
@@ -115,39 +109,23 @@ pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
         })
         .collect::<Vec<_>>();
     let note = match text(change, "notice") {
-        "binary" => tr(
-            "Für Binärdateien ist kein Text-Diff verfügbar.",
-            "No text diff is available for binary files.",
-        ),
-        "too_large" => tr(
-            "Die Datei ist für einen Text-Diff zu groß.",
-            "File too large for a text diff.",
-        ),
-        "unavailable" => tr(
-            "Der vorherige Dateiinhalt konnte nicht gelesen werden.",
-            "Previous file contents unavailable.",
-        ),
-        "worktree_truncated" => tr(
-            "Der Git-Diff wird gekürzt angezeigt.",
-            "The Git diff is truncated.",
-        ),
-        "directory" => tr(
-            "Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar.",
-            "Directory removed. No text diff is available for directories.",
-        ),
-        "" if change["truncated"] == true => tr(
-            "Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.",
-            "Diff truncated. Line counts cover the entire change.",
-        ),
+        "binary" => tr("Für Binärdateien ist kein Text-Diff verfügbar."),
+        "too_large" => tr("Die Datei ist für einen Text-Diff zu groß."),
+        "unavailable" => tr("Der vorherige Dateiinhalt konnte nicht gelesen werden."),
+        "worktree_truncated" => tr("Der Git-Diff wird gekürzt angezeigt."),
+        "directory" => tr("Verzeichnis entfernt. Für Verzeichnisse ist kein Text-Diff verfügbar."),
+        "" if change["truncated"] == true => {
+            tr("Diff gekürzt. Die Zeilenzähler gelten für die gesamte Änderung.")
+        }
         "" if raw.trim().is_empty() => {
             if change["kind"] == "unchanged" {
-                tr("Dateiinhalt unverändert.", "File contents unchanged.")
+                tr("Dateiinhalt unverändert.")
             } else {
-                tr("Leere Datei.", "Empty file.")
+                tr("Leere Datei.")
             }
         }
         "" => "",
-        _ => tr("Kein Text-Diff verfügbar.", "No text diff available."),
+        _ => crate::appearance::variant("Kein Text-Diff verfügbar.", "No text diff available."),
     };
     if !note.is_empty() {
         append(host, "p", note)
@@ -164,16 +142,16 @@ pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
     area.set_class_name("file-diff");
     area.set_attribute("role", "region").unwrap();
     area.set_attribute("tabindex", "0").unwrap();
-    let name = format!("{}: {path}", tr("Dateiänderungen", "File changes"));
+    let name = format!("{}: {path}", tr("Dateiänderungen"));
     area.set_attribute("aria-label", &name).unwrap();
     let table = append(&area, "table", "");
     append(&table, "caption", &name);
     let header = append(&append(&table, "thead", ""), "tr", "");
     for name in [
-        tr("Alte Zeile", "Old line"),
-        tr("Neue Zeile", "New line"),
-        tr("Änderung", "Change"),
-        tr("Inhalt", "Content"),
+        tr("Alte Zeile"),
+        tr("Neue Zeile"),
+        tr("Änderung"),
+        tr("Inhalt"),
     ] {
         append(&header, "th", name);
     }

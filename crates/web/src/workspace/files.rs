@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{label as tr, window};
+use crate::browser::window;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     File, RequestInit, RequestRedirect, Response, Url, UrlSearchParams, js_sys::Uint8Array,
@@ -12,7 +12,8 @@ const ERROR: &str = "Die Vorschau ist nicht verfügbar. Du kannst die Datei heru
 fn text(bytes: &[u8], truncated: bool) -> String {
     let mut content = String::from_utf8_lossy(bytes).into_owned();
     if truncated {
-        content.push_str("\n\n… Vorschau gekürzt");
+        content.push_str("\n\n");
+        content.push_str(tr("… Vorschau gekürzt"));
     }
     content
 }
@@ -91,7 +92,7 @@ impl Source {
         self.present(
             name,
             kind,
-            Form::new(name, "Schließen", "", json!({})),
+            Form::new(name, tr("Schließen"), "", json!({})),
             None,
         )
     }
@@ -123,7 +124,7 @@ impl Source {
                     host.set_class_name("preview activity");
                     host
                 };
-                output.set_text_content(Some("Wird geladen …"));
+                output.set_text_content(Some(tr("Wird geladen …")));
                 let name = name.to_owned();
                 let code = matches!(self, Self::Delivered(_));
                 spawn_local(async move {
@@ -164,7 +165,7 @@ impl Source {
                             return;
                         }
                     }
-                    output.set_text_content(Some(ERROR));
+                    output.set_text_content(Some(tr(ERROR)));
                 });
             }
             Preview::Office(editor) => {
@@ -179,7 +180,7 @@ impl Source {
                 let info = forms::append(
                     &frame.parent_element().unwrap(),
                     "output",
-                    "Office-Vorschau wird gestartet …",
+                    tr("Office-Vorschau wird gestartet …"),
                 );
                 frame.set_title(&format!("Euro-Office · {name}"));
                 let _ = frame.style().set_property("visibility", "hidden");
@@ -199,10 +200,10 @@ impl Source {
                                 info.remove();
                             }
                             "error" => {
-                                info.set_text_content(Some(ERROR));
+                                info.set_text_content(Some(tr(ERROR)));
                                 show.remove();
                             }
-                            _ => info.set_text_content(Some("Datei wird geladen …")),
+                            _ => info.set_text_content(Some(tr("Datei wird geladen …"))),
                         }
                     },
                 );
@@ -236,7 +237,7 @@ pub(super) fn open_workspace(target: &str) {
         return;
     };
     let name = path.rsplit('/').next().unwrap_or(&path);
-    let panel = Form::new(name, "Schließen", "", json!({})).link("Herunterladen", url);
+    let panel = Form::new(name, tr("Schließen"), "", json!({})).link(tr("Herunterladen"), url);
     let Some(kind) = Preview::workspace(name) else {
         return panel.save();
     };
@@ -261,19 +262,21 @@ impl Workspace {
             return;
         };
         Form::new(
-            "Datei öffnen",
-            "Öffnen",
+            tr("Datei öffnen"),
+            tr("Öffnen"),
             "",
             json!({"group":a.project_id,"agent":a.id}),
         )
-        .field("path", "Pfad im Arbeitsverzeichnis", "text", "")
+        .field("path", tr("Pfad im Arbeitsverzeichnis"), "text", "")
         .prepare(|v| {
             let url = crate::workspace_link::manual(
                 v["group"].as_str().unwrap_or_default(),
                 v["agent"].as_str().unwrap_or_default(),
                 v["path"].as_str().unwrap_or_default(),
             )
-            .ok_or("Gib einen Pfad im Arbeitsverzeichnis dieser Unterhaltung ein.")?;
+            .ok_or(tr(
+                "Gib einen Pfad im Arbeitsverzeichnis dieser Unterhaltung ein.",
+            ))?;
             v["url"] = url.into();
             Ok(())
         })
@@ -312,7 +315,7 @@ impl Workspace {
         let file = upload.file.clone();
         let kind = Attachment::kind(&file.name(), &file.type_(), self.private.is_some())?;
         let owner = self.private.as_ref().map(|chat| chat.owner.clone());
-        Some(button("Ansehen", false, cx, move |w| {
+        Some(button(tr("Ansehen"), false, cx, move |w| {
             if w.private.as_ref().map(|chat| &chat.owner) == owner.as_ref() {
                 Source::Draft(file.clone()).show(&file.name(), kind)
             }
@@ -342,16 +345,14 @@ pub(super) fn code_editor(source: web_sys::Element, name: &str, editable: bool) 
     host.set_attribute("hidden", "").unwrap();
     let name = name.to_owned();
     spawn_local(async move {
-        let result = code(&host, &source, &name, tr("de", "en")).await;
+        let result = code(&host, &source, &name, crate::appearance::current().locale()).await;
         if !source.is_connected() {
             return;
         }
         if result.is_err() {
             host.remove();
             if editable {
-                forms::element("feedback").set_text_content(Some(tr(
-                "Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten.",
-                "Could not load the code editor. You can still edit YAML as plain text.")))
+                forms::element("feedback").set_text_content(Some(tr("Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten.")))
             }
             return;
         }

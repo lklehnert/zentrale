@@ -20,6 +20,8 @@ mod private;
 mod side;
 #[cfg(any(target_arch = "wasm32", test))]
 mod terminal;
+#[cfg(any(target_arch = "wasm32", test))]
+mod translation;
 #[cfg(target_arch = "wasm32")]
 mod watch;
 #[cfg(target_arch = "wasm32")]

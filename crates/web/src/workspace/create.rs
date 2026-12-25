@@ -1,6 +1,6 @@
 //! Optional context for a new conversation. Ordinary starts skip this dialog.
 use super::*;
-use crate::browser::{label as tr, post};
+use crate::browser::post;
 use forms::{Submitted, rows, text};
 use std::cell::RefCell;
 
@@ -25,30 +25,25 @@ pub(super) fn open(preferred: Value, classic: bool) {
                 .map(|w| (text(w, "name").to_owned(), w["id"].clone()))
                 .collect::<Vec<_>>();
             let mut form = Form::new(
-                tr("Neuer Agent", "New agent"),
-                tr("Unterhaltung starten", "Start conversation"),
+                tr("Neuer Agent"),
+                tr("Unterhaltung starten"),
                 CREATE,
                 json!({"workspaceId":""}),
             );
             let own_index = options.len() as i32;
             if !options.is_empty() {
-                options.push((
-                    tr("Eigenes Verzeichnis", "Dedicated directory").into(),
-                    json!(""),
-                ));
+                options.push((tr("Eigenes Verzeichnis").into(), json!("")));
                 let selected = if options.iter().any(|(_, v)| v == &preferred) {
                     preferred
                 } else {
                     json!("")
                 };
-                form=form.select("workspaceId",tr("Arbeitsverzeichnis","Working directory"),options,&selected)
-                .check("separateWorktree",tr("Separater Branch für diese Aufgabe","Separate branch for this task"),false)
-                .note(tr("Ein eigener Branch im geteilten Verzeichnis trennt Arbeitsstände. Die Zugriffsrechte bleiben gleich.",
-                    "A separate branch in a shared directory isolates changes. Access stays the same."));
+                form=form.select("workspaceId",tr("Arbeitsverzeichnis"),options,&selected)
+                .check("separateWorktree",tr("Separater Branch für diese Aufgabe"),false)
+                .note(tr("Ein eigener Branch im geteilten Verzeichnis trennt Arbeitsstände. Die Zugriffsrechte bleiben gleich."));
             }
-            let form=form.field("githubUrl",tr("GitHub-Link (optional)","GitHub link (optional)"),"url?","")
-            .note(tr("Öffentliches Issue oder Pull Request als Kontext. Nur deine Nachrichten erteilen Freigaben.",
-                "Attach a public issue or pull request for context. Only your messages grant approval."));
+            let form=form.field("githubUrl",tr("GitHub-Link (optional)"),"url?","")
+            .note(tr("Öffentliches Issue oder Pull Request als Kontext. Nur deine Nachrichten erteilen Freigaben."));
             form.control::<web_sys::HtmlInputElement>("githubUrl")
                 .set_max_length(512);
             let selected = Rc::new(RefCell::new(Value::Null));
@@ -117,7 +112,7 @@ async fn submit(
         args["choice"] = selected.borrow().clone()
     }
     if id != "" {
-        args["name"] = tr("Neue Unterhaltung", "New conversation").into()
+        args["name"] = tr("Neue Unterhaltung").into()
     }
     let mut output = post(CREATE, args).await?;
     let mut chat = output["createConversation"].take();
@@ -134,7 +129,6 @@ async fn pick_model(id: Value, selected: Rc<RefCell<Value>>) -> Result<Submitted
     if available.is_empty() {
         return Err(tr(
             "Kein persönlicher Anbieter verfügbar. Verbinde einen Anbieter in den Einstellungen.",
-            "No personal provider available. Connect a provider in settings.",
         )
         .into());
     }
@@ -160,12 +154,13 @@ async fn pick_model(id: Value, selected: Rc<RefCell<Value>>) -> Result<Submitted
 }
 
 fn model_label() -> &'static str {
-    tr("Persönliches Modell wählen", "Choose a personal model")
+    tr("Persönliches Modell wählen")
 }
 
 pub(super) fn sources(sources: &[Value]) {
-    let mut form = Form::new("GitHub-Quelle", "Schließen", "", json!({}))
-        .note("Externer Kontext. Nur deine Nachrichten erteilen Freigaben.");
+    let mut form = Form::new(tr("GitHub-Quelle"), tr("Schließen"), "", json!({})).note(tr(
+        "Externer Kontext. Nur deine Nachrichten erteilen Freigaben.",
+    ));
     for source in sources {
         form = form
             .link(text(source, "title"), text(source, "url"))

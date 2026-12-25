@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    browser::label as tr,
-    forms::{append, element},
-};
+use crate::forms::{append, element};
 use web_sys::{Element, HtmlInputElement};
 use zentrale_engine::config;
 
@@ -22,48 +19,34 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
         v["workspaceRoot"] = json!("~/.local/share/zentrale/projects")
     }
     let title = if new {
-        tr("Neue Fernmaschine", "New remote machine")
+        tr("Neue Fernmaschine")
     } else {
-        tr("Maschine bearbeiten", "Edit machine")
+        tr("Maschine bearbeiten")
     };
-    let mut form = Form::new(title, tr("Speichern", "Save"), SAVE, json!({"input":v}));
+    let mut form = Form::new(title, tr("Speichern"), SAVE, json!({"input":v}));
     if new {
-        form = form.page(tr(
-            "Wie erreichen wir die Maschine?",
-            "How do we reach the machine?",
-        ))
+        form = form.page(tr("Wie erreichen wir die Maschine?"))
     }
     form = form
         .field("input.name", "Name", "text", text(&v, "name"))
         .field("input.host", "Host", "text", text(&v, "host"))
         .field("input.port", "SSH-Port", "number", &v["port"].to_string())
-        .field(
-            "input.user",
-            tr("Benutzer", "User"),
-            "text",
-            text(&v, "user"),
-        );
+        .field("input.user", tr("Benutzer"), "text", text(&v, "user"));
     let port: HtmlInputElement = form.control("input.port");
     port.set_min("1");
     port.set_max("65535");
     port.set_step("1");
     if new {
-        form = form.page(tr(
-            "Wie meldet sich die Zentrale an?",
-            "How should Zentrale sign in?",
-        ))
+        form = form.page(tr("Wie meldet sich die Zentrale an?"))
     }
     keys::selector(&mut form, data, &v, "machine", Some(!owner.is_empty()));
     form = jumps(form, data, &v);
     if new {
-        form = form.page(tr(
-            "Wie sollen Agenten hier arbeiten?",
-            "How should agents work here?",
-        ))
+        form = form.page(tr("Wie sollen Agenten hier arbeiten?"))
     }
     form = form.check(
         "input.jumpHostOnly",
-        tr("Nur als Jump-Host verwenden", "Use as jump host only"),
+        tr("Nur als Jump-Host verwenden"),
         v["jumpHostOnly"] == true,
     );
     let jump: HtmlInputElement = form.control("input.jumpHostOnly");
@@ -73,10 +56,7 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
     form = form
         .field(
             "input.workspaceRoot",
-            tr(
-                "Persistentes Projektverzeichnis",
-                "Persistent project directory",
-            ),
+            tr("Persistentes Projektverzeichnis"),
             "text",
             text(&v, "workspaceRoot"),
         )
@@ -84,25 +64,24 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
             "input.sandbox",
             "Sandbox",
             pick(&[
-                (tr("Automatisch", "Automatic"), "auto"),
+                (tr("Automatisch"), "auto"),
                 ("MicroVM", "microvm"),
                 ("bwrap + cgroups", "bwrap"),
-                (tr("Nur Auto-Approval", "Auto-approval only"), "none"),
+                (tr("Nur Auto-Approval"), "none"),
             ]),
             &v["sandbox"],
         )
         .note(tr(
             "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, stoppt die Ausführung.",
-            "Automatic requires a VM. Execution stops if prerequisites are missing.",
         ))
         .check(
             "input.singleUser",
-            tr("Nur als alleiniger Benutzer", "Single-user only"),
+            tr("Nur als alleiniger Benutzer"),
             v["singleUser"] == true,
         )
         .check(
             "input.containers",
-            tr("Container-Runtime freigeben", "Allow container runtime"),
+            tr("Container-Runtime freigeben"),
             v["containers"] == true,
         );
     let root: HtmlInputElement = form.control("input.workspaceRoot");
@@ -124,19 +103,15 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
     ));
     if new {
         let advanced = append(&form.controls, "details", "");
-        let summary = append(
-            &advanced,
-            "summary",
-            tr("Erweiterte Einstellungen", "Advanced settings"),
-        );
+        let summary = append(&advanced, "summary", tr("Erweiterte Einstellungen"));
         summary.set_attribute("role", "button").unwrap();
         form.controls = advanced;
     }
-    form=form.list("input.gpuDevices",tr("GPU-PCI-Geräte","GPU PCI devices"),&v["gpuDevices"])
-        .note(tr("Die Eigenschaft GPU aktiviert die automatische Erkennung. Explizite PCI-Adressen erfordern VFIO und Gasttreiber.","The GPU property enables automatic detection. Explicit PCI addresses require VFIO and guest drivers."))
-        .list("input.properties",tr("Eigenschaften (kommagetrennt)","Properties (comma separated)"),&v["properties"])
-        .field("input.microVMCommand",tr("Eigener MicroVM-Runner (optional)","Custom MicroVM runner (optional)"),"blank",text(&v,"microVMCommand"))
-        .note(tr("Leer lassen für den integrierten QEMU/KVM-Runner.","Leave blank to use the built-in QEMU/KVM runner."))
+    form=form.list("input.gpuDevices",tr("GPU-PCI-Geräte"),&v["gpuDevices"])
+        .note(tr("Die Eigenschaft GPU aktiviert die automatische Erkennung. Explizite PCI-Adressen erfordern VFIO und Gasttreiber."))
+        .list("input.properties",tr("Eigenschaften (kommagetrennt)"),&v["properties"])
+        .field("input.microVMCommand",tr("Eigener MicroVM-Runner (optional)"),"blank",text(&v,"microVMCommand"))
+        .note(tr("Leer lassen für den integrierten QEMU/KVM-Runner."))
         .prepare(prepare);
     form.controls = page;
     if new { form.guided() } else { form.save() }
@@ -168,7 +143,7 @@ fn jumps(form: Form, data: &Value, machine: &Value) -> Form {
     }
     let form = form.list(
         "input.jumps",
-        tr("Jump-Hosts (in Reihenfolge)", "Jump hosts (in order)"),
+        tr("Jump-Hosts (in Reihenfolge)"),
         &machine["jumps"],
     );
     let ids: HtmlInputElement = form.control("input.jumps");

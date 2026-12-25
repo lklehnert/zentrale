@@ -76,8 +76,8 @@ fn select(label: &'static str, text: &str) -> impl IntoElement {
         .hover(|s| s.text_color(color(TEAL)).underline())
         .child(label)
         .on_click(move |_, _, _| {
-            Form::new(label, "Schließen", "", json!({}))
-                .readonly("Zum Kopieren auswählen", &text)
+            Form::new(label, tr("Schließen"), "", json!({}))
+                .readonly(tr("Zum Kopieren auswählen"), &text)
                 .save();
             if let Some(field) = crate::browser::window()
                 .document()
@@ -103,7 +103,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         .text_color(color(TEAL))
         .child("Zentrale");
     if let Some(text) = source {
-        header = header.child(select("Text auswählen", text));
+        header = header.child(select(tr("Text auswählen"), text));
     }
     let mut body = div()
         .flex()
@@ -131,12 +131,12 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 .text_color(color(MUTED))
                 .text_xs()
                 .child(if lang.is_empty() {
-                    "Code".to_owned()
+                    tr("Code").to_owned()
                 } else {
                     lang.clone()
                 });
             if confirmed {
-                title = title.child(select("Code auswählen", code));
+                title = title.child(select(tr("Code auswählen"), code));
             }
             row = row
                 .flex()

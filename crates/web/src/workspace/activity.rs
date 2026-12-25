@@ -1,10 +1,11 @@
 use super::*;
+use crate::translation::fill;
 use forms::{append, load, rows, text};
 use web_sys::Element;
 use zentrale_transcript::dom::{activity, section};
 
 pub(super) fn panel(title: &str) -> Element {
-    let body = Form::new(title, "Schließen", "", json!({})).preview("section");
+    let body = Form::new(title, tr("Schließen"), "", json!({})).preview("section");
     body.set_class_name("preview activity");
     body
 }
@@ -38,10 +39,7 @@ impl Workspace {
             data["messages"] = Value::Array(messages);
             data["reviewer"] = json!(reviewer);
             data["working"] = json!(working);
-            let host = panel(crate::browser::label(
-                "Freigabeprüfungen",
-                "Approval reviews",
-            ));
+            let host = panel(tr("Freigabeprüfungen"));
             let view = zentrale_transcript::activity::View {
                 english: crate::appearance::current().english,
                 diagnostics: crate::appearance::current().diagnostics,
@@ -69,10 +67,7 @@ impl Workspace {
             .as_ref()
             .map_or(&self.chat, |p| &p.session.chat);
         let english = crate::appearance::current().english;
-        let body = panel(crate::browser::label(
-            "Aktivitäten und Änderungen",
-            "Activity and changes",
-        ));
+        let body = panel(tr("Aktivitäten und Änderungen"));
         for item in chat
             .messages
             .iter()
@@ -113,7 +108,7 @@ impl Workspace {
             append(
                 &body,
                 "p",
-                "Im geladenen Verlauf gibt es noch keine Aktivitäten.",
+                tr("Im geladenen Verlauf gibt es noch keine Aktivitäten."),
             );
         }
     }
@@ -134,7 +129,7 @@ impl Workspace {
 }
 
 fn usage_panel(data: Value) {
-    let body = panel("Verbrauch und Diagnose");
+    let body = panel(tr("Verbrauch und Diagnose"));
     let totals = &data["usageSummary"];
     let number = |key: &str| totals[key].as_f64().unwrap_or(0.);
     let cost = |key: &str| {
@@ -150,24 +145,24 @@ fn usage_panel(data: Value) {
     };
     let metrics = append(&body, "dl", "");
     for (name, value) in [
-        ("Anfragen", number("requestCount").to_string()),
-        ("Eingabe", format!("{} Tokens", number("inputTokens"))),
-        ("Ausgabe", format!("{} Tokens", number("outputTokens"))),
-        ("Kosten", cost("realCost")),
-        ("Vergleichskosten", cost("fictionalCost")),
+        (tr("Anfragen"), number("requestCount").to_string()),
+        (tr("Eingabe"), format!("{} Tokens", number("inputTokens"))),
+        (tr("Ausgabe"), format!("{} Tokens", number("outputTokens"))),
+        (tr("Kosten"), cost("realCost")),
+        (tr("Vergleichskosten"), cost("fictionalCost")),
         (
-            "Cache gelesen",
+            tr("Cache gelesen"),
             if number("cacheInputTokens") > 0. {
                 format!(
                     "{:.0} %",
                     100. * number("cacheReadTokens") / number("cacheInputTokens")
                 )
             } else {
-                "Nicht gemeldet".into()
+                tr("Nicht gemeldet").into()
             },
         ),
         (
-            "Cache geschrieben",
+            tr("Cache geschrieben"),
             format!("{} Tokens", number("cacheWriteTokens")),
         ),
     ] {
@@ -175,27 +170,29 @@ fn usage_panel(data: Value) {
         append(&metrics, "dd", &value);
     }
     for (key, label) in [
-        ("unknownPrices", "vollständige Preise"),
-        ("unknownTokenCounts", "genaue Tokenzahlen"),
-        ("unknownCacheWrites", "Cache-Schreibdaten"),
+        ("unknownPrices", tr("vollständige Preise")),
+        ("unknownTokenCounts", tr("genaue Tokenzahlen")),
+        ("unknownCacheWrites", tr("Cache-Schreibdaten")),
     ] {
         if number(key) > 0. {
             append(
                 &body,
                 "p",
-                &format!("Bei {} Anfragen fehlen {label}.", number(key)),
+                &fill(tr("Bei {} Anfragen fehlen {}."), &[&number(key), &label]),
             );
         }
     }
-    append(&body, "h2", "Letzte Modellrunden");
+    append(&body, "h2", tr("Letzte Modellrunden"));
     if rows(&data, "inferenceTraces").is_empty() {
-        append(&body, "p", "Noch keine Diagnose verfügbar.");
+        append(&body, "p", tr("Noch keine Diagnose verfügbar."));
         return;
     }
     append(
         &body,
         "p",
-        "Die Kontextanteile sind Schätzungen. Auch fehlgeschlagene Versuche können Kosten verursachen.",
+        tr(
+            "Die Kontextanteile sind Schätzungen. Auch fehlgeschlagene Versuche können Kosten verursachen.",
+        ),
     );
     for r in rows(&data, "inferenceTraces") {
         let group = section(
@@ -218,9 +215,9 @@ fn usage_panel(data: Value) {
             append(
                 &group,
                 "p",
-                &format!(
-                    "{} Tokens eingehend · {} ausgehend",
-                    r["inputTokens"], r["outputTokens"]
+                &fill(
+                    tr("{} Tokens eingehend · {} ausgehend"),
+                    &[&r["inputTokens"], &r["outputTokens"]],
                 ),
             );
         }
@@ -228,28 +225,32 @@ fn usage_panel(data: Value) {
             append(
                 &group,
                 "p",
-                &format!("{} Tokens aus dem Cache", r["cachedTokens"]),
+                &fill(tr("{} Tokens aus dem Cache"), &[&r["cachedTokens"]]),
             );
         }
         append(
             &group,
             "p",
-            &format!(
-                "Kontext · System {} · Werkzeuge {} · Verlauf {} · Laufzeit {}",
-                r["estimatedSystemTokens"],
-                r["estimatedToolTokens"],
-                r["estimatedConversationTokens"],
-                r["estimatedRuntimeTokens"]
+            &fill(
+                tr("Kontext · System {} · Werkzeuge {} · Verlauf {} · Laufzeit {}"),
+                &[
+                    &r["estimatedSystemTokens"],
+                    &r["estimatedToolTokens"],
+                    &r["estimatedConversationTokens"],
+                    &r["estimatedRuntimeTokens"],
+                ],
             ),
         );
         append(
             &group,
             "p",
-            &format!(
-                "{} von {} Nachrichten unverändert · {}",
-                r["sharedMessages"],
-                r["messageCount"],
-                text(r, "prefixChange")
+            &fill(
+                tr("{} von {} Nachrichten unverändert · {}"),
+                &[
+                    &r["sharedMessages"],
+                    &r["messageCount"],
+                    &text(r, "prefixChange"),
+                ],
             ),
         );
         for a in rows(r, "attempts") {
@@ -266,7 +267,7 @@ fn usage_panel(data: Value) {
                     if a["tokensKnown"] == true {
                         ""
                     } else {
-                        " · Tokenzahl unbekannt"
+                        tr(" · Tokenzahl unbekannt")
                     }
                 ),
             );

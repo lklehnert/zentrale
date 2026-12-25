@@ -14,54 +14,51 @@ const SAVE: &str = "mutation($input:ProviderInput!){
 pub(super) fn list(owner: String) {
     let personal = !owner.is_empty();
     load(PROVIDERS, json!({"personal":personal}), move |data| {
-        let mut options = vec![("Anbieter hinzufügen".to_owned(), Value::Null)];
+        let mut options = vec![(tr("Anbieter hinzufügen").to_owned(), Value::Null)];
         for entry in rows(&data, "providers") {
             let name = text(entry, "name");
             let status = match text(entry, "catalogStatus") {
-                "external" => "Werkzeuge".into(),
+                "external" => tr("Werkzeuge").into(),
                 "ready" => format!("{} Modelle", entry["modelCount"]),
-                "error" => "Fehler".into(),
-                _ if entry["connected"] == true => "Verbunden".into(),
-                _ => "Einrichten".into(),
+                "error" => tr("Fehler").into(),
+                _ if entry["connected"] == true => tr("Verbunden").into(),
+                _ => tr("Einrichten").into(),
             };
             options.push((format!("{name} · {status}"), entry.clone()));
         }
         let title = if personal {
-            "Meine Anbieter"
+            tr("Meine Anbieter")
         } else {
-            "Globale Anbieter"
+            tr("Globale Anbieter")
         };
-        Form::new(title, "Weiter", "", json!({})).choose("Verbindung", options, move |item| {
+        Form::new(title, tr("Weiter"), "", json!({})).choose("Verbindung", options, move |item| {
             if item.is_null() {
                 edit(&owner, &json!({"kind":"openai","authMode":"api"}));
                 return;
             }
-            let mut options = pick(&[("Bearbeiten", "edit")]);
+            let mut options = pick(&[(tr("Bearbeiten"), "edit")]);
             if item["authMode"] != "api" {
-                options.push(("Anmelden".into(), json!("login")))
+                options.push((tr("Anmelden").into(), json!("login")))
             }
             if !hosted(text(&item, "kind")) {
                 if item["connected"] == true && item["catalogStatus"] != "loading" {
-                    options.push(("Modelle aktualisieren".into(), json!("refresh")));
+                    options.push((tr("Modelle aktualisieren").into(), json!("refresh")));
                 }
-                options.push(("Modellfreigabe".into(), json!("policy")));
+                options.push((tr("Modellfreigabe").into(), json!("policy")));
                 if item["modelCount"].as_u64().unwrap_or_default() > 0 {
-                    options.push((
-                        tr("Kontextfenster und Preise", "Context window and pricing").into(),
-                        json!("metadata"),
-                    ));
+                    options.push((tr("Kontextfenster und Preise").into(), json!("metadata")));
                 }
             }
             if item["connected"] == true || item["catalogStatus"] == "deploying" {
-                options.push(("Trennen".into(), json!("disconnect")));
+                options.push((tr("Trennen").into(), json!("disconnect")));
             }
-            options.push(("Verbindung löschen".into(), json!("delete")));
-            let mut form = Form::new(text(&item, "name"), "Weiter", "", json!({}));
+            options.push((tr("Verbindung löschen").into(), json!("delete")));
+            let mut form = Form::new(text(&item, "name"), tr("Weiter"), "", json!({}));
             if !text(&item, "catalogError").is_empty() {
                 form = form.note(text(&item, "catalogError"))
             }
             let account = owner.clone();
-            form.choose("Aktion", options, move |op| {
+            form.choose(tr("Aktion"), options, move |op| {
                 let args = json!({"id":item["id"]});
                 match op.as_str() {
                     Some("login") => sign_in(item["id"].clone()),
@@ -70,24 +67,24 @@ pub(super) fn list(owner: String) {
                         models::choose(json!({"role":"metadata","providers":[item]}))
                     }
                     Some("disconnect") => Form::new(
-                        "Verbindung trennen?",
-                        "Trennen",
+                        tr("Verbindung trennen?"),
+                        tr("Trennen"),
                         "mutation($id:String!){disconnectProvider(providerId:$id)}",
                         args,
                     )
                     .note(text(&item, "name"))
                     .save(),
                     Some("refresh") => Form::new(
-                        "Modelle aktualisieren",
-                        "Aktualisieren",
+                        tr("Modelle aktualisieren"),
+                        tr("Aktualisieren"),
                         "mutation($id:String!){refreshModels(providerId:$id)}",
                         args,
                     )
                     .note(text(&item, "name"))
                     .save(),
                     Some("delete") => Form::new(
-                        "Verbindung löschen?",
-                        "Löschen",
+                        tr("Verbindung löschen?"),
+                        tr("Löschen"),
                         "mutation($id:String!){deleteResource(kind:\"provider\",id:$id)}",
                         args,
                     )
@@ -100,7 +97,7 @@ pub(super) fn list(owner: String) {
     })
 }
 
-use crate::browser::{label as tr, post};
+use crate::browser::post;
 use forms::{Submitted, append, element};
 use web_sys::{HtmlElement, HtmlInputElement, HtmlSelectElement};
 const SETUP:&str="mutation($tokenId:String,$tokenSecret:String,$modelId:String,$personal:Boolean){
@@ -118,25 +115,19 @@ pub(super) fn policy(id: Value) {
             .collect::<Vec<_>>()
             .join("\n");
         Form::new(
-            tr("Modellfreigabe", "Model access"),
-            tr("Speichern", "Save"),
+            tr("Modellfreigabe"),
+            tr("Speichern"),
             SAVE,
             json!({"id":id}),
         )
         .check(
             "input.restricted",
-            tr(
-                "Nur freigegebene Modelle verwenden",
-                "Only use approved models",
-            ),
+            tr("Nur freigegebene Modelle verwenden"),
             policy["restricted"] == true,
         )
         .multiline(
             "input.models",
-            tr(
-                "Modell-IDs aus dem Katalog, eine pro Zeile",
-                "Catalog model IDs, one per line",
-            ),
+            tr("Modell-IDs aus dem Katalog, eine pro Zeile"),
             &ids,
         )
         .prepare(|args| {
@@ -164,27 +155,21 @@ fn guidance(id: &str) -> &'static str {
     match id {
         "redpill" => tr(
             "RedPill verschlüsselt bis zum attestierten Gateway. Nur verifizierte Phala-Modelle mit Zero Data Retention sind zugelassen. Prüfe bei RedPill, ob dein Schlüssel Guthaben oder ein Abo mit Mehrverbrauch nutzt.",
-            "RedPill encrypts up to its attested gateway. Only verified Phala models with Zero Data Retention are allowed. Check whether your key uses credits or a subscription with overage charges.",
         ),
         "lebrel" => tr(
             "Direkt zum attestierten Lebrel-Modell verschlüsselt. Der Schlüssel nutzt auch das Uncensored-Kontingent deines Abos. Mehrverbrauch kann Guthaben kosten.",
-            "Encrypted to the attested Lebrel model. This key also uses your Uncensored allowance. Extra usage may cost credits.",
         ),
         "nearai" => tr(
             "Verschlüsselt bis zum attestierten NEAR-Modell. Varianten mit „Abliterated“ findest du auch unter „Uncensored“.",
-            "Encrypted to the attested NEAR model. Models marked Abliterated also appear under Uncensored.",
         ),
         "privatemode" => tr(
             "Das Privatemode-SDK prüft die Attestierung und verwendet einen hybriden Post-Quantum-Schlüsselaustausch.",
-            "The Privatemode SDK verifies attestation and uses hybrid post-quantum key exchange.",
         ),
         "computecheap" => tr(
             "Compute Cheap rechnet nach API-Guthaben ab. Auch bei Uncensored-Modellen erhält der Anbieter die Inhalte über HTTPS ohne zusätzliche Ende-zu-Ende-Verschlüsselung.",
-            "Compute Cheap uses API credits. The provider receives content over HTTPS without additional end-to-end encryption, including for Uncensored models.",
         ),
         "anthropic" => tr(
             "Verwende einen Anthropic-API-Schlüssel. Die Anmeldung mit einem Claude-Abo ist hier nicht möglich.",
-            "Use an Anthropic API key. Claude subscription sign-in is unavailable here.",
         ),
         _ => "",
     }
@@ -273,11 +258,11 @@ pub(super) fn edit(owner: &str, item: &Value) {
         input["id"] = item["id"].clone()
     }
     let mut form = Form::new(
-        tr("Provider konfigurieren", "Configure provider"),
+        tr("Provider konfigurieren"),
         if managed {
-            tr("Bereitstellen", "Deploy")
+            tr("Bereitstellen")
         } else {
-            tr("Speichern", "Save")
+            tr("Speichern")
         },
         if managed { SETUP } else { SAVE },
         if managed {
@@ -311,13 +296,17 @@ pub(super) fn edit(owner: &str, item: &Value) {
     }
     if p.login.is_some() {
         let group = append(&form.controls, "fieldset", "");
-        append(&group, "legend", tr("Zugang", "Access"));
+        append(
+            &group,
+            "legend",
+            crate::appearance::variant("Zugang", "Access"),
+        );
         for method in p.methods() {
             let name = match method {
-                "device" => tr("ChatGPT-Konto", "ChatGPT account"),
-                "browser" => tr("OpenRouter-Konto", "OpenRouter account"),
-                "oauth" => tr("Google-API-Konto", "Google API account"),
-                _ => tr("API-Schlüssel", "API key"),
+                "device" => tr("ChatGPT-Konto"),
+                "browser" => tr("OpenRouter-Konto"),
+                "oauth" => tr("Google-API-Konto"),
+                _ => tr("API-Schlüssel"),
             };
             let radio: HtmlInputElement =
                 append(&append(&group, "label", name), "input", "").unchecked_into();
@@ -339,21 +328,15 @@ pub(super) fn edit(owner: &str, item: &Value) {
                 owner,
                 item,
                 "modalMode",
-                tr("Modal-Zugang", "Modal access"),
+                tr("Modal-Zugang"),
                 [
+                    (tr("Humanizer automatisch bereitstellen"), "managed"),
+                    (tr("Proxy-Token (Web Function)"), "proxy"),
                     (
-                        tr(
-                            "Humanizer automatisch bereitstellen",
-                            "Deploy Humanizer automatically",
+                        crate::appearance::variant(
+                            "API-Token (Modal-Funktion)",
+                            "API token (Modal function)",
                         ),
-                        "managed",
-                    ),
-                    (
-                        tr("Proxy-Token (Web Function)", "Proxy token (Web Function)"),
-                        "proxy",
-                    ),
-                    (
-                        tr("API-Token (Modal-Funktion)", "API token (Modal function)"),
                         "native",
                     ),
                 ],
@@ -362,11 +345,11 @@ pub(super) fn edit(owner: &str, item: &Value) {
         }
         form = modal_form(form, item, mode);
     } else if auth == "oauth" {
-        form=form.note(tr("Eine eigene Google-Cloud-OAuth-Webanwendung, die Gemini API und ein berechtigtes API-Projekt sind erforderlich. Es gelten API-Kontingente und verbrauchsabhängige Kosten, nicht dein AI-Pro-/Ultra-Abo.","Use a Google Cloud OAuth web app and a project with the Gemini API enabled. API quotas and usage charges apply independently of your AI Pro or Ultra plan."))
-        .readonly(tr("OAuth-Callback-Adresse","OAuth callback URL"),&login::callback())
+        form=form.note(tr("Eine eigene Google-Cloud-OAuth-Webanwendung, die Gemini API und ein berechtigtes API-Projekt sind erforderlich. Es gelten API-Kontingente und verbrauchsabhängige Kosten, nicht dein AI-Pro-/Ultra-Abo."))
+        .readonly(tr("OAuth-Callback-Adresse"),&login::callback())
         .field("input.oauthClientId","Google OAuth Client-ID","text",text(item,"oauthClientId"))
-        .field("input.oauthProjectId",tr("Google-Cloud-Projekt-ID","Google Cloud project ID"),"text",text(item,"oauthProjectId"))
-        .field("input.oauthClientSecret",tr("Google OAuth Client-Secret","Google OAuth client secret"),if existing{"password?"}else{"password"},"");
+        .field("input.oauthProjectId",tr("Google-Cloud-Projekt-ID"),"text",text(item,"oauthProjectId"))
+        .field("input.oauthClientSecret",tr("Google OAuth Client-Secret"),if existing{"password?"}else{"password"},"");
     } else if auth == "api" {
         let fixed = p.transport != Transport::Direct;
         let note = guidance(p.id);
@@ -375,7 +358,7 @@ pub(super) fn edit(owner: &str, item: &Value) {
         }
         form = form.field(
             "input.credential",
-            tr("API-Schlüssel", "API key"),
+            tr("API-Schlüssel"),
             if fixed && item["connected"] != true {
                 "password"
             } else {
@@ -391,13 +374,13 @@ pub(super) fn edit(owner: &str, item: &Value) {
             }
             form = form.field(
                 "input.baseUrl",
-                tr("API-Basis-URL", "API base URL"),
+                tr("API-Basis-URL"),
                 if required { "url" } else { "blank" },
                 address,
             );
         }
     } else {
-        form=form.note(tr("Nach dem Speichern startet die Anmeldung. Die verfügbaren Modelle werden automatisch geladen.","Sign-in starts after saving. Available models load automatically."));
+        form=form.note(tr("Nach dem Speichern startet die Anmeldung. Die verfügbaren Modelle werden automatisch geladen."));
     }
     if !managed && auth != "oauth" {
         let billing = if item["billingMode"].is_string() {
@@ -407,9 +390,9 @@ pub(super) fn edit(owner: &str, item: &Value) {
         } else {
             json!("metered")
         };
-        form=form.select("input.billingMode",tr("Kostenmodell","Billing"),pick(&[
-            (tr("Nach Verbrauch","Pay as you go"),"metered"),(tr("Festpreis / Abo","Fixed price / subscription"),"fixed")
-        ]),&billing).note(tr("Diese Auswahl betrifft die Kostenanzeige. Über die Abrechnung entscheidet dein Konto beim Anbieter.","This setting affects cost estimates. Your provider determines actual charges."));
+        form=form.select("input.billingMode",tr("Kostenmodell"),pick(&[
+            (tr("Nach Verbrauch"),"metered"),(tr("Festpreis / Abo"),"fixed")
+        ]),&billing).note(tr("Diese Auswahl betrifft die Kostenanzeige. Über die Abrechnung entscheidet dein Konto beim Anbieter."));
     }
     if let Some(controls) = outer {
         form.controls = controls;
@@ -418,15 +401,14 @@ pub(super) fn edit(owner: &str, item: &Value) {
     if existing && !managed && matches!(auth, "api" | "oauth") {
         form = form.note(tr(
             "Lass das geheime Feld leer, um den vorhandenen Zugang für dasselbe Ziel zu behalten.",
-            "Leave the secret blank to keep the existing credentials for the same destination.",
         ));
     }
     if p.id == "openai" {
         form = form.select(
             "input.responsesTransport",
-            tr("Antwortübertragung", "Response transport"),
+            tr("Antwortübertragung"),
             pick(&[
-                (tr("Automatisch", "Automatic"), "auto"),
+                (tr("Automatisch"), "auto"),
                 ("HTTP / SSE", "http"),
                 ("WebSocket", "websocket"),
             ]),
@@ -446,10 +428,7 @@ pub(super) fn edit(owner: &str, item: &Value) {
                     if missing_id != text(&args, "tokenSecret").trim().is_empty() {
                         return Err(invalid(
                             if missing_id { "tokenId" } else { "tokenSecret" },
-                            tr(
-                                "Gib beide Teile des Token-Paars ein.",
-                                "Enter both parts of the token pair.",
-                            ),
+                            tr("Gib beide Teile des Token-Paars ein."),
                         ));
                     }
                 }
@@ -474,10 +453,7 @@ pub(super) fn edit(owner: &str, item: &Value) {
                     } else if !connected || previous != target {
                         return Err(invalid(
                             "tokenId",
-                            tr(
-                                "Gib beide Token für das neue Ziel ein.",
-                                "Enter both tokens for the new destination.",
-                            ),
+                            tr("Gib beide Token für das neue Ziel ein."),
                         ));
                     }
                     args["input"]["baseUrl"] = json!(target);
@@ -489,10 +465,7 @@ pub(super) fn edit(owner: &str, item: &Value) {
                         if error == "remote provider URL requires HTTPS" {
                             return Err(invalid(
                                 "input.baseUrl",
-                                tr(
-                                    "Für entfernte Provider eine HTTPS-Adresse verwenden.",
-                                    "Use HTTPS for a remote provider.",
-                                ),
+                                tr("Für entfernte Provider eine HTTPS-Adresse verwenden."),
                             ));
                         }
                         Err(invalid("input.baseUrl", &error))
@@ -535,19 +508,19 @@ fn modal_form(mut form: Form, item: &Value, mode: &str) -> Form {
             } else {
                 vec![(model.to_string(), json!(model))]
             };
-            form=form.note(tr("Zentrale stellt den Humanizer mit deinem API-Token in deinem Modal-Workspace bereit. Das kann einige Minuten dauern und Kosten verursachen.","Zentrale deploys the Humanizer in your Modal workspace using your API token. This can take several minutes and incur charges."))
-                .select("modelId",tr("Humanizer-Modell","Humanizer model"),choices,&item["modalModelId"]);
+            form=form.note(tr("Zentrale stellt den Humanizer mit deinem API-Token in deinem Modal-Workspace bereit. Das kann einige Minuten dauern und Kosten verursachen."))
+                .select("modelId",tr("Humanizer-Modell"),choices,&item["modalModelId"]);
         }
         "native" => {
-            form=form.note(tr("Erstelle das Token-Paar unter API Tokens in den Modal-Einstellungen. Es wird eine bereitgestellte Funktion aufgerufen.","Create an API token pair in Modal settings to call a deployed function."));
+            form=form.note(tr("Erstelle das Token-Paar unter API Tokens in den Modal-Einstellungen. Es wird eine bereitgestellte Funktion aufgerufen."));
             let mut segments = text(item, "baseUrl")
                 .strip_prefix("modal://")
                 .unwrap_or("main")
                 .split('/');
             for (field, title) in [
-                ("environment", tr("Modal-Umgebung", "Modal environment")),
-                ("app", tr("App-Name", "App name")),
-                ("function", tr("Funktionsname", "Function name")),
+                ("environment", tr("Modal-Umgebung")),
+                ("app", tr("App-Name")),
+                ("function", tr("Funktionsname")),
             ] {
                 form = form.field(field, title, "text", segments.next().unwrap_or(""));
                 form.control::<HtmlInputElement>(field)
@@ -558,11 +531,10 @@ fn modal_form(mut form: Form, item: &Value, mode: &str) -> Form {
             form = form
                 .note(tr(
                     "Verwende ein Paar aus Proxy Tokens für eine Modal Web Function.",
-                    "Use a pair of proxy tokens for a Modal Web Function.",
                 ))
                 .field(
                     "input.baseUrl",
-                    tr("Web-Function-URL", "Web Function URL"),
+                    tr("Web-Function-URL"),
                     "url",
                     text(item, "baseUrl"),
                 );
@@ -570,14 +542,10 @@ fn modal_form(mut form: Form, item: &Value, mode: &str) -> Form {
     }
     let proxy = mode == "proxy";
     for (field, title, prefix) in [
-        (
-            "tokenId",
-            tr("Token-ID", "Token ID"),
-            if proxy { "wk-" } else { "ak-" },
-        ),
+        ("tokenId", tr("Token-ID"), if proxy { "wk-" } else { "ak-" }),
         (
             "tokenSecret",
-            tr("Token-Secret", "Token secret"),
+            tr("Token-Secret"),
             if proxy { "ws-" } else { "as-" },
         ),
     ] {
@@ -594,14 +562,13 @@ fn modal_form(mut form: Form, item: &Value, mode: &str) -> Form {
     if stored {
         form = form.note(tr(
             "Für dasselbe Ziel kannst du beide Token-Felder leer lassen.",
-            "Leave both token fields blank to keep credentials for the same destination.",
         ));
     }
     form
 }
 
 fn advanced_group(form: &Form) -> web_sys::Element {
-    let label = tr("Erweiterte Einstellungen", "Advanced settings");
+    let label = tr("Erweiterte Einstellungen");
     let button = Form::button(&form.controls, label, || {
         expand(
             element("advanced")

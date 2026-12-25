@@ -3,7 +3,7 @@
 pub(super) mod diff;
 mod feedback;
 use super::*;
-use crate::browser::{label as tr, request_json};
+use crate::browser::request_json;
 use forms::{append, element, rows, text};
 use std::cell::RefCell;
 use wasm_bindgen_futures::spawn_local;
@@ -26,15 +26,9 @@ impl Workspace {
 
 pub(super) fn open(id: &str, write: bool, comment: bool, classic: bool) {
     if !valid_id(id) {
-        return actions::inspect("Git", tr("Ungültige Unterhaltung", "Invalid conversation"));
+        return actions::inspect("Git", tr("Ungültige Unterhaltung"));
     }
-    let body = Form::new(
-        tr("Änderungen", "Changes"),
-        tr("Schließen", "Close"),
-        "",
-        json!({}),
-    )
-    .preview("section");
+    let body = Form::new(tr("Änderungen"), tr("Schließen"), "", json!({})).preview("section");
     body.set_class_name("preview review");
     for id in [
         "review-bar",
@@ -114,18 +108,9 @@ impl Review {
             .map_or(JsValue::UNDEFINED, |v| JsValue::from_str(&v.to_string()));
         let action = request.as_ref().map(|r| text(r, "action"));
         let (progress, success) = match action {
-            Some("push") => (
-                tr("Push läuft …", "Pushing …"),
-                tr("Push abgeschlossen.", "Push completed."),
-            ),
-            Some("commit") => (
-                tr("Commit läuft …", "Committing …"),
-                tr("Commit erstellt.", "Commit created."),
-            ),
-            _ => (
-                tr("Arbeitsordner wird gelesen …", "Reading working tree …"),
-                "",
-            ),
+            Some("push") => (tr("Push läuft …"), tr("Push abgeschlossen.")),
+            Some("commit") => (tr("Commit läuft …"), tr("Commit erstellt.")),
+            _ => (tr("Arbeitsordner wird gelesen …"), ""),
         };
         element("feedback").set_text_content(Some(progress));
         if request.is_some() {
@@ -157,7 +142,7 @@ impl Review {
                     } else if state.data.borrow().is_null() {
                         Form::button(
                             &clear("review-bar"),
-                            tr("Erneut versuchen", "Retry"),
+                            crate::appearance::variant("Erneut versuchen", "Retry"),
                             move || state.refresh(None),
                         );
                     }
@@ -195,9 +180,7 @@ impl Review {
         let body = clear("review-tree");
         let actions = clear("review-actions");
         let state = self.clone();
-        Form::button(&bar, tr("Aktualisieren", "Refresh"), move || {
-            state.refresh(None)
-        });
+        Form::button(&bar, tr("Aktualisieren"), move || state.refresh(None));
         let data = self.data.borrow();
         let repos = rows(&data, "repositories");
         let Some(repo) = repos
@@ -210,14 +193,7 @@ impl Review {
             })
             .or_else(|| repos.first())
         else {
-            append(
-                &body,
-                "p",
-                tr(
-                    "Keine Git-Änderungen im Arbeitsbaum.",
-                    "No Git changes in the working tree.",
-                ),
-            );
+            append(&body, "p", tr("Keine Git-Änderungen im Arbeitsbaum."));
             return;
         };
         self.repository.replace(text(repo, "path").into());
@@ -230,7 +206,7 @@ impl Review {
                     &select,
                     "option",
                     if name == "." {
-                        tr("Arbeitsordner", "Working tree")
+                        tr("Arbeitsordner")
                     } else {
                         name
                     },
@@ -259,7 +235,7 @@ impl Review {
             &bar,
             "strong",
             if branch.is_empty() {
-                tr("Kein Branch ausgecheckt", "No branch checked out")
+                tr("Kein Branch ausgecheckt")
             } else {
                 branch
             },
@@ -270,24 +246,10 @@ impl Review {
             .collect::<Vec<_>>();
         files.sort_by_key(|file| text(file, "path"));
         if data["truncated"] == true {
-            append(
-                &bar,
-                "em",
-                tr(
-                    "Die Git-Dateiliste wurde gekürzt.",
-                    "The file list was truncated.",
-                ),
-            );
+            append(&bar, "em", tr("Die Git-Dateiliste wurde gekürzt."));
         }
         if files.is_empty() {
-            append(
-                &body,
-                "p",
-                tr(
-                    "Keine Git-Änderungen im Arbeitsbaum.",
-                    "No Git changes in the working tree.",
-                ),
-            );
+            append(&body, "p", tr("Keine Git-Änderungen im Arbeitsbaum."));
         } else {
             self.files(&body, &files);
         }
@@ -319,14 +281,10 @@ impl Review {
             }
         };
         if dirty {
-            let field = input(host, tr("Commit-Nachricht", "Commit message"));
+            let field = input(host, tr("Commit-Nachricht"));
             field.set_max_length(1000);
             field.set_value(&self.message.borrow());
-            let save = Form::button(
-                host,
-                tr("Alle Änderungen committen", "Commit all changes"),
-                run("commit"),
-            );
+            let save = Form::button(host, tr("Alle Änderungen committen"), run("commit"));
             save.set_disabled(field.value().trim().is_empty());
             let state = self.clone();
             let enter = save.clone();
@@ -350,24 +308,23 @@ impl Review {
         }
         let target = text(repo, "pushTarget");
         if !target.is_empty() {
-            let label = tr("{target} pushen", "Push to {target}").replace("{target}", target);
+            let label = tr("{target} pushen").replace("{target}", target);
             Form::button(host, &label, run("push")).set_disabled(repo["canPush"] != true);
         }
     }
 
     fn files(self: &Rc<Self>, body: &Element, files: &[&Value]) {
         let sidebar = append(body, "aside", "");
-        let mobile = Form::button(&element("review-bar"), tr("Dateiliste", "Files"), || {
+        let mobile = Form::button(&element("review-bar"), tr("Dateiliste"), || {
             let _ = element("review-tree").toggle_attribute("data-open");
         });
         mobile.set_id("review-toggle");
-        let search = input(&sidebar, tr("Dateien filtern", "Filter files"));
+        let search = input(&sidebar, tr("Dateien filtern"));
         search.set_type("search");
         search.set_hidden(files.len() <= 8);
         let list = append(&sidebar, "div", "");
         list.set_attribute("role", "listbox").unwrap();
-        list.set_attribute("aria-label", tr("Dateien", "Files"))
-            .unwrap();
+        list.set_attribute("aria-label", tr("Dateien")).unwrap();
         let main = append(body, "section", "");
         main.set_id("review-file");
         let selected = self.selected.borrow().clone();
@@ -423,7 +380,7 @@ impl Review {
                 patch
             };
             let caption = if stats["binary"] == true || patch["notice"] == "binary" {
-                tr("Binärdatei", "Binary file").to_owned()
+                tr("Binärdatei").to_owned()
             } else if stats["added"].is_number()
                 && stats["truncated"] != true
                 && text(stats, "notice").is_empty()
@@ -512,25 +469,14 @@ impl Review {
         let body = append(&target, "div", "");
         if let Some(patch) = self.patches.borrow().get(path) {
             if patch.is_null() {
-                append(
-                    &body,
-                    "p",
-                    tr(
-                        "Der Git-Diff konnte nicht geladen werden.",
-                        "Unable to load the Git diff.",
-                    ),
-                );
+                append(&body, "p", tr("Der Git-Diff konnte nicht geladen werden."));
             } else {
                 self.patch(&body, patch);
             }
             return;
         }
         body.set_attribute("data-fetch", "").unwrap();
-        append(
-            &body,
-            "p",
-            tr("Änderungen werden geladen …", "Loading changes …"),
-        );
+        append(&body, "p", tr("Änderungen werden geladen …"));
         let url = query(&self.url, "path", path);
         let state = self.clone();
         let path = path.to_owned();

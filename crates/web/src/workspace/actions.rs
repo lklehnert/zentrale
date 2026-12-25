@@ -2,10 +2,9 @@ use super::*;
 use forms::{load, rows, text};
 
 pub(super) fn rename(id: &str, name: &str) {
-    use crate::browser::label as tr;
     Form::new(
-        tr("Unterhaltung umbenennen", "Rename conversation"),
-        tr("Speichern", "Save"),
+        tr("Unterhaltung umbenennen"),
+        tr("Speichern"),
         "mutation($agentId:String!,$name:String!){renameAgent(agentId:$agentId,name:$name)}",
         json!({"agentId":id}),
     )
@@ -20,7 +19,7 @@ fn open(id: &str) {
 }
 
 pub(super) fn inspect(title: &str, body: &str) {
-    Form::new(title, "Schließen", "", json!({}))
+    Form::new(title, tr("Schließen"), "", json!({}))
         .note(body)
         .save();
 }
@@ -43,41 +42,45 @@ impl Workspace {
             .overflow_y_scroll();
         if let Some(agent) = &self.chat.agent {
             bar = bar
-                .child(button("Zweige", false, cx, Self::branches))
-                .child(button("Aufträge", false, cx, Self::jobs))
-                .child(button("Verbrauch", false, cx, Self::usage))
-                .child(button("Als HTML exportieren", false, cx, Self::export));
+                .child(button(tr("Zweige"), false, cx, Self::branches))
+                .child(button(tr("Aufträge"), false, cx, Self::jobs))
+                .child(button(tr("Verbrauch"), false, cx, Self::usage))
+                .child(button(tr("Als HTML exportieren"), false, cx, Self::export));
             if !agent.approver_id.is_empty() && agent.role == "main" {
                 let id = agent.approver_id.clone();
-                bar = bar.child(button("Freigabeprüfungen", false, cx, move |_| open(&id)));
+                bar = bar.child(button(tr("Freigabeprüfungen"), false, cx, move |_| {
+                    open(&id)
+                }));
             }
             if agent.role == "approver" && !agent.parent_id.is_empty() {
                 let id = agent.parent_id.clone();
-                bar = bar.child(button("Zur Unterhaltung", false, cx, move |_| open(&id)));
+                bar = bar.child(button(tr("Zur Unterhaltung"), false, cx, move |_| {
+                    open(&id)
+                }));
             }
             if !self.chat.archived
                 && agent.role != "approver"
                 && (self.chat.permission == "reader" || agent.role != "main")
             {
-                bar = bar.child(button("Git-Änderungen", false, cx, Self::review));
+                bar = bar.child(button(tr("Git-Änderungen"), false, cx, Self::review));
             }
             if self.can_write() && agent.role == "main" {
                 bar = bar
-                    .child(button("Umbenennen", false, cx, Self::rename))
-                    .child(button("Modell", false, cx, |this| this.model("main")));
+                    .child(button(tr("Umbenennen"), false, cx, Self::rename))
+                    .child(button(tr("Modell"), false, cx, |this| this.model("main")));
                 if agent.project_id.is_empty() {
                     bar = bar.child(button(
                         if agent.chat_pinned {
-                            "Loslösen"
+                            tr("Loslösen")
                         } else {
-                            "Anheften"
+                            tr("Anheften")
                         },
                         false,
                         cx,
                         Self::pin,
                     ));
                 } else {
-                    bar = bar.child(button("Prüfmodell", false, cx, |this| {
+                    bar = bar.child(button(tr("Prüfmodell"), false, cx, |this| {
                         this.model("approver")
                     }));
                 }
@@ -87,11 +90,11 @@ impl Workspace {
                 {
                     let args = json!({"agentId":agent.id,"goalId":goal.id});
                     let objective = goal.objective.clone();
-                    bar=bar.child(button("Ziel abbrechen",false,cx,move|_|{
-                        Form::new("Ziel abbrechen?","Ziel abbrechen","mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}",args.clone()).note(&objective).save()
+                    bar=bar.child(button(tr("Ziel abbrechen"),false,cx,move|_|{
+                        Form::new(tr("Ziel abbrechen?"),tr("Ziel abbrechen"),"mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}",args.clone()).note(&objective).save()
                     }));
                 }
-                bar = bar.child(button("Löschen", false, cx, Self::remove_conversation));
+                bar = bar.child(button(tr("Löschen"), false, cx, Self::remove_conversation));
             }
         }
         if let Some(agent) = &self.chat.agent
@@ -102,12 +105,12 @@ impl Workspace {
             let id = agent.project_id.clone();
             let name = self.chat.workspace_name.clone();
             bar = bar
-                .child(button("Teilen", false, cx, Self::share))
-                .child(button("Archivieren", false, cx, move |_| {
+                .child(button(tr("Teilen"), false, cx, Self::share))
+                .child(button(tr("Archivieren"), false, cx, move |_| {
                     sharing::archive(&id, &name, false)
                 }));
         }
-        bar.child(button("Bisherige Ansicht", false, cx, |this| {
+        bar.child(button(tr("Bisherige Ansicht"), false, cx, |this| {
             this.classic()
         }))
     }
@@ -140,11 +143,11 @@ impl Workspace {
             move |data| {
                 let busy = data["agentRemovalBusy"] == true;
                 let title = if busy {
-                    "Anhalten und löschen?"
+                    tr("Anhalten und löschen?")
                 } else {
-                    "Unterhaltung löschen?"
+                    tr("Unterhaltung löschen?")
                 };
-                Form::new(title,"Endgültig löschen",r#"mutation($id:String!,$stop:Boolean!){deleteResource(kind:"agent",id:$id,stopRunning:$stop)}"#,json!({"id":id,"stop":busy}))
+                Form::new(title,tr("Endgültig löschen"),r#"mutation($id:String!,$stop:Boolean!){deleteResource(kind:"agent",id:$id,stopRunning:$stop)}"#,json!({"id":id,"stop":busy}))
                 .note(&format!("»{name}« und den zugehörigen Verlauf entfernen."))
                 .show(move |_| {
                     navigate(&Route::Home.path())
@@ -161,20 +164,21 @@ impl Workspace {
             return;
         };
         let mut form = Form::new(
-            "Neuer Zweig",
+            tr("Neuer Zweig"),
             if edit {
-                "Speichern und senden"
+                tr("Speichern und senden")
             } else {
-                "Abzweigen"
+                tr("Abzweigen")
             },
             "mutation($id:String!,$message:String!,$text:String){branchConversation(agentId:$id,messageId:$message,text:$text){id}}",
             json!({"id":agent.id,"message":message}),
         );
         if edit {
-            form = form.multiline("text", "Nachricht bearbeiten", &item.content)
+            form = form.multiline("text", tr("Nachricht bearbeiten"), &item.content)
         } else {
-            form =
-                form.note("Eine neue Unterhaltung mit dem Verlauf bis zu dieser Nachricht anlegen.")
+            form = form.note(tr(
+                "Eine neue Unterhaltung mit dem Verlauf bis zu dieser Nachricht anlegen.",
+            ))
         }
         form.show(move |result| open(text(&result["branchConversation"], "id")));
     }
@@ -192,8 +196,8 @@ impl Workspace {
                     .iter()
                     .enumerate()
                     .map(|(i, b)| (format!("{} · {}", i + 1, text(b, "name")), b["id"].clone()));
-                Form::new("Zweige", "Öffnen", "", json!({}))
-                    .select("id", "Unterhaltung", options, &json!(id))
+                Form::new(tr("Zweige"), tr("Öffnen"), "", json!({}))
+                    .select("id", tr("Unterhaltung"), options, &json!(id))
                     .show(move |d| open(text(&d, "id")));
             },
         )
@@ -209,7 +213,7 @@ impl Workspace {
             move |data| {
                 let entries = rows(&data, "jobs");
                 if entries.is_empty() {
-                    inspect("Aufträge", "Keine Aufträge vorhanden.");
+                    inspect(tr("Aufträge"), tr("Keine Aufträge vorhanden."));
                     return;
                 }
                 let opts = entries.iter().map(|j| {
@@ -218,8 +222,8 @@ impl Workspace {
                         j["id"].clone(),
                     )
                 });
-                Form::new("Aufträge", "Details", "", json!({}))
-                    .select("id", "Auftrag", opts, &Value::Null)
+                Form::new(tr("Aufträge"), "Details", "", json!({}))
+                    .select("id", tr("Auftrag"), opts, &Value::Null)
                     .show(|args| {
                         load(
                             "query($id:String!){job(id:$id){id status command output error}}",
@@ -233,8 +237,8 @@ impl Workspace {
                                     .join("\n");
                                 if matches!(text(job, "status"), "running" | "pending") {
                                     Form::new(
-                                        "Auftrag",
-                                        "Auftrag stoppen",
+                                        tr("Auftrag"),
+                                        tr("Auftrag stoppen"),
                                         "mutation($id:String!){stopJob(id:$id)}",
                                         json!({"id":job["id"]}),
                                     )
@@ -253,7 +257,7 @@ impl Workspace {
     pub(super) fn identity(&mut self) {
         load(forms::account::IDENTITY, json!({}), |data| {
             let form = forms::account::identity_form(&data["commitIdentity"])
-                .secondary("Git-Verbindungen", git::settings)
+                .secondary(tr("Git-Verbindungen"), git::settings)
                 .secondary("Hugging Face", || huggingface::open(""));
             forms::account::edit_identity(form);
         })

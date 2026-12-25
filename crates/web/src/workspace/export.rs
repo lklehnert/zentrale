@@ -24,11 +24,11 @@ impl Workspace {
             return;
         }
         let id = agent.id.clone();
-        let body = activity::panel("Als HTML exportieren");
+        let body = activity::panel(tr("Als HTML exportieren"));
         let status = forms::append(
             &body,
             "p",
-            "Verlauf und Anhänge werden für die Offline-Ansicht vorbereitet …",
+            tr("Verlauf und Anhänge werden für die Offline-Ansicht vorbereitet …"),
         );
         spawn_local(async move {
             let prefs = crate::appearance::current();
@@ -49,7 +49,7 @@ impl Workspace {
                 }
                 Err(_) => (),
             }
-            status.set_text_content(Some("HTML-Export fehlgeschlagen."));
+            status.set_text_content(Some(tr("HTML-Export fehlgeschlagen.")));
         })
     }
 }

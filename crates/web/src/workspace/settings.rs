@@ -4,7 +4,6 @@ pub(super) use shares::shares;
 mod services;
 mod vpn;
 use super::*;
-use crate::browser::label;
 use forms::{load, rows, text};
 pub(super) use services::{documents, mail};
 pub(super) use vpn::vpn;
@@ -25,17 +24,14 @@ impl Workspace {
     pub(super) fn appearance(&mut self) {
         let notify = self.web.notify.clone().unwrap();
         let form = Form::new(
-            label("Darstellung und Sprache", "Appearance and language"),
-            label("Schließen", "Close"),
+            tr("Darstellung und Sprache"),
+            tr("Schließen"),
             "",
             json!({}),
         );
         crate::appearance::controls(&form.controls, true, move |_| {
-            forms::element("heading").set_text_content(Some(label(
-                "Darstellung und Sprache",
-                "Appearance and language",
-            )));
-            forms::element("apply").set_text_content(Some(label("Schließen", "Close")));
+            forms::element("heading").set_text_content(Some(tr("Darstellung und Sprache")));
+            forms::element("apply").set_text_content(Some(tr("Schließen")));
             notify(Event::Appearance);
         });
         form.save();
@@ -54,56 +50,56 @@ impl Workspace {
             .min_h_0()
             .overflow_y_scroll()
             .gap_1()
-            .child(section("Persönlich"))
-            .child(button("Verbindungen", false, cx, Self::identity))
-            .child(button("Erinnerungen", false, cx, |_| memory()))
-            .child(button("SSH-Schlüssel", false, cx, |_| {
+            .child(section(tr("Persönlich")))
+            .child(button(tr("Verbindungen"), false, cx, Self::identity))
+            .child(button(tr("Erinnerungen"), false, cx, |_| memory()))
+            .child(button(tr("SSH-Schlüssel"), false, cx, |_| {
                 keys::open(true, false)
             }))
-            .child(button("Maschinen und Pools", false, cx, |this| {
+            .child(button(tr("Maschinen und Pools"), false, cx, |this| {
                 this.machines(true)
             }))
-            .child(button("Meine Anbieter", false, cx, |this| {
+            .child(button(tr("Meine Anbieter"), false, cx, |this| {
                 providers::list(text(&this.account, "id").to_owned())
             }))
             .child(button(
-                label("Darstellung und Sprache", "Appearance and language"),
+                tr("Darstellung und Sprache"),
                 false,
                 cx,
                 Self::appearance,
             ))
             .when(admin, |d| {
-                d.child(button("Meine Modellstandards", false, cx, |_| {
+                d.child(button(tr("Meine Modellstandards"), false, cx, |_| {
                     models::releases::open(true)
                 }))
                 .child(section("Administration"))
-                .child(button("Verbrauch", false, cx, |_| report::open()))
-                .child(button("Benutzer", false, cx, |_| users()))
-                .child(button("Globale SSH-Schlüssel", false, cx, |_| {
+                .child(button(tr("Verbrauch"), false, cx, |_| report::open()))
+                .child(button(tr("Benutzer"), false, cx, |_| users()))
+                .child(button(tr("Globale SSH-Schlüssel"), false, cx, |_| {
                     keys::open(false, false)
                 }))
-                .child(button("Globale Maschinen", false, cx, |this| {
+                .child(button(tr("Globale Maschinen"), false, cx, |this| {
                     this.machines(false)
                 }))
                 .child(button("Humanizer", false, cx, |_| models::humanizer()))
-                .child(button("Globale Anbieter", false, cx, |_| {
+                .child(button(tr("Globale Anbieter"), false, cx, |_| {
                     providers::list(String::new())
                 }))
-                .child(button("Private Chats", false, cx, |_| {
+                .child(button(tr("Private Chats"), false, cx, |_| {
                     models::private_settings()
                 }))
-                .child(button("Modellfreigaben", false, cx, |_| {
+                .child(button(tr("Modellfreigaben"), false, cx, |_| {
                     models::releases::open(false)
                 }))
-                .child(button("Unterhaltungen", false, cx, |_| {
+                .child(button(tr("Unterhaltungen"), false, cx, |_| {
                     short_chat_settings()
                 }))
-                .child(button("Wissen und Dienste", false, cx, |_| {
+                .child(button(tr("Wissen und Dienste"), false, cx, |_| {
                     services::open()
                 }))
-                .child(button("Websuche", false, cx, |_| web_search()))
+                .child(button(tr("Websuche"), false, cx, |_| web_search()))
                 .child(button("VPN", false, cx, |_| vpn()))
-                .child(button("Maschinenfreigaben", false, cx, |_| {
+                .child(button(tr("Maschinenfreigaben"), false, cx, |_| {
                     machine_grants()
                 }))
             })
@@ -117,40 +113,27 @@ pub(super) fn memory() {
         |data| {
             let state = &data["shortChatMemory"];
             let Some(revision) = state["revision"].as_u64() else {
-                return Form::new(
-                    label("Erinnerungen", "Memories"),
-                    label("Schließen", "Close"),
-                    "",
-                    json!({}),
-                )
-                .error(label("Konto nicht verfügbar.", "Account unavailable."))
-                .save();
+                return Form::new(tr("Erinnerungen"), tr("Schließen"), "", json!({}))
+                    .error(tr("Konto nicht verfügbar."))
+                    .save();
             };
             let enabled = state["enabled"] == true;
-            let form=Form::new(label("Erinnerungen","Memories"),label("Erinnerungen verwenden","Use memories"),MEMORY,
+            let form=Form::new(tr("Erinnerungen"),tr("Erinnerungen verwenden"),MEMORY,
             json!({"revision":revision,"action":if enabled {"disable"}else{"enable"}}))
-            .note(label("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen.",
-            "Regular chats send active memories to the selected model. Suggestions need your approval. Private chats never use memories."))
-            .secondary(label("Erinnerung hinzufügen","Add memory"),move||edit_memory(revision,&Value::Null,false));
+            .note(tr("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen."))
+            .secondary(tr("Erinnerung hinzufügen"),move||edit_memory(revision,&Value::Null,false));
 
             let entries = rows(state, "entries");
             if entries.is_empty() {
-                forms::append(
-                    &form.controls,
-                    "p",
-                    label("Noch keine Erinnerungen.", "No memories yet."),
-                );
+                forms::append(&form.controls, "p", tr("Noch keine Erinnerungen."));
             }
             for entry in entries.iter().rev() {
                 let row = forms::append(&form.controls, "article", "");
                 if entry["pending"] == true {
-                    forms::append(&row, "strong", label("Lernvorschlag", "Suggested lesson"));
+                    forms::append(&row, "strong", tr("Lernvorschlag"));
                 }
                 forms::append(&row, "p", text(entry, "text"));
-                for (name, delete) in [
-                    (label("Bearbeiten", "Edit"), false),
-                    (label("Löschen", "Delete"), true),
-                ] {
+                for (name, delete) in [(tr("Bearbeiten"), false), (tr("Löschen"), true)] {
                     let item = entry.clone();
                     Form::button(&row, name, move || {
                         forms::close();
@@ -168,29 +151,20 @@ fn edit_memory(revision: u64, entry: &Value, delete: bool) {
         json!({"revision":revision,"action":if delete{"delete"}else{"save"},"id":entry["id"]});
     let content = text(entry, "text");
     let form = if delete {
-        Form::new(
-            label("Erinnerung löschen", "Delete memory"),
-            label("Löschen", "Delete"),
-            MEMORY,
-            args,
-        )
-        .note(content)
+        Form::new(tr("Erinnerung löschen"), tr("Löschen"), MEMORY, args).note(content)
     } else {
         let title = if entry.is_null() {
-            label("Erinnerung hinzufügen", "Add memory")
+            tr("Erinnerung hinzufügen")
         } else {
-            label("Erinnerung bearbeiten", "Edit memory")
+            tr("Erinnerung bearbeiten")
         };
         let action = if entry["pending"] == true {
-            label("Übernehmen", "Accept")
+            crate::appearance::variant("Übernehmen", "Accept")
         } else {
-            label("Speichern", "Save")
+            tr("Speichern")
         };
-        let form = Form::new(title, action, MEMORY, args).multiline(
-            "text",
-            label("Erinnerung", "Memory"),
-            content,
-        );
+        let form =
+            Form::new(title, action, MEMORY, args).multiline("text", tr("Erinnerung"), content);
         form.control::<web_sys::Element>("text")
             .set_attribute("required", "")
             .unwrap();
@@ -206,7 +180,7 @@ fn users() {
         |data| {
             let oidc = data["status"]["oidc"] == true;
             let mut options = vec![(
-                "Benutzer hinzufügen".to_owned(),
+                tr("Benutzer hinzufügen").to_owned(),
                 json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}),
             )];
             options.extend(
@@ -214,8 +188,11 @@ fn users() {
                     .iter()
                     .map(|u| (text(u, "username").to_owned(), u.clone())),
             );
-            Form::new("Benutzer", "Weiter", "", json!({}))
-                .choose("Konto", options, move |user| account(user, oidc))
+            Form::new(tr("Benutzer"), tr("Weiter"), "", json!({})).choose(
+                tr("Konto"),
+                options,
+                move |user| account(user, oidc),
+            )
         },
     )
 }
@@ -223,95 +200,78 @@ fn users() {
 pub(super) fn account(user: Value, oidc: bool) {
     let existing = !text(&user, "id").is_empty();
     let title = if existing {
-        label("Benutzer bearbeiten", "Edit user")
+        tr("Benutzer bearbeiten")
     } else {
-        label("Benutzer hinzufügen", "Add user")
+        tr("Benutzer hinzufügen")
     };
-    let mut form = Form::new(
-        title,
-        label("Speichern", "Save"),
-        USERS,
-        json!({"input":user}),
-    );
+    let mut form = Form::new(title, tr("Speichern"), USERS, json!({"input":user}));
     if existing {
         form = form.note(text(&user, "username"));
     } else {
-        form = form.field(
-            "input.username",
-            label("Benutzername", "Username"),
-            "text",
-            "",
-        );
+        form = form.field("input.username", tr("Benutzername"), "text", "");
     }
     if oidc && !existing {
         form = form.field("oidcSubject", "OpenID Connect Subject (sub)", "text", "");
     } else if !oidc {
         let (title, kind) = if existing {
-            (
-                label("Neues Passwort (optional)", "New password (optional)"),
-                "new-password?",
-            )
+            (tr("Neues Passwort (optional)"), "new-password?")
         } else {
-            (label("Passwort", "Password"), "new-password")
+            (tr("Passwort"), "new-password")
         };
         form = form.field("password", title, kind, "");
     }
     if user["id"] != "initial-admin" {
         form = form.select(
             "input.role",
-            label("Rolle", "Role"),
-            pick(&[(label("Benutzer", "User"), "user"), ("Admin", "admin")]),
+            tr("Rolle"),
+            pick(&[(tr("Benutzer"), "user"), ("Admin", "admin")]),
             &user["role"],
         );
         if existing {
             form = form.check(
                 "input.disabled",
-                label("Konto deaktivieren", "Disable account"),
+                tr("Konto deaktivieren"),
                 user["disabled"] == true,
             );
         }
     }
     form.field(
         "input.name",
-        label("Anzeigename", "Display name"),
+        tr("Anzeigename"),
         "blank",
         text(&user, "name"),
     )
     .field(
         "input.monthlyTokenLimit",
-        label("Tokens pro Monat", "Tokens per month"),
+        tr("Tokens pro Monat"),
         "tokens",
         &user["monthlyTokenLimit"].to_string(),
     )
     .field(
         "input.monthlyCostLimit",
-        label("USD pro Monat", "USD per month"),
+        tr("USD pro Monat"),
         "cost",
         &user["monthlyCostLimit"].to_string(),
     )
-    .note(label("0 bedeutet kein Limit.", "0 means no limit."))
+    .note(tr("0 bedeutet kein Limit."))
     .save()
 }
 
 pub(super) fn system_prompt() {
     load("{shortChatSystemPrompt}", json!({}), |data| {
         Form::new(
-            label("Systemprompt ergänzen", "Extend system prompt"),
-            label("Speichern", "Save"),
+            tr("Systemprompt ergänzen"),
+            tr("Speichern"),
             "mutation($prompt:String!){saveShortChatSystemPrompt(prompt:$prompt)}",
             json!({}),
         )
         .multiline(
             "prompt",
-            label(
-                "Zusätzliche Anweisungen für Kurzchats",
-                "Additional instructions for chats",
-            ),
+            tr("Zusätzliche Anweisungen für Kurzchats"),
             text(&data, "shortChatSystemPrompt"),
         )
-        .note(label(
+        .note(tr(
             "Diese Anweisungen gelten für alle regulären Unterhaltungen.",
-            "These instructions apply to all regular conversations.",
         ))
         .save()
     });
@@ -325,7 +285,7 @@ pub(super) fn targets(data: &Value) -> Vec<(String, Value)> {
             let label = if kind == "pool" {
                 "Pool"
             } else {
-                label("Maschine", "Machine")
+                tr("Maschine")
             };
             let id = text(target, "id");
             let name = text(target, "name");
@@ -345,10 +305,14 @@ fn machine_grants() {
             .map(|u| (text(u, "username").to_owned(), u.clone()))
             .collect();
         if users.is_empty() {
-            Form::new("Maschinenfreigaben","Schließen","",json!({})).note("Administratoren können alle globalen Maschinen und Pools nutzen. Lege unter Benutzer ein weiteres Konto an.").save();
+            Form::new(tr("Maschinenfreigaben"),tr("Schließen"),"",json!({})).note("Administratoren können alle globalen Maschinen und Pools nutzen. Lege unter Benutzer ein weiteres Konto an.").save();
             return;
         }
-        Form::new("Maschinenfreigaben", "Weiter", "", json!({})).choose("Benutzer", users, grants)
+        Form::new(tr("Maschinenfreigaben"), tr("Weiter"), "", json!({})).choose(
+            tr("Benutzer"),
+            users,
+            grants,
+        )
     })
 }
 
@@ -361,22 +325,18 @@ pub(super) fn grants(user: Value) {
             let options = targets(&data);
             let title = format!(
                 "{} · @{}",
-                label("Maschinenfreigaben", "Machine access"),
+                tr("Maschinenfreigaben"),
                 text(&user, "username")
             );
             if options.is_empty() {
-                Form::new(&title, label("Schließen", "Close"), "", json!({}))
-                    .note(label(
-                        "Keine Maschinen oder Pools eingerichtet.",
-                        "No machines or pools configured.",
-                    ))
+                Form::new(&title, tr("Schließen"), "", json!({}))
+                    .note(tr("Keine Maschinen oder Pools eingerichtet."))
                     .save();
                 return;
             }
-            Form::new(&title,label("Speichern","Save"),
+            Form::new(&title,tr("Speichern"),
             "mutation($id:String!,$targets:[String!]!){setTargetGrants(userId:$id,targets:$targets)}",args)
-            .note(label("Bestehende Arbeitsorte bleiben unverändert. Chats benötigen Maschinen mit verwalteter MicroVM.",
-                        "Existing locations stay unchanged. Chats require machines with a managed microVM."))
+            .note(tr("Bestehende Arbeitsorte bleiben unverändert. Chats benötigen Maschinen mit verwalteter MicroVM."))
             .checks("targets",options,rows(&data,"grants")).save();
         },
     )
@@ -389,8 +349,8 @@ pub(super) fn short_chat_settings() {
         |data| {
             let settings = &data["shortChatSettings"];
             let mut choices = pick(&[
-                (label("Deaktiviert", "Disabled"), "disabled"),
-                (label("Zentrale (lokal)", "Zentrale (local)"), "local"),
+                (tr("Deaktiviert"), "disabled"),
+                (tr("Zentrale (lokal)"), "local"),
             ]);
             choices.extend(targets(&data));
             let current = &settings["vmTarget"];
@@ -398,24 +358,18 @@ pub(super) fn short_chat_settings() {
                 && !choices.iter().any(|(_, key)| key == current)
             {
                 choices.push((
-                    format!(
-                        "{} · {}",
-                        text(settings, "vmTarget"),
-                        label("Nicht verfügbar", "Unavailable")
-                    ),
+                    format!("{} · {}", text(settings, "vmTarget"), tr("Nicht verfügbar")),
                     current.clone(),
                 ));
             }
-            Form::new(label("Kurzchats konfigurieren","Configure chats"),label("Speichern","Save"),
+            Form::new(crate::appearance::variant("Kurzchats konfigurieren","Configure chats"),tr("Speichern"),
                 "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
-                .select("input.vmTarget",label("VM-Ziel für Kurzchats","VM target for chats"),choices,current)
-                .note(label("Die MicroVM startet erst beim ersten Befehl.","The microVM starts on the first command."))
-                .field("input.retentionDays",label("Chat-Aufbewahrung (Tage)","Chat retention (days)"),"days",&settings["retentionDays"].to_string())
-                .note(label("Angeheftete Chats bleiben erhalten. Jede Nachricht startet die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist.",
-                            "Pinned chats are kept. Each message restarts the period. At least half the period remains after unpinning."))
-                .field("input.vmLifetimeDays",label("VM-Lebensdauer (Tage)","VM lifetime (days)"),"days",&settings["vmLifetimeDays"].to_string())
-                .note(label("Nach Ablauf werden VMs und Arbeitsdateien gelöscht. Chat-Anhänge bleiben erhalten.",
-                            "VMs and working files are deleted on expiry. Chat attachments are kept.")).save()
+                .select("input.vmTarget",tr("VM-Ziel für Kurzchats"),choices,current)
+                .note(tr("Die MicroVM startet erst beim ersten Befehl."))
+                .field("input.retentionDays",tr("Chat-Aufbewahrung (Tage)"),"days",&settings["retentionDays"].to_string())
+                .note(tr("Angeheftete Chats bleiben erhalten. Jede Nachricht startet die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist."))
+                .field("input.vmLifetimeDays",tr("VM-Lebensdauer (Tage)"),"days",&settings["vmLifetimeDays"].to_string())
+                .note(tr("Nach Ablauf werden VMs und Arbeitsdateien gelöscht. Chat-Anhänge bleiben erhalten.")).save()
         },
     )
 }
@@ -425,7 +379,7 @@ pub(super) fn web_search() {
         "{webSettings{provider parallelKeySet tinfoilKeySet}}",
         json!({}),
         |data| {
-            Form::new(label("Websuche konfigurieren","Configure web search"),label("Speichern","Save"),
+            Form::new(tr("Websuche konfigurieren"),tr("Speichern"),
             "mutation($provider:String!,$parallelKey:String,$tinfoilKey:String){saveWebSettings(provider:$provider,parallelKey:$parallelKey,tinfoilKey:$tinfoilKey){provider}}",json!({}))
             .search_service(&data["webSettings"], false)
             .save()

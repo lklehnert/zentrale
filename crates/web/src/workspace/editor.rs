@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{label, post, window};
+use crate::browser::{post, window};
 use forms::{load, text};
 use wasm_bindgen_futures::spawn_local;
 
@@ -50,8 +50,8 @@ impl Workspace {
         spawn_local(async move {
             if connect_terminal(&dialog, &group, &id).await.is_err() {
                 dialog.close();
-                Form::new("VM-Terminal", "Schließen", "", json!({}))
-                    .error("Das Terminal konnte nicht geladen werden.")
+                Form::new(tr("VM-Terminal"), tr("Schließen"), "", json!({}))
+                    .error(tr("Das Terminal konnte nicht geladen werden."))
                     .save();
             }
         });
@@ -74,12 +74,16 @@ impl Workspace {
             let running = valid_id(&session);
             let form = Form::new(
                 "VS Code",
-                if running { "Weiter" } else { "Schließen" },
+                if running {
+                    tr("Weiter")
+                } else {
+                    tr("Schließen")
+                },
                 "",
                 json!({}),
             )
             .link(
-                "VS Code in neuem Tab öffnen ↗",
+                tr("VS Code in neuem Tab öffnen ↗"),
                 &format!("/#/editor/{id}?agent={agent}"),
             );
             if !running {
@@ -88,30 +92,36 @@ impl Workspace {
             form.note(text(s, "machineName"))
                 .note(text(s, "sandbox"))
                 .choose(
-                    "Laufende Sitzung",
-                    settings::pick(&[("Webapp-Vorschau", "preview"), ("Editor beenden", "stop")]),
+                    tr("Laufende Sitzung"),
+                    settings::pick(&[
+                        (tr("Webapp-Vorschau"), "preview"),
+                        (tr("Editor beenden"), "stop"),
+                    ]),
                     move |action| {
                         if action == "stop" {
                             Form::new(
-                                "Editor beenden?",
-                                "Beenden",
+                                tr("Editor beenden?"),
+                                tr("Beenden"),
                                 STOP,
                                 json!({"id":id,"session":session}),
                             )
-                            .note("Nicht gespeicherte Änderungen können verloren gehen.")
+                            .note(tr("Nicht gespeicherte Änderungen können verloren gehen."))
                             .save();
                         } else if action == "preview" {
                             let base = format!("/preview/{id}/{session}");
-                            Form::new("Webapp-Vorschau", "Weiter", "", json!({}))
-                                .field("port", "Port des Dev-Servers", "number", "1234")
+                            Form::new(tr("Webapp-Vorschau"), tr("Weiter"), "", json!({}))
+                                .field("port", tr("Port des Dev-Servers"), "number", "1234")
                                 .prepare(|data| match data["port"].as_u64() {
                                     Some(1..=9841 | 9843..=65535) => Ok(()),
-                                    _ => Err("Wähle einen Port von 1 bis 65535 außer 9842.".into()),
+                                    _ => {
+                                        Err(tr("Wähle einen Port von 1 bis 65535 außer 9842.")
+                                            .into())
+                                    }
                                 })
                                 .show(move |data| {
-                                    Form::new("Webapp-Vorschau", "Schließen", "", json!({}))
+                                    Form::new(tr("Webapp-Vorschau"), tr("Schließen"), "", json!({}))
                                         .link(
-                                            "Vorschau öffnen ↗",
+                                            tr("Vorschau öffnen ↗"),
                                             &format!("{base}/{}/", data["port"]),
                                         )
                                         .save()
@@ -135,17 +145,14 @@ pub(super) fn launch(target: Editor, account: Value) {
     let dark = crate::appearance::current().dark;
     let document = status.owner_document().unwrap();
     if let Some(cancel) = document.get_element_by_id("dismiss") {
-        cancel.set_text_content(Some(label("Abbrechen", "Cancel")));
+        cancel.set_text_content(Some(tr("Abbrechen")));
     }
     status.set_text_content(None);
-    forms::append(&status, "h1", label("VS Code öffnen", "Open VS Code"));
+    forms::append(&status, "h1", tr("VS Code öffnen"));
     forms::append(
         &status,
         "p",
-        label(
-            "Der erste Start kann einige Minuten dauern.",
-            "The first start may take a few minutes.",
-        ),
+        tr("Der erste Start kann einige Minuten dauern."),
     );
     spawn_local(async move {
         let result = post(START, json!({"id":target.workspace,"agent":target.agent})).await;
@@ -153,11 +160,7 @@ pub(super) fn launch(target: Editor, account: Value) {
             return;
         }
         status.set_text_content(None);
-        let back = forms::append(
-            &status,
-            "a",
-            label("Zur Unterhaltung", "Back to conversation"),
-        );
+        let back = forms::append(&status, "a", tr("Zur Unterhaltung"));
         let _ = back.set_attribute(
             "href",
             &format!(
@@ -177,11 +180,7 @@ pub(super) fn launch(target: Editor, account: Value) {
                     if owner.is_empty() || account["id"] == owner {
                         return machines::confirm_host(key, retry);
                     }
-                    label(
-                        "Nur der Inhaber dieses Kontos kann den Hostschlüssel bestätigen.",
-                        "Only the account owner can confirm this host key.",
-                    )
-                    .into()
+                    tr("Nur der Inhaber dieses Kontos kann den Hostschlüssel bestätigen.").into()
                 } else if !text(start, "error").is_empty() {
                     text(start, "error").to_owned()
                 } else if let Some(url) =
@@ -192,29 +191,31 @@ pub(super) fn launch(target: Editor, account: Value) {
                     else {
                         return;
                     };
-                    url.search_params().set("locale", label("de", "en"));
+                    url.search_params()
+                        .set("locale", crate::appearance::current().locale());
                     url.search_params()
                         .set("theme", if dark { "dark" } else { "light" });
                     let _ = window().location().replace(&url.href());
                     return;
                 } else {
-                    label(
-                        "Die Editor-Adresse passt nicht zur Sitzung.",
-                        "The editor address does not match the session.",
-                    )
-                    .into()
+                    tr("Die Editor-Adresse passt nicht zur Sitzung.").into()
                 }
             }
         };
-        Form::new("VS Code", label("Erneut versuchen", "Retry"), "", json!({}))
-            .error(&problem)
-            .on_dismiss(move || {
-                let _ = window().location().replace(&format!(
-                    "/{}",
-                    Route::Legacy(target.workspace.clone(), target.agent.clone()).path()
-                ));
-                let _ = window().location().reload();
-            })
-            .show(retry);
+        Form::new(
+            "VS Code",
+            crate::appearance::variant("Erneut versuchen", "Retry"),
+            "",
+            json!({}),
+        )
+        .error(&problem)
+        .on_dismiss(move || {
+            let _ = window().location().replace(&format!(
+                "/{}",
+                Route::Legacy(target.workspace.clone(), target.agent.clone()).path()
+            ));
+            let _ = window().location().reload();
+        })
+        .show(retry);
     });
 }

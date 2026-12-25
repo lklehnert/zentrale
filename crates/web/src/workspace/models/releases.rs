@@ -46,23 +46,20 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
         describe(&item)
     };
     let title = if personal {
-        tr("Persönliche Modellstandards", "Personal model defaults")
+        tr("Persönliche Modellstandards")
     } else {
-        tr(
-            "Modellfreigaben und Standards",
-            "Model presets and defaults",
-        )
+        tr("Modellfreigaben und Standards")
     };
     let save = if personal { PERSONAL } else { ALL };
-    let mut form = Form::new(title, tr("Speichern", "Save"), save, draft.clone());
+    let mut form = Form::new(title, tr("Speichern"), save, draft.clone());
     let list = rows(&draft, "presets");
     let available = sources.iter().any(|p| (p["personal"] == true) == personal);
-    let add = tr("Modell freigeben", "Release model");
-    let main = tr("Standardmodell", "Default model");
+    let add = tr("Modell freigeben");
+    let main = tr("Standardmodell");
     if !personal {
-        form=form.note(tr("Eine Freigabe gilt für alle Denkstufen. Wähle das Modell erneut aus, um die Voreinstellung zu ändern.","A release covers every effort level. Choose a model again to change its default."));
+        form=form.note(tr("Eine Freigabe gilt für alle Denkstufen. Wähle das Modell erneut aus, um die Voreinstellung zu ändern."));
         if draft["configured"] != true {
-            form = form.note(tr(
+            form = form.note(crate::appearance::variant(
                 "Bisherige Standards gelten, bis du die Freigaben speicherst.",
                 "Existing defaults apply until you save the releases.",
             ));
@@ -71,14 +68,14 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
             let row = append(&form.controls, "div", "");
             let label = name(option);
             append(&row, "span", &label);
-            let remove = tr("Entfernen", "Remove");
+            let remove = tr("Entfernen");
             let button = Form::action(&row, remove, &i.to_string());
             let _ = button.set_attribute("aria-label", &format!("{remove} · {label}"));
         }
         if available {
             Form::action(&form.controls, add, "add");
         } else {
-            form = form.secondary(tr("Provider konfigurieren", "Configure provider"), || {
+            form = form.secondary(tr("Provider konfigurieren"), || {
                 providers::list(String::new())
             });
         }
@@ -89,14 +86,11 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
     ] {
         let current = &draft["defaults"][role];
         let empty = if personal {
-            tr("Globaler Standard", "Global default")
+            tr("Globaler Standard")
         } else if role == "main" {
-            tr("Nicht festgelegt", "Not set")
+            tr("Nicht festgelegt")
         } else {
-            tr(
-                "Gesprächsmodell mit wenig Denkaufwand",
-                "Conversation model with low effort",
-            )
+            tr("Gesprächsmodell mit wenig Denkaufwand")
         };
         let mut options = vec![(empty.to_string(), json!({}))];
         for m in list {
@@ -108,11 +102,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
         }
         form = form.select(field, label, options, current);
         if personal && available {
-            Form::action(
-                &form.controls,
-                tr("Persönliches Modell", "Personal model"),
-                role,
-            );
+            Form::action(&form.controls, tr("Persönliches Modell"), role);
         }
     }
     form.execute(move|mut draft,action|{

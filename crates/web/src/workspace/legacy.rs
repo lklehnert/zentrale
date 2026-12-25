@@ -1,7 +1,7 @@
 //! Maintenance of imported, shared working directories. No creation path.
 //! A regular conversation has its own files and uses git::Target instead.
 use super::*;
-use crate::browser::{label as tr, post};
+use crate::browser::post;
 use forms::{Submitted, append, element, load, rows, text};
 use std::cell::RefCell;
 use wasm_bindgen_futures::spawn_local;
@@ -22,8 +22,8 @@ pub(super) fn open(mode: &str, v: Value) {
         }),
         "source" => source(&v),
         "connect-source" => {
-            let title = tr("Repository verbinden", "Connect repository");
-            let form = Form::new(title, tr("Verbinden", "Connect"), CONNECT, v);
+            let title = tr("Repository verbinden");
+            let form = Form::new(title, tr("Verbinden"), CONNECT, v);
             repository(form, &Value::Null, None);
         }
         _ => unreachable!(),
@@ -33,14 +33,14 @@ pub(super) fn open(mode: &str, v: Value) {
 fn source(data: &Value) {
     let input = &data["input"];
     let mut form = Form::new(
-        tr("Quelle konfigurieren", "Configure source"),
-        tr("Speichern", "Save"),
+        tr("Quelle konfigurieren"),
+        tr("Speichern"),
         "mutation($input:SourceInput!){saveSource(input:$input){id}}",
         json!({"input":input}),
     )
     .field(
         "input.name",
-        tr("Verzeichnisname", "Directory name"),
+        tr("Verzeichnisname"),
         "text",
         text(input, "name"),
     );
@@ -52,7 +52,7 @@ fn source(data: &Value) {
     }
     form.check(
         "input.readOnly",
-        tr("Nur lesend einbinden", "Mount read-only"),
+        tr("Nur lesend einbinden"),
         input["readOnly"] == true,
     )
     .save();
@@ -69,7 +69,7 @@ fn destination(form: Form, data: &Value, exclude: Option<Value>) -> Form {
     let choices = rows(data, "executionTargets").iter().filter_map(|row| {
         let (prefix, ids) = match text(row, "kind") {
             "machine" => (
-                tr("Fernmaschine", "Remote machine"),
+                tr("Fernmaschine"),
                 json!({"machineId":row["id"],"poolId":""}),
             ),
             "pool" => ("Pool", json!({"machineId":"","poolId":row["id"]})),
@@ -79,7 +79,7 @@ fn destination(form: Form, data: &Value, exclude: Option<Value>) -> Form {
     });
     let form = form.select(
         "destination",
-        tr("Fernmaschine oder Pool", "Remote machine or pool"),
+        tr("Fernmaschine oder Pool"),
         choices,
         &Value::Null,
     );
@@ -90,14 +90,13 @@ fn destination(form: Form, data: &Value, exclude: Option<Value>) -> Form {
 
 fn relocate(v: Value, data: &Value) {
     let form = Form::new(
-        tr("Projekt umziehen", "Move project"),
-        tr("Umzug starten", "Start move"),
+        tr("Projekt umziehen"),
+        tr("Umzug starten"),
         MOVE,
         json!({"projectId":v["id"]}),
     );
     destination(form,data,target(&v))
-        .note(tr("Der Umzug stoppt laufende Unterhaltungen und Jobs. Schließe vorher Editoren und Terminals. Zentrale überträgt den Arbeitsbereich mit Git-Daten und verwaltetem Speicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM.",
-        "Moving stops running conversations and jobs. Close editors and terminals first. Zentrale transfers the workspace with its Git data and managed storage. After verification it cleans up the old setup. A fresh VM starts on demand at the destination."))
+        .note(tr("Der Umzug stoppt laufende Unterhaltungen und Jobs. Schließe vorher Editoren und Terminals. Zentrale überträgt den Arbeitsbereich mit Git-Daten und verwaltetem Speicher. Nach der Prüfung räumt Zentrale das alte Setup auf. Am Ziel startet bei Bedarf eine frische VM."))
         .prepare(|v|{
             let dest=v.as_object_mut().unwrap().remove("destination").unwrap();
             v["machineId"]=dest["machineId"].clone();
@@ -120,14 +119,14 @@ fn edit(v: Value, data: &Value) {
     }
     let mut form = Form::new(
         text(&v, "title"),
-        tr("Speichern", "Save"),
+        tr("Speichern"),
         SAVE,
         json!({"input":input}),
     )
     .field("input.name", "Name", "text", text(p, "name"))
     .field(
         "input.emoji",
-        tr("Projekt-Emoji (optional)", "Project emoji (optional)"),
+        tr("Projekt-Emoji (optional)"),
         "blank",
         text(p, "emoji"),
     );
@@ -137,19 +136,18 @@ fn edit(v: Value, data: &Value) {
     form = form
         .field(
             "input.commitName",
-            tr("Commit-Name (optional)", "Commit name (optional)"),
+            tr("Commit-Name (optional)"),
             "blank",
             text(p, "commitName"),
         )
         .field(
             "input.commitEmail",
-            tr("Commit-E-Mail (optional)", "Commit email (optional)"),
+            tr("Commit-E-Mail (optional)"),
             "email?",
             text(p, "commitEmail"),
         )
         .note(tr(
             "Lass beide Felder leer, um die Commit-Identität des Besitzers zu verwenden.",
-            "Leave both fields empty to use the owner's commit identity.",
         ));
     for (field, key) in [("input.commitName", "name"), ("input.commitEmail", "email")] {
         form.control::<HtmlInputElement>(field)
@@ -176,7 +174,7 @@ fn repository(mut form: Form, p: &Value, keys: Option<&Value>) {
         form.controls = group;
         form = form.field(
             "input.repositorySshUrl",
-            tr("Repository-SSH-URL", "Repository SSH URL"),
+            tr("Repository-SSH-URL"),
             "text",
             text(p, "repositorySshUrl"),
         );
@@ -192,32 +190,28 @@ fn repository(mut form: Form, p: &Value, keys: Option<&Value>) {
     }
     if !standalone {
         let selection = chosen.clone();
-        Form::button(
-            &form.controls,
-            tr("Auswahl entfernen", "Clear selection"),
-            move || {
-                *selection.borrow_mut() = Value::Null;
-                element("git-selection").set_text_content(None);
-                if let Some(input) = element("controls")
-                    .query_selector("[name='input.repositorySshUrl']")
-                    .unwrap()
-                {
-                    input.unchecked_into::<HtmlInputElement>().set_value("");
-                    element("auth-key")
-                        .unchecked_into::<HtmlSelectElement>()
-                        .set_value("");
-                    element("key-copy").set_text_content(None);
-                    direct(false);
-                }
-            },
-        );
+        Form::button(&form.controls, tr("Auswahl entfernen"), move || {
+            *selection.borrow_mut() = Value::Null;
+            element("git-selection").set_text_content(None);
+            if let Some(input) = element("controls")
+                .query_selector("[name='input.repositorySshUrl']")
+                .unwrap()
+            {
+                input.unchecked_into::<HtmlInputElement>().set_value("");
+                element("auth-key")
+                    .unchecked_into::<HtmlSelectElement>()
+                    .set_value("");
+                element("key-copy").set_text_content(None);
+                direct(false);
+            }
+        });
         let paths = rows(p, "repositoryCheckoutPaths")
             .iter()
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join("\n");
-        form=form.multiline("paths",tr("Checkout-Verzeichnisse (optional)","Checkout directories (optional)"),&paths)
-            .note(tr("Ein Verzeichnis pro Zeile. Leer lassen für einen vollständigen Checkout. Dateien auf oberster Ebene werden immer ausgecheckt.","One directory per line. Leave empty for a full checkout. Top-level files are always checked out."));
+        form=form.multiline("paths",tr("Checkout-Verzeichnisse (optional)"),&paths)
+            .note(tr("Ein Verzeichnis pro Zeile. Leer lassen für einen vollständigen Checkout. Dateien auf oberster Ebene werden immer ausgecheckt."));
         form.control::<web_sys::HtmlTextAreaElement>("paths")
             .set_rows(3);
     }
@@ -229,7 +223,7 @@ fn repository(mut form: Form, p: &Value, keys: Option<&Value>) {
             async move {
                 if standalone {
                     if text(&selected, "repositoryId").is_empty() {
-                        return Err(tr("Wähle ein Repository.", "Select a repository.").into());
+                        return Err(tr("Wähle ein Repository.").into());
                     }
                     args["connectionId"] = selected["gitConnectionId"].clone();
                     args["repositoryId"] = selected["repositoryId"].clone();
@@ -291,9 +285,9 @@ fn direct(enabled: bool) {
             .set_hidden(enabled)
     }
     element("git-mode").set_text_content(Some(if enabled {
-        tr("Über Git-Dienst auswählen", "Select via Git service")
+        tr("Über Git-Dienst auswählen")
     } else {
-        tr("SSH-URL eingeben", "Enter SSH URL")
+        tr("SSH-URL eingeben")
     }));
 }
 
@@ -309,9 +303,11 @@ fn accounts_load(chosen: Choice, current: String) {
             Ok(data) => data,
             Err(error) => {
                 append(&container, "p", &error);
-                Form::button(&container, tr("Erneut versuchen", "Retry"), move || {
-                    accounts_load(chosen.clone(), current.clone())
-                });
+                Form::button(
+                    &container,
+                    crate::appearance::variant("Erneut versuchen", "Retry"),
+                    move || accounts_load(chosen.clone(), current.clone()),
+                );
                 return;
             }
         };
@@ -319,12 +315,8 @@ fn accounts_load(chosen: Choice, current: String) {
         if accounts.is_empty() {
             return;
         }
-        let select = append(
-            &append(&container, "label", tr("Git-Dienst", "Git service")),
-            "select",
-            "",
-        )
-        .unchecked_into::<HtmlSelectElement>();
+        let select = append(&append(&container, "label", tr("Git-Dienst")), "select", "")
+            .unchecked_into::<HtmlSelectElement>();
         let preferred = accounts
             .iter()
             .find(|c| c["id"] == current)
@@ -355,32 +347,28 @@ fn accounts_load(chosen: Choice, current: String) {
             actions.set_text_content(None);
             let chosen = chosen.clone();
             if account["connected"] == true && account["reauthorizationRequired"] != true {
-                Form::button(
-                    &actions,
-                    tr("Repository auswählen", "Select repository"),
-                    move || {
-                        let current = chosen.borrow();
-                        let value = json!({"id":id,"repositoryId":if current["gitConnectionId"]==id{ text(&current,"repositoryId") }else{""}});
-                        let chosen = chosen.clone();
-                        forms::child(
-                            move || git::choose(value),
-                            move |reply| {
-                                if let Ok(value) = serde_json::from_str::<Value>(&reply) {
-                                    element("git-selection")
-                                        .set_text_content(Some(text(&value, "repositoryName")));
-                                    *chosen.borrow_mut() = value;
-                                }
-                            },
-                        )
-                    },
-                );
+                Form::button(&actions, tr("Repository auswählen"), move || {
+                    let current = chosen.borrow();
+                    let value = json!({"id":id,"repositoryId":if current["gitConnectionId"]==id{ text(&current,"repositoryId") }else{""}});
+                    let chosen = chosen.clone();
+                    forms::child(
+                        move || git::choose(value),
+                        move |reply| {
+                            if let Ok(value) = serde_json::from_str::<Value>(&reply) {
+                                element("git-selection")
+                                    .set_text_content(Some(text(&value, "repositoryName")));
+                                *chosen.borrow_mut() = value;
+                            }
+                        },
+                    )
+                });
             } else {
                 let name = match text(&account, "kind") {
                     "github" => "GitHub".to_owned(),
                     "gitlab" => "GitLab".to_owned(),
                     _ => git::label(&account),
                 };
-                let caption = if tr("de", "en") == "de" {
+                let caption = if crate::appearance::current().locale() == "de" {
                     format!("{name} verbinden")
                 } else {
                     format!("Connect {name}")
@@ -406,7 +394,6 @@ fn accounts_load(chosen: Choice, current: String) {
             "p",
             tr(
                 "Ein eigener Deploy-Key erlaubt Lesen und Schreiben. Vorhandene Repo-Schlüssel werden wiederverwendet.",
-                "A deploy key permits reading and writing. Existing repository keys are reused.",
             ),
         );
     });

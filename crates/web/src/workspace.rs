@@ -1,3 +1,4 @@
+use crate::browser::label as tr;
 mod actions;
 mod activity;
 mod catalog;
@@ -209,7 +210,7 @@ impl Workspace {
                             crate::browser::window()
                                 .location()
                                 .replace(&Route::Chat(agent.id.clone()).path())
-                                .map_err(|_| "Ungültiger Link")?;
+                                .map_err(|_| tr("Ungültiger Link"))?;
                             return Ok(());
                         }
                         if !chat
@@ -261,7 +262,7 @@ impl Workspace {
                         return Ok(());
                     }
                     if files.len() != 1 || !p.uploads.is_empty() {
-                        return Err("Eine Datei pro privater Nachricht möglich.".into());
+                        return Err(tr("Eine Datei pro privater Nachricht möglich.").into());
                     }
                     &mut p.uploads
                 } else if valid_id(&owner) {
@@ -275,11 +276,13 @@ impl Workspace {
                     .chain(&files)
                     .map(|file| file.size() as i64);
                 match attachments::check(sizes) {
-                    Limit::Count => return Err("Höchstens 30 Dateien pro Nachricht".into()),
-                    Limit::File => return Err("Eine Datei darf höchstens 25 MiB groß sein".into()),
+                    Limit::Count => return Err(tr("Höchstens 30 Dateien pro Nachricht").into()),
+                    Limit::File => {
+                        return Err(tr("Eine Datei darf höchstens 25 MiB groß sein").into());
+                    }
                     Limit::Total => {
                         return Err(
-                            "Alle Dateien zusammen dürfen höchstens 100 MiB groß sein".into()
+                            tr("Alle Dateien zusammen dürfen höchstens 100 MiB groß sein").into(),
                         );
                     }
                     Limit::Allowed => {}
@@ -288,7 +291,7 @@ impl Workspace {
                     .iter()
                     .any(|f| attachments::filename(&f.name()).is_none())
                 {
-                    return Err("Ungültiger Dateiname".into());
+                    return Err(tr("Ungültiger Dateiname").into());
                 }
                 draft.extend(
                     files
@@ -422,10 +425,10 @@ impl Workspace {
     fn account(&mut self) {
         self.end_private();
         let user = self.account["username"].as_str().unwrap_or("").to_owned();
-        Form::new(&user, "Abmelden", "mutation{logout}", json!({}))
-            .note(
+        Form::new(&user, tr("Abmelden"), "mutation{logout}", json!({}))
+            .note(tr(
                 "Die Sitzung wird in diesem Browser beendet. Ungesendete Entwürfe gehen verloren.",
-            )
+            ))
             .show(forms::reload);
     }
 
@@ -472,9 +475,9 @@ impl Workspace {
                 .bg(color(TINT))
                 .child(div().text_sm().text_color(color(TEAL)).child(
                     if question.mode == "advisory" {
-                        "Rückfrage · Arbeit läuft weiter"
+                        tr("Rückfrage · Arbeit läuft weiter")
                     } else {
-                        "Antwort erforderlich"
+                        tr("Antwort erforderlich")
                     },
                 ))
                 .child(question.title.clone());
@@ -490,10 +493,10 @@ impl Workspace {
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(button("Eigene Antwort", true, cx, move |this| {
+                .child(button(tr("Eigene Antwort"), true, cx, move |this| {
                     this.replying = Some(reply.clone())
                 }))
-                .child(button("Verwerfen", false, cx, move |this| {
+                .child(button(tr("Verwerfen"), false, cx, move |this| {
                     this.answer(&id, "")
                 })),
         )
@@ -533,7 +536,7 @@ impl Workspace {
                 div()
                     .text_ellipsis()
                     .overflow_hidden()
-                    .child(item.display_name()),
+                    .child(item.display_name(tr)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_chat(&path);
@@ -550,7 +553,7 @@ impl Workspace {
             .min_h_0()
             .overflow_y_scroll()
             .gap_1();
-        for (pinned, label) in [(true, "Angeheftet"), (false, "Unterhaltungen")] {
+        for (pinned, label) in [(true, tr("Angeheftet")), (false, tr("Unterhaltungen"))] {
             let mut rows = self
                 .index
                 .chats
@@ -595,19 +598,24 @@ impl Workspace {
                     )
                     .child(div().text_xl().child("Zentrale")),
             )
-            .child(button("+  Neuer Chat", true, cx, Self::new_chat))
+            .child(button(tr("+  Neuer Chat"), true, cx, Self::new_chat))
             .when(!self.settings_open && self.private.is_none(), |d| {
-                d.child(button("Privater Chat", false, cx, Self::start_private))
+                d.child(button(tr("Privater Chat"), false, cx, Self::start_private))
             })
             .when(self.settings_open, |d| d.child(self.settings(cx)))
             .when(!self.settings_open, |d| {
-                d.child(list.child(button("Suchen   ⌘ / Strg + K", false, cx, Self::directory)))
+                d.child(list.child(button(
+                    tr("Suchen   ⌘ / Strg + K"),
+                    false,
+                    cx,
+                    Self::directory,
+                )))
             })
             .child(button(
                 if self.settings_open {
-                    "Zurück zu Unterhaltungen"
+                    tr("Zurück zu Unterhaltungen")
                 } else {
-                    "Einstellungen"
+                    tr("Einstellungen")
                 },
                 false,
                 cx,
@@ -618,14 +626,17 @@ impl Workspace {
             ))
             .child(button(
                 format!(
-                    "Konto · {}",
+                    "{} · {}",
+                    tr("Konto"),
                     self.account["username"].as_str().unwrap_or("")
                 ),
                 false,
                 cx,
                 Self::account,
             ))
-            .child(button("Alle Funktionen", false, cx, |this| this.classic()))
+            .child(button(tr("Alle Funktionen"), false, cx, |this| {
+                this.classic()
+            }))
     }
 }
 
@@ -721,10 +732,10 @@ impl Render for Workspace {
             .find(|q| Some(&q.id) == self.replying.as_ref());
         let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let mut title = agent
-            .map(Item::display_name)
-            .unwrap_or_else(|| "Unterhaltungen".into());
+            .map(|item| item.display_name(tr))
+            .unwrap_or_else(|| tr("Unterhaltungen").into());
         if private.is_some() {
-            title = "Privater Chat".into();
+            title = tr("Privater Chat").into();
         }
         if !chat.workspace_name.is_empty() {
             title = format!("{}  /  {title}", chat.workspace_name);
@@ -740,7 +751,9 @@ impl Render for Workspace {
             .border_b_1()
             .border_color(color(LINE));
         if narrow {
-            header = header.child(button("Menü", false, cx, |this| this.menu = !this.menu));
+            header = header.child(button(tr("Menü"), false, cx, |this| {
+                this.menu = !this.menu
+            }));
         }
         let main = &chat.conversation_models["main"];
         let (kind, model, vpn) = if let Some(p) = private {
@@ -790,8 +803,8 @@ impl Render for Workspace {
         );
         if let Some(a) = agent {
             let action = match a.status.as_str() {
-                "running" | "waiting" => Some(("Stoppen", STOP)),
-                "stopped" | "error" | "interrupted" => Some(("Fortsetzen", RESUME)),
+                "running" | "waiting" => Some((tr("Stoppen"), STOP)),
+                "stopped" | "error" | "interrupted" => Some((tr("Fortsetzen"), RESUME)),
                 _ => None,
             };
             if let Some((label, query)) = action.filter(|_| writable) {
@@ -803,17 +816,25 @@ impl Render for Workspace {
         }
         if let Some(p) = private {
             if p.session.busy {
-                header = header.child(button("Stoppen", false, cx, Self::stop_private));
+                header = header.child(button(tr("Stoppen"), false, cx, Self::stop_private));
             }
             header = header.child(button(
-                if narrow { "Löschen" } else { "Jetzt löschen" },
+                if narrow {
+                    tr("Löschen")
+                } else {
+                    tr("Jetzt löschen")
+                },
                 false,
                 cx,
                 Self::end_private,
             ));
         } else {
             header = header.child(button(
-                if self.actions { "Schließen" } else { "Mehr" },
+                if self.actions {
+                    tr("Schließen")
+                } else {
+                    tr("Mehr")
+                },
                 false,
                 cx,
                 |this| this.actions = !this.actions,
@@ -830,7 +851,7 @@ impl Render for Workspace {
         if (private.is_none() && self.offline) || self.error.is_some() {
             area = area.child(div().bg(color((0xffeed9, 0x583f25))).px_5().py_3().child(
                 if self.offline && private.is_none() {
-                    "Verbindung unterbrochen. Neuer Versuch läuft …".into()
+                    tr("Verbindung unterbrochen. Neuer Versuch läuft …").into()
                 } else {
                     self.error.clone().unwrap_or_default()
                 },
@@ -845,7 +866,12 @@ impl Render for Workspace {
                     .text_sm()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(format!("Ziel · {}   {}", goal.status, goal.objective)),
+                    .child(format!(
+                        "{} · {}   {}",
+                        tr("Ziel"),
+                        goal.status,
+                        goal.objective
+                    )),
             );
         }
         let mut history = div()
@@ -862,16 +888,20 @@ impl Render for Workspace {
         let live = self.live.visible(chat);
         if let Some(p) = private {
             let info = if p.session.model.is_empty() {
-                "Verbindung wird aufgebaut …".to_owned()
+                tr("Verbindung wird aufgebaut …").to_owned()
             } else {
                 format!(
-                    "{} · Suche {}\nVerlauf und Dateien werden beim Schließen, bei Verbindungsverlust oder nach 30 Minuten Inaktivität verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.",
+                    "{} · {} {}\n{}",
                     p.session.model,
+                    tr("Suche"),
                     if p.session.search == "off" {
-                        "aus"
+                        tr("aus")
                     } else {
                         p.session.search.as_str()
-                    }
+                    },
+                    tr(
+                        "Verlauf und Dateien werden beim Schließen, bei Verbindungsverlust oder nach 30 Minuten Inaktivität verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten."
+                    )
                 )
             };
             history = history.child(
@@ -885,15 +915,15 @@ impl Render for Workspace {
         } else if chat.messages.is_empty() && live.is_none() {
             let welcome = self.route == Route::Home;
             let info = if welcome {
-                "Wähle eine Unterhaltung oder beginne eine neue."
+                tr("Wähle eine Unterhaltung oder beginne eine neue.")
             } else if writable {
-                "Schreibe die erste Nachricht."
+                tr("Schreibe die erste Nachricht.")
             } else if archived {
-                "Diese Unterhaltung ist archiviert."
+                tr("Diese Unterhaltung ist archiviert.")
             } else if agent.is_some() {
-                "Diese Unterhaltung ist schreibgeschützt."
+                tr("Diese Unterhaltung ist schreibgeschützt.")
             } else {
-                "Unterhaltung wird geladen …"
+                tr("Unterhaltung wird geladen …")
             };
             history = history.child(
                 div()
@@ -904,20 +934,20 @@ impl Render for Workspace {
                     .items_center()
                     .gap_4()
                     .child(div().text_2xl().child(if welcome {
-                        "Womit möchtest du anfangen?"
+                        tr("Womit möchtest du anfangen?")
                     } else {
                         "Zentrale"
                     }))
                     .child(div().text_color(color(MUTED)).child(info))
                     .when(welcome, |d| {
-                        d.child(button("Neue Unterhaltung", true, cx, Self::new_chat))
+                        d.child(button(tr("Neue Unterhaltung"), true, cx, Self::new_chat))
                     }),
             );
         }
         if let Some(a) = agent.filter(|a| !a.task_sources.is_empty()) {
             let sources = a.task_sources.clone();
             history = history.child(button(
-                "GitHub-Quelle · Externer Kontext",
+                tr("GitHub-Quelle · Externer Kontext"),
                 false,
                 cx,
                 move |_| create::sources(&sources),
@@ -926,9 +956,9 @@ impl Render for Workspace {
         if chat.more {
             history = history.child(button(
                 if self.loading_page {
-                    "Wird geladen …"
+                    tr("Wird geladen …")
                 } else {
-                    "Ältere Nachrichten"
+                    tr("Ältere Nachrichten")
                 },
                 false,
                 cx,
@@ -940,7 +970,7 @@ impl Render for Workspace {
         let reviewer = agent.is_some_and(|a| a.role == "approver");
         if reviewer {
             history = history.child(button(
-                "Freigabeprüfungen ansehen",
+                tr("Freigabeprüfungen ansehen"),
                 true,
                 cx,
                 Self::review_history,
@@ -956,15 +986,15 @@ impl Render for Workspace {
                 .min_w_0();
             match m.role.as_str() {
                 "user" => {
-                    row = row.child(message("Du", &m.content, true));
+                    row = row.child(message(tr("Du"), &m.content, true));
                     if let Some(delivery) = &m.delivery {
                         if let Some((name, _)) = &delivery.file {
-                            row = row.child(format!("Anhang · {name}"));
+                            row = row.child(format!("{} · {name}", tr("Anhang")));
                         }
                         match delivery.status {
-                            "pending" => row = row.child("Wird gesendet …"),
+                            "pending" => row = row.child(tr("Wird gesendet …")),
                             "rejected" => {
-                                row = row.child("Die Nachricht konnte nicht gesendet werden.")
+                                row = row.child(tr("Die Nachricht konnte nicht gesendet werden."))
                             }
                             _ => {}
                         }
@@ -986,7 +1016,7 @@ impl Render for Workspace {
                 "goal" => {
                     if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
                         row = row.child(message(
-                            &format!("Ziel · {}", goal.status),
+                            &format!("{} · {}", tr("Ziel"), goal.status),
                             &goal.objective,
                             false,
                         ));
@@ -1008,7 +1038,7 @@ impl Render for Workspace {
                         zentrale_transcript::activity::View::default()
                             .tool_label(name, &Value::Null)
                     })
-                    .unwrap_or_else(|| "Aktivitäten und Änderungen".into());
+                    .unwrap_or_else(|| tr("Aktivitäten und Änderungen").into());
                 row = row.child(button(format!("›  {label}"), false, cx, move |this| {
                     this.details(Some(&key))
                 }));
@@ -1022,7 +1052,7 @@ impl Render for Workspace {
                     .gap_2();
                 if let Some(kind) = file.preview(private.is_some()) {
                     let (owner, key, name) = (owner.clone(), key.clone(), name.clone());
-                    actions = actions.child(button("Ansehen", false, cx, move |this| {
+                    actions = actions.child(button(tr("Ansehen"), false, cx, move |this| {
                         this.preview_file(&owner, &key, &name, kind)
                     }));
                 }
@@ -1048,10 +1078,10 @@ impl Render for Workspace {
                         .flex()
                         .gap_2()
                         .justify_end()
-                        .child(button("Abzweigen", false, cx, move |this| {
+                        .child(button(tr("Abzweigen"), false, cx, move |this| {
                             this.branch(&fork, false)
                         }))
-                        .child(button("Bearbeiten", false, cx, move |this| {
+                        .child(button(tr("Bearbeiten"), false, cx, move |this| {
                             this.branch(&edit, true)
                         })),
                 );
@@ -1095,9 +1125,9 @@ impl Render for Workspace {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
-                                .child(format!("Wartet · {}", input.label())),
+                                .child(format!("{} · {}", tr("Wartet"), input.label())),
                         )
-                        .child(button("Entfernen", false, cx, move |this| {
+                        .child(button(tr("Entfernen"), false, cx, move |this| {
                             this.request(CANCEL, args.clone())
                         })),
                 );
@@ -1169,7 +1199,7 @@ impl Render for Workspace {
                                     .child(file.size_label()),
                             )
                             .children(self.draft_preview(file, cx))
-                            .child(button("Entfernen", false, cx, move |this| {
+                            .child(button(tr("Entfernen"), false, cx, move |this| {
                                 if let Some(p) = &mut this.private {
                                     if owner == p.owner && !p.locked() {
                                         p.uploads.retain(|file| file.id != file_id);
@@ -1191,12 +1221,12 @@ impl Render for Workspace {
                 .map(|r| r.phase.as_str())
                 .unwrap_or("");
             let status = match phase {
-                "retrying_turn" => "Unterbrochen · neuer Versuch folgt automatisch",
-                "waiting_pool" => "Wartet auf einen freien Rechner",
+                "retrying_turn" => tr("Unterbrochen · neuer Versuch folgt automatisch"),
+                "waiting_pool" => tr("Wartet auf einen freien Rechner"),
                 _ if private.is_some_and(|p| p.session.busy)
                     || agent.is_some_and(|a| a.status == "running") =>
                 {
-                    "Zentrale arbeitet …"
+                    tr("Zentrale arbeitet …")
                 }
                 _ => "",
             };
@@ -1213,7 +1243,7 @@ impl Render for Workspace {
                             .text_ellipsis()
                             .child(q.title.clone()),
                     )
-                    .child(button("Zur Nachricht", false, cx, |this| {
+                    .child(button(tr("Zur Nachricht"), false, cx, |this| {
                         this.replying = None
                     }))
             } else {
@@ -1236,7 +1266,7 @@ impl Render for Workspace {
                     .gap_2()
                     .when(allow_file, |d| {
                         d.child(button(
-                            if narrow { "+" } else { "+ Datei" },
+                            if narrow { "+" } else { tr("+ Datei") },
                             false,
                             cx,
                             |this| {
@@ -1248,13 +1278,15 @@ impl Render for Workspace {
                     })
                     .child(div().flex_1())
                     .when(queue, |d| {
-                        d.child(button("Einreihen", false, cx, |this| this.compose(true)))
+                        d.child(button(tr("Einreihen"), false, cx, |this| {
+                            this.compose(true)
+                        }))
                     })
                     .child(button(
                         if self.pending.is_some() {
                             "…"
                         } else {
-                            "Senden"
+                            tr("Senden")
                         },
                         true,
                         cx,
@@ -1274,7 +1306,7 @@ impl Render for Workspace {
                 root.child(
                     div()
                         .p_3()
-                        .child(button("Zurück", false, cx, |this| this.menu = false)),
+                        .child(button(tr("Zurück"), false, cx, |this| this.menu = false)),
                 )
             })
             .when(!(side_only || narrow && self.menu), |root| root.child(area))

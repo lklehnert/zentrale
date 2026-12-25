@@ -1,7 +1,6 @@
 //! OAuth client secrets and personal tokens belong only to their own form.
 //! Switching methods replaces the form and drops the unsaved credential.
-use super::{Form, forms, login};
-use crate::browser::label;
+use super::{Form, forms, login, tr};
 use forms::{append, element, load, text};
 use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -23,13 +22,13 @@ pub(super) fn open(method: &'static str) {
 
 fn show(account: &Value, oauth: bool, configure: bool) {
     let connected = account["connected"] == true;
-    let title = label("Hugging Face verbinden", "Connect Hugging Face");
+    let title = tr("Hugging Face verbinden");
     let mut form = if oauth && !configure && account["oauthConfigured"] == true {
-        Form::new(title, label("Fertig", "Done"), "", json!({}))
+        Form::new(title, tr("Fertig"), "", json!({}))
     } else if oauth {
         Form::new(
             title,
-            label("OAuth-App speichern", "Save OAuth app"),
+            tr("OAuth-App speichern"),
             CONFIGURE,
             json!({"value":{"clientSecret":""}}),
         )
@@ -37,9 +36,9 @@ fn show(account: &Value, oauth: bool, configure: bool) {
         Form::new(
             title,
             if connected {
-                label("Token ersetzen", "Replace token")
+                tr("Token ersetzen")
             } else {
-                label("Verbinden", "Connect")
+                tr("Verbinden")
             },
             CONNECT,
             json!({}),
@@ -48,10 +47,7 @@ fn show(account: &Value, oauth: bool, configure: bool) {
     let tabs = append(&form.controls, "div", "");
     tabs.set_class_name("actions");
     tabs.set_attribute("role", "tablist").unwrap();
-    for (name, mode) in [
-        ("Access Token", false),
-        (label("Browser-Anmeldung", "Browser sign-in"), true),
-    ] {
+    for (name, mode) in [("Access Token", false), (tr("Browser-Anmeldung"), true)] {
         let saved = account.clone();
         let tab = Form::button(&tabs, name, move || {
             if oauth != mode {
@@ -69,26 +65,26 @@ fn show(account: &Value, oauth: bool, configure: bool) {
     if connected {
         let user = text(account, "userName");
         let via = if account["authMode"] == "oauth" {
-            label("Über OAuth verbunden", "Connected through OAuth")
+            tr("Über OAuth verbunden")
         } else {
-            label("Verbunden", "Connected")
+            tr("Verbunden")
         };
         form = form
             .note(&format!("{user} · {via}"))
-            .secondary(label("Trennen", "Disconnect"), disconnect);
+            .secondary(tr("Trennen"), disconnect);
     }
     if oauth {
         browser(form, account, configure);
     } else {
-        form.note(label("Verwende einen eingeschränkten Token für die gewünschten Repositories. Er bleibt bei Zentrale. Gated-Datensätze musst du bei Hugging Face beantragen.","Use a fine-grained token for the selected repositories. The token stays in Zentrale. Request gated datasets at Hugging Face."))
-            .link(label("Token bei Hugging Face erstellen oder widerrufen","Create or revoke a token at Hugging Face"), "https://huggingface.co/settings/tokens")
-            .field("token",label("Hugging-Face-Token","Hugging Face token"),"password","").save()
+        form.note(tr("Verwende einen eingeschränkten Token für die gewünschten Repositories. Er bleibt bei Zentrale. Gated-Datensätze musst du bei Hugging Face beantragen."))
+            .link(tr("Token bei Hugging Face erstellen oder widerrufen"), "https://huggingface.co/settings/tokens")
+            .field("token",tr("Hugging-Face-Token"),"password","").save()
     }
 }
 pub(super) fn disconnect() {
     Form::new(
-        label("Hugging Face trennen?", "Disconnect Hugging Face?"),
-        label("Trennen", "Disconnect"),
+        tr("Hugging Face trennen?"),
+        tr("Trennen"),
         "mutation{disconnectHuggingFace}",
         json!({}),
     )
@@ -104,9 +100,9 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
     let start = Form::button(
         &form.controls,
         if pending {
-            label("Anmeldung neu starten", "Restart sign-in")
+            tr("Anmeldung neu starten")
         } else {
-            label("Mit Hugging Face anmelden", "Sign in with Hugging Face")
+            tr("Mit Hugging Face anmelden")
         },
         move || {
             forms::close();
@@ -141,10 +137,10 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
         let id = login["id"].clone();
         form = form
             .link(
-                label("Hugging-Face-Anmeldung öffnen", "Open Hugging Face sign-in"),
+                tr("Hugging-Face-Anmeldung öffnen"),
                 text(login, "authorizationUrl"),
             )
-            .secondary(label("Abbrechen", "Cancel"), move || {
+            .secondary(tr("Abbrechen"), move || {
                 load(
                     "mutation($id:String!){endHuggingFaceLogin(id:$id)}",
                     json!({"id":id}),
@@ -152,63 +148,44 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
                 )
             });
     }
-    element("dismiss").set_text_content(Some(label("Schließen", "Close")));
-    form=form.note(label("OAuth erlaubt Profil- und Lesezugriff. Für einzelne Repositories kannst du einen Token genauer einschränken.","OAuth gives profile and read access. A token can limit access to individual repositories."));
+    element("dismiss").set_text_content(Some(tr("Schließen")));
+    form=form.note(tr("OAuth erlaubt Profil- und Lesezugriff. Für einzelne Repositories kannst du einen Token genauer einschränken."));
     if configured && !configure {
-        form.secondary(
-            label("OAuth-App konfigurieren", "Configure OAuth app"),
-            || open("configure"),
-        )
-        .show(|_| {});
+        form.secondary(tr("OAuth-App konfigurieren"), || open("configure"))
+            .show(|_| {});
         return;
     }
     let public = account["oauthConfidential"] != true;
     let form = form
         .link(
-            label(
-                "OAuth-App bei Hugging Face registrieren",
-                "Register an OAuth app at Hugging Face",
-            ),
+            tr("OAuth-App bei Hugging Face registrieren"),
             "https://huggingface.co/settings/applications/new",
         )
-        .readonly(
-            label("Callback-URL der OAuth-App", "OAuth app callback URL"),
-            &redirect,
-        )
+        .readonly(tr("Callback-URL der OAuth-App"), &redirect)
         .field(
             "value.clientId",
-            label(
-                "Hugging-Face-OAuth-Client-ID",
-                "Hugging Face OAuth client ID",
-            ),
+            tr("Hugging-Face-OAuth-Client-ID"),
             "blank",
             text(account, "oauthClientId"),
         )
         .check(
             "value.publicClient",
-            label(
-                "Öffentliche OAuth-App ohne Client-Secret",
-                "Public OAuth app without a client secret",
-            ),
+            tr("Öffentliche OAuth-App ohne Client-Secret"),
             public,
         )
         .field(
             "value.clientSecret",
-            label(
-                "Hugging-Face-OAuth-Client-Secret",
-                "Hugging Face OAuth client secret",
-            ),
+            tr("Hugging-Face-OAuth-Client-Secret"),
             "password?",
             "",
         )
         .check(
             "value.datasetWrite",
-            label("Dataset-Uploads erlauben", "Allow dataset uploads"),
+            tr("Dataset-Uploads erlauben"),
             account["oauthDatasetWrite"] == true,
         )
-        .note(label(
+        .note(tr(
             "Für Uploads write-repos und contribute-repos aktivieren und erneut anmelden.",
-            "For uploads enable write-repos and contribute-repos and sign in again.",
         ));
     let secret: HtmlInputElement = form.control("value.clientSecret");
     let checkbox: HtmlInputElement = form.control("value.publicClient");
@@ -234,7 +211,7 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
     });
     checkbox.set_onchange(Some(change.into_js_value().unchecked_ref()));
     let form = if configured {
-        form.note(label("Ein leeres Secret behält das bisherige Secret derselben Client-ID. Der Wechsel der App trennt die OAuth-Verbindung. Eine leere Client-ID deaktiviert OAuth. Ein Token bleibt gültig.","An empty secret keeps the existing one for the same client ID. Switching apps disconnects OAuth. Clear the client ID to disable OAuth. The token stays valid."))
+        form.note(tr("Ein leeres Secret behält das bisherige Secret derselben Client-ID. Der Wechsel der App trennt die OAuth-Verbindung. Eine leere Client-ID deaktiviert OAuth. Ein Token bleibt gültig."))
     } else {
         form
     };
