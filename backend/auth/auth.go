@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"regexp"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +20,9 @@ type Service struct {
 	Store      *datastore.Instance
 	OIDCIssuer string
 
-	mu       sync.Mutex
-	attempts map[string][]time.Time
+	mu        sync.Mutex
+	attempts  map[string][]time.Time
+	nextSweep time.Time
 
 	sessionKey *[32]byte
 }
@@ -110,16 +111,6 @@ func (s *Service) SetupAccount(username, password string, identity domain.Commit
 	return s.setup(username, password, string(encoded))
 }
 
-var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
-func NormalizeUsername(username string) (string, error) {
-	username = strings.ToLower(strings.TrimSpace(username))
-	if !usernamePattern.MatchString(username) {
-		return "", errors.New("username must contain 1–64 letters, numbers, dots, dashes or underscores, starting with a letter or number")
-	}
-	return username, nil
-}
-
 func (s *Service) setup(username, password, identity string) error {
 	if s.OIDCIssuer != "" {
 		return errors.New("password setup is disabled")
@@ -169,6 +160,28 @@ func (s *Service) Login(password, client string) (string, error) {
 	return s.LoginAccount(DefaultUsername, password, client)
 }
 
+// Called under mu. A full table must never reset other clients' live limits.
+func (s *Service) allowAttempt(client string, now time.Time) bool {
+	const maxClients = 10000
+	cutoff := now.Add(-time.Minute)
+	if len(s.attempts) >= maxClients && !now.Before(s.nextSweep) {
+		maps.DeleteFunc(s.attempts, func(_ string, times []time.Time) bool { return !times[len(times)-1].After(cutoff) })
+		s.nextSweep = now.Add(time.Second)
+	}
+	times := s.attempts[client]
+	if times == nil && len(s.attempts) >= maxClients {
+		return false
+	}
+	for len(times) > 0 && !times[0].After(cutoff) {
+		times = times[1:]
+	}
+	if len(times) >= 5 {
+		return false
+	}
+	s.attempts[client] = append(times, now)
+	return true
+}
+
 func (s *Service) LoginAccount(username, password, client string) (string, error) {
 	if s.OIDCIssuer != "" {
 		return "", errors.New("password login is disabled")
@@ -177,25 +190,9 @@ func (s *Service) LoginAccount(username, password, client string) (string, error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
-	old := s.attempts[client]
-	recent := make([]time.Time, 0, 5)
-
-	for _, t := range old {
-		if now.Sub(t) < time.Minute {
-			recent = append(recent, t)
-		}
-	}
-
-	if len(recent) >= 5 {
+	if !s.allowAttempt(client, time.Now()) {
 		return "", errors.New("too many login attempts; retry in one minute")
 	}
-
-	if len(s.attempts) > 10000 {
-		s.attempts = make(map[string][]time.Time)
-	}
-
-	s.attempts[client] = append(recent, now)
 	account, err := s.Store.PasswordAccount(strings.TrimSpace(username))
 	if err != nil || account.Disabled || !Verify(account.PasswordHash, password) {
 		return "", errors.New("invalid username or password")

@@ -110,12 +110,6 @@ func accountValues(account Account) []any {
 		account.PasswordHash, account.OIDCIssuer, account.OIDCSubject}
 }
 
-func (instance *Instance) InsertAccount(account Account) error {
-	_, err := instance.db.Exec(layout.Account.Insert,
-		accountValues(account)...)
-	return err
-}
-
 // RegisterOIDCAccount chooses the username in the insert so concurrent
 // registrations cannot both claim it. The issuer and subject identify the user.
 func (instance *Instance) RegisterOIDCAccount(account Account, preferredUsername string) (Account, error) {
@@ -126,11 +120,19 @@ func (instance *Instance) RegisterOIDCAccount(account Account, preferredUsername
 	return instance.OIDCAccount(account.OIDCIssuer, account.OIDCSubject)
 }
 
-// The database protects the first administrator and revokes receipts in the
-// same write as a password or identity change, including account disablement.
-func (instance *Instance) UpdateAccount(account Account) error {
+// SaveAccount checks the active administrator and the authentication mode
+// in the write itself. Empty hashes preserve the current credential.
+func (instance *Instance) SaveAccount(actorID string, account Account, creating bool) error {
+	query := layout.Account.Update
+	if creating {
+		query = layout.Account.Insert
+	}
 	var id string
-	return instance.db.QueryRow(layout.Account.Update, accountValues(account)...).Scan(&id)
+	err := instance.db.QueryRow(query, append(accountValues(account), actorID)...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("administrator required or account identity changed")
+	}
+	return err
 }
 
 // Bind admission to the same credential that was just verified, even if a

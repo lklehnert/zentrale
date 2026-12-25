@@ -254,6 +254,33 @@ pub(super) fn account(user: Value, oidc: bool) {
         &user["monthlyCostLimit"].to_string(),
     )
     .note(tr("0 bedeutet kein Limit."))
+    .prepare(move |args| {
+        use zentrale_engine::config;
+        let mut user = args["input"].take();
+        let result = config::account(
+            &mut user,
+            oidc,
+            text(args, "oidcSubject"),
+            text(args, "password").len(),
+        );
+        args["input"] = user;
+        result.map_err(|why| {
+            match why {
+                config::USERNAME_ERROR => tr(
+                    "Benutzername mit 1–64 Zeichen, beginnend mit einem Buchstaben oder einer Zahl. Erlaubt sind auch Punkt, Bindestrich und Unterstrich.",
+                ),
+                config::PASSWORD_ERROR => tr("Das Passwort muss 10–1024 Bytes lang sein."),
+                "invalid display name" => tr(
+                    "Anzeigename mit höchstens 256 Bytes ohne Steuerzeichen eingeben.",
+                ),
+                "a valid OpenID Connect subject is required" => tr(
+                    "OpenID Connect Subject mit höchstens 255 Bytes ohne Steuerzeichen eingeben.",
+                ),
+                _ => why,
+            }
+            .into()
+        })
+    })
     .save()
 }
 

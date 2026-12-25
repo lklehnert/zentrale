@@ -7,12 +7,20 @@ import (
 	"github.com/lklehnert/zentrale/domain"
 )
 
+func insertTestUser(t *testing.T, store *datastore.Instance, user domain.User) {
+	t.Helper()
+	if _, err := store.BootstrapAccount(datastore.Account{User: domain.User{ID: domain.InitialUserID, Username: "fixture-admin", Role: domain.RoleAdmin}, PasswordHash: "fixture"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAccount(domain.InitialUserID, datastore.Account{User: user, PasswordHash: "test-only-hash"}, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func addTestChatUser(t *testing.T, engine *Engine, name string) string {
 	t.Helper()
 	user := domain.User{ID: NewID(), Username: name, Name: name, Role: domain.RoleUser}
-	if err := engine.Store.InsertAccount(datastore.Account{User: user, PasswordHash: "test-only-hash"}); err != nil {
-		t.Fatal(err)
-	}
+	insertTestUser(t, engine.Store, user)
 	return user.ID
 }
 

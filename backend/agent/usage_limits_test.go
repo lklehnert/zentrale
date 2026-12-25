@@ -21,9 +21,7 @@ func quotaTestEngine(t *testing.T, user domain.User, provider providers.Client) 
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	user.ID, user.Username, user.Role = "owner", "owner", domain.RoleUser
-	if err := store.InsertAccount(datastore.Account{User: user, PasswordHash: "test-placeholder"}); err != nil {
-		t.Fatal(err)
-	}
+	insertTestUser(t, store, user)
 	project := domain.Project{ID: "project", OwnerID: user.ID}
 	if err := store.Save("project", project.ID, "", project); err != nil {
 		t.Fatal(err)

@@ -21,18 +21,14 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	account := datastore.Account{User: domain.User{ID: "a", Username: "alice", Role: domain.RoleUser}, PasswordHash: "test-only"}
-	if err := store.InsertAccount(account); err != nil {
-		t.Fatal(err)
-	}
+	account := domain.User{ID: "a", Username: "alice", Role: domain.RoleUser}
+	insertTestUser(t, store, account)
 	chat := domain.Agent{ID: "chat", Role: "main", ChatOwnerID: account.ID}
 	if err := store.Save("agent", chat.ID, "", chat); err != nil {
 		t.Fatal(err)
 	}
-	bobAccount := datastore.Account{User: domain.User{ID: "b", Username: "bob", Role: domain.RoleUser}, PasswordHash: "test-only"}
-	if err := store.InsertAccount(bobAccount); err != nil {
-		t.Fatal(err)
-	}
+	bobAccount := domain.User{ID: "b", Username: "bob", Role: domain.RoleUser}
+	insertTestUser(t, store, bobAccount)
 	bobChat := domain.Agent{ID: "bob-chat", Role: "main", ChatOwnerID: bobAccount.ID}
 	if err := store.Save("agent", bobChat.ID, "", bobChat); err != nil {
 		t.Fatal(err)
@@ -207,7 +203,7 @@ func TestChatFileShareUsesOwnerScopeWithoutRemoteEngine(t *testing.T) {
 	}
 
 	account.Disabled = true
-	if err := store.UpdateAccount(account); err != nil {
+	if err := store.SaveAccount(domain.InitialUserID, datastore.Account{User: account}, false); err != nil {
 		t.Fatal(err)
 	}
 	if names := shareToolNames(chat.ID); names != "" {

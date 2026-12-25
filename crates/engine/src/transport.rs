@@ -123,6 +123,51 @@ extern "C" fn zentrale_memory(
 }
 
 #[no_mangle]
+extern "C" fn zentrale_username(raw: Text) -> *mut c_char {
+    crate::config::username(raw.read().unwrap_or_default())
+        .map_or(std::ptr::null_mut(), |s| owned(&s))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_oidc_name(name: Text, username: Text, fallback: Text) -> *mut c_char {
+    owned(
+        [name.read(), username.read()]
+            .into_iter()
+            .flatten()
+            .find_map(crate::config::display_name)
+            .unwrap_or_else(|| fallback.read().unwrap_or_default()),
+    )
+}
+
+#[no_mangle]
+extern "C" fn zentrale_account(
+    raw: Text,
+    oidc: bool,
+    subject: Text,
+    password_bytes: usize,
+    failure: &mut *mut c_char,
+) -> *mut c_char {
+    let result = (|| {
+        let mut user: serde_json::Value =
+            serde_json::from_slice(raw.bytes()).map_err(|_| "invalid account")?;
+        crate::config::account(
+            &mut user,
+            oidc,
+            subject.read().ok_or("invalid OpenID Connect subject")?,
+            password_bytes,
+        )?;
+        Ok::<_, &str>(user)
+    })();
+    match result {
+        Ok(user) => owned(&user.to_string()),
+        Err(error) => {
+            *failure = owned(error);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
 extern "C" fn zentrale_password_hash(password: Text, salt: &[u8; 16]) -> *mut c_char {
     crate::password::hash(password.bytes(), salt).map_or(std::ptr::null_mut(), |s| owned(&s))
 }

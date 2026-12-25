@@ -199,6 +199,45 @@ func TestImportSQLite(t *testing.T) {
 	}
 }
 
+func TestAccountChangesRequireAnActiveAdministratorAtWrite(t *testing.T) {
+	store, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	account := func(id string) Account {
+		return Account{User: domain.User{ID: id, Username: id, Role: "admin"}, PasswordHash: "fixture"}
+	}
+	admin, other := account("admin"), account("other")
+	if ok, err := store.BootstrapAccount(admin, ""); err != nil || !ok {
+		t.Fatal(err)
+	}
+	if err := store.SaveAccount(admin.ID, other, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, disabled := range []bool{false, true} {
+		other.Disabled = disabled
+		other.Role = "user"
+		if disabled {
+			other.Role = "admin"
+		}
+		if err := store.SaveAccount(admin.ID, other, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveAccount(other.ID, account("new"), true); err == nil {
+			t.Fatal("created a user with stale admin privileges")
+		}
+		if err := store.SaveAccount(other.ID, admin, false); err == nil {
+			t.Fatal("edited an account with stale admin privileges")
+		}
+	}
+	wrong := account("foreign")
+	wrong.PasswordHash, wrong.OIDCIssuer, wrong.OIDCSubject = "", "https://example.org", "123"
+	if err := store.SaveAccount(admin.ID, wrong, true); err == nil {
+		t.Fatal("changed authentication mode")
+	}
+}
+
 func TestUpgradeUnboundAndLiveSessions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v12.sqlite")
 	store, err := Open(path)
@@ -207,7 +246,7 @@ func TestUpgradeUnboundAndLiveSessions(t *testing.T) {
 	}
 	_, err = store.db.Exec(previousSessions + `
         INSERT INTO legacy_sessions VALUES('anonymous','2099-01-01');
-        INSERT INTO users(id,username,name,role,password_hash) VALUES('u','ada','Ada','user','original');
+        INSERT INTO users(id,username,name,role,password_hash) VALUES('u','ada','Ada','admin','original');
         INSERT INTO account_sessions VALUES('live','u','2099-01-01');
         PRAGMA user_version=12;`)
 	store.Close()
@@ -239,14 +278,15 @@ func TestUpgradeUnboundAndLiveSessions(t *testing.T) {
 	}
 	updated := prior
 	updated.Name = "Ada Lovelace"
-	if err := store.UpdateAccount(updated); err != nil {
+	updated.PasswordHash = ""
+	if err := store.SaveAccount("u", updated, false); err != nil {
 		t.Fatal(err)
 	}
 	if user, err := store.SessionUser("live", "", "u"); err != nil || user.Name != updated.Name {
 		t.Fatal(user, err)
 	}
 	updated.PasswordHash = "new"
-	if err := store.UpdateAccount(updated); err != nil {
+	if err := store.SaveAccount("u", updated, false); err != nil {
 		t.Fatal(err)
 	}
 	if valid, err := store.UserSessionValid("live"); err != nil || valid {

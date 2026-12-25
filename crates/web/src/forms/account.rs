@@ -72,7 +72,7 @@ fn reject(error: String) -> Submitted {
                 ("password", label("Benutzername oder Passwort falsch."))
             }
             "invalid password" => ("password", label("Falsches Passwort. Erneut versuchen.")),
-            "password must contain 10–1024 bytes" => (
+            config::PASSWORD_ERROR => (
                 "password",
                 label("Das Passwort muss 10–1024 Bytes lang sein."),
             ),
@@ -80,7 +80,7 @@ fn reject(error: String) -> Submitted {
                 "",
                 label("Zu viele Anmeldeversuche. Bitte in einer Minute erneut versuchen."),
             ),
-            s if s.starts_with("username must contain") => (
+            config::USERNAME_ERROR => (
                 "username",
                 label(
                     "Benutzername mit 1–64 Zeichen, beginnend mit einem Buchstaben oder einer Zahl. Erlaubt sind auch Punkt, Bindestrich und Unterstrich.",
@@ -194,8 +194,11 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
                     })));
                 }
                 if first {
+                    if let Err(why) = config::username(text(&args, "username")) {
+                        return Ok(reject(why.into()));
+                    }
                     if !config::valid_password(text(&args, "password").len()) {
-                        return Ok(reject("password must contain 10–1024 bytes".into()));
+                        return Ok(reject(config::PASSWORD_ERROR.into()));
                     }
                     return Ok(Submitted::Update(Box::new(|| step(true))));
                 }

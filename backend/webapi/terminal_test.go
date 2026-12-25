@@ -288,7 +288,7 @@ func TestChatTerminalProbeOnlyAcceptsTheOwnerOfAnEnabledChat(t *testing.T) {
 	token := newTerminalSession(t, f.engine.Store)
 	for _, owner := range []string{"initial-admin", "other"} {
 		if owner == "other" {
-			if err := f.engine.Store.InsertAccount(datastore.Account{User: domain.User{ID: owner, Username: owner, Name: owner, Role: domain.RoleUser}, PasswordHash: "test-only-hash"}); err != nil {
+			if err := f.engine.Store.SaveAccount(domain.InitialUserID, datastore.Account{User: domain.User{ID: owner, Username: owner, Name: owner, Role: domain.RoleUser}, PasswordHash: "test-only-hash"}, true); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -485,8 +485,11 @@ func TestInsertConversationChecksTheLiveGrantsAtPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
+	if _, err := store.BootstrapAccount(Account{User: domain.User{ID: domain.InitialUserID, Username: "admin", Role: "admin"}, PasswordHash: "fixture"}, ""); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range []string{"owner", "editor", "outside"} {
-		if err := store.InsertAccount(Account{User: domain.User{ID: id, Username: id, Role: "user"}, PasswordHash: "fixture"}); err != nil {
+		if err := store.SaveAccount(domain.InitialUserID, Account{User: domain.User{ID: id, Username: id, Role: "user"}, PasswordHash: "fixture"}, true); err != nil {
 			t.Fatal(err)
 		}
 	}

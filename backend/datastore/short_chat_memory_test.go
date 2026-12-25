@@ -15,9 +15,9 @@ func TestShortChatMemorySurvivesReopening(t *testing.T) {
 	}
 	defer store.Close()
 	const owner = "profile-owner"
-	if err := store.InsertAccount(Account{
+	if ok, err := store.BootstrapAccount(Account{
 		User: domain.User{ID: owner, Username: owner, Role: "user"}, PasswordHash: "test-hash",
-	}); err != nil {
+	}, ""); err != nil || !ok {
 		t.Fatal(err)
 	}
 	m, _, err := store.EditMemory(t.Context(), owner, "", "", MemoryEdit{Action: "save", Text: "Prefer short examples."})

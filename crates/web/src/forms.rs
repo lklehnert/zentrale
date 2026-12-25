@@ -126,7 +126,7 @@ pub fn reload(_: Value) {
     let _ = window().location().reload();
 }
 
-type Prepare = fn(&mut Value) -> Result<(), String>;
+type Prepare = Box<dyn Fn(&mut Value) -> Result<(), String>>;
 
 pub enum Submitted {
     Finish(Value),
@@ -176,8 +176,8 @@ impl Form {
         }
     }
 
-    pub fn prepare(mut self, prepare: Prepare) -> Self {
-        self.prepare = Some(prepare);
+    pub fn prepare(mut self, prepare: impl Fn(&mut Value) -> Result<(), String> + 'static) -> Self {
+        self.prepare = Some(Box::new(prepare));
         self
     }
 
@@ -499,7 +499,7 @@ impl Form {
                 args[name] = value;
             }
         }
-        if let Some(prepare) = self.prepare {
+        if let Some(prepare) = &self.prepare {
             prepare(&mut args)?;
         }
         Ok(args)

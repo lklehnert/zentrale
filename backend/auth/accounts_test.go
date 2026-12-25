@@ -51,6 +51,18 @@ func TestAccountSessionsAndCredentials(t *testing.T) {
 	if _, err := service.SaveAccount(admin.ID, bob, "new bob password", ""); err != nil || service.Valid(bobToken) {
 		t.Fatalf("password reset did not revoke session: %v", err)
 	}
+	bob.Name = "  Bob Jr.  "
+	edited, err := service.SaveAccount(admin.ID, bob, "", "")
+	if err != nil || edited.Name != "Bob Jr." {
+		t.Fatal(edited, err)
+	}
+	if _, err := service.LoginAccount("bob", "new bob password", "bob"); err != nil {
+		t.Fatalf("profile edit replaced credential: %v", err)
+	}
+	bob.Username = "other"
+	if _, err := service.SaveAccount(admin.ID, bob, "", ""); err == nil {
+		t.Fatal("renamed an existing account")
+	}
 	admin.Disabled = true
 	if _, err := service.SaveAccount(admin.ID, admin, "", ""); err == nil {
 		t.Fatal("disabled the initial admin")

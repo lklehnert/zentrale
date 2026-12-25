@@ -4,6 +4,9 @@ package auth
 #cgo LDFLAGS: ${SRCDIR}/../agent/libzentrale_engine.a
 #include "../agent/libzentrale_engine.h"
 #include <stdbool.h>
+char *zentrale_username(_GoString_);
+char *zentrale_oidc_name(_GoString_,_GoString_,_GoString_);
+char *zentrale_account(_GoString_,bool,_GoString_,size_t,char **);
 char *zentrale_password_hash(_GoString_, const unsigned char *);
 bool zentrale_password_valid(_GoString_);
 bool zentrale_password_verify(_GoString_, _GoString_);
@@ -16,6 +19,7 @@ import "C"
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -23,6 +27,41 @@ import (
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
+
+func NormalizeUsername(value string) (string, error) {
+	raw := C.zentrale_username(value)
+	if raw == nil {
+		return "", errors.New("username must contain 1–64 letters, numbers, dots, dashes or underscores, starting with a letter or number")
+	}
+	defer C.zentrale_free(raw)
+	return C.GoString(raw), nil
+}
+
+func oidcDisplayName(name, username, fallback string) string {
+	raw := C.zentrale_oidc_name(name, username, fallback)
+	defer C.zentrale_free(raw)
+	return C.GoString(raw)
+}
+
+func normalizeAccount(user *domain.User, oidc bool, subject string, passwordBytes int) error {
+	data, err := json.Marshal(user)
+	if err != nil {
+		return errors.New("limits must be nonnegative finite numbers")
+	}
+	var failure *C.char
+	raw := C.zentrale_account(string(data), C.bool(oidc), subject, C.size_t(passwordBytes), &failure)
+	if raw == nil {
+		defer C.zentrale_free(failure)
+		return errors.New(C.GoString(failure))
+	}
+	defer C.zentrale_free(raw)
+	var normalized domain.User
+	if err := json.Unmarshal([]byte(C.GoString(raw)), &normalized); err != nil {
+		return err
+	}
+	user.Username, user.Name, user.Role = normalized.Username, normalized.Name, normalized.Role
+	return nil
+}
 
 func Hash(password string) (string, error) {
 	var salt [16]byte

@@ -23,6 +23,75 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
+pub const USERNAME_ERROR: &str =
+    "username must contain 1–64 letters, numbers, dots, dashes or underscores, starting with a letter or number";
+pub const PASSWORD_ERROR: &str = "password must contain 10–1024 bytes";
+
+pub fn username(raw: &str) -> Result<String, &'static str> {
+    // Preserve the single-codepoint Unicode lowercase mapping used during enrollment.
+    let id: String = raw
+        .trim()
+        .chars()
+        .take(65)
+        .filter_map(|c| c.to_lowercase().next())
+        .collect();
+    (id.len() <= 64 && valid_id(&id))
+        .then_some(id)
+        .ok_or(USERNAME_ERROR)
+}
+
+fn printable(value: &str, limit: usize) -> bool {
+    !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+}
+pub fn display_name(raw: &str) -> Option<&str> {
+    let name = raw.trim();
+    printable(name, 256).then_some(name)
+}
+
+// Only public profile fields and the password byte count cross this boundary.
+pub fn account(
+    user: &mut Value,
+    oidc: bool,
+    subject: &str,
+    password_bytes: usize,
+) -> Result<(), &'static str> {
+    let creating = text(user, "id").is_empty();
+    let id = username(text(user, "username"))?;
+    let name = text(user, "name").trim();
+    user["name"] = if name.is_empty() {
+        id.clone()
+    } else {
+        display_name(name).ok_or("invalid display name")?.to_owned()
+    }
+    .into();
+    user["username"] = id.into();
+    match text(user, "role") {
+        "" => user["role"] = "user".into(),
+        "admin" | "user" => (),
+        _ => return Err("invalid account role"),
+    }
+    if !user["monthlyTokenLimit"].as_i64().is_some_and(|n| n >= 0)
+        || !user["monthlyCostLimit"]
+            .as_f64()
+            .is_some_and(|n| n.is_finite() && n >= 0.0)
+    {
+        return Err("limits must be nonnegative finite numbers");
+    }
+    if oidc {
+        if password_bytes != 0 || (!creating && !subject.is_empty()) {
+            return Err("the OpenID Connect identity cannot be changed");
+        }
+        if creating && !printable(subject, 255) {
+            return Err("a valid OpenID Connect subject is required");
+        }
+    } else if !subject.is_empty() {
+        return Err("OpenID Connect is not configured");
+    } else if (creating || password_bytes != 0) && !valid_password(password_bytes) {
+        return Err(PASSWORD_ERROR);
+    }
+    Ok(())
+}
+
 fn list<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], String> {
     match &v[key] {
         Value::Array(values) => Ok(values),
@@ -259,6 +328,40 @@ pub fn pool(v: &Value) -> Check {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn account_identity_and_limits() {
+        let mut user = json!({"username":"  Àlice","monthlyTokenLimit":0,"monthlyCostLimit":0});
+        for value in ["  Àlice", "-name", "a/b", "a b", "a\0b", &"x".repeat(65)] {
+            assert_eq!(username(value), Err(USERNAME_ERROR));
+        }
+        assert_eq!(username("  KİM.2_3- ").unwrap(), "kim.2_3-");
+        user["username"] = "  ALICE ".into();
+        assert_eq!(account(&mut user, false, "", 9), Err(PASSWORD_ERROR));
+        account(&mut user, false, "", 10).unwrap();
+        assert_eq!(user["name"], "alice");
+        assert_eq!(user["role"], "user");
+        assert!(account(&mut user, true, "", 0).is_err());
+        assert!(account(&mut user, true, "bad\x7f", 0).is_err());
+        account(&mut user, true, "oidc1", 0).unwrap();
+        user["id"] = "saved".into();
+        assert!(account(&mut user, true, "oidc2", 0).is_err());
+        assert!(account(&mut user, true, "", 10).is_err());
+        account(&mut user, true, "", 0).unwrap();
+        assert!(account(&mut user, false, "oidc1", 0).is_err());
+        account(&mut user, false, "", 0).unwrap();
+        for (field, invalid) in [
+            ("name", json!("é".repeat(129))),
+            ("name", json!("a\nb")),
+            ("role", json!("root")),
+            ("monthlyTokenLimit", json!(1.5)),
+            ("monthlyCostLimit", json!(-1)),
+        ] {
+            let mut profile = user.clone();
+            profile[field] = invalid;
+            assert!(account(&mut profile, false, "", 0).is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn roots_stay_under_the_selected_directory() {

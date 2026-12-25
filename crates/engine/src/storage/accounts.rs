@@ -7,6 +7,7 @@ pub fn queries() -> Value {
     let columns = format!("{USER},password_hash,oidc_issuer,oidc_subject");
     let account = |predicate: &str| format!("SELECT {columns} FROM users WHERE {predicate}");
     let insert = format!("INSERT INTO users({columns})");
+    let admin = "EXISTS(SELECT 1 FROM users WHERE id=?11 AND role='admin' AND disabled=0 AND oidc_issuer=?9)";
     json!({
         "byId":account("id=?"),
         "byName":account("username=?"),
@@ -18,7 +19,7 @@ pub fn queries() -> Value {
             SELECT user_id FROM authorized_conversations
             WHERE id=? AND parent_id='' AND permission='owner' AND owner_id=user_id)"),
         "first":format!("{insert} SELECT ?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM users) RETURNING id"),
-        "insert":format!("{insert} VALUES (?,?,?,?,?,?,?,?,?,?)"),
+        "insert":format!("{insert} SELECT ?,?,?,?,?,?,?,?,?,? WHERE {admin} RETURNING id"),
         // Pick the preferred username atomically. Identity comes only from the
         // verified issuer and subject, including on concurrent first logins.
         "register":format!("{insert}
@@ -26,9 +27,10 @@ pub fn queries() -> Value {
                 SELECT 1 FROM users WHERE username=?11)),?2),?3,?4,?5,?6,?7,?8,?9,?10
             WHERE EXISTS(SELECT 1 FROM users WHERE id=?12 AND oidc_issuer=?9 AND oidc_issuer<>'')
             ON CONFLICT(oidc_issuer,oidc_subject) WHERE oidc_issuer<>'' DO NOTHING"),
-        "update":"UPDATE users SET name=?3,role=?4,disabled=?5,monthly_token_limit=?6,
-                monthly_cost_limit=?7,password_hash=?8
-            WHERE id=?1 AND username=?2 COLLATE BINARY AND oidc_issuer=?9 AND oidc_subject=?10 RETURNING id",
+        // Never replay an earlier credential snapshot when changing a profile.
+        "update":format!("UPDATE users SET name=?3,role=?4,disabled=?5,monthly_token_limit=?6,
+                monthly_cost_limit=?7,password_hash=coalesce(nullif(?8,''),password_hash)
+            WHERE id=?1 AND username=?2 COLLATE BINARY AND oidc_issuer=?9 AND ?10='' AND {admin} RETURNING id"),
         "expire":"DELETE FROM account_sessions WHERE julianday(expires_at)<=julianday('now')",
         "issue":"INSERT INTO account_sessions SELECT ?1,id,?3 FROM users WHERE id=?2 AND disabled=0
             AND password_hash=?4 AND oidc_issuer=?5 AND oidc_subject=?6 RETURNING user_id",

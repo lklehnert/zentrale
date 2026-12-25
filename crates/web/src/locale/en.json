@@ -102,6 +102,8 @@
   "Antwortübertragung": "Response transport",
   "Anweisung des Hauptagenten": "Instruction from main agent",
   "Anzeigename": "Display name",
+  "Anzeigename mit höchstens 256 Bytes ohne Steuerzeichen eingeben.": "Use a display name of up to 256 bytes without control characters.",
+  "OpenID Connect Subject mit höchstens 255 Bytes ohne Steuerzeichen eingeben.": "Use an OpenID Connect subject of up to 255 bytes without control characters.",
   "App-Name": "App name",
   "Arbeitet": "Working",
   "Arbeitet …": "Working …",

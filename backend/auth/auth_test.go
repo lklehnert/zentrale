@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lklehnert/zentrale/datastore"
 )
@@ -149,5 +151,29 @@ func TestHashValidationAndLoginLimit(t *testing.T) {
 
 	if _, err := service.Login("wrong", "client"); err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Fatalf("login limit: %v", err)
+	}
+}
+
+func TestLoginLimitRetainsLiveClientsAtCapacity(t *testing.T) {
+	s := Service{attempts: make(map[string][]time.Time)}
+	now := time.Now()
+	for i := range 9999 {
+		if !s.allowAttempt(strconv.Itoa(i), now) {
+			t.Fatal(i)
+		}
+	}
+	for range 5 {
+		if !s.allowAttempt("limited", now.Add(time.Second)) {
+			t.Fatal("early limit")
+		}
+	}
+	if s.allowAttempt("overflow", now.Add(time.Second)) || s.allowAttempt("limited", now.Add(time.Second)) {
+		t.Fatal("admitted excess login")
+	}
+	if !s.allowAttempt("new", now.Add(time.Minute)) || s.allowAttempt("limited", now.Add(time.Minute)) || len(s.attempts) != 2 {
+		t.Fatal("did not preserve only fresh attempts")
+	}
+	if !s.allowAttempt("limited", now.Add(61*time.Second)) {
+		t.Fatal("limit did not expire")
 	}
 }
