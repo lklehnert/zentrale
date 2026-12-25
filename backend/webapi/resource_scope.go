@@ -2,14 +2,13 @@ package webapi
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/domain"
 )
 
-var errResourceUnavailable = errors.New("resource not found or not available")
+var errResourceUnavailable = unavailable("resource not found or not available")
 
 func resourceScope(user domain.User, personal bool) (string, error) {
 	if personal {

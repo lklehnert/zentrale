@@ -19,9 +19,12 @@ import { setRouteParameter, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
 import { Empty, Failure, Inspect, Loading, Title, useAction } from "./ui";
 import { Workspace } from "./workspace";
+import { AgentView } from "./agent-view";
+import { ChatHeader } from "./chat-header";
 import {
-  conversationBootstrapQuery,
-  type ConversationBootstrap,
+  conversationQuery,
+  type ConversationSnapshot,
+  bootstrapTranscript,
 } from "./conversation-bootstrap";
 import { SidebarToggle } from "./shell";
 import { RemoteEditor } from "./remote-editor";
@@ -221,9 +224,14 @@ export function Projects() {
   );
 }
 
-export function ProjectView({ projectId }: { projectId: string }) {
+export function ConversationView({
+  legacy,
+  agentId,
+}: {
+  legacy: string;
+  agentId: string;
+}) {
   const { t } = useI18n();
-  const api = useAPI();
   const user = useSessionUser();
   const { params } = useRoute();
   // This survives Workspace's temporary unmount while the next bootstrap loads.
@@ -231,24 +239,26 @@ export function ProjectView({ projectId }: { projectId: string }) {
   const {
     data: result,
     error,
+    retry,
     loading,
-  } = useQuery<{ conversationBootstrap: ConversationBootstrap }>(
-    conversationBootstrapQuery,
-    { projectId, agentId: params.get("agent") ?? "" },
-  );
-  const unavailable = error === "project not found or not available";
-  const data = unavailable ? undefined : result?.conversationBootstrap;
-  const lastTranscript = useRef<ConversationBootstrap | undefined>(undefined);
-  const operation = data?.project.operation;
+  } = useQuery<{ conversation: ConversationSnapshot }>(conversationQuery, {
+    projectId: legacy,
+    agentId,
+  });
+  const data = result?.conversation;
+  const project = data?.workspace;
+  const projectId = project?.id ?? legacy;
+  const operation = project?.operation;
   const blocked = Boolean(operation?.active);
-  if (data?.agent) lastTranscript.current = data;
   const deleting = useRef(false);
+  const lastTranscript = useRef<ConversationSnapshot | undefined>(undefined);
+  if (data?.agent) lastTranscript.current = data;
   if (blocked && operation?.kind === "delete") deleting.current = true;
   const workspace =
     blocked &&
     operation?.kind === "delete" &&
     !data?.agent &&
-    lastTranscript.current?.project.id === projectId
+    lastTranscript.current?.workspace?.id === projectId
       ? lastTranscript.current
       : data;
   const projectDialog = params.get("view") ?? "";
@@ -257,129 +267,128 @@ export function ProjectView({ projectId }: { projectId: string }) {
     if (blocked && projectDialog) setRouteParameter("view", "");
   }, [blocked, projectDialog]);
   useEffect(() => {
-    if (unavailable && deleting.current) location.hash = "#/projects";
-  }, [unavailable]);
-  if (loading) {
+    if (error === "project not found or not available" && deleting.current)
+      location.hash = "#/projects";
+  }, [error]);
+  if (!project || !data) {
+    const transcript = data && bootstrapTranscript(data);
+    if (data && transcript && (!agentId || transcript.agent.id === agentId)) {
+      return (
+        <>
+          <Failure message={error} onRetry={retry} />
+          <AgentView
+            key={transcript.agent.id}
+            data={transcript}
+            readOnly={
+              data.archived || !["owner", "editor"].includes(data.permission)
+            }
+          />
+        </>
+      );
+    }
     return (
-      <>
-        <SidebarToggle />
-        <Loading />
-      </>
-    );
-  }
-
-  if (!data?.project) {
-    return (
-      <>
-        <SidebarToggle />
-        <Failure
-          message={error || t("Projekt nicht gefunden")}
-          onRetry={() => api.refresh()}
-        />
-      </>
-    );
-  }
-
-  const selectedAgent =
-    data.agents.find((agent) => agent.id === params.get("agent")) ??
-    data.agents.find((agent) => agent.role === "main");
-  const editorAgentId =
-    selectedAgent?.role === "approver"
-      ? selectedAgent.parentId
-      : selectedAgent?.id;
-
-  const owner = user?.id === (data.project.ownerId || "initial-admin");
-  const readOnly = data.project.permission === "reader";
-
-  if (data.project.archived) {
-    return (
-      <ProjectOperationBoundary
-        projectId={projectId}
-        operation={operation}
-        owner={owner}
-      >
-        <SidebarToggle />
-        <Title
-          description={t("Archiviertes Projekt · Verlauf schreibgeschützt")}
-        >
-          {data.project.name}
-        </Title>
-        {!blocked && owner && data.project.archivePending && (
-          <Button onPress={() => setProjectDialog("archive")}>
-            {t("Aufräumen wiederholen")}
-          </Button>
+      <section>
+        {legacy ? (
+          <SidebarToggle />
+        ) : (
+          <ChatHeader
+            title={
+              <h1 className="text-lg font-medium">{t("Regulärer Chat")}</h1>
+            }
+          />
         )}
-        {!blocked &&
-          owner &&
-          data.project.archivePending &&
-          projectDialog === "archive" && (
-            <RustDialog
-              mode="archive"
-              value={data.project}
-              onClose={() => setProjectDialog("")}
-            />
-          )}
-        <Workspace
-          project={data.project}
-          agents={data.agents}
-          bootstrap={data}
-          onProjectDialog={setProjectDialog}
-          focusAgentId={focusAgentId}
-          onFocusAgent={setFocusAgentId}
-        />
-      </ProjectOperationBoundary>
+        {loading ? (
+          <Loading />
+        ) : (
+          <Failure
+            message={error || t("Projekt nicht gefunden")}
+            onRetry={retry}
+          />
+        )}
+      </section>
     );
   }
 
+  const editorAgentId =
+    data.agent?.role === "approver" ? data.agent.parentId : data.agent?.id;
+  const owner = user?.id === (project.ownerId || "initial-admin");
+  const readOnly = project.permission === "reader";
   return (
     <ProjectOperationBoundary
       projectId={projectId}
       operation={operation}
       owner={owner}
     >
-      <Failure message={error} onRetry={() => api.refresh()} />
+      <Failure message={error} onRetry={retry} />
+      {project.archived && (
+        <>
+          <SidebarToggle />
+          <Title
+            description={t("Archiviertes Projekt · Verlauf schreibgeschützt")}
+          >
+            {project.name}
+          </Title>
+          {!blocked &&
+            owner &&
+            project.archivePending &&
+            (projectDialog === "archive" ? (
+              <RustDialog
+                mode="archive"
+                value={project}
+                onClose={() => setProjectDialog("")}
+              />
+            ) : (
+              <Button onPress={() => setProjectDialog("archive")}>
+                {t("Aufräumen wiederholen")}
+              </Button>
+            ))}
+        </>
+      )}
       <Workspace
-        project={data.project}
-        agents={workspace?.agents ?? data.agents}
+        project={project}
         bootstrap={workspace ?? data}
         onProjectDialog={setProjectDialog}
         focusAgentId={focusAgentId}
         onFocusAgent={setFocusAgentId}
-        readOnly={readOnly || blocked}
+        readOnly={readOnly || blocked || project.archived}
       />
-      {!blocked && projectDialog === "move" && owner && (
-        <RustDialog
-          mode="move"
-          value={data.project}
-          onClose={() => setProjectDialog("")}
-        />
-      )}
-      {!blocked && projectDialog === "settings" && owner && (
-        <RustDialog
-          mode="workspace"
-          value={{
-            project: data.project,
-            title: t("Projekteinstellungen"),
-            keys: user?.id === "initial-admin",
-          }}
-          onClose={() => setProjectDialog("")}
-        />
-      )}
-      {!blocked && projectDialog === "sources" && !readOnly && (
-        <Inspect
-          title={t("Quellen verwalten")}
-          onClose={() => setProjectDialog("")}
-        >
-          <Sources projectId={projectId} />
-        </Inspect>
-      )}
-      {!blocked && projectDialog === "editor" && !readOnly && (
-        <Inspect
-          title={t("Editorverbindung")}
-          onClose={() => setProjectDialog("")}
-        >
-          <RemoteEditor project={data.project} agentId={editorAgentId} />
-        </Inspect>
+      {!project.archived && (
+        <>
+          {!blocked && projectDialog === "move" && owner && (
+            <RustDialog
+              mode="move"
+              value={project}
+              onClose={() => setProjectDialog("")}
+            />
+          )}
+          {!blocked && projectDialog === "settings" && owner && (
+            <RustDialog
+              mode="workspace"
+              value={{
+                project,
+                title: t("Projekteinstellungen"),
+                keys: user?.id === "initial-admin",
+              }}
+              onClose={() => setProjectDialog("")}
+            />
+          )}
+          {!blocked && projectDialog === "sources" && !readOnly && (
+            <Inspect
+              title={t("Quellen verwalten")}
+              onClose={() => setProjectDialog("")}
+            >
+              <Sources projectId={projectId} />
+            </Inspect>
+          )}
+          {!blocked && projectDialog === "editor" && !readOnly && (
+            <Inspect
+              title={t("Editorverbindung")}
+              onClose={() => setProjectDialog("")}
+            >
+              <RemoteEditor project={project} agentId={editorAgentId} />
+            </Inspect>
+          )}
+        </>
       )}
     </ProjectOperationBoundary>
   );

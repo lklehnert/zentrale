@@ -40,6 +40,17 @@ export type GraphQLResult<T = unknown> = {
   errors?: GraphQLError[];
 };
 
+export class ResourceUnavailable extends Error {}
+
+export function queryError(errors: GraphQLError[]) {
+  const message = errors.map((error) => error.message).join("\n");
+  return errors.some(
+    (error) => error.extensions?.code === "RESOURCE_UNAVAILABLE",
+  )
+    ? new ResourceUnavailable(message)
+    : new Error(message);
+}
+
 export function requiresAuthentication(errors: GraphQLError[] = []) {
   return errors.some((error) => error.extensions?.code === "UNAUTHENTICATED");
 }

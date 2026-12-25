@@ -239,7 +239,7 @@ export function AgentView({
       onAction: () => setChatDialog("recap"),
     });
   }
-  if (!project && current) {
+  if (!project && current && !current.projectId) {
     if (current.role === "main")
       conversationActions.push({
         id: "agent-ssh",

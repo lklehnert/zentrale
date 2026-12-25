@@ -20,6 +20,15 @@ func (authenticationError) Extensions() map[string]any {
 
 var errAuthenticationRequired = authenticationError{}
 
+// Clients must drop previously visible data if a resource is gone or its
+// authorization has been withdrawn, even if a stale HTTP read is pending.
+type unavailable string
+
+func (e unavailable) Error() string { return string(e) }
+func (unavailable) Extensions() map[string]any {
+	return map[string]any{"code": "RESOURCE_UNAVAILABLE"}
+}
+
 // Validation errors bypass GraphQL's resolver wrapper, which normally copies
 // ExtendedError metadata. Preserve the same wire format on both paths.
 func graphQLErrorResult(err error) graphql.Result {

@@ -33,7 +33,7 @@ test("project maintenance is visible on open chats and deep links", async ({
           user: { id: "initial-admin", role: "admin" },
         },
       };
-    if (query.includes("conversationBootstrap")) {
+    if (query.includes("conversation(id:")) {
       const selected =
         variables.projectId === another.id
           ? another

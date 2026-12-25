@@ -15,6 +15,8 @@ import { mutationConfirmation } from "./mutation-confirmation";
 import {
   AuthenticationError,
   requiresAuthentication,
+  ResourceUnavailable,
+  queryError,
   SESSION_EXPIRED,
   SESSION_QUERY,
   type GraphQLResult,
@@ -92,50 +94,51 @@ export class API {
     }
   >();
 
+  private conversationKey(subscription: {
+    query: string;
+    variables: Record<string, unknown>;
+  }) {
+    if (!/\bconversation\s*\(/.test(subscription.query)) return "";
+    const { projectId, agentId } = subscription.variables;
+    return projectId
+      ? "workspace/" + projectId
+      : agentId
+        ? "chat/" + agentId
+        : "";
+  }
+
   private conversationHidden(subscription: {
     query: string;
     variables: Record<string, unknown>;
   }) {
-    return (
-      this.hiddenConversations.has(
-        String(subscription.variables.projectId ?? ""),
-      ) && /\bconversationBootstrap\s*\(/.test(subscription.query)
-    );
+    return this.hiddenConversations.has(this.conversationKey(subscription));
   }
 
-  // A fullscreen terminal completely covers the conversation. Unsubscribe
-  // instead of decoding/reconciling megabyte snapshots nobody can see. Keep
-  // the last UI snapshot and restore one server-pushed snapshot on release.
-  suspendConversation(projectId: string) {
-    const previous = this.hiddenConversations.get(projectId) ?? 0;
-    this.hiddenConversations.set(projectId, previous + 1);
+  // A full-screen terminal covers the transcript. Resume one fresh snapshot
+  // when the last overlay for this route closes.
+  suspendConversation(projectId: string, agentId = "") {
+    const key = projectId ? "workspace/" + projectId : "chat/" + agentId;
+    const previous = this.hiddenConversations.get(key) ?? 0;
+    this.hiddenConversations.set(key, previous + 1);
     if (!previous && this.socket?.readyState === WebSocket.OPEN) {
-      for (const [requestId, subscription] of this.subscriptions) {
-        if (
-          subscription.variables.projectId === projectId &&
-          this.conversationHidden(subscription)
-        ) {
+      for (const [requestId, sub] of this.subscriptions) {
+        if (this.conversationKey(sub) === key)
           this.socket.send(JSON.stringify({ type: "unsubscribe", requestId }));
-        }
       }
     }
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const remaining = (this.hiddenConversations.get(projectId) ?? 1) - 1;
+      const remaining = (this.hiddenConversations.get(key) ?? 1) - 1;
       if (remaining) {
-        this.hiddenConversations.set(projectId, remaining);
+        this.hiddenConversations.set(key, remaining);
         return;
       }
-      this.hiddenConversations.delete(projectId);
-      for (const [requestId, subscription] of this.subscriptions) {
-        if (
-          subscription.variables.projectId === projectId &&
-          /\bconversationBootstrap\s*\(/.test(subscription.query)
-        ) {
-          this.sendSubscription(requestId, subscription);
-        }
+      this.hiddenConversations.delete(key);
+      for (const [requestId, sub] of this.subscriptions) {
+        if (this.conversationKey(sub) === key)
+          this.sendSubscription(requestId, sub);
       }
     };
   }
@@ -155,10 +158,7 @@ export class API {
           this.expireSession();
           return;
         }
-        if (result.errors?.length)
-          fail(
-            new Error(result.errors.map((error) => error.message).join("; ")),
-          );
+        if (result.errors?.length) fail(queryError(result.errors));
         else receive(result.data as T);
       },
     };
@@ -558,63 +558,47 @@ export function useQuery<T>(
     if (!enabled) return;
     const controller = new AbortController();
     let pushed = false;
-    const load = () => {
+    const update = (value: T) => {
       if (controller.signal.aborted) return;
-      void api
-        .query<T>(query, stableVars, controller.signal)
-        .then((value) => {
-          if (controller.signal.aborted || pushed) {
-            return;
-          }
-
-          setResult((previous) =>
-            previous?.api === api &&
-            previous.key === requestKey &&
-            sameJSONValue(previous.value, value)
-              ? previous
-              : { api, key: requestKey, value },
-          );
-          setFailure(undefined);
-        })
-        .catch((err) => {
-          if (
-            !controller.signal.aborted &&
-            !pushed &&
-            err.name !== "AbortError"
-          )
-            setFailure({ api, key: requestKey, message: String(err.message) });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setLoading(false);
-          }
-        });
+      setResult((previous) =>
+        previous?.api === api &&
+        previous.key === requestKey &&
+        sameJSONValue(previous.value, value)
+          ? previous
+          : { api, key: requestKey, value },
+      );
+      setFailure(undefined);
+      setLoading(false);
     };
-    // One initial HTTP read. Subsequent state is pushed by the server for this
-    // subscription; neither timers nor invalidations trigger repeat reads.
+    const fail = (err: Error) => {
+      if (controller.signal.aborted || err.name === "AbortError") return;
+      if (err instanceof ResourceUnavailable) setResult(undefined);
+      setFailure({ api, key: requestKey, message: err.message });
+      setLoading(false);
+    };
+
+    // The socket supersedes the initial read, even when the first push
+    // revokes access. A late HTTP reply must not resurrect the transcript.
     const unsubscribe = api.watch<T>(
       query,
       stableVars,
       (value) => {
-        if (controller.signal.aborted) return;
-        // Do not let an older initial HTTP response overwrite a pushed snapshot.
         pushed = true;
-        setResult((previous) =>
-          previous?.api === api &&
-          previous.key === requestKey &&
-          sameJSONValue(previous.value, value)
-            ? previous
-            : { api, key: requestKey, value },
-        );
-        setFailure(undefined);
-        setLoading(false);
+        update(value);
       },
       (err) => {
-        if (!controller.signal.aborted)
-          setFailure({ api, key: requestKey, message: err.message });
+        pushed = true;
+        fail(err);
       },
     );
-    load();
+    void api.query<T>(query, stableVars, controller.signal).then(
+      (value) => {
+        if (!pushed) update(value);
+      },
+      (err) => {
+        if (!pushed) fail(err);
+      },
+    );
 
     return () => {
       unsubscribe();

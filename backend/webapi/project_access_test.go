@@ -361,6 +361,22 @@ func TestConversationSharesLimitReadersToTheSelectedTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireData(t, guest.query(t, read, nil))
+	const expanded = `{conversation(id:"one"){
+        permission workspace{id} related{id} machineName sandboxMode sandboxStatus{machineId} modelDefaults{main{modelId}}
+    }}`
+	partial := requireData(t, guest.query(t, expanded, nil))["conversation"].(map[string]any)
+	for _, field := range []string{"workspace", "machineName", "sandboxMode", "sandboxStatus", "modelDefaults"} {
+		if partial[field] != nil {
+			t.Fatalf("individual share disclosed %s", field)
+		}
+	}
+	if partial["permission"] != "reader" || len(partial["related"].([]any)) != 0 {
+		t.Fatal(partial)
+	}
+	full := requireData(t, owner.query(t, expanded, nil))["conversation"].(map[string]any)
+	if full["workspace"].(map[string]any)["id"] != "team" || len(full["related"].([]any)) != 2 {
+		t.Fatal(full)
+	}
 	rows := requireData(t, owner.query(t, list, nil))["conversationShares"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["partial"] != true {
 		t.Fatal(rows)

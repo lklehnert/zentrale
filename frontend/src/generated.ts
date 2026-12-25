@@ -92,26 +92,16 @@ export type Conversation = {
   conversationModels: ModelDefaults | null;
   goal: Goal | null;
   jobs: Array<Job | null> | null;
-  messages: Array<Message | null> | null;
-  permission: string;
-  questions: Array<Question | null> | null;
-  workspaceName: string;
-};
-export type ConversationBootstrap = {
-  agent: Agent | null;
-  agentInputs: Array<AgentInput | null> | null;
-  agentRunState: AgentRunState | null;
-  agents: Array<Agent>;
-  conversationModels: ModelDefaults | null;
-  goal: Goal | null;
-  jobs: Array<Job | null> | null;
-  machineName: string;
+  machineName: string | null;
   messages: Array<Message | null> | null;
   modelDefaults: ModelDefaults | null;
-  project: Project;
+  permission: string;
   questions: Array<Question | null> | null;
-  sandboxMode: string;
+  related: Array<Agent>;
+  sandboxMode: string | null;
   sandboxStatus: SandboxStatus | null;
+  workspace: Project | null;
+  workspaceName: string;
 };
 export type ConversationDirectoryEntry = {
   chatNamed: boolean;
@@ -741,7 +731,6 @@ export type Query = {
   approvals: Array<Approval | null> | null;
   commitIdentity: CommitIdentity | null;
   conversation: Conversation | null;
-  conversationBootstrap: ConversationBootstrap | null;
   conversationBranches: Array<Agent>;
   conversationDirectory: Array<ConversationDirectoryEntry>;
   conversationModelPresets: Array<ModelChoice | null> | null;

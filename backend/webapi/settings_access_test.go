@@ -291,7 +291,7 @@ func TestReadOnlyProjectMemberCanFollowButCannotAct(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(people), "permission:reader username:bob") {
 		t.Fatal(people)
 	}
-	const transcript = `{conversationBootstrap(projectId:"readonly-project",agentId:"readonly-agent"){agent{id} jobs{id status} questions{id status}}}`
+	const transcript = `{conversation(legacy:"readonly-project",id:"readonly-agent"){agent{id} jobs{id status} questions{id status}}}`
 	requireData(t, bob.query(t, transcript, nil))
 	socket := openReadOnlyPushProtocolV1(t, bob)
 	if err := socket.WriteJSON(socketQueryRequest{Type: "subscribe", RequestID: "reader", Query: transcript}); err != nil {
@@ -492,14 +492,14 @@ func TestPersonalProviderDefaultsApplyOnlyWithinTheirOwnerScope(t *testing.T) {
 	const create = `mutation{createConversation(workspaceId:"defaults-project",name:"Test"){id providerId}}`
 	const projectOptions = `{
 		modelDefaults(projectId:"defaults-project"){main{providerId} approver{providerId}}
-		conversationBootstrap(projectId:"defaults-project"){modelDefaults{main{providerId} approver{providerId}}}
+		conversation(legacy:"defaults-project"){modelDefaults{main{providerId} approver{providerId}}}
 	}`
 	for _, item := range []struct {
 		viewer   *apiFixture
 		provider string
 	}{{bob, global.ProviderID}, {admin, private.ProviderID}} {
 		options := requireData(t, item.viewer.query(t, projectOptions, nil))
-		for _, value := range []any{options["modelDefaults"], options["conversationBootstrap"].(map[string]any)["modelDefaults"]} {
+		for _, value := range []any{options["modelDefaults"], options["conversation"].(map[string]any)["modelDefaults"]} {
 			defaults := value.(map[string]any)
 			for _, role := range []string{"main", "approver"} {
 				if defaults[role].(map[string]any)["providerId"] != item.provider {

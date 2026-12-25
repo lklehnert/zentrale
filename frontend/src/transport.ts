@@ -2,6 +2,7 @@ import { ConnectionError } from "./connection";
 import {
   AuthenticationError,
   requiresAuthentication,
+  queryError,
   type GraphQLResult,
 } from "./session";
 
@@ -59,7 +60,7 @@ export async function fetchGraphQL<T>(
 
   if (data.errors?.length) {
     if (requiresAuthentication(data.errors)) throw new AuthenticationError();
-    throw new Error(data.errors.map((error) => error.message).join("\n"));
+    throw queryError(data.errors);
   }
 
   if (!response.ok) {

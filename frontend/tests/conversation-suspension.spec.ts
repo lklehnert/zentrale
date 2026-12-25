@@ -17,7 +17,7 @@ test("fullscreen suspension is scoped, reference counted and resumes newly regis
       send: (data: string) => frames.push(JSON.parse(data)),
     };
     const query =
-      "query($projectId:String!){conversationBootstrap(projectId:$projectId){machineName}}";
+      "query($projectId:String!){conversation(legacy:$projectId){machineName}}";
     const watch = (projectId: string) =>
       api.watch(
         query,
@@ -57,6 +57,17 @@ test("fullscreen suspension is scoped, reference counted and resumes newly regis
     ]);
     removeFirst();
     expect(frames.at(-1)).toEqual({ type: "unsubscribe", requestId: "1" });
+    api.watch(
+      "query($agentId:String!){conversation(id:$agentId){agent{id}}}",
+      { agentId: "first", projectId: "" },
+      () => {},
+      () => {},
+    );
+    const release = api.suspendConversation("", "first");
+    expect(frames.at(-1)).toEqual({ type: "unsubscribe", requestId: "5" });
+    expect(frames).toHaveLength(9);
+    release();
+    expect(frames.at(-1)).toMatchObject({ type: "subscribe", requestId: "5" });
   } finally {
     globalThis.WebSocket = original;
   }

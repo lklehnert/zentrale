@@ -94,16 +94,26 @@ func (access ConversationAccess) CanWrite() bool {
 // A legacy deep link can name the first main conversation without listing
 // siblings. Read the effective permission and agent in one snapshot.
 func (i *Instance) ConversationHeader(user, id, legacy string) (domain.Agent, ConversationAccess, error) {
+	return i.OpenConversation(user, id, legacy, nil)
+}
+
+// Only a grant covering every conversation on the disk includes metadata.
+// Resolve it in the same SQLite snapshot as the selected conversation.
+func (i *Instance) OpenConversation(user, id, legacy string, workspace *domain.Project) (domain.Agent, ConversationAccess, error) {
 	var agent domain.Agent
 	var access ConversationAccess
 	if user == "" || (id == "" && legacy == "") {
 		return agent, access, sql.ErrNoRows
 	}
-	var raw []byte
-	if err := i.readDB().QueryRow(layout.Conversation.Header, user, id, legacy).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory); err != nil {
+	var raw, shared []byte
+	if err := i.readDB().QueryRow(layout.Conversation.Header, user, id, legacy, workspace != nil).Scan(&raw, &access.Permission, &access.Archived, &access.WorkspaceName, &access.Directory, &shared); err != nil {
 		return agent, access, err
 	}
 	err := json.Unmarshal(raw, &agent)
+	if err == nil && workspace != nil && len(shared) > 0 {
+		err = json.Unmarshal(shared, workspace)
+		workspace.ID = agent.ProjectID
+	}
 	return agent, access, err
 }
 

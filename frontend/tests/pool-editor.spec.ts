@@ -136,6 +136,18 @@ for (const { english, personal } of [
     const trigger = page.getByRole("button", {
       name: label("YAML importieren / aktualisieren", "Import / update YAML"),
     });
+    // A native close from the previous form may arrive after the dialog
+    // has reopened, even while the new editor module is loading.
+    await page.route(
+      "**/assets/monaco-runtime-*.js",
+      async (route) => {
+        await page
+          .locator("#panel[open]")
+          .dispatchEvent("close", { bubbles: false });
+        await route.continue();
+      },
+      { times: 1 },
+    );
     await trigger.click();
     const dialog = page.getByRole("dialog");
     const editor = dialog.locator(".monaco-editor");

@@ -114,7 +114,7 @@ func (server *Server) agentResourceField(field *graphql.Field, kind string, writ
 }
 
 var (
-	errProjectUnavailable = errors.New("project not found or not available")
+	errProjectUnavailable = unavailable("project not found or not available")
 	errProjectArchived    = errors.New("project is archived")
 	errProjectOwner       = errors.New("project owner required")
 	errProjectReadOnly    = errors.New("project is shared read-only")

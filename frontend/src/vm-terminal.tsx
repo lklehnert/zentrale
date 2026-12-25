@@ -7,6 +7,7 @@ import {
   FullscreenLoading,
 } from "./fullscreen-dialog";
 import { useAPI } from "./api";
+import { useRoute } from "./navigation";
 import { useI18n } from "./preferences";
 import { RepositoryConnection } from "./repository-connection";
 import { mountTerminal, isMacOptionInput } from "./terminal-screen";
@@ -48,9 +49,14 @@ export default function VMTerminal({
   const [exitCode, setExitCode] = useState<number>();
   const [checkingRepository, setCheckingRepository] = useState(false);
 
+  const { page, projectId: routeId } = useRoute();
   useEffect(
-    () => (projectId ? api.suspendConversation(projectId) : undefined),
-    [api, projectId],
+    () =>
+      api.suspendConversation(
+        page === "projects" ? routeId : "",
+        page === "chats" ? routeId : agentId,
+      ),
+    [api, page, routeId, agentId],
   );
 
   useEffect(() => {

@@ -1647,6 +1647,10 @@ try {
     { username: "guest", permission: "reader", partial: false },
   ]);
   await other.goto("/classic/#/projects/" + group.id + "?agent=" + saved.id);
+  await expect(
+    other.getByRole("button", { name: "Projektaktionen", exact: true }),
+  ).toBeVisible();
+  await other.goto("/classic" + canonical);
   await other
     .getByRole("button", { name: "Projektaktionen", exact: true })
     .click();

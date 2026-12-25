@@ -1,8 +1,8 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import {
-  conversationBootstrapQuery,
+  conversationQuery,
   bootstrapTranscript,
-  type ConversationBootstrap,
+  type ConversationSnapshot,
 } from "../src/conversation-bootstrap";
 import {
   agent,
@@ -13,19 +13,19 @@ import {
 } from "./fixtures/visual-data";
 
 test("bootstrap selection contains core attachments but excludes detail blobs", () => {
-  expect(conversationBootstrapQuery).toContain(
-    "conversationBootstrap(projectId:$projectId, agentId:$agentId)",
+  expect(conversationQuery).toContain(
+    "conversation(id:$agentId, legacy:$projectId)",
   );
-  expect(conversationBootstrapQuery).toContain(
+  expect(conversationQuery).toContain(
     "attachments { id name mimeType size path machineId }",
   );
-  expect(conversationBootstrapQuery).toContain(
+  expect(conversationQuery).toContain(
     "questions { id title options mode status answer agentId }",
   );
-  expect(conversationBootstrapQuery).not.toMatch(
+  expect(conversationQuery).not.toMatch(
     /\b(approvals|notes|usageSummary|providerKinds)\b/,
   );
-  expect(conversationBootstrapQuery).not.toMatch(/jobs\s*\{[^}]*\boutput\b/);
+  expect(conversationQuery).not.toMatch(/jobs\s*\{[^}]*\boutput\b/);
   const core = {
     ...transcript,
     jobs: [],
@@ -33,7 +33,7 @@ test("bootstrap selection contains core attachments but excludes detail blobs", 
     agents,
     modelDefaults: config.modelDefaults,
     sandboxMode: "",
-  } as unknown as ConversationBootstrap;
+  } as unknown as ConversationSnapshot;
   const first = bootstrapTranscript(core)!;
   expect(first.messages).toBe(core.messages);
   expect(first.jobs).toEqual([]);
@@ -85,14 +85,14 @@ async function bootstrapAPI(page: Page, messageCount = 1) {
     } else if (query.includes("login(")) {
       authenticated = true;
       data = { login: true };
-    } else if (query.includes("conversationBootstrap(")) {
+    } else if (query.includes("conversation(id:")) {
       const selected = variables.agentId === child.id ? child : agent;
       const content = `Bootstrap ${selected.id} revision ${revision}`;
       if (heldAgent === (variables.agentId || agent.id)) await gate;
       data = {
-        conversationBootstrap: {
-          project,
-          agents: [...agents, child],
+        conversation: {
+          workspace: project,
+          related: [...agents, child],
           agent: selected,
           messages: Array.from({ length: messageCount }, (_, index) => ({
             ...transcript.messages[0],
@@ -201,9 +201,8 @@ for (const explicit of [false, true]) {
     await expect
       .poll(
         () =>
-          api.calls.filter((call) =>
-            call.query.includes("conversationBootstrap("),
-          ).length,
+          api.calls.filter((call) => call.query.includes("conversation(id:"))
+            .length,
       )
       .toBe(1);
     expect(
@@ -212,7 +211,7 @@ for (const explicit of [false, true]) {
       ).length,
     ).toBe(0);
     expect(
-      api.calls.find((call) => call.query.includes("conversationBootstrap("))!
+      api.calls.find((call) => call.query.includes("conversation(id:"))!
         .variables,
     ).toEqual({ projectId: project.id, agentId: explicit ? agent.id : "" });
     api.release();
@@ -220,7 +219,7 @@ for (const explicit of [false, true]) {
       page.getByText(`Bootstrap ${agent.id} revision 1`, { exact: true }),
     ).toBeVisible();
     expect(
-      api.calls.filter((call) => call.query.includes("conversationBootstrap("))
+      api.calls.filter((call) => call.query.includes("conversation(id:"))
         .length,
     ).toBe(1);
     expect(
@@ -245,8 +244,7 @@ test("deep link and websocket refresh keep the selected child without a second c
     page.getByText(`Bootstrap ${api.child.id} revision 1`, { exact: true }),
   ).toBeVisible();
   expect(
-    api.calls.filter((call) => call.query.includes("conversationBootstrap("))
-      .length,
+    api.calls.filter((call) => call.query.includes("conversation(id:")).length,
   ).toBe(1);
   api.refresh();
   await expect(
@@ -254,7 +252,7 @@ test("deep link and websocket refresh keep the selected child without a second c
   ).toBeVisible();
   expect(
     api.calls
-      .filter((call) => call.query.includes("conversationBootstrap("))
+      .filter((call) => call.query.includes("conversation(id:"))
       .map((call) => call.variables.agentId),
   ).toEqual([api.child.id]);
   expect(
@@ -273,9 +271,8 @@ test("a delayed old route cannot overwrite the new conversation", async ({
   await expect
     .poll(
       () =>
-        api.calls.filter((call) =>
-          call.query.includes("conversationBootstrap("),
-        ).length,
+        api.calls.filter((call) => call.query.includes("conversation(id:"))
+          .length,
     )
     .toBe(1);
   await page.evaluate((hash) => {
@@ -349,9 +346,8 @@ test("bootstrap history paginates with the existing cursor and retains older pag
   await expect
     .poll(
       () =>
-        api.calls.filter((call) =>
-          call.query.includes("conversationBootstrap("),
-        ).length,
+        api.calls.filter((call) => call.query.includes("conversation(id:"))
+          .length,
     )
     .toBe(1);
   expect(api.calls.filter((call) => call.variables.beforeId)).toHaveLength(1);

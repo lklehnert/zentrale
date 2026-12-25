@@ -123,9 +123,17 @@ export async function panelEditor(
   locale: MonacoLocale,
 ) {
   const dialog = host.closest("dialog");
-  if (!dialog?.open) return;
+  if (!dialog?.open) throw new Error("Editor host closed");
   const life = new AbortController();
-  dialog.addEventListener("close", () => life.abort(), { once: true });
+  // Native close events are queued. The same dialog may already contain
+  // a new form when an earlier close arrives.
+  dialog.addEventListener(
+    "close",
+    () => {
+      if (!dialog.open || !host.isConnected) life.abort();
+    },
+    { signal: life.signal },
+  );
   const input = source instanceof HTMLTextAreaElement ? source : undefined;
   await mountEditor(
     host,
@@ -140,4 +148,5 @@ export async function panelEditor(
     },
     life.signal,
   );
+  life.signal.throwIfAborted();
 }

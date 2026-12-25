@@ -70,9 +70,9 @@ func seedBootstrapHistory(t testing.TB, f *apiFixture, agents, messages, jobs in
 // (including agent-transcript.ts messageFields). In particular wire and full
 // tool/diff data remain required by the UI; a wire-free query is not a faithful
 // benchmark of the reported initial-conversation request.
-const historyBootstrapQuery = `query{conversationBootstrap(projectId:"history-project",agentId:""){
- project { id name directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName }
- agents { id name role status parentId approverId projectId providerId modelId machineId error contextStart }
+const historyBootstrapQuery = `query{conversation(legacy:"history-project",id:""){
+ workspace { id name directory managedWorkspace machineIds poolIds commitName commitEmail gitConnectionId repositoryId repositoryName }
+ related { id name role status parentId approverId projectId providerId modelId machineId error contextStart }
  agent { id name role status parentId approverId projectId providerId modelId machineId error contextStart reasoningLevel contextWindow contextTokens }
  messages { id agentId role content wire callId toolName createdAt
    attachments { id name mimeType size path machineId }
@@ -90,8 +90,8 @@ const historyBootstrapQuery = `query{conversationBootstrap(projectId:"history-pr
 func TestConversationBootstrapLargeHistoryDefaultAgent(t *testing.T) {
 	f := bootstrapFixture(t)
 	seedBootstrapHistory(t, f, 64, 256, 256)
-	data := requireData(t, f.query(t, historyBootstrapQuery, nil))["conversationBootstrap"].(map[string]any)
-	if data["agent"].(map[string]any)["id"] != "history-agent-0000" || len(data["agents"].([]any)) != 64 ||
+	data := requireData(t, f.query(t, historyBootstrapQuery, nil))["conversation"].(map[string]any)
+	if data["agent"].(map[string]any)["id"] != "history-agent-0000" || len(data["related"].([]any)) != 64 ||
 		len(data["messages"].([]any)) != 100 || len(data["jobs"].([]any)) != 3 {
 		t.Fatal("history was not scoped/bounded to the default main agent")
 	}
@@ -120,7 +120,7 @@ func BenchmarkConversationBootstrapLargeHistory(b *testing.B) {
 	b.ResetTimer()
 	before := f.engine.Store.ReadQueryCount()
 	for n := 0; n < b.N; n++ {
-		data := requireData(b, f.query(b, historyBootstrapQuery, nil))["conversationBootstrap"].(map[string]any)
+		data := requireData(b, f.query(b, historyBootstrapQuery, nil))["conversation"].(map[string]any)
 		if len(data["messages"].([]any)) != 100 || len(data["jobs"].([]any)) != 3 {
 			b.Fatal("unexpected bounded history")
 		}
@@ -277,8 +277,8 @@ func TestConversationBootstrapIncludesSavedSandboxObservation(t *testing.T) {
 		"machineId": machine.ID, "mode": "auto", "level": "bwrap", "checkedAt": "2026-01-01T00:00:00Z",
 		"configuration": agent.JSON(remote.WithMachineDefaults(machine)), "implementation": remote.SandboxImplementationID(),
 	})
-	response := f.query(t, `query{conversationBootstrap(projectId:"sandbox-project"){sandboxMode sandboxStatus{machineId mode level checkedAt error}}}`, nil)
-	data := requireData(t, response)["conversationBootstrap"].(map[string]any)
+	response := f.query(t, `query{conversation(legacy:"sandbox-project"){sandboxMode sandboxStatus{machineId mode level checkedAt error}}}`, nil)
+	data := requireData(t, response)["conversation"].(map[string]any)
 	status, ok := data["sandboxStatus"].(map[string]any)
 	if !ok || status["machineId"] != machine.ID || status["level"] != "bwrap" || status["mode"] != "auto" {
 		t.Fatalf("saved observation lost during bootstrap: %v", response)
@@ -299,10 +299,10 @@ func TestContextWindowReportsTheSelectedModelLimitAndConversationTokens(t *testi
 
 	response := f.query(t, `query {
 		agent(id:"context-agent") { providerId modelId contextWindow contextTokens }
-		conversationBootstrap(projectId:"context-project") { agent { contextWindow contextTokens } }
+		conversation(legacy:"context-project") { agent { contextWindow contextTokens } }
 	}`, nil)
 	data := requireData(t, response)
-	selected := data["conversationBootstrap"].(map[string]any)["agent"].(map[string]any)
+	selected := data["conversation"].(map[string]any)["agent"].(map[string]any)
 	for _, record := range []map[string]any{data["agent"].(map[string]any), selected} {
 		if record["contextWindow"] != float64(128000) || record["contextTokens"] != float64(32000) {
 			t.Fatalf("missing context metrics: %+v", response)
@@ -323,7 +323,7 @@ func TestConversationBootstrapDoesNotTransferStoredDetailMegabytes(t *testing.T)
 	}
 	saveBootstrapResource(t, f, "message", "payload-message", "payload-agent", map[string]any{"agentId": "payload-agent", "role": "assistant", "content": "A short visible reply"})
 	started := time.Now()
-	compact := f.query(t, `query{conversationBootstrap(projectId:"payload-project"){project{id name} agents{id name} agent{id name} messages{id role content} jobs{id command status} questions{id title status} agentInputs{id text status}}}`, nil)
+	compact := f.query(t, `query{conversation(legacy:"payload-project"){workspace{id name} related{id name} agent{id name} messages{id role content} jobs{id command status} questions{id title status} agentInputs{id text status}}}`, nil)
 	requireData(t, compact)
 	compactDuration := time.Since(started)
 	legacy := f.query(t, `query{agent(id:"payload-agent"){id summary} messages:recentMessages(agentId:"payload-agent"){id content wire} jobs(agentId:"payload-agent",limit:500){id command status output}}`, nil)
@@ -346,8 +346,8 @@ func TestConversationBootstrapDoesNotTransferStoredDetailMegabytes(t *testing.T)
 }
 
 const bootstrapTestQuery = `query($projectId:String!, $agentId:String) {
- conversationBootstrap(projectId:$projectId,agentId:$agentId) {
-  project{id name} agents{id role summary} agent{id role projectId parentId summary}
+ conversation(legacy:$projectId,id:$agentId) {
+  workspace{id name} related{id role summary} agent{id role projectId parentId summary}
   messages{id role content attachments{id name path} activities{name} changes{id path}}
   questions{id status title mode} agentInputs{id status}
  }
@@ -371,12 +371,12 @@ func TestConversationBootstrapShowsDeletionProgressToProjectMembers(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	const query = `query($id:String!){conversationBootstrap(projectId:$id,agentId:"retired-agent"){
-		project{id operation{kind phase active}}
-		agents{id} messages{id}
+	const query = `query($id:String!){conversation(legacy:$id,id:"retired-agent"){
+		workspace{id operation{kind phase active}}
+		related{id} messages{id}
 	}}`
-	data := requireData(t, f.query(t, query, map[string]any{"id": "mine"}))["conversationBootstrap"].(map[string]any)
-	project := data["project"].(map[string]any)
+	data := requireData(t, f.query(t, query, map[string]any{"id": "mine"}))["conversation"].(map[string]any)
+	project := data["workspace"].(map[string]any)
 	if !reflect.DeepEqual(project["operation"], map[string]any{"kind": "delete", "phase": "cleanup", "active": true}) {
 		t.Fatal("missing deletion progress", project)
 	}
@@ -486,6 +486,10 @@ func TestConversationWithoutListingSiblings(t *testing.T) {
 	if n := f.engine.Store.ReadQueryCount() - before; n > 2 || data["agent"].(map[string]any)["id"] != "a0506" {
 		t.Fatalf("legacy link failed or read extra rows, %d queries %v", n, data)
 	}
+	snapshot := requireData(t, f.query(t, bootstrapTestQuery, map[string]any{"projectId": "old"}))["conversation"].(map[string]any)
+	if snapshot["agent"].(map[string]any)["id"] != "a0506" || len(snapshot["related"].([]any)) != 500 {
+		t.Fatal("selected agent depended on a truncated list")
+	}
 }
 
 func TestConversationBootstrapAuthenticationAndProjectScope(t *testing.T) {
@@ -504,7 +508,7 @@ func TestConversationBootstrapAuthenticationAndProjectScope(t *testing.T) {
 	saveBootstrapResource(t, f, "message", "secret", "foreign", map[string]any{"agentId": "foreign", "role": "user", "content": "private foreign transcript"})
 	vars["agentId"] = "foreign"
 	response := f.query(t, bootstrapTestQuery, vars)
-	if response["errors"] == nil || !strings.Contains(fmt.Sprint(response["errors"]), "agent does not belong to project") {
+	if response["errors"] == nil || !strings.Contains(fmt.Sprint(response["errors"]), "agent does not belong to project") || !strings.Contains(fmt.Sprint(response["errors"]), "RESOURCE_UNAVAILABLE") {
 		t.Fatalf("cross-project selection accepted: %v", response)
 	}
 	if strings.Contains(fmt.Sprint(response), "private foreign transcript") {
@@ -520,7 +524,7 @@ func TestConversationBootstrapDefaultExplicitChildAndApprover(t *testing.T) {
 	f := bootstrapFixture(t)
 	saveBootstrapResource(t, f, "project", "project", "", map[string]any{"name": "Project"})
 	vars := map[string]any{"projectId": "project"}
-	empty := requireData(t, f.query(t, bootstrapTestQuery, vars))["conversationBootstrap"].(map[string]any)
+	empty := requireData(t, f.query(t, bootstrapTestQuery, vars))["conversation"].(map[string]any)
 	if empty["agent"] != nil || len(empty["messages"].([]any)) != 0 || len(empty["agentInputs"].([]any)) != 0 {
 		t.Fatalf("invalid empty project bootstrap: %v", empty)
 	}
@@ -537,7 +541,7 @@ func TestConversationBootstrapDefaultExplicitChildAndApprover(t *testing.T) {
 	for _, id := range []string{"", "main", "child", "approver"} {
 		t.Run("selection-"+id, func(t *testing.T) {
 			vars["agentId"] = id
-			data := requireData(t, f.query(t, bootstrapTestQuery, vars))["conversationBootstrap"].(map[string]any)
+			data := requireData(t, f.query(t, bootstrapTestQuery, vars))["conversation"].(map[string]any)
 			want := id
 			if want == "" {
 				want = "main"
@@ -555,7 +559,7 @@ func TestConversationBootstrapDefaultExplicitChildAndApprover(t *testing.T) {
 			if selected["summary"] != "" {
 				t.Fatal("bootstrap decoded selected agent's detail-only summary")
 			}
-			for _, row := range data["agents"].([]any) {
+			for _, row := range data["related"].([]any) {
 				if row.(map[string]any)["summary"] != "" {
 					t.Fatal("agent list loaded large summaries")
 				}
@@ -582,7 +586,7 @@ func TestConversationBootstrapRecentMessagesMatchPaginationAndKeepPendingQuestio
 			"agentId": "main", "title": id, "status": status, "mode": "advisory",
 		})
 	}
-	data := requireData(t, f.query(t, bootstrapTestQuery, map[string]any{"projectId": "project"}))["conversationBootstrap"].(map[string]any)
+	data := requireData(t, f.query(t, bootstrapTestQuery, map[string]any{"projectId": "project"}))["conversation"].(map[string]any)
 	messages := data["messages"].([]any)
 	if len(messages) != 100 {
 		t.Fatalf("bootstrap history unbounded: %d", len(messages))
@@ -615,7 +619,7 @@ func TestConversationBootstrapRecentMessagesMatchPaginationAndKeepPendingQuestio
 		t.Fatalf("pending question lost its continuation mode: %v", questions)
 	}
 	for field, selection := range map[string]string{"approvals": "id", "notes": "id", "usageSummary": "requestCount"} {
-		response := f.query(t, `query{conversationBootstrap(projectId:"project"){`+field+`{`+selection+`}}}`, nil)
+		response := f.query(t, `query{conversation(legacy:"project"){`+field+`{`+selection+`}}}`, nil)
 		if response["errors"] == nil {
 			t.Fatalf("heavy detail collection exposed in bootstrap: %s", field)
 		}
@@ -643,10 +647,10 @@ func TestConversationBootstrapOnlyBoundedActiveJobMetadataAndAllOpenQuestions(t 
 			"agentId": item.parent, "status": item.status, "output": "PRIVATE OUTPUT MUST NOT BE LOADED",
 		})
 	}
-	response := f.query(t, `query{conversationBootstrap(projectId:"project"){
+	response := f.query(t, `query{conversation(legacy:"project"){
 	 jobs{id command status output timeoutMs} questions{id status}
 	}}`, nil)
-	data := requireData(t, response)["conversationBootstrap"].(map[string]any)
+	data := requireData(t, response)["conversation"].(map[string]any)
 	single := requireData(t, f.query(t, `query{conversation(id:"main"){
 	 jobs{id command status output timeoutMs} questions{id status}
 	}}`, nil))["conversation"]

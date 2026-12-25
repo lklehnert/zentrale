@@ -8,10 +8,10 @@ import { AdminSettings, Settings } from "./settings";
 import { SESSION_QUERY, SessionUserContext, type SessionData } from "./session";
 import { useRoute } from "./navigation";
 import { useI18n } from "./preferences";
-import { Projects, ProjectView } from "./projects";
+import { Projects, ConversationView } from "./projects";
 import { ApplicationShell } from "./shell";
 import { Failure, Loading } from "./ui";
-import { ShortChats } from "./short-chats";
+import { NewChat } from "./short-chats";
 import { OfficePreviews } from "./office-preview";
 import { RustView } from "./rust-view";
 
@@ -69,14 +69,18 @@ export default function App() {
       <ApplicationShell key={userId}>
         <OfficePreviews scope={`${page}/${projectId}`}>
           <Failure message={error} onRetry={() => api.refresh()} />
-          {page === "projects" &&
-            (projectId ? (
-              <ProjectView key={projectId} projectId={projectId} />
-            ) : (
-              <Projects />
-            ))}
-          {page === "chats" && (
-            <ShortChats chatId={projectId} persistDraft={!home} />
+          {page === "projects" && !projectId && <Projects />}
+          {page === "chats" && !projectId && (
+            <NewChat key={home ? "home" : "draft"} persistDraft={!home} />
+          )}
+          {(page === "chats" || page === "projects") && projectId && (
+            <ConversationView
+              key={page + "/" + projectId}
+              legacy={page === "projects" ? projectId : ""}
+              agentId={
+                page === "chats" ? projectId : (params.get("agent") ?? "")
+              }
+            />
           )}
           {page === "usage" &&
             (admin ? (

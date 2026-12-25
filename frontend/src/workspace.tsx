@@ -5,9 +5,9 @@ import { AgentControls } from "./agent-controls";
 import { AgentView } from "./agent-view";
 import {
   bootstrapTranscript,
-  type ConversationBootstrap,
+  type ConversationSnapshot,
 } from "./conversation-bootstrap";
-import type { Agent, Project } from "./generated";
+import type { Project } from "./generated";
 import { setRouteParameter, useRoute } from "./navigation";
 import { useI18n } from "./preferences";
 import { Empty, useAction } from "./ui";
@@ -17,7 +17,6 @@ import { SidebarToggle } from "./shell";
 
 export function Workspace({
   project,
-  agents,
   onProjectDialog,
   bootstrap,
   focusAgentId,
@@ -25,9 +24,8 @@ export function Workspace({
   readOnly = false,
 }: {
   project: Project;
-  agents: Agent[];
   onProjectDialog: (view: string) => void;
-  bootstrap: ConversationBootstrap;
+  bootstrap: ConversationSnapshot;
   focusAgentId: string;
   onFocusAgent: (id: string) => void;
   readOnly?: boolean;
@@ -37,11 +35,20 @@ export function Workspace({
   const admin = useSessionUser()?.role === "admin";
   const action = useAction();
   const [terminalOpen, setTerminalOpen] = useState(false);
-  const { params } = useRoute();
+  const { page, params } = useRoute();
+  const selectedChat = bootstrap.agent;
+  const agents =
+    selectedChat && !bootstrap.related.some((a) => a.id === selectedChat.id)
+      ? [selectedChat, ...bootstrap.related]
+      : bootstrap.related;
   const selected = params.get("agent") ?? "";
   // Each agent remounts its history and draft. Restore keyboard focus when the
   // newly selected session has loaded and its compact switcher is available.
   const setSelected = (id: string) => {
+    if (page === "chats") {
+      location.hash = "#/chats/" + encodeURIComponent(id);
+      return;
+    }
     onFocusAgent(id);
     setRouteParameter("agent", id);
   };
@@ -87,7 +94,7 @@ export function Workspace({
 
   return (
     <div className="min-w-0">
-      {!mainAgents.length ? (
+      {!mainAgents.length && !data ? (
         <div>
           <AgentControls
             project={project}

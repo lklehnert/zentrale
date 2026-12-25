@@ -1,8 +1,10 @@
 package webapi
 
 import (
+	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 
 	"github.com/graphql-go/graphql"
 	"github.com/lklehnert/zentrale/domain"
@@ -32,33 +34,105 @@ func (builder *schemaBuilder) conversationDirectoryField() *graphql.Field {
 	}
 }
 
-// Only disclose the caller's own permission for this conversation.
+// All addresses select the transcript first. The optional switches for a
+// shared disk are an independent projection, never the source of the ID.
 func (builder *schemaBuilder) conversationField(queries graphql.Fields) *graphql.Field {
 	server := builder.server
 	fields := graphql.Fields{
 		"permission":    {Type: graphql.NewNonNull(graphql.String)},
 		"archived":      {Type: graphql.NewNonNull(graphql.Boolean)},
 		"workspaceName": {Type: graphql.NewNonNull(graphql.String)},
+		"workspace":     {Type: builder.output(reflect.TypeFor[domain.Project]())},
+		"related":       {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Agent]()))))},
+		"machineName":   {Type: graphql.String},
+		"sandboxMode":   {Type: graphql.String},
+		"sandboxStatus": {Type: builder.output(reflect.TypeFor[domain.SandboxStatus]())},
+		"modelDefaults": {Type: queries["modelDefaults"].Type, Resolve: func(p graphql.ResolveParams) (any, error) {
+			workspace, _ := p.Source.(map[string]any)["workspace"].(map[string]any)
+			if workspace == nil || workspace["_deleting"] == true {
+				return nil, nil
+			}
+			p.Args = map[string]any{"projectId": workspace["id"]}
+			return queries["modelDefaults"].Resolve(p)
+		}},
 	}
 	builder.addTranscriptFields(queries, fields)
 	return &graphql.Field{
 		Type: graphql.NewObject(graphql.ObjectConfig{Name: "Conversation", Fields: fields}),
 		Args: graphql.FieldConfigArgument{
-			"id":     {Type: graphql.NewNonNull(graphql.String)},
+			"id":     {Type: graphql.String, DefaultValue: ""},
 			"legacy": {Type: graphql.String, DefaultValue: ""},
 		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			legacy, _ := params.Args["legacy"].(string)
-			agent, access, err := server.Store.ConversationHeader(state(params.Context).user.ID, params.Args["id"].(string), legacy)
-			if err != nil {
-				return nil, errProjectUnavailable
-			}
-			row := mapOf(agent)
-			result := map[string]any{"agentId": agent.ID, "agent": row, "permission": access.Permission, "archived": access.Archived, "workspaceName": access.WorkspaceName}
-			server.applyLiveAgentStatus(row)
-			return result, nil
-		}),
+		Resolve: authenticated(server.openConversation),
 	}
+}
+
+func (server *Server) openConversation(p graphql.ResolveParams) (any, error) {
+	id, _ := p.Args["id"].(string)
+	legacy, _ := p.Args["legacy"].(string)
+	user := state(p.Context).user
+	selection := requestedResourceFields(p.Info, false)
+	wants := func(field string) bool { return slices.Contains(selection, field) }
+	var workspace *domain.Project
+	if wants("workspace") || wants("related") || wants("modelDefaults") || wants("machineName") || wants("sandboxMode") || wants("sandboxStatus") {
+		workspace = new(domain.Project)
+	}
+	agent, access, err := server.Store.OpenConversation(user.ID, id, legacy, workspace)
+	result := map[string]any{"agentId": "", "permission": access.Permission, "archived": access.Archived, "workspaceName": access.WorkspaceName, "related": []any{}}
+	if err != nil {
+		// A saved workspace may be empty or undergoing removal. Its owner
+		// still needs progress and recovery controls, never a fallback chat.
+		if legacy != "" && errors.Is(err, sql.ErrNoRows) {
+			if wants("workspace") {
+				row, deleting, e := server.visibleProject(user, legacy)
+				if e != nil {
+					return nil, e
+				}
+				if deleting || id == "" {
+					result["workspace"], result["permission"] = row, row["permission"]
+					result["archived"], result["workspaceName"] = row["archived"] == true, row["name"]
+					if row["name"] == nil {
+						result["workspaceName"] = ""
+					}
+					return result, nil
+				}
+			}
+			if id != "" {
+				return nil, unavailable("agent does not belong to project")
+			}
+		}
+		return nil, errProjectUnavailable
+	}
+	row := mapOf(agent)
+	server.applyLiveAgentStatus(row)
+	result["agentId"], result["agent"] = agent.ID, row
+	if workspace == nil || workspace.ID == "" {
+		return result, nil
+	}
+	shared := mapOf(workspace)
+	shared["permission"] = access.Permission
+	result["workspace"] = shared
+	if wants("related") {
+		rows, err := server.Store.UserConversations(user.ID, workspace.ID, 500, 0, []string{
+			"id", "name", "role", "status", "parentId", "approverId", "projectId", "providerId", "modelId", "machineId", "error", "contextStart",
+		}, nil)
+		if err != nil {
+			return nil, err
+		}
+		server.applyLiveAgentStatus(rows...)
+		result["related"] = rows
+	}
+	if wants("sandboxStatus") {
+		if status := server.Engine.SandboxStatus(agent.MachineID); status != nil {
+			result["sandboxStatus"] = mapOf(*status)
+		}
+	}
+	if agent.MachineID != "" && (wants("machineName") || wants("sandboxMode")) {
+		var machine map[string]any
+		_ = server.Store.LoadFields("machine", agent.MachineID, &machine, []string{"name", "sandbox"})
+		result["machineName"], result["sandboxMode"] = machine["name"], machine["sandbox"]
+	}
+	return result, nil
 }
 
 func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields) {
@@ -68,7 +142,7 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 		"messages": "recentMessages", "goal": "goal", "agentInputs": "agentInputs",
 		"agentRunState": "agentRunState", "conversationModels": "conversationModels",
 	} {
-		// Both parents select the agent through ConversationHeader. Bind
+		// The parent selects the agent through OpenConversation. Bind
 		// the reader before the standalone fields gain their own access
 		// guards. Nested arguments always come from the verified parent.
 		root := queries[original]
@@ -126,83 +200,6 @@ func (builder *schemaBuilder) addTranscriptFields(queries, fields graphql.Fields
 				}
 			}
 		},
-	}
-}
-
-// conversationBootstrapField combines project selection and compact transcript
-// loading into one authenticated request. Explicit agent selections must belong
-// to the requested project before any nested transcript resolver is invoked.
-func (builder *schemaBuilder) conversationBootstrapField(queries graphql.Fields) *graphql.Field {
-	server := builder.server
-	fields := graphql.Fields{
-		"project":       {Type: graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Project]()))},
-		"agents":        {Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(builder.output(reflect.TypeFor[domain.Agent]()))))},
-		"machineName":   {Type: graphql.NewNonNull(graphql.String)},
-		"sandboxMode":   {Type: graphql.NewNonNull(graphql.String)},
-		"sandboxStatus": {Type: builder.output(reflect.TypeFor[domain.SandboxStatus]())},
-	}
-	builder.addTranscriptFields(queries, fields)
-	fields["modelDefaults"] = &graphql.Field{Type: queries["modelDefaults"].Type, Resolve: func(params graphql.ResolveParams) (any, error) {
-		params.Args = map[string]any{"projectId": params.Source.(map[string]any)["projectId"]}
-		return queries["modelDefaults"].Resolve(params)
-	}}
-	return &graphql.Field{
-		Type: graphql.NewObject(graphql.ObjectConfig{Name: "ConversationBootstrap", Fields: fields}),
-		Args: graphql.FieldConfigArgument{
-			"projectId": {Type: graphql.NewNonNull(graphql.String)},
-			"agentId":   {Type: graphql.String, DefaultValue: ""},
-		},
-		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
-			projectID := params.Args["projectId"].(string)
-			projectRow, deleting, err := server.visibleProject(state(params.Context).user, projectID)
-			if err != nil {
-				return nil, err
-			}
-			if deleting {
-				return map[string]any{"project": projectRow, "agents": []any{}, "agentId": "", "machineName": "", "sandboxMode": ""}, nil
-			}
-			agentFields := []string{
-				"id", "name", "role", "status", "parentId", "approverId", "projectId",
-				"providerId", "modelId", "machineId", "error", "contextStart",
-			}
-			rows, err := server.Store.UserConversations(state(params.Context).user.ID, projectID, 500, 0, agentFields, nil)
-			if err != nil {
-				return nil, err
-			}
-			server.applyLiveAgentStatus(rows...)
-			id, _ := params.Args["agentId"].(string)
-			if id == "" {
-				for _, row := range rows {
-					if row["role"] == "main" {
-						id, _ = row["id"].(string)
-						break
-					}
-				}
-			}
-			var selected any
-			var sandboxStatus any
-			var machine map[string]any
-			if id != "" {
-				agent, _, err := server.Store.ConversationHeader(state(params.Context).user.ID, id, projectID)
-				if err != nil || agent.ProjectID == "" {
-					return nil, errors.New("agent does not belong to project")
-				}
-				row := mapOf(agent)
-				server.applyLiveAgentStatus(row)
-				selected = row
-				if status := server.Engine.SandboxStatus(agent.MachineID); status != nil {
-					sandboxStatus = mapOf(*status)
-				}
-				if agent.MachineID != "" {
-					// Metadata only: never contact a host or enumerate providers.
-					_ = server.Store.LoadFields("machine", agent.MachineID, &machine, []string{"name", "sandbox"})
-				}
-			}
-			name, _ := machine["name"].(string)
-			mode, _ := machine["sandbox"].(string)
-			return map[string]any{"project": projectRow, "projectId": projectID, "agents": rows, "agent": selected,
-				"agentId": id, "machineName": name, "sandboxMode": mode, "sandboxStatus": sandboxStatus}, nil
-		}),
 	}
 }
 

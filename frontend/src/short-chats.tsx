@@ -5,8 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { ActionsMenu, type MenuAction } from "./actions-menu";
 import { ConversationFiles } from "./workspace-files";
 import { AgentComposer } from "./agent-composer";
-import { type Transcript, transcriptFields } from "./agent-transcript";
-import { AgentView } from "./agent-view";
 import { useAPI, useQuery } from "./api";
 import { MoreButton } from "./batches";
 import { ChatModelSelect, chatModelFields } from "./chat-model-select";
@@ -19,7 +17,7 @@ import { useI18n } from "./preferences";
 import { RustDialog } from "./rust-dialog";
 import { ChatHeader } from "./chat-header";
 import { ContextDetails } from "./context-window";
-import { Failure, Inspect, Loading, useAction } from "./ui";
+import { Failure, Inspect, useAction } from "./ui";
 
 type Chat = { id: string; name: string; status: string };
 const chatPageSize = 20;
@@ -29,24 +27,7 @@ function chatHref(id: string) {
   return `${newChatHref}/${encodeURIComponent(id)}`;
 }
 
-export function ShortChats({
-  chatId,
-  persistDraft,
-}: {
-  chatId: string;
-  persistDraft: boolean;
-}) {
-  return chatId ? (
-    <ShortChat key={chatId} chatId={chatId} />
-  ) : (
-    <NewShortChat
-      key={persistDraft ? "draft" : "home"}
-      persistDraft={persistDraft}
-    />
-  );
-}
-
-function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
+export function NewChat({ persistDraft }: { persistDraft: boolean }) {
   const { t } = useI18n();
   const [temporary, setTemporary] = useState(false);
   const closePrivate = useCallback(() => setTemporary(false), []);
@@ -191,36 +172,6 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
           }}
         />
       </ConversationFiles>
-    </section>
-  );
-}
-
-function ShortChat({ chatId }: { chatId: string }) {
-  const { t } = useI18n();
-  const api = useAPI();
-  const { data, error } = useQuery<{
-    conversation: Transcript & { permission: string; archived: boolean };
-  }>(
-    `query($id:String!){conversation(id:$id){permission archived ${transcriptFields} }}`,
-    { id: chatId },
-  );
-  const chat = data?.conversation;
-  if (chat?.agent?.id === chatId && !error) {
-    const readOnly =
-      chat.archived || !["owner", "editor"].includes(chat.permission);
-    return <AgentView data={chat} readOnly={readOnly} />;
-  }
-
-  return (
-    <section>
-      <ChatHeader
-        title={<h1 className="text-lg font-medium">{t("Regulärer Chat")}</h1>}
-      />
-      {error ? (
-        <Failure message={error} onRetry={() => api.refresh()} />
-      ) : (
-        <Loading />
-      )}
     </section>
   );
 }

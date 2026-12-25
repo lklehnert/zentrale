@@ -186,6 +186,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   IDs independently of the chosen effort. The reviewer can use
   a different model from the same connection or follow the main model
   with low effort.
+  Both clients use a single conversation query. The server selects a
+  default agent by indexed lookup, independently of any sidebar limit.
+  A transcript grant alone never returns the shared disk configuration,
+  model defaults, sandbox metadata or list of other agents.
   The GPUI route is `#/chats/<agent-id>`. Old project links resolve to the
   same URL after access checks. Access to an imported working directory
   depends on the conversation grants on that disk. Owners can edit or move

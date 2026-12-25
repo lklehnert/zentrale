@@ -6,7 +6,6 @@ export function isTranscriptQuery(query: string) {
   return (
     query.includes("conversation(id:") ||
     query.includes("recentMessages") ||
-    query.includes("conversationBootstrap(") ||
     query.includes("usageSummary(")
   );
 }
@@ -24,19 +23,7 @@ export function bootstrapData(
   navigation: { project?: unknown; agents?: unknown[] } = {},
 ) {
   const core = data as Record<string, unknown>;
-  if (query.includes("conversation(id:")) {
-    return {
-      conversation: {
-        permission: "owner",
-        archived: false,
-        questions: [],
-        jobs: [],
-        messages: [],
-        ...core,
-      },
-    };
-  }
-  if (!query.includes("conversationBootstrap(")) {
+  if (!query.includes("conversation(id:")) {
     if (query.includes("usageSummary(") && !query.includes("recentMessages")) {
       return {
         usageSummary: core.usageSummary,
@@ -44,10 +31,16 @@ export function bootstrapData(
     }
     return data;
   }
+  const legacy = Boolean(
+    (core.agent as { projectId?: string } | undefined)?.projectId ||
+    navigation.project,
+  );
   return {
-    conversationBootstrap: {
-      project: navigation.project ?? project,
-      agents: navigation.agents ?? agents,
+    conversation: {
+      workspace: legacy ? (navigation.project ?? project) : null,
+      related: legacy ? (navigation.agents ?? agents) : [],
+      permission: core.permission ?? "owner",
+      archived: core.archived ?? false,
       agent: core.agent ?? null,
       messages: core.messages ?? [],
       goal: core.goal ?? null,

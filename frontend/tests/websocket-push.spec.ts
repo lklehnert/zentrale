@@ -9,7 +9,7 @@ test("live subscriptions accept unsolicited server pushes without HTTP or WS pol
   const frames: { type: string; requestId: string; query?: string }[] = [];
   let httpReads = 0;
   const snapshot = (content: string) =>
-    bootstrapData("conversationBootstrap(", {
+    bootstrapData("conversation(id:", {
       ...transcript,
       messages: [
         {
@@ -27,7 +27,7 @@ test("live subscriptions accept unsolicited server pushes without HTTP or WS pol
     const { query } = route.request().postDataJSON();
     await route.fulfill({
       json: {
-        data: query.includes("conversationBootstrap(")
+        data: query.includes("conversation(id:")
           ? snapshot("Initial push fixture")
           : /\bstatus\s*\{/.test(query)
             ? {
@@ -55,14 +55,13 @@ test("live subscriptions accept unsolicited server pushes without HTTP or WS pol
         frames.filter(
           (frame) =>
             frame.type === "subscribe" &&
-            frame.query?.includes("conversationBootstrap("),
+            frame.query?.includes("conversation(id:"),
         ).length,
     )
     .toBe(1);
   const id = frames.find(
     (frame) =>
-      frame.type === "subscribe" &&
-      frame.query?.includes("conversationBootstrap("),
+      frame.type === "subscribe" && frame.query?.includes("conversation(id:"),
   )!.requestId;
   const before = httpReads;
   const subscriptions = frames.filter(
@@ -94,6 +93,24 @@ test("live subscriptions accept unsolicited server pushes without HTTP or WS pol
   );
   expect(frames.filter((frame) => frame.type === "query")).toHaveLength(0);
   expect(httpReads).toBe(before);
+  socket!.send(
+    JSON.stringify({
+      type: "query_result",
+      requestId: id,
+      result: {
+        errors: [
+          {
+            message: "Access removed",
+            extensions: { code: "RESOURCE_UNAVAILABLE" },
+          },
+        ],
+      },
+    }),
+  );
+  await expect(page.getByText("Access removed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Unsolicited server update", { exact: true }),
+  ).toHaveCount(0);
   await page.evaluate(() => {
     location.hash = "#/projects";
   });

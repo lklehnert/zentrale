@@ -160,7 +160,7 @@ test("wterm stays responsive while hidden conversation pushes are suspended and 
   let bootstrapReads = 0;
   await page.route("**/graphql", (route) => {
     const query = route.request().postDataJSON().query;
-    if (query.includes("conversationBootstrap")) bootstrapReads++;
+    if (query.includes("conversation(id:")) bootstrapReads++;
     return route.fulfill({
       json: { data: resolve(route.request().postDataJSON().query) },
     });
@@ -193,8 +193,7 @@ test("wterm stays responsive while hidden conversation pushes are suspended and 
   const bootstrapSubscription = push.frames
     .filter(
       (frame) =>
-        frame.type === "subscribe" &&
-        frame.query.includes("conversationBootstrap"),
+        frame.type === "subscribe" && frame.query.includes("conversation(id:"),
     )
     .at(-1)!;
   const initialSubscriptions = push.frames.filter(

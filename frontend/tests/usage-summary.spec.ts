@@ -66,7 +66,7 @@ test("usage shows reported cache counts separately from missing measurements", a
       });
     }
     if (isTranscriptQuery(query)) {
-      if (!query.includes("conversationBootstrap(")) {
+      if (!query.includes("conversation(id:")) {
         expect(query).toContain("cacheInputTokens");
         expect(query).toContain("unknownTokenCounts");
       }
