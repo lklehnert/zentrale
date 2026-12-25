@@ -1,6 +1,6 @@
 //! OAuth client secrets and personal tokens belong only to their own form.
 //! Switching methods replaces the form and drops the unsaved credential.
-use super::{Form, forms, git};
+use super::{Form, forms, login};
 use crate::browser::label;
 use forms::{append, element, load, text};
 use serde_json::{Value, json};
@@ -99,7 +99,7 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
     let configured = account["oauthConfigured"] == true;
     let login = &account["login"];
     let pending = !text(login, "id").is_empty();
-    let redirect = git::callback();
+    let redirect = login::callback();
     let callback = redirect.clone();
     let start = Form::button(
         &form.controls,
@@ -119,6 +119,25 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
     );
     start.set_disabled(!configured);
     if pending {
+        let current = login["id"].clone();
+        if !configure {
+            crate::watch::subscribe(
+                STATUS,
+                json!({}),
+                move |result| {
+                    if let Some(reason) = result["errors"][0]["message"].as_str() {
+                        element("problem").set_text_content(Some(reason));
+                    } else if let next = &result["data"]["huggingFaceConnection"]
+                        && next.is_object()
+                        && next["login"]["id"] != current
+                    {
+                        forms::close();
+                        show(next, true, false);
+                    }
+                },
+                || {},
+            );
+        }
         let id = login["id"].clone();
         form = form
             .link(

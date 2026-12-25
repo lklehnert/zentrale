@@ -3,11 +3,13 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { useAPI } from "./api";
 import { createPortal } from "react-dom";
-import type { Project, User } from "./generated";
+import type { GitConnection, Project, User } from "./generated";
 import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
 type Dialog =
+  | { mode: "provider-login"; value: { id: string } }
+  | { mode: "git-connect" | "git-configure"; value: GitConnection }
   | { mode: "conversation"; value: { agentId: string; projectId?: string } }
   | { mode: "archive" | "share"; value: Project }
   | { mode: "user" | "grants"; value: User }
@@ -38,6 +40,13 @@ export function RustDialog({
   const api = useAPI();
   // Background updates must not reset a form while it is being edited.
   const [initial] = useState(() => JSON.stringify(value ?? {}));
+  // A menu item disappears while the asynchronous form loads. Keep its
+  // trigger so keyboard focus survives that transition on fast loads too.
+  const [trigger] = useState(() =>
+    document.activeElement
+      ?.closest('[role="menu"]')
+      ?.getAttribute("aria-labelledby"),
+  );
   const panel = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState("");
   useLayoutEffect(() => {
@@ -46,7 +55,22 @@ export function RustDialog({
     void loadRust()
       .then((rust) => {
         if (!active || !panel.current) return;
-        rust.open_panel(mode, initial);
+        let unsubscribe: (() => void) | undefined;
+        rust.open_panel(mode, initial, (message: string) => {
+          unsubscribe?.();
+          unsubscribe = undefined;
+          const { type, requestId, query, variables } = JSON.parse(message);
+          if (type !== "subscribe" || !active) return;
+          const deliver = (result: unknown) => {
+            if (active) rust.panel_reply(JSON.stringify({ requestId, result }));
+          };
+          unsubscribe = api.watch(
+            query,
+            variables,
+            (data) => deliver({ data }),
+            (error) => deliver({ errors: [{ message: error.message }] }),
+          );
+        });
         close = rust.close_panel;
       })
       .catch((err) => {
@@ -56,7 +80,7 @@ export function RustDialog({
       active = false;
       close?.();
     };
-  }, [initial, mode]);
+  }, [api, initial, mode]);
 
   return error ? (
     <Inspect
@@ -71,12 +95,18 @@ export function RustDialog({
         <link rel="stylesheet" href="/app/panel.css" />
         <dialog
           id="panel"
+          data-slot="modal-dialog"
+          data-react-aria-top-layer="true"
           ref={panel}
           aria-labelledby="heading"
+          onSubmit={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
           onClose={(event) => {
             const dialog = event.currentTarget;
             if (dialog.open || dialog.hasAttribute("data-loading")) return;
             if (dialog.returnValue === "saved") api.invalidateQueries();
+            if (trigger)
+              document.getElementById(trigger)?.focus({ preventScroll: true });
             onClose();
           }}
         />

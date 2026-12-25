@@ -434,6 +434,37 @@ for (const locale of ["de", "en"]) {
   });
 }
 
+test("another tab finishing sign-in retires the pending authorization link", async ({
+  page,
+}) => {
+  const { state, section, push } = await connectionFixture(page);
+  state.connection.oauthConfigured = true;
+  state.connection.oauthClientId = "local-client";
+  state.connection.login = {
+    id: "login-in-other-tab",
+    authorizationUrl: "https://huggingface.co/oauth/authorize?state=pending",
+    expiresAt: "2099-01-01T00:00:00Z",
+  };
+  await push.push();
+  const dialog = await openConnection(page, section, "de", "oauth");
+  const link = dialog.getByRole("link", {
+    name: "Hugging-Face-Anmeldung öffnen",
+  });
+  await expect(link).toBeVisible();
+  state.connection = {
+    ...state.connection,
+    connected: true,
+    userName: "linked-account",
+    authMode: "oauth",
+    login: { id: "", authorizationUrl: "", expiresAt: "" },
+  };
+  await push.push();
+  await expect(link).toHaveCount(0);
+  await expect(dialog).toContainText("linked-account");
+  expect(state.begins).toEqual([]);
+  expect(state.ends).toEqual([]);
+});
+
 test("Hugging Face setup stays compact and its modal fits mobile screens", async ({
   page,
 }) => {

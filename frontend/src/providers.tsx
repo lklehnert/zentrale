@@ -22,7 +22,7 @@ import {
   isHostedProvider,
   loginLabels,
 } from "./provider-editor";
-import { ProviderSignIn } from "./provider-login";
+import { RustDialog } from "./rust-dialog";
 import { useI18n } from "./preferences";
 import { Empty, Failure, Title } from "./ui";
 import { Icon } from "./icons";
@@ -316,8 +316,9 @@ export function Providers({ personal = false }: { personal?: boolean }) {
         />
       )}
       {signingIn && (
-        <ProviderSignIn
-          provider={signingIn}
+        <RustDialog
+          mode="provider-login"
+          value={{ id: signingIn.id }}
           onClose={() => setSigningIn(null)}
         />
       )}

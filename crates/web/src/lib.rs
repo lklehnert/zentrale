@@ -15,6 +15,8 @@ mod private;
 #[cfg(any(target_arch = "wasm32", test))]
 mod terminal;
 #[cfg(target_arch = "wasm32")]
+mod watch;
+#[cfg(target_arch = "wasm32")]
 mod workspace;
 
 #[cfg(target_arch = "wasm32")]

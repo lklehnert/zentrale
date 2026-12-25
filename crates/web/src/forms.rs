@@ -33,8 +33,12 @@ pub use zentrale_transcript::dom::{append, rows, text};
 // a private socket that was closed without a change of URL.
 thread_local! { static DISMISSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 
-#[wasm_bindgen::prelude::wasm_bindgen(js_name = close_panel)]
+pub fn generation() -> u64 {
+    DISMISSED.get()
+}
+
 pub fn close() {
+    crate::watch::close();
     DISMISSED.set(DISMISSED.get().wrapping_add(1));
     let _ = panel().remove_attribute("data-loading");
     panel().close();
@@ -592,7 +596,14 @@ impl Form {
                         close();
                         done(data)
                     }
-                    Err(error) => element("problem").set_text_content(Some(&error)),
+                    Err(error) => {
+                        element("problem").set_text_content(Some(&error));
+                        if let Ok(Some(field)) =
+                            element("controls").query_selector("[aria-invalid=true]")
+                        {
+                            let _ = field.unchecked_into::<web_sys::HtmlElement>().focus();
+                        }
+                    }
                 }
             });
         });

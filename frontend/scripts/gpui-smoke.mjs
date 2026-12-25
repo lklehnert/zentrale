@@ -827,7 +827,7 @@ try {
     .locator("[name=selection]")
     .selectOption({ label: "Forgejo hinzufügen" });
   await heading("Git-Verbindung einrichten");
-  await expect(page.getByText(/weitreichenden Zugriff/)).toBeVisible();
+  await expect(page.getByText(/breiten Account-Zugriff/)).toBeVisible();
   await field("name").fill("Testkonto");
   await field("baseUrl").fill("https://git.example.test");
   await field("clientId").fill("fixture-id");
@@ -841,6 +841,39 @@ try {
     configured: true,
     clientId: "fixture-id",
   });
+  // Forgejo creates a local PKCE transaction. Never follow the external
+  // link. Cancel from a second client and require the live subscription
+  // to retire the link without a manual check or a second HTTP request.
+  await command("/add-repo");
+  await page.getByRole("button", { name: "Git-Konto durchsuchen" }).click();
+  await page
+    .getByRole("button", { name: "Git-Verbindungen verwalten" })
+    .click();
+  await page
+    .locator("[name=selection]")
+    .selectOption({ label: "Testkonto · https://git.example.test" });
+  await heading("Testkonto · https://git.example.test");
+  const started = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/graphql") &&
+      r.request().postData()?.includes("beginGitLogin("),
+  );
+  await heading("Git verbinden");
+  const exchange = await started;
+  const { connectionId } = exchange.request().postDataJSON().variables;
+  const loginId = (await exchange.json()).data.beginGitLogin.id;
+  const authLink = page.getByRole("link", { name: /Anmeldeseite öffnen/ });
+  await expect(authLink).toHaveAttribute(
+    "href",
+    /^https:\/\/git\.example\.test\/login\/oauth\/authorize\?/,
+  );
+  await graphql(
+    "mutation($account:String!,$id:String!){cancelGitLogin(connectionId:$account,loginId:$id)}",
+    { account: connectionId, id: loginId },
+  );
+  await expect(page.getByRole("alert")).toContainText("Git login cancelled");
+  await expect(authLink).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.route("**/graphql", gitQuery);
   await gitSelection("regular");
   await page.locator("[name=writable]").check();

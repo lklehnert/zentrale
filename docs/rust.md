@@ -39,6 +39,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   Hugging Face with a token or an OAuth app. Both clients use the same Rust
   form. Switching methods discards unfinished credentials. Dataset uploads
   require a separate opt-in and a fresh sign-in.
+  Git and model accounts share the same device, OAuth and code prompt.
+  Each open sign-in watches one query on the existing socket. Reconnects
+  resume the watch without starting another login. Closing a pending
+  attempt cancels it, even if its ID arrives after the dialog closed.
 
 - In both chat types, `/add-repo` accepts an address or searches a linked
   GitHub, GitLab, Gitea or Forgejo account. Browsing uses the user's account.

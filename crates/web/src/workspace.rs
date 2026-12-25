@@ -6,6 +6,7 @@ mod export;
 mod files;
 mod git;
 mod huggingface;
+mod login;
 mod machines;
 mod models;
 pub(super) mod private_chat;
@@ -102,6 +103,7 @@ impl Workspace {
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
             Event::Route => {
+                forms::close();
                 if let Some(dialog) = crate::browser::window()
                     .document()
                     .unwrap()
@@ -146,6 +148,9 @@ impl Workspace {
                 let mut event: Value = serde_json::from_str(&raw)?;
                 match event["type"].as_str().unwrap_or("") {
                     "query_result" => {
+                        if crate::watch::receive(&mut event) {
+                            return Ok(());
+                        }
                         let index = event["requestId"] == "index";
                         if !index
                             && event["requestId"].as_str().and_then(|s| s.parse().ok())
@@ -1184,10 +1189,15 @@ impl Render for Workspace {
 
 // The classic shell hosts the same dialog until its remaining pages move.
 #[wasm_bindgen]
-pub fn open_panel(mode: &str, data: &str) -> Result<(), JsValue> {
+pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Result<(), JsValue> {
     let value: Value = serde_json::from_str(data).map_err(|_| "Invalid dialog data")?;
     forms::mount();
+    crate::watch::connect(move |frame| {
+        let _ = send.call1(&JsValue::NULL, &frame.to_string().into());
+    });
     match mode {
+        "provider-login" => login::provider(value["id"].clone()),
+        "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
         "share" => sharing::members(forms::text(&value, "id").into()),
         "archive" => sharing::archive(
             forms::text(&value, "id"),

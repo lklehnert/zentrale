@@ -265,6 +265,15 @@ impl Browser {
 
     pub fn connected(&mut self) {
         self.backoff = 1000;
+        if let Some(socket) = self.socket.clone() {
+            crate::watch::connect(move |frame| {
+                if socket.ready_state() == WebSocket::OPEN
+                    && socket.send_with_str(&frame.to_string()).is_err()
+                {
+                    let _ = socket.close();
+                }
+            });
+        }
     }
 
     pub fn reconnect(&mut self, account: Value) {

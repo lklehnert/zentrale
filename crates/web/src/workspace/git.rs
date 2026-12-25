@@ -1,7 +1,7 @@
 //! Git accounts supply a list of addresses. Checkout and push always use
 //! the conversation's own key, never the OAuth account of the person browsing.
 use super::*;
-use crate::browser::window;
+use crate::browser::label as tr;
 use forms::{load, rows, text};
 
 const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable:Boolean!){
@@ -245,13 +245,15 @@ pub(super) fn settings() {
             options,
             |account| {
                 if account["configured"] != true {
-                    configure(account);
+                    connect(account, true);
                     return;
                 }
                 let id = account["id"].clone();
                 let mut form = Form::new(&label(&account), "Anmelden", "", json!({}))
                     .note(rights(text(&account, "kind")))
-                    .secondary("Einstellungen ändern", move || configure(account.clone()));
+                    .secondary("Einstellungen ändern", move || {
+                        connect(account.clone(), true)
+                    });
                 if !id.is_null() {
                     let key = id.clone();
                     form = form.secondary("Verbindung trennen", move || {
@@ -264,7 +266,7 @@ pub(super) fn settings() {
                         .save();
                     });
                 }
-                form.show(move |_| login(id.clone()))
+                form.show(move |_| login::git(id.clone()))
             },
         );
     })
@@ -272,76 +274,100 @@ pub(super) fn settings() {
 
 fn rights(kind: &str) -> &'static str {
     match kind {
-        "forgejo" => {
-            "Die Anmeldung bei Forgejo gewährt der Zentrale weitreichenden Zugriff auf dein Konto."
-        }
-        "gitea" => {
-            "Die Zentrale kann dein Profil lesen und Repositories sowie Organisationen bearbeiten."
-        }
-        "gitlab" => {
-            "Aktiviere die Geräteanmeldung und die Berechtigung api in deiner OAuth-App für GitLab."
-        }
-        _ => {
-            "Aktiviere die Geräteanmeldung in deiner OAuth-App für GitHub. Die Zentrale kann Repositories erstellen und Deploy-Keys verwalten."
-        }
+        "forgejo" => tr(
+            "Die Anmeldung gewährt breiten Account-Zugriff. Forgejo schränkt OAuth-Tokens nicht über Scopes ein. Agenten erhalten nur Repository-Schlüssel.",
+            "Sign-in grants broad account access. Forgejo does not limit OAuth tokens by scope. Agents receive only repository keys.",
+        ),
+        "gitea" => tr(
+            "Ab Gitea 1.23 kann die Zentrale dein Profil lesen und Repositories sowie Organisationen bearbeiten, etwa für Deploy-Keys.",
+            "With Gitea 1.23 or later Zentrale can read your profile and manage repositories and organizations, including deploy keys.",
+        ),
+        "gitlab" => tr(
+            "Aktiviere die Geräteanmeldung und die Berechtigung api in deiner OAuth-App für GitLab.",
+            "Enable the device flow and the api permission in your GitLab OAuth app.",
+        ),
+        _ => tr(
+            "Aktiviere die Geräteanmeldung in deiner OAuth-App für GitHub. Die Zentrale kann Repositories erstellen und Deploy-Keys verwalten.",
+            "Enable the device flow in your GitHub OAuth app. Zentrale can create repositories and manage deploy keys.",
+        ),
     }
 }
 
-fn configure(account: Value) {
+pub(super) fn connect(account: Value, configure: bool) {
+    if !configure && account["configured"] == true {
+        login::git(account["id"].clone());
+        return;
+    }
     let kind = text(&account, "kind");
     let forge = matches!(kind, "gitea" | "forgejo");
+    let base = text(&account, "baseUrl");
     let mut form = Form::new(
-        "Git-Verbindung einrichten",
-        "Speichern",
+        tr("Git-Verbindung einrichten", "Configure Git connection"),
+        if configure {
+            tr("Speichern", "Save")
+        } else {
+            tr("Weiter zur Anmeldung", "Continue to sign in")
+        },
         "mutation($input:GitConnectionConfigInput!){configureGitConnection(input:$input){id}}",
         json!({"input":{"kind":kind,"id":text(&account,"id")}}),
     )
     .note(rights(kind));
     if forge {
         form=form.field("input.name","Name","text",text(&account,"name"))
-            .check("input.privateNetwork","Zugriff auf internes Netzwerk erlauben",account["privateNetwork"]==true)
-            .note("Registriere eine OAuth-App mit PKCE (S256). Erlaube den Zugriff aufs interne Netzwerk nur für vertrauenswürdige Server.")
-            .readonly("Rücksprungadresse",&callback());
+            .check("input.privateNetwork",tr("Verbindungen ins private Netzwerk erlauben","Allow connections to the private network"),account["privateNetwork"]==true)
+            .note(tr("Registriere eine OAuth-App mit PKCE (S256). Erlaube den Zugriff aufs interne Netzwerk nur für vertrauenswürdige Server. Link-Local- und Metadaten-Adressen bleiben gesperrt.","Register an OAuth app with PKCE (S256). Allow private network access only for trusted servers. Link-local and metadata addresses remain blocked."))
+            .readonly(tr("OAuth-Callback-Adresse","OAuth callback URL"),&login::callback());
+    } else {
+        let url = if kind == "github" {
+            "https://github.com/settings/developers".to_owned()
+        } else {
+            format!(
+                "{}/-/user_settings/applications",
+                base.trim_end_matches('/')
+            )
+        };
+        form = form.link(tr("OAuth-App registrieren ↗", "Register OAuth app ↗"), &url)
     }
     if kind != "github" {
         form = form
             .field(
                 "input.baseUrl",
-                "Serveradresse",
+                if forge {
+                    tr("Instanz-Adresse", "Instance URL")
+                } else {
+                    tr("GitLab-Adresse", "GitLab URL")
+                },
                 "url",
-                text(&account, "baseUrl"),
+                base,
             )
             .field(
                 "input.clientSecret",
-                "Neues Client-Secret (optional)",
+                tr("Client-Secret (optional)", "Client secret (optional)"),
                 "password?",
                 "",
             )
-            .note("Lass das Feld leer, um ein vorhandenes Secret zu behalten.");
+            .note(tr(
+                "Lass das Feld leer, um ein vorhandenes Secret zu behalten.",
+                "Leave blank to keep an existing secret.",
+            ));
     }
     form.field(
         "input.clientId",
-        "Client-ID",
+        tr("OAuth-App Client-ID", "OAuth app client ID"),
         "text",
         text(&account, "clientId"),
     )
-    .show(|_| {
-        actions::inspect(
-            "Gespeichert",
-            "Wähle die Verbindung und melde dich beim Anbieter an.",
-        )
+    .show(move |data| {
+        if configure {
+            actions::inspect(
+                tr("Gespeichert", "Saved"),
+                tr(
+                    "Wähle die Verbindung und melde dich beim Anbieter an.",
+                    "Choose the connection and sign in with the provider.",
+                ),
+            )
+        } else {
+            login::git(data["configureGitConnection"]["id"].clone());
+        }
     });
-}
-pub(super) fn callback() -> String {
-    format!(
-        "{}/oauth/callback",
-        window().location().origin().unwrap_or_default()
-    )
-}
-fn login(id: Value) {
-    load(
-        "mutation($id:String!,$redirect:String){login:beginGitLogin(connectionId:$id,redirectUri:$redirect){id connectionId method status verificationUrl userCode error}}",
-        json!({"id":id,"redirect":callback()}),
-        providers::login_result,
-    )
 }

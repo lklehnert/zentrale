@@ -1,8 +1,7 @@
+use super::login::provider as sign_in;
 use super::*;
-use crate::browser::{post, window};
 use forms::{load, rows, text};
 use settings::pick;
-use wasm_bindgen_futures::spawn_local;
 use zentrale_engine::provider::hosted;
 use zentrale_engine::provider::{PROFILES, Transport, profile};
 
@@ -214,84 +213,4 @@ fn edit(owner: &str, item: &Value) {
             sign_in(provider["id"].clone())
         }
     });
-}
-
-fn sign_in(id: Value) {
-    let Ok(origin) = window().location().origin() else {
-        return;
-    };
-    load(
-        "mutation($id:String!,$redirect:String){login:beginProviderLogin(providerId:$id,redirectUri:$redirect){id method status verificationUrl userCode error}}",
-        json!({"id":id,"redirect":format!("{origin}/oauth/callback")}),
-        login_result,
-    );
-}
-
-pub(super) fn login_result(data: Value) {
-    let login = &data["login"];
-    match text(login, "status") {
-        "connected" => {
-            actions::inspect("Anbieter", "Anmeldung erfolgreich.");
-            return;
-        }
-        "pending" => (),
-        _ => {
-            let msg = text(login, "error");
-            actions::inspect(
-                "Anmeldung",
-                if msg.is_empty() {
-                    "Die Anmeldung ist abgelaufen oder wurde abgebrochen."
-                } else {
-                    msg
-                },
-            );
-            return;
-        }
-    }
-    let git = login["connectionId"].is_string();
-    let browser = !git && login["method"] == "browser";
-    let query = if git {
-        "query($account:String!,$id:String!){login:gitLogin(connectionId:$account,loginId:$id){id connectionId method status verificationUrl userCode error}}"
-    } else if browser {
-        "mutation($id:String!,$code:String!){login:pollProviderLogin(id:$id,code:$code){id method status verificationUrl userCode error}}"
-    } else {
-        "query($id:String!){login:providerLogin(id:$id){id method status verificationUrl userCode error}}"
-    };
-    let mut args = json!({"id":login["id"]});
-    let cancel = if git {
-        args["account"] = login["connectionId"].clone();
-        "mutation($account:String!,$id:String!){cancelGitLogin(connectionId:$account,loginId:$id)}"
-    } else {
-        "mutation($id:String!){cancelProviderLogin(id:$id)}"
-    };
-    let mut form = Form::new(
-        "Beim Anbieter anmelden",
-        if browser {
-            "Anmelden"
-        } else {
-            "Status prüfen"
-        },
-        query,
-        args.clone(),
-    )
-    .link("Anmeldeseite öffnen ↗", text(login, "verificationUrl"));
-    if browser {
-        form = form.field("code", "Anmeldecode", "password", "")
-    }
-    if !text(login, "userCode").is_empty() {
-        form = form.note(&format!(
-            "Code für die Anmeldung · {}",
-            text(login, "userCode")
-        ))
-    }
-    if !text(login, "error").is_empty() {
-        form = form.note(text(login, "error"))
-    }
-    form.on_dismiss(move || {
-        let vars = args.clone();
-        spawn_local(async move {
-            let _ = post(cancel, vars).await;
-        });
-    })
-    .show(login_result);
 }

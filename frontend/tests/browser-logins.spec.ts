@@ -201,7 +201,9 @@ test("Forgejo instance setup explains broad access and uses browser consent with
     .click();
   const dialog = page.locator('[data-slot="modal-dialog"]:not([data-exiting])');
   await expect(dialog).toContainText("breiten Account-Zugriff");
-  await expect(dialog).toContainText("/oauth/callback");
+  await expect(dialog.getByLabel("OAuth-Callback-Adresse")).toHaveValue(
+    new URL("/oauth/callback", page.url()).href,
+  );
   await dialog.getByLabel("Name", { exact: true }).fill("Company forge");
   await dialog
     .getByLabel("Instanz-Adresse", { exact: true })
