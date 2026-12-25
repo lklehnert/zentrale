@@ -63,9 +63,7 @@ pub(super) fn list(owner: String) {
                 match op.as_str() {
                     Some("login") => sign_in(item["id"].clone()),
                     Some("policy") => policy(item["id"].clone()),
-                    Some("metadata") => {
-                        models::choose(json!({"role":"metadata","providers":[item]}))
-                    }
+                    Some("metadata") => models::browse(&item),
                     Some("disconnect") => Form::new(
                         tr("Verbindung trennen?"),
                         tr("Trennen"),

@@ -13,6 +13,7 @@ mod keys;
 mod legacy;
 mod login;
 mod machines;
+mod menu;
 mod models;
 mod palette;
 pub(super) mod private_chat;

@@ -992,12 +992,52 @@ try {
   await page
     .locator("[name=selection]")
     .selectOption({ label: "Kontextfenster und Preise" });
-  await heading("Modellkatalog");
-  await expect(page.locator("[name=selection] option")).toHaveCount(1);
   await apply.click();
+  const prices = page.getByRole("region", {
+    name: "Sprachmodelle",
+    exact: true,
+  });
+  await expect(prices.getByRole("heading")).toHaveCount(1);
+  await expect(prices.getByText("Kein TEE-Nachweis")).toBeVisible();
+  const catalogActions = prices.getByRole("button", { name: /^Aktionen für / });
+  let testCalls = 0;
+  const testConnection = async (route) => {
+    const { query, variables } = route.request().postDataJSON();
+    if (!query.includes("testProvider(")) return route.fallback();
+    expect(variables).toEqual({
+      providerId: account.id,
+      modelId: "fixture-main",
+    });
+    await route.fulfill({
+      json: { data: { testProvider: ++testCalls === 2 } },
+    });
+  };
+  await page.route("**/graphql", testConnection);
+  for (const status of [
+    "Verbindung fehlgeschlagen",
+    "Verbindung erfolgreich",
+  ]) {
+    await catalogActions.click();
+    await prices.getByRole("menuitem", { name: "Modell testen" }).click();
+    await expect(prices.getByText(status)).toBeVisible();
+  }
+  expect(testCalls).toBe(2);
+  await page.unroute("**/graphql", testConnection);
+  await catalogActions.press("Enter");
+  await expect(
+    prices.getByRole("menuitem", { name: "Modell testen" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    prices.getByRole("menuitem", { name: "Metadaten ergänzen" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
   await field("contextWindow").fill("32768");
   await field("inputPrice").fill("0.00125");
   await field("pricesKnown").check();
+  await save.click();
+  await expect(prices.getByText("0,00125", { exact: true })).toBeVisible();
+  await expect(catalogActions).toBeFocused();
   await submitDialog();
   await graphql("mutation($id:String!){refreshModels(providerId:$id)}", {
     id: account.id,

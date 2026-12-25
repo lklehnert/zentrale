@@ -1100,6 +1100,25 @@ test("model batches preserve results beyond 500 entries and reset on search", as
     dialog.getByRole("button", { name: "Mehr anzeigen", exact: true }),
   ).not.toBeVisible();
 
+  // Editing an earlier page must not leave the live query on page thirteen.
+  const firstModel = dialog.locator('[data-slot="card"]').first();
+  const trigger = await chooseContextAction(
+    page,
+    firstModel,
+    "Metadaten ergänzen",
+  );
+  const metadata = page.getByRole("dialog");
+  await metadata.getByLabel("Kontextfenster (Tokens)").fill("246810");
+  await metadata
+    .getByRole("button", { name: "Speichern", exact: true })
+    .click();
+  await expect(firstModel.getByText(/246[.,]810/)).toBeVisible();
+  await expect(headings).toHaveCount(650);
+  await expect(trigger).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: "Mehr anzeigen", exact: true }),
+  ).toBeHidden();
+
   await dialog.getByLabel("Modelle suchen").fill("0649");
 
   await expect(headings).toHaveCount(1);

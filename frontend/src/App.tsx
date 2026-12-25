@@ -13,7 +13,7 @@ import { ApplicationShell } from "./shell";
 import { Failure, Loading } from "./ui";
 import { ShortChats } from "./short-chats";
 import { OfficePreviews } from "./office-preview";
-import { UsageDashboard } from "./usage-dashboard";
+import { RustView } from "./rust-view";
 
 export default function App() {
   const { t } = useI18n();
@@ -80,7 +80,7 @@ export default function App() {
           )}
           {page === "usage" &&
             (admin ? (
-              <UsageDashboard />
+              <RustView view="UsageDashboard" />
             ) : (
               <Failure message={t("Nur für Administratoren verfügbar.")} />
             ))}

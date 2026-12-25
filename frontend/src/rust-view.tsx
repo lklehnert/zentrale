@@ -6,12 +6,23 @@ import { Failure } from "./ui";
 
 type View = { update(data: string, error: string): void; free(): void };
 
-export function UsageDashboard() {
+type Props = {
+  view: "UsageDashboard" | "ModelBrowser";
+  source?: string;
+  edit?: (model: string) => void;
+};
+
+export function RustView(props: Props) {
   const { locale } = useI18n();
-  return <Report key={locale} />;
+  return (
+    <LiveView
+      key={JSON.stringify([props.view, props.source, locale])}
+      {...props}
+    />
+  );
 }
 
-function Report() {
+function LiveView({ view: component, source, edit }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const view = useRef<View | null>(null);
   const [request, setRequest] = useState({ query: "", variables: {} });
@@ -25,13 +36,15 @@ function Report() {
       .then((rust) => {
         if (!active) return;
         let key = "";
-        view.current = new rust.UsageDashboard(
+        view.current = new rust[component](
           panel.current,
           (query: string, args: string) => {
             if (key === args) retry();
             setRequest({ query, variables: JSON.parse(args) });
             key = args;
           },
+          source,
+          edit,
         );
       })
       .catch((err) => {

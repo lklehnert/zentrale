@@ -31,6 +31,30 @@ pub fn connect(send_frame: impl Fn(&Value) + 'static) {
         }
     });
 }
+// Embedded pages keep using the shell's connection. A GPUI panel owns its
+// subscription until the user leaves the panel or changes the filter.
+pub fn live(
+    host: Option<&web_sys::js_sys::Function>,
+    query: &str,
+    args: Value,
+    render: impl Fn(Value, &str) + 'static,
+) {
+    if let Some(send) = host {
+        let _ = send.call2(&JsValue::NULL, &query.into(), &args.to_string().into());
+    } else {
+        subscribe(
+            query,
+            args,
+            move |mut result| {
+                render(
+                    result["data"].take(),
+                    crate::forms::text(&result["errors"][0], "message"),
+                )
+            },
+            || {},
+        );
+    }
+}
 pub fn subscribe(
     query: &str,
     args: Value,

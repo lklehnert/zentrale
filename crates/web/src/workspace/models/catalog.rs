@@ -1,8 +1,8 @@
 use super::*;
 use crate::workspace::catalog::{Catalog, Row, select};
-const QUERY: &str = "query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!){
-        models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:100){
-        id name contextWindow reasoningLevels inputPrice outputPrice cachedPrice pricesKnown}}";
+pub(super) const QUERY: &str = "query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!,$limit:Int!){
+        models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:$limit){
+        id name contextWindow reasoningLevels inputPrice outputPrice cachedPrice pricesKnown metadataEstimated}}";
 
 struct Models {
     project: String,
@@ -24,7 +24,7 @@ impl Catalog for Models {
     fn query(&self, search: &str, offset: u64) -> (&'static str, Value) {
         (
             QUERY,
-            json!({"providerId":self.source()["id"],"search":search,"projectId":self.project,"offset":offset}),
+            json!({"providerId":self.source()["id"],"search":search,"projectId":self.project,"offset":offset,"limit":100}),
         )
     }
     fn page(&self, data: &Value, offset: u64) -> (Vec<Row>, Option<u64>) {
@@ -109,9 +109,6 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
         tr("Modelle suchen"),
         tr("Sprachmodelle"),
         move |mut choice| {
-            if target["role"] == "metadata" {
-                return metadata(&choice);
-            }
             if target["role"] == "humanizer" {
                 let model = json!({"providerId":choice["providerId"],"modelId":choice["id"]});
                 Form::new(

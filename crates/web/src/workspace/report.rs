@@ -45,12 +45,15 @@ fn number(v: &Value, key: &str) -> f64 {
 fn sum(items: &[&Value], key: &str) -> f64 {
     items.iter().map(|v| number(v, key)).sum()
 }
-fn format(f: &Function, v: f64) -> String {
+pub(super) fn format(f: &Function, v: f64) -> String {
     // Rust sums an empty sequence of floats to -0. Intl would print the sign.
     f.call1(&JsValue::NULL, &(v + 0.).into())
         .unwrap()
         .as_string()
         .unwrap()
+}
+pub(super) fn formatter(options_json: &str) -> Function {
+    Intl::NumberFormat::new(&locale(), &options(options_json)).format()
 }
 fn locale() -> Array {
     Array::of1(&tr("de-DE").into())
@@ -139,12 +142,8 @@ impl Report {
             data: RefCell::default(),
             cost: Cell::new(false),
             group: Cell::new(0),
-            number: Intl::NumberFormat::new(&locale(), &options("{}")).format(),
-            usd: Intl::NumberFormat::new(
-                &locale(),
-                &options(r#"{"style":"currency","currency":"USD","maximumFractionDigits":6}"#),
-            )
-            .format(),
+            number: formatter("{}"),
+            usd: formatter(r#"{"style":"currency","currency":"USD","maximumFractionDigits":6}"#),
             host: send,
         });
         let weak = Rc::downgrade(&view);
@@ -182,19 +181,10 @@ impl Report {
         let filter = |s: &HtmlSelectElement| Some(s.value()).filter(|v| !v.is_empty());
         append(&self.content, "p", tr("Wird geladen …"));
         let args = json!({"from":self.from.value(),"to":self.to.value(),"userId":filter(&self.user),"projectId":filter(&self.project)});
-        if let Some(send) = &self.host {
-            let _ = send.call2(&JsValue::NULL, &QUERY.into(), &args.to_string().into());
-        } else {
-            let view = self.clone();
-            crate::watch::subscribe(
-                QUERY,
-                args,
-                move |mut result| {
-                    view.update(result["data"].take(), text(&result["errors"][0], "message"))
-                },
-                || {},
-            );
-        }
+        let view = self.clone();
+        crate::watch::live(self.host.as_ref(), QUERY, args, move |data, error| {
+            view.update(data, error)
+        });
     }
 
     fn update(self: &Rc<Self>, data: Value, error: &str) {
