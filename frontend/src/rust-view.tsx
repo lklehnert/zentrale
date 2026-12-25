@@ -7,7 +7,7 @@ import { Failure } from "./ui";
 type View = { update(data: string, error: string): void; free(): void };
 
 type Props = {
-  view: "UsageDashboard" | "ModelBrowser";
+  view: "UsageDashboard" | "ModelBrowser" | "SettingsView";
   source?: string;
   edit?: (model: string) => void;
 };

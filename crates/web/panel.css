@@ -318,3 +318,19 @@ html.dark #panel #feedback { color: #88dbbd; }
 mark[data-line] { border-radius: .25rem; background:var(--accent-soft,#2aab8a40); color: inherit; }
 mark[data-line]:empty { display:inline-block; width:.5em; height:1em; }
 #panel .preview [data-line] { scroll-margin-block: 25dvh; }
+
+.settings-overview { display:grid; gap: .75rem; min-width:0; font-size:.875rem; overflow-wrap:anywhere; }
+.settings-overview :where(h2,h3) { margin:0; font-weight:550; font-size:1rem; }
+.settings-overview p { margin:0; color:var(--muted,inherit); line-height:1.55; }
+.settings-overview div:empty { display:none; }
+.settings-overview [role=alert] { color:var(--danger,#ce6151); }
+.settings-grid { display:grid; gap: .8rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); margin-bottom:1rem; }
+.settings-overview article { display:flex; flex-direction:column; gap:.625rem; min-width:0; border:1px solid var(--border,#889b9444); padding:1rem; border-radius:.9rem; }
+.settings-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; justify-content:space-between; margin-block:.3rem; }
+.settings-overview article .settings-row:last-child { margin-top:auto; }
+.settings-overview small { font-size:.8rem; color:var(--muted,inherit); }
+.settings-overview button { display:inline-flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:.5rem; min-width:2.75rem; min-height:2.75rem; padding:.45rem .8rem; font-weight:500; color:inherit; border-radius:.75rem; background:var(--default,#889b9425); cursor:pointer; }
+.settings-row button:has(small) { flex:1; justify-content:start; text-align:start; background:transparent; }
+.settings-row button small { margin-inline-start:auto; }
+.settings-overview button:hover { background:var(--accent-soft,#3b91832e); }
+#panel .preview:has(.settings-overview) { overflow:auto; }

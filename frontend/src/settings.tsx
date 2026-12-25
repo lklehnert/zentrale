@@ -1,18 +1,26 @@
 import { Button, Link } from "@heroui/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import { CommitIdentitySettings } from "./commit-identity";
-import { GitConnections } from "./git-connections";
-import { HuggingFaceSettings } from "./huggingface-connection";
-import { WebSettings } from "./web-settings";
+import { RustView } from "./rust-view";
 import { useI18n } from "./preferences";
 import { useRoute } from "./navigation";
 import { useSidebar } from "./shell";
 import { Title } from "./ui";
-import { AccountSettings } from "./account-settings";
-import { ShortChatEmailSettings } from "./short-chat-email-settings";
-import { ShortChatSettings } from "./short-chat-settings";
-import { SettingsButton } from "./rust-dialog";
+import { RustDialog, SettingsButton, type Dialog } from "./rust-dialog";
+
+function Summary({ name }: { name: string }) {
+  const [dialog, open] = useState<Dialog>();
+  return (
+    <>
+      <RustView
+        view="SettingsView"
+        source={name}
+        edit={(value) => open(JSON.parse(value))}
+      />
+      {dialog && <RustDialog {...dialog} onClose={() => open(undefined)} />}
+    </>
+  );
+}
 
 type SettingsSection = { id: string; label: string; content: ReactNode };
 
@@ -75,7 +83,7 @@ export function Settings({ admin }: { admin: boolean }) {
               {t("Darstellung und Sprache")}
             </Button>
           )}
-          <CommitIdentitySettings />
+          <Summary name="identity" />
         </>
       ),
     },
@@ -84,8 +92,8 @@ export function Settings({ admin }: { admin: boolean }) {
       label: "Verbindungen",
       content: (
         <>
-          <GitConnections />
-          <HuggingFaceSettings />
+          <Summary name="git" />
+          <Summary name="hf" />
         </>
       ),
     },
@@ -122,7 +130,7 @@ export function AdminSettings() {
     {
       id: "accounts",
       label: "Konten",
-      content: <AccountSettings />,
+      content: <Summary name="accounts" />,
     },
     {
       id: "models",
@@ -139,9 +147,34 @@ export function AdminSettings() {
       label: "Chat",
       content: (
         <>
-          <ShortChatSettings />
-          <ShortChatEmailSettings />
-          <WebSettings />
+          <section className="space-y-3">
+            <h2 className="text-base font-medium">{t("Reguläre Chats")}</h2>
+            <p className="text-sm text-muted">
+              {t(
+                "Lege fest, wo reguläre Chats Befehle ausführen und wie lange ihre Daten aufbewahrt werden.",
+              )}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <SettingsButton
+                mode="retention"
+                label={t("Reguläre Chats konfigurieren")}
+              />
+              <SettingsButton
+                mode="prompt"
+                label={t("Systemprompt ergänzen")}
+              />
+              <SettingsButton
+                mode="private"
+                label={t("Private Chats konfigurieren")}
+              />
+              <SettingsButton
+                mode="knowledge"
+                label={t("Wissensbasis verwalten")}
+              />
+            </div>
+          </section>
+          <Summary name="mail" />
+          <Summary name="web" />
           <SettingsButton mode="humanizer" label="Humanizer" />
         </>
       ),

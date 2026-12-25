@@ -109,11 +109,7 @@ fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<E
     let chats = rows(data, "conversationDirectory");
     let section_title = tr("Unterhaltungen");
     let agents = tr("Agenten");
-    let kind = if classic {
-        tr("Kurzchat")
-    } else {
-        tr("Unterhaltung")
-    };
+    let kind = tr("Regulärer Chat");
     let mut recent = 0;
     for chat in chats {
         let (id, group) = (text(chat, "id"), text(chat, "projectId"));

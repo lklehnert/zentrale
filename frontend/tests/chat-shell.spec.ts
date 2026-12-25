@@ -148,7 +148,7 @@ test("the palette finds older chats across projects and opens the two creation f
   ).toHaveCount(0);
   await search.fill("Spesenabrechnung");
   const shortResult = palette.getByRole("option", { name: /Spesenabrechnung/ });
-  await expect(shortResult).toContainText("Kurzchat");
+  await expect(shortResult).toContainText("Regulärer Chat");
   await shortResult.click();
   await expect(page).toHaveURL(/#\/chats\/older-chat$/);
 

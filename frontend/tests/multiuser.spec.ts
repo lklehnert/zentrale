@@ -190,13 +190,15 @@ test("an admin can configure the short-chat VM target and retention", async ({
 
   await page.goto("/#/admin-settings/chat");
   const configure = page.getByRole("button", {
-    name: "Kurzchats konfigurieren",
+    name: "Reguläre Chats konfigurieren",
   });
   await configure.click();
-  const dialog = page.getByRole("dialog", { name: "Kurzchats konfigurieren" });
+  const dialog = page.getByRole("dialog", {
+    name: "Reguläre Chats konfigurieren",
+  });
   const retention = dialog.getByLabel("Chat-Aufbewahrung (Tage)");
   const lifetime = dialog.getByLabel("VM-Lebensdauer (Tage)");
-  const target = dialog.getByLabel("VM-Ziel für Kurzchats");
+  const target = dialog.getByLabel("VM-Ziel für reguläre Chats");
   await expect(retention).toHaveValue("45");
   await expect(lifetime).toHaveValue("7");
   await retention.fill("60");
@@ -236,7 +238,7 @@ test("an admin can extend the short-chat prompt and manage references", async ({
   await promptButton.click();
   const prompt = page.getByRole("dialog", { name: "Systemprompt ergänzen" });
   const instructions = prompt.getByLabel(
-    "Zusätzliche Anweisungen für Kurzchats",
+    "Zusätzliche Anweisungen für reguläre Chats",
   );
   await instructions.fill("Verwende die Begriffe aus dem Handbuch.");
   await prompt.getByRole("button", { name: "Speichern", exact: true }).click();

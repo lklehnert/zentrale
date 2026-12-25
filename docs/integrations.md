@@ -126,7 +126,7 @@ existing conversations. Each service has its own encrypted API key. Leave a
 saved key blank to keep it. Select another option to remove an inactive key.
 
 * **Automatic** keeps the [model provider's web tools and existing search
-  defaults](multiuser.md#short-chats).
+  defaults](multiuser.md#regular-and-private-chats).
 * **Parallel · EU** uses [Parallel's EU endpoint](https://docs.parallel.ai/resources/eu-data-residency)
   over HTTPS with zero data retention (ZDR). Search uses the basic mode and
   Extract uses fast mode. URLs submitted for extraction can leave the EU.

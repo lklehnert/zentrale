@@ -1325,6 +1325,10 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
     crate::watch::connect(move |frame| {
         let _ = send.call1(&JsValue::NULL, &frame.to_string().into());
     });
+    dialog(mode, value)
+}
+
+fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
     match mode {
         "palette" => palette::open(value, true, |key| forms::panel().set_return_value(&key)),
         "provider" => providers::open(
@@ -1354,6 +1358,14 @@ pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Re
         "create" => create::open(value["workspaceId"].clone(), true),
         "model-choice" => models::choose(value),
         "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
+        "git-disconnect" => Form::new(
+            tr("Git-Verbindung trennen?"),
+            tr("Trennen"),
+            "mutation($id:String!){disconnectGitConnection(connectionId:$id)}",
+            json!({"id":value["id"]}),
+        )
+        .note(&git::label(&value))
+        .save(),
         "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
         "share" => sharing::members(forms::text(&value, "agentId").into()),
         "archive" => sharing::archive(

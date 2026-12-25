@@ -370,7 +370,7 @@ export function AgentView({
           busy={action.busy}
           title={
             <h1 className="truncate text-lg font-medium">
-              {current.name || t("Kurzchat")}
+              {current.name || t("Regulärer Chat")}
             </h1>
           }
         >

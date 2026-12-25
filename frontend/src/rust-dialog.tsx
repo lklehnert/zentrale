@@ -13,7 +13,7 @@ import type {
 import { loadRust } from "./rust";
 import { Failure, Inspect } from "./ui";
 
-type Dialog =
+export type Dialog =
   | {
       mode: "palette";
       value: { current: string; commands: { id: string; label: string }[] };
@@ -50,7 +50,10 @@ type Dialog =
       mode: "source";
       value: { input: Record<string, unknown>; sshKeys: unknown[] };
     }
-  | { mode: "git-connect" | "git-configure"; value: GitConnection }
+  | {
+      mode: "git-connect" | "git-configure" | "git-disconnect";
+      value: GitConnection;
+    }
   | {
       mode: "review";
       value: { agentId: string; write: boolean; comment: boolean };

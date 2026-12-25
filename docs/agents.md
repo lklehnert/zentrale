@@ -78,7 +78,7 @@ There is no separate send dialog. The configured service may charge for use.
 
 Short chats can read text attachments,
 search curated references and use the chat owner's authorized file shares.
-See [Short chats](multiuser.md#short-chats).
+See [Regular and private chats](multiuser.md#regular-and-private-chats).
 
 ### Reviewing and resuming project tasks
 

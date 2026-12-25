@@ -1,4 +1,6 @@
+mod overview;
 mod search;
+pub(super) use overview::open as overview;
 mod shares;
 pub(super) use shares::shares;
 mod services;
@@ -74,7 +76,7 @@ impl Workspace {
                 }))
                 .child(section("Administration"))
                 .child(button(tr("Verbrauch"), false, cx, |_| report::open()))
-                .child(button(tr("Benutzer"), false, cx, |_| users()))
+                .child(button(tr("Benutzer"), false, cx, |_| overview("accounts")))
                 .child(button(tr("Globale SSH-Schlüssel"), false, cx, |_| {
                     keys::open(false, false)
                 }))
@@ -99,9 +101,7 @@ impl Workspace {
                 }))
                 .child(button(tr("Websuche"), false, cx, |_| web_search()))
                 .child(button("VPN", false, cx, |_| vpn()))
-                .child(button(tr("Maschinenfreigaben"), false, cx, |_| {
-                    machine_grants()
-                }))
+                .child(button(tr("Dateifreigaben"), false, cx, |_| shares()))
             })
     }
 }
@@ -171,30 +171,6 @@ fn edit_memory(revision: u64, entry: &Value, delete: bool) {
         form
     };
     form.on_dismiss(memory).show(|_| memory())
-}
-
-fn users() {
-    load(
-        "{status{oidc} users{id username name role disabled monthlyCostLimit monthlyTokenLimit}}",
-        json!({}),
-        |data| {
-            let oidc = data["status"]["oidc"] == true;
-            let mut options = vec![(
-                tr("Benutzer hinzufügen").to_owned(),
-                json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}),
-            )];
-            options.extend(
-                rows(&data, "users")
-                    .iter()
-                    .map(|u| (text(u, "username").to_owned(), u.clone())),
-            );
-            Form::new(tr("Benutzer"), tr("Weiter"), "", json!({})).choose(
-                tr("Konto"),
-                options,
-                move |user| account(user, oidc),
-            )
-        },
-    )
 }
 
 pub(super) fn account(user: Value, oidc: bool) {
@@ -294,7 +270,7 @@ pub(super) fn system_prompt() {
         )
         .multiline(
             "prompt",
-            tr("Zusätzliche Anweisungen für Kurzchats"),
+            tr("Zusätzliche Anweisungen für reguläre Chats"),
             text(&data, "shortChatSystemPrompt"),
         )
         .note(tr(
@@ -322,25 +298,6 @@ pub(super) fn targets(data: &Value) -> Vec<(String, Value)> {
             )
         })
         .collect()
-}
-
-fn machine_grants() {
-    load("{users{id username role}}", json!({}), |data| {
-        let users: Vec<_> = rows(&data, "users")
-            .iter()
-            .filter(|u| u["role"] != "admin")
-            .map(|u| (text(u, "username").to_owned(), u.clone()))
-            .collect();
-        if users.is_empty() {
-            Form::new(tr("Maschinenfreigaben"),tr("Schließen"),"",json!({})).note("Administratoren können alle globalen Maschinen und Pools nutzen. Lege unter Benutzer ein weiteres Konto an.").save();
-            return;
-        }
-        Form::new(tr("Maschinenfreigaben"), tr("Weiter"), "", json!({})).choose(
-            tr("Benutzer"),
-            users,
-            grants,
-        )
-    })
 }
 
 pub(super) fn grants(user: Value) {
@@ -389,9 +346,9 @@ pub(super) fn short_chat_settings() {
                     current.clone(),
                 ));
             }
-            Form::new(crate::appearance::variant("Kurzchats konfigurieren","Configure chats"),tr("Speichern"),
+            Form::new(tr("Reguläre Chats konfigurieren"),tr("Speichern"),
                 "mutation($input:ShortChatSettingsInput!){saveShortChatSettings(input:$input){vmTarget}}",json!({}))
-                .select("input.vmTarget",tr("VM-Ziel für Kurzchats"),choices,current)
+                .select("input.vmTarget",tr("VM-Ziel für reguläre Chats"),choices,current)
                 .note(tr("Die MicroVM startet erst beim ersten Befehl."))
                 .field("input.retentionDays",tr("Chat-Aufbewahrung (Tage)"),"days",&settings["retentionDays"].to_string())
                 .note(tr("Angeheftete Chats bleiben erhalten. Jede Nachricht startet die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist."))

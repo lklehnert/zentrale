@@ -138,12 +138,12 @@ export function PrivateChat({ close }: { close: () => void }) {
   }
   const disabled = !info?.model || !!sending || !!stopping;
   return (
-    <ChatPage ref={viewport.root} aria-label={t("Privater Kurzchat")}>
+    <ChatPage ref={viewport.root} aria-label={t("Privater Chat")}>
       <ChatHeader
         title={
           <div className="min-w-0">
             <h1 className="truncate text-lg font-medium">
-              {t("Privater Kurzchat")}
+              {t("Privater Chat")}
             </h1>
             {info && (
               <p className="truncate text-xs text-muted">

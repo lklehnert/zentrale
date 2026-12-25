@@ -272,47 +272,7 @@ pub(super) fn label(account: &Value) -> String {
 }
 
 pub(super) fn settings() {
-    load(CONNECTIONS, json!({}), |data| {
-        let mut options = rows(&data, "gitConnections")
-            .iter()
-            .map(|c| (label(c), c.clone()))
-            .collect::<Vec<_>>();
-        for kind in ["Gitea", "Forgejo"] {
-            options.push((
-                format!("{kind} hinzufügen"),
-                json!({"kind":kind.to_lowercase()}),
-            ));
-        }
-        Form::new(tr("Git-Verbindungen"), tr("Weiter"), "", json!({})).choose(
-            tr("Konto"),
-            options,
-            |account| {
-                if account["configured"] != true {
-                    connect(account, true);
-                    return;
-                }
-                let id = account["id"].clone();
-                let mut form = Form::new(&label(&account), tr("Anmelden"), "", json!({}))
-                    .note(rights(text(&account, "kind")))
-                    .secondary(tr("Einstellungen ändern"), move || {
-                        connect(account.clone(), true)
-                    });
-                if !id.is_null() {
-                    let key = id.clone();
-                    form = form.secondary(tr("Verbindung trennen"), move || {
-                        Form::new(
-                            tr("Git-Verbindung trennen?"),
-                            tr("Trennen"),
-                            "mutation($id:String!){disconnectGitConnection(connectionId:$id)}",
-                            json!({"id":key}),
-                        )
-                        .save();
-                    });
-                }
-                form.show(move |_| login::git(id.clone()))
-            },
-        );
-    })
+    super::settings::overview("git")
 }
 
 fn rights(kind: &str) -> &'static str {
@@ -337,6 +297,8 @@ pub(super) fn connect(account: Value, configure: bool) {
         login::git(account["id"].clone());
         return;
     }
+    const CONFIGURE: &str =
+        "mutation($input:GitConnectionConfigInput!){configureGitConnection(input:$input){id}}";
     let kind = text(&account, "kind");
     let forge = matches!(kind, "gitea" | "forgejo");
     let base = text(&account, "baseUrl");
@@ -347,7 +309,7 @@ pub(super) fn connect(account: Value, configure: bool) {
         } else {
             tr("Weiter zur Anmeldung")
         },
-        "mutation($input:GitConnectionConfigInput!){configureGitConnection(input:$input){id}}",
+        CONFIGURE,
         json!({"input":{"kind":kind,"id":text(&account,"id")}}),
     )
     .note(rights(kind));
@@ -389,20 +351,37 @@ pub(super) fn connect(account: Value, configure: bool) {
                 "Lass das Feld leer, um ein vorhandenes Secret zu behalten.",
             ));
     }
-    form.field(
+    let form = form.field(
         "input.clientId",
         tr("OAuth-App Client-ID"),
         "text",
         text(&account, "clientId"),
-    )
-    .show(move |data| {
-        if configure {
-            actions::inspect(
-                tr("Gespeichert"),
-                tr("Wähle die Verbindung und melde dich beim Anbieter an."),
-            )
-        } else {
-            login::git(data["configureGitConnection"]["id"].clone());
-        }
-    });
+    );
+    if !configure {
+        Form::action(&form.controls, tr("Nur speichern"), "save");
+    }
+    form.execute(
+        move |args, action| async move {
+            let data = crate::browser::post(CONFIGURE, args).await?;
+            let id = data["configureGitConnection"]["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or(tr("Speichern nicht bestätigt."))?;
+            Ok(forms::Submitted::Finish(if configure || action == "save" {
+                Value::Null
+            } else {
+                json!(id)
+            }))
+        },
+        |id| {
+            if id.is_null() {
+                actions::inspect(
+                    tr("Gespeichert"),
+                    tr("Wähle die Verbindung und melde dich beim Anbieter an."),
+                )
+            } else {
+                login::git(id)
+            }
+        },
+    );
 }

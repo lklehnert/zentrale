@@ -134,12 +134,14 @@ function NewShortChat({ persistDraft }: { persistDraft: boolean }) {
               />
             </div>
           ) : (
-            <h1 className="truncate text-lg font-medium">{t("Kurzchat")}</h1>
+            <h1 className="truncate text-lg font-medium">
+              {t("Regulärer Chat")}
+            </h1>
           )
         }
       >
         <Button variant="secondary" onPress={() => setTemporary(true)}>
-          {t("Privater Kurzchat")}
+          {t("Privater Chat")}
         </Button>
         {actions.length > 0 && (
           <ActionsMenu label={t("Unterhaltungsaktionen")} actions={actions} />
@@ -212,7 +214,7 @@ function ShortChat({ chatId }: { chatId: string }) {
   return (
     <section>
       <ChatHeader
-        title={<h1 className="text-lg font-medium">{t("Kurzchat")}</h1>}
+        title={<h1 className="text-lg font-medium">{t("Regulärer Chat")}</h1>}
       />
       {error ? (
         <Failure message={error} onRetry={() => api.refresh()} />

@@ -26,7 +26,7 @@ Have an SSH machine and a supported model account ready for your first task.
 Follow the [Docker setup](docs/getting-started.md#docker) or the
 [native development guide](docs/getting-started.md#build-and-run).
 The release runs in one `zentrale` container. The Codex worker has its own loopback-only network. Only the backend connects to model providers.
-See [WireGuard and private short chats](docs/vpn-and-private-chats.md) for deployment, VM routing and retention limits.
+See [WireGuard and private chats](docs/vpn-and-private-chats.md) for deployment, VM routing and retention limits.
 
 The container includes a read-only Euro-Office preview for Word, Excel and
 PowerPoint files. Conversion and viewing happen in the browser, not on a
@@ -51,7 +51,7 @@ for remote prerequisites and server configuration.
 
 ## Make it yours
 
-Running Zentrale for more than one person? See [accounts, short chats, and project archives](docs/multiuser.md).
+Running Zentrale for more than one person? See [accounts, conversations and imported workspaces](docs/multiuser.md).
 
 [Machines & pools](docs/machines.md) ·
 [Sandboxes, GPUs & editor](docs/sandbox-and-editor.md) ·

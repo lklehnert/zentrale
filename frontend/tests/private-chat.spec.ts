@@ -45,7 +45,7 @@ test("private messages avoid drafts and expire after user inactivity", async ({
   });
   await page.goto("/#/chats");
   const open = page.getByRole("button", {
-    name: "Privater Kurzchat",
+    name: "Privater Chat",
     exact: true,
   });
   await open.click();
@@ -151,7 +151,7 @@ for (const width of [390, 1280]) {
     await expect(composer).toBeVisible();
     const before = (await composer.boundingBox())!;
     const open = page.getByRole("button", {
-      name: "Privater Kurzchat",
+      name: "Privater Chat",
       exact: true,
     });
     await open.click();
@@ -263,7 +263,7 @@ test("a private chat closes on new conversation and on disconnect, including an 
   });
   await page.goto("/#/chats");
   const open = page.getByRole("button", {
-    name: "Privater Kurzchat",
+    name: "Privater Chat",
     exact: true,
   });
   const input = page.getByRole("textbox", { name: "Private Nachricht" });

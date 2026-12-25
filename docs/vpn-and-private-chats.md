@@ -1,4 +1,4 @@
-# Outgoing VPN and private short chats
+# Outgoing VPN and private chats
 
 ## Configure WireGuard
 
@@ -104,7 +104,7 @@ TEE model if required. The private mode itself makes no claim about provider
 retention. Accounts with monthly cost or token limits cannot use an unmetered
 session. Only the administrator's configuration and credentials persist.
 
-Open **Private short chat** in a new chat. The browser keeps messages in memory
+Open **Private chat** in a new chat. The browser keeps messages in memory
 and uses a dedicated authenticated WebSocket. Closing it, navigating away,
 losing the connection, stopping the backend or 30 minutes without user input
 discards the session. Model output, retry waits and heartbeats do not renew it.

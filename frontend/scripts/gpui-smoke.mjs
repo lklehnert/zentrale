@@ -1343,16 +1343,21 @@ try {
   await page
     .getByRole("button", { name: "Git-Verbindungen verwalten" })
     .click();
-  await page
-    .locator("[name=selection]")
-    .selectOption({ label: "Forgejo hinzufügen" });
-  await heading("Git-Verbindung einrichten");
+  await page.getByRole("button", { name: "Forgejo hinzufügen" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Git-Verbindung einrichten" }),
+  ).toBeVisible();
   await expect(page.getByText(/breiten Account-Zugriff/)).toBeVisible();
   await field("name").fill("Testkonto");
   await field("baseUrl").fill("https://git.example.test");
   await field("clientId").fill("fixture-id");
   await field("clientSecret").fill("fake-client-secret");
-  await heading("Gespeichert");
+  await page
+    .getByRole("button", { name: "Nur speichern", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Gespeichert", exact: true }),
+  ).toBeVisible();
   await submitDialog();
   const accounts = (await graphql("{gitConnections{kind configured clientId}}"))
     .gitConnections;
@@ -1369,16 +1374,19 @@ try {
   await page
     .getByRole("button", { name: "Git-Verbindungen verwalten" })
     .click();
-  await page
-    .locator("[name=selection]")
-    .selectOption({ label: "Testkonto · https://git.example.test" });
-  await heading("Testkonto · https://git.example.test");
+  const forgejo = page
+    .getByRole("article")
+    .filter({ hasText: "Testkonto · git.example.test" });
+  await expect(forgejo).toContainText("https://git.example.test");
   const started = page.waitForResponse(
     (r) =>
       r.url().endsWith("/graphql") &&
       r.request().postData()?.includes("beginGitLogin("),
   );
-  await heading("Git verbinden");
+  await forgejo.getByRole("button", { name: "Verbinden", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Git verbinden", exact: true }),
+  ).toBeVisible();
   const exchange = await started;
   const { connectionId } = exchange.request().postDataJSON().variables;
   const loginId = (await exchange.json()).data.beginGitLogin.id;
