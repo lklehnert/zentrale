@@ -1,20 +1,15 @@
 //! The native engine owns the SQLite schema and the mapping from historical
 //! document types. Only these static names are ever used as SQL identifiers.
-//! Only reusable runtime statements cross the host boundary.
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-mod accounts;
-#[cfg(any(test, feature = "host"))]
+pub mod accounts;
 pub mod credentials;
-#[cfg(any(test, feature = "host"))]
 pub mod database;
-#[cfg(any(test, feature = "host"))]
 mod inbox;
 
-#[cfg(any(test, feature = "host"))]
 pub struct Store {
-    db: rusqlite::Connection,
+    pub db: rusqlite::Connection,
     path: Option<std::path::PathBuf>,
     cipher: Option<aes_gcm::Aes256Gcm>,
 }

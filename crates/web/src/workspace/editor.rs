@@ -3,13 +3,9 @@ use crate::browser::{post, window};
 use forms::{load, text};
 use wasm_bindgen_futures::spawn_local;
 
-const SESSION: &str = "query($id:String!,$agent:String!){
-    editorSession(projectId:$id,agentId:$agent){id machineName sandbox}}";
-const START: &str = "mutation($id:String!,$agent:String!){
-    startEditor(projectId:$id,agentId:$agent){session{id url} error
-    hostKey{host fingerprint publicKey ownerId repositorySourceId previousFingerprint}}}";
-const STOP: &str =
-    "mutation($id:String!,$session:String!){stopEditor(projectId:$id,sessionId:$session)}";
+const SESSION: &str = "editorSession";
+const START: &str = "startEditor";
+const STOP: &str = "stopEditor";
 
 #[wasm_bindgen(inline_js = "
 export async function connectTerminal(dialog, group, id) {

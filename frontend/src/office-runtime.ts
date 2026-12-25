@@ -1,5 +1,5 @@
 // Browser I/O for the Rust viewer. Transfer worker buffers without copying them through WASM.
-import { MAX_ATTACHMENT_BYTES } from "./attachments";
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 import { officeConverter, officeFontData } from "./office-wasm";
 
 type ConvertedDocument = {

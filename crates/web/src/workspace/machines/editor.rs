@@ -3,7 +3,7 @@ use crate::forms::{append, element};
 use web_sys::{Element, HtmlInputElement};
 use zentrale_engine::config;
 
-const SAVE: &str = "mutation($input:MachineInput!){saveMachine(input:$input){id}}";
+const SAVE: &str = "saveMachine";
 
 pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
     let new = v["id"].is_null();

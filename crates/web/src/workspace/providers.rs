@@ -5,11 +5,8 @@ use settings::pick;
 use zentrale_engine::provider::hosted;
 use zentrale_engine::provider::{PROFILES, Transport, profile};
 
-const PROVIDERS:&str = "query($personal:Boolean!){
-    providers(personal:$personal,limit:500){id kind name authMode baseUrl billingMode responsesTransport
-    oauthClientId oauthProjectId modalModelId modelCount accountLabel connected catalogStatus catalogError}}";
-const SAVE: &str = "mutation($input:ProviderInput!){
-    saveProvider(input:$input){id authMode connected}}";
+const PROVIDERS: &str = "providers";
+const SAVE: &str = "saveProvider";
 
 pub(super) fn list(owner: String) {
     load(
@@ -53,7 +50,7 @@ pub(super) fn open(owner: &str, item: &Value, action: &str) {
         "disconnect" => Form::new(
             tr("Verbindung trennen?"),
             tr("Trennen"),
-            "mutation($id:String!){disconnectProvider(providerId:$id)}",
+            "disconnectProvider",
             args,
         )
         .note(name)
@@ -61,7 +58,7 @@ pub(super) fn open(owner: &str, item: &Value, action: &str) {
         "refresh" => Form::new(
             tr("Modelle aktualisieren"),
             tr("Aktualisieren"),
-            "mutation($id:String!){refreshModels(providerId:$id)}",
+            "refreshModels",
             args,
         )
         .note(name)
@@ -69,7 +66,7 @@ pub(super) fn open(owner: &str, item: &Value, action: &str) {
         "delete" => Form::new(
             tr("Verbindung löschen?"),
             tr("Löschen"),
-            "mutation($id:String!){deleteResource(kind:\"provider\",id:$id)}",
+            "deleteProvider",
             args,
         )
         .note(name)
@@ -180,13 +177,11 @@ fn card(
 use crate::browser::post;
 use forms::{Submitted, append, element};
 use web_sys::{HtmlElement, HtmlInputElement, HtmlSelectElement};
-const SETUP:&str="mutation($tokenId:String,$tokenSecret:String,$modelId:String,$personal:Boolean){
-       setupModalHumanizer(tokenId:$tokenId,tokenSecret:$tokenSecret,modelId:$modelId,personal:$personal){id}}";
+const SETUP: &str = "setupModalHumanizer";
 
 pub(super) fn policy(id: Value) {
-    const QUERY: &str = "query($id:String!){modelPolicy(providerId:$id){restricted models}}";
-    const SAVE: &str = "mutation($id:String!,$input:ModelPolicyInput!){
-        saveModelPolicy(providerId:$id,input:$input){restricted}}";
+    const QUERY: &str = "modelPolicy";
+    const SAVE: &str = "saveModelPolicy";
     load(QUERY, json!({"id":id}), move |data| {
         let policy = &data["modelPolicy"];
         let ids = rows(policy, "models")

@@ -1,8 +1,6 @@
 use super::*;
 use crate::workspace::catalog::{Catalog, Row, select};
-pub(super) const QUERY: &str = "query($providerId:String!,$projectId:String!,$search:String!,$offset:Int!,$limit:Int!){
-        models(providerId:$providerId,projectId:$projectId,search:$search,offset:$offset,limit:$limit){
-        id name contextWindow reasoningLevels inputPrice outputPrice cachedPrice pricesKnown metadataEstimated}}";
+pub(super) const QUERY: &str = "models";
 
 struct Models {
     project: String,

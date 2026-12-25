@@ -117,14 +117,7 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        load("query($id:String!){
-          usageSummary(agentId:$id){inputTokens outputTokens cacheInputTokens cacheReadTokens cacheWriteTokens
-            unknownTokenCounts unknownCacheWrites realCost fictionalCost estimated unknownPrices requestCount}
-          inferenceTraces(agentId:$id,limit:30){purpose modelId reasoningLevel createdAt durationMillis outcome
-            prefixChange sharedMessages messageCount estimatedSystemTokens estimatedToolTokens estimatedConversationTokens
-            estimatedRuntimeTokens inputTokens outputTokens cachedTokens tokensKnown cacheReadKnown
-            attempts{number transport outcome durationMillis sentBytes tokensKnown}}}",
-          json!({"id":agent.id}), usage_panel);
+        load("usageSummary", json!({"id":agent.id}), usage_panel);
     }
 }
 

@@ -10,14 +10,7 @@ use web_sys::{
     js_sys::{Array, Date, Function, Intl, JSON},
 };
 
-const QUERY: &str = "query($from:String,$to:String,$userId:ID,$projectId:ID){
-  usageReport(from:$from,to:$to,userId:$userId,projectId:$projectId){
-    day providerId modelId userId projectId purpose uncachedTokens cachedTokens outputTokens
-    cacheWriteTokens realCost fictionalCost unknownPrices estimatedCosts unknownTokenCounts
-    unknownCacheReads unknownCacheWrites requestCount
-  }
-  users{id name username} projects(limit:500){id name} modelProviders{id name}
-}";
+const QUERY: &str = "usageReport";
 const DAY: f64 = 86_400_000.;
 const KEYS: [&str; 5] = ["userId", "projectId", "modelId", "providerId", "purpose"];
 

@@ -4,8 +4,7 @@ use crate::browser::post;
 use forms::{Submitted, rows, text};
 use std::cell::RefCell;
 
-const CREATE: &str = "mutation($workspaceId:String,$name:String,$choice:ModelChoiceInput,$githubUrl:String,$separateWorktree:Boolean){
-    createConversation(workspaceId:$workspaceId,name:$name,choice:$choice,githubUrl:$githubUrl,separateWorktree:$separateWorktree){id projectId}}";
+const CREATE: &str = "createConversation";
 
 pub(super) fn writable(w: &Value) -> bool {
     valid_id(text(w, "id"))
@@ -15,88 +14,83 @@ pub(super) fn writable(w: &Value) -> bool {
 }
 
 pub(super) fn open(preferred: Value, classic: bool) {
-    forms::load(
-        "{projects(limit:500){id name archived permission operation{active}}}",
-        json!({}),
-        move |data| {
-            let mut options = rows(&data, "projects")
-                .iter()
-                .filter(|w| writable(w))
-                .map(|w| (text(w, "name").to_owned(), w["id"].clone()))
-                .collect::<Vec<_>>();
-            let mut form = Form::new(
-                tr("Neuer Agent"),
-                tr("Unterhaltung starten"),
-                CREATE,
-                json!({"workspaceId":""}),
-            );
-            let own_index = options.len() as i32;
-            if !options.is_empty() {
-                options.push((tr("Eigenes Verzeichnis").into(), json!("")));
-                let selected = if options.iter().any(|(_, v)| v == &preferred) {
-                    preferred
-                } else {
-                    json!("")
-                };
-                form=form.select("workspaceId",tr("Arbeitsverzeichnis"),options,&selected)
+    forms::load("projects", json!({}), move |data| {
+        let mut options = rows(&data, "projects")
+            .iter()
+            .filter(|w| writable(w))
+            .map(|w| (text(w, "name").to_owned(), w["id"].clone()))
+            .collect::<Vec<_>>();
+        let mut form = Form::new(
+            tr("Neuer Agent"),
+            tr("Unterhaltung starten"),
+            CREATE,
+            json!({"workspaceId":""}),
+        );
+        let own_index = options.len() as i32;
+        if !options.is_empty() {
+            options.push((tr("Eigenes Verzeichnis").into(), json!("")));
+            let selected = if options.iter().any(|(_, v)| v == &preferred) {
+                preferred
+            } else {
+                json!("")
+            };
+            form=form.select("workspaceId",tr("Arbeitsverzeichnis"),options,&selected)
                 .check("separateWorktree",tr("Separater Branch für diese Aufgabe"),false)
                 .note(tr("Ein eigener Branch im geteilten Verzeichnis trennt Arbeitsstände. Die Zugriffsrechte bleiben gleich."));
-            }
-            let form=form.field("githubUrl",tr("GitHub-Link (optional)"),"url?","")
+        }
+        let form=form.field("githubUrl",tr("GitHub-Link (optional)"),"url?","")
             .note(tr("Öffentliches Issue oder Pull Request als Kontext. Nur deine Nachrichten erteilen Freigaben."));
-            form.control::<web_sys::HtmlInputElement>("githubUrl")
-                .set_max_length(512);
-            let selected = Rc::new(RefCell::new(Value::Null));
-            let label = model_label();
-            let pick = Form::action(&form.controls, label, "model");
-            pick.set_id("creation-model");
-            let choice = selected.clone();
-            if let Some(directory) = form
-                .controls
-                .query_selector("select[name=workspaceId]")
-                .ok()
-                .flatten()
-            {
-                let select: web_sys::HtmlSelectElement = directory.unchecked_into();
-                let branch = form.control::<web_sys::HtmlInputElement>("separateWorktree");
-                let update = move |own: bool| {
-                    branch.set_disabled(own);
-                    if own {
-                        branch.set_checked(false)
-                    }
-                    *choice.borrow_mut() = Value::Null;
-                    pick.set_text_content(Some(label));
-                };
-                update(select.selected_index() == own_index);
-                let change =
-                    Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
-                        let item = event
-                            .target()
-                            .unwrap()
-                            .unchecked_into::<web_sys::HtmlSelectElement>();
-                        update(item.selected_index() == own_index)
-                    });
-                select.set_onchange(Some(change.into_js_value().unchecked_ref()));
-            }
-            form.execute(
-                move |args, action| submit(args, action, selected.clone()),
-                move |chat| {
-                    let (id, group) = (text(&chat, "id"), text(&chat, "projectId"));
-                    if !valid_id(id) {
-                        return;
-                    }
-                    if classic && valid_id(group) {
-                        navigate(&format!(
-                            "{}&compose=1",
-                            Route::Legacy(group.into(), id.into()).path()
-                        ))
-                    } else {
-                        navigate(&Route::Chat(id.into()).path())
-                    }
-                },
-            );
-        },
-    )
+        form.control::<web_sys::HtmlInputElement>("githubUrl")
+            .set_max_length(512);
+        let selected = Rc::new(RefCell::new(Value::Null));
+        let label = model_label();
+        let pick = Form::action(&form.controls, label, "model");
+        pick.set_id("creation-model");
+        let choice = selected.clone();
+        if let Some(directory) = form
+            .controls
+            .query_selector("select[name=workspaceId]")
+            .ok()
+            .flatten()
+        {
+            let select: web_sys::HtmlSelectElement = directory.unchecked_into();
+            let branch = form.control::<web_sys::HtmlInputElement>("separateWorktree");
+            let update = move |own: bool| {
+                branch.set_disabled(own);
+                if own {
+                    branch.set_checked(false)
+                }
+                *choice.borrow_mut() = Value::Null;
+                pick.set_text_content(Some(label));
+            };
+            update(select.selected_index() == own_index);
+            let change = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+                let item = event
+                    .target()
+                    .unwrap()
+                    .unchecked_into::<web_sys::HtmlSelectElement>();
+                update(item.selected_index() == own_index)
+            });
+            select.set_onchange(Some(change.into_js_value().unchecked_ref()));
+        }
+        form.execute(
+            move |args, action| submit(args, action, selected.clone()),
+            move |chat| {
+                let (id, group) = (text(&chat, "id"), text(&chat, "projectId"));
+                if !valid_id(id) {
+                    return;
+                }
+                if classic && valid_id(group) {
+                    navigate(&format!(
+                        "{}&compose=1",
+                        Route::Legacy(group.into(), id.into()).path()
+                    ))
+                } else {
+                    navigate(&Route::Chat(id.into()).path())
+                }
+            },
+        );
+    })
 }
 
 async fn submit(
@@ -121,7 +115,7 @@ async fn submit(
 }
 
 async fn pick_model(id: Value, selected: Rc<RefCell<Value>>) -> Result<Submitted, String> {
-    let providers=post("query($id:String!){modelProviders(projectId:$id,includePersonal:true){id name kind personal}}",json!({"id":id})).await?;
+    let providers = post("modelProviders", json!({"id":id})).await?;
     let available = rows(&providers, "modelProviders")
         .iter()
         .filter(|p| p["personal"] == true)

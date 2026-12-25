@@ -1,5 +1,3 @@
-import tailwindcss from "@tailwindcss/vite";
-import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { transcriptViewer } from "./scripts/transcript-viewer";
 
@@ -7,14 +5,13 @@ const backend = "http://127.0.0.1:8080";
 const socket = { target: backend, ws: true };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), transcriptViewer()],
+  plugins: [transcriptViewer()],
   build: {
     // Serve fonts as files, including small Noto Emoji subsets. The app's
     // self-only font policy intentionally does not allow data: URLs.
     assetsInlineLimit: 0,
     rolldownOptions: {
       input: {
-        index: "index.html",
         terminal: "src/terminal-screen.ts",
         "code-editor": "src/load-monaco.ts",
         "diff-syntax": "src/diff-syntax.ts",
@@ -39,7 +36,7 @@ export default defineConfig({
       "/terminal.js": backend,
       "/diff-syntax.js": backend,
       "/code-editor.js": backend,
-      "/graphql": backend,
+      "/api": backend,
       "/transcript-export/": backend,
       "/office/": backend,
       "/attachments/": backend,

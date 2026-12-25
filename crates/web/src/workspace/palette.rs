@@ -295,9 +295,9 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
     element("feedback").set_text_content(Some(tr("Suche …")));
     crate::watch::subscribe(
         if classic {
-            "{projects(limit:500){id name archived permission operation{active}} conversationDirectory{id name projectId projectName}}"
+            "directory"
         } else {
-            "{conversationDirectory{id name projectId projectName}}"
+            "conversationDirectory"
         },
         json!({}),
         move |result| {

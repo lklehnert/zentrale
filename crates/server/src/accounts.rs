@@ -1,0 +1,300 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{net::IpAddr, sync::LazyLock, time::Instant};
+use zentrale_engine::{
+    password::{self, Record},
+    session,
+    storage::accounts::queries,
+};
+
+static SQL: LazyLock<Value> = LazyLock::new(queries);
+fn sql(key: &str) -> &'static str {
+    SQL[key].as_str().unwrap()
+}
+pub fn digest(token: &str) -> String {
+    use std::fmt::Write;
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            write!(&mut out, "{b:02x}").unwrap();
+            out
+        })
+}
+pub fn cookie(h: &HeaderMap) -> String {
+    h.get_all(h::COOKIE)
+        .iter()
+        .filter_map(|s| s.to_str().ok())
+        .flat_map(|s| s.split(';'))
+        .find_map(|s| s.trim().strip_prefix("zentrale_session="))
+        .unwrap_or_default()
+        .into()
+}
+fn identity_key(id: &str) -> String {
+    if id == "initial-admin" {
+        "commit_identity".into()
+    } else {
+        format!("commit_identity:{id}")
+    }
+}
+pub fn identity(db: &Connection, id: &str) -> Result<Value> {
+    Ok(db
+        .query_row(
+            "SELECT value FROM settings WHERE name=?",
+            [identity_key(id)],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| json!({"name":"","email":""})))
+}
+pub fn set_identity(db: &Connection, id: &str, input: &Value) -> Result<()> {
+    let name = text(input, "name").trim();
+    let mail = text(input, "email").trim();
+    if name.is_empty()
+        || name.len() > 200
+        || name.chars().any(char::is_control)
+        || name.contains(['<', '>'])
+    {
+        return Err(
+            "commit name must contain 1–200 characters without line breaks or angle brackets"
+                .into(),
+        );
+    }
+    if mail.len() > 254
+        || mail.chars().any(|c| c.is_control() || c.is_whitespace())
+        || mail.contains(['<', '>', ',', ';'])
+        || !mail.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+    {
+        return Err("commit email must be a valid email address".into());
+    }
+    db.execute("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        params![identity_key(id),json!({"name":name,"email":mail})])?;
+    Ok(())
+}
+pub fn bootstrap(db: &Connection) -> database::Result<()> {
+    if env::vars_os()
+        .any(|(k, v)| k.to_string_lossy().starts_with("ZENTRALE_OIDC_") && !v.is_empty())
+        || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE oidc_issuer<>'')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Err(
+            "this server cannot start an OpenID Connect installation in password mode".into(),
+        );
+    }
+    if !db.query_row(sql("hasUsers"), [], |r| r.get::<_, bool>(0))? {
+        let hash = db
+            .query_row(
+                "SELECT value FROM settings WHERE name='login_argon2id'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .filter(|s| !s.is_empty())
+            .or_else(|| env::var("LOGIN_ARGON2ID").ok().filter(|s| !s.is_empty()));
+        if let Some(hash) = hash {
+            Record::parse(&hash).ok_or("invalid initial password hash")?;
+            db.query_row(
+                sql("first"),
+                params![
+                    "initial-admin",
+                    "admin",
+                    "admin",
+                    "admin",
+                    false,
+                    0,
+                    0,
+                    hash,
+                    "",
+                    ""
+                ],
+                |_| Ok(()),
+            )?;
+        }
+    }
+    Ok(())
+}
+fn public(row: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(
+        json!({"id":row.get::<_,String>(0)?,"username":row.get::<_,String>(1)?,"name":row.get::<_,String>(2)?,"role":row.get::<_,String>(3)?,
+        "disabled":row.get::<_,bool>(4)?,"monthlyTokenLimit":row.get::<_,i64>(5)?,"monthlyCostLimit":row.get::<_,f64>(6)?}),
+    )
+}
+pub fn users(db: &Connection) -> Result<Vec<Value>> {
+    Ok(db
+        .prepare(sql("list"))?
+        .query_map([], public)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+fn hash(raw: &str) -> Result<String> {
+    password::hash(raw.as_bytes(), &random()?).ok_or(config::PASSWORD_ERROR.into())
+}
+pub fn save(db: &Connection, actor: &str, args: &Value) -> Result<Value> {
+    let mut profile = args["input"].clone();
+    if !profile.is_object() {
+        return Err("invalid user".into());
+    }
+    let password = text(args, "password");
+    config::account(
+        &mut profile,
+        false,
+        text(args, "oidcSubject"),
+        password.len(),
+    )?;
+    let create = text(&profile, "id").is_empty();
+    let key = if create {
+        id()?
+    } else {
+        text(&profile, "id").to_owned()
+    };
+    let hash = if password.is_empty() {
+        String::new()
+    } else {
+        hash(password)?
+    };
+    let op = if create { "insert" } else { "update" };
+    db.query_row(
+        sql(op),
+        params![
+            key,
+            profile["username"].as_str(),
+            profile["name"].as_str(),
+            profile["role"].as_str(),
+            profile["disabled"] == true,
+            profile["monthlyTokenLimit"].as_i64(),
+            profile["monthlyCostLimit"].as_f64(),
+            hash,
+            "",
+            "",
+            actor
+        ],
+        |_| Ok(()),
+    )
+    .map_err(|_| Error::Invalid("Konto konnte nicht gespeichert werden."))?;
+    Ok(json!({"id":key}))
+}
+#[derive(Default)]
+pub struct Limiter {
+    attempts: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    // At most one password workspace at a time, outside the database lock.
+    verifying: Mutex<()>,
+}
+impl Limiter {
+    fn admit(&self, ip: IpAddr) -> Result<()> {
+        let mut map = self.attempts.lock().map_err(|_| Error::Internal)?;
+        let recent = |t: &Instant| t.elapsed() < Duration::from_secs(60);
+        if map.len() >= 10000 {
+            map.retain(|_, times| times.last().is_some_and(recent))
+        }
+        let denied = Error::Invalid("too many login attempts; retry in one minute");
+        if map.len() >= 10000 && !map.contains_key(&ip) {
+            return Err(denied);
+        }
+        let times = map.entry(ip).or_default();
+        times.retain(recent);
+        if times.len() >= 10 {
+            return Err(denied);
+        }
+        times.push(Instant::now());
+        Ok(())
+    }
+}
+impl Service {
+    pub fn account(&self, db: &Connection, token: &str) -> Result<Option<Value>> {
+        let Some(user) = session::subject(&self.key, token, now()) else {
+            return Ok(None);
+        };
+        Ok(db
+            .query_row(sql("session"), [digest(token), String::new(), user], public)
+            .optional()?)
+    }
+    pub fn authenticate(&self, ip: IpAddr, token: &str, req: Request) -> Result<Response> {
+        let name = req.query.as_str();
+        let args = &req.variables;
+        let (token, age) = if name == "logout" {
+            self.store()?.db.execute(sql("logout"), [digest(token)])?;
+            (String::new(), 0)
+        } else {
+            self.auth.admit(ip)?;
+            let _slot = self.auth.verifying.lock().map_err(|_| Error::Internal)?;
+            let user = config::username(text(args, "username"))?;
+            let password = text(args, "password");
+            let denied = Error::Invalid("invalid username or password");
+            let (id, hash) = if name == "setup" {
+                let hash = hash(password)?;
+                ("initial-admin".to_owned(), hash)
+            } else {
+                let found = self
+                    .store()?
+                    .db
+                    .query_row(sql("password"), [&user], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(7)?))
+                    })
+                    .optional()?;
+                let Some((id, hash)) = found else {
+                    let _ = password::hash(b"invalid-login-attempt", &random()?);
+                    return Err(denied);
+                };
+                if password.len() > config::MAX_PASSWORD_BYTES
+                    || !Record::parse(&hash).is_some_and(|r| r.verify(password.as_bytes()))
+                {
+                    return Err(denied);
+                }
+                (id, hash)
+            };
+            let now = now();
+            let age = session::lifetime(false);
+            let token =
+                session::issue(&self.key, &random()?, &id, now, false).ok_or(Error::Internal)?;
+            let mut store = self.store()?;
+            let tx = store.db.transaction()?;
+            if name == "setup" {
+                tx.query_row(
+                    sql("first"),
+                    params![id, user, user, "admin", false, 0, 0, hash, "", ""],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .ok_or("setup is already complete")?;
+                set_identity(&tx, &id, &args["identity"])?;
+            }
+            tx.execute(sql("expire"), [])?;
+            let expires: String =
+                tx.query_row("SELECT datetime(?,'unixepoch')", [now + age], |r| r.get(0))?;
+            tx.query_row(
+                sql("issue"),
+                params![digest(&token), id, expires, hash, "", ""],
+                |_| Ok(()),
+            )
+            .optional()?
+            .ok_or(denied)?;
+            tx.commit()?;
+            self.auth
+                .attempts
+                .lock()
+                .map_err(|_| Error::Internal)?
+                .remove(&ip);
+            (token, age)
+        };
+        self.changed.send_replace(());
+        let secure = if self.origin.starts_with("https://") {
+            "; Secure"
+        } else {
+            ""
+        };
+        let cookie = format!(
+            "zentrale_session={token}; Max-Age={age}; Path=/; HttpOnly; SameSite=Strict{secure}"
+        );
+        Ok((
+            [
+                (h::SET_COOKIE, cookie),
+                (h::CACHE_CONTROL, "no-store".to_string()),
+            ],
+            Json(json!({name:true})),
+        )
+            .into_response())
+    }
+}

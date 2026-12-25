@@ -5,19 +5,10 @@ use editor::machine;
 use forms::{load, rows, text};
 use settings::pick;
 
-const TARGETS: &str = "query($personal:Boolean!){
-    machines(limit:500,personal:$personal) {
-      id name host port user keyId jumps jumpHostOnly properties sandbox singleUser containers
-      microVMCommand workspaceRoot gpuDevices storage{id path shared description} quotaCommand
-    }
-    pools(limit:500,personal:$personal){id name keyId}
-    sshKeys(personal:$personal){id name purpose purposeId canDelete fingerprint publicKey}
-}";
+const TARGETS: &str = "machines";
 
-const PROBE: &str = "mutation($id:String!){testMachine(id:$id){connected error
-    hostKey{host fingerprint publicKey ownerId} sandbox{mode level error}}}";
-const PROBE_POOL: &str = "mutation($id:String!){testPool(id:$id){machines{machineId name host port
-    connected error hostKey{host fingerprint publicKey ownerId} sandbox{mode level error}}}}";
+const PROBE: &str = "testMachine";
+const PROBE_POOL: &str = "testPool";
 
 impl Workspace {
     pub(super) fn machines(&self, personal: bool) {
@@ -105,7 +96,7 @@ pub(super) fn remove(kind: &str, v: &Value) {
     Form::new(
         tr("Eintrag löschen?"),
         tr("Endgültig löschen"),
-        "mutation($kind:String!,$id:String!){deleteResource(kind:$kind,id:$id)}",
+        "deleteResource",
         json!({"kind":kind,"id":v["id"]}),
     )
     .note(text(v, "name"))
@@ -138,7 +129,7 @@ pub(super) fn pool(id: &str, personal: bool) {
     use forms::{Submitted, append, element};
     use web_sys::{Element, HtmlElement};
 
-    const SAVE: &str = "mutation($yaml:String!,$poolId:String,$personal:Boolean!){savePool(yaml:$yaml,poolId:$poolId,personal:$personal){id}}";
+    const SAVE: &str = "savePool";
     let mut args = json!({"personal":personal});
     let title = if id.is_empty() {
         tr("Pool-Konfiguration")
@@ -224,11 +215,9 @@ machines:
 "
         ));
     } else {
-        load(
-            "query($poolId:String!){poolConfiguration(poolId:$poolId)}",
-            json!({"poolId":id}),
-            move |data| edit(text(&data, "poolConfiguration")),
-        )
+        load("poolConfiguration", json!({"poolId":id}), move |data| {
+            edit(text(&data, "poolConfiguration"))
+        })
     }
 }
 
@@ -282,10 +271,11 @@ fn result(id: String, owner: String, check: &Value) {
 
 pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
     let (title, mutation, args) = if !text(k, "repositorySourceId").is_empty() {
-        (tr("Git-Host-Schlüssel prüfen"),
-        "mutation($sourceId:String!,$host:String!,$publicKey:String!,$previousFingerprint:String!){
-        trustRepositoryHostKey(sourceId:$sourceId,host:$host,publicKey:$publicKey,previousFingerprint:$previousFingerprint)}",
-        json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}))
+        (
+            tr("Git-Host-Schlüssel prüfen"),
+            "trustRepositoryHostKey",
+            json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}),
+        )
     } else {
         (
             tr("Host-Schlüssel prüfen"),

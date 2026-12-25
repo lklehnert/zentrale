@@ -12,7 +12,7 @@ pub fn same(a: &Value, b: &Value) -> bool {
 // Only the ordered SQLite projection enters this function. The final two
 // rows are the main and reviewer defaults, even when either is unset.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn publish(rows: &str, revision: i32, count: usize) -> Result<String, String> {
+pub fn publish(rows: &str, revision: i32, count: usize) -> Result<String, String> {
     let bad = "invalid model policy";
     let rows: Vec<Value> = serde_json::from_str(rows).map_err(|_| bad)?;
     if count > 1000 || rows.len() != count + 2 {

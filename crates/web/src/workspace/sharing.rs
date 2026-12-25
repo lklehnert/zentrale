@@ -22,40 +22,36 @@ pub(super) fn archive(id: &str, name: &str, pending: bool) {
     } else {
         tr("Archivieren")
     };
-    Form::new(&title,action,"mutation($id:String!){archiveProject(projectId:$id)}",json!({"id":id}))
+    Form::new(&title,action,"archiveProject",json!({"id":id}))
         .note(tr("Laufende Unterhaltungen und Jobs werden gestoppt. Alle zugehörigen Unterhaltungen bleiben lesbar."))
         .note(tr("Wenn alle Git-Arbeitskopien sauber sind, werden VMs und Projektdaten auf den Fernmaschinen entfernt."))
         .save()
 }
 
 pub(super) fn members(id: String) {
-    forms::load(
-        "query($id:String!){conversationShares(agentId:$id){username name permission partial}}",
-        json!({"id":id}),
-        move |data| {
-            let mut options = vec![(tr("Person hinzufügen").to_owned(), Value::Null)];
-            options.extend(rows(&data, "conversationShares").iter().map(|m| {
-                let mode = if m["partial"] == true {
-                    tr("Je nach Chat")
-                } else if m["permission"] == "reader" {
-                    crate::appearance::variant("Nur lesen", "Read only")
-                } else {
-                    tr("Bearbeiten")
-                };
-                (
-                    format!("{} @{} · {mode}", text(m, "name"), text(m, "username")),
-                    m.clone(),
-                )
-            }));
-            Form::new(
-                tr("Unterhaltung teilen"),
-                crate::appearance::variant("Weiter", "Next"),
-                "",
-                json!({}),
+    forms::load("conversationShares", json!({"id":id}), move |data| {
+        let mut options = vec![(tr("Person hinzufügen").to_owned(), Value::Null)];
+        options.extend(rows(&data, "conversationShares").iter().map(|m| {
+            let mode = if m["partial"] == true {
+                tr("Je nach Chat")
+            } else if m["permission"] == "reader" {
+                crate::appearance::variant("Nur lesen", "Read only")
+            } else {
+                tr("Bearbeiten")
+            };
+            (
+                format!("{} @{} · {mode}", text(m, "name"), text(m, "username")),
+                m.clone(),
             )
-            .choose(tr("Person"), options, move |user| edit(&id, user));
-        },
-    );
+        }));
+        Form::new(
+            tr("Unterhaltung teilen"),
+            crate::appearance::variant("Weiter", "Next"),
+            "",
+            json!({}),
+        )
+        .choose(tr("Person"), options, move |user| edit(&id, user));
+    });
 }
 
 fn edit(id: &str, user: Value) {
@@ -63,7 +59,7 @@ fn edit(id: &str, user: Value) {
     let mut form = Form::new(
         tr("Zugriff auf die Unterhaltung"),
         tr("Speichern"),
-        "mutation($id:String!,$username:String!,$permission:String!,$related:Boolean!){setConversationShare(agentId:$id,username:$username,permission:$permission,related:$related)}",
+        "setConversationShare",
         json!({"id":id,"username":name}),
     );
     let mut choices = vec![

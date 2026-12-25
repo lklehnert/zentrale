@@ -20,8 +20,7 @@ pub(super) fn callback() -> String {
     )
 }
 
-const POLL: &str =
-    "mutation($id:String!,$code:String!){pollProviderLogin(id:$id,code:$code){id status error}}";
+const POLL: &str = "pollProviderLogin";
 
 #[derive(Clone)]
 enum Account {
@@ -46,12 +45,12 @@ impl Account {
         let scope = forms::generation();
         let (query, args, field) = match &self {
             Self::Git(id) => (
-                "mutation($connectionId:String!,$redirectUri:String){beginGitLogin(connectionId:$connectionId,redirectUri:$redirectUri){id method status verificationUrl userCode expiresAt error}}",
+                "beginGitLogin",
                 json!({"connectionId":id,"redirectUri":callback()}),
                 "beginGitLogin",
             ),
             Self::Provider(id) => (
-                "mutation($providerId:String!,$redirectUri:String){beginProviderLogin(providerId:$providerId,redirectUri:$redirectUri){id method status verificationUrl userCode expiresAt error}}",
+                "beginProviderLogin",
                 json!({"providerId":id,"redirectUri":callback()}),
                 "beginProviderLogin",
             ),
@@ -82,13 +81,10 @@ impl Account {
     fn cancel(&self, id: &Value) {
         let (query, args) = match self {
             Self::Git(account) => (
-                "mutation($connectionId:String!,$loginId:String!){cancelGitLogin(connectionId:$connectionId,loginId:$loginId)}",
+                "cancelGitLogin",
                 json!({"connectionId":account,"loginId":id}),
             ),
-            Self::Provider(_) => (
-                "mutation($id:String!){cancelProviderLogin(id:$id)}",
-                json!({"id":id}),
-            ),
+            Self::Provider(_) => ("cancelProviderLogin", json!({"id":id})),
         };
         spawn_local(async move {
             let _ = post(query, args).await;
@@ -99,15 +95,11 @@ impl Account {
         let id = initial["id"].clone();
         let (query, args, field) = match &self {
             Self::Git(account) => (
-                "query($connectionId:String!,$loginId:String!){gitLogin(connectionId:$connectionId,loginId:$loginId){id status error}}",
+                "gitLogin",
                 json!({"connectionId":account,"loginId":id}),
                 "gitLogin",
             ),
-            Self::Provider(_) => (
-                "query($id:String!){providerLogin(id:$id){id status error}}",
-                json!({"id":id}),
-                "providerLogin",
-            ),
+            Self::Provider(_) => ("providerLogin", json!({"id":id}), "providerLogin"),
         };
         if initial["status"] != "pending" {
             self.finished(&initial);

@@ -1,53 +1,36 @@
-.PHONY: build test test-editor run dev generate format check race e2e engine web
+.PHONY: build run dev web test format check e2e
 
-.DEFAULT_GOAL := build
-
-engine:
-	sh crates/engine/build.sh
+build: web
+	cargo build --locked --release -p zentrale -p zentrale-worker
 
 web:
+	cd frontend && npm run build
 	sh crates/web/build.sh
 
-test dev generate check race e2e: engine
-
-build: engine
-	cd frontend && npm run build
-	$(MAKE) web
-	cd backend && go build -o zentrale .
-
 run: build
-	./backend/zentrale -frontend frontend/dist
+	./target/release/zentrale
 
-dev:
-	cd backend && go run . -frontend ../frontend/dist
+dev: web
+	cargo run --locked -p zentrale
 
 test:
 	cargo test --locked
+	cd frontend && npm test
 	python3 -m unittest discover -s deploy/wireguard -p 'test_*.py'
-	cd backend && go test ./...
-	cd backend && python3 -m unittest discover -s agent/scripts -p 'test_*.py'
-	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_*.py'
-	cd backend && python3 -m unittest discover -s remote/microvm -p 'test_*.py'
-	cd frontend && npm run typecheck
-
-test-editor:
-	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_editor.py'
-
-generate:
-	cd frontend && npm run generate
+	python3 -m unittest discover -s backend/agent/scripts -p 'test_*.py'
+	python3 -m unittest discover -s backend/remote/scripts -p 'test_*.py'
+	python3 -m unittest discover -s backend/remote/microvm -p 'test_*.py'
 
 format:
 	cargo fmt --all
-	cd backend && gofmt -w .
 	cd frontend && npm run format
 
 check:
 	cargo fmt --all -- --check
-	cd backend && go vet ./...
-	cd frontend && npm run format:check
+	cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript --features zentrale-transcript/offline -- -D warnings
+	cd frontend && npm run format:check && npm run typecheck
 
-race:
-	cd backend && go test -race ./...
-
-e2e:
-	cd frontend && npm run test:e2e
+e2e: web
+	cargo build --locked -p zentrale
+	node frontend/scripts/standalone.mjs "$${CARGO_TARGET_DIR:-target}/debug/zentrale" frontend/dist

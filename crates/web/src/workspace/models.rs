@@ -2,12 +2,8 @@ use super::*;
 use forms::{load, rows, text};
 use zentrale_engine::provider::hosted;
 
-const SAVE: &str = "mutation($agentId:String!,$role:String!,$choice:ModelChoiceInput!){
-    setConversationModel(agentId:$agentId,role:$role,choice:$choice)}";
-const CHOICES:&str="query($agentId:String!,$projectId:String!) {
-    conversationModels(agentId:$agentId){main{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels} approver{modelId providerId providerKind providerName displayName reasoningLevel reasoningLevels}}
-    conversationModelPresets(agentId:$agentId){displayName modelId providerId reasoningLevel reasoningLevels providerKind providerName}
-    modelProviders(projectId:$projectId,includePersonal:true){id name kind personal}}";
+const SAVE: &str = "setConversationModel";
+const CHOICES: &str = "modelOptions";
 
 pub(super) mod releases;
 
@@ -62,8 +58,7 @@ pub(super) fn metadata(model: &Value) {
     let mut form = Form::new(
         &title,
         tr("Speichern"),
-        "mutation($providerId:String!,$modelId:String!,$input:ModelMetadataInput!){
-            saveModelMetadata(providerId:$providerId,modelId:$modelId,input:$input)}",
+        "saveModelMetadata",
         json!({"providerId":model["providerId"],"modelId":model["id"]}),
     )
     .field(
@@ -91,27 +86,22 @@ pub(super) fn metadata(model: &Value) {
     .save();
 }
 
-const PRIVATE: &str = "mutation($choice:ModelChoiceInput!,$search:String!,$key:String){
-    savePrivateChatSettings(input:{model:$choice,searchProvider:$search},searchKey:$key){searchProvider}}";
+const PRIVATE: &str = "savePrivateChatSettings";
 
 pub(super) fn private_settings() {
-    load(
-        "{privateChatSettings{model{modelId providerId providerKind reasoningLevel reasoningLevels} searchProvider} modelProviders{id name kind}}",
-        json!({}),
-        |mut data| {
-            let config = data["privateChatSettings"].take();
-            let model = &config["model"];
-            if !text(model, "modelId").is_empty() {
-                data["conversationModels"]["private"] = model.clone();
-                data["conversationModelPresets"] = json!([model]);
-            }
-            picker(
-                data,
-                json!({"role":"private","search":config["searchProvider"]}),
-                String::new(),
-            )
-        },
-    )
+    load("privateChatSettings", json!({}), |mut data| {
+        let config = data["privateChatSettings"].take();
+        let model = &config["model"];
+        if !text(model, "modelId").is_empty() {
+            data["conversationModels"]["private"] = model.clone();
+            data["conversationModelPresets"] = json!([model]);
+        }
+        picker(
+            data,
+            json!({"role":"private","search":config["searchProvider"]}),
+            String::new(),
+        )
+    })
 }
 
 fn picker(data: Value, target: Value, project: String) {
@@ -272,16 +262,10 @@ pub(super) fn choose(mut args: Value) {
     catalog::open(sources, project.as_str().unwrap_or(""), args)
 }
 
-const HUMANIZER: &str = "mutation($input:HumanizerSettingsInput!){setHumanizer(input:$input)}";
+const HUMANIZER: &str = "setHumanizer";
 
 pub(super) fn humanizer() {
-    load(
-        "{humanizerSettings{model{modelId providerId} hosted{providerId modelId target}
-        spaceUrl spaceEndpoint spaceBatch useHuggingFaceAccount}
-        providers(limit:500){id name kind connected modelCount modalModelId}}",
-        json!({}),
-        humanizer_sources,
-    );
+    load("humanizerSettings", json!({}), humanizer_sources);
 }
 
 fn humanizer_sources(mut data: Value) {
@@ -492,20 +476,16 @@ impl Workspace {
             return;
         };
         let agent = agent.id.clone();
-        load(
-            "query($id:String!){conversationModels(agentId:$id){main{modelId providerId reasoningLevel reasoningLevels}}}",
-            json!({"id":agent}),
-            move |data| {
-                let model = &data["conversationModels"]["main"];
-                if text(model, "modelId").is_empty() {
-                    super::actions::inspect(
-                        tr("Denkaufwand"),
-                        tr("Wähle zuerst mit /model ein Modell aus."),
-                    );
-                    return;
-                }
-                effort_form(json!({"agentId":agent,"role":"main"}), model)
-            },
-        );
+        load("conversationModels", json!({"id":agent}), move |data| {
+            let model = &data["conversationModels"]["main"];
+            if text(model, "modelId").is_empty() {
+                super::actions::inspect(
+                    tr("Denkaufwand"),
+                    tr("Wähle zuerst mit /model ein Modell aus."),
+                );
+                return;
+            }
+            effort_form(json!({"agentId":agent,"role":"main"}), model)
+        });
     }
 }

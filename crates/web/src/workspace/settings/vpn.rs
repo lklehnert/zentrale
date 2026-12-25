@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{ClipboardEvent, File, HtmlInputElement, HtmlTextAreaElement};
 
-const CHANGE: &str = "mutation($action:String!,$profile:String){configureVpn(action:$action,profile:$profile){state endpoint}}";
+const CHANGE: &str = "configureVpn";
 const LIMIT: usize = 16 * 1024;
 
 fn probe() -> &'static str {
@@ -16,58 +16,54 @@ fn enable() -> &'static str {
 }
 
 pub(in crate::workspace) fn vpn() {
-    load(
-        "{vpnSettings{available configured enabled endpoint addresses dns lastHandshake state}}",
-        json!({}),
-        |data| {
-            let s = &data["vpnSettings"];
-            let active = s["enabled"] == true;
-            let stored = s["configured"] == true;
-            let state = text(s, "state");
-            let status = match state {
-                "active" => tr("Tunnel aktiv"),
-                "off" => tr("VPN aus · direkte Verbindung"),
-                "legacy" => tr("Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen."),
-                "blocked" => tr("Verkehr gesperrt. VPN erneut aktivieren oder deaktivieren."),
-                _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
-            };
-            let mut form=Form::new("WireGuard",tr("Status aktualisieren"),"",json!({}))
+    load("vpnSettings", json!({}), |data| {
+        let s = &data["vpnSettings"];
+        let active = s["enabled"] == true;
+        let stored = s["configured"] == true;
+        let state = text(s, "state");
+        let status = match state {
+            "active" => tr("Tunnel aktiv"),
+            "off" => tr("VPN aus · direkte Verbindung"),
+            "legacy" => tr("Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen."),
+            "blocked" => tr("Verkehr gesperrt. VPN erneut aktivieren oder deaktivieren."),
+            _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
+        };
+        let mut form=Form::new("WireGuard",tr("Status aktualisieren"),"",json!({}))
             .note(tr("Gilt für die gesamte Zentrale und lokale VMs. Fernmaschinen nutzen ihr eigenes Netzwerk. Explizite Ausnahmen für SSO und Freigaben bleiben direkt erreichbar."));
-            append(&form.controls, "strong", status);
-            for (key, name) in [
-                ("endpoint", tr("Endpunkt")),
-                ("addresses", tr("Tunneladressen")),
-                ("dns", "DNS"),
-                ("lastHandshake", tr("Letzter Handshake")),
-            ] {
-                let value = text(s, key);
-                if key == "lastHandshake" && active && value.is_empty() {
-                    form = form.note(tr("Noch kein Handshake"))
-                } else if !value.is_empty() {
-                    form = form.note(&format!("{name} · {value}"))
-                }
+        append(&form.controls, "strong", status);
+        for (key, name) in [
+            ("endpoint", tr("Endpunkt")),
+            ("addresses", tr("Tunneladressen")),
+            ("dns", "DNS"),
+            ("lastHandshake", tr("Letzter Handshake")),
+        ] {
+            let value = text(s, key);
+            if key == "lastHandshake" && active && value.is_empty() {
+                form = form.note(tr("Noch kein Handshake"))
+            } else if !value.is_empty() {
+                form = form.note(&format!("{name} · {value}"))
             }
-            if s["available"] == true {
-                form = form.secondary(
-                    if stored {
-                        tr("Profil wechseln")
-                    } else {
-                        tr("Profil importieren")
-                    },
-                    move || import(active),
-                );
+        }
+        if s["available"] == true {
+            form = form.secondary(
                 if stored {
-                    if !active || state == "blocked" {
-                        form = form.secondary(enable(), || confirm("enable"))
-                    }
-                    form = form.secondary(probe(), || confirm("probe"));
-                    let action = if active { "disable" } else { "delete" };
-                    form = form.secondary(title(action), move || confirm(action));
+                    tr("Profil wechseln")
+                } else {
+                    tr("Profil importieren")
+                },
+                move || import(active),
+            );
+            if stored {
+                if !active || state == "blocked" {
+                    form = form.secondary(enable(), || confirm("enable"))
                 }
+                form = form.secondary(probe(), || confirm("probe"));
+                let action = if active { "disable" } else { "delete" };
+                form = form.secondary(title(action), move || confirm(action));
             }
-            form.show(|_| vpn())
-        },
-    )
+        }
+        form.show(|_| vpn())
+    })
 }
 
 fn title(action: &str) -> &'static str {

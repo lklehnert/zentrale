@@ -5,10 +5,7 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
-  schedule:
-    - cron: "17 7 * * 2"
 
-# Dependabot and fork PRs must work without repository secrets or write tokens.
 permissions:
   contents: read
 
@@ -16,345 +13,62 @@ concurrency:
   group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  CGO_ENABLED: "1"
-  GSETTINGS_BACKEND: memory
-
 jobs:
-  inference:
-    name: Encrypted inference SDKs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build --target inference-test .
-
-  backend:
-    name: Backend · ${{ matrix.suite }}
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [agent-1, agent-2, agent-3, other]
-    runs-on: ubuntu-24.04
-    # The Ubuntu runner's archive DNS has repeatedly failed before tests.
-    # Match the production build's Debian toolchain instead of changing DNS,
-    # disabling package signatures, or silently skipping native dependencies.
-    container:
-      image: rust:1.100.1-bookworm
-      # Private session tests require unswappable memory even on swap-enabled runners.
-      options: --memory=6g --memory-swap=6g
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: backend
-    steps:
-      - name: Install checkout prerequisites
-        working-directory: ${{ github.workspace }}
-        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Verify container checkout ownership
-        working-directory: ${{ github.workspace }}
-        run: |
-          # The runner owns the bind-mounted checkout, not the container user.
-          # Trust this exact CI checkout, never all paths with safe.directory=*.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git status --short
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - name: Install native test dependencies
-        run: |
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client
-          sh ../crates/engine/build.sh
-      - name: Install pinned Codex
-        run: sh ../.github/scripts/install-test-codex.sh
-      - name: Verify Go modules
-        run: |
-          go mod download
-          go mod verify
-      - name: Check Go formatting
-        if: matrix.suite == 'other'
-        run: |
-          files=$(gofmt -l .)
-          if [ -n "$files" ]; then
-            printf 'Run gofmt on:\n%s\n' "$files"
-            exit 1
-          fi
-      - name: Static analysis
-        if: matrix.suite == 'other'
-        run: go vet ./...
-      - name: Go tests with race detector
-        id: go_tests
-        shell: bash
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          if [[ "$SUITE" == other ]]; then
-            go list ./... > "$RUNNER_TEMP/packages"
-            grep -vxF "$(go list ./agent)" "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/other"
-            mapfile -t selection < "$RUNNER_TEMP/other"
-          else
-            # Partition the actual compiled test inventory, keeping subtests
-            # together. New tests join automatically. No duplicated packages.
-            go test -race -list '^(Test|Example|Fuzz)' ./agent > "$RUNNER_TEMP/inventory"
-            pattern=$(python3 ../.github/scripts/agent_shard.py "${SUITE#agent-}" 3 < "$RUNNER_TEMP/inventory")
-            selection=(-run "$pattern" ./agent)
-          fi
-          go test -race -json -count=1 -timeout=15m "${selection[@]}" | tee "$RUNNER_TEMP/go-tests.jsonl"
-      - name: Verify explicit DuckDB to SQLite importer
-        if: matrix.suite == 'other'
-        working-directory: backend/cmd/import-duckdb
-        run: |
-          go test -mod=readonly -tags duckdb_import -run '^TestImport' -count=1 -timeout=2m .
-          go mod verify
-      - name: Annotate Go test failures
-        if: ${{ !cancelled() && steps.go_tests.outcome == 'failure' }}
-        run: python3 ../.github/scripts/report_go_tests.py "$RUNNER_TEMP/go-tests.jsonl"
-      - name: Python tool and runtime tests
-        if: ${{ !cancelled() && matrix.suite == 'other' }}
-        run: |
-          python3 ../.github/scripts/run_python_tests.py discover -s ../.github/scripts -p 'test_*.py'
-          python3 ../.github/scripts/run_python_tests.py discover -s ../deploy/wireguard -p 'test_*.py'
-          python3 ../.github/scripts/run_python_tests.py discover -s agent/scripts -p 'test_*.py'
-          python3 ../.github/scripts/run_python_tests.py discover -s remote/scripts -p 'test_*.py'
-          python3 ../.github/scripts/run_python_tests.py discover -s remote/microvm -p 'test_*.py'
-      - name: Build backend
-        if: matrix.suite == 'other'
-        run: go build ./...
-      - name: Measure complete conversation bootstrap with large history
-        if: matrix.suite == 'other'
-        shell: bash
-        timeout-minutes: 5
-        run: |
-          go test -run '^$' -bench '^BenchmarkConversation(BootstrapLargeHistory|SmallListsLargeHistory|GPUI)$' -benchtime=3x -count=1 -timeout=4m ./webapi | tee "$RUNNER_TEMP/bootstrap-benchmark.txt"
-          while IFS= read -r line; do
-            case "$line" in
-              BenchmarkConversation*) printf '::notice title=Conversation query benchmark::%s\n' "$line" ;;
-            esac
-          done < "$RUNNER_TEMP/bootstrap-benchmark.txt"
-      - name: Measure resource JSON projection and lookup query plans
-        if: matrix.suite == 'other'
-        shell: bash
-        timeout-minutes: 5
-        run: |
-          go test -run '^$' -bench '^BenchmarkResource(Projection|LookupIndexes)$' -benchtime=5x -count=1 -timeout=4m ./datastore | tee "$RUNNER_TEMP/resource-benchmark.txt"
-          while IFS= read -r line; do
-            case "$line" in
-              BenchmarkResource*) printf '::notice title=Resource query benchmark::%s\n' "$line" ;;
-            esac
-          done < "$RUNNER_TEMP/resource-benchmark.txt"
-
-  backend-summary:
-    name: Backend and Python
-    needs: backend
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Require every backend shard
-        env:
-          RESULT: ${{ needs.backend.result }}
-        run: test "$RESULT" = success
-
-  frontend:
-    name: Browser shard ${{ matrix.shard }}/4
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+  native:
+    name: Rust service and GPUI
     runs-on: ubuntu-24.04
     container: rust:1.100.1-bookworm
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: frontend
     steps:
-      - name: Install checkout prerequisites
-        working-directory: ${{ github.workspace }}
-        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-      - name: Install backend fixture dependencies
+      - name: Install build and test dependencies
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git status --short
-          sh ../.github/scripts/install-test-deps.sh g++ fish python3 openssh-client curl openssl
-          sh ../crates/web/install-tools.sh
-          sh ../crates/engine/build.sh
-      - name: Install locked frontend dependencies
-        run: npm ci
-      - name: Install pinned Codex
-        run: sh ../.github/scripts/install-test-codex.sh
-      - name: Check formatting and types
+          sh .github/scripts/install-test-deps.sh ca-certificates git python3 openssh-client curl openssl fish
+          sh crates/web/install-tools.sh
+          rustup component add clippy rustfmt
+          cd frontend && npm ci && npx playwright install --with-deps chromium
+      - name: Verify the application has no legacy build dependency
         run: |
-          node ../.github/scripts/test_report_browser_tests.mjs
-          npm run format:check
-          npm run typecheck
-      - name: Check generated TypeScript types
-        run: |
-          # Compare actual files, also when checkout uses its archive fallback
-          # or the job container's Git rejects the runner-owned worktree.
-          cp src/generated.ts "$RUNNER_TEMP/checked-in-generated.ts"
-          npm run generate
-          diff -u "$RUNNER_TEMP/checked-in-generated.ts" src/generated.ts
-      - name: Build frontend with the Rust editor launcher
-        run: npm run build:browser
-      - name: Build backend for browser integration
-        working-directory: backend
-        run: |
-          go build -tags native_test_ssh -o "$RUNNER_TEMP/zentrale" .
-          # Warm the local SSH fixture's compile cache before its 30s startup limit.
-          go build -o "$RUNNER_TEMP/testssh" ./cmd/testssh
-      - name: Install Chromium and system libraries
-        run: npx playwright install --with-deps chromium
-      - name: Browser tests against the real backend and local fixtures
-        id: browser_tests
-        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
-        env:
-          ZENTRALE_E2E_SERVER_COMMAND: >-
-            ${{ runner.temp }}/zentrale -addr 127.0.0.1:18080 -db :memory: -frontend dist
-      - name: Summarize all browser failures
-        if: ${{ !cancelled() && steps.browser_tests.outcome == 'failure' }}
-        run: node ../.github/scripts/report_browser_tests.mjs artifacts/playwright-results.json
-      - name: Upload browser reports
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-reports-${{ matrix.shard }}
-          path: |
-            frontend/playwright-report/
-            frontend/test-results/
-            frontend/artifacts/ui/
-            frontend/artifacts/playwright-results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  frontend-summary:
-    # Preserve the existing required check name; all isolated shards must pass.
-    name: Frontend and browser integration
-    needs: frontend
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Require every browser shard
-        env:
-          RESULT: ${{ needs.frontend.result }}
-        run: test "$RESULT" = success
-
-  container:
-    name: Container build and smoke test
+          test -z "$(find backend crates -name '*.go' -print -quit)"
+          test -z "$(find frontend/src -name '*.tsx' -print -quit)"
+          node -e "const deps=require('./frontend/package-lock.json').packages; for (const k of ['react','react-dom']) if ('node_modules/'+k in deps) throw Error(k)"
+      - run: make check
+      - run: make test
+      - name: Import SQLite, start the Rust process and exercise GPUI with a local provider
+        run: make e2e
+  image:
+    name: Single Rust container
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build Dockerfile without publishing
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          load: true
-          push: false
-          tags: zentrale:ci
-      - name: Report single-container image size
+      - name: Build without publishing
+        run: docker build --tag zentrale:native .
+      - name: Start without network access and test the same data volume after restart
         run: |
-          bytes=$(docker image inspect --format '{{.Size}}' zentrale:ci)
-          printf 'Zentrale runtime image uses %s MiB before registry compression.\n' "$((bytes / 1048576))" >> "$GITHUB_STEP_SUMMARY"
-      - name: Install locked browser test dependencies
-        working-directory: frontend
-        run: npm ci --ignore-scripts
-      - name: Exercise worker isolation and provider routing
-        run: bash .github/scripts/test-codex-worker.sh
-      - name: Check WireGuard routing and inbound web access
-        run: bash .github/scripts/test-wireguard.sh
-      - name: Smoke-test the single-container runtime
-        shell: bash
-        run: |
-          # Exercise the shipped import command on a read-only legacy database
-          # before running the browser checks against its new volume.
-          previous="$RUNNER_TEMP/old.sqlite"
-          python3 - "$previous" <<'PY'
-          import json, pathlib, sqlite3, sys
-          db = sqlite3.connect(sys.argv[1])
-          db.executescript(pathlib.Path("backend/datastore/testdata/v1.sql").read_text())
-          db.executescript("""
-              INSERT INTO resources(kind,id,parent_id,data) VALUES
-              ('project','history','','{"id":"history","name":"Historie","ownerId":"initial-admin"}'),
-              ('agent','legacy-chat','','{"id":"legacy-chat","role":"main","chatOwnerId":"initial-admin","chatPinned":true}'),
-              ('message','m','legacy-chat','{"id":"m","agentId":"legacy-chat","role":"user","content":"Before migration"}');
-          """)
-          # The reviewer proposed both calls. Only the second has a recorded
-          # decision, denying it a fraction of a millisecond after the request.
-          def add(kind, id, parent, **fields):
-              db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)", (kind,id,parent,json.dumps(dict(id=id,**fields))))
-          goal = dict(id="codex-goal:thread:1:legacy",agentId="legacy-chat",objective="Verify imported output",status="paused",reason="Paused before migration",evidence="First run succeeded")
-          db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('goal','legacy-chat','legacy-chat',?)", (json.dumps(goal),))
-          add("project","audit-history","",name="Protokolle",ownerId="initial-admin")
-          add("agent","original","audit-history",role="main",projectId="audit-history",approverId="reviewer")
-          add("agent","reviewer","audit-history",role="approver",projectId="audit-history",parentId="original")
-          args = dict(command="echo audit")
-          for n in (1,2):
-              for k,(role,content) in enumerate([("event",dict(action="exec",arguments=args)),("assistant",dict(allowed=True))]):
-                  timestamp = f"2025-03-01T00:00:00.123000{n}{k}0Z"
-                  add("message",f"audit-{n}-{k}","reviewer",agentId="reviewer",role=role,content=json.dumps(content),createdAt=timestamp)
-          add("approval","receipt","original",agentId="original",tool="exec",arguments=json.dumps(args),allowed=False,reason="Not permitted",createdAt="2025-03-01T00:00:00.123000220Z")
-          call = dict(id="shell", name="exec", arguments=dict(command="echo imported-command"))
-          tool = dict(id="tool", role="tool", agentId="legacy-chat", toolName="exec", callId="shell", wire=json.dumps(call), content="imported-result")
-          db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('message','tool','legacy-chat',?)", (json.dumps(tool),))
-          patch = "@@ -8 +18,87 @@\n-old\n" + "".join(f"+line {n}\n" for n in range(86)) + "+<img src=x>\n"
-          change = dict(id="d", agentId="legacy-chat", messageId="m", path="test.txt", patch=patch, added=87, removed=1)
-          db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('file_change','d','legacy-chat',?)", (json.dumps(change),))
-          db.commit()
-          db.close()
-          PY
-          chmod 0444 "$previous"
-          volume=$(docker volume create)
-          trap 'docker logs zentrale-ci || true; docker rm -f zentrale-ci >/dev/null 2>&1 || true; docker volume rm "$volume"' EXIT
-          docker run --rm --network none --user 10001:10001 \
-            -v "$previous:/old.sqlite:ro" -v "$volume:/data" \
-            --entrypoint /usr/local/bin/zentrale zentrale:ci \
-            -migrate-from /old.sqlite -db /data/zentrale.sqlite
-          docker run --detach --name zentrale-ci \
-            --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor:unconfined \
-            --publish 127.0.0.1:18082:8080 -v "$volume:/data" zentrale:ci
-          docker exec zentrale-ci sh -ec 'command -v file && command -v strings && ! command -v codex && ! command -v codex-code-mode-host'
-          docker exec --user 10001:10001 zentrale-ci sh -ec '
-            test /opt/zentrale/codex.gz -ef "$ZENTRALE_CODEX_GUEST_ASSET"
-            test "$ZENTRALE_DDGS_PYTHON" = "$ZENTRALE_HF_PYTHON"
-            test "$ZENTRALE_DDGS_PYTHON" = "$ZENTRALE_MODAL_PYTHON"
-            /usr/local/bin/import-duckdb -h
-          '
-          ready=0
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent --max-time 2 http://127.0.0.1:18082/ >/dev/null; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          test "$ready" = 1
-          curl --fail --silent --show-error --max-time 10 \
-            -H 'Content-Type: application/json' \
-            --data '{"query":"{status{needsSetup}}"}' \
-            http://127.0.0.1:18082/graphql \
-            | python3 -c 'import json,sys; value=json.load(sys.stdin); assert not value.get("errors"), value; assert value["data"]["status"]["needsSetup"] is True, value'
-          docker exec --detach --user 10001:10001 zentrale-ci \
-            node --input-type=module -e "$(cat .github/scripts/gpui-catalog.mjs)"
-          CHROMIUM_PATH="$(command -v google-chrome)" node frontend/scripts/gpui-smoke.mjs 18082 --migrated --office
+          set -eu
+          docker run -d --name native --network=none --cap-drop=ALL --security-opt no-new-privileges zentrale:native
+          trap 'docker logs native; docker rm -fv native' EXIT
+          ready() {
+            docker exec native curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8080/healthz
+          }
+          api() {
+            docker exec native curl -fsS -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' --data "$1" http://127.0.0.1:8080/api
+          }
+          ready
+          docker exec native sh -ec 'test "$(id -u)" = 10001 && test ! -f /app/frontend/index.html && test -s /app/frontend/app/zentrale_web_bg.wasm.gz'
+          docker exec native curl -fsS http://127.0.0.1:8080/ | grep 'app/start.js'
+          api '{"query":"status"}' | grep '"needsSetup":true'
+          api '{"query":"setup","variables":{"username":"admin","password":"ci-only-test-password","identity":{"name":"Fixture","email":"test@example.test"}}}' | grep '"setup":true'
+          docker restart native
+          ready
+          api '{"query":"status"}' | grep '"needsSetup":false'

@@ -8,8 +8,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Storage, js_sys::Function};
 
-pub const SUBMIT:&str="mutation($agentId:String!,$id:String!,$text:String!,$mode:String!,$attachmentIds:[String!]){
-    submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode,attachmentIds:$attachmentIds){id agentId}}";
+pub const SUBMIT: &str = "submitInput";
 
 #[derive(Clone, Copy)]
 pub enum Update {

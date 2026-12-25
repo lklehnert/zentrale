@@ -242,7 +242,7 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        Form::new("Verbindung",tr("Speichern"),"mutation($id:String!,$required:Boolean!){setConversationVPN(id:$id,required:$required)}",json!({"id":agent.id}))
+        Form::new("Verbindung",tr("Speichern"),"setConversationVPN",json!({"id":agent.id}))
             .check("required",tr("Nur mit VPN antworten"),agent.require_vpn)
             .note(tr("Ohne aktiven Tunnel wartet die Unterhaltung. Die Netzwerkeinstellungen des Servers und externer Maschinen bleiben unverändert.")).save();
     }
@@ -252,25 +252,21 @@ impl Workspace {
             return;
         };
         let id = agent.id.clone();
-        forms::load(
-            "query($id:String!){agent(id:$id){executionTarget} targets:conversationTargets{id name kind}}",
-            json!({"id":id}),
-            move |data| {
-                let mut options = vec![(tr("Serverstandard").into(), json!(""))];
-                options.extend(settings::targets(&data));
-                let mut form = Form::new(
-                    tr("Ausführungsort"),
-                    tr("Speichern"),
-                    "mutation($id:String!,$target:String!){setConversationTarget(id:$id,target:$target)}",
-                    json!({"id":id}),
-                );
-                if options.len() == 1 {
-                    form = form.note(tr("Für dein Konto ist keine weitere Maschine verfügbar."));
-                }
-                form.select("target",tr("Code ausführen auf"),options,&data["agent"]["executionTarget"])
+        forms::load("placement", json!({"id":id}), move |data| {
+            let mut options = vec![(tr("Serverstandard").into(), json!(""))];
+            options.extend(settings::targets(&data));
+            let mut form = Form::new(
+                tr("Ausführungsort"),
+                tr("Speichern"),
+                "setConversationTarget",
+                json!({"id":id}),
+            );
+            if options.len() == 1 {
+                form = form.note(tr("Für dein Konto ist keine weitere Maschine verfügbar."));
+            }
+            form.select("target",tr("Code ausführen auf"),options,&data["agent"]["executionTarget"])
                 .note(tr("Jede Auswahl hat ein eigenes Arbeitsverzeichnis. Beim Wechsel bleiben Dateien am bisherigen Ort.")).save();
-            },
-        );
+        });
     }
 
     fn identity_key(&mut self) {

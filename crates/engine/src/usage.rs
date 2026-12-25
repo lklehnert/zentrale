@@ -1,6 +1,5 @@
 //! Prices are per million tokens. The same tariff drives reservations and
 //! settlement. A long cache write is a subset of the writes, themselves input.
-use crate::transport::Text;
 use serde_json::{json, Value};
 
 pub fn queries() -> Value {
@@ -29,14 +28,13 @@ pub fn queries() -> Value {
 
 const MILLION: f64 = 1_000_000.0;
 
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Rates {
-    input: f64,
-    cached: f64,
-    output: f64,
-    known: bool,
-    billed: bool,
+    pub input: f64,
+    pub cached: f64,
+    pub output: f64,
+    pub known: bool,
+    pub billed: bool,
 }
 impl Rates {
     fn valid(self) -> bool {
@@ -55,20 +53,19 @@ fn writes(kind: &str) -> Option<(f64, f64)> {
     }
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Meter {
-    input: i64,
-    output: i64,
-    cached: i64,
-    writes: i64,
-    long: i64,
-    cost: f64,
-    actual: bool,
-    known: bool,
+    pub input: i64,
+    pub output: i64,
+    pub cached: i64,
+    pub writes: i64,
+    pub long: i64,
+    pub cost: f64,
+    pub actual: bool,
+    pub known: bool,
 }
 
-fn settle(kind: &str, rates: Rates, mut meter: Meter) -> Meter {
+pub fn settle(kind: &str, rates: Rates, mut meter: Meter) -> Meter {
     let m = &mut meter;
     m.input = m.input.max(0);
     m.output = m.output.max(0);
@@ -95,15 +92,13 @@ fn settle(kind: &str, rates: Rates, mut meter: Meter) -> Meter {
     meter
 }
 
-#[repr(C)]
 #[derive(Default, Debug)]
 pub struct Amount {
-    tokens: i64,
-    cost: f64,
+    pub tokens: i64,
+    pub cost: f64,
 }
-#[repr(C)]
 #[derive(Default, Debug, PartialEq)]
-enum Admission {
+pub enum Admission {
     #[default]
     Allowed,
     Tokens,
@@ -112,15 +107,14 @@ enum Admission {
 }
 use Admission::*;
 
-#[repr(C)]
 #[derive(Default, Debug)]
 pub struct Reservation {
-    amount: Amount,
-    output: i64,
-    error: Admission,
+    pub amount: Amount,
+    pub output: i64,
+    pub error: Admission,
 }
 
-fn reserve(
+pub fn reserve(
     kind: &str,
     rates: Rates,
     limit: Amount,
@@ -173,33 +167,6 @@ fn reserve(
         },
         output,
         error: Allowed,
-    })
-}
-
-#[no_mangle]
-extern "C" fn zentrale_meter(kind: Text, rates: Rates, meter: Meter) -> Meter {
-    settle(kind.read().unwrap_or_default(), rates, meter)
-}
-#[no_mangle]
-extern "C" fn zentrale_reserve(
-    kind: Text,
-    rates: Rates,
-    limit: Amount,
-    used: Amount,
-    input: i64,
-    output: i64,
-) -> Reservation {
-    reserve(
-        kind.read().unwrap_or_default(),
-        rates,
-        limit,
-        used,
-        input,
-        output,
-    )
-    .unwrap_or_else(|error| Reservation {
-        error,
-        ..Reservation::default()
     })
 }
 

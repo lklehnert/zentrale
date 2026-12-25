@@ -5,14 +5,9 @@ use forms::{append, element, rows, text};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlButtonElement, HtmlSelectElement};
 
-const LIST: &str = "query($personal:Boolean!){
-  sshKeys(personal:$personal){id name publicKey fingerprint canDelete canRevoke usages{kind name projectId}}
-  trustedKeys(personal:$personal){publicKey fingerprint}
-  projects(limit:500) @skip(if:$personal){id name}
-}";
-pub(super) const TRUST: &str = "mutation($publicKey:String!,$trust:String!,$personal:Boolean!){
-  trustHostKey(publicKey:$publicKey,trust:$trust,personal:$personal)}";
-pub(super) const GENERATE: &str = "mutation($personal:Boolean!,$compatibility:Boolean!){generateSSHKey(personal:$personal,compatibility:$compatibility){id publicKey}}";
+const LIST: &str = "sshKeys";
+pub(super) const TRUST: &str = "trustHostKey";
+pub(super) const GENERATE: &str = "generateSSHKey";
 
 fn describe(data: &Value, hosts: bool) -> Vec<Value> {
     rows(data, if hosts { "trustedKeys" } else { "sshKeys" })
@@ -225,7 +220,7 @@ pub(super) fn edit(action: &str, personal: bool, key: &Value) {
         "rename" => Form::new(
             tr("SSH-Schlüssel umbenennen"),
             tr("Speichern"),
-            "mutation($id:Int!,$name:String!){renameSSHKey(id:$id,name:$name)}",
+            "renameSSHKey",
             args,
         )
         .field("name", "Name", "text", text(key, "name"))
@@ -233,17 +228,11 @@ pub(super) fn edit(action: &str, personal: bool, key: &Value) {
         "revoke" => Form::new(
             tr("Repo-Zugriff widerrufen und Schlüssel löschen?"),
             remove,
-            "mutation($id:Int!){revokeRepositoryKey(id:$id)}",
+            "revokeRepositoryKey",
             args,
         )
         .note(fp),
-        "delete" => Form::new(
-            tr("Schlüssel löschen?"),
-            remove,
-            "mutation($id:Int!){deleteSSHKey(id:$id)}",
-            args,
-        )
-        .note(fp),
+        "delete" => Form::new(tr("Schlüssel löschen?"), remove, "deleteSSHKey", args).note(fp),
         _ => return,
     }
     .save()

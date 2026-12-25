@@ -144,7 +144,7 @@ async fn request(
         options.set_method("POST");
         options.set_body(body);
     }
-    if account.is_some() && path == "/graphql" {
+    if account.is_some() && path == "/api" {
         options.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(15_000)));
         if body.as_string().is_some_and(|s| s.len() < 60_000) {
             let _ = web_sys::js_sys::Reflect::set(&options, &"keepalive".into(), &JsValue::TRUE);
@@ -171,7 +171,7 @@ async fn request(
     if status == 401 {
         return Err(Session);
     }
-    if path == "/graphql" && matches!(status, 404 | 502..=504) {
+    if path == "/api" && matches!(status, 404 | 502..=504) {
         return Err(Interrupted);
     }
     let text = JsFuture::from(response.text().map_err(|_| Interrupted)?)
@@ -200,23 +200,13 @@ pub async fn post_as(
     account: Option<&str>,
 ) -> Result<Value, Failure> {
     let body = json!({"query":query,"variables":variables});
-    let mut result = request(
-        "/graphql",
+    request(
+        "/api",
         "application/json",
         &JsValue::from_str(&body.to_string()),
         account,
     )
-    .await?;
-    if result["errors"][0]["extensions"]["code"] == "UNAUTHENTICATED" {
-        return Err(Failure::Session);
-    }
-    if let Some(message) = result["errors"][0]["message"].as_str() {
-        return Err(Failure::Rejected(message.into()));
-    }
-    if result["data"].is_null() {
-        return Err(Failure::Rejected("Keine Antwort erhalten".into()));
-    }
-    Ok(result["data"].take())
+    .await
 }
 
 // Files stay as browser-backed blobs. Only their immutable receipt IDs enter
@@ -394,7 +384,7 @@ impl Browser {
         self.backoff = (delay * 2).min(30000);
         let notify = self.notify.clone().unwrap();
         spawn_local(async move {
-            if let Ok(status) = post("{status{authenticated user{id}}}", json!({})).await
+            if let Ok(status) = post("status", json!({})).await
                 && (status["status"]["authenticated"] == false
                     || status["status"]["user"]["id"] != account)
             {
@@ -566,12 +556,23 @@ pub async fn complete_login(params: web_sys::UrlSearchParams) {
             params.get_all(key).length() == 1 && !s.is_empty() && s.encode_utf16().count() <= limit
         })
     };
-    let ok=match (unique("code",4096),unique("state",1024)){
-        (Some(code),Some(state)) if !params.has("error") && win.location().pathname().unwrap_or_default().ends_with("/oauth/callback")=>{
-            post("mutation($state:String!,$code:String!){completeBrowserLogin(state:$state,code:$code)}",serde_json::json!({"state":state,"code":code})).await
-                .is_ok_and(|data|data["completeBrowserLogin"]==true)
+    let ok = match (unique("code", 4096), unique("state", 1024)) {
+        (Some(code), Some(state))
+            if !params.has("error")
+                && win
+                    .location()
+                    .pathname()
+                    .unwrap_or_default()
+                    .ends_with("/oauth/callback") =>
+        {
+            post(
+                "completeBrowserLogin",
+                serde_json::json!({"state":state,"code":code}),
+            )
+            .await
+            .is_ok_and(|data| data["completeBrowserLogin"] == true)
         }
-        _=>false,
+        _ => false,
     };
     let message = find("p");
     message

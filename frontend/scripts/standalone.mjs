@@ -1,0 +1,280 @@
+import { chromium, expect } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const [binary, assets] = process.argv.slice(2);
+const work = mkdtempSync(join(tmpdir(), "zentrale-native-"));
+const file = join(work, "db.sqlite");
+const old = join(work, "old.sqlite");
+execFileSync("python3", [
+  "-c",
+  [
+    "import sqlite3,sys,pathlib",
+    "db=sqlite3.connect(sys.argv[1])",
+    'db.executescript(pathlib.Path("crates/server/tests/v1.sql").read_text())',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent","imported","",sys.argv[2]))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("message","a","imported",sys.argv[3]))',
+    "db.commit()",
+  ].join("\n"),
+  old,
+  JSON.stringify({
+    id: "imported",
+    chatOwnerId: "initial-admin",
+    role: "main",
+    name: "Historie",
+    chatPinned: true,
+  }),
+  JSON.stringify({
+    id: "a",
+    agentId: "imported",
+    role: "user",
+    content: "vor dem Import",
+    wire: "hidden",
+  }),
+]);
+const original = readFileSync(old);
+execFileSync(binary, ["-migrate-from", old, "-db", file]);
+expect(original.equals(readFileSync(old))).toBe(true);
+const requests = [];
+const provider = createServer(async (req, res) => {
+  let data = "";
+  for await (const part of req) data += part;
+  if (req.headers.authorization !== "Bearer fixture-token") {
+    res.writeHead(401).end();
+    return;
+  }
+  const input = JSON.parse(data);
+  requests.push(input);
+  if (requests.length === 1) {
+    res.writeHead(502).end();
+    return;
+  }
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const delta = (content, finish_reason = null) =>
+    "data: " +
+    JSON.stringify({ choices: [{ delta: { content }, finish_reason }] }) +
+    "\n\n";
+  res.write(delta("Erster Teil"));
+  await sleep(input.messages.at(-1).content === "warten" ? 3000 : 350);
+  res.end(delta(" und zweiter Teil", "stop") + "data: [DONE]\n\n");
+});
+provider.listen(0, "127.0.0.1");
+await once(provider, "listening");
+const key = join(work, "test.key");
+writeFileSync(key, "fixture-token");
+const addr = "127.0.0.1:19834";
+const baseURL = "http://" + addr;
+let server;
+async function start() {
+  server = spawn(binary, ["-addr", addr, "-db", file, "-frontend", assets], {
+    stdio: ["ignore", "inherit", "inherit"],
+    env: {
+      PATH: process.env.PATH,
+      ZENTRALE_API_KEY_FILE: key,
+      ZENTRALE_MODEL: "fixture",
+      ZENTRALE_CHAT_URL:
+        "http://127.0.0.1:" + provider.address().port + "/v1/chat/completions",
+    },
+  });
+  await expect
+    .poll(async () => {
+      try {
+        return (await fetch(baseURL + "/healthz")).status;
+      } catch {
+        return 0;
+      }
+    })
+    .toBe(204);
+}
+async function stop() {
+  if (server?.exitCode === null && server.signalCode === null) {
+    server.kill();
+    await once(server, "exit");
+  }
+}
+let browser;
+try {
+  await start();
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    args: [
+      "--enable-unsafe-swiftshader",
+      "--use-angle=swiftshader",
+      "--disable-webgpu",
+    ],
+  });
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 1140, height: 736 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => {
+    console.error(error.message);
+    errors.push(error.message);
+  });
+  const events = [];
+  page.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) =>
+      events.push(JSON.parse(payload)),
+    ),
+  );
+  const call = (query, variables = {}, headers = {}) =>
+    context.request.post("/api", {
+      data: { query, variables },
+      headers: { Origin: baseURL, ...headers },
+    });
+  const api = async (...args) => {
+    const res = await call(...args);
+    const data = await res.json();
+    if (!res.ok())
+      throw Error(args[0] + " " + res.status() + " " + data.message);
+    return data;
+  };
+  expect(
+    (await call("setup", {}, { Origin: "https://another.invalid" })).status(),
+  ).toBe(403);
+  expect((await api("status")).status.needsSetup).toBe(true);
+  const wasm = page.waitForResponse((r) => r.url().endsWith(".wasm"));
+  await page.goto("/");
+  const headers = (await wasm).headers();
+  expect(headers["content-type"]).toBe("application/wasm");
+  expect(headers["content-encoding"]).toBe("gzip");
+  const password = randomUUID();
+  await page.locator('[name="password"]').fill(password);
+  await page.locator('[name="confirm"]').fill(password);
+  await page.getByRole("button", { name: "Weiter", exact: true }).click();
+  await page.locator('[name="identity.name"]').fill("Browser Test");
+  await page.locator('[name="identity.email"]').fill("browser@example.test");
+  await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
+  await expect
+    .poll(() => events.some((e) => e.requestId === "index"))
+    .toBe(true);
+  expect((await api("commitIdentity")).commitIdentity).toEqual({
+    name: "Browser Test",
+    email: "browser@example.test",
+  });
+  const imported = await api("conversation", { id: "imported" });
+  expect(imported.conversation.messages[0].content).toBe("vor dem Import");
+  expect(imported.conversation.messages[0]).not.toHaveProperty("wire");
+  expect(
+    (
+      await call("submitInput", {
+        id: "msg",
+        agentId: "imported",
+        text: "unzulässig",
+        mode: "steer",
+      })
+    ).status(),
+  ).toBe(400);
+  expect(requests).toHaveLength(0);
+  await page.keyboard.press("Control+k");
+  const search = page.locator("#palette-search");
+  await expect(search).toBeFocused();
+  await search.fill("Neue Unterhaltung");
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
+  const id = page.url().split("/").at(-1);
+  const chat = async () => (await api("conversation", { id })).conversation;
+  const draft = page.locator("#draft");
+  await expect(draft).toBeVisible();
+  await draft.fill("meine erste Nachricht");
+  await draft.press("Enter");
+  await expect
+    .poll(
+      () =>
+        events.some(
+          (e) =>
+            e.type === "response" && JSON.parse(e.data).text === "Erster Teil",
+        ),
+      { timeout: 15000 },
+    )
+    .toBe(true);
+  await expect
+    .poll(async () => (await chat()).messages[0]?.content)
+    .toBe("Erster Teil und zweiter Teil");
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+  const receipt = (await chat()).messages[1].id;
+  const input = {
+    agentId: id,
+    id: receipt,
+    text: "meine erste Nachricht",
+    mode: "steer",
+  };
+  expect((await api("submitInput", input)).submitInput.id).toBe(receipt);
+  expect(
+    (
+      await call("submitInput", input, { "X-Zentrale-Account": "elsewhere" })
+    ).status(),
+  ).toBe(401);
+  expect(
+    (await call("submitInput", { ...input, text: "collision" })).status(),
+  ).toBe(400);
+  await api("setConversationPinned", { id, pinned: true });
+  await api("renameAgent", { agentId: id, name: "Testlauf" });
+  await api("setConversationVPN", { id, required: true });
+  expect(
+    (await call("submitInput", { ...input, id: "blocked" })).status(),
+  ).toBe(400);
+  await api("setConversationVPN", { id, required: false });
+  expect(requests).toHaveLength(2);
+  await api("submitInput", { ...input, id: "long", text: "warten" });
+  await expect.poll(() => requests.length).toBe(3);
+  await api("submitInput", {
+    ...input,
+    id: "queue",
+    mode: "queue",
+    text: "danach",
+  });
+  await api("submitInput", { ...input, id: "steer", text: "Korrektur" });
+  await expect
+    .poll(async () => (await chat()).messages.length, { timeout: 15000 })
+    .toBe(7);
+  expect(requests.slice(2).map((r) => r.messages.at(-1).content)).toEqual([
+    "warten",
+    "Korrektur",
+    "danach",
+  ]);
+  await stop();
+  await start();
+  expect((await chat()).agent).toMatchObject({
+    name: "Testlauf",
+    chatPinned: true,
+  });
+  expect((await chat()).messages).toHaveLength(7);
+  const other = await api("saveUser", {
+    input: {
+      username: "bob",
+      name: "Bob",
+      role: "user",
+      monthlyTokenLimit: 0,
+      monthlyCostLimit: 0,
+    },
+    password,
+  });
+  expect(other.saveUser.id).toBeTruthy();
+  await api("logout");
+  expect((await call("conversation", { id })).status()).toBe(401);
+  await api("login", { username: "bob", password });
+  expect((await api("sidebar")).chats).toEqual([]);
+  expect((await call("conversation", { id })).status()).toBe(400);
+  expect((await call("users")).status()).toBe(400);
+  expect((await call("submitInput", input)).status()).toBe(400);
+  expect(errors).toEqual([]);
+  console.log(
+    "native migration, GPUI, sessions, streaming, retry, steering, restart and access checks passed",
+  );
+} finally {
+  await browser?.close();
+  await stop();
+  provider.closeAllConnections();
+  provider.close();
+}

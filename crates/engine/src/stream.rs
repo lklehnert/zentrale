@@ -18,6 +18,10 @@ pub struct Stream {
 }
 
 impl Stream {
+    pub fn visible_text(&self) -> &str {
+        &self.visible.body
+    }
+
     fn event(&mut self, line: Option<&str>) -> Option<(String, String)> {
         match line.map(|s| s.trim_start_matches('\u{feff}')) {
             Some("") | None => (),

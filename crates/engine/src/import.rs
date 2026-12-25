@@ -32,7 +32,6 @@ pub struct Import {
     target: PathBuf,
     staging: PathBuf,
     snapshot: String,
-    #[cfg(any(test, feature = "host"))]
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_created: bool,
     key_linked: bool,
@@ -75,7 +74,6 @@ impl Import {
             target,
             staging,
             snapshot: String::new(),
-            #[cfg(any(test, feature = "host"))]
             cancelled: Default::default(),
             state_created: false,
             key_linked: false,
@@ -132,13 +130,11 @@ impl Import {
         .to_string())
     }
 
-    #[cfg(any(test, feature = "host"))]
     pub fn cancel(&self) {
         self.cancelled
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    #[cfg(any(test, feature = "host"))]
     pub fn migrate(&self) -> crate::storage::database::Result<String> {
         crate::storage::database::migrate(
             &self.staging.join("database"),

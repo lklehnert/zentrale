@@ -4,16 +4,9 @@ use super::*;
 use forms::{Submitted, append};
 use zentrale_engine::models::{normalize, same};
 
-const READ:&str="query($personal:Boolean!){
-    modelPresetPolicy{revision configured presets{providerId modelId reasoningLevel}
-        defaults{main{providerId modelId reasoningLevel} approver{providerId modelId reasoningLevel}}}
-    personalModelDefaults @include(if:$personal){main{providerId modelId reasoningLevel} approver{providerId modelId reasoningLevel}}
-    modelProviders(includePersonal:$personal){id name kind personal}}";
-const PERSONAL: &str =
-    "mutation($defaults:ModelDefaultsInput!){setPersonalModelDefaults(defaults:$defaults)}";
-const ALL: &str =
-    "mutation($revision:Int!,$presets:[ModelChoiceInput!]!,$defaults:ModelDefaultsInput!){
-    setModelPresetPolicy(revision:$revision,presets:$presets,defaults:$defaults)}";
+const READ: &str = "modelPresetPolicy";
+const PERSONAL: &str = "setPersonalModelDefaults";
+const ALL: &str = "setModelPresetPolicy";
 
 pub fn open(personal: bool) {
     load(READ, json!({"personal":personal}), move |mut data| {

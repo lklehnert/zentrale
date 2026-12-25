@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{HtmlElement, HtmlInputElement};
 
-const STATUS: &str = "{huggingFaceConnection{connected userName authMode oauthClientId oauthConfigured oauthConfidential oauthDatasetWrite login{id authorizationUrl}}}";
-const CONFIGURE: &str = "mutation($value:HuggingFaceOAuthConfigInput!){configureHuggingFaceOAuth(value:$value){oauthConfigured}}";
-const CONNECT: &str = "mutation($token:String!){connectHuggingFace(token:$token){connected}}";
+const STATUS: &str = "huggingFaceConnection";
+const CONFIGURE: &str = "configureHuggingFaceOAuth";
+const CONNECT: &str = "connectHuggingFace";
 
 pub(super) fn open(method: &'static str) {
     load(STATUS, json!({}), move |data| {
@@ -85,7 +85,7 @@ pub(super) fn disconnect() {
     Form::new(
         tr("Hugging Face trennen?"),
         tr("Trennen"),
-        "mutation{disconnectHuggingFace}",
+        "disconnectHuggingFace",
         json!({}),
     )
     .save()
@@ -107,7 +107,7 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
         move || {
             forms::close();
             load(
-                "mutation($redirectUri:String!){beginHuggingFaceLogin(redirectUri:$redirectUri){id}}",
+                "beginHuggingFaceLogin",
                 json!({"redirectUri":callback}),
                 |_| open("oauth"),
             )
@@ -141,11 +141,7 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
                 text(login, "authorizationUrl"),
             )
             .secondary(tr("Abbrechen"), move || {
-                load(
-                    "mutation($id:String!){endHuggingFaceLogin(id:$id)}",
-                    json!({"id":id}),
-                    |_| open("oauth"),
-                )
+                load("endHuggingFaceLogin", json!({"id":id}), |_| open("oauth"))
             });
     }
     element("dismiss").set_text_content(Some(tr("Schließen")));

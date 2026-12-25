@@ -5,7 +5,7 @@ pub(super) fn rename(id: &str, name: &str) {
     Form::new(
         tr("Unterhaltung umbenennen"),
         tr("Speichern"),
-        "mutation($agentId:String!,$name:String!){renameAgent(agentId:$agentId,name:$name)}",
+        "renameAgent",
         json!({"agentId":id}),
     )
     .field("name", "Name", "text", name)
@@ -99,9 +99,7 @@ impl Workspace {
                     sharing::archive(&id, &name, false)
                 }));
         }
-        bar.child(button(tr("Bisherige Ansicht"), false, cx, |this| {
-            this.classic()
-        }))
+        bar
     }
 
     pub(super) fn rename(&mut self) {
@@ -114,7 +112,7 @@ impl Workspace {
     pub(super) fn pin(&mut self) {
         if let Some(agent) = &self.chat.agent {
             self.request(
-                "mutation($id:String!,$pinned:Boolean!){setConversationPinned(id:$id,pinned:$pinned)}",
+                "setConversationPinned",
                 json!({"id":agent.id,"pinned":!agent.chat_pinned}),
             );
             self.actions = false;
@@ -126,23 +124,22 @@ impl Workspace {
             return;
         };
         let (id, name) = (agent.id.clone(), agent.name.clone());
-        load(
-            "query($id:String!){agentRemovalBusy(agentId:$id)}",
-            json!({"id":id}),
-            move |data| {
-                let busy = data["agentRemovalBusy"] == true;
-                let title = if busy {
-                    tr("Anhalten und löschen?")
-                } else {
-                    tr("Unterhaltung löschen?")
-                };
-                Form::new(title,tr("Endgültig löschen"),r#"mutation($id:String!,$stop:Boolean!){deleteResource(kind:"agent",id:$id,stopRunning:$stop)}"#,json!({"id":id,"stop":busy}))
-                .note(&format!("»{name}« und den zugehörigen Verlauf entfernen."))
-                .show(move |_| {
-                    navigate(&Route::Home.path())
-                });
-            },
-        );
+        load("agentRemovalBusy", json!({"id":id}), move |data| {
+            let busy = data["agentRemovalBusy"] == true;
+            let title = if busy {
+                tr("Anhalten und löschen?")
+            } else {
+                tr("Unterhaltung löschen?")
+            };
+            Form::new(
+                title,
+                tr("Endgültig löschen"),
+                "deleteConversation",
+                json!({"id":id,"stop":busy}),
+            )
+            .note(&format!("»{name}« und den zugehörigen Verlauf entfernen."))
+            .show(move |_| navigate(&Route::Home.path()));
+        });
     }
 
     pub(super) fn branch(&mut self, message: &str, edit: bool) {
@@ -159,7 +156,7 @@ impl Workspace {
             } else {
                 tr("Abzweigen")
             },
-            "mutation($id:String!,$message:String!,$text:String){branchConversation(agentId:$id,messageId:$message,text:$text){id}}",
+            "branchConversation",
             json!({"id":agent.id,"message":message}),
         );
         if edit {
@@ -177,72 +174,60 @@ impl Workspace {
             return;
         };
         let id = agent.id.clone();
-        load(
-            "query($id:String!){conversationBranches(agentId:$id){id name}}",
-            json!({"id":id}),
-            move |data| {
-                let options = rows(&data, "conversationBranches")
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| (format!("{} · {}", i + 1, text(b, "name")), b["id"].clone()));
-                Form::new(tr("Zweige"), tr("Öffnen"), "", json!({}))
-                    .select("id", tr("Unterhaltung"), options, &json!(id))
-                    .show(move |d| open(text(&d, "id")));
-            },
-        )
+        load("conversationBranches", json!({"id":id}), move |data| {
+            let options = rows(&data, "conversationBranches")
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (format!("{} · {}", i + 1, text(b, "name")), b["id"].clone()));
+            Form::new(tr("Zweige"), tr("Öffnen"), "", json!({}))
+                .select("id", tr("Unterhaltung"), options, &json!(id))
+                .show(move |d| open(text(&d, "id")));
+        })
     }
 
     pub(super) fn jobs(&mut self) {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        load(
-            "query($id:String!){jobs(agentId:$id,limit:100){id command status error startedAt}}",
-            json!({"id":agent.id}),
-            move |data| {
-                let entries = rows(&data, "jobs");
-                if entries.is_empty() {
-                    inspect(tr("Aufträge"), tr("Keine Aufträge vorhanden."));
-                    return;
-                }
-                let opts = entries.iter().map(|j| {
-                    (
-                        format!("{} · {}", text(j, "status"), text(j, "command")),
-                        j["id"].clone(),
-                    )
-                });
-                Form::new(tr("Aufträge"), "Details", "", json!({}))
-                    .select("id", tr("Auftrag"), opts, &Value::Null)
-                    .show(Self::job);
-            },
-        )
+        load("jobs", json!({"id":agent.id}), move |data| {
+            let entries = rows(&data, "jobs");
+            if entries.is_empty() {
+                inspect(tr("Aufträge"), tr("Keine Aufträge vorhanden."));
+                return;
+            }
+            let opts = entries.iter().map(|j| {
+                (
+                    format!("{} · {}", text(j, "status"), text(j, "command")),
+                    j["id"].clone(),
+                )
+            });
+            Form::new(tr("Aufträge"), "Details", "", json!({}))
+                .select("id", tr("Auftrag"), opts, &Value::Null)
+                .show(Self::job);
+        })
     }
 
     pub(super) fn job(args: Value) {
-        load(
-            "query($id:String!){job(id:$id){id status command output error}}",
-            args,
-            |info| {
-                let job = &info["job"];
-                let summary = ["command", "output", "error"]
-                    .iter()
-                    .map(|k| text(job, k))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if matches!(text(job, "status"), "running" | "pending") {
-                    Form::new(
-                        tr("Auftrag"),
-                        tr("Auftrag stoppen"),
-                        "mutation($id:String!){stopJob(id:$id)}",
-                        json!({"id":job["id"]}),
-                    )
-                    .note(&summary)
-                    .save()
-                } else {
-                    inspect(text(job, "status"), &summary)
-                }
-            },
-        );
+        load("job", args, |info| {
+            let job = &info["job"];
+            let summary = ["command", "output", "error"]
+                .iter()
+                .map(|k| text(job, k))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if matches!(text(job, "status"), "running" | "pending") {
+                Form::new(
+                    tr("Auftrag"),
+                    tr("Auftrag stoppen"),
+                    "stopJob",
+                    json!({"id":job["id"]}),
+                )
+                .note(&summary)
+                .save()
+            } else {
+                inspect(text(job, "status"), &summary)
+            }
+        });
     }
 
     pub(super) fn identity(&mut self) {

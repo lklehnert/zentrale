@@ -168,8 +168,7 @@ impl Workspace {
             Rc::new(move |_, _| notify(Event::Side)),
             |_| {
                 wasm_bindgen_futures::spawn_local(async {
-                    if let Ok(data) =
-                        crate::browser::post("{status{authenticated}}", json!({})).await
+                    if let Ok(data) = crate::browser::post("status", json!({})).await
                         && data["status"]["authenticated"] == false
                     {
                         forms::reload(Value::Null)

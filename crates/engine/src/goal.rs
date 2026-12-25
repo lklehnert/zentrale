@@ -123,7 +123,7 @@ mod native {
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{change, id};
+pub use native::{change, id};
 
 #[cfg(test)]
 mod tests {

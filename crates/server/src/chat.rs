@@ -1,0 +1,424 @@
+//! One set of account-scoped reads for HTTP, navigation and live updates.
+use super::*;
+use rusqlite::named_params;
+use std::sync::LazyLock;
+use zentrale_engine::{effort, storage};
+static SQL: LazyLock<Value> = LazyLock::new(storage::schema);
+fn sql(name: &str) -> &'static str {
+    SQL["conversation"][name].as_str().unwrap()
+}
+pub const GONE: &str = "Unterhaltung nicht verfügbar.";
+pub const ZERO: &str = "0001-01-01T00:00:00Z";
+pub fn rows(db: &Connection, sql: &str, args: impl rusqlite::Params) -> Result<Vec<Value>> {
+    Ok(db
+        .prepare(sql)?
+        .query_map(args, |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+fn project(v: &Value, fields: &str) -> Value {
+    Value::Object(
+        fields
+            .split_whitespace()
+            .filter_map(|k| {
+                v.get(k)
+                    .filter(|x| !x.is_null())
+                    .map(|x| (k.to_string(), x.clone()))
+            })
+            .collect(),
+    )
+}
+pub fn access(db: &Connection, user: &str, id: &str) -> Result<()> {
+    db.query_row(
+        "SELECT 1 FROM authorized_conversations WHERE user_id=? AND id=?",
+        [user, id],
+        |_| Ok(()),
+    )
+    .optional()?
+    .ok_or(GONE.into())
+}
+fn header(
+    db: &Connection,
+    user: &str,
+    id: &str,
+    legacy: &str,
+) -> Result<(Value, String, bool, String)> {
+    if id.is_empty() && legacy.is_empty() {
+        return Err(GONE.into());
+    }
+    Ok(db
+        .query_row(sql("header"), params![user, id, legacy, false], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?
+        .ok_or(GONE)?)
+}
+static PAGE: LazyLock<String> = LazyLock::new(|| {
+    SQL["transcript"].as_str().unwrap().replace("@projection@",&format!(
+    "json_object('id',r.id,'role',r.role,'content',data->>'content','createdAt',data->>'createdAt',
+    'callId',data->>'callId','toolName',data->>'toolName','toolCommand',{},
+    'attachments',data->'attachments','activities',data->'activities','change',data->'change','changes',data->'changes')",SQL["toolCommand"].as_str().unwrap()))
+});
+fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
+    Ok(db.prepare(&PAGE)?.query_map(named_params!{":agent":agent,":before":before,":prompts":prompts,":limit":100},|row|{
+        let mut v:Value=row.get(1)?;
+        if row.get::<_,bool>(2)?{
+            let goal=project(&v,"id objective status reason evidence updatedAt");
+            return Ok(json!({"id":row.get::<_,String>(0)?,"role":"goal","content":goal.to_string(),"createdAt":v["updatedAt"]}))
+        }
+        if let Some(obj)=v.as_object_mut(){obj.retain(|_,v|!v.is_null())}
+        if let Some(files)=v["attachments"].as_array_mut(){
+            for file in files{*file=project(file,"id name mimeType")}
+        }
+        Ok(v)
+    })?.collect::<rusqlite::Result<_>>()?)
+}
+
+fn models(a: &Value) -> Value {
+    let model = text(a, "modelId");
+    let provider = text(a, "providerId");
+    let choice = |review| {
+        let level = if review {
+            "approverReasoningLevel"
+        } else {
+            "reasoningLevel"
+        };
+        let effort = effort::resolve("openai", model, "", text(a, level), review);
+        json!({"modelId":model,"providerId":provider,"providerKind":"openai","reasoningLevel":effort,
+            "reasoningLevels":effort::inferred("openai",model).split_whitespace().collect::<Vec<_>>()})
+    };
+    json!({"main":choice(false),"approver":choice(true)})
+}
+fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
+    let (a, permission, archived, workspace) =
+        header(db, user, text(args, "id"), text(args, "legacy"))?;
+    let id = text(&a, "id");
+    let mut snapshot = json!({"permission":permission,"archived":archived,"workspaceName":workspace,
+        "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources"),
+        "conversationModels":models(&a),"messages":messages(db,id,"",false)?});
+    for (kind, key, fields, filter) in [
+        (
+            "agent_input",
+            "agentInputs",
+            "id text status deliveredAt attachments",
+            "AND state NOT IN ('completed','cancelled')",
+        ),
+        (
+            "question",
+            "questions",
+            "id title options mode status",
+            "AND state='open'",
+        ),
+        ("job", "jobs", "id status command startedAt", ""),
+        ("goal", "goal", "id objective status reason evidence", ""),
+        ("agent_run", "agentRunState", "phase", ""),
+    ] {
+        let mut list = rows(
+            db,
+            &format!(
+                "SELECT data FROM work_queue WHERE parent_id=? AND kind=? {filter} ORDER BY created_at DESC,id DESC LIMIT 100"
+            ),
+            [id, kind],
+        )?;
+        for entry in &mut list {
+            *entry = project(entry, fields);
+            if kind == "question" && entry["options"].is_null() {
+                entry["options"] = json!([])
+            }
+        }
+        if matches!(kind, "goal" | "agent_run") {
+            snapshot[key] = list.into_iter().next().unwrap_or_default()
+        } else {
+            list.reverse();
+            snapshot[key] = list.into()
+        }
+    }
+    Ok(snapshot)
+}
+fn admin(user: &Value) -> Result<()> {
+    if user["role"] == "admin" {
+        Ok(())
+    } else {
+        Err("Nur für Administratoren verfügbar.".into())
+    }
+}
+pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<Value>> {
+    let args = &request.variables;
+    let caller = text(user, "id");
+    let id = text(args, "id");
+    let query = request.query.as_str();
+    let data = match query {
+        "sidebar" => json!({"chats":rows(db,sql("sidebar"),[caller])?}),
+        "conversationDirectory" => {
+            json!({"conversationDirectory":rows(db,sql("directory"),[caller])?})
+        }
+        "conversation" => json!({"conversation":snapshot(db,caller,args)?}),
+        "recentMessages" | "prompts" => {
+            access(db, caller, id)?;
+            let prompts = query == "prompts";
+            json!({"messages":messages(db,id,text(args,if prompts{"beforeId"}else{"before"}),prompts)?})
+        }
+        "commitIdentity" => json!({"commitIdentity":accounts::identity(db,caller)?}),
+        "users" => {
+            admin(user)?;
+            json!({"users":accounts::users(db)?})
+        }
+        "modelOptions" | "conversationModels" => {
+            let agent = if query == "conversationModels" {
+                id
+            } else {
+                text(args, "agentId")
+            };
+            let (a, ..) = header(db, caller, agent, "")?;
+            let models = models(&a);
+            json!({"conversationModels":models,"conversationModelPresets":[models["main"]],"modelProviders":[]})
+        }
+        "agentRemovalBusy" | "placement" | "repositories" => {
+            let (a, ..) = header(db, caller, id, "")?;
+            match query {
+                "agentRemovalBusy" => json!({query:a["status"]=="running"}),
+                "placement" => json!({"agent":project(&a,"executionTarget"),"targets":[]}),
+                _ => json!({"agent":project(&a,"repositories")}),
+            }
+        }
+        "jobs" => {
+            access(db, caller, id)?;
+            let items = rows(
+                db,
+                "SELECT data FROM work_queue WHERE parent_id=? AND kind='job' ORDER BY created_at DESC,id DESC LIMIT 100",
+                [id],
+            )?;
+            json!({query:items.iter().map(|j|project(j,"id command status error startedAt")).collect::<Vec<_>>()})
+        }
+        "job" => {
+            let (agent, value): (String, Value) = db
+                .query_row(
+                    "SELECT parent_id,data FROM work_queue WHERE kind='job' AND id=?",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?
+                .ok_or(GONE)?;
+            access(db, caller, &agent)?;
+            json!({query:project(&value,"id status command output error")})
+        }
+        "conversationShares" => {
+            json!({query:rows(db,sql("recipients"),[text(args,"agentId"),caller])?})
+        }
+        "shortChatSystemPrompt" => {
+            admin(user)?;
+            json!({query:db.query_row("SELECT value FROM settings WHERE name='short_chat_system_prompt'",[],|r|r.get::<_,String>(0)).optional()?.unwrap_or_default()})
+        }
+        "shortChatSettings" => {
+            admin(user)?;
+            let settings:Value=db.query_row("SELECT json_object('retentionDays',retention_days,'vmLifetimeDays',lifetime_days,'vmTarget',target) FROM conversation_settings",[],|r|r.get(0))?;
+            json!({query:settings,"targets":[]})
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(data))
+}
+
+pub fn write(
+    store: &mut Store,
+    user: &Value,
+    request: Request,
+    runner: &turns::Runner,
+) -> Result<(Value, Option<(String, bool)>)> {
+    let Request {
+        query,
+        variables: args,
+    } = request;
+    let caller = text(user, "id");
+    let db = &store.db;
+    let get = |key| text(&args, key);
+    let mut wake = None;
+    let data = match query.as_str() {
+        "saveUser" => {
+            admin(user)?;
+            accounts::save(db, caller, &args)?
+        }
+        "setCommitIdentity" => {
+            accounts::set_identity(db, caller, &args["input"])?;
+            json!(true)
+        }
+        "saveShortChatSystemPrompt" => {
+            admin(user)?;
+            let prompt = args["prompt"]
+                .as_str()
+                .filter(|s| s.len() <= 16_384)
+                .ok_or("Ungültige Anweisung")?;
+            db.execute("INSERT INTO settings(name,value) VALUES('short_chat_system_prompt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",[prompt])?;
+            json!(true)
+        }
+        "saveShortChatSettings" => {
+            admin(user)?;
+            let s = &args["input"];
+            let days = |key: &str| {
+                s[key]
+                    .as_i64()
+                    .filter(|d| (1..=3650).contains(d))
+                    .ok_or("Ungültige Aufbewahrungsfrist")
+            };
+            if !matches!(text(s, "vmTarget"), "disabled" | "local") {
+                return Err("Unbekanntes Ziel".into());
+            }
+            db.execute(
+                "UPDATE conversation_defaults SET retention=?,lifetime=?,target=? WHERE id=1",
+                params![
+                    days("retentionDays")?,
+                    days("vmLifetimeDays")?,
+                    text(s, "vmTarget")
+                ],
+            )?;
+            s.clone()
+        }
+        "createConversation" => {
+            if !get("workspaceId").is_empty()
+                || !get("githubUrl").is_empty()
+                || !args["choice"].is_null()
+            {
+                return Err("Diese Konfiguration ist nicht verfügbar.".into());
+            }
+            let key = id()?;
+            let chat = json!({"id":key,"name":"New chat","chatOwnerId":caller,"projectId":"","role":"main","status":"idle","providerId":"native","modelId":runner.model(),"nativeEndpoint":runner.destination()});
+            db.query_row(
+                sql("create"),
+                params![key, "", chat, timestamp(db)?, caller, caller],
+                |_| Ok(()),
+            )
+            .optional()?
+            .ok_or(GONE)?;
+            json!({"id":key})
+        }
+        "setConversationShare" => {
+            let recipient: String = db
+                .query_row(
+                    "SELECT id FROM users WHERE username=? AND disabled=0",
+                    [get("username")],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(GONE)?;
+            db.execute(
+                sql("share"),
+                params![
+                    get("agentId"),
+                    caller,
+                    recipient,
+                    get("permission"),
+                    args["related"] == true
+                ],
+            )?;
+            json!(true)
+        }
+        "submitInput" => {
+            let agent = get("agentId");
+            let (a, permission, archived, _) = header(db, caller, agent, "")?;
+            if archived || permission != "owner" {
+                return Err(GONE.into());
+            }
+            let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
+                "deliveredAt":ZERO,"userId":caller});
+            let ready = runner.allowed(user, &a);
+            let fresh = store
+                .enqueue(caller, &input.to_string(), &timestamp(db)?, ready.is_ok())
+                .map_err(|why| match why.to_string().as_str() {
+                    "conversation unavailable" => ready.err().unwrap_or(Error::Invalid(GONE)),
+                    "receipt ID already belongs to another input" => {
+                        Error::Invalid("Diese Nachricht hat bereits einen anderen Inhalt.")
+                    }
+                    "message queue is full (100 pending messages)" => {
+                        Error::Invalid("Die Warteschlange ist voll.")
+                    }
+                    _ => Error::Invalid("Ungültige Nachricht oder Anhänge."),
+                })?
+                .1;
+            if fresh {
+                wake = Some((agent.into(), get("mode") == "steer"));
+            }
+            json!({"id":get("id"),"agentId":agent})
+        }
+        "cancelInput" | "stopAgent" | "resumeInputs" => {
+            let agent = get("agentId");
+            let (a, permission, archived, _) = header(db, caller, agent, "")?;
+            if archived || permission != "owner" || a["providerId"] != "native" {
+                return Err(GONE.into());
+            }
+            let resume = query == "resumeInputs";
+            if resume {
+                runner.allowed(user, &a)?
+            }
+            turns::control(db, agent, &query, get("id"))?;
+            if query != "cancelInput" {
+                wake = Some((agent.into(), true))
+            }
+            json!(true)
+        }
+        "renameAgent" | "setConversationVPN" | "setConversationPinned" | "setConversationModel" => {
+            let agent = if args["agentId"].is_string() {
+                get("agentId")
+            } else {
+                get("id")
+            };
+            let (mut a, permission, archived, _) = header(db, caller, agent, "")?;
+            if permission != "owner"
+                || archived
+                || a["role"] != "main"
+                || !text(&a, "projectId").is_empty()
+            {
+                return Err(GONE.into());
+            }
+            match query.as_str() {
+                "renameAgent" => {
+                    a["name"] = config::display_name(get("name"))
+                        .ok_or("Ungültiger Name")?
+                        .into();
+                    a["chatNamed"] = true.into()
+                }
+                "setConversationVPN" => {
+                    if a["status"] == "running" {
+                        return Err("Die Unterhaltung läuft noch.".into());
+                    }
+                    a["requireVpn"] = args["required"]
+                        .as_bool()
+                        .ok_or("Ungültige Einstellung")?
+                        .into()
+                }
+                "setConversationPinned" => {
+                    let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;
+                    a["chatPinned"] = pin.into();
+                    if !pin {
+                        a["chatUnpinnedAt"] = timestamp(db)?.into()
+                    }
+                }
+                _ => {
+                    let choice = &args["choice"];
+                    if a["providerId"] != "native"
+                        || choice["modelId"] != a["modelId"]
+                        || choice["providerId"] != a["providerId"]
+                    {
+                        return Err("Unbekanntes Modell".into());
+                    }
+                    let review = get("role") == "approver";
+                    a[if review {
+                        "approverReasoningLevel"
+                    } else {
+                        "reasoningLevel"
+                    }] = effort::select(
+                        "openai",
+                        text(&a, "modelId"),
+                        "",
+                        text(choice, "reasoningLevel"),
+                        None,
+                        review,
+                    )?
+                    .into()
+                }
+            }
+            db.execute("UPDATE conversations SET data=json_patch(data,?1) WHERE kind='agent' AND id=?2 AND owner_id=?3",params![a,agent,caller])?;
+            json!(true)
+        }
+        _ => return Err("Diese Funktion ist im Rust-Server noch nicht verfügbar.".into()),
+    };
+    Ok((json!({query:data}), wake))
+}

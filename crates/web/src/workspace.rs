@@ -36,44 +36,14 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
 
-const INDEX: &str = "{chats:conversationDirectory(sidebar:true){id name projectId role status chatNamed chatPinned}}";
-macro_rules! transcript {
-    ($prefix:literal,$suffix:literal) => {
-        concat!(
-            $prefix,
-            "{id role content createdAt callId toolName toolCommand attachments{id name mimeType}
-            activities{name arguments content justification network}
-            change{path patch notice added removed truncated} changes{path patch notice added removed truncated}}",
-            $suffix
-        )
-    };
-}
-pub const OLDER: &str = transcript!(
-    "query($id:String!,$before:String!){messages:recentMessages(agentId:$id,beforeId:$before)",
-    "}"
-);
-const CHAT: &str = transcript!(
-    "query($id:String!, $legacy:String) {
-    conversation(id:$id,legacy:$legacy) {
-      permission archived workspaceName
-      agent { id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources {url title description} }
-      conversationModels { main { modelId reasoningLevel providerKind } }
-      agentRunState { phase }
-      messages ",
-    "goal { id objective status reason evidence }
-      jobs { id status command startedAt }
-      questions { id title options mode status }
-      agentInputs { id text status deliveredAt attachments {id name} }
-    }}"
-);
-const CANCEL: &str = "mutation($agentId:String!,$id:String!){cancelInput(agentId:$agentId,id:$id)}";
-const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
-    answerQuestion(id:$id,answer:$text,status:$status)}";
+const INDEX: &str = "sidebar";
+pub const OLDER: &str = "recentMessages";
+const CHAT: &str = "conversation";
+const CANCEL: &str = "cancelInput";
+const ANSWER: &str = "answerQuestion";
 use crate::outbox::{Outbox, SUBMIT, Status, Update};
-const STOP: &str =
-    "mutation($agentId:String!,$goalId:String){stopAgent(agentId:$agentId,goalId:$goalId)}";
-const RESUME: &str =
-    "mutation($agentId:String!,$goalId:String){resumeInputs(agentId:$agentId,goalId:$goalId)}";
+const STOP: &str = "stopAgent";
+const RESUME: &str = "resumeInputs";
 
 type Tone = (u32, u32);
 fn color(tone: Tone) -> gpui::Rgba {
@@ -447,21 +417,11 @@ impl Workspace {
     fn account(&mut self) {
         self.end_private();
         let user = self.account["username"].as_str().unwrap_or("").to_owned();
-        Form::new(&user, tr("Abmelden"), "mutation{logout}", json!({}))
+        Form::new(&user, tr("Abmelden"), "logout", json!({}))
             .note(tr(
                 "Die Sitzung wird in diesem Browser beendet. Ungesendete Entwürfe gehen verloren.",
             ))
             .show(forms::reload);
-    }
-
-    fn classic(&self) {
-        let route = match (&self.chat.agent, &self.route) {
-            (Some(a), Route::Chat(id)) if !a.project_id.is_empty() => {
-                Route::Legacy(a.project_id.clone(), id.clone())
-            }
-            _ => self.route.clone(),
-        };
-        navigate(&format!("/classic/{}", route.path()));
     }
 
     fn answer(&mut self, id: &str, text: &str) {
@@ -480,7 +440,7 @@ impl Workspace {
 
     fn new_chat(&mut self) {
         self.end_private();
-        self.request("mutation {createConversation {id}}", json!({}));
+        self.request("createConversation", json!({}));
     }
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
@@ -656,9 +616,6 @@ impl Workspace {
                 cx,
                 Self::account,
             ))
-            .child(button(tr("Alle Funktionen"), false, cx, |this| {
-                this.classic()
-            }))
     }
 }
 
@@ -1381,17 +1338,6 @@ impl Render for Workspace {
     }
 }
 
-// The classic shell hosts the same dialog until its remaining pages move.
-#[wasm_bindgen]
-pub fn open_panel(mode: &str, data: &str, send: web_sys::js_sys::Function) -> Result<(), JsValue> {
-    let value: Value = serde_json::from_str(data).map_err(|_| "Invalid dialog data")?;
-    forms::mount();
-    crate::watch::connect(move |frame| {
-        let _ = send.call1(&JsValue::NULL, &frame.to_string().into());
-    });
-    dialog(mode, value)
-}
-
 fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
     match mode {
         "palette" => palette::open(value, true, |key| forms::panel().set_return_value(&key)),
@@ -1425,7 +1371,7 @@ fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
         "git-disconnect" => Form::new(
             tr("Git-Verbindung trennen?"),
             tr("Trennen"),
-            "mutation($id:String!){disconnectGitConnection(connectionId:$id)}",
+            "disconnectGitConnection",
             json!({"id":value["id"]}),
         )
         .note(&git::label(&value))
@@ -1437,7 +1383,7 @@ fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
             forms::text(&value, "name"),
             value["archivePending"] == true,
         ),
-        "user" => forms::load("{status{oidc}}", json!({}), move |data| {
+        "user" => forms::load("status", json!({}), move |data| {
             settings::account(value, data["status"]["oidc"] == true)
         }),
         "grants" => settings::grants(value),
@@ -1469,7 +1415,6 @@ fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
 pub async fn start() {
     crate::appearance::current().apply();
     forms::mount();
-    // Preserve bookmarks for screens that still use the original client.
     let hash = location();
     if let Some(target) = Editor::parse(&hash) {
         if let Some(account) = forms::account().await {
@@ -1479,16 +1424,6 @@ pub async fn start() {
     }
     if hash.starts_with("#/editor/") {
         let _ = crate::browser::window().location().replace("/app/");
-        return;
-    }
-    if hash.starts_with("#/")
-        && !matches!(hash.as_str(), "#/" | "#/chats")
-        && Route::parse(&hash) == Route::Home
-    {
-        let _ = web_sys::window()
-            .unwrap()
-            .location()
-            .replace(&format!("/classic/{hash}"));
         return;
     }
     let Some(account) = forms::account().await else {

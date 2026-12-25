@@ -5,11 +5,10 @@ use std::cell::RefCell;
 use web_sys::{HtmlElement, HtmlInputElement};
 use zentrale_engine::config;
 
-pub const IDENTITY: &str = "{commitIdentity{name email}}";
-const SAVE: &str = "mutation($input:CommitIdentityInput!){setCommitIdentity(input:$input)}";
-const SETUP: &str = "mutation($username:String!,$password:String!,$identity:CommitIdentityInput!){setup(username:$username,password:$password,commitIdentity:$identity)}";
-const LOGIN: &str =
-    "mutation($username:String!,$password:String!){login(username:$username,password:$password)}";
+pub const IDENTITY: &str = "commitIdentity";
+const SAVE: &str = "setCommitIdentity";
+const SETUP: &str = "setup";
+const LOGIN: &str = "login";
 
 fn field(name: &str) -> HtmlInputElement {
     element("controls")

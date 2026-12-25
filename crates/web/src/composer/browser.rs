@@ -10,8 +10,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlTextAreaElement, KeyboardEvent, js_sys::Function};
 
-const PROMPTS: &str = "query($id:String!,$beforeId:String!){
-    messages:recentMessages(agentId:$id,beforeId:$beforeId,promptsOnly:true){id content}}";
+const PROMPTS: &str = "prompts";
 
 #[derive(Deserialize)]
 struct Prompt {

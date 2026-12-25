@@ -5,7 +5,7 @@ use forms::append;
 use std::rc::Rc;
 use web_sys::{Element, js_sys::Function};
 
-const ACCOUNTS: &str = "{users{id username name role disabled monthlyTokenLimit monthlyCostLimit}}";
+const ACCOUNTS: &str = "users";
 
 #[wasm_bindgen]
 pub struct SettingsView(Rc<Section>);
@@ -54,19 +54,19 @@ impl SettingsView {
             ),
             "hf" => (
                 "Hugging Face",
-                "{huggingFaceConnection{connected userName authMode oauthConfigured}}",
+                "huggingFaceConnection",
                 tr("Datensätze für Agenten freigeben."),
             ),
             "web" => (
                 tr("Websuche und Seitenabruf"),
-                "{webSettings{provider}}",
+                "webSettings",
                 tr(
                     "Ein fest gewählter Dienst ersetzt ab der nächsten Nachricht die Websuche des Modells. Bei Fehlern findet kein Anbieterwechsel statt.",
                 ),
             ),
             "mail" => (
                 tr("Chats per E-Mail"),
-                "{shortChatEmailSettings{enabled}}",
+                "shortChatEmailSettings",
                 tr(
                     "E-Mails zugelassener Absender starten einen regulären Chat. Der Verlauf wird im zugeordneten Konto gespeichert. Antworten und bereitgestellte Dateien gehen an die Absenderadresse.",
                 ),

@@ -7,10 +7,7 @@ use zentrale_transcript::{
     dom::{append, render, rows, section, text},
 };
 
-pub(crate) const QUERY: &str = "query($id:String!){
- approvals(agentId:$id,limit:500){id tool arguments callId allowed reason blanket createdAt}
- goalReviews(agentId:$id,limit:500){id approverId status reason evidence nextStep blocker}
-}";
+pub(crate) const QUERY: &str = "approvals";
 
 #[wasm_bindgen]
 pub fn audit_query() -> String {

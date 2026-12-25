@@ -4,13 +4,10 @@ use super::*;
 use catalog::{Catalog, Row};
 use forms::{load, rows, text};
 
-const SAVE: &str = "mutation($id:String!,$url:String!,$remove:Boolean!,$writable:Boolean!){
-    setConversationRepository(id:$id,url:$url,remove:$remove,writable:$writable)}";
-const ACCOUNTS: &str =
-    "{gitConnections{id kind name baseUrl connected userName reauthorizationRequired}}";
-pub(super) const CONNECTIONS: &str = "{gitConnections{id kind name baseUrl clientId privateNetwork configured connected userName reauthorizationRequired}}";
-const LIST:&str="query($id:String!,$search:String!,$offset:Int!,$deployKeys:Boolean!){
-    gitRepositories(connectionId:$id,search:$search,offset:$offset,deployKeys:$deployKeys){items{id fullName sshUrl private} hasMore nextOffset}}";
+const SAVE: &str = "setConversationRepository";
+const ACCOUNTS: &str = "gitConnections";
+pub(super) const CONNECTIONS: &str = "gitConnections";
+const LIST: &str = "gitRepositories";
 
 struct Repositories {
     id: Value,
@@ -96,11 +93,9 @@ impl Workspace {
                 "",
             );
         } else if let Target::Chat(id) = &target {
-            load(
-                "query($id:String!){agent(id:$id){repositories{url readOnly}}}",
-                json!({"id":id}),
-                move |data| target.edit(Some(rows(&data["agent"], "repositories")), ""),
-            );
+            load("repositories", json!({"id":id}), move |data| {
+                target.edit(Some(rows(&data["agent"], "repositories")), "")
+            });
         }
     }
 }
@@ -203,11 +198,9 @@ impl Target {
             let account = id.clone();
             form = form.secondary(tr("Liste aktualisieren"), move || {
                 let (target, id) = (target.clone(), account.clone());
-                load(
-                    "mutation($id:String!){refreshGitRepositories(connectionId:$id)}",
-                    json!({"id":id}),
-                    move |_| target.search(id),
-                )
+                load("refreshGitRepositories", json!({"id":id}), move |_| {
+                    target.search(id)
+                })
             });
         }
         let note = if current.is_some() {
@@ -238,23 +231,33 @@ impl Target {
     }
 
     fn create(self, id: Value) {
-        load(
-            "query($id:String!){gitNamespaces(connectionId:$id){id name}}",
-            json!({"id":id}),
-            move |data| {
-                let names = rows(&data, "gitNamespaces")
-                    .iter()
-                    .map(|n| (text(n, "name").to_owned(), n["id"].clone()));
-                let title = tr("Repository erstellen");
-                Form::new(title,title,"mutation($input:GitRepositoryInputInput!){createGitRepository(input:$input){id fullName sshUrl}}",
-                json!({"input":{"connectionId":id}}))
-                .select("input.namespaceId",tr("Konto oder Organisation"),names,&Value::Null)
-                .field("input.name",tr("Repository-Name"),"text","")
-                .field("input.description",tr("Beschreibung (optional)"),"text?","")
-                .check("input.private",tr("Privates Repository"),true)
-                .show(move |d|self.clone().selected(&id,&d["createGitRepository"]));
-            },
-        )
+        load("gitNamespaces", json!({"id":id}), move |data| {
+            let names = rows(&data, "gitNamespaces")
+                .iter()
+                .map(|n| (text(n, "name").to_owned(), n["id"].clone()));
+            let title = tr("Repository erstellen");
+            Form::new(
+                title,
+                title,
+                "createGitRepository",
+                json!({"input":{"connectionId":id}}),
+            )
+            .select(
+                "input.namespaceId",
+                tr("Konto oder Organisation"),
+                names,
+                &Value::Null,
+            )
+            .field("input.name", tr("Repository-Name"), "text", "")
+            .field(
+                "input.description",
+                tr("Beschreibung (optional)"),
+                "text?",
+                "",
+            )
+            .check("input.private", tr("Privates Repository"), true)
+            .show(move |d| self.clone().selected(&id, &d["createGitRepository"]));
+        })
     }
 }
 
@@ -297,8 +300,7 @@ pub(super) fn connect(account: Value, configure: bool) {
         login::git(account["id"].clone());
         return;
     }
-    const CONFIGURE: &str =
-        "mutation($input:GitConnectionConfigInput!){configureGitConnection(input:$input){id}}";
+    const CONFIGURE: &str = "configureGitConnection";
     let kind = text(&account, "kind");
     let forge = matches!(kind, "gitea" | "forgejo");
     let base = text(&account, "baseUrl");

@@ -1,58 +1,55 @@
-//! In-process application backend. Storage, timers and the network transport
-//! are provided by the host while the remaining services are migrated.
+//! Shared domain logic for the native service and GPUI.
 pub mod access;
 #[cfg(not(target_arch = "wasm32"))]
-mod activity;
+pub mod activity;
 pub mod attachments;
 #[cfg(not(target_arch = "wasm32"))]
-mod catalog;
+pub mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
-mod chat;
+pub mod chat;
 pub mod config;
 #[cfg(not(target_arch = "wasm32"))]
-mod conversations;
+pub mod conversations;
 pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
-mod forge;
+pub mod forge;
 pub mod goal;
 #[cfg(not(target_arch = "wasm32"))]
-mod history;
+pub mod history;
 #[cfg(not(target_arch = "wasm32"))]
-mod hosted;
+pub mod hosted;
 #[cfg(not(target_arch = "wasm32"))]
-mod http;
+pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
-mod humanizer;
+pub mod humanizer;
 #[cfg(not(target_arch = "wasm32"))]
-mod import;
+pub mod import;
 #[cfg(not(target_arch = "wasm32"))]
-mod inference;
+pub mod inference;
 #[cfg(not(target_arch = "wasm32"))]
-mod instructions;
+pub mod instructions;
 #[cfg(not(target_arch = "wasm32"))]
-mod mcp;
+pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
-mod memory;
+pub mod memory;
 pub mod models;
 #[cfg(not(target_arch = "wasm32"))]
-mod outbound;
+pub mod outbound;
 #[cfg(not(target_arch = "wasm32"))]
-mod password;
+pub mod password;
 pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]
-mod sandbox;
+pub mod sandbox;
 #[cfg(not(target_arch = "wasm32"))]
-mod schedule;
+pub mod schedule;
 #[cfg(not(target_arch = "wasm32"))]
-mod seed;
+pub mod seed;
 #[cfg(not(target_arch = "wasm32"))]
-mod session;
+pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
-mod storage;
+pub mod storage;
 #[cfg(not(target_arch = "wasm32"))]
-mod stream;
+pub mod stream;
 #[cfg(not(target_arch = "wasm32"))]
-mod transport;
-#[cfg(not(target_arch = "wasm32"))]
-mod usage;
+pub mod usage;

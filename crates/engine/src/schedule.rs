@@ -1,5 +1,4 @@
 #[derive(Default, Clone, Copy)]
-#[repr(C)]
 pub struct Inbox {
     pub pending: bool,
     pub queued: bool,
@@ -8,7 +7,6 @@ pub struct Inbox {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-#[repr(C)]
 pub enum Delivery {
     Idle,
     Pending,
@@ -39,7 +37,6 @@ impl Inbox {
 }
 
 #[derive(Debug)]
-#[repr(C)]
 pub struct Plan {
     pub delivery: Delivery,
     pub resume: bool,
@@ -52,13 +49,7 @@ pub struct Plan {
 /// entry waits behind interrupted work. An acknowledged stop blocks recovery
 /// before the host calls this function. A stale stopped status can only be
 /// superseded by an accepted instruction, never by a queue alone.
-#[no_mangle]
-pub extern "C" fn zentrale_schedule(
-    inbox: Inbox,
-    unfinished: bool,
-    stopped: bool,
-    attempt: u32,
-) -> Plan {
+pub fn plan(inbox: Inbox, unfinished: bool, stopped: bool, attempt: u32) -> Plan {
     let active = inbox.awaiting_dispatch || inbox.dispatched;
     let delivery = if inbox.pending {
         Delivery::Pending
@@ -106,17 +97,14 @@ mod tests {
             pending: true,
             ..interrupted
         };
-        assert_eq!(
-            zentrale_schedule(queued, false, false, 0).delivery,
-            Delivery::Queued
-        );
-        assert!(!zentrale_schedule(queued, false, true, 0).resume);
+        assert_eq!(plan(queued, false, false, 0).delivery, Delivery::Queued);
+        assert!(!plan(queued, false, true, 0).resume);
         for (inbox, lost_worker) in [(interrupted, false), (queued, true)] {
-            let plan = zentrale_schedule(inbox, lost_worker, false, 0);
+            let plan = plan(inbox, lost_worker, false, 0);
             assert_eq!(plan.delivery, Delivery::Idle);
             assert!(plan.resume && plan.continuation);
         }
-        let plan = zentrale_schedule(steer, true, false, 0);
+        let plan = plan(steer, true, false, 0);
         assert_eq!(plan.delivery, Delivery::Pending);
         assert!(plan.resume && !plan.continuation);
     }
@@ -132,7 +120,7 @@ mod tests {
                             dispatched,
                             ..Inbox::default()
                         };
-                        let plan = zentrale_schedule(inbox, goal, false, attempt as u32);
+                        let plan = plan(inbox, goal, false, attempt as u32);
                         assert_eq!(
                             plan.continuation,
                             !awaiting_dispatch && (dispatched || goal)

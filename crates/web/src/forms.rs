@@ -608,7 +608,7 @@ impl Form {
         .into_js_value();
         dismiss.set_onclick(Some(cancel.unchecked_ref()));
         panel().set_oncancel(Some(cancel.unchecked_ref()));
-        let mutation = self.query.starts_with("mutation");
+        let mutation = !self.query.is_empty();
         let button: HtmlButtonElement = element("apply").unchecked_into();
         button.set_disabled(false);
         dismiss.set_disabled(false);
@@ -681,11 +681,7 @@ impl Form {
 }
 
 pub async fn account() -> Option<Value> {
-    let result = post(
-        "{status{needsSetup authenticated oidc user{id username role}}}",
-        json!({}),
-    )
-    .await;
+    let result = post("status", json!({})).await;
     if let Ok(data) = &result
         && data["status"]["authenticated"] == true
     {

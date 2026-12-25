@@ -7,14 +7,14 @@ use std::cell::RefCell;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlElement, HtmlInputElement, HtmlSelectElement};
 
-const CONFIG: &str = "query($keys:Boolean!){executionTargets{id name kind} commitIdentity{name email} sshKeys @include(if:$keys){id name publicKey canDelete}}";
-const SAVE: &str = "mutation($input:ProjectInput!){saveProject(input:$input){id}}";
-const CONNECT: &str = "mutation($projectId:String!,$connectionId:String!,$repositoryId:String!){connectRepository(projectId:$projectId,connectionId:$connectionId,repositoryId:$repositoryId){id}}";
-const MOVE: &str = "mutation($projectId:String!,$machineId:String,$poolId:String){moveProject(projectId:$projectId,machineId:$machineId,poolId:$poolId)}";
+const CONFIG: &str = "workspaceConfig";
+const SAVE: &str = "saveProject";
+const CONNECT: &str = "connectRepository";
+const MOVE: &str = "moveProject";
 
 pub(super) fn open(mode: &str, v: Value) {
     match mode {
-        "move" => load("{executionTargets{id name kind}}", json!({}), move |data| {
+        "move" => load("executionTargets", json!({}), move |data| {
             relocate(v, &data)
         }),
         "workspace" => load(CONFIG, json!({"keys":v["keys"]}), move |data| {
@@ -35,7 +35,7 @@ fn source(data: &Value) {
     let mut form = Form::new(
         tr("Quelle konfigurieren"),
         tr("Speichern"),
-        "mutation($input:SourceInput!){saveSource(input:$input){id}}",
+        "saveSource",
         json!({"input":input}),
     )
     .field(

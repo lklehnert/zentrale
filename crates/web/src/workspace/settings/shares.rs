@@ -3,8 +3,8 @@ use crate::browser::post;
 use forms::{Submitted, append};
 use web_sys::{HtmlButtonElement, HtmlElement, HtmlInputElement, HtmlSelectElement};
 
-const SAVE: &str = "mutation($input:FileShareConfigInput!,$password:String){saveFileShare(input:$input,password:$password){id}}";
-const TEST: &str = "mutation($input:FileShareConfigInput!,$password:String,$userId:String){checkFileShare(input:$input,password:$password,userId:$userId){entries}}";
+const SAVE: &str = "saveFileShare";
+const TEST: &str = "checkFileShare";
 
 fn access(share: &Value) -> &'static str {
     if share["restricted"] == true || share["id"].is_null() {
@@ -25,11 +25,7 @@ fn scope(key: &str) -> &'static str {
 }
 
 pub(in crate::workspace) fn shares() {
-    load(
-        "{fileShares{id name protocol endpoint root username hostKeySha256 bypassVpn restricted userIds excludedUserIds} users{id name username disabled}}",
-        json!({}),
-        list,
-    );
+    load("fileShares", json!({}), list);
 }
 
 fn list(data: Value) {
@@ -63,7 +59,7 @@ fn list(data: Value) {
             Form::new(
                 tr("Freigabe für alle entfernen?"),
                 tr("Entfernen"),
-                "mutation($id:String!){deleteFileShare(id:$id)}",
+                "deleteFileShare",
                 json!({"id":s["id"]}),
             )
             .note(text(&s, "name"))

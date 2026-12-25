@@ -8,8 +8,7 @@ use web_sys::{
     js_sys::{Date, Function, RegExp},
 };
 
-const DISCARD: &str =
-    "mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}";
+const DISCARD: &str = "cancelGoal";
 
 pub fn status(key: &str) -> &str {
     zentrale_transcript::activity::value_label(key, crate::appearance::current().english)

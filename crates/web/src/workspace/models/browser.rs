@@ -8,8 +8,8 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, HtmlButtonElement, HtmlInputElement, KeyboardEvent, js_sys::Function};
 
 const PAGE: usize = 50;
-const REFRESH: &str = "mutation($providerId:String!){refreshModels(providerId:$providerId)}";
-const TEST: &str = "mutation($providerId:String!,$modelId:String!){testProvider(providerId:$providerId,modelId:$modelId)}";
+const REFRESH: &str = "refreshModels";
+const TEST: &str = "testProvider";
 
 pub fn browse(provider: &Value) {
     let host = Form::new(text(provider, "name"), tr("Schließen"), "", json!({})).preview("div");
