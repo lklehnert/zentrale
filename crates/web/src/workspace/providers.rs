@@ -75,20 +75,6 @@ pub(super) fn open(owner: &str, item: &Value, action: &str) {
     }
 }
 
-#[wasm_bindgen]
-pub fn provider_card(
-    root: web_sys::Element,
-    source: &str,
-    compact: bool,
-    send: web_sys::js_sys::Function,
-) -> Result<(), JsValue> {
-    let provider = serde_json::from_str(source).map_err(|_| "Invalid provider")?;
-    card(&root, &provider, compact, move |action| {
-        let _ = send.call1(&JsValue::NULL, &action.into());
-    });
-    Ok(())
-}
-
 fn card(
     root: &web_sys::Element,
     item: &Value,

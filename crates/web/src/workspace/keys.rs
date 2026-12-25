@@ -100,17 +100,6 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
                "badges":badges,"usage":usage,"actions":actions})
 }
 
-#[wasm_bindgen]
-pub fn key_rows(data: &str) -> Result<String, JsValue> {
-    let data = serde_json::from_str(data).map_err(|_| "Invalid key data")?;
-    Ok(json!([describe(&data, false), describe(&data, true)]).to_string())
-}
-
-#[wasm_bindgen]
-pub fn key_query(create: bool) -> String {
-    if create { GENERATE } else { LIST }.into()
-}
-
 pub(super) fn open(personal: bool, hosts: bool) {
     forms::load(LIST, json!({"personal":personal}), move |data| {
         let title = if personal {

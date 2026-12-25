@@ -4,7 +4,6 @@ use super::{Source, document_control};
 use crate::{
     appearance::{current, label as tr},
     browser::window,
-    conversation::Attachment,
     document::{self, Document},
     forms::{self, append},
     gaeb::GaebViewer,
@@ -14,9 +13,8 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    AbortController, AbortSignal, Blob, Element, File, HtmlIFrameElement, HtmlImageElement,
-    RequestInit, RequestRedirect, Response, ScrollIntoViewOptions, ScrollLogicalPosition, Url,
-    UrlSearchParams,
+    AbortController, AbortSignal, Blob, Element, HtmlIFrameElement, HtmlImageElement, RequestInit,
+    RequestRedirect, Response, ScrollIntoViewOptions, ScrollLogicalPosition, Url, UrlSearchParams,
     js_sys::{Function, Uint8Array, encode_uri_component},
 };
 use zentrale_engine::attachments::workspace_limit;
@@ -26,7 +24,6 @@ const LARGE: &str = "Die Datei ist zu groß für die Vorschau.";
 const PRIVATE_LIMIT: usize = 192 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[wasm_bindgen]
 pub struct FilePreview {
     life: AbortController,
     content: Rc<std::cell::RefCell<Resources>>,
@@ -53,65 +50,6 @@ struct Pane {
     document: Document,
     signal: AbortSignal,
     content: Rc<std::cell::RefCell<Resources>>,
-    notify: Option<Function>,
-}
-
-#[derive(serde::Deserialize)]
-struct Options {
-    name: String,
-    url: String,
-    mime: Option<String>,
-    size: Option<u64>,
-    line: Option<u32>,
-}
-
-fn classify(name: &str, mime: Option<&str>) -> Option<Preview> {
-    match mime {
-        Some(mime) => Attachment::kind(name, mime, false),
-        None => Preview::workspace(name),
-    }
-}
-
-#[wasm_bindgen]
-pub fn preview_type(name: &str, mime: Option<String>) -> Option<String> {
-    classify(name, mime.as_deref()).map(|kind| kind.request().to_owned())
-}
-
-#[wasm_bindgen]
-pub fn file_preview(
-    host: Element,
-    data: &str,
-    local: Option<File>,
-    notify: Function,
-) -> std::result::Result<FilePreview, JsValue> {
-    let Options {
-        name,
-        url,
-        mime,
-        size,
-        line,
-    } = serde_json::from_str(data).map_err(|_| JsValue::NULL)?;
-    let kind = classify(&name, mime.as_deref()).ok_or(JsValue::NULL)?;
-    let source = if let Some(file) = local {
-        Source::Draft(file, false)
-    } else if mime.is_some() && url.starts_with("/attachments/") {
-        Source::Delivered(url)
-    } else if mime.is_none() && url.starts_with("/workspace-file/") {
-        Source::workspace(&url, kind)
-    } else {
-        return Err(JsValue::NULL);
-    };
-    Ok(source.mount(
-        host,
-        &name,
-        kind,
-        Document {
-            line,
-            ..Document::default()
-        },
-        size,
-        Some(notify),
-    ))
 }
 
 impl Source {
@@ -124,8 +62,6 @@ impl Source {
         name: &str,
         kind: Preview,
         document: Document,
-        size: Option<u64>,
-        notify: Option<Function>,
     ) -> FilePreview {
         host.set_text_content(None);
         host.class_list().add_1("file-content").unwrap();
@@ -145,11 +81,10 @@ impl Source {
             document,
             signal: viewer.life.signal(),
             content: viewer.content.clone(),
-            notify,
         };
         let name = name.to_owned();
         spawn_local(async move {
-            let result = pane.present(self, &name, kind, size).await;
+            let result = pane.present(self, &name, kind).await;
             if pane.signal.aborted() {
                 return;
             }
@@ -256,13 +191,7 @@ impl Pane {
         self.content.borrow_mut().url = Some(url.clone());
         Ok(url)
     }
-    async fn present(
-        &self,
-        source: Source,
-        name: &str,
-        kind: Preview,
-        size: Option<u64>,
-    ) -> Result<()> {
+    async fn present(&self, source: Source, name: &str, kind: Preview) -> Result<()> {
         if self.signal.aborted() {
             return Err(ERROR);
         }
@@ -273,9 +202,6 @@ impl Pane {
         } else {
             workspace_limit(kind.request()) as usize
         };
-        if size.is_some_and(|s| s > limit as u64) {
-            return Err(LARGE);
-        }
         match kind {
             Preview::Pdf if !private => {
                 let url = match source {
@@ -334,11 +260,7 @@ impl Pane {
         if text.is_empty() {
             append(&self.host, "p", tr("Leere Datei."));
         } else if kind == Preview::Markdown && !private {
-            if let Some(notify) = &self.notify {
-                let _ = notify.call1(&JsValue::NULL, &text.into());
-            } else {
-                self.document.render(&self.host, &text, document_control);
-            }
+            self.document.render(&self.host, &text, document_control);
         } else {
             let pre = append(&self.host, "pre", &text);
             if let Some(line) = self.document.line {
@@ -376,7 +298,6 @@ impl Pane {
         let frame: HtmlIFrameElement = append(&self.host, "iframe", "").unchecked_into();
         frame.set_title(name);
         frame.set_inert(true);
-        let notify = self.notify.clone();
         let host = self.host.clone();
         let show = frame.clone();
         let signal = self.signal.clone();
@@ -385,11 +306,7 @@ impl Pane {
                 return;
             }
             if dismiss {
-                if let Some(callback) = &notify {
-                    let _ = callback.call0(&JsValue::NULL);
-                } else {
-                    forms::close()
-                }
+                forms::close()
             } else {
                 show.set_inert(false);
                 if let Ok(Some(status)) = host.query_selector(".file-loading") {

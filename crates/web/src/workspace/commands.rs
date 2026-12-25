@@ -86,8 +86,8 @@ impl Workspace {
             ),
             Command("/usage", tr("Verbrauch und Diagnose"), Self::usage),
             Command("/jobs", tr("Aufträge"), Self::jobs),
-            Command("/new", tr("Neue Unterhaltung mit Kontext"), |w| {
-                create::open(json!(w.chat.agent.as_ref().map(|a| &a.project_id)), false)
+            Command("/new", tr("Neue Unterhaltung mit Kontext"), |_| {
+                create::open()
             }),
         ]);
         if self.account["role"] == "admin" {
@@ -139,7 +139,7 @@ impl Workspace {
             .map(|Command(id, label, _)| json!({"id":id,"label":label}))
             .collect();
         let notify = self.web.notify.clone().unwrap();
-        palette::open(json!({"commands":actions}), false, move |key| {
+        palette::open(json!({"commands":actions}), move |key| {
             notify(Event::QuickAction(key))
         });
     }

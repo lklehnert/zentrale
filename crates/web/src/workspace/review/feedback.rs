@@ -4,13 +4,12 @@ use web_sys::HtmlTextAreaElement;
 #[derive(Default)]
 pub(super) struct Notes {
     agent: String,
-    classic: bool,
     entries: RefCell<Vec<(String, String, String)>>,
     receipt: RefCell<Option<(String, String)>>,
 }
 
 impl Notes {
-    pub fn new(agent: &str, classic: bool) -> Rc<Self> {
+    pub fn new(agent: &str) -> Rc<Self> {
         let parent = element("review-notes");
         parent
             .set_attribute("aria-label", tr("Zeilenkommentare"))
@@ -19,7 +18,6 @@ impl Notes {
         append(&parent, "div", "").set_id("review-comments");
         Rc::new(Self {
             agent: agent.into(),
-            classic,
             ..Default::default()
         })
     }
@@ -118,11 +116,6 @@ impl Notes {
             "Review feedback (line numbers refer to the reviewed diff snapshots):\n".to_string();
         for (_, context, comment) in self.entries.borrow().iter() {
             message.push_str(&format!("\n{context}\n{comment}\n"));
-        }
-        if self.classic {
-            forms::panel().set_return_value(&message);
-            forms::close();
-            return;
         }
         let mut saved = self.receipt.borrow_mut();
         if !saved.as_ref().is_some_and(|(text, _)| text == &message) {

@@ -8,10 +8,7 @@ use std::{
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{
-    AbortController, HtmlIFrameElement, MessageEvent, Url, Window,
-    js_sys::{Function, Reflect},
-};
+use web_sys::{AbortController, HtmlIFrameElement, MessageEvent, Url, Window, js_sys::Reflect};
 
 #[wasm_bindgen(inline_js = "
 const runtime = () => import('/office-runtime.js');
@@ -72,25 +69,12 @@ struct Session {
     document: RefCell<Document>,
 }
 
-#[wasm_bindgen]
 pub struct OfficeViewer {
     session: Rc<Session>,
     listener: Closure<dyn Fn(MessageEvent)>,
 }
 
-#[wasm_bindgen]
 impl OfficeViewer {
-    #[wasm_bindgen(constructor)]
-    pub fn new(
-        frame: HtmlIFrameElement,
-        editor: String,
-        locale: String,
-        update: Function,
-    ) -> Result<OfficeViewer, JsValue> {
-        Self::attach(frame, editor, locale, move |state| {
-            let _ = update.call1(&JsValue::NULL, &state.into());
-        })
-    }
     pub fn open(&self, name: String, source: JsValue) {
         let s = &self.session;
         if !matches!(*s.document.borrow(), Document::Empty) {

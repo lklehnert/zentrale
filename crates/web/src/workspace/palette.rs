@@ -53,7 +53,7 @@ impl Entry {
     }
 }
 
-fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<Entry> {
+fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
     let mut list = Vec::new();
     let mut add = |target: String, title: &str, hint: &str, group, recent| {
         let title = if title.is_empty() {
@@ -73,12 +73,8 @@ fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<E
             terms,
         })
     };
-    let workspaces = rows(data, "projects");
     for action in rows(actions, "commands") {
         let key = text(action, "id");
-        if key == "new-agent" && !workspaces.iter().any(create::writable) {
-            continue;
-        }
         add(
             key.into(),
             text(action, "label"),
@@ -91,52 +87,27 @@ fn entries(data: &Value, actions: &Value, current: &str, classic: bool) -> Vec<E
             true,
         );
     }
-    if classic {
-        for w in workspaces {
-            let id = text(w, "id");
-            if valid_id(id) {
-                let name = text(w, "name");
-                add(
-                    Route::Legacy(id.into(), String::new()).path(),
-                    name,
-                    tr("Projekt"),
-                    tr("Projekte"),
-                    true,
-                );
-            }
-        }
-    }
     let chats = rows(data, "conversationDirectory");
     let section_title = tr("Unterhaltungen");
-    let agents = tr("Agenten");
     let kind = tr("Regulärer Chat");
     let mut recent = 0;
     for chat in chats {
-        let (id, group) = (text(chat, "id"), text(chat, "projectId"));
+        let id = text(chat, "id");
         if !valid_id(id) {
             continue;
         }
         let mut context = text(chat, "projectName");
-        let (route, section, show) = if classic && !group.is_empty() {
-            if !valid_id(group) {
-                continue;
-            }
-            (
-                Route::Legacy(group.into(), id.into()),
-                agents,
-                group == current,
-            )
-        } else {
-            recent += 1;
-            if context.is_empty() {
-                context = kind
-            }
-            (Route::Chat(id.into()), section_title, recent <= 8)
-        };
-        add(route.path(), text(chat, "name"), context, section, show)
-    }
-    if classic {
-        list.sort_by_key(|row| row.group == section_title);
+        recent += 1;
+        if context.is_empty() {
+            context = kind
+        }
+        add(
+            Route::Chat(id.into()).path(),
+            text(chat, "name"),
+            context,
+            section_title,
+            recent <= 8,
+        );
     }
     list
 }
@@ -236,18 +207,10 @@ fn key(event: KeyboardEvent) {
     });
 }
 
-pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static) {
-    let current = text(&actions, "current").to_owned();
+pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
     let form = Form::new(tr("Befehlspalette"), tr("Öffnen"), "", json!({})).field(
         "filter",
-        if classic {
-            crate::appearance::variant(
-                "Aktionen, Projekte und Unterhaltungen suchen",
-                "Search actions, projects and conversations",
-            )
-        } else {
-            tr("Aktionen und Unterhaltungen suchen")
-        },
+        tr("Aktionen und Unterhaltungen suchen"),
         "blank",
         "",
     );
@@ -277,15 +240,11 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
         },
         move |selected| {
             let target = selected.as_str().unwrap_or_default();
-            if classic && target.starts_with("#/") {
-                navigate(target)
-            } else {
-                run(target.into())
-            }
+            run(target.into())
         },
     );
     let update = move |data: &Value| {
-        let list = entries(data, &actions, &current, classic);
+        let list = entries(data, &actions);
         render(&list);
         let refresh = Closure::<dyn Fn()>::new(move || render(&list));
         input().set_oninput(Some(refresh.into_js_value().unchecked_ref()));
@@ -294,11 +253,7 @@ pub(super) fn open(actions: Value, classic: bool, run: impl Fn(String) + 'static
     let _ = search.focus();
     element("feedback").set_text_content(Some(tr("Suche …")));
     crate::watch::subscribe(
-        if classic {
-            "directory"
-        } else {
-            "conversationDirectory"
-        },
+        "conversationDirectory",
         json!({}),
         move |result| {
             update(&result["data"]);

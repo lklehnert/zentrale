@@ -114,25 +114,14 @@ fn goal_body(card: &Element, goal: &Goal) {
     }
 }
 
-#[wasm_bindgen]
-pub fn historical_goal(host: Element, data: &str) -> Result<(), JsValue> {
-    let goal: Goal = serde_json::from_str(data).map_err(|_| "invalid goal")?;
-    host.set_text_content(None);
-    goal_body(&host, &goal);
-    Ok(())
-}
-
 // The timestamp belongs to an authenticated reader of a persisted chat.
 // A tab which was left open must never move another tab's marker backwards.
-#[wasm_bindgen]
 pub struct Visit {
     since: f64,
     save: Closure<dyn Fn()>,
     panel: Option<u64>,
 }
-#[wasm_bindgen]
 impl Visit {
-    #[wasm_bindgen(constructor)]
     pub fn new(user: &str, agent: &str) -> Self {
         let window = crate::browser::window();
         let storage = window
@@ -171,13 +160,6 @@ impl Visit {
             "Aktueller Stand"
         })
         .into()
-    }
-    pub fn render(&self, host: Element, source: &str, jump: Function) -> Result<(), JsValue> {
-        let chat: Conversation = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        self.show(&host, &chat, move |kind, id| {
-            let _ = jump.call2(&JsValue::NULL, &kind.into(), &id.into());
-        });
-        Ok(())
     }
 }
 impl Drop for Visit {

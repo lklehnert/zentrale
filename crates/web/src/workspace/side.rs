@@ -1,17 +1,13 @@
 use super::*;
 use crate::{browser::window, side::History};
 use std::cell::{Cell, RefCell};
-use web_sys::{
-    CloseEvent, HtmlTextAreaElement, KeyboardEvent, MessageEvent, WebSocket, js_sys::Function,
-};
+use web_sys::{CloseEvent, HtmlTextAreaElement, KeyboardEvent, MessageEvent, WebSocket};
 
 type Notify = Rc<dyn Fn(&History, bool)>;
 
-#[wasm_bindgen]
 pub struct SideChat {
     state: Rc<RefCell<History>>,
     socket: WebSocket,
-    notify: Notify,
     hide: Closure<dyn Fn()>,
 }
 
@@ -84,7 +80,6 @@ impl SideChat {
         Ok(Self {
             state,
             socket,
-            notify,
             hide,
         })
     }
@@ -102,36 +97,6 @@ impl Drop for SideChat {
         let _ = self.socket.close();
         let _ = window()
             .remove_event_listener_with_callback("pagehide", self.hide.as_ref().unchecked_ref());
-    }
-}
-
-#[wasm_bindgen]
-impl SideChat {
-    pub fn open(
-        id: &str,
-        initial: String,
-        notify: Function,
-        expired: Function,
-    ) -> Result<SideChat, JsValue> {
-        let publish = move |s: &History, sent: bool| {
-            let mut view = json!({
-                "ready":s.ready,"closed":s.closed,"busy":s.busy,"error":s.error,"sent":sent
-            });
-            if let Some(q) = s.entries.last() {
-                view["index"] = json!(s.entries.len() - 1);
-                view["item"] = json!({"id":q.id,"question":q.text,"answer":q.answer});
-            }
-            let _ = notify.call1(&JsValue::NULL, &view.to_string().into());
-        };
-        Self::connect(id, initial, Rc::new(publish), move |path| {
-            let _ = expired.call1(&JsValue::NULL, &path.into());
-        })
-        .map_err(Into::into)
-    }
-
-    pub fn submit(&self, text: &str) {
-        let sent = self.send(text);
-        (self.notify)(&self.state.borrow(), sent)
     }
 }
 

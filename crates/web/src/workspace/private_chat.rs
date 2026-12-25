@@ -1,4 +1,3 @@
-mod view;
 use super::*;
 use crate::{
     browser::{Notify, window},

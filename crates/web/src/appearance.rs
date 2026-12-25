@@ -4,7 +4,7 @@ use crate::browser::window;
 use crate::forms::append;
 use std::cell::Cell;
 use wasm_bindgen::prelude::*;
-use web_sys::{Element, HtmlElement, HtmlInputElement, HtmlSelectElement, js_sys::Function};
+use web_sys::{Element, HtmlElement, HtmlInputElement, HtmlSelectElement};
 
 const LOCALE: &str = "zentrale-locale";
 const THEME: &str = "zentrale-theme";
@@ -162,16 +162,4 @@ pub fn controls(host: &Element, details: bool, changed: impl Fn(Display) + 'stat
     group
         .unchecked_into::<HtmlElement>()
         .set_onchange(Some(update.into_js_value().unchecked_ref()));
-}
-
-#[wasm_bindgen]
-pub fn display_controls(host: Element, details: bool, changed: Function) {
-    controls(&host, details, move |d| {
-        let _ = changed.call3(
-            &JsValue::NULL,
-            &d.locale().into(),
-            &d.theme().into(),
-            &d.diagnostics.into(),
-        );
-    });
 }

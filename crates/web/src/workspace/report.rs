@@ -85,36 +85,18 @@ struct Report {
     group: Cell<usize>,
     number: Function,
     usd: Function,
-    host: Option<Function>,
 }
 
 pub(super) fn open() {
     let root = Form::new(tr("Verbrauch"), tr("Schließen"), "", json!({})).preview("div");
-    Report::mount(&root, None);
-}
-
-#[wasm_bindgen]
-pub struct UsageDashboard(Rc<Report>);
-#[wasm_bindgen]
-impl UsageDashboard {
-    #[wasm_bindgen(constructor)]
-    pub fn new(host: Element, send: Function) -> Self {
-        Self(Report::mount(&host, Some(send)))
-    }
-    pub fn update(&self, data: &str, error: &str) {
-        self.0
-            .update(serde_json::from_str(data).unwrap_or_default(), error)
-    }
+    Report::mount(&root);
 }
 
 impl Report {
-    fn mount(host: &Element, send: Option<Function>) -> Rc<Self> {
+    fn mount(host: &Element) -> Rc<Self> {
         host.set_text_content(None);
         let root = append(host, "div", "");
         root.set_class_name("usage-report");
-        if send.is_some() {
-            append(&root, "h1", tr("Verbrauch"));
-        }
         append(
             &root,
             "p",
@@ -137,7 +119,6 @@ impl Report {
             group: Cell::new(0),
             number: formatter("{}"),
             usd: formatter(r#"{"style":"currency","currency":"USD","maximumFractionDigits":6}"#),
-            host: send,
         });
         let weak = Rc::downgrade(&view);
         let change = Closure::<dyn Fn()>::new(move || {
@@ -175,9 +156,7 @@ impl Report {
         append(&self.content, "p", tr("Wird geladen …"));
         let args = json!({"from":self.from.value(),"to":self.to.value(),"userId":filter(&self.user),"projectId":filter(&self.project)});
         let view = self.clone();
-        crate::watch::live(self.host.as_ref(), QUERY, args, move |data, error| {
-            view.update(data, error)
-        });
+        crate::watch::live(QUERY, args, move |data, error| view.update(data, error));
     }
 
     fn update(self: &Rc<Self>, data: Value, error: &str) {

@@ -1,4 +1,4 @@
-//! Paged account catalog for both browser shells. Only the visible page being
+//! Paged account catalog. Only the visible page being
 //! changed needs a new subscription. Older rows keep their menu and focus.
 use super::*;
 use crate::{browser::post, watch};
@@ -13,32 +13,11 @@ const TEST: &str = "testProvider";
 
 pub fn browse(provider: &Value) {
     let host = Form::new(text(provider, "name"), tr("Schließen"), "", json!({})).preview("div");
-    Catalog::mount(&host, provider, None);
-}
-
-#[wasm_bindgen]
-pub struct ModelBrowser(Rc<Catalog>);
-#[wasm_bindgen]
-impl ModelBrowser {
-    #[wasm_bindgen(constructor)]
-    pub fn new(
-        host: Element,
-        send: Function,
-        provider: &str,
-        edit: Function,
-    ) -> Result<Self, JsValue> {
-        let provider = serde_json::from_str(provider).map_err(|_| "Invalid provider")?;
-        Ok(Self(Catalog::mount(&host, &provider, Some((send, edit)))))
-    }
-    pub fn update(&self, data: &str, error: &str) {
-        self.0
-            .render(serde_json::from_str(data).unwrap_or_default(), error)
-    }
+    Catalog::mount(&host, provider);
 }
 
 struct Catalog {
     provider: Value,
-    embedded: Option<(Function, Function)>,
     input: HtmlInputElement,
     list: Element,
     status: Element,
@@ -53,7 +32,7 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn mount(host: &Element, provider: &Value, embedded: Option<(Function, Function)>) -> Rc<Self> {
+    fn mount(host: &Element, provider: &Value) -> Rc<Self> {
         host.set_text_content(None);
         let root = append(host, "section", "");
         root.set_class_name("model-browser");
@@ -105,7 +84,6 @@ impl Catalog {
             input.set_onkeydown(Some(key.into_js_value().unchecked_ref()));
             Self {
                 provider: provider["id"].clone(),
-                embedded,
                 input,
                 list,
                 status,
@@ -135,12 +113,9 @@ impl Catalog {
         self.status.set_text_content(Some(tr("Suche …")));
         let args = json!({"providerId":self.provider,"projectId":"","search":self.input.value(),"offset":offset,"limit":PAGE+1});
         let view = self.clone();
-        watch::live(
-            self.embedded.as_ref().map(|(send, _)| send),
-            catalog::QUERY,
-            args,
-            move |data, error| view.render(data, error),
-        );
+        watch::live(catalog::QUERY, args, move |data, error| {
+            view.render(data, error)
+        });
     }
 
     fn render(self: &Rc<Self>, data: Value, error: &str) {
@@ -257,16 +232,9 @@ impl Catalog {
         }
         model["providerId"] = self.provider.clone();
         let offset = index / PAGE * PAGE;
-        if let Some((_, edit)) = &self.embedded {
-            if offset != self.offset.get() {
-                self.load(offset)
-            }
-            let _ = edit.call1(&JsValue::NULL, &model.to_string().into());
-        } else {
-            watch::close();
-            let view = self.clone();
-            forms::child(|| metadata(&model), move |_| view.load(offset));
-        }
+        watch::close();
+        let view = self.clone();
+        forms::child(|| metadata(&model), move |_| view.load(offset));
     }
 
     fn run(self: &Rc<Self>, model: Option<Value>) {

@@ -54,17 +54,6 @@ impl Workspace {
     }
 }
 
-#[wasm_bindgen]
-pub async fn download_transcript(
-    id: &str,
-    locale: &str,
-    theme: &str,
-    diagnostics: bool,
-) -> Result<(), JsValue> {
-    let (file, name) = archive(id, locale, theme, diagnostics).await?;
-    save(&file, &name)
-}
-
 async fn archive(
     id: &str,
     locale: &str,

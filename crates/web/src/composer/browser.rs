@@ -8,7 +8,7 @@ use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlTextAreaElement, KeyboardEvent, js_sys::Function};
+use web_sys::{HtmlTextAreaElement, KeyboardEvent};
 
 const PROMPTS: &str = "prompts";
 
@@ -18,7 +18,6 @@ struct Prompt {
     content: String,
 }
 
-#[wasm_bindgen]
 #[derive(Default)]
 pub struct Composer {
     account: String,
@@ -42,7 +41,7 @@ impl Composer {
     }
 
     pub fn recall(&self, event: KeyboardEvent, chat: &Conversation) {
-        self.navigate(event, None, || {
+        self.navigate(event, || {
             History::start(
                 chat.messages
                     .iter()
@@ -57,12 +56,7 @@ impl Composer {
         });
     }
 
-    fn navigate(
-        &self,
-        event: KeyboardEvent,
-        change: Option<Function>,
-        start: impl FnOnce() -> History,
-    ) {
+    fn navigate(&self, event: KeyboardEvent, start: impl FnOnce() -> History) {
         if event.default_prevented()
             || event.is_composing()
             || event.shift_key()
@@ -115,11 +109,7 @@ impl Composer {
         let target = field.clone();
         let apply = move |text: &str| {
             save(&account, &owner, text);
-            if let Some(change) = change {
-                let _ = change.call1(&JsValue::NULL, &text.into());
-            } else {
-                field.set_value(text);
-            }
+            field.set_value(text);
             let end = field.text_length();
             let _ = field.set_selection_range(end, end);
         };
@@ -192,9 +182,7 @@ fn save(account: &str, owner: &str, text: &str) {
     }
 }
 
-#[wasm_bindgen]
 impl Composer {
-    #[wasm_bindgen(constructor)]
     pub fn new(account: String, owner: String) -> Self {
         Self {
             account,
@@ -215,27 +203,5 @@ impl Composer {
     pub fn edit(&self, text: &str) {
         self.reset();
         save(&self.account, &self.owner, text);
-    }
-
-    pub fn key(&self, event: KeyboardEvent, snapshot: Function, change: Function) {
-        self.navigate(event, Some(change), || {
-            type Pairs = Vec<(String, String)>;
-            let Some(data) = snapshot
-                .call0(&JsValue::NULL)
-                .ok()
-                .and_then(|v| v.as_string())
-            else {
-                return History::default();
-            };
-            let Ok((saved, pending, more)) = serde_json::from_str::<(Pairs, Pairs, bool)>(&data)
-            else {
-                return History::default();
-            };
-            History::start(
-                saved.iter().rev().map(|p| (p.0.as_str(), p.1.as_str())),
-                pending.iter().rev().map(|p| (p.0.as_str(), p.1.as_str())),
-                more && valid_id(&self.owner),
-            )
-        })
     }
 }

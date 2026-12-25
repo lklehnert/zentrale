@@ -11,7 +11,6 @@ mod git;
 mod goals;
 mod huggingface;
 mod keys;
-mod legacy;
 mod login;
 mod machines;
 mod menu;
@@ -1336,79 +1335,6 @@ impl Render for Workspace {
                 root.child(self.side_panel(side_width, cx))
             })
     }
-}
-
-fn dialog(mode: &str, value: Value) -> Result<(), JsValue> {
-    match mode {
-        "palette" => palette::open(value, true, |key| forms::panel().set_return_value(&key)),
-        "provider" => providers::open(
-            forms::text(&value, "owner"),
-            &value["initial"],
-            forms::text(&value, "action"),
-        ),
-        "review" => review::open(
-            forms::text(&value, "agentId"),
-            value["write"] == true,
-            value["comment"] == true,
-            true,
-        ),
-        "authenticate" => forms::account::authenticate(value["setup"] == true, |_| {}),
-        "key" => keys::edit(
-            forms::text(&value, "action"),
-            value["personal"] == true,
-            &value["key"],
-        ),
-        "pool" => machines::pool(forms::text(&value, "id"), value["personal"] == true),
-        "machine" => machines::configure(forms::text(&value, "owner"), forms::text(&value, "id")),
-        "agent-ssh" => commands::agent_keys(forms::text(&value, "agentId")),
-        "identity" => forms::account::edit_identity(forms::account::identity_form(&value)),
-        "rename" => actions::rename(forms::text(&value, "id"), forms::text(&value, "name")),
-        "metadata" => models::metadata(&value),
-        "model-releases" | "model-defaults" => models::releases::open(mode == "model-defaults"),
-        "create" => create::open(value["workspaceId"].clone(), true),
-        "model-choice" => models::choose(value),
-        "workspace" | "source" | "connect-source" | "move" => legacy::open(mode, value),
-        "git-disconnect" => Form::new(
-            tr("Git-Verbindung trennen?"),
-            tr("Trennen"),
-            "disconnectGitConnection",
-            json!({"id":value["id"]}),
-        )
-        .note(&git::label(&value))
-        .save(),
-        "git-connect" | "git-configure" => git::connect(value, mode == "git-configure"),
-        "share" => sharing::members(forms::text(&value, "agentId").into()),
-        "archive" => sharing::archive(
-            forms::text(&value, "id"),
-            forms::text(&value, "name"),
-            value["archivePending"] == true,
-        ),
-        "user" => forms::load("status", json!({}), move |data| {
-            settings::account(value, data["status"]["oidc"] == true)
-        }),
-        "grants" => settings::grants(value),
-        "retention" => settings::short_chat_settings(),
-        "prompt" => settings::system_prompt(),
-        "knowledge" => settings::documents(0),
-        "memory" => settings::memory(),
-        "vpn" => settings::vpn(),
-        "mail" => settings::mail(),
-        "shares" => settings::shares(),
-        "conversation" => models::conversation(
-            forms::text(&value, "agentId"),
-            forms::text(&value, "projectId"),
-            "main",
-        ),
-        "hf-token" => huggingface::open("token"),
-        "hf-oauth" => huggingface::open("oauth"),
-        "hf-configure" => huggingface::open("configure"),
-        "hf-disconnect" => huggingface::disconnect(),
-        "humanizer" => models::humanizer(),
-        "web" => settings::web_search(),
-        "private" => models::private_settings(),
-        _ => return Err("Unknown dialog".into()),
-    }
-    Ok(())
 }
 
 #[wasm_bindgen]

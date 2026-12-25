@@ -3,7 +3,6 @@
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
-use wasm_bindgen::prelude::*;
 
 struct Watch {
     frame: Value,
@@ -31,29 +30,18 @@ pub fn connect(send_frame: impl Fn(&Value) + 'static) {
         }
     });
 }
-// Embedded pages keep using the shell's connection. A GPUI panel owns its
-// subscription until the user leaves the panel or changes the filter.
-pub fn live(
-    host: Option<&web_sys::js_sys::Function>,
-    query: &str,
-    args: Value,
-    render: impl Fn(Value, &str) + 'static,
-) {
-    if let Some(send) = host {
-        let _ = send.call2(&JsValue::NULL, &query.into(), &args.to_string().into());
-    } else {
-        subscribe(
-            query,
-            args,
-            move |mut result| {
-                render(
-                    result["data"].take(),
-                    crate::forms::text(&result["errors"][0], "message"),
-                )
-            },
-            || {},
-        );
-    }
+pub fn live(query: &str, args: Value, render: impl Fn(Value, &str) + 'static) {
+    subscribe(
+        query,
+        args,
+        move |mut result| {
+            render(
+                result["data"].take(),
+                crate::forms::text(&result["errors"][0], "message"),
+            )
+        },
+        || {},
+    )
 }
 pub fn subscribe(
     query: &str,
@@ -90,16 +78,4 @@ pub fn receive(event: &mut Value) -> bool {
         return true;
     }
     false
-}
-#[wasm_bindgen]
-pub fn panel_reply(frame: &str) {
-    if let Ok(mut event) = serde_json::from_str(frame) {
-        receive(&mut event);
-    }
-}
-#[wasm_bindgen]
-pub fn close_panel() {
-    crate::forms::panel().set_onclose(None);
-    crate::forms::close();
-    SEND.set(None);
 }

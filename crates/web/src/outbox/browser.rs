@@ -6,7 +6,7 @@ use std::{
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Storage, js_sys::Function};
+use web_sys::Storage;
 
 pub const SUBMIT: &str = "submitInput";
 
@@ -18,7 +18,6 @@ pub enum Update {
     SignIn,
 }
 
-#[wasm_bindgen]
 pub struct Outbox {
     account: String,
     items: Rc<RefCell<Vec<Outgoing>>>,
@@ -140,51 +139,7 @@ impl Outbox {
     }
 }
 
-#[wasm_bindgen]
 impl Outbox {
-    #[wasm_bindgen(constructor)]
-    pub fn new(account: &str, notify: Function) -> Self {
-        Self::open(account, move |event| {
-            let name = match event {
-                Update::Changed => "changed",
-                Update::Accepted => "accepted",
-                Update::Offline => "offline",
-                Update::SignIn => "signIn",
-            };
-            let _ = notify.call1(&JsValue::NULL, &name.into());
-        })
-    }
-
-    pub fn list(&self, agent: &str) -> String {
-        serde_json::to_string(
-            &self
-                .items()
-                .iter()
-                .filter(|i| i.agent_id == agent)
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    }
-
-    pub fn submit(
-        &self,
-        agent: &str,
-        text: &str,
-        mode: &str,
-        attachments: &str,
-    ) -> Result<(), String> {
-        self.send(
-            agent,
-            text,
-            mode,
-            serde_json::from_str(attachments).map_err(|e| e.to_string())?,
-        )
-    }
-
-    pub fn ack(&self, agent: &str, ids: Vec<String>) {
-        self.acknowledge(agent, ids.into_iter())
-    }
-
     pub fn flush(&self) {
         let ids: Vec<_> = self
             .items()

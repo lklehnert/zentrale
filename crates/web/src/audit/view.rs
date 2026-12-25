@@ -1,6 +1,5 @@
 use super::reviews;
 use serde_json::Value;
-use wasm_bindgen::prelude::*;
 use web_sys::{Element, js_sys::Date};
 use zentrale_transcript::{
     activity::View,
@@ -9,32 +8,7 @@ use zentrale_transcript::{
 
 pub(crate) const QUERY: &str = "approvals";
 
-#[wasm_bindgen]
-pub fn audit_query() -> String {
-    QUERY.into()
-}
-
-#[wasm_bindgen]
-pub fn audit_view(
-    root: Element,
-    input: &str,
-    english: bool,
-    diagnostics: bool,
-) -> Result<(), JsValue> {
-    let data: Value = serde_json::from_str(input).map_err(|_| "invalid transcript")?;
-    show(
-        &root,
-        &data,
-        View {
-            english,
-            diagnostics,
-        },
-        true,
-    );
-    Ok(())
-}
-
-pub(crate) fn show(root: &Element, data: &Value, view: View, portals: bool) {
+pub(crate) fn show(root: &Element, data: &Value, view: View) {
     let tr = |de| {
         if view.english {
             crate::translation::english(de)
@@ -151,35 +125,27 @@ pub(crate) fn show(root: &Element, data: &Value, view: View, portals: bool) {
                 format!("{title} · {tools}")
             };
             let detail = section(&li, &caption, false);
-            if portals {
-                let target = append(&detail, "div", "");
-                let _ = target
-                    .set_attribute("data-steps", &format!("{} {}", r.steps.start, r.steps.end));
-                let _ =
-                    target.set_attribute("data-working", if pending { "true" } else { "false" });
-            } else {
-                for step in steps {
-                    let content = text(step, "content");
-                    match text(step, "role") {
-                        "tool" => zentrale_transcript::dom::tool_section(
-                            &detail,
-                            text(step, "toolName"),
-                            step,
-                            content,
-                            false,
-                            view.english,
-                        ),
-                        "assistant" | "user" => {
-                            append(&detail, "p", content);
-                        }
-                        _ => {}
+            for step in steps {
+                let content = text(step, "content");
+                match text(step, "role") {
+                    "tool" => zentrale_transcript::dom::tool_section(
+                        &detail,
+                        text(step, "toolName"),
+                        step,
+                        content,
+                        false,
+                        view.english,
+                    ),
+                    "assistant" | "user" => {
+                        append(&detail, "p", content);
                     }
-                    for entry in rows(step, "activities") {
-                        zentrale_transcript::dom::activity(&detail, entry, false, view.english);
-                    }
-                    for change in rows(step, "changes") {
-                        zentrale_transcript::dom::diff(&detail, change);
-                    }
+                    _ => {}
+                }
+                for entry in rows(step, "activities") {
+                    zentrale_transcript::dom::activity(&detail, entry, false, view.english);
+                }
+                for change in rows(step, "changes") {
+                    zentrale_transcript::dom::diff(&detail, change);
                 }
             }
         }

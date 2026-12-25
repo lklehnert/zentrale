@@ -36,18 +36,3 @@ mod watch;
 mod workspace;
 #[cfg(any(target_arch = "wasm32", test))]
 mod workspace_link;
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn tool_details(data: &str, english: bool, diagnostics: bool) -> String {
-    use zentrale_transcript::activity::View;
-    let Ok(data) = serde_json::from_str(data) else {
-        return "[]".into();
-    };
-    let parts = View {
-        english,
-        diagnostics,
-    }
-    .parts(&data);
-    serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
-}

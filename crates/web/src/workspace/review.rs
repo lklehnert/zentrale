@@ -18,13 +18,12 @@ impl Workspace {
                 &a.id,
                 !a.project_id.is_empty() && self.chat.can_write(),
                 self.chat.can_write() && a.role == "main",
-                false,
             );
         }
     }
 }
 
-pub(super) fn open(id: &str, write: bool, comment: bool, classic: bool) {
+pub(super) fn open(id: &str, write: bool, comment: bool) {
     if !valid_id(id) {
         return actions::inspect("Git", tr("Ungültige Unterhaltung"));
     }
@@ -38,7 +37,7 @@ pub(super) fn open(id: &str, write: bool, comment: bool, classic: bool) {
     ] {
         append(&body, "div", "").set_id(id);
     }
-    let notes = comment.then(|| feedback::Notes::new(id, classic));
+    let notes = comment.then(|| feedback::Notes::new(id));
     let state = Rc::new(Review {
         url: format!("/workspace-changes/{id}"),
         write,

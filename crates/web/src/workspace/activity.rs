@@ -44,7 +44,7 @@ impl Workspace {
                 english: crate::appearance::current().english,
                 diagnostics: crate::appearance::current().diagnostics,
             };
-            crate::audit::view::show(&host, &data, view, false)
+            crate::audit::view::show(&host, &data, view)
         };
         if valid_id(&agent.parent_id) {
             forms::load_result(

@@ -7,7 +7,6 @@ mod services;
 mod vpn;
 use super::*;
 use forms::{load, rows, text};
-pub(super) use services::{documents, mail};
 pub(super) use vpn::vpn;
 
 const MEMORY: &str = "updateShortChatMemory";

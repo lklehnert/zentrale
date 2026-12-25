@@ -2,7 +2,7 @@
 //! The caller supplies code, formula and authorized file controls.
 use crate::{appearance::label, forms::append, workspace_link};
 use wasm_bindgen::prelude::*;
-use web_sys::{Element, HtmlButtonElement, js_sys::Function};
+use web_sys::{Element, HtmlButtonElement};
 use zentrale_transcript::markup::tokens;
 
 type Tokens = std::vec::IntoIter<(&'static str, String, bool)>;
@@ -249,42 +249,4 @@ impl Document {
         }
         .body(host, &mut body.into_iter(), true)
     }
-}
-
-// Only interactive controls cross the browser adapter. All structural markup
-// stays in the same renderer as the GPUI document view.
-#[wasm_bindgen]
-pub fn render_document(
-    host: Element,
-    content: &str,
-    options: &str,
-    mount: Function,
-) -> Result<(), JsValue> {
-    let document: Document =
-        serde_json::from_str(options).map_err(|_| "invalid document options")?;
-    document.render(&host, content, |target, widget| {
-        let (kind, value, child, location) = match widget {
-            Widget::Math(value) => ("math", value, JsValue::NULL, JsValue::NULL),
-            Widget::Code(lang, value) => ("code", lang, JsValue::from(value), JsValue::NULL),
-            Widget::Link(href, file, children) => (
-                "link",
-                href,
-                children.into(),
-                file.map_or(JsValue::NULL, |(path, url, line)| {
-                    serde_json::json!({"path":path,"url":url,"line":line})
-                        .to_string()
-                        .into()
-                }),
-            ),
-        };
-        let _ = mount.call5(
-            &JsValue::NULL,
-            target,
-            &kind.into(),
-            &value.into(),
-            &child,
-            &location,
-        );
-    });
-    Ok(())
 }

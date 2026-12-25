@@ -1,5 +1,4 @@
-//! Routing for both web clients and their static bundles. The transport
-//! streams the selected representation and performs the existing OIDC login.
+//! Static files for the GPUI shell and its browser adapters.
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -26,79 +25,6 @@ pub struct Asset {
     pub cache: &'static str,
     pub office: bool,
     pub vary: bool,
-}
-
-// Match the decoded URL exactly. Never clean paths before routing. Office
-// requests can contain repeated slashes and editors forward a raw suffix.
-// Only fixed names leave this function, never borrowed request strings.
-pub fn endpoint(method: &str, path: &str, oidc: bool) -> &'static str {
-    let Some(relative) = path.strip_prefix('/') else {
-        return "missing";
-    };
-    if relative.contains('\0') {
-        return "missing";
-    }
-    let mut parts = relative.splitn(5, '/');
-    let segments = [
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-        parts.next(),
-    ];
-    match (method, segments) {
-        ("POST", [Some("graphql"), None, ..]) => "graphql",
-        ("GET", [Some("events"), None, ..]) => "events",
-        ("GET", [Some("private-chat"), None, ..]) => "private",
-        ("GET", [Some("auth"), Some("oidc"), Some(action), None, ..])
-            if oidc && matches!(action, "start" | "callback") =>
-        {
-            if action == "start" {
-                "signin"
-            } else {
-                "callback"
-            }
-        }
-        ("POST", [Some("short-chat-knowledge"), None, ..]) => "upload",
-        ("GET" | "POST", [Some("attachments"), Some(agent), Some(file), None, ..])
-            if !agent.is_empty() && !file.is_empty() =>
-        {
-            "attachment"
-        }
-        (_, [Some("ide"), Some(group), Some(session), Some(_), ..])
-            if !group.is_empty() && !session.is_empty() =>
-        {
-            "editor"
-        }
-        (_, [Some("preview"), Some(group), Some(session), Some(port), ..])
-            if !group.is_empty() && !session.is_empty() && !port.is_empty() =>
-        {
-            "preview"
-        }
-        ("GET", [Some("workspace-file"), Some("chat"), Some(id), None, ..])
-            if crate::attachments::valid_id(id) =>
-        {
-            "chat-file"
-        }
-        ("GET" | "POST", [Some("terminal"), Some("chat"), Some(id), None, ..])
-            if crate::attachments::valid_id(id) =>
-        {
-            "chat-terminal"
-        }
-        (verb, [Some(name), Some(id), None, ..]) if !id.is_empty() => match (verb, name) {
-            ("GET", "short-chat-knowledge") => "document",
-            ("GET", "transcript-export") => "export",
-            ("GET", "workspace-file") => "file",
-            ("GET" | "POST", "workspace-changes") => "changes",
-            ("GET" | "POST", "agent-ssh") => "ssh",
-            ("GET" | "POST", "terminal") => "terminal",
-            ("GET" | "HEAD", "side") => "side",
-            ("GET", _) => "browser",
-            _ => "missing",
-        },
-        ("GET", _) => "browser",
-        _ => "missing",
-    }
 }
 
 fn version(s: &str) -> bool {
@@ -232,22 +158,11 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
     if plain && name != "index.html" {
         return (File, asset);
     }
-    if app
-        || name == "office"
-        || asset.office
-        || !asset.mime.is_empty()
-        || ["pdfjs/", "assets/", "icons/"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-    {
+    if !matches!(name, "" | "index.html" | "app") {
         return (Missing, asset);
     }
-    // A combined build opens GPUI. Standalone classic browser tests and
-    // old installations can still serve just their original bundle.
-    let gpui = name == "app"
-        || (matches!(name, "" | "index.html") && file(&root, &root.join("app/index.html")));
-    asset.path = root.join(if gpui { "app/index.html" } else { "index.html" });
-    if asset.path.exists() && !file(&root, &asset.path) {
+    asset.path = root.join("app/index.html");
+    if !file(&root, &asset.path) {
         return (Missing, asset);
     }
     asset.policy = SHELL.into();
@@ -260,37 +175,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn methods_and_session_boundaries() {
-        for (verb, path, expected) in [
-            ("GET", "/private-chat", "private"),
-            ("GET", "/events", "events"),
-            ("HEAD", "/side/a", "side"),
-            ("POST", "/side/a", "missing"),
-            ("POST", "/attachments/a/b", "attachment"),
-            ("POST", "/attachments//b", "missing"),
-            ("POST", "/attachments/a/b/c", "missing"),
-            ("GET", "/workspace-file/chat/a", "chat-file"),
-            ("GET", "/workspace-file/chat/a/b", "browser"),
-            ("POST", "/workspace-file/chat/a", "missing"),
-            ("POST", "/workspace-file/a", "missing"),
-            ("GET", "/ide/a/session/", "editor"),
-            ("PATCH", "/ide/a/session/path/to/file", "editor"),
-            ("PUT", "/ide//session/path", "missing"),
-            ("PUT", "/preview/a//80/", "missing"),
-            ("POST", "/preview/a/session/8080/any/path", "preview"),
-            ("GET", "/preview/a/session/8080", "preview"),
-            ("GET", "/office/path//file", "browser"),
-            ("GET", "/oauth/callback", "browser"),
-            ("GET", "/auth/oidc/start", "signin"),
-            ("GET", "/auth/oidc/callback", "callback"),
-            ("POST", "/graphql", "graphql"),
-            ("POST", "/graphql/", "missing"),
-        ] {
-            assert_eq!(endpoint(verb, path, true), expected, "{verb} {path}");
+    fn serve_only_the_gpui_entry() {
+        let root = std::env::temp_dir().join(format!("zentrale-entry-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("index.html"), "old").unwrap();
+        for path in ["/", "/app/", "/index.html", "/graphql"] {
+            assert_eq!(route(&root, path, "localhost", "").0, Body::Missing);
         }
-        assert_eq!(endpoint("GET", "/auth/oidc/start", false), "browser");
+        fs::create_dir(root.join("app")).unwrap();
+        fs::write(root.join("app/index.html"), "gpui").unwrap();
+        for path in ["/", "/app/", "/index.html"] {
+            let (out, entry) = route(&root, path, "localhost", "");
+            assert_eq!(out, Body::Entry);
+            assert_eq!(fs::read_to_string(entry.path).unwrap(), "gpui");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
-
     #[test]
     fn encoding_quality_and_office_origin_are_checked() {
         assert!(accepts_gzip("br, GZIP;q=0.5"));
@@ -318,9 +218,5 @@ mod tests {
                 Body::Missing
             );
         }
-        assert_eq!(
-            route(Path::new("."), "/app/", "localhost", "").0,
-            Body::Entry
-        );
     }
 }

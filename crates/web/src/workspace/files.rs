@@ -74,7 +74,7 @@ impl Source {
                 forms::close();
             }
         } else {
-            release_on_close(self.mount(panel.preview("div"), name, kind, document, None, None));
+            release_on_close(self.mount(panel.preview("div"), name, kind, document));
         }
     }
 }
@@ -100,8 +100,11 @@ fn release_on_close(viewer: impl 'static + Sized) {
 
 fn document_control(target: &web_sys::Element, widget: Widget) {
     match widget {
-        Widget::Code(_, body) => {
-            forms::append(target, "pre", &body);
+        Widget::Code(language, body) => {
+            let code = forms::append(target, "pre", &body);
+            if !language.is_empty() {
+                let _ = code.set_attribute("data-language", language);
+            }
         }
         Widget::Math(expression) => target.set_text_content(Some(expression)),
         Widget::Link(href, location, children) => {

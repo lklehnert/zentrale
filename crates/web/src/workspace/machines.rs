@@ -103,27 +103,6 @@ pub(super) fn remove(kind: &str, v: &Value) {
     .save()
 }
 
-pub(super) fn configure(owner: &str, id: &str) {
-    let owner = owner.to_owned();
-    let id = id.to_owned();
-    load(
-        TARGETS,
-        json!({"personal":!owner.is_empty()}),
-        move |data| {
-            let initial = if id.is_empty() {
-                json!({})
-            } else if let Some(record) =
-                rows(&data, "machines").iter().find(|item| item["id"] == id)
-            {
-                record.clone()
-            } else {
-                return inspect("SSH", tr("Maschine nicht gefunden."));
-            };
-            machine(&data, &owner, initial)
-        },
-    );
-}
-
 pub(super) fn pool(id: &str, personal: bool) {
     use crate::browser::post;
     use forms::{Submitted, append, element};

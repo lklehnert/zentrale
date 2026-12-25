@@ -13,13 +13,6 @@ extern "C" {
     async fn colors(lines: String, path: &str) -> Result<JsValue, JsValue>;
 }
 
-#[wasm_bindgen]
-pub fn render_diff(host: Element, data: &str) -> Result<(), JsValue> {
-    let change = serde_json::from_str(data).map_err(|_| "Invalid file change")?;
-    show(&host, &change, None);
-    Ok(())
-}
-
 pub type Comment = Rc<dyn Fn(&Value)>;
 struct Patch {
     lines: Vec<Value>,

@@ -258,7 +258,7 @@ impl Conversation {
     }
 }
 
-// A socket sends current snapshots before the first GraphQL result, and
+// A socket sends current snapshots before the first query result, and
 // keeps sending changes when the user switches conversations.
 #[derive(Default)]
 pub struct Streams(std::collections::HashMap<String, Frame>);
