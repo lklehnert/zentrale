@@ -55,6 +55,10 @@ test("private messages avoid drafts and expire after user inactivity", async ({
   await input.fill("secret marker");
   await input.press("Enter");
   await expect(page.getByText("secret reply")).toBeVisible();
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue("secret marker");
+  await input.press("ArrowDown");
+  await expect(input).toHaveValue("");
   await page.clock.fastForward(29 * 60000);
   await input.fill("secret draft");
   await page.clock.fastForward(2 * 60000);
@@ -65,6 +69,7 @@ test("private messages avoid drafts and expire after user inactivity", async ({
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
   ).not.toContain("secret");
   await open.click();
+  await input.press("ArrowUp");
   await expect(input).toHaveValue("");
   await expect(page.getByText("secret reply")).toHaveCount(0);
   await page.getByRole("button", { name: "Jetzt löschen" }).click();
@@ -288,11 +293,13 @@ test("a private chat closes on new conversation and on disconnect, including an 
   await expect.poll(() => closed).toBe(1);
   await expect(page.locator("[data-short-chat-draft] textarea")).toBeFocused();
   await open.click();
+  await input.press("ArrowUp");
   await expect(input).toHaveValue("");
   await expect(answer).toHaveCount(0);
   await input.fill("private-test draft two");
   disconnect();
   await expect(open).toBeVisible();
   await open.click();
+  await input.press("ArrowUp");
   await expect(input).toHaveValue("");
 });

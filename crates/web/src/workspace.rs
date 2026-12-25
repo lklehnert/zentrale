@@ -262,6 +262,15 @@ impl Workspace {
                     self.refresh_status();
                 }
             }
+            Event::Recall(key) => {
+                if self.replying.is_none() && self.command.is_empty() {
+                    let chat = self
+                        .private
+                        .as_ref()
+                        .map_or(&self.chat, |p| &p.session.chat);
+                    self.web.composer.borrow().recall(key, chat)
+                }
+            }
             Event::Submit(queue) => self.compose(queue),
             Event::Selected(owner, files) => {
                 if self.pending.is_some() || files.is_empty() {
@@ -1459,14 +1468,17 @@ pub async fn start() {
                     account,
                     ..Default::default()
                 };
-                workspace.web.connect(Rc::new(move |event| {
-                    let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
-                        if let Err(e) = this.receive(event) {
-                            this.error = Some(e.to_string())
-                        }
-                        cx.notify();
-                    });
-                }));
+                workspace.web.connect(
+                    workspace.account["id"].as_str().unwrap_or_default(),
+                    Rc::new(move |event| {
+                        let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
+                            if let Err(e) = this.receive(event) {
+                                this.error = Some(e.to_string())
+                            }
+                            cx.notify();
+                        });
+                    }),
+                );
                 workspace
             })
         })

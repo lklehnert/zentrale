@@ -1,7 +1,6 @@
 import { Button } from "@heroui/react";
 import { memo, useEffect, useRef, useState, type Ref } from "react";
 import { useAPI } from "./api";
-import { useDraft } from "./drafts";
 import type { AgentInput, Message } from "./generated";
 import type { ModelSelection } from "./model-selection";
 import { useI18n } from "./preferences";
@@ -18,7 +17,7 @@ import { useComposerAttachments } from "./composer-attachments";
 import { SideConversation } from "./side-conversation";
 import { composerCommand } from "./composer-commands";
 import { ComposerCommandMenu } from "./composer-command-menu";
-import { useComposerHistory } from "./composer-history";
+import { useComposer } from "./composer";
 import { useSessionUser } from "./session";
 
 // Keystrokes stay in this small subtree, never in the transcript owner.
@@ -54,18 +53,17 @@ export const AgentComposer = memo(function AgentComposer({
   const user = useSessionUser();
   const action = useAction();
   const draftKey = persistDraft ? `prompt:${agentId}` : null;
-  const [prompt, setPrompt] = useDraft(draftKey);
-  const history = useComposerHistory({
+  const { prompt, edit, navigate } = useComposer(
+    persistDraft ? user?.id : undefined,
     agentId,
-    inputs,
-    messages,
-    hasOlderMessages,
-    setPrompt,
-  });
-  const editPrompt = (text: string) => {
-    history.cancelPending();
-    setPrompt(text);
-  };
+    () => [
+      (messages ?? [])
+        .filter((m) => m.role === "user")
+        .map((m) => [m.id, m.content]),
+      [...inputs, ...api.inputs.forAgent(agentId)].map((i) => [i.id, i.text]),
+      !!hasOlderMessages,
+    ],
+  );
   const attachments = useComposerAttachments(
     agentId,
     draftKey ? `zentrale:draft-files:${user?.id ?? ""}:${draftKey}` : null,
@@ -123,8 +121,7 @@ export const AgentComposer = memo(function AgentComposer({
           );
 
           if (handled) {
-            history.reset();
-            setPrompt("");
+            edit("");
           }
         });
 
@@ -158,8 +155,7 @@ export const AgentComposer = memo(function AgentComposer({
       if (!uploaded || !mounted.current) return;
 
       api.inputs.submit(targetId, text, mode, uploaded);
-      history.reset();
-      setPrompt("");
+      edit("");
       attachments.clear();
       latest();
       onShortChatStarted?.(targetId);
@@ -171,7 +167,7 @@ export const AgentComposer = memo(function AgentComposer({
   const renderInput = (commandsOpen = false) => (
     <ChatInput
       value={prompt}
-      onChange={editPrompt}
+      onChange={edit}
       autoFocus={autoFocus}
       isDisabled={attachments.uploading || (shortChat && action.busy)}
       isReadOnly={!shortChat && action.busy}
@@ -195,7 +191,7 @@ export const AgentComposer = memo(function AgentComposer({
           return;
 
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-          history.navigate(event);
+          navigate(event);
         } else if (
           !onShortChatStarted &&
           event.key === "Tab" &&
@@ -271,7 +267,7 @@ export const AgentComposer = memo(function AgentComposer({
             agentId={agentId}
             inputs={inputs}
             onEdit={(text, files = []) => {
-              editPrompt(prompt ? prompt + "\n" + text : text);
+              edit(prompt ? prompt + "\n" + text : text);
               attachments.restore(files);
             }}
           />
@@ -295,7 +291,7 @@ export const AgentComposer = memo(function AgentComposer({
           ) : (
             <ComposerCommandMenu
               value={prompt}
-              onChange={editPrompt}
+              onChange={edit}
               onCommand={(name) => void send("steer", `/${name}`)}
             >
               {renderInput}

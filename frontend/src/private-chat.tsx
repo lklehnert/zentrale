@@ -1,3 +1,4 @@
+import { useComposer } from "./composer";
 import { loadRust } from "./rust";
 import { Button } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
@@ -59,7 +60,15 @@ export function PrivateChat({ close }: { close: () => void }) {
   const [info, setInfo] = useState<View>();
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<Entry[]>([]);
-  const [text, setText] = useState("");
+  const {
+    prompt: text,
+    edit: setText,
+    navigate,
+  } = useComposer(undefined, "", () => [
+    messages.flatMap((m) => (m.type === "user" ? [[m.id, m.text]] : [])),
+    [],
+    false,
+  ]);
   const [file, setFile] = useState<File>();
   const viewport = useTranscriptViewport(false);
   const session = useRef<PrivateSession | null>(null);
@@ -274,9 +283,8 @@ export function PrivateChat({ close }: { close: () => void }) {
             autoCorrect="off"
             spellCheck={false}
             isDisabled={disabled}
-            onChange={(value) => {
-              setText(value);
-            }}
+            onChange={setText}
+            onKeyDown={navigate}
             onSend={() => void send()}
           />
         </ChatInputBar>

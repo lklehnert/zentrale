@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bootstrapData, isTranscriptQuery } from "./fixtures/bootstrap-data";
 import {
+  adminStatus,
   agent,
   agents,
   config,
@@ -19,7 +20,7 @@ test("large text threshold keeps ordinary pastes inline", () => {
   expect(largeTextPaste("ordinary pasted text")).toBe(false);
 });
 
-async function setup(page: Page) {
+async function setup(page: Page, account = () => adminStatus.user.id) {
   const submissions: Array<{ attachmentIds: string[]; text: string }> = [];
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
   await page.routeWebSocket("**/events?*", () => {});
@@ -27,7 +28,12 @@ async function setup(page: Page) {
     const { query, variables = {} } = route.request().postDataJSON();
     let data: unknown = config;
     if (query.includes("status{"))
-      data = { status: { needsSetup: false, authenticated: true } };
+      data = {
+        status: {
+          ...adminStatus,
+          user: { ...adminStatus.user, id: account() },
+        },
+      };
     else if (query.includes("prepareAgent"))
       data = { prepareAgent: { connected: true } };
     else if (query.includes("submitInput(")) {
@@ -243,6 +249,33 @@ test("the mobile draft row scrolls independently and previews Markdown without r
   await expect(input).toHaveValue("Entwurf");
   expect(requests).toEqual([]);
   expect(submissions).toEqual([]);
+});
+
+test("text drafts follow the current account even for the same shared conversation", async ({
+  page,
+}) => {
+  let user = "one";
+  const { input } = await setup(page, () => user);
+  await input.fill("Only for the first account");
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify(sessionStorage)))
+    .toContain("Only for the first account");
+  user = "two";
+  await page.reload();
+  await input.fill("Only for the second account");
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify(sessionStorage)))
+    .toContain("Only for the second account");
+  user = "one";
+  await page.reload();
+  await expect(input).toHaveValue("Only for the first account");
+  user = "";
+  await page.reload();
+  await input.fill("Without an account");
+  await input.press("ArrowUp");
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage)),
+  ).not.toContain("Without an account");
 });
 
 test("draft files survive navigation and reload without uploading until send", async ({

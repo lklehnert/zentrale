@@ -193,9 +193,7 @@ impl Workspace {
 
     pub(super) fn run_command(&mut self) -> bool {
         let (owner, draft) = self.web.draft();
-        if let Some(question) = draft
-            .strip_prefix("/side")
-            .filter(|q| q.is_empty() || q.starts_with(char::is_whitespace))
+        if let Some(question) = crate::composer::side_question(&draft)
             && self.private.is_none()
             && self.replying.is_none()
             && self
@@ -208,7 +206,7 @@ impl Workspace {
             let owner = owner.to_owned();
             self.web.clear(&owner, &draft);
             self.command.clear();
-            self.open_side(question.trim().to_owned());
+            self.open_side(question.to_owned());
             return true;
         }
         if self.command.is_empty() {

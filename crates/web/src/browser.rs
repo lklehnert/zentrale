@@ -1,6 +1,7 @@
 //! Browser I/O for the GPUI workspace. All state belongs to this page.
+use crate::composer::Composer;
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -18,6 +19,7 @@ pub enum Event {
     Disconnected,
     Reconnect,
     Message(String),
+    Recall(KeyboardEvent),
     Submit(bool),
     Command(String),
     Palette,
@@ -206,11 +208,14 @@ pub struct Browser {
     socket: Option<WebSocket>,
     backoff: i32,
     active: String,
+    pub composer: Rc<RefCell<Composer>>,
     drafts: HashMap<String, String>,
 }
 
 impl Browser {
-    pub fn connect(&mut self, notify: Notify) {
+    pub fn connect(&mut self, account: &str, notify: Notify) {
+        self.composer
+            .replace(Composer::new(account.into(), String::new()));
         self.notify = Some(notify.clone());
         let hash = notify.clone();
         let change = Closure::<dyn Fn()>::new(move || hash(Event::Route));
@@ -247,13 +252,17 @@ impl Browser {
             if e.key() == "Enter" && !e.shift_key() && !e.is_composing() {
                 e.prevent_default();
                 keys(Event::Submit(e.ctrl_key() || e.meta_key()));
+            } else if matches!(e.key().as_str(), "ArrowUp" | "ArrowDown") {
+                keys(Event::Recall(e));
             }
         });
         input().set_onkeydown(Some(key.into_js_value().unchecked_ref()));
         let sender = notify.clone();
         let selecting = Cell::new(false);
+        let composer = self.composer.clone();
         let change = Closure::<dyn Fn()>::new(move || {
             let value = input().value();
+            composer.borrow().edit(&value);
             let prefix = value.strip_prefix('/').filter(|v| {
                 v.len() <= 24 && v.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
             });
@@ -400,7 +409,13 @@ impl Browser {
                     self.drafts.insert(self.active.clone(), text);
                 }
             }
-            input.set_value(&self.drafts.remove(owner).unwrap_or_default());
+            self.composer.borrow_mut().select(owner);
+            let draft = self
+                .drafts
+                .remove(owner)
+                .or_else(|| self.composer.borrow().read())
+                .unwrap_or_default();
+            input.set_value(&draft);
             input.set_placeholder(if owner.starts_with("answer/") {
                 "Eigene Antwort …"
             } else {
@@ -433,7 +448,9 @@ impl Browser {
     }
 
     pub fn clear(&mut self, owner: &str, text: &str) {
+        self.composer.borrow().clear_saved(owner, text);
         if self.active == owner && input().value() == text {
+            self.composer.borrow().reset();
             input().set_value("");
         }
         if self.drafts.get(owner).is_some_and(|s| s == text) {

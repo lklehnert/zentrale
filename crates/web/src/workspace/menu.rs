@@ -1,5 +1,5 @@
-//! Native top-layer menu. The browser handles outside clicks, Escape and
-//! returning focus to the trigger. Labels and actions stay local to the row.
+//! Native top-layer menu. Outside clicks keep their new focus. Keyboard
+//! dismissal and selection return it to the button that opened the menu.
 use super::*;
 use forms::append;
 use web_sys::{Element, HtmlButtonElement, HtmlElement, KeyboardEvent};
@@ -10,6 +10,13 @@ pub fn button(parent: &Element, label: &str, click: impl Fn() + 'static) -> Html
     let handle = Closure::<dyn Fn()>::new(click);
     b.set_onclick(Some(handle.into_js_value().unchecked_ref()));
     b
+}
+
+fn dismiss(menu: &HtmlElement) {
+    let _ = menu.hide_popover();
+    if let Some(trigger) = menu.next_element_sibling() {
+        let _ = trigger.unchecked_ref::<HtmlElement>().focus();
+    }
 }
 
 pub fn actions(parent: &Element, name: &str, items: &[&str], choose: impl Fn(usize) + 'static) {
@@ -42,10 +49,7 @@ pub fn actions(parent: &Element, name: &str, items: &[&str], choose: impl Fn(usi
         else {
             return;
         };
-        let _ = menu.hide_popover();
-        if let Some(trigger) = menu.next_element_sibling() {
-            let _ = trigger.unchecked_ref::<HtmlElement>().focus();
-        }
+        dismiss(&menu);
         choose(i);
     });
     menu.set_onclick(Some(click.into_js_value().unchecked_ref()));
@@ -61,6 +65,12 @@ pub fn actions(parent: &Element, name: &str, items: &[&str], choose: impl Fn(usi
                 .or_else(|| parent.last_element_child()),
             "Home" => parent.first_element_child(),
             "End" => parent.last_element_child(),
+            "Escape" => {
+                e.prevent_default();
+                e.stop_propagation();
+                dismiss(&parent);
+                return;
+            }
             "Tab" => {
                 let _ = parent.hide_popover();
                 return;

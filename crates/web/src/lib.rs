@@ -5,6 +5,8 @@ mod audit;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
+mod composer;
+#[cfg(any(target_arch = "wasm32", test))]
 mod conversation;
 #[cfg(target_arch = "wasm32")]
 mod document;

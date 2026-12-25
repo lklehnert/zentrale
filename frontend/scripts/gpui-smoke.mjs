@@ -140,6 +140,24 @@ try {
     const composer = page.getByRole("textbox", { name: "Nachricht" });
     await expect(composer).toBeVisible({ timeout: 30000 });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await composer.press("ArrowUp");
+    await expect(composer).toHaveValue("Before migration");
+    await composer.press("ArrowDown");
+    await expect(composer).toHaveValue("");
+    await composer.fill("Entwurf nach Neuladen");
+    await page.reload();
+    await expect(composer).toHaveValue("Entwurf nach Neuladen", {
+      timeout: 30000,
+    });
+    await composer.press("ArrowUp");
+    await expect(composer).toHaveValue("Entwurf nach Neuladen");
+    await composer.fill("  /side nur im RAM");
+    expect(
+      await page.evaluate(() => JSON.stringify(sessionStorage)),
+    ).not.toContain("nur im RAM");
+    await page.reload();
+    await expect(composer).toBeVisible({ timeout: 30000 });
+    await expect(composer).toHaveValue("");
     await composer.fill("/appearance");
     await composer.press("Enter");
     const display = page.getByRole("dialog", {
@@ -655,6 +673,13 @@ try {
   await draft.fill("private-test");
   await draft.press("Enter");
   await expect.poll(() => sent.length).toBe(1);
+  await draft.press("ArrowUp");
+  await expect(draft).toHaveValue("private-test");
+  await draft.press("ArrowDown");
+  await expect(draft).toHaveValue("");
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+  ).not.toContain("private-test");
   const privatePicker = page.waitForEvent("filechooser");
   await click(328, 680);
   await (
