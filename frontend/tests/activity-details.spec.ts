@@ -56,6 +56,7 @@ for (const variant of [
         content,
         wire: "",
         callId: "",
+        toolCommand: null,
         toolName: "",
         change: null,
         changes: [],

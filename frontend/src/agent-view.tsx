@@ -34,7 +34,7 @@ import {
   useConversationBranches,
 } from "./conversation-branches";
 import { parseJSON } from "./agent-activity";
-import { record } from "./activity-values";
+import { record } from "./agent-activity";
 import { ActionsMenu } from "./actions-menu";
 import { ChatPage, ChatTranscript } from "./chat-layout";
 import { ChatHeader } from "./chat-header";

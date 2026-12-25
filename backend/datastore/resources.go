@@ -446,6 +446,10 @@ func resourceProjection(fields []string) (string, []any) {
 			continue
 		}
 		seen[field] = true
+		if field == "toolCommand" {
+			parts = append(parts, "'toolCommand',("+layout.ToolCommand+")")
+			continue
+		}
 		// -> returns JSON text, preserving booleans/nested values. json() marks
 		// that value as JSON rather than quoting it inside json_object.
 		parts = append(parts, "?,json(data -> ?)")

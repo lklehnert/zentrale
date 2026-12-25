@@ -47,6 +47,7 @@ async function openChat(
     agentId: chat.id,
     role: "user",
     content: "Bitte bearbeite diese Datei.",
+    toolCommand: null,
     toolName: "",
     callId: "",
     change: null,

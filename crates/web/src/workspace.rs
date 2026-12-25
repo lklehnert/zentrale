@@ -32,8 +32,8 @@ macro_rules! transcript {
     ($prefix:literal,$suffix:literal) => {
         concat!(
             $prefix,
-            "{id role content toolName attachments{id name mimeType}
-            activities{name arguments content justification}
+            "{id role content toolName toolCommand attachments{id name mimeType}
+            activities{name arguments content justification network}
             change{path patch notice added removed truncated} changes{path patch notice added removed truncated}}",
             $suffix
         )

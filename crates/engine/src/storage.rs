@@ -128,6 +128,15 @@ pub fn schema() -> Value {
 ").unwrap();
     }
     ddl.push_str(include_str!("indexes.sql"));
+    // The predicate must be identical for SQLite to select this partial index.
+    let utc = "(length(created_at)=35 AND substr(created_at,11,1)=' ' AND substr(created_at,30)='+00:00')";
+    writeln!(ddl, "CREATE INDEX IF NOT EXISTS transcript_offsets ON transcript(parent_id,created_at,id) WHERE kind='message' AND NOT {utc};").unwrap();
+    let transcript = include_str!("transcript.sql")
+        .replace("@utc@", utc)
+        .replace(
+            "@wanted@",
+            "(:prompts=0 OR (role='user' AND trim(data->>'content',char(9,10,13,32))<>''))",
+        );
     ddl.push_str(include_str!("conversations.sql"));
     ddl.push_str(include_str!("grants.sql"));
     let defaults = include_str!("import_defaults.sql");
@@ -169,7 +178,8 @@ pub fn schema() -> Value {
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
         "archiveAccounts":archive_accounts("prior"),
-        "seed":include_str!("seed.sql"),
+        "seed":include_str!("seed.sql"), "transcript":transcript,
+        "toolCommand":include_str!("tool_command.sql"),
         "choice":catalog(include_str!("choice.sql")),
         "searchModels":catalog(include_str!("search_models.sql")),
         "describeModels":catalog(include_str!("describe_models.sql")),

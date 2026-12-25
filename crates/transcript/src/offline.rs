@@ -160,32 +160,25 @@ impl Archive {
                         name => name,
                     };
                     let group = section(&article, tool, false);
-                    if let Some(call) = calls.remove(text(m, "callId")) {
-                        block(
-                            &group,
-                            self.label("Argumente", "Arguments"),
-                            text(&call, "arguments"),
-                        );
-                    }
-                    if let Ok(Value::Object(mut object)) = serde_json::from_str(content)
-                        && let Some(Value::String(output)) = object.remove("result")
-                    {
-                        block(&group, "", &output);
-                        if !object.is_empty() {
-                            block(
-                                &section(&group, "JSON", false),
-                                "",
-                                &Value::Object(object).to_string(),
-                            )
-                        }
-                    } else {
-                        block(&group, "", content);
-                    }
+                    let call = calls
+                        .remove(text(m, "callId"))
+                        .filter(|call| call["name"] == m["toolName"])
+                        .or_else(|| {
+                            let decoded = serde_json::from_str::<Value>(text(m, "wire")).ok()?;
+                            (decoded["name"] == m["toolName"]).then_some(decoded)
+                        });
+                    crate::dom::tool(
+                        &group,
+                        text(m, "toolName"),
+                        call.as_ref().unwrap_or(&Value::Null),
+                        content,
+                        self.english,
+                    );
                 }
                 role => block(&section(&article, role, false), "", content),
             }
             for item in rows(m, "activities") {
-                activity(&article, item, false);
+                activity(&article, item, false, self.english);
             }
             let changes = rows(m, "changes");
             if changes.is_empty() && m["change"].is_object() {

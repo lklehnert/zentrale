@@ -240,6 +240,7 @@ pub struct Message {
     pub role: String,
     pub content: String,
     pub tool_name: Option<String>,
+    pub tool_command: Option<String>,
     pub activities: Vec<serde_json::Value>,
     pub changes: Vec<serde_json::Value>,
     pub change: Option<serde_json::Value>,

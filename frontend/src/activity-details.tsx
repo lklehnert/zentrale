@@ -1,28 +1,215 @@
-import { Chip, Link } from "@heroui/react";
-
+import { Chip } from "@heroui/react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { toolLabel } from "./activity-labels";
 import { MoreButton, useBatch } from "./batches";
 import { CodeSnippet } from "./code-snippet";
-import {
-  ActivityFields,
-  ActivityStatus,
-  ActivityValue,
-  record,
-  structured,
-} from "./activity-values";
-import { toolLabel } from "./activity-labels";
-import { useI18n } from "./preferences";
 import { MessageMarkdown } from "./message-markdown";
-import { MCPRequest, MCPResult } from "./mcp-activity";
-import { goalStatusLabels } from "./goal-format";
+import { useI18n } from "./preferences";
 import { useProjectPath } from "./project-path";
-import { GitHubResult } from "./github-activity";
+import { loadRust } from "./rust";
 
+// The Rust transcript reader selects and filters all data. Keep the existing
+// interactive code, Markdown, URL and scrolling widgets for this client.
+type Parts = Part[];
+type List = { label: string; page: number; items: Parts[] };
+type Part =
+  | { Text: string }
+  | { Note: string }
+  | { Mono: string }
+  | { Path: string }
+  | { Time: string }
+  | { Number: string }
+  | { Status: [string, "default" | "success" | "danger"] }
+  | { Tool: string }
+  | { Markdown: string }
+  | { Link: [string, string] }
+  | { Code: { text: string; label: string; style: string; line: number } }
+  | { Fields: [string, Parts][] }
+  | { List: List }
+  | { File: [string, string, boolean] }
+  | { Details: [string, string] }
+  | { Group: [string, Parts] };
+
+function Rows({ label, page, items }: List) {
+  const batch = useBatch(items, label, page);
+  return (
+    <div>
+      <ul aria-label={label || undefined} className="divide-y divide-border">
+        {batch.items.map((row, i) => (
+          <li className="min-w-0 space-y-1 py-2" key={i}>
+            <PartsView parts={row} />
+          </li>
+        ))}
+      </ul>
+      <MoreButton batch={batch} />
+    </div>
+  );
+}
+
+function Details({ value: [label, content] }: { value: [string, string] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer py-1 text-xs text-muted">
+        {label}
+      </summary>
+      {open && (
+        <pre className="max-h-96 overflow-auto rounded-lg border border-border p-3 text-xs">
+          {content}
+        </pre>
+      )}
+    </details>
+  );
+}
+
+function PartsView({ parts }: { parts: Parts }) {
+  const { t, numberLocale } = useI18n();
+  const path = useProjectPath();
+  function render(p: Part): ReactNode {
+    if ("Code" in p) {
+      const { text, label, style, line } = p.Code;
+      return (
+        <CodeSnippet
+          text={text}
+          label={path(label)}
+          wrap={style === "wrap"}
+          highlightPatch={style === "patch"}
+          formatJavaScript={style === "js"}
+          startLine={line}
+        />
+      );
+    }
+    if ("Fields" in p)
+      return (
+        <dl className="flex min-w-0 flex-wrap items-baseline gap-x-6 gap-y-2">
+          {p.Fields.map(([key, value], i) => (
+            <div key={i} className="min-w-0 max-w-full">
+              <dt className="text-xs font-medium leading-6 text-muted">
+                {key}
+              </dt>
+              <dd className="min-w-0">
+                <PartsView parts={value} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      );
+    if ("List" in p) return <Rows {...p.List} />;
+    if ("Group" in p)
+      return (
+        <div aria-label={p.Group[0]} className="min-w-0 space-y-3">
+          <PartsView parts={p.Group[1]} />
+        </div>
+      );
+    if ("File" in p)
+      return (
+        <div className="flex items-start gap-3 text-xs leading-6">
+          <span aria-hidden>{p.File[2] ? "▸" : "·"}</span>
+          <code className="min-w-0 flex-1 break-all">{p.File[0]}</code>
+          <span className="text-muted">{p.File[1]}</span>
+        </div>
+      );
+    if ("Details" in p) return <Details value={p.Details} />;
+    if ("Link" in p) {
+      const [href, title] = p.Link;
+      const url = URL.parse(href);
+      if (!url || !["http:", "https:"].includes(url.protocol))
+        return <span>{title || href}</span>;
+      return (
+        <>
+          <a
+            className="text-accent hover:underline"
+            href={url.href}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {title || url.hostname}
+          </a>
+          {title && title !== href && title !== url.hostname && (
+            <span className="block text-xs text-muted">{url.hostname}</span>
+          )}
+        </>
+      );
+    }
+    if ("Markdown" in p) return <MessageMarkdown content={p.Markdown} />;
+    if ("Tool" in p)
+      return <span className="font-medium">{toolLabel(t, p.Tool)}</span>;
+    if ("Status" in p)
+      return (
+        <Chip size="sm" variant="soft" color={p.Status[1]}>
+          {p.Status[0]}
+        </Chip>
+      );
+    if ("Note" in p)
+      return <span className="whitespace-pre-wrap text-muted">{p.Note}</span>;
+    if ("Time" in p)
+      return (
+        <time dateTime={p.Time}>
+          {isNaN(Date.parse(p.Time))
+            ? p.Time
+            : new Date(p.Time).toLocaleString(numberLocale)}
+        </time>
+      );
+    if ("Number" in p)
+      return (
+        <span className="font-mono tabular-nums">
+          {Number(p.Number).toLocaleString(numberLocale)}
+        </span>
+      );
+    if ("Text" in p)
+      return <span className="whitespace-pre-wrap">{p.Text}</span>;
+    return (
+      <code className="text-xs">{"Path" in p ? path(p.Path) : p.Mono}</code>
+    );
+  }
+  return parts.map((p, i) => (
+    <div className="min-w-0 [overflow-wrap:anywhere]" key={i}>
+      {render(p)}
+    </div>
+  ));
+}
+
+const Reader = lazy(async () => {
+  const rust = await loadRust();
+  return {
+    default: function Reader({ input }: { input: string }) {
+      const { locale, showDiagnostics } = useI18n();
+      const parts: Parts = useMemo(
+        () =>
+          JSON.parse(
+            rust.tool_details(input, locale === "en", showDiagnostics),
+          ),
+        [input, locale, showDiagnostics],
+      );
+      return <PartsView parts={parts} />;
+    },
+  };
+});
+
+function Content({
+  label,
+  ...input
+}: {
+  label?: string;
+  kind: string;
+  value: unknown;
+  [key: string]: unknown;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <div
+        aria-label={label}
+        className="min-w-0 space-y-3 text-sm empty:hidden"
+      >
+        <Reader input={JSON.stringify(input)} />
+      </div>
+    </Suspense>
+  );
+}
 export function ActivityRequest({
   name,
-  arguments: input,
-  network,
-  justification,
-  hasChanges = false,
+  arguments: value,
+  ...options
 }: {
   name: string;
   arguments: unknown;
@@ -30,682 +217,38 @@ export function ActivityRequest({
   justification?: string;
   hasChanges?: boolean;
 }) {
-  const { t, showDiagnostics } = useI18n();
-  const projectPath = useProjectPath();
-  const decoded = structured(input);
-  const args = record(decoded);
-  if (name === "humanize_text") {
-    // Older activities may hold a truncated preview rather than JSON. The
-    // actual tool error is shown separately, even without request metadata.
-    const count =
-      typeof args.passages === "number"
-        ? args.passages
-        : Array.isArray(args.texts)
-          ? args.texts.length
-          : typeof args.text === "string"
-            ? 1
-            : 0;
-    if (!count) return null;
-    return (
-      <p className="text-sm text-muted">
-        {count === 1
-          ? t("Ein Textabschnitt")
-          : t("{count} Textabschnitte", { count })}
-      </p>
-    );
-  }
-  if (name === "tool_search" || name === "job_stop") {
-    return (
-      <div className="min-w-0 space-y-2 text-sm">
-        {name === "tool_search" ? (
-          <ActivityFields value={{ query: args.query }} />
-        ) : (
-          <dl>
-            <dt className="text-xs text-muted">{t("Job")}</dt>
-            <dd className="break-all font-mono">{String(args.id ?? "")}</dd>
-          </dl>
-        )}
-        {justification && <p className="text-muted">{justification}</p>}
-      </div>
-    );
-  }
-  if (["create_goal", "get_goal", "update_goal"].includes(name)) {
-    return (
-      <div className="space-y-2 text-sm">
-        {typeof args.objective === "string" && (
-          <p className="whitespace-pre-wrap break-words">{args.objective}</p>
-        )}
-        {typeof args.status === "string" && (
-          <p>{t(goalStatusLabels[args.status] ?? args.status)}</p>
-        )}
-        {typeof args.reason === "string" && (
-          <p className="whitespace-pre-wrap text-muted">{args.reason}</p>
-        )}
-      </div>
-    );
-  }
-
-  if (name === "write_stdin") {
-    const input = typeof args.chars === "string" ? args.chars : "";
-    const visible = input
-      .replaceAll("\u0003", "[Ctrl+C]")
-      .replaceAll("\u0004", "[Ctrl+D]")
-      .replaceAll("\u001b", "[Esc]");
-
-    return (
-      <div className="min-w-0 space-y-3">
-        {visible && (
-          <CodeSnippet text={visible} label={t("Prozesseingabe")} wrap />
-        )}
-        {args.eof === true && (
-          <p className="text-sm">{t("Eingabe beenden (EOF)")}</p>
-        )}
-        {!visible && !args.eof && (
-          <p className="text-sm text-muted">
-            {t("Neue Prozessausgabe abrufen")}
-          </p>
-        )}
-        {showDiagnostics && (
-          <ActivityFields value={args} omit={["chars", "eof"]} />
-        )}
-      </div>
-    );
-  }
-
-  if (name.startsWith("mcp_")) {
-    return <MCPRequest name={name} args={args} network={network} />;
-  }
-
-  const packages =
-    name === "packages_install" && Array.isArray(args.packages)
-      ? args.packages
-      : undefined;
-  const content = typeof args.content === "string" ? args.content : undefined;
-  const command = typeof args.command === "string" ? args.command : undefined;
-  const code = typeof args.code === "string" ? args.code : undefined;
-  const patch =
-    name === "apply_patch" && typeof args.input === "string"
-      ? args.input
-      : undefined;
-  const remaining = Object.fromEntries(
-    Object.entries(args).filter(
-      ([key]) =>
-        !["command", "code", "content"].includes(key) &&
-        !(key === "packages" && packages),
-    ),
-  );
-
+  const { t } = useI18n();
   return (
-    <div
-      className="min-w-0 space-y-3"
-      aria-label={t("Aktionsdetails: {action}", {
-        action: toolLabel(t, name, args),
+    <Content
+      label={t("Aktionsdetails: {action}", {
+        action: toolLabel(t, name, value),
       })}
-    >
-      {showDiagnostics && justification && (
-        <p className="text-sm leading-6 text-muted">{justification}</p>
-      )}
-      {command !== undefined && (
-        <CodeSnippet text={command} label={t("Befehl")} wrap />
-      )}
-      {code !== undefined && (
-        <CodeSnippet
-          text={code}
-          label={name === "code_mode" ? "JavaScript" : "Python"}
-          formatJavaScript={name === "code_mode"}
-        />
-      )}
-      {patch !== undefined && (!hasChanges || showDiagnostics) && (
-        <CodeSnippet text={patch} label="Patch" highlightPatch />
-      )}
-      <ActivityFields
-        value={{
-          ...(showDiagnostics ? remaining : {}),
-          ...(network !== undefined && (showDiagnostics || network || packages)
-            ? { network }
-            : {}),
-        }}
-      />
-      {packages && (
-        <div className="space-y-2">
-          <p className="text-xs text-muted">{t("Pakete")}</p>
-          <div className="flex flex-wrap gap-2">
-            {packages.map((item, index) => (
-              <Chip key={index} size="sm" variant="soft">
-                <span className="break-all font-mono">{String(item)}</span>
-              </Chip>
-            ))}
-          </div>
-        </div>
-      )}
-      {content !== undefined && (
-        <CodeSnippet
-          text={content}
-          label={
-            typeof args.path === "string" ? projectPath(args.path) : t("Inhalt")
-          }
-        />
-      )}
-      {typeof decoded === "string" && decoded && (
-        <p className="whitespace-pre-wrap break-words text-sm">
-          {/^[\s]*[\[{]/.test(decoded)
-            ? t("Die Parameter konnten nicht gelesen werden.")
-            : decoded}
-        </p>
-      )}
-      {!Object.keys(args).length &&
-        !justification &&
-        network === undefined &&
-        typeof decoded !== "string" && (
-          <p className="text-xs text-muted">
-            {t("Keine Parameter erforderlich.")}
-          </p>
-        )}
-    </div>
+      kind="request"
+      name={name}
+      value={value}
+      {...options}
+    />
   );
 }
-
-function TaskPlan({ steps }: { steps: unknown[] }) {
-  const { t } = useI18n();
-  return (
-    <ol aria-label={t("Arbeitsplan")} className="space-y-2">
-      {steps.map((value, index) => {
-        const step = record(value);
-        return (
-          <li
-            key={index}
-            className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-sm"
-          >
-            <span className="min-w-0 flex-1 break-words">
-              {index + 1}. {String(step.step ?? "")}
-            </span>
-            <span className="text-xs text-muted">
-              {t(
-                step.status === "completed"
-                  ? "Abgeschlossen"
-                  : step.status === "in_progress"
-                    ? "In Arbeit"
-                    : "Ausstehend",
-              )}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function FileEntries({ entries }: { entries: unknown[] }) {
-  const { t } = useI18n();
-  const batch = useBatch(entries, "", 30);
-
-  return (
-    <div className="min-w-0">
-      <p className="mb-2 text-xs text-muted">
-        {t("{count} Einträge", { count: entries.length })}
-      </p>
-      {!entries.length && (
-        <p className="text-sm text-muted">
-          {t("Dieses Verzeichnis ist leer.")}
-        </p>
-      )}
-      {entries.length > 0 && (
-        <ul
-          aria-label={t("Dateien")}
-          className="divide-y divide-border rounded-lg border border-border"
-        >
-          {batch.items.map((entry, index) => {
-            const file = record(entry);
-            const name =
-              typeof entry === "string"
-                ? entry
-                : String(file.name ?? file.path ?? "");
-            const kind = file.symlink
-              ? t("Verknüpfung")
-              : file.directory
-                ? t("Verzeichnis")
-                : t("Datei");
-
-            return (
-              <li
-                key={index}
-                className="flex min-w-0 items-start gap-3 px-3 py-2 text-xs leading-6"
-              >
-                <span aria-hidden="true" className="text-muted">
-                  {file.directory ? "▸" : "·"}
-                </span>
-                <span className="min-w-0 flex-1 break-all font-mono">
-                  {name}
-                </span>
-                <span className="shrink-0 text-muted">{kind}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <MoreButton batch={batch} />
-    </div>
-  );
-}
-
-function JobResult({
-  value,
-  name,
-}: {
-  value: Record<string, unknown>;
-  name: string;
-}) {
-  const { t, showDiagnostics } = useI18n();
-  if (
-    name === "packages_install" &&
-    !showDiagnostics &&
-    !value.error &&
-    !value.exitCode
-  ) {
-    return null;
-  }
-
-  return (
-    <div className="min-w-0 space-y-3">
-      {name.startsWith("job_") && typeof value.command === "string" && (
-        <CodeSnippet text={value.command} label={t("Befehl")} wrap />
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        {typeof value.status === "string" &&
-          (showDiagnostics ||
-            [
-              "running",
-              "waiting",
-              "failed",
-              "interrupted",
-              "timed_out",
-            ].includes(value.status)) && (
-            <ActivityStatus status={value.status} />
-          )}
-        {typeof value.exitCode === "number" &&
-          (showDiagnostics || value.exitCode !== 0) && (
-            <span className="font-mono text-xs text-muted">
-              {t("Exit-Code")} {value.exitCode}
-            </span>
-          )}
-      </div>
-      {showDiagnostics && (
-        <ActivityFields
-          value={value}
-          omit={["command", "output", "error", "status", "exitCode", "agentId"]}
-        />
-      )}
-      {typeof value.output === "string" &&
-        (value.output ? (
-          <ActivityOutput content={value.output} />
-        ) : (
-          <p className="text-xs text-muted">{t("Keine Ausgabe")}</p>
-        ))}
-    </div>
-  );
-}
-
-function ToolSearchResults({ items }: { items: unknown[] }) {
-  const { t } = useI18n();
-  return (
-    <ul aria-label={t("Gefundene Werkzeuge")} className="min-w-0 space-y-2">
-      {items.map((item, index) => {
-        const signature = typeof item === "string" ? item : "";
-        const match = signature.match(/^([\w.:-]+)\s+(\{.*\})(?:\s+(.*))?$/s);
-        if (!match) {
-          return (
-            <li key={index}>
-              <ActivityValue value={item} />
-            </li>
-          );
-        }
-        const [, name, parameters, description] = match;
-        return (
-          <li
-            key={index}
-            className="min-w-0 space-y-2 rounded-lg border border-border p-3"
-          >
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-sm font-medium">{toolLabel(t, name)}</span>
-              <code className="break-all text-xs text-muted">{name}</code>
-            </div>
-            {description && (
-              <p className="break-words text-sm text-muted">{description}</p>
-            )}
-            <details className="text-xs">
-              <summary className="cursor-pointer py-1">
-                {t("Parameter")}
-              </summary>
-              <code className="block whitespace-pre-wrap break-words pt-1 [overflow-wrap:anywhere]">
-                {parameters}
-              </code>
-            </details>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function WebSearchResults({ result }: { result: Record<string, unknown> }) {
-  const { t } = useI18n();
-  const items = Array.isArray(result.results) ? result.results : [];
-
-  return (
-    <div className="min-w-0 space-y-2">
-      <ActivityFields value={result} omit={["results"]} />
-      {items.length ? (
-        <ol aria-label={t("Suchergebnisse")} className="divide-y divide-border">
-          {items.map((item, index) => {
-            const { title, url, snippet } = record(item);
-            const address = typeof url === "string" ? URL.parse(url) : null;
-            const href =
-              address && ["http:", "https:"].includes(address.protocol)
-                ? address.href
-                : null;
-            const label =
-              typeof title === "string" && title.trim()
-                ? title
-                : address?.hostname || t("Quelle");
-
-            return (
-              <li key={index} className="min-w-0 space-y-0.5 py-2.5 first:pt-0">
-                {href ? (
-                  <Link
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block w-fit text-sm font-medium [overflow-wrap:anywhere]"
-                  >
-                    {label}
-                  </Link>
-                ) : (
-                  <p className="text-sm font-medium [overflow-wrap:anywhere]">
-                    {label}
-                  </p>
-                )}
-                {href && (
-                  <p className="break-all text-xs text-muted">
-                    {address?.hostname}
-                  </p>
-                )}
-                {typeof snippet === "string" && snippet && (
-                  <p className="text-sm leading-6 text-muted [overflow-wrap:anywhere]">
-                    {snippet}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      ) : (
-        <p className="text-sm text-muted">{t("Keine Suchergebnisse")}</p>
-      )}
-    </div>
-  );
-}
-
-export function ActivityResult({
-  name,
-  value,
-  failed = false,
-}: {
+export function ActivityResult(props: {
   name: string;
   value: unknown;
   failed?: boolean;
 }) {
-  const { t, showDiagnostics } = useI18n();
-  const projectPath = useProjectPath();
-  const decoded = structured(value);
-  const result = record(decoded);
-  if (name === "github") return <GitHubResult value={decoded} />;
-  if (
-    (name === "web_search" || name === "websearch") &&
-    Array.isArray(result.results)
-  ) {
-    return <WebSearchResults result={result} />;
-  }
-  if (name === "tool_search" && Array.isArray(decoded)) {
-    return <ToolSearchResults items={decoded} />;
-  }
-  if (name === "job_stop" && decoded === true) {
-    return <p className="text-sm">{t("Stopp angefordert.")}</p>;
-  }
-  if (["create_goal", "get_goal", "update_goal"].includes(name)) {
-    const goal = record(result.goal ?? decoded);
-    return (
-      <div className="space-y-2 text-sm">
-        {typeof goal.objective === "string" ? (
-          <p className="whitespace-pre-wrap break-words">{goal.objective}</p>
-        ) : (
-          <p>{t("Noch kein Ziel gesetzt")}</p>
-        )}
-        {typeof goal.status === "string" && (
-          <p className="text-xs text-muted">
-            {t(goalStatusLabels[goal.status] ?? goal.status)}
-          </p>
-        )}
-        {result.reviewRequired === true && (
-          <p>{t("Die unabhängige Abschlussprüfung steht noch aus.")}</p>
-        )}
-        {typeof goal.reason === "string" && goal.reason && (
-          <p className="whitespace-pre-wrap">{t(goal.reason)}</p>
-        )}
-        {showDiagnostics && <ActivityFields value={goal} />}
-      </div>
-    );
-  }
-
-  if (name.startsWith("mcp_")) {
-    return <MCPResult name={name} value={decoded} />;
-  }
-
-  const metadata = showDiagnostics && (
-    <ActivityFields
-      value={result}
-      omit={[
-        "content",
-        "entries",
-        "output",
-        "job",
-        "error",
-        "written",
-        "deleted",
-        "saved",
-        "_change",
-      ]}
-    />
-  );
-  if (name === "update_plan" && Array.isArray(result.plan)) {
-    return <TaskPlan steps={result.plan} />;
-  }
-
-  if (name === "apply_patch" && !showDiagnostics) {
-    return null;
-  }
-
-  if (result.job && typeof result.job === "object") {
-    return (
-      <div className="space-y-3">
-        {showDiagnostics && (
-          <ActivityFields value={result} omit={["job", "error"]} />
-        )}
-        <JobResult value={record(result.job)} name={name} />
-      </div>
-    );
-  }
-
-  if (typeof result.output === "string") {
-    return <JobResult value={result} name={name} />;
-  }
-
-  if (Array.isArray(result.entries)) {
-    return (
-      <div className="space-y-3">
-        {metadata}
-        <FileEntries entries={result.entries} />
-      </div>
-    );
-  }
-
-  if (name === "read_file" && typeof result.content === "string") {
-    return (
-      <div className="space-y-3">
-        {metadata}
-        {typeof result.offset === "number" &&
-          typeof result.totalLines === "number" && (
-            <p className="text-xs text-muted">
-              {result.content
-                ? t("Ab Zeile {start} · {total} Zeilen insgesamt", {
-                    start: result.offset,
-                    total: result.totalLines,
-                  })
-                : t("Keine Zeilen in diesem Bereich.")}
-            </p>
-          )}
-        <CodeSnippet
-          text={result.content}
-          startLine={typeof result.offset === "number" ? result.offset : 1}
-          label={
-            typeof result.path === "string"
-              ? projectPath(result.path)
-              : t("Dateiinhalt")
-          }
-        />
-      </div>
-    );
-  }
-
-  if (
-    result.written === true ||
-    result.deleted === true ||
-    result.saved === true
-  ) {
-    return !showDiagnostics ? null : (
-      <div className="space-y-3">
-        <p className="text-sm">
-          {t(
-            result.deleted
-              ? "Datei entfernt."
-              : result.written
-                ? "Datei gespeichert."
-                : "Gespeichert.",
-          )}
-        </p>
-        {metadata}
-      </div>
-    );
-  }
-
-  if (decoded === true) {
-    return !showDiagnostics ? null : (
-      <p className="text-sm">{t("Aktion abgeschlossen.")}</p>
-    );
-  }
-
-  if (decoded === false) {
-    return <p className="text-sm">{t("Aktion nicht ausgeführt.")}</p>;
-  }
-
-  if (failed && !Object.keys(result).filter((key) => key !== "error").length) {
-    return null;
-  }
-
-  if (
-    decoded === undefined ||
-    decoded === null ||
-    (typeof decoded === "object" &&
-      !Array.isArray(decoded) &&
-      !Object.keys(result).length)
-  ) {
-    return <p className="text-xs text-muted">{t("Keine weiteren Angaben.")}</p>;
-  }
-
-  return (
-    <div className="min-w-0 text-sm">
-      <ActivityValue
-        value={
-          typeof decoded === "object" && !Array.isArray(decoded)
-            ? Object.fromEntries(
-                Object.entries(result).filter(
-                  ([key]) =>
-                    key !== "error" &&
-                    (showDiagnostics ||
-                      ![
-                        "id",
-                        "jobId",
-                        "agentId",
-                        "machineId",
-                        "sandbox",
-                        "startedAt",
-                        "createdAt",
-                        "finishedAt",
-                        "status",
-                      ].includes(key)),
-                ),
-              )
-            : decoded
-        }
-      />
-    </div>
-  );
+  return <Content kind="result" {...props} />;
 }
-
 export function ActivityContent({ content }: { content: string }) {
-  const { t } = useI18n();
-  const value = structured(content);
-  const decision = record(value);
-  if (typeof decision.allowed === "boolean") {
-    return (
-      <div className="space-y-2">
-        <Chip
-          size="sm"
-          variant="soft"
-          color={decision.allowed ? "success" : "danger"}
-        >
-          {t(decision.allowed ? "Genehmigt" : "Abgelehnt")}
-        </Chip>
-        {typeof decision.reason === "string" && decision.reason && (
-          <p className="text-sm leading-6">{decision.reason}</p>
-        )}
-      </div>
-    );
-  }
-
-  return typeof value === "string" ? (
-    <MessageMarkdown content={value} />
-  ) : (
-    <ActivityValue value={value} />
-  );
+  return <Content kind="content" value={content} />;
 }
-
 export function ActivityOutput({ content }: { content: string }) {
-  const { t } = useI18n();
-  const value = structured(content);
-  if (value !== null && typeof value === "object") {
-    return <ActivityValue value={value} />;
-  }
-
-  // The Git helper appends a structured receipt after ordinary terminal output.
-  const lines = content.trimEnd().split("\n");
-  const receipt = record(structured(lines.at(-1)));
-  if (
-    typeof receipt.directory === "string" &&
-    typeof receipt.readOnly === "boolean"
-  ) {
-    return (
-      <div className="space-y-3">
-        {lines.length > 1 && (
-          <CodeSnippet
-            text={lines.slice(0, -1).join("\n")}
-            label={t("Ausgabe")}
-            wrap
-          />
-        )}
-        <ActivityFields value={receipt} />
-      </div>
-    );
-  }
-
-  return <CodeSnippet text={content} label={t("Ausgabe")} wrap />;
+  return <Content kind="output" value={content} />;
+}
+export function ActivityValue({ value }: { value: unknown }) {
+  return <Content kind="value" value={value} />;
+}
+export function ActivityFields(props: {
+  value: Record<string, unknown>;
+  omit?: string[];
+}) {
+  return <Content kind="fields" {...props} />;
 }

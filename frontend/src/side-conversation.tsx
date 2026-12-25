@@ -89,6 +89,7 @@ export function SideConversation({
           callId: "",
           change: null,
           changes: [],
+          toolCommand: null,
           toolName: "",
           wire: "",
         });

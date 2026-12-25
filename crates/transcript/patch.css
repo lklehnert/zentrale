@@ -11,3 +11,9 @@
 .patch .added { background: #dbf6e5; color: #0e4d32; }
 .patch .removed { background: #ffe2db; color: #792d1e; }
 .patch .metadata { color: #305b86; background: #e4effa; }
+
+.activity dl { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.activity dt, .activity small { color: var(--muted); font-size: .85em; }
+.activity dd { margin: 0 1rem 0 0; min-width: 0; }
+.activity small { display: block; }
+.activity li { overflow-wrap: anywhere; margin: .4rem 0; }

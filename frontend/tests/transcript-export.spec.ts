@@ -27,6 +27,7 @@ function message(
     content,
     wire: "",
     callId: "",
+    toolCommand: null,
     toolName: "",
     attachments: [],
     change: null,
@@ -81,6 +82,30 @@ for (const short of [false, true]) {
         arguments: "{}",
         content: "<b>Ausgabe</b>",
         justification: "Beispiel",
+        network: false,
+      },
+      {
+        name: "humanize_text",
+        arguments: JSON.stringify({ texts: ["hidden sample", "hidden input"] }),
+        content: '{"error":"Request denied"}',
+        justification: "",
+        network: true,
+      },
+      {
+        name: "web_search",
+        arguments: "{}",
+        content: JSON.stringify({
+          result: {
+            results: [
+              {
+                title: "Local source",
+                url: "https://source.example.org/article",
+              },
+              { title: "Invalid address", url: "javascript:alert(1)" },
+            ],
+          },
+        }),
+        justification: "",
         network: false,
       },
     ];
@@ -250,6 +275,15 @@ for (const short of [false, true]) {
       );
       await viewer.getByRole("button", { name: "run_code" }).click();
       await expect(viewer.getByText("<b>Ausgabe</b>")).toBeVisible();
+      await viewer.getByRole("button", { name: "humanize_text" }).click();
+      await expect(viewer.getByText("2 Textabschnitte")).toBeVisible();
+      await expect(viewer.getByText("Request denied")).toBeVisible();
+      await expect(viewer.locator("main")).not.toContainText("hidden sample");
+      await viewer.getByRole("button", { name: "web_search" }).click();
+      const sources = viewer.getByRole("list", { name: "Suchergebnisse" });
+      await expect(sources.getByText("source.example.org")).toBeVisible();
+      await expect(sources.getByRole("link")).toHaveCount(1);
+      await expect(sources.getByText("Invalid address")).toBeVisible();
       const disclosure = viewer.getByRole("button", {
         name: /Webseite abrufen/,
       });

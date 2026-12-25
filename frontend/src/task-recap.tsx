@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Message } from "./generated";
 import type { Transcript } from "./agent-transcript";
 import { parseJSON } from "./agent-activity";
-import { record } from "./activity-values";
+import { record } from "./agent-activity";
 import { useI18n } from "./preferences";
 
 export function jumpToTaskItem(id: string) {

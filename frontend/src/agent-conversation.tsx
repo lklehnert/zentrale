@@ -2,20 +2,21 @@ import { Accordion, Button } from "@heroui/react";
 import { memo, useMemo, type ReactNode } from "react";
 
 import {
+  record,
+  structured,
   parseJSON,
   correlateToolCalls,
   toolOutcome,
   toolSummary,
   type ToolCall,
 } from "./agent-activity";
-import { ActivityRequest, ActivityResult } from "./activity-details";
-import { toolLabel } from "./activity-labels";
 import {
+  ActivityRequest,
+  ActivityResult,
   ActivityFields,
   ActivityValue,
-  record,
-  structured,
-} from "./activity-values";
+} from "./activity-details";
+import { toolLabel } from "./activity-labels";
 import type { Goal, Message, ToolActivity } from "./generated";
 import { ChatEntry, UserBubble, UserText } from "./chat-layout";
 import { AgentGoal } from "./agent-goal";

@@ -1,7 +1,7 @@
 use super::*;
 use forms::{append, load, rows, text};
 use web_sys::Element;
-use zentrale_transcript::dom::{activity, block, section};
+use zentrale_transcript::dom::{activity, section};
 
 pub(super) fn panel(title: &str) -> Element {
     let body = Form::new(title, "Schließen", "", json!({})).preview("section");
@@ -31,10 +31,20 @@ impl Workspace {
                     item.tool_name.as_deref().unwrap_or("Werkzeug"),
                     id.is_some(),
                 );
-                block(&group, "", &item.content);
+                zentrale_transcript::dom::tool(
+                    &group,
+                    item.tool_name.as_deref().unwrap_or_default(),
+                    &item
+                        .tool_command
+                        .as_ref()
+                        .map(|cmd| json!({"arguments":{"command":cmd}}))
+                        .unwrap_or_default(),
+                    &item.content,
+                    false,
+                );
             }
             for entry in &item.activities {
-                activity(&body, entry, id.is_some());
+                activity(&body, entry, id.is_some(), false);
             }
             for change in item
                 .changes

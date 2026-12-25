@@ -130,6 +130,7 @@ func (builder *schemaBuilder) output(goType reflect.Type) graphql.Output {
 	}
 
 	if goType == reflect.TypeFor[domain.Message]() {
+		fields["toolCommand"] = &graphql.Field{Type: graphql.String}
 		fields["lineageId"].Resolve = func(params graphql.ResolveParams) (any, error) {
 			if message, ok := params.Source.(map[string]any); ok {
 				if lineage, _ := message["lineageId"].(string); lineage != "" {

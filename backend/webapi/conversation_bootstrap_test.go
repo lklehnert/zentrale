@@ -190,7 +190,7 @@ func BenchmarkConversationGPUI(b *testing.B) {
 	for _, item := range []struct{ field, query string }{
 		{"conversationDirectory", `query { conversationDirectory(sidebar:true) { id name projectId role status chatPinned } }`},
 		{"recentMessages", `query { recentMessages(agentId:"history-agent-0000") {
-			id role content toolName attachments{id name} activities{name arguments content justification}
+			id role content toolName toolCommand attachments{id name} activities{name arguments content justification}
 			change{path patch notice} changes{path patch notice}
 		} }`},
 	} {
@@ -662,5 +662,35 @@ func TestConversationBootstrapOnlyBoundedActiveJobMetadataAndAllOpenQuestions(t 
 	}
 	if strings.Contains(fmt.Sprint(response), "PRIVATE OUTPUT MUST NOT BE LOADED") {
 		t.Fatal("job output leaked through bootstrap")
+	}
+}
+
+func TestCompactToolCommands(t *testing.T) {
+	f := bootstrapFixture(t)
+	seedBootstrapHistory(t, f, 3, 0, 0)
+	const chat = "history-agent-0000"
+	for _, c := range []struct{ id, role, name, wire string }{
+		{"valid", "tool", "exec", `{"id":"a","name":"exec","arguments":{"command":"pwd","other":"hidden"},"wire":"hidden"}`},
+		{"old", "tool", "exec_command", `{"id":"a","name":"exec_command","arguments":{"cmd":"ls"}}`},
+		{"invalid", "tool", "exec", "{"},
+		{"oversize", "tool", "exec", `{"id":"a","name":"exec","arguments":{"command":"` + strings.Repeat("x", 8192) + `"}}`},
+		{"wrong-id", "tool", "exec", `{"id":"b","name":"exec","arguments":{"command":"hidden"}}`},
+		{"wrong-tool", "tool", "exec", `{"id":"a","name":"humanize_text","arguments":{"command":"hidden"}}`},
+		{"non-shell", "tool", "humanize_text", `{"id":"a","name":"humanize_text","arguments":{"command":"hidden"}}`},
+		{"other", "assistant", "exec", `{"id":"a","name":"exec","arguments":{"command":"hidden"}}`},
+	} {
+		saveBootstrapResource(t, f, "message", c.id, chat, map[string]any{"role": c.role, "agentId": chat, "toolName": c.name, "wire": c.wire, "callId": "a", "toolCommand": "untrusted"})
+	}
+	result := requireData(t, f.query(t, `query{recentMessages(agentId:"history-agent-0000"){id ...Command}}
+      fragment Command on Message{cmd:toolCommand}`, nil))["recentMessages"].([]any)
+	want := map[string]any{"valid": "pwd", "old": "ls"}
+	if len(result) != 8 {
+		t.Fatal("missing messages", len(result))
+	}
+	for _, item := range result {
+		m := item.(map[string]any)
+		if got := m["cmd"]; got != want[m["id"].(string)] {
+			t.Fatal("unexpected command for", m["id"], got)
+		}
 	}
 }

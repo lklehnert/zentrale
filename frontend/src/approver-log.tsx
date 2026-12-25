@@ -5,7 +5,7 @@ import { useAPI, useQuery } from "./api";
 import { parseJSON, toolSummary } from "./agent-activity";
 import { ActivityRequest } from "./activity-details";
 import { toolLabel } from "./activity-labels";
-import { record, structured } from "./activity-values";
+import { record, structured } from "./agent-activity";
 import { AgentConversation } from "./agent-conversation";
 import type { Approval, Message, GoalReview } from "./generated";
 import { goalStatusLabels } from "./goal-format";

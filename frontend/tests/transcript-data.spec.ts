@@ -30,6 +30,7 @@ function previousMessages(): Message[] {
     callId: "",
     change: null,
     changes: [],
+    toolCommand: null,
     toolName: message.toolName ?? "",
   }));
 }

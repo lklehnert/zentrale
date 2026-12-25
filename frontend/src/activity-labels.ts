@@ -1,4 +1,4 @@
-import { record, structured } from "./activity-values";
+import { record, structured } from "./agent-activity";
 
 const toolLabels: Record<string, string> = {
   exec: "Befehl ausführen",

@@ -17,6 +17,7 @@ import (
 
 type schemaPlan struct {
 	Application, Version                                             int
+	Transcript, ToolCommand                                          string
 	DDL, ImportGrants, ExportThreads, Seed, Environment              string
 	Upgrades                                                         map[int]struct{ Before, After string }
 	Tables                                                           []string

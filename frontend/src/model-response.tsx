@@ -1,7 +1,7 @@
 import { parseJSON, parseToolCalls } from "./agent-activity";
 import { ActivityContent, ActivityRequest } from "./activity-details";
 import { toolLabel } from "./activity-labels";
-import { record } from "./activity-values";
+import { record } from "./agent-activity";
 import { useI18n } from "./preferences";
 
 type ResponseText = { kind: "answer" | "reasoning"; text: string };

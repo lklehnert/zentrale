@@ -26,6 +26,7 @@ function message(
     content,
     wire: "",
     callId: "",
+    toolCommand: null,
     toolName: "",
     change: null,
     changes: [],

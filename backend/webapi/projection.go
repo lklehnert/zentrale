@@ -1,17 +1,16 @@
 package webapi
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/language/ast"
 )
 
-// Select top-level resource fields in SQL. A message list requesting only IDs
-// must not load every model reasoning payload from SQLite into Go memory.
-func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
-	selected := map[string]bool{}
+// Shared by top-level columns and nested activity and patch selections.
+func visitFields(info graphql.ResolveInfo, apply func(*ast.Field)) {
 	visited := map[string]bool{}
 	var visit func(*ast.SelectionSet)
 	visit = func(selection *ast.SelectionSet) {
@@ -23,7 +22,7 @@ func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
 			switch node := item.(type) {
 			case *ast.Field:
 				if !strings.HasPrefix(node.Name.Value, "__") {
-					selected[node.Name.Value] = true
+					apply(node)
 				}
 			case *ast.InlineFragment:
 				visit(node.SelectionSet)
@@ -45,6 +44,12 @@ func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
 		visit(field.SelectionSet)
 	}
 
+}
+
+// Project before decoding so large provider payloads stay in SQLite.
+func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
+	selected := map[string]bool{}
+	visitFields(info, func(field *ast.Field) { selected[field.Name.Value] = true })
 	if selected["change"] || selected["changes"] || selected["activities"] || selected["lineageId"] {
 		selected["id"] = true
 	}
@@ -74,13 +79,25 @@ func requestedResourceFields(info graphql.ResolveInfo, provider bool) []string {
 		}
 	}
 
-	fields := make([]string, 0, len(selected))
-
-	for field := range selected {
-		fields = append(fields, field)
+	// A nil projection would select the entire document for __typename alone.
+	if len(selected) == 0 {
+		return []string{}
 	}
+	return slices.Sorted(maps.Keys(selected))
+}
 
-	sort.Strings(fields)
-
-	return fields
+// Fetch each side table at most once per page, including aliased fragments.
+func (server *Server) attachFileChanges(agentID string, messages []map[string]any, info graphql.ResolveInfo) error {
+	nested := info
+	nested.FieldASTs = nil
+	activities := false
+	visitFields(info, func(field *ast.Field) {
+		switch field.Name.Value {
+		case "change", "changes":
+			nested.FieldASTs = append(nested.FieldASTs, field)
+		case "activities":
+			activities = true
+		}
+	})
+	return server.Store.AddMessageDetails(agentID, messages, activities, requestedResourceFields(nested, false))
 }

@@ -208,7 +208,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   /export packages the complete authorized transcript and attachments as
   a single offline HTML file. The Rust client uses browser compression and
   embeds a standalone Rust WebAssembly viewer. Both clients use the same
-  packager and viewer. It shares Markdown, tool output and patch coordinates with GPUI.
+  packager and viewer. Both clients and the offline viewer share Rust code for
+  Markdown, patch coordinates and tool details. The viewer shows passage counts
+  for historical Humanizer inputs. The underlying export still contains the
+  original records and should be treated as confidential.
   Each thread must have its own access grant. Revoked or unrelated branches
   are excluded.
   Regular chats also offer /jobs and /usage for request costs,

@@ -97,12 +97,71 @@ pub fn diff(parent: &Element, change: &Value) {
     }
 }
 
-pub fn activity(body: &Element, entry: &Value, open: bool) {
-    let group = section(body, text(entry, "name"), open);
-    let why = text(entry, "justification");
-    if !why.is_empty() {
-        append(&group, "p", why);
+use crate::activity::{Part, View};
+
+pub fn activity(body: &Element, entry: &Value, open: bool, english: bool) {
+    let name = text(entry, "name");
+    let group = section(body, name, open);
+    tool(&group, name, entry, text(entry, "content"), english);
+}
+
+pub fn tool(group: &Element, name: &str, call: &Value, content: &str, english: bool) {
+    let view = View {
+        english,
+        diagnostics: true,
+    };
+    render(group, view.entry(name, call, content));
+}
+
+fn render(parent: &Element, parts: Vec<Part>) {
+    use Part::*;
+    for part in parts {
+        match part {
+            Code { text, label, .. } => block(parent, &label, &text),
+            Mono(s) | Path(s) | Tool(s) => {
+                append(parent, "code", &s);
+            }
+            Text(s) | Note(s) | Status(s, _) | Time(s) | Number(s) | Markdown(s) => {
+                append(parent, "p", &s);
+            }
+            Fields(fields) => {
+                let dl = append(parent, "dl", "");
+                for (key, row) in fields {
+                    append(&dl, "dt", &key);
+                    render(&append(&dl, "dd", ""), row);
+                }
+            }
+            List { label, items, .. } => {
+                let list = append(parent, "ul", "");
+                if !label.is_empty() {
+                    let _ = list.set_attribute("aria-label", &label);
+                }
+                for row in items {
+                    render(&append(&list, "li", ""), row)
+                }
+            }
+            Details(label, text) => block(&section(parent, &label, false), "", &text),
+            Group(label, parts) => render(&section(parent, &label, true), parts),
+            File(name, kind, _) => {
+                append(parent, "code", &name);
+                append(parent, "span", &format!(" · {kind}"));
+            }
+            Link(url, title) => {
+                let caption: &str = if title.is_empty() { &url } else { &title };
+                if let Ok(address) = web_sys::Url::new(&url)
+                    && matches!(address.protocol().as_str(), "https:" | "http:")
+                {
+                    let a = append(parent, "a", caption);
+                    let _ = a.set_attribute("href", &address.href());
+                    if caption != url && caption != address.hostname() {
+                        append(parent, "small", &address.hostname());
+                    }
+                    let _ = a.set_attribute("target", "_blank");
+                    let _ = a.set_attribute("rel", "noopener noreferrer");
+                } else {
+                    append(parent, "span", caption);
+                }
+            }
+        }
     }
-    block(&group, "Argumente", text(entry, "arguments"));
-    block(&group, "Ausgabe", text(entry, "content"));
 }

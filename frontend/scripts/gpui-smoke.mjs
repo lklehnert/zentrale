@@ -93,12 +93,18 @@ try {
     const { recentMessages } = await graphql(
       'query{recentMessages(agentId:"legacy-chat"){id content}}',
     );
-    expect(recentMessages).toEqual([{ id: "m", content: "Before migration" }]);
+    expect(recentMessages).toContainEqual({
+      id: "m",
+      content: "Before migration",
+    });
     await page.goto("/#/chats/legacy-chat");
     const composer = page.getByRole("textbox", { name: "Nachricht" });
     await expect(composer).toBeVisible({ timeout: 30000 });
     await composer.fill("/activity");
     await composer.press("Enter");
+    const activity = page.getByRole("dialog");
+    await expect(activity).toContainText("echo imported-command");
+    await expect(activity).toContainText("imported-result");
     const patch = page.locator("#controls .file-diff");
     await expect(patch.locator("tbody tr")).toHaveCount(80);
     await expect(patch.locator(".removed td").first()).toHaveText("8");
@@ -385,6 +391,8 @@ try {
   await expect(page.locator("#controls summary")).toHaveText("run_code");
   await page.locator("#controls summary").click();
   await expect(page.getByRole("dialog")).toContainText("private-test-result");
+  await expect(page.getByRole("dialog").locator("pre")).toHaveText("echo xyz");
+  await expect(page.getByRole("dialog")).not.toContainText('"result":');
   await expect(page.getByRole("dialog")).not.toContainText(
     '"status":"running"',
   );

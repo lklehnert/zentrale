@@ -1,6 +1,6 @@
 import { Accordion } from "@heroui/react";
 
-import { ActivityFields } from "./activity-values";
+import { ActivityFields } from "./activity-details";
 import { MessageMarkdown } from "./message-markdown";
 import { useI18n } from "./preferences";
 

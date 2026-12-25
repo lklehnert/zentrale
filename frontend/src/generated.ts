@@ -450,6 +450,7 @@ export type Message = {
   id: string;
   lineageId: string;
   role: string;
+  toolCommand: string | null;
   toolName: string;
   wire: string;
 };

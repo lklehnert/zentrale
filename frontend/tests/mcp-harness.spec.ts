@@ -43,6 +43,7 @@ for (const english of [false, true]) {
           content: "",
           wire: "",
           callId: "",
+          toolCommand: null,
           toolName: "",
           change: null,
           changes: [],
