@@ -18,6 +18,7 @@ test("short chats show tool and VM phases and transient reasoning", async ({
   await page.addInitScript(() => localStorage.setItem("zentrale-locale", "de"));
   const chat = { ...agent, id: "short-chat", projectId: "", status: "running" };
   let phase = "model";
+  let permission = "owner";
   let socket: WebSocketRoute | undefined;
   const resolve = (query: string) => {
     if (query.includes("status{"))
@@ -25,6 +26,13 @@ test("short chats show tool and VM phases and transient reasoning", async ({
     if (isTranscriptQuery(query)) {
       return bootstrapData(query, {
         agent: chat,
+        permission,
+        goal: {
+          id: "codex-goal:standalone",
+          agentId: chat.id,
+          status: "active",
+          objective: "Finish the report",
+        },
         agentRunState: { agentId: chat.id, phase, error: "", hostKey: {} },
         messages: [],
         jobs: [],
@@ -140,6 +148,16 @@ test("short chats show tool and VM phases and transient reasoning", async ({
     await push.push();
     await expect(status).toHaveText(label);
   }
+  await page.getByRole("button", { name: "Zielstatus · Aktiv" }).click();
+  const goal = page.getByRole("region", { name: "Zielstatus" });
+  await expect(goal).toContainText("Finish the report");
+  await expect(
+    goal.getByRole("button", { name: "Ziel pausieren" }),
+  ).toBeVisible();
+  permission = "reader";
+  await push.push();
+  await expect(goal).toContainText("Finish the report");
+  await expect(goal.getByRole("button")).toHaveCount(0);
 });
 
 test("restart diagnostics do not mask work or announce a resume as completed", async ({

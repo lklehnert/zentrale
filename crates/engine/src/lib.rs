@@ -14,6 +14,7 @@ mod conversations;
 pub mod effort;
 #[cfg(not(target_arch = "wasm32"))]
 mod forge;
+pub mod goal;
 #[cfg(not(target_arch = "wasm32"))]
 mod history;
 #[cfg(not(target_arch = "wasm32"))]

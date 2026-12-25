@@ -157,7 +157,7 @@ impl Workspace {
             .chat
             .agent
             .as_ref()
-            .filter(|_| self.can_write() && self.private.is_none())
+            .filter(|_| self.chat.can_write() && self.private.is_none())
         else {
             return;
         };

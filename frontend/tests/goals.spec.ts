@@ -152,6 +152,14 @@ for (const english of [false, true])
           return send({ status: { authenticated: true, needsSetup: false } });
         }
 
+        if (
+          ["stopAgent(", "resumeInputs(", "cancelGoal("].some((field) =>
+            query.includes(field),
+          )
+        ) {
+          expect(variables.goalId).toBe(goal.id);
+          expect(variables.agentId).toBe(agent.id);
+        }
         if (query.includes("stopAgent(")) {
           pauses++;
           main.status = "stopped";

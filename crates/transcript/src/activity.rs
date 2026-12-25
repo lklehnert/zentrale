@@ -1,6 +1,7 @@
 //! Public activity details shared by the online clients and offline reader.
 //! Presenters receive a small vocabulary of text and widgets, never markup.
 mod labels;
+pub use labels::value as value_label;
 mod request;
 mod result;
 mod tools;

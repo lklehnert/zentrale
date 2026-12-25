@@ -55,6 +55,31 @@ fn owned(s: &str) -> *mut c_char {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_goal_id(thread: Text, created: i64, objective: Text) -> *mut c_char {
+    owned(&crate::goal::id(
+        thread.read().unwrap_or_default(),
+        created,
+        objective.read().unwrap_or_default(),
+    ))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_goal(goal: Text, event: Text, arg: Text, now: Text) -> *mut c_char {
+    let parse = |s: Text| s.read().and_then(|v| serde_json::from_str(v).ok());
+    let result = match (parse(goal), event.read(), parse(arg), now.read()) {
+        (Some(goal), Some(event), Some(arg), Some(now)) => {
+            crate::goal::change(goal, event, arg, now)
+        }
+        _ => Err("invalid goal action"),
+    };
+    match result {
+        Ok(v) if v.is_null() => std::ptr::null_mut(),
+        Ok(v) => owned(&v.to_string()),
+        Err(error) => owned(error),
+    }
+}
+
+#[no_mangle]
 extern "C" fn zentrale_git(
     kind: Text,
     user: Text,

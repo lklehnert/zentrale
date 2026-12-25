@@ -19,7 +19,7 @@ import {
 import { toolLabel } from "./activity-labels";
 import type { Goal, Message, ToolActivity } from "./generated";
 import { ChatEntry, UserBubble, UserText } from "./chat-layout";
-import { AgentGoal } from "./agent-goal";
+import { HistoricalGoal } from "./task-recap";
 import {
   ProjectDirectory,
   ProjectIdentifier,
@@ -525,11 +525,7 @@ export const AgentConversation = memo(function AgentConversation({
                 if (entry.goal)
                   return (
                     <li key={`goal-${entry.id}`} data-goal-id={entry.goal.id}>
-                      <AgentGoal
-                        goal={entry.goal}
-                        working={false}
-                        reviewing={false}
-                      />
+                      <HistoricalGoal goal={entry.goal} />
                     </li>
                   );
                 const message = entry.message!;

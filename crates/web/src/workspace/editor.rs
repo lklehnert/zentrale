@@ -31,7 +31,7 @@ impl Workspace {
         let Some(a) = self.chat.agent.as_ref() else {
             return;
         };
-        if !self.can_write()
+        if !self.chat.can_write()
             || self.private.is_some()
             || !valid_id(&a.id)
             || (!a.project_id.is_empty() && !valid_id(&a.project_id))
@@ -60,7 +60,7 @@ impl Workspace {
         let Some(a) = self.chat.agent.as_ref() else {
             return;
         };
-        if !self.can_write()
+        if !self.chat.can_write()
             || self.private.is_some()
             || !valid_id(&a.id)
             || !valid_id(&a.project_id)

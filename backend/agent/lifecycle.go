@@ -246,7 +246,7 @@ func (engine *Engine) runAgent(ctx context.Context, agentID string, cancel conte
 		if finished && restart && clarified {
 			var record domain.Agent
 			if engine.Store.Load("agent", agentID, &record) == nil {
-				_ = engine.resumeBlockedInputs(record, false)
+				_ = engine.resumeBlockedInputs(record, false, "")
 				_ = engine.startOrWakeAgent(record)
 			}
 		}
@@ -290,6 +290,10 @@ func (engine *Engine) finishAgent(agentID string, runError error) bool {
 }
 
 func (engine *Engine) Stop(agentID string) error {
+	return engine.PauseAgent(agentID, "")
+}
+
+func (engine *Engine) PauseAgent(agentID, expectedGoal string) error {
 	engine.configMu.Lock()
 	writes := []datastore.ResourceWrite{
 		agentStopWrite(agentID, true),
@@ -301,12 +305,15 @@ func (engine *Engine) Stop(agentID string) error {
 		return err
 	}
 
-	if goal != nil && goal.Status == "active" {
-		goal.Status, goal.Reason = "paused", "Paused by the user"
-		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
-		goal.Revision++
-		goal.UpdatedAt = time.Now().UTC()
-		writes = append(writes, goalWrites(*goal)...)
+	if goal != nil || expectedGoal != "" {
+		goal, err = changeGoal(goal, "pause", map[string]string{"expected": expectedGoal})
+		if err != nil {
+			engine.configMu.Unlock()
+			return err
+		}
+		if goal != nil {
+			writes = append(writes, goalWrites(*goal)...)
+		}
 	}
 
 	engine.mu.Lock()

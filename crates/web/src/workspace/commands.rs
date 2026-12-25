@@ -28,7 +28,10 @@ impl Workspace {
                 return commands;
             }
         } else {
-            if !self.can_write()
+            if self.has_status() {
+                commands.push(Command("/status", tr("Aktueller Stand"), Self::status));
+            }
+            if !self.chat.can_write()
                 || agent.is_none_or(|a| a.role != "main")
                 || self.replying.is_some()
             {
@@ -200,7 +203,7 @@ impl Workspace {
                 .agent
                 .as_ref()
                 .is_some_and(|a| a.id == owner && a.role == "main")
-            && self.can_write()
+            && self.chat.can_write()
         {
             let owner = owner.to_owned();
             self.web.clear(&owner, &draft);

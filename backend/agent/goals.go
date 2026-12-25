@@ -1,7 +1,17 @@
 package agent
 
+/*
+#include "libzentrale_engine.h"
+#include <stdint.h>
+char *zentrale_goal(_GoString_,_GoString_,_GoString_,_GoString_);
+char *zentrale_goal_id(_GoString_, int64_t, _GoString_);
+void zentrale_free(char *);
+*/
+import "C"
+
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -29,30 +39,41 @@ func goalWrites(goal domain.Goal) []datastore.ResourceWrite {
 	}
 }
 
-// Called at the same safe boundary that admits steering into model history.
-func (engine *Engine) goalInputWrites(agentID string, inputIDs []string) ([]datastore.ResourceWrite, error) {
-	goal, err := engine.CurrentGoal(agentID)
-	if err != nil || goal == nil || goal.Status != "active" {
+func (goal codexGoal) id(threadID string) string {
+	body := C.zentrale_goal_id(threadID, C.int64_t(goal.CreatedAt), goal.Objective)
+	defer C.zentrale_free(body)
+	return C.GoString(body)
+}
+
+// Call under configMu. The caller commits the returned record and its
+// history with the corresponding inbox, worker and job changes.
+func changeGoal(goal *domain.Goal, event string, arg any) (*domain.Goal, error) {
+	body := C.zentrale_goal(JSON(goal), event, JSON(arg), time.Now().UTC().Format(time.RFC3339Nano))
+	if body == nil {
+		return nil, nil
+	}
+	defer C.zentrale_free(body)
+	data := C.GoString(body)
+	if len(data) == 0 || data[0] != '{' {
+		return nil, errors.New(data)
+	}
+	var next domain.Goal
+	if err := json.Unmarshal([]byte(data), &next); err != nil {
 		return nil, err
 	}
+	return &next, nil
+}
 
-	known := map[string]bool{}
-	for _, id := range goal.SourceInputIDs {
-		known[id] = true
+func (engine *Engine) goalInputWrites(agentID string, inputIDs []string) ([]datastore.ResourceWrite, error) {
+	current, err := engine.CurrentGoal(agentID)
+	if err != nil || current == nil {
+		return nil, err
 	}
-
-	for _, id := range inputIDs {
-		if !known[id] {
-			goal.SourceInputIDs = append(goal.SourceInputIDs, id)
-		}
+	next, err := changeGoal(current, "input", inputIDs)
+	if err != nil || next == nil {
+		return nil, err
 	}
-
-	goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
-	goal.Blocker, goal.BlockedAttempts = "", 0
-	goal.Revision++
-	goal.UpdatedAt = time.Now().UTC()
-
-	return goalWrites(*goal), nil
+	return goalWrites(*next), nil
 }
 
 // User-only cancellation preserves the goal and all evidence for inspection.
@@ -65,30 +86,13 @@ func (engine *Engine) CancelGoal(agentID, goalID string) error {
 		return err
 	}
 
-	if goal == nil || goal.ID != goalID {
-		return errors.New("goal changed; reload before cancelling it")
+	if goal == nil || goalID == "" {
+		return errors.New("goal changed; reload before acting")
 	}
-
-	if goal.Status == "cancelled" {
-		return nil
+	goal, err = changeGoal(goal, "cancel", map[string]any{"expected": goalID, "running": engine.AgentWorkerActive(agentID)})
+	if err != nil || goal == nil {
+		return err
 	}
-
-	if goal.Status == "complete" {
-		return errors.New("a completed goal cannot be cancelled")
-	}
-
-	engine.mu.Lock()
-	running := engine.running[agentID] != nil
-	engine.mu.Unlock()
-
-	if running {
-		return errors.New("pause the agent before cancelling its goal")
-	}
-
-	goal.Status, goal.Reason = "cancelled", "Cancelled by the user"
-	goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
-	goal.Revision++
-	goal.UpdatedAt = time.Now().UTC()
 	writes := goalWrites(*goal)
 	var record domain.Agent
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {

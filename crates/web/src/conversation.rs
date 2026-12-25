@@ -120,6 +120,7 @@ pub struct Conversation {
     pub archived: bool,
     pub workspace_name: String,
     pub questions: Vec<Question>,
+    pub jobs: Vec<serde_json::Value>,
     pub agent_inputs: Vec<Instruction>,
 }
 
@@ -241,6 +242,10 @@ pub struct Goal {
     pub id: String,
     pub objective: String,
     pub status: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub evidence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -284,6 +289,10 @@ pub struct Frame {
 }
 
 impl Conversation {
+    pub fn can_write(&self) -> bool {
+        !self.archived && matches!(self.permission.as_str(), "owner" | "editor")
+    }
+
     // The API orders pages newest first by its database cursor, including
     // imported rows with timezone offsets. Only reverse at display time.
     pub fn replace_recent(&mut self, mut fresh: Self) {
@@ -359,11 +368,17 @@ mod tests {
         assert_eq!(index.chats[0].id, "a");
         assert_eq!(index.chats[0].status, "running");
         let chat:Conversation=serde_json::from_str(r#"{"agent":{"id":"a","name":"Demo"},"messages":[{"id":"m","role":"user","content":"one"}],"agentRunState":{"phase":"retrying_turn"}}"#).unwrap();
-        assert_eq!(chat.agent_run_state.unwrap().phase, "retrying_turn");
+        assert_eq!(
+            chat.agent_run_state.as_ref().unwrap().phase,
+            "retrying_turn"
+        );
         assert!(chat.goal.is_none());
-        let project:Conversation=serde_json::from_str(r#"{"agent":{"id":"b"},"messages":[{"id":"n","role":"user","content":"one"}],"goal":{"id":"g","status":"active","objective":"Demo"}}"#).unwrap();
+        assert!(!chat.can_write());
+        let project:Conversation=serde_json::from_str(r#"{"agent":{"id":"b"},"messages":[{"id":"n","role":"user","content":"one"}],"goal":{"id":"g","status":"active","objective":"Demo","reason":"One","evidence":"Two"}}"#).unwrap();
         let goal = project.goal.unwrap();
         assert_eq!(goal.id, "g");
+        assert_eq!(goal.reason.as_deref(), Some("One"));
+        assert_eq!(goal.evidence.as_deref(), Some("Two"));
         assert_eq!(
             (goal.objective.as_str(), goal.status.as_str()),
             ("Demo", "active")

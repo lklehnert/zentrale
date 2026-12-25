@@ -134,7 +134,7 @@ func (engine *Engine) wakeAcceptedInput(record domain.Agent, input domain.AgentI
 		return
 	}
 	if !active {
-		if err := engine.resumeBlockedInputs(record, false); err != nil {
+		if err := engine.resumeBlockedInputs(record, false, ""); err != nil {
 			engine.setRunState(agentID, "error", err)
 			return
 		}
@@ -326,6 +326,10 @@ func (engine *Engine) CancelInput(agentID, id string) error {
 }
 
 func (engine *Engine) ResumeInputs(agentID string) error {
+	return engine.ResumeAgent(agentID, "")
+}
+
+func (engine *Engine) ResumeAgent(agentID, expectedGoal string) error {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
 	if engine.agentRemoving(agentID) {
@@ -334,14 +338,6 @@ func (engine *Engine) ResumeInputs(agentID string) error {
 	var record domain.Agent
 	if err := engine.Store.Load("agent", agentID, &record); err != nil {
 		return err
-	}
-	return engine.resumeInputsLocked(record)
-}
-
-func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
-	agentID := record.ID
-	if engine.agentRemoving(agentID) {
-		return errAgentRemoving
 	}
 	if record.Role != "main" || record.ParentID != "" {
 		return errors.New("this agent is retained as chat history")
@@ -353,7 +349,7 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	if err := engine.projectEnvironmentAvailable(record.ProjectID); err != nil {
 		return err
 	}
-	if err := engine.resumeBlockedInputs(record, true); err != nil {
+	if err := engine.resumeBlockedInputs(record, true, expectedGoal); err != nil {
 		return err
 	}
 
@@ -364,7 +360,7 @@ func (engine *Engine) resumeInputsLocked(record domain.Agent) error {
 	return engine.startOrWakeAgent(record)
 }
 
-func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool) error {
+func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool, expectedGoal string) error {
 	agentID := record.ID
 	inputs, err := engine.Store.AgentInputs(agentID)
 	if err != nil {
@@ -379,15 +375,16 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool
 	if err != nil {
 		return err
 	}
-	goalChanged := goal != nil && (goal.Status == "paused" || goal.Status == "blocked")
-	if goalChanged {
-		goal.CodexResumeRequested = strings.HasPrefix(goal.ID, codexGoalIDPrefix)
-		goal.Status = "active"
-		goal.RequestedStatus, goal.RequestReason, goal.RequestedBlocker = "", "", ""
-		goal.Blocker, goal.BlockedAttempts = "", 0
-		goal.Revision++
-		goal.UpdatedAt = time.Now().UTC()
-		writes = append(writes, goalWrites(*goal)...)
+	var changed *domain.Goal
+	if goal != nil || expectedGoal != "" {
+		changed, err = changeGoal(goal, "resume", map[string]string{"expected": expectedGoal})
+		if err != nil {
+			return err
+		}
+		if changed != nil {
+			goal = changed
+			writes = append(writes, goalWrites(*goal)...)
+		}
 	}
 	if manualResume && len(inputs) == 0 && !engine.AgentWorkerActive(agentID) &&
 		(record.Status == "interrupted" || goal != nil && goal.Status == "active") {
@@ -399,7 +396,7 @@ func (engine *Engine) resumeBlockedInputs(record domain.Agent, manualResume bool
 		return err
 	}
 
-	if goalChanged {
+	if changed != nil {
 		engine.Emit("goal", agentID, nil)
 	}
 

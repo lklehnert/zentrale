@@ -157,6 +157,14 @@ func TestMultiuserHTTPAccess(t *testing.T) {
 		}
 	}
 	checkGoal("active")
+	for _, field := range []string{"stopAgent", "resumeInputs"} {
+		reject(&bob, `mutation($id:String!){`+field+`(agentId:$id,goalId:"previous")}`, variables)
+		checkGoal("active")
+	}
+	const pause = `mutation($id:String!){stopAgent(agentId:$id,goalId:"goal")}`
+	reject(admin, pause, variables)
+	requireData(t, bob.query(t, pause, variables))
+	checkGoal("paused")
 	requireData(t, bob.query(t, cancel, variables))
 	checkGoal("cancelled")
 	reject(&bob, `mutation($id:String!){createConversation(workspaceId:$id,name:"Child"){id}}`, variables)

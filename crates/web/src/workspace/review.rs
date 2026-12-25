@@ -16,8 +16,8 @@ impl Workspace {
         if let Some(a) = &self.chat.agent {
             open(
                 &a.id,
-                !a.project_id.is_empty() && self.can_write(),
-                self.can_write() && a.role == "main",
+                !a.project_id.is_empty() && self.chat.can_write(),
+                self.chat.can_write() && a.role == "main",
                 false,
             );
         }

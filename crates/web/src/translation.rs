@@ -6,6 +6,13 @@ static ENGLISH: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("locale/en.json")).expect("English messages")
 });
 
+pub fn german_error(message: &str) -> &str {
+    static ERRORS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("locale/de-errors.json")).expect("German diagnostics")
+    });
+    ERRORS.get(message).map(String::as_str).unwrap_or(message)
+}
+
 pub fn english(key: &'static str) -> &'static str {
     lookup(key).unwrap_or(key)
 }
@@ -32,6 +39,7 @@ mod tests {
     fn translations_preserve_fallback_and_substitutions() {
         assert_eq!(english("Unterhaltungen"), "Conversations");
         assert_eq!(english("unknown"), "unknown");
+        assert_eq!(german_error("Paused by the user"), "Vom Nutzer pausiert");
         assert_eq!(fill("{} · {}", &[&"A {} B", &42]), "A {} B · 42");
         for (key, value) in ENGLISH.iter() {
             assert_eq!(

@@ -87,14 +87,9 @@ pub(crate) fn show(root: &Element, data: &Value, view: View, portals: bool) {
             let status = record.map_or("", |a| text(a, "status"));
             state(
                 match status {
-                    "complete" => tr("Ziel erreicht"),
-                    "continue" => tr("Weitere Arbeit nötig"),
-                    "blocked" => tr("Blockiert"),
-                    "paused" => tr("Pausiert"),
-                    "superseded" => tr("Durch neue Anweisung überholt"),
                     "" if pending => tr("Wird geprüft"),
                     "" => tr("Keine Abschlussprüfung erfasst"),
-                    s => s,
+                    s => zentrale_transcript::activity::value_label(s, view.english),
                 },
                 if status == "complete" { "positive" } else { "" },
             );

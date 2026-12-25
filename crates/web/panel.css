@@ -334,3 +334,48 @@ mark[data-line]:empty { display:inline-block; width:.5em; height:1em; }
 .settings-row button small { margin-inline-start:auto; }
 .settings-overview button:hover { background:var(--accent-soft,#3b91832e); }
 #panel .preview:has(.settings-overview) { overflow:auto; }
+
+.task-recap {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+.task-recap section {
+  display: grid;
+  gap: 8px;
+  border-bottom: 1px solid #87978b55;
+  padding-bottom: 12px;
+}
+.task-recap p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.task-recap div > p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.task-recap h3 {
+  font-weight: 600;
+}
+.task-recap fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: none;
+  padding: 0;
+}
+.task-recap fieldset button {
+  background: #87978b24;
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.task-recap div > button {
+  text-decoration: underline;
+}
+.task-recap output:empty, .task-recap fieldset:empty {
+  display: none;
+}

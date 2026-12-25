@@ -241,6 +241,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   include personal providers and read only two totals for the account.
   The native engine uses the same cache prices for reservations and estimates.
   Long writes are already included in the write count.
+  Use /status in regular chats to see the goal, its evidence, the latest
+  result, an outstanding question and the last test run. Both interfaces
+  read the same conversation snapshot. The Rust goal handler checks the
+  selected goal ID under the conversation lock before pausing, resuming
+  or discarding it. A restored native thread inherits the ordered input
+  references only when it resumes the same active objective.
   Regular chats also offer /jobs and /usage for request costs,
   token accounting, cache coverage and per-attempt diagnostics. Both clients use the Rust Markdown parser in `crates/transcript`.
   A shared Rust document renderer builds headings, tables, footnotes and

@@ -2,15 +2,12 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lklehnert/zentrale/codexproxy"
-	"github.com/lklehnert/zentrale/domain"
 )
 
 type codexGoal struct {
@@ -22,11 +19,6 @@ type codexGoal struct {
 const codexGoalIDPrefix = "codex-goal:"
 
 func codexGoalPrefix(threadID string) string { return codexGoalIDPrefix + threadID + ":" }
-
-func (goal codexGoal) id(threadID string) string {
-	digest := sha256.Sum256([]byte(goal.Objective))
-	return fmt.Sprintf("%s%d:%x", codexGoalPrefix(threadID), goal.CreatedAt, digest[:8])
-}
 
 // Keep the native goal dormant until the explicit turn owns the thread.
 // Otherwise thread/resume and turn/start can each start a provider request.
@@ -125,24 +117,13 @@ func (turn *codexTurnProjection) projectGoal(native codexGoal) error {
 	if err != nil {
 		return err
 	}
-	id := native.id(turn.threadID)
-	if goal == nil || goal.ID != id {
-		sources := turn.inputIDs
-		if goal != nil && goal.Status == "active" && goal.Objective == native.Objective {
-			sources = goal.SourceInputIDs
-		}
-		goal = &domain.Goal{
-			ID: id, AgentID: agentID, Origin: "agent",
-			CreatedAt: time.Unix(native.CreatedAt, 0).UTC(), SourceInputIDs: sources,
-		}
-	} else if goal.Status == "cancelled" ||
-		(goal.Status == native.Status && goal.Objective == native.Objective && !goal.CodexResumeRequested) {
-		return nil
+	goal, err = changeGoal(goal, "native", map[string]any{
+		"id": native.id(turn.threadID), "agent": agentID, "status": native.Status, "objective": native.Objective,
+		"sources": turn.inputIDs, "createdAt": time.Unix(native.CreatedAt, 0).UTC(),
+	})
+	if err != nil || goal == nil {
+		return err
 	}
-	goal.Objective, goal.Status, goal.Reason = native.Objective, native.Status, ""
-	goal.CodexResumeRequested = false
-	goal.Revision++
-	goal.UpdatedAt = time.Now().UTC()
 	if err := engine.Store.SaveResources(goalWrites(*goal)); err != nil {
 		return err
 	}

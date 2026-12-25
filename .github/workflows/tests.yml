@@ -304,6 +304,8 @@ jobs:
           # decision, denying it a fraction of a millisecond after the request.
           def add(kind, id, parent, **fields):
               db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)", (kind,id,parent,json.dumps(dict(id=id,**fields))))
+          goal = dict(id="codex-goal:thread:1:legacy",agentId="legacy-chat",objective="Verify imported output",status="paused",reason="Paused before migration",evidence="First run succeeded")
+          db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES ('goal','legacy-chat','legacy-chat',?)", (json.dumps(goal),))
           add("project","audit-history","",name="Protokolle",ownerId="initial-admin")
           add("agent","original","audit-history",role="main",projectId="audit-history",approverId="reviewer")
           add("agent","reviewer","audit-history",role="approver",projectId="audit-history",parentId="original")

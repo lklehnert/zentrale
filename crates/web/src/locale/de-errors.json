@@ -66,7 +66,7 @@
   "goal audit did not identify remaining work": "Der Auto-Approver hat die noch offene Arbeit nicht benannt.",
   "goal audit did not provide blocker evidence": "Der Auto-Approver hat keine ausreichenden Blockadebelege geliefert.",
   "goal audit did not provide completion or pause evidence": "Der Auto-Approver hat keine Belege für den Abschluss oder die angeforderte Pause geliefert.",
-  "goal changed; reload before cancelling it": "Das Ziel hat sich geändert. Vor dem Verwerfen neu laden.",
+  "goal changed; reload before acting": "Das Ziel hat sich geändert. Bitte prüfe den aktuellen Stand.",
   "interrupted": "Unterbrochen",
   "invalid completed provider response": "Der Anbieter hat keinen gültigen Antwortabschluss gesendet. Erneut versuchen.",
   "invalid password": "Falsches Passwort. Erneut versuchen.",

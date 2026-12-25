@@ -340,6 +340,18 @@ try {
     await expect.poll(() => sideClosed).toBe(1);
     await expect(composer).toHaveValue("Entwurf");
     await page.setViewportSize(dimensions);
+    await composer.fill("/status");
+    await composer.press("Enter");
+    const goal = page.getByRole("region", { name: "Zielstatus" });
+    await expect(goal).toContainText("Verify imported output");
+    await expect(goal).toContainText("First run succeeded");
+    await expect(
+      goal.getByRole("button", { name: "Ziel fortsetzen" }),
+    ).toBeVisible();
+    await goal.getByRole("button", { name: "Ziel verwerfen" }).click();
+    await expect(goal).toContainText("Verworfen");
+    await expect(goal.getByRole("button")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await composer.fill("/usage");
     await composer.press("Enter");
     await expect(page.getByRole("dialog")).toContainText("Letzte Modellrunden");

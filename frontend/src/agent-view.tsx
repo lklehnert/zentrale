@@ -25,7 +25,6 @@ import { useRoute } from "./navigation";
 import { LiveAssistantResponse } from "./live-assistant-response";
 import { AgentComposer } from "./agent-composer";
 import { useStableValue } from "./stable-data";
-import { AgentGoal } from "./agent-goal";
 import { goalStatusLabels } from "./goal-format";
 import { Icon } from "./icons";
 import { loadRust } from "./rust";
@@ -198,7 +197,9 @@ export function AgentView({
     ? t(goalStatusLabels[goalStatus] ?? goalStatus)
     : t("Kein Codex-Ziel");
   const goalShortcutLabel = `${t("Zielstatus")} · ${goalLabel}`;
-  const goalShortcut = project && current.role === "main" && (
+  const showStatus =
+    current.role === "main" || (current.role === "subagent" && !!goal);
+  const goalShortcut = current.role === "main" && (
     <Button
       isIconOnly
       variant="ghost"
@@ -231,10 +232,7 @@ export function AgentView({
     label: t("Kontextfenster"),
     onAction: () => setChatDialog("context"),
   });
-  if (
-    project &&
-    (current.role === "main" || (current.role === "subagent" && data.goal))
-  ) {
+  if (showStatus) {
     conversationActions.unshift({
       id: "recap",
       label: t("Aktueller Stand"),
@@ -262,6 +260,12 @@ export function AgentView({
   }
   const commands = useMemo(() => {
     const entries: PaletteCommand[] = [];
+    if (showStatus)
+      entries.push({
+        id: "recap",
+        label: t("Aktueller Stand"),
+        run: () => setChatDialog("recap"),
+      });
     if (canReview)
       entries.push({
         id: "changes",
@@ -282,6 +286,7 @@ export function AgentView({
       });
     return entries;
   }, [
+    showStatus,
     canReview,
     questionId,
     project?.id,
@@ -449,40 +454,21 @@ export function AgentView({
           <TaskSources sources={current.taskSources} />
         </div>
       ) : null}
-      {project &&
-        (current.role === "main" ||
-          (current.role === "subagent" && data.goal)) && (
-          <TaskRecap
-            key={`${user?.id ?? ""}:${agentId}`}
-            open={chatDialog === "recap"}
-            onClose={() => setChatDialog(null)}
-            data={data}
-            messages={visibleMessages}
-            userId={user?.id}
-            onJob={(id) => {
-              setChatDialog(null);
-              setRecapJobId(id);
-            }}
-            goal={
-              goal ? (
-                <AgentGoal
-                  embedded
-                  readOnly={readOnly}
-                  goal={goal}
-                  saved={!codexGoal}
-                  working={current.status === "running"}
-                  reviewing={reviewingGoal}
-                  allowDiscard={current.role === "main"}
-                  allowResume={!policyBlocked}
-                />
-              ) : (
-                <p className="mb-4 text-sm text-muted">
-                  {t("Noch kein Ziel gesetzt")}
-                </p>
-              )
-            }
-          />
-        )}
+      {showStatus && (
+        <TaskRecap
+          key={`${user?.id ?? ""}:${agentId}`}
+          open={chatDialog === "recap"}
+          onClose={() => setChatDialog(null)}
+          data={data}
+          messages={visibleMessages}
+          userId={user?.id}
+          onJob={(id) => {
+            setChatDialog(null);
+            setRecapJobId(id);
+          }}
+          readOnly={readOnly}
+        />
+      )}
       {canReview && review && (
         <RustDialog
           key={`review:${agentId}`}

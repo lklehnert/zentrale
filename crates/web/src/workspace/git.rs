@@ -73,7 +73,7 @@ impl Workspace {
         self.chat
             .agent
             .as_ref()
-            .filter(|a| a.project_id.is_empty() && self.can_write())
+            .filter(|a| a.project_id.is_empty() && self.chat.can_write())
             .map(|a| Target::Chat(a.id.clone()))
     }
     pub(super) fn add_repository(&mut self) {

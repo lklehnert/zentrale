@@ -222,9 +222,17 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 		return true, server.Engine.CancelInput(params.Args["agentId"].(string), params.Args["id"].(string))
 	})
 
-	simple("resumeInputs", strArg("agentId"), func(params graphql.ResolveParams) (any, error) {
-		return true, server.Engine.ResumeInputs(params.Args["agentId"].(string))
-	})
+	for field, control := range map[string]func(string, string) error{
+		"resumeInputs": server.Engine.ResumeAgent,
+		"stopAgent":    server.Engine.PauseAgent,
+	} {
+		args := strArg("agentId")
+		args["goalId"] = &graphql.ArgumentConfig{Type: graphql.String}
+		simple(field, args, func(params graphql.ResolveParams) (any, error) {
+			expected, _ := params.Args["goalId"].(string)
+			return true, control(params.Args["agentId"].(string), expected)
+		})
+	}
 
 	simple("cancelGoal", strArg("agentId", "goalId"), func(params graphql.ResolveParams) (any, error) {
 		if err := userInputTarget(params.Args["agentId"].(string)); err != nil {
@@ -235,10 +243,6 @@ func (builder *schemaBuilder) mutations() graphql.Fields {
 
 	simple("stopJob", strArg("id"), func(params graphql.ResolveParams) (any, error) {
 		return true, server.Engine.StopJob(params.Args["id"].(string))
-	})
-
-	simple("stopAgent", strArg("agentId"), func(params graphql.ResolveParams) (any, error) {
-		return true, server.Engine.Stop(params.Args["agentId"].(string))
 	})
 
 	simple("renameAgent", strArg("agentId", "name"), func(params graphql.ResolveParams) (any, error) {

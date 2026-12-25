@@ -8,6 +8,7 @@ mod editor;
 mod export;
 mod files;
 mod git;
+mod goals;
 mod huggingface;
 mod keys;
 mod legacy;
@@ -59,7 +60,8 @@ const CHAT: &str = transcript!(
       conversationModels { main { modelId reasoningLevel providerKind } }
       agentRunState { phase }
       messages ",
-    "goal { id objective status }
+    "goal { id objective status reason evidence }
+      jobs { id status command startedAt }
       questions { id title options mode status }
       agentInputs { id text status deliveredAt attachments {id name} }
     }}"
@@ -70,8 +72,10 @@ const ANSWER: &str = "mutation($id:String!,$text:String!,$status:String!){
 const SUBMIT: &str =
     "mutation($agentId:String!,$id:String!,$text:String!,$mode:String!,$attachmentIds:[String!]){
     submitInput(agentId:$agentId,id:$id,text:$text,mode:$mode,attachmentIds:$attachmentIds){id}}";
-const STOP: &str = "mutation($agentId:String!){stopAgent(agentId:$agentId)}";
-const RESUME: &str = "mutation($agentId:String!){resumeInputs(agentId:$agentId)}";
+const STOP: &str =
+    "mutation($agentId:String!,$goalId:String){stopAgent(agentId:$agentId,goalId:$goalId)}";
+const RESUME: &str =
+    "mutation($agentId:String!,$goalId:String){resumeInputs(agentId:$agentId,goalId:$goalId)}";
 
 type Tone = (u32, u32);
 fn color(tone: Tone) -> gpui::Rgba {
@@ -98,6 +102,7 @@ struct Workspace {
     route: Route,
     index: Index,
     chat: Conversation,
+    visit: Option<goals::Visit>,
     side: Option<side::SideChat>,
     side_scroll: ScrollHandle,
     private: Option<private_chat::PrivateChat>,
@@ -152,6 +157,7 @@ impl Workspace {
                 self.generation += 1;
                 self.route = Route::parse(&location());
                 self.chat = Conversation::default();
+                self.visit = None;
                 self.replying = None;
                 self.error = None;
                 self.menu = false;
@@ -194,6 +200,7 @@ impl Workspace {
                             if !index {
                                 self.close_side();
                                 self.chat = Conversation::default();
+                                self.refresh_status();
                             }
                             return Err(message.to_owned().into());
                         }
@@ -223,10 +230,11 @@ impl Workspace {
                         let opening = self.chat.agent.is_none()
                             && chat.agent.as_ref().is_some_and(|a| a.role == "approver");
                         self.chat.replace_recent(chat);
+                        self.refresh_status();
                         if opening {
                             self.review_history();
                         }
-                        if !self.can_write() {
+                        if !self.chat.can_write() {
                             self.close_side();
                         }
                     }
@@ -251,6 +259,7 @@ impl Workspace {
                 let count = page.messages.len();
                 if self.chat.append_page(&before, page.messages) && count > 0 {
                     self.scroll.scroll_to_top_of_item(count.saturating_sub(1));
+                    self.refresh_status();
                 }
             }
             Event::Submit(queue) => self.compose(queue),
@@ -727,7 +736,7 @@ impl Render for Workspace {
             .or_else(|| agent.map(|a| a.id.as_str()))
             .unwrap_or("");
         let archived = chat.archived;
-        let writable = self.can_write() && agent.is_some_and(|a| a.role == "main");
+        let writable = self.chat.can_write() && agent.is_some_and(|a| a.role == "main");
         let reply = chat
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
@@ -861,6 +870,9 @@ impl Render for Workspace {
         if let Some(goal) = &chat.goal {
             area = area.child(
                 div()
+                    .id("goal")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, _| this.status()))
                     .px_5()
                     .py_3()
                     .bg(color(TINT))
@@ -870,7 +882,7 @@ impl Render for Workspace {
                     .child(format!(
                         "{} · {}   {}",
                         tr("Ziel"),
-                        goal.status,
+                        goals::label(goal, chat),
                         goal.objective
                     )),
             );
@@ -1017,8 +1029,8 @@ impl Render for Workspace {
                 "goal" => {
                     if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
                         row = row.child(message(
-                            &format!("{} · {}", tr("Ziel"), goal.status),
-                            &goal.objective,
+                            &format!("{} · {}", tr("Ziel"), goals::status(&goal.status)),
+                            &goals::summary(&goal),
                             false,
                         ));
                     }

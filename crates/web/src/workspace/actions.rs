@@ -25,10 +25,6 @@ pub(super) fn inspect(title: &str, body: &str) {
 }
 
 impl Workspace {
-    pub(super) fn can_write(&self) -> bool {
-        !self.chat.archived && matches!(self.chat.permission.as_str(), "owner" | "editor")
-    }
-
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut bar = div()
             .id("conversation-actions")
@@ -46,6 +42,9 @@ impl Workspace {
                 .child(button(tr("Aufträge"), false, cx, Self::jobs))
                 .child(button(tr("Verbrauch"), false, cx, Self::usage))
                 .child(button(tr("Als HTML exportieren"), false, cx, Self::export));
+            if self.has_status() {
+                bar = bar.child(button(tr("Aktueller Stand"), false, cx, Self::status));
+            }
             if !agent.approver_id.is_empty() && agent.role == "main" {
                 let id = agent.approver_id.clone();
                 bar = bar.child(button(tr("Freigabeprüfungen"), false, cx, move |_| {
@@ -64,7 +63,7 @@ impl Workspace {
             {
                 bar = bar.child(button(tr("Git-Änderungen"), false, cx, Self::review));
             }
-            if self.can_write() && agent.role == "main" {
+            if self.chat.can_write() && agent.role == "main" {
                 bar = bar
                     .child(button(tr("Umbenennen"), false, cx, Self::rename))
                     .child(button(tr("Modell"), false, cx, |this| this.model("main")));
@@ -82,16 +81,6 @@ impl Workspace {
                 } else {
                     bar = bar.child(button(tr("Prüfmodell"), false, cx, |this| {
                         this.model("approver")
-                    }));
-                }
-                if let Some(goal) = &self.chat.goal
-                    && !matches!(goal.status.as_str(), "cancelled" | "complete")
-                    && agent.status != "running"
-                {
-                    let args = json!({"agentId":agent.id,"goalId":goal.id});
-                    let objective = goal.objective.clone();
-                    bar=bar.child(button(tr("Ziel abbrechen"),false,cx,move|_|{
-                        Form::new(tr("Ziel abbrechen?"),tr("Ziel abbrechen"),"mutation($agentId:String!,$goalId:String!){cancelGoal(agentId:$agentId,goalId:$goalId)}",args.clone()).note(&objective).save()
                     }));
                 }
                 bar = bar.child(button(tr("Löschen"), false, cx, Self::remove_conversation));
@@ -224,34 +213,36 @@ impl Workspace {
                 });
                 Form::new(tr("Aufträge"), "Details", "", json!({}))
                     .select("id", tr("Auftrag"), opts, &Value::Null)
-                    .show(|args| {
-                        load(
-                            "query($id:String!){job(id:$id){id status command output error}}",
-                            args,
-                            |info| {
-                                let job = &info["job"];
-                                let summary = ["command", "output", "error"]
-                                    .iter()
-                                    .map(|k| text(job, k))
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
-                                if matches!(text(job, "status"), "running" | "pending") {
-                                    Form::new(
-                                        tr("Auftrag"),
-                                        tr("Auftrag stoppen"),
-                                        "mutation($id:String!){stopJob(id:$id)}",
-                                        json!({"id":job["id"]}),
-                                    )
-                                    .note(&summary)
-                                    .save()
-                                } else {
-                                    inspect(text(job, "status"), &summary)
-                                }
-                            },
-                        );
-                    });
+                    .show(Self::job);
             },
         )
+    }
+
+    pub(super) fn job(args: Value) {
+        load(
+            "query($id:String!){job(id:$id){id status command output error}}",
+            args,
+            |info| {
+                let job = &info["job"];
+                let summary = ["command", "output", "error"]
+                    .iter()
+                    .map(|k| text(job, k))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if matches!(text(job, "status"), "running" | "pending") {
+                    Form::new(
+                        tr("Auftrag"),
+                        tr("Auftrag stoppen"),
+                        "mutation($id:String!){stopJob(id:$id)}",
+                        json!({"id":job["id"]}),
+                    )
+                    .note(&summary)
+                    .save()
+                } else {
+                    inspect(text(job, "status"), &summary)
+                }
+            },
+        );
     }
 
     pub(super) fn identity(&mut self) {
