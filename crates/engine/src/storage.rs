@@ -151,6 +151,7 @@ pub fn schema() -> Value {
         "sources":sources(), "validate":include_str!("validate.sql"),
         "seed":include_str!("seed.sql"),
         "choice":include_str!("choice.sql"),
+        "memoryReceipt":include_str!("memory_receipt.sql"),
         "access":include_str!("access.sql"),
         "header":include_str!("header.sql"),
         "environment":include_str!("environment.sql"),

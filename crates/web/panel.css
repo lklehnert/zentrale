@@ -127,3 +127,25 @@ html.dark #panel #problem { color: #ffafac; }
 #panel [hidden] { display: none; }
 #panel .document { display: flex; align-items: center; gap: .75rem; margin-block: .6rem; }
 #panel .document a { flex: 1; overflow-wrap: anywhere; text-decoration: underline; }
+
+#panel article {
+  margin-block: 1rem;
+  padding-block: .75rem;
+  border-top: 1px solid #80968b66;
+}
+#panel article p { white-space: pre-wrap; user-select: text; margin-block: .75rem; }
+#panel article button + button { margin-inline-start: .5rem; }
+#panel button[role="switch"]::after {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: .6rem;
+  width: 1.65rem;
+  height: 1rem;
+  border-radius: 1rem;
+  background: radial-gradient(circle at .5rem, white .33rem, transparent .37rem) #63736f;
+  border: 1px solid #fff9;
+}
+#panel button[aria-checked="true"]::after {
+  background: radial-gradient(circle at 1.15rem, #006854 .33rem, transparent .37rem) #c1fae1;
+}

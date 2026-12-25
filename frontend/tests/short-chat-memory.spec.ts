@@ -19,16 +19,18 @@ test("short chat memories can be enabled, edited, disabled and removed", async (
   }
 
   await page.goto("/#/settings/chat");
-  const memory = page.getByRole("region", {
-    name: "Erinnerungen für Kurzchats",
+  await page.getByRole("button", { name: "Erinnerungen", exact: true }).click();
+  const memory = page.getByRole("dialog", {
+    name: "Erinnerungen",
+    exact: true,
   });
   const enabled = memory.getByRole("switch", {
     name: "Erinnerungen verwenden",
   });
   await expect(enabled).toBeChecked();
-  await memory.getByText("Erinnerungen verwenden", { exact: true }).click();
+  await enabled.click();
   await expect(enabled).not.toBeChecked();
-  await memory.getByText("Erinnerungen verwenden", { exact: true }).click();
+  await enabled.click();
   await expect(enabled).toBeChecked();
 
   const initial = "Zusammenfassungen beginnen mit einer kurzen Liste.";
@@ -45,7 +47,7 @@ test("short chat memories can be enabled, edited, disabled and removed", async (
   await edit.getByRole("button", { name: "Speichern" }).click();
   await expect(memory.getByText(updated)).toBeVisible();
 
-  await memory.getByText("Erinnerungen verwenden", { exact: true }).click();
+  await enabled.click();
   await expect(enabled).not.toBeChecked();
   await expect(memory.getByText(updated)).toBeVisible();
   await memory.getByRole("button", { name: "Löschen" }).click();

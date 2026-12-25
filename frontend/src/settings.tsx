@@ -16,7 +16,7 @@ import { AccountSettings } from "./account-settings";
 import { FileShareSettings } from "./file-share-settings";
 import { ShortChatEmailSettings } from "./short-chat-email-settings";
 import { ShortChatSettings } from "./short-chat-settings";
-import { ShortChatMemorySettings } from "./short-chat-memory";
+import { SettingsButton } from "./rust-dialog";
 
 type SettingsSection = { id: string; label: string; content: ReactNode };
 
@@ -93,7 +93,11 @@ export function Settings({ admin }: { admin: boolean }) {
         </>
       ),
     },
-    { id: "chat", label: "Chat", content: <ShortChatMemorySettings /> },
+    {
+      id: "chat",
+      label: "Chat",
+      content: <SettingsButton mode="memory" label={t("Erinnerungen")} />,
+    },
   ];
   if (admin)
     sections.splice(2, 0, {

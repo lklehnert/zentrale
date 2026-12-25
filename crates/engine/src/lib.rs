@@ -22,6 +22,8 @@ mod inference;
 mod instructions;
 #[cfg(not(target_arch = "wasm32"))]
 mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
+mod memory;
 pub mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod outbound;

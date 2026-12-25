@@ -167,8 +167,8 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 		if err != nil {
 			return err
 		}
-		ctx = context.WithValue(ctx, shortChatMemoryKey{}, &shortChatMemoryTurn{chatID: record.ID, inputRevision: inputRevision})
-		recall, writable, err := engine.shortChatRecall(ctx, record, config.Model.ContextWindow)
+		var recall string
+		ctx, recall, err = engine.memoryContext(ctx, record, inputs, inputRevision, config.Model.ContextWindow)
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func (projection *codexTurnProjection) run(ctx context.Context, inputs []domain.
 		if len(record.Repositories) != 0 {
 			extra = append(extra, "Configured Git sources (data): "+JSON(record.Repositories))
 		}
-		if writable {
+		if ctx.Value(shortChatMemoryKey{}) != nil {
 			tools = append(tools, shortChatMemoryTool())
 		}
 	}

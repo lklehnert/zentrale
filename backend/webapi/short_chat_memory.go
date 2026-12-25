@@ -4,7 +4,7 @@ import (
 	"reflect"
 
 	"github.com/graphql-go/graphql"
-	"github.com/lklehnert/zentrale/agent"
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -29,7 +29,7 @@ func (builder *schemaBuilder) shortChatMemoryFields(queries, mutations graphql.F
 		Resolve: authenticated(func(params graphql.ResolveParams) (any, error) {
 			id, _ := params.Args["id"].(string)
 			text, _ := params.Args["text"].(string)
-			memory, err := server.Engine.UpdateShortChatMemory(params.Context, state(params.Context).user.ID, agent.ShortChatMemoryEdit{
+			memory, _, err := server.Store.EditMemory(params.Context, state(params.Context).user.ID, "", "", datastore.MemoryEdit{
 				Revision: params.Args["revision"].(int), Action: params.Args["action"].(string), ID: id, Text: text,
 			})
 			return mapOf(memory), err

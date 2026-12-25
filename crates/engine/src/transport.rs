@@ -52,6 +52,50 @@ fn owned(s: &str) -> *mut c_char {
 }
 
 #[no_mangle]
+extern "C" fn zentrale_recall(entries: Text, window: usize) -> *mut c_char {
+    entries
+        .read()
+        .and_then(|data| crate::memory::recall(data, window))
+        .map_or(std::ptr::null_mut(), |s| owned(&s))
+}
+
+#[no_mangle]
+extern "C" fn zentrale_memory(
+    entries: Text,
+    enabled: bool,
+    action: Text,
+    id: Text,
+    text: Text,
+    agent: bool,
+    receipt: Text,
+    new_id: Text,
+    now: Text,
+) -> *mut c_char {
+    fn parse(s: &Text) -> Result<&str, &'static str> {
+        s.read().ok_or("invalid UTF-8")
+    }
+    let result = (|| {
+        crate::memory::edit(
+            parse(&entries)?,
+            enabled,
+            crate::memory::Edit {
+                action: parse(&action)?,
+                id: parse(&id)?,
+                text: parse(&text)?,
+                receipt: agent.then_some(parse(&receipt)?),
+                new_id: parse(&new_id)?,
+                now: parse(&now)?,
+            },
+        )
+    })();
+    owned(
+        &result
+            .unwrap_or_else(|error| serde_json::json!({"error":error}))
+            .to_string(),
+    )
+}
+
+#[no_mangle]
 extern "C" fn zentrale_session_ttl(oidc: bool) -> i64 {
     crate::session::lifetime(oidc)
 }

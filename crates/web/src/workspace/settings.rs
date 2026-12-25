@@ -68,57 +68,93 @@ impl Workspace {
     }
 }
 
-fn memory() {
+pub(super) fn memory() {
     load(
         "{shortChatMemory{enabled revision entries{id text pending}}}",
         json!({}),
         |data| {
             let state = &data["shortChatMemory"];
-            let revision = state["revision"].clone();
+            let Some(revision) = state["revision"].as_u64() else {
+                return Form::new(
+                    label("Erinnerungen", "Memories"),
+                    label("Schließen", "Close"),
+                    "",
+                    json!({}),
+                )
+                .error(label("Konto nicht verfügbar.", "Account unavailable."))
+                .save();
+            };
             let enabled = state["enabled"] == true;
-            let mut choices = vec![
-                (
-                    "Erinnerung hinzufügen".to_string(),
-                    json!({"action":"save"}),
-                ),
-                (
-                    if enabled {
-                        "Erinnerungen deaktivieren"
-                    } else {
-                        "Erinnerungen aktivieren"
-                    }
-                    .to_owned(),
-                    json!({"action":if enabled{"disable"}else{"enable"}}),
-                ),
-            ];
-            for entry in rows(state, "entries").iter().rev() {
-                let label = if entry["pending"] == true {
-                    "Vorschlag übernehmen"
-                } else {
-                    "Bearbeiten"
-                };
-                choices.push((
-                    format!("{label} · {}", text(entry, "text")),
-                    json!({"action":"save","id":entry["id"],"text":entry["text"]}),
-                ));
-                choices.push((
-                    format!("Entfernen · {}", text(entry, "text")),
-                    json!({"action":"delete","id":entry["id"],"text":entry["text"]}),
-                ));
+            let form=Form::new(label("Erinnerungen","Memories"),label("Erinnerungen verwenden","Use memories"),MEMORY,
+            json!({"revision":revision,"action":if enabled {"disable"}else{"enable"}}))
+            .note(label("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen.",
+            "Regular chats send active memories to the selected model. Suggestions need your approval. Private chats never use memories."))
+            .secondary(label("Erinnerung hinzufügen","Add memory"),move||edit_memory(revision,&Value::Null,false));
+
+            let entries = rows(state, "entries");
+            if entries.is_empty() {
+                forms::append(
+                    &form.controls,
+                    "p",
+                    label("Noch keine Erinnerungen.", "No memories yet."),
+                );
             }
-            Form::new("Erinnerungen","Weiter","",json!({})).note("Aktivierte Erinnerungen werden an das Chatmodell gesendet. Vorschläge benötigen deine Bestätigung.")
-            .choose("Aktion",choices,move|entry|{
-                let args=json!({"revision":revision,"action":entry["action"],"id":entry["id"]});
-                let content=text(&entry,"text");
-                match text(&entry,"action"){
-                    "save"=>Form::new("Erinnerung","Speichern",MEMORY,args).multiline("text","Text",content),
-                    "delete"=>Form::new("Erinnerung löschen?","Löschen",MEMORY,args).note(content),
-                    "disable"=>Form::new("Erinnerungen deaktivieren?","Deaktivieren",MEMORY,args),
-                    _=>Form::new("Erinnerungen aktivieren?","Aktivieren",MEMORY,args),
-                }.save()
-            });
+            for entry in entries.iter().rev() {
+                let row = forms::append(&form.controls, "article", "");
+                if entry["pending"] == true {
+                    forms::append(&row, "strong", label("Lernvorschlag", "Suggested lesson"));
+                }
+                forms::append(&row, "p", text(entry, "text"));
+                for (name, delete) in [
+                    (label("Bearbeiten", "Edit"), false),
+                    (label("Löschen", "Delete"), true),
+                ] {
+                    let item = entry.clone();
+                    Form::button(&row, name, move || {
+                        forms::close();
+                        edit_memory(revision, &item, delete)
+                    })
+                }
+            }
+            form.toggle(enabled, |_| memory());
         },
     )
+}
+
+fn edit_memory(revision: u64, entry: &Value, delete: bool) {
+    let args =
+        json!({"revision":revision,"action":if delete{"delete"}else{"save"},"id":entry["id"]});
+    let content = text(entry, "text");
+    let form = if delete {
+        Form::new(
+            label("Erinnerung löschen", "Delete memory"),
+            label("Löschen", "Delete"),
+            MEMORY,
+            args,
+        )
+        .note(content)
+    } else {
+        let title = if entry.is_null() {
+            label("Erinnerung hinzufügen", "Add memory")
+        } else {
+            label("Erinnerung bearbeiten", "Edit memory")
+        };
+        let action = if entry["pending"] == true {
+            label("Übernehmen", "Accept")
+        } else {
+            label("Speichern", "Save")
+        };
+        let form = Form::new(title, action, MEMORY, args).multiline(
+            "text",
+            label("Erinnerung", "Memory"),
+            content,
+        );
+        form.control::<web_sys::Element>("text")
+            .set_attribute("required", "")
+            .unwrap();
+        form
+    };
+    form.on_dismiss(memory).show(|_| memory())
 }
 
 fn users() {

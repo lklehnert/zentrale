@@ -1,3 +1,4 @@
+import { Button } from "@heroui/react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { useAPI } from "./api";
@@ -10,7 +11,7 @@ type Dialog =
   | { mode: "archive" | "share"; value: Project }
   | { mode: "user" | "grants"; value: User }
   | {
-      mode: "retention" | "prompt" | "knowledge" | "web" | "private";
+      mode: "memory" | "retention" | "prompt" | "knowledge" | "web" | "private";
       value?: never;
     };
 
@@ -64,5 +65,29 @@ export function RustDialog({
       </>,
       document.body,
     )
+  );
+}
+
+export function SettingsButton({
+  mode,
+  label,
+  disabled,
+}: {
+  disabled?: boolean;
+  mode: Extract<Dialog, { value?: never }>["mode"];
+  label: string;
+}) {
+  const [open, show] = useState(false);
+  return (
+    <>
+      <Button
+        isDisabled={disabled}
+        variant="secondary"
+        onPress={() => show(true)}
+      >
+        {label}
+      </Button>
+      {open && <RustDialog mode={mode} onClose={() => show(false)} />}
+    </>
   );
 }

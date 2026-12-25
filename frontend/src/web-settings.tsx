@@ -1,10 +1,7 @@
-import { Button } from "@heroui/react";
-import { useState } from "react";
-
 import { useQuery } from "./api";
 import type { WebSettings as SavedWebSettings } from "./generated";
 import { useI18n } from "./preferences";
-import { RustDialog } from "./rust-dialog";
+import { SettingsButton } from "./rust-dialog";
 import { Failure } from "./ui";
 
 const names: Record<string, string> = {
@@ -14,7 +11,6 @@ const names: Record<string, string> = {
 
 export function WebSettings() {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const { data, error } = useQuery<{
     webSettings: Pick<SavedWebSettings, "provider">;
   }>("query{webSettings{provider}}");
@@ -32,20 +28,17 @@ export function WebSettings() {
       </p>
       <Failure message={error} />
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="secondary"
-          isDisabled={!settings}
-          onPress={() => setOpen(true)}
-        >
-          {t("Websuche konfigurieren")}
-        </Button>
+        <SettingsButton
+          mode="web"
+          label={t("Websuche konfigurieren")}
+          disabled={!settings}
+        />
         {settings && (
           <span className="text-sm text-muted">
             {t(names[settings.provider] ?? "Automatisch")}
           </span>
         )}
       </div>
-      {open && <RustDialog mode="web" onClose={() => setOpen(false)} />}
     </section>
   );
 }

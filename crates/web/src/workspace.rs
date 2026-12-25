@@ -1200,6 +1200,7 @@ pub fn open_panel(mode: &str, data: &str) -> Result<(), JsValue> {
         "retention" => settings::short_chat_settings(),
         "prompt" => settings::system_prompt(),
         "knowledge" => settings::documents(0),
+        "memory" => settings::memory(),
         "web" => settings::web_search(),
         "private" => models::private_settings(),
         _ => return Err("Unknown dialog".into()),

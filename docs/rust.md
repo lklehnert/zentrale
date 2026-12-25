@@ -6,6 +6,13 @@ remain in the build during the transition so existing workflows stay usable.
 As each operation moves, keep its behavior tests and remove its old
 implementation once both clients use the same Rust code.
 
+Regular chats use the same Rust memory editor and rules in both clients.
+An empty profile adds no instructions. Only confirmed entries are recalled.
+The tool is bound to the latest delivered user input. An edit checks that
+receipt, chat ownership and the account revision in one transaction.
+Steering and opting out invalidate outstanding writes. Private sessions
+never receive the account profile or memory tool.
+
 The isolated Codex worker and the direct dialer are Rust programs in
 `crates/worker`. The image builds both for musl and runs each in its own
 filesystem. Only the worker has a loopback-only network namespace. The

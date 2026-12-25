@@ -1,8 +1,5 @@
-import { Button } from "@heroui/react";
-import { useState } from "react";
-
 import { useI18n } from "./preferences";
-import { RustDialog } from "./rust-dialog";
+import { SettingsButton } from "./rust-dialog";
 
 const actions = {
   retention: "Kurzchats konfigurieren",
@@ -13,7 +10,6 @@ const actions = {
 
 export function ShortChatSettings() {
   const { t } = useI18n();
-  const [dialog, open] = useState<keyof typeof actions>();
   return (
     <section className="space-y-3">
       <h2 className="text-base font-medium">{t("Kurzchats")}</h2>
@@ -24,12 +20,9 @@ export function ShortChatSettings() {
       </p>
       <div className="flex flex-wrap gap-2">
         {(Object.keys(actions) as (keyof typeof actions)[]).map((id) => (
-          <Button key={id} variant="secondary" onPress={() => open(id)}>
-            {t(actions[id])}
-          </Button>
+          <SettingsButton key={id} mode={id} label={t(actions[id])} />
         ))}
       </div>
-      {dialog && <RustDialog mode={dialog} onClose={() => open(undefined)} />}
     </section>
   );
 }

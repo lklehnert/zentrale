@@ -72,9 +72,9 @@ func TestShortChatLearnsAcrossConversationsWithOwnerConsent(t *testing.T) {
 	owner := addTestChatUser(t, engine, "memory-owner")
 	other := addTestChatUser(t, engine, "memory-other")
 	ctx := t.Context()
-	update := func(id string, edit ShortChatMemoryEdit) domain.ShortChatMemory {
+	update := func(id string, edit datastore.MemoryEdit) domain.ShortChatMemory {
 		t.Helper()
-		memory, err := engine.UpdateShortChatMemory(ctx, id, edit)
+		memory, _, err := engine.Store.EditMemory(ctx, id, "", "", edit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,9 +104,9 @@ func TestShortChatLearnsAcrossConversationsWithOwnerConsent(t *testing.T) {
 	}
 	message(owner, "Recall my preference")
 	message(other, "An unrelated account")
-	memory = update(owner, ShortChatMemoryEdit{Action: "save", Revision: memory.Revision, ID: memory.Entries[lessonIndex].ID, Text: lesson})
+	memory = update(owner, datastore.MemoryEdit{Action: "save", Revision: memory.Revision, ID: memory.Entries[lessonIndex].ID, Text: lesson})
 	message(owner, "Recall the accepted lesson")
-	update(owner, ShortChatMemoryEdit{Action: "disable", Revision: memory.Revision})
+	update(owner, datastore.MemoryEdit{Action: "disable", Revision: memory.Revision})
 	message(owner, "Memory disabled")
 }
 
@@ -119,25 +119,73 @@ func TestShortChatMemoryRejectsStaleWritesAndCredentials(t *testing.T) {
 		t.Fatal(memory, err)
 	}
 	chat := createTestShortChat(t, engine, owner)
-	turn := &shortChatMemoryTurn{chatID: chat.ID}
-	turnContext := context.WithValue(ctx, shortChatMemoryKey{}, turn)
-	if _, writable, err := engine.shortChatRecall(turnContext, chat, 8000); err != nil || !writable {
-		t.Fatal(writable, err)
-	}
 	input := domain.AgentInput{ID: NewID(), AgentID: chat.ID, Status: "active", Text: "Use a numbered list."}
 	if err := engine.Store.Save("agent_input", input.ID, chat.ID, input); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.UpdateShortChatMemory(ctx, owner, ShortChatMemoryEdit{Action: "disable", Revision: memory.Revision}); err != nil {
+	turnContext, prompt, err := engine.memoryContext(ctx, chat, []domain.AgentInput{input}, 0, 8000)
+	if err != nil || prompt != "" || turnContext.Value(shortChatMemoryKey{}) == nil {
+		t.Fatal(prompt, err)
+	}
+	if _, _, err := engine.Store.EditMemory(ctx, owner, "", "", datastore.MemoryEdit{Action: "disable", Revision: memory.Revision}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := engine.learnShortChatMemory(turnContext, chat, map[string]any{"action": "remember", "text": input.Text}); !errors.Is(err, datastore.ErrShortChatMemoryChanged) {
 		t.Fatalf("stale agent could not be rejected: %v", err)
 	}
-	if _, err := engine.UpdateShortChatMemory(ctx, owner, ShortChatMemoryEdit{Action: "save", Revision: memory.Revision + 1, Text: "password: fake-example-secret"}); err == nil {
+	if _, _, err := engine.Store.EditMemory(ctx, owner, "", "", datastore.MemoryEdit{Action: "save", Revision: memory.Revision + 1, Text: "password: fake-example-secret"}); err == nil {
 		t.Fatal("accepted a credential as a memory")
 	}
 	if state, err := engine.Store.ShortChatMemory(ctx, owner); err != nil || state.Enabled || len(state.Entries) != 0 {
 		t.Fatalf("a rejected write changed memory: %+v, %v", state, err)
+	}
+}
+
+func TestMemoryRequiresTheDeliveredUserReceipt(t *testing.T) {
+	engine, _ := testEngine(t, nil)
+	owner := addTestChatUser(t, engine, "receipt-owner")
+	chat := createTestShortChat(t, engine, owner)
+	older := domain.AgentInput{ID: NewID(), AgentID: chat.ID, Text: "older", Status: "active"}
+	latest := domain.AgentInput{ID: NewID(), AgentID: chat.ID, Text: "latest", Status: "active"}
+	auto := domain.AgentInput{ID: NewID(), AgentID: chat.ID, Text: "auto", Status: "active", Continuation: true}
+	save := func(input domain.AgentInput) {
+		t.Helper()
+		if err := engine.Store.Save("agent_input", input.ID, chat.ID, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(latest)
+	save(older)
+	save(auto)
+	ctx, _, err := engine.memoryContext(t.Context(), chat, []domain.AgentInput{auto}, 0, 0)
+	if err != nil || ctx.Value(shortChatMemoryKey{}) != nil {
+		t.Fatal("continuation authorized a write", err)
+	}
+	ctx, _, err = engine.memoryContext(t.Context(), chat, []domain.AgentInput{older, latest, auto}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remember := func(text string) error {
+		_, err := engine.learnShortChatMemory(ctx, chat, map[string]any{"action": "remember", "text": text})
+		return err
+	}
+	if remember(older.Text) == nil || remember(auto.Text) == nil {
+		t.Fatal("used the wrong receipt")
+	}
+	changed := latest
+	changed.AgentID = NewID()
+	save(changed)
+	if remember(latest.Text) == nil {
+		t.Fatal("accepted mismatched receipt")
+	}
+	save(latest)
+	if err := remember(latest.Text); err != nil {
+		t.Fatal(err)
+	}
+	engine.mu.Lock()
+	engine.inputRevisions[chat.ID]++
+	engine.mu.Unlock()
+	if remember(latest.Text) == nil {
+		t.Fatal("saved after steering changed")
 	}
 }

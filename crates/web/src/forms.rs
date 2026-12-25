@@ -67,6 +67,10 @@ pub struct Form {
 
 impl Form {
     pub fn new(title: &str, action: &'static str, query: &'static str, variables: Value) -> Self {
+        let apply = element("apply");
+        let _ = apply.remove_attribute("role");
+        let _ = apply.remove_attribute("aria-checked");
+        element("dismiss").set_text_content(Some(label("Abbrechen", "Cancel")));
         element("heading").set_text_content(Some(title));
         let controls = element("controls");
         controls.set_text_content(None);
@@ -375,6 +379,16 @@ impl Form {
     ) {
         self.select("selection", label, options, &Value::Null)
             .show(move |mut data| done(data["selection"].take()))
+    }
+
+    pub fn toggle(self, enabled: bool, done: impl Fn(Value) + 'static) {
+        let apply = element("apply");
+        apply.set_attribute("role", "switch").unwrap();
+        apply
+            .set_attribute("aria-checked", if enabled { "true" } else { "false" })
+            .unwrap();
+        element("dismiss").set_text_content(Some(label("Fertig", "Done")));
+        self.show(done)
     }
 
     pub fn save(self) {
