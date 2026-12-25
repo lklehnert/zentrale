@@ -28,6 +28,69 @@ pub struct Asset {
     pub vary: bool,
 }
 
+// Match the decoded URL exactly. Never clean paths before routing. Office
+// requests can contain repeated slashes and editors forward a raw suffix.
+// Only fixed names leave this function, never borrowed request strings.
+pub fn endpoint(method: &str, path: &str, oidc: bool) -> &'static str {
+    let Some(relative) = path.strip_prefix('/') else {
+        return "missing";
+    };
+    if relative.contains('\0') {
+        return "missing";
+    }
+    let mut parts = relative.splitn(5, '/');
+    let segments = [
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ];
+    match (method, segments) {
+        ("POST", [Some("graphql"), None, ..]) => "graphql",
+        ("GET", [Some("events"), None, ..]) => "events",
+        ("GET", [Some("private-chat"), None, ..]) => "private",
+        ("GET", [Some("auth"), Some("oidc"), Some(action), None, ..])
+            if oidc && matches!(action, "start" | "callback") =>
+        {
+            if action == "start" {
+                "signin"
+            } else {
+                "callback"
+            }
+        }
+        ("POST", [Some("short-chat-knowledge"), None, ..]) => "upload",
+        ("GET" | "POST", [Some("attachments"), Some(agent), Some(file), None, ..])
+            if !agent.is_empty() && !file.is_empty() =>
+        {
+            "attachment"
+        }
+        (_, [Some("ide"), Some(group), Some(session), Some(_), ..])
+            if !group.is_empty() && !session.is_empty() =>
+        {
+            "editor"
+        }
+        (_, [Some("preview"), Some(group), Some(session), Some(port), ..])
+            if !group.is_empty() && !session.is_empty() && !port.is_empty() =>
+        {
+            "preview"
+        }
+        (verb, [Some(name), Some(id), None, ..]) if !id.is_empty() => match (verb, name) {
+            ("GET", "short-chat-knowledge") => "document",
+            ("GET", "transcript-export") => "export",
+            ("GET", "workspace-file") => "file",
+            ("GET" | "POST", "workspace-changes") => "changes",
+            ("GET" | "POST", "agent-ssh") => "ssh",
+            ("GET" | "POST", "terminal") => "terminal",
+            ("GET" | "HEAD", "side") => "side",
+            ("GET", _) => "browser",
+            _ => "missing",
+        },
+        ("GET", _) => "browser",
+        _ => "missing",
+    }
+}
+
 fn version(s: &str) -> bool {
     s.len() == 20
         && s.bytes()
@@ -185,6 +248,35 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn methods_and_session_boundaries() {
+        for (verb, path, expected) in [
+            ("GET", "/private-chat", "private"),
+            ("GET", "/events", "events"),
+            ("HEAD", "/side/a", "side"),
+            ("POST", "/side/a", "missing"),
+            ("POST", "/attachments/a/b", "attachment"),
+            ("POST", "/attachments//b", "missing"),
+            ("POST", "/attachments/a/b/c", "missing"),
+            ("POST", "/workspace-file/a", "missing"),
+            ("GET", "/ide/a/session/", "editor"),
+            ("PATCH", "/ide/a/session/path/to/file", "editor"),
+            ("PUT", "/ide//session/path", "missing"),
+            ("PUT", "/preview/a//80/", "missing"),
+            ("POST", "/preview/a/session/8080/any/path", "preview"),
+            ("GET", "/preview/a/session/8080", "preview"),
+            ("GET", "/office/path//file", "browser"),
+            ("GET", "/oauth/callback", "browser"),
+            ("GET", "/auth/oidc/start", "signin"),
+            ("GET", "/auth/oidc/callback", "callback"),
+            ("POST", "/graphql", "graphql"),
+            ("POST", "/graphql/", "missing"),
+        ] {
+            assert_eq!(endpoint(verb, path, true), expected, "{verb} {path}");
+        }
+        assert_eq!(endpoint("GET", "/auth/oidc/start", false), "browser");
+    }
 
     #[test]
     fn encoding_quality_and_office_origin_are_checked() {

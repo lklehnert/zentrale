@@ -11,50 +11,48 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 )
 
-func (server *Server) workspaceChanges(c echo.Context) error {
-	r := c.Request()
+func (server *Server) workspaceChanges(w http.ResponseWriter, r *http.Request, agentID string) error {
 	user, ok := server.Auth.User(server.token(r))
 	if !ok {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
-	group, access, err := server.Store.AgentAccess(user.ID, c.Param("agent"), true)
+	group, access, err := server.Store.AgentAccess(user.ID, agentID, true)
 	if err != nil || server.checkAccess(access, group, r.Method == http.MethodPost) != nil {
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	}
-	c.Response().Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Cache-Control", "private, no-store")
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
-	request := agent.WorkspaceGitRequest{Path: c.QueryParam("path"), Selected: c.QueryParam("selected")}
+	request := agent.WorkspaceGitRequest{Path: r.URL.Query().Get("path"), Selected: r.URL.Query().Get("selected")}
 	if r.Method == http.MethodPost {
-		body := http.MaxBytesReader(c.Response().Writer, r.Body, 16<<10)
+		body := http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(body).Decode(&request); err != nil || request.Action == "" {
-			return echo.ErrBadRequest
+			return reject(http.StatusBadRequest)
 		}
 	}
-	changes, err := server.Engine.WorkspaceChanges(r.Context(), c.Param("agent"), request)
+	changes, err := server.Engine.WorkspaceChanges(r.Context(), agentID, request)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadGateway, err.Error())
+		return reject(http.StatusBadGateway, err.Error())
 	}
 	if changes.Error != "" {
-		return echo.NewHTTPError(http.StatusConflict, changes.Error)
+		return reject(http.StatusConflict, changes.Error)
 	}
-	return c.JSON(http.StatusOK, changes)
+	return writeJSON(w, http.StatusOK, changes)
 }
 
-func (server *Server) workspaceFile(c echo.Context) error {
-	r := c.Request()
-	response := c.Response()
+func (server *Server) workspaceFile(w http.ResponseWriter, r *http.Request, projectID string) error {
+	response := w
+	committed := false
 	response.Header().Set("Cache-Control", "private, no-store")
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
-	if !server.Auth.Valid(server.token(r)) {
-		return echo.ErrUnauthorized
+	if err := server.checkEnvironment(server.token(r), projectID, r.URL.Query().Get("agent")); err != nil {
+		return err
 	}
 	query := r.URL.Query()
 	preview := query.Get("preview")
@@ -70,7 +68,7 @@ func (server *Server) workspaceFile(c echo.Context) error {
 	case "office", "image":
 		limit = 25 << 20
 	}
-	err := server.Engine.ReadWorkspaceFile(r.Context(), c.Param("project"), query.Get("agent"), query.Get("path"), limit, func(name string, size int64, source io.Reader) error {
+	err := server.Engine.ReadWorkspaceFile(r.Context(), projectID, query.Get("agent"), query.Get("path"), limit, func(name string, size int64, source io.Reader) error {
 		headers := response.Header()
 		contentType := "application/octet-stream"
 		if preview == "image" {
@@ -83,6 +81,7 @@ func (server *Server) workspaceFile(c echo.Context) error {
 		headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 		headers.Set("Content-Type", contentType)
 		headers.Set("Content-Length", strconv.FormatInt(size, 10))
+		committed = true
 		response.WriteHeader(http.StatusOK)
 		_, err := io.CopyN(response, source, size)
 		return err
@@ -91,14 +90,14 @@ func (server *Server) workspaceFile(c echo.Context) error {
 	case err == nil || r.Context().Err() != nil:
 		return nil
 	case errors.Is(err, agent.ErrWorkspaceFileNotFound):
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	case errors.Is(err, agent.ErrWorkspaceFileTooLarge):
-		return echo.NewHTTPError(http.StatusRequestEntityTooLarge)
+		return reject(http.StatusRequestEntityTooLarge)
 	default:
-		slog.Warn("workspace file transfer failed", "project", c.Param("project"), "error", err)
-		if response.Committed {
+		slog.Warn("workspace file transfer failed", "project", projectID, "error", err)
+		if committed {
 			return nil
 		}
-		return echo.NewHTTPError(http.StatusBadGateway, "workspace file unavailable")
+		return reject(http.StatusBadGateway, "workspace file unavailable")
 	}
 }

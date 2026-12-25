@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -179,65 +179,51 @@ func (server *Server) checkAccess(access datastore.ConversationAccess, group str
 	return nil
 }
 
-func (server *Server) projectURLAccess(request echo.Context, parameter string, agentID, write bool) error {
-	user, ok := server.Auth.User(server.token(request.Request()))
+func (server *Server) checkEnvironment(token, id, agent string) error {
+	user, ok := server.Auth.User(token)
 	if !ok {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
-	id := request.Param(parameter)
-	var err error
-	if agentID {
-		err = server.agentAccess(user, id, write)
-	} else {
-		var agent string
-		if request.Param("session") == "" {
-			agent = request.QueryParam("agent")
-		}
-		err = server.environmentAccess(user, id, agent)
-	}
-	if err != nil {
-		return echo.ErrNotFound
+	if server.environmentAccess(user, id, agent) != nil {
+		return reject(http.StatusNotFound)
 	}
 	return nil
 }
 
-func (server *Server) projectURL(parameter string, agentID, write bool) echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(request echo.Context) error {
-			if err := server.projectURLAccess(request, parameter, agentID, write); err != nil {
-				return err
-			}
-			if write && !agentID && strings.EqualFold(request.Request().Header.Get("Upgrade"), "websocket") {
-				token, id := server.token(request.Request()), request.Param(parameter)
-				changes, unsubscribe := server.Engine.Subscribe()
-				defer unsubscribe()
-				stillWritable := func() bool {
-					user, ok := server.Auth.User(token)
-					return ok && server.environmentAccess(user, id, "") == nil
-				}
-				if !stillWritable() {
-					return echo.ErrNotFound
-				}
-				ctx, cancel := context.WithCancel(request.Request().Context())
-				defer cancel()
-				go func() {
-					for {
-						select {
-						case <-ctx.Done():
-							return
-						case event, open := <-changes:
-							if !open || (event.Type == "resources" && !stillWritable()) {
-								cancel()
-								return
-							}
-						}
-					}
-				}()
-				request.SetRequest(request.Request().WithContext(ctx))
-			}
-			return next(request)
-		}
+// Recheck after subscribing so a revocation can't fall into the gap
+// between admission and the editor or preview WebSocket being established.
+func (server *Server) withEnvironment(r *http.Request, id string, next func(*http.Request) error) error {
+	token := server.token(r)
+	if err := server.checkEnvironment(token, id, ""); err != nil {
+		return err
 	}
+	if !server.sameOrigin(r) {
+		return reject(http.StatusForbidden)
+	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return next(r)
+	}
+	changes, unsubscribe := server.Engine.Subscribe()
+	defer unsubscribe()
+	if err := server.checkEnvironment(token, id, ""); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, open := <-changes:
+				if !open || ((event.Type == "resources" || event.Type == "resource_changed") && server.checkEnvironment(token, id, "") != nil) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return next(r.WithContext(ctx))
 }
 
 func (server *Server) projectField(field *graphql.Field, argument string, agentID, write, ownerOnly bool) {

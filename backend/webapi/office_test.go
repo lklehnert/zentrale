@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/labstack/echo/v4"
 )
 
 func TestCompactOfficeAssets(t *testing.T) {
@@ -30,9 +28,11 @@ func TestCompactOfficeAssets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "example.wasm.gz"), buf.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	e := echo.New()
 	server := &Server{Frontend: root}
-	e.GET("/*", server.browser)
+	e, err := server.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, encoding := range []string{"gzip", "gzip;q=0", "identity", ""} {
 		req := httptest.NewRequest("GET", "/office/"+version+"/example.wasm", nil)
 		req.Header.Set("Accept-Encoding", encoding)

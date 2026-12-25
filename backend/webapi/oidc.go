@@ -3,16 +3,11 @@ package webapi
 import (
 	"net/http"
 	"time"
-
-	"github.com/labstack/echo/v4"
 )
 
-const (
-	OIDCCallbackPath = "/auth/oidc/callback"
-	oidcStartPath    = "/auth/oidc/start"
-)
+const OIDCCallbackPath = "/auth/oidc/callback"
 
-func (server *Server) setSessionCookie(request echo.Context, token string) {
+func (server *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	sameSite := http.SameSiteStrictMode
 	if server.OIDC != nil {
 		sameSite = http.SameSiteLaxMode
@@ -23,45 +18,43 @@ func (server *Server) setSessionCookie(request echo.Context, token string) {
 		maxAge = int(server.Auth.SessionLifetime() / time.Second)
 	}
 
-	request.SetCookie(&http.Cookie{
+	http.SetCookie(w, &http.Cookie{
 		Name:     "zentrale_session",
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   server.SecureCookie || request.Request().TLS != nil,
+		Secure:   server.SecureCookie || r.TLS != nil,
 		SameSite: sameSite,
 		MaxAge:   maxAge,
 	})
 }
 
-func (server *Server) startOIDC(request echo.Context) error {
-	if err := server.OIDC.Start(request.Response(), request.Request()); err != nil {
-		return request.String(http.StatusServiceUnavailable, "OpenID Connect login is temporarily unavailable.")
+func (server *Server) startOIDC(w http.ResponseWriter, r *http.Request) error {
+	if err := server.OIDC.Start(w, r); err != nil {
+		return writeBody(w, http.StatusServiceUnavailable, "text/plain; charset=UTF-8", []byte("OpenID Connect login is temporarily unavailable."))
 	}
 	return nil
 }
 
-func (server *Server) registerOIDC(e *echo.Echo) {
-	e.GET(oidcStartPath, func(request echo.Context) error {
-		request.Response().Header().Set("Cache-Control", "no-store")
-		if server.Auth.Valid(server.token(request.Request())) {
-			return request.Redirect(http.StatusSeeOther, "/")
-		}
-		return server.startOIDC(request)
-	})
+func (server *Server) signIn(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	if server.Auth.Valid(server.token(r)) {
+		return redirect(w, http.StatusSeeOther, "/")
+	}
+	return server.startOIDC(w, r)
+}
 
-	e.GET(OIDCCallbackPath, func(request echo.Context) error {
-		identity, err := server.OIDC.Callback(request.Response(), request.Request())
-		if err != nil {
-			return request.String(http.StatusUnauthorized, "OpenID Connect login failed. Open Zentrale to try again.")
-		}
+func (server *Server) callback(w http.ResponseWriter, r *http.Request) error {
+	identity, err := server.OIDC.Callback(w, r)
+	if err != nil {
+		return writeBody(w, http.StatusUnauthorized, "text/plain; charset=UTF-8", []byte("OpenID Connect login failed. Open Zentrale to try again."))
+	}
 
-		token, err := server.Auth.LoginOIDC(identity.Issuer, identity.Subject, identity.PreferredUsername, identity.Name)
-		if err != nil {
-			return request.String(http.StatusForbidden, "This OpenID Connect identity could not sign in to Zentrale. Contact your administrator.")
-		}
+	token, err := server.Auth.LoginOIDC(identity.Issuer, identity.Subject, identity.PreferredUsername, identity.Name)
+	if err != nil {
+		return writeBody(w, http.StatusForbidden, "text/plain; charset=UTF-8", []byte("This OpenID Connect identity could not sign in to Zentrale. Contact your administrator."))
+	}
 
-		server.setSessionCookie(request, token)
-		return request.Redirect(http.StatusSeeOther, identity.ReturnPath)
-	})
+	server.setSessionCookie(w, r, token)
+	return redirect(w, http.StatusSeeOther, identity.ReturnPath)
 }

@@ -41,6 +41,35 @@ func (echoProvider) Complete(_ context.Context, request providers.Request) (prov
 	}, nil
 }
 
+// Exercise the real transport without a session. A route that silently
+// falls back to the HTML shell must not count as a successful denial.
+func TestProtectedEndpointsRequireSession(t *testing.T) {
+	fixture := newAPIFixture(t)
+	for _, target := range []string{
+		"GET /events", "GET /private-chat", "GET /terminal/w", "POST /terminal/w",
+		"GET /side/a", "HEAD /side/a", "GET /ide/w/s/", "PUT /ide/w/s/file",
+		"GET /preview/w/s/8080", "PATCH /preview/w/s/8080/a/b",
+		"GET /workspace-file/w", "GET /workspace-changes/a", "POST /workspace-changes/a",
+		"GET /transcript-export/a", "GET /agent-ssh/a", "POST /agent-ssh/a",
+		"GET /short-chat-knowledge/doc", "POST /short-chat-knowledge",
+		"GET /attachments/a/f", "POST /attachments/a/f",
+	} {
+		method, path, _ := strings.Cut(target, " ")
+		req, err := http.NewRequest(method, fixture.server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := fixture.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("Cache-Control"), "no-store") || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: %s %v", target, res.Status, res.Header)
+		}
+	}
+}
+
 type gatedEchoProvider struct {
 	started      chan<- struct{}
 	continueTurn <-chan struct{}

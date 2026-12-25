@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
@@ -326,8 +325,10 @@ func TestTerminalProbeGuardsWithoutProvisioning(t *testing.T) {
 
 func TestTerminalRejectsUnauthenticatedBeforeEngine(t *testing.T) {
 	server := &Server{Auth: &auth.Service{}}
-	e := echo.New()
-	e.GET("/terminal/:project", server.terminal)
+	e, err := server.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
 	response := httptest.NewRecorder()
 	e.ServeHTTP(response, httptest.NewRequest("GET", "/terminal/project", nil))
 	if response.Code != http.StatusUnauthorized {

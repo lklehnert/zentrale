@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 )
 
@@ -23,59 +22,46 @@ type sideAnswer struct {
 	err  error
 }
 
-// Browsers hide failed WebSocket handshake status codes. This session-only
-// probe shares authentication without creating a session or retrying a question.
-func (server *Server) sideStatus(request echo.Context) error {
-	user, ok := server.Auth.User(server.token(request.Request()))
-	if !ok {
-		return echo.ErrUnauthorized
-	}
-
-	if !server.sameOrigin(request.Request()) {
-		return echo.ErrForbidden
-	}
-	if err := server.projectAgentAccess(user, request.Param("agent"), true); err != nil {
-		return echo.ErrNotFound
-	}
-
-	return request.NoContent(http.StatusNoContent)
-}
-
 // One authenticated socket owns one side conversation. Read/pong handling
 // stays live during inference, so disconnect cancels work instead of waiting for
 // the model's answer. No unload request or persisted cleanup ticket is required.
-func (server *Server) side(request echo.Context) error {
-	token := server.token(request.Request())
+func (server *Server) side(w http.ResponseWriter, r *http.Request, agentID string) error {
+	token := server.token(r)
 	user, ok := server.Auth.User(token)
 	if !ok {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
 
-	if !server.sameOrigin(request.Request()) {
-		return echo.ErrForbidden
+	if !server.sameOrigin(r) {
+		return reject(http.StatusForbidden)
 	}
-	if err := server.projectAgentAccess(user, request.Param("agent"), true); err != nil {
-		return echo.ErrNotFound
+	if err := server.projectAgentAccess(user, agentID, true); err != nil {
+		return reject(http.StatusNotFound)
 	}
-	if !websocket.IsWebSocketUpgrade(request.Request()) {
-		return echo.NewHTTPError(http.StatusUpgradeRequired, "a WebSocket upgrade is required")
+	// Authentication probe without starting a session.
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	if !websocket.IsWebSocketUpgrade(r) {
+		return reject(http.StatusUpgradeRequired, "a WebSocket upgrade is required")
 	}
 
-	ctx, cancel := context.WithTimeout(request.Request().Context(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 	defer cancel()
-	if request.QueryParam("thread") != "" {
-		return echo.ErrBadRequest
+	if r.URL.Query().Get("thread") != "" {
+		return reject(http.StatusBadRequest)
 	}
-	session, err := server.Engine.OpenSide(ctx, request.Param("agent"))
+	session, err := server.Engine.OpenSide(ctx, agentID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return reject(http.StatusBadRequest, err.Error())
 	}
 	defer session.Close()
 
 	upgrader := websocket.Upgrader{CheckOrigin: server.sameOrigin, ReadBufferSize: 1024, WriteBufferSize: 4096}
-	connection, err := upgrader.Upgrade(request.Response(), request.Request(), nil)
+	connection, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		return err
+		return nil // The upgrader owns the HTTP error response.
 	}
 	defer connection.Close()
 	changes, unsubscribe := server.Engine.Subscribe()
@@ -155,7 +141,7 @@ func (server *Server) side(request echo.Context) error {
 			}
 			if event.Type == "resources" {
 				current, ok := server.Auth.User(token)
-				if !ok || server.projectAgentAccess(current, request.Param("agent"), true) != nil {
+				if !ok || server.projectAgentAccess(current, agentID, true) != nil {
 					return nil
 				}
 			}
@@ -169,7 +155,7 @@ func (server *Server) side(request echo.Context) error {
 				return nil
 			}
 		case question := <-questions:
-			if current, ok := server.Auth.User(token); !ok || server.projectAgentAccess(current, request.Param("agent"), true) != nil {
+			if current, ok := server.Auth.User(token); !ok || server.projectAgentAccess(current, agentID, true) != nil {
 				return nil
 			}
 			if question.Type == "cancel" && cancelAnswer != nil && activeID == question.ID {

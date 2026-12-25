@@ -11,7 +11,6 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/graphql-go/graphql"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/auth"
 )
 
@@ -25,12 +24,11 @@ func TestSessionCookiesUseTheAuthenticationModeLifetime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := &Server{Auth: &auth.Service{OIDCIssuer: tc.issuer}, SecureCookie: true}
-			e := echo.New()
 			response := httptest.NewRecorder()
-			request := e.NewContext(httptest.NewRequest(http.MethodPost, "/", nil), response)
+			request := httptest.NewRequest(http.MethodPost, "/", nil)
 
-			server.setSessionCookie(request, "signed-session-fixture")
-			server.setSessionCookie(request, "")
+			server.setSessionCookie(response, request, "signed-session-fixture")
+			server.setSessionCookie(response, request, "")
 			cookies := response.Result().Cookies()
 			if len(cookies) != 2 || cookies[0].Name != "zentrale_session" || cookies[0].MaxAge != tc.want || !cookies[0].Secure || !cookies[0].HttpOnly {
 				t.Fatalf("incorrect lifetime or flags: %+v", cookies)

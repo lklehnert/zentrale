@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/remote"
 )
@@ -80,17 +79,18 @@ func terminalGeometry(request *http.Request) (int, int, error) {
 	return dimensions[0], dimensions[1], nil
 }
 
-func (server *Server) terminal(requestContext echo.Context) error {
-	request := requestContext.Request()
-	if !server.Auth.Valid(server.token(request)) {
-		return echo.ErrUnauthorized
+func (server *Server) terminal(w http.ResponseWriter, request *http.Request, projectID string) error {
+	token := server.token(request)
+	agentID := request.URL.Query().Get("agent")
+	if !server.Auth.Valid(token) {
+		return reject(http.StatusUnauthorized)
 	}
 	if !server.terminalOrigin(request) {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
 	cols, rows, err := terminalGeometry(request)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return reject(http.StatusBadRequest, err.Error())
 	}
 	attachmentID := request.URL.Query().Get("session")
 	var cursor int64
@@ -98,9 +98,9 @@ func (server *Server) terminal(requestContext echo.Context) error {
 		cursor, err = strconv.ParseInt(raw, 10, 64)
 	}
 	if err != nil || cursor < 0 || (attachmentID != "" && !remote.ValidID(attachmentID)) {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid terminal attachment")
+		return reject(http.StatusBadRequest, "invalid terminal attachment")
 	}
-	if err := server.projectURLAccess(requestContext, "project", false, true); err != nil {
+	if err := server.checkEnvironment(token, projectID, agentID); err != nil {
 		return err
 	}
 
@@ -109,11 +109,11 @@ func (server *Server) terminal(requestContext echo.Context) error {
 	// authenticated, same-origin probe uses the very same guards and route,
 	// but never provisions a VM or opens a shell.
 	if request.Method == http.MethodPost {
-		return requestContext.JSON(http.StatusOK, map[string]string{"status": "ok"})
+		return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
-	connection, err := (&websocket.Upgrader{CheckOrigin: server.terminalOrigin, ReadBufferSize: 4096, WriteBufferSize: 32768}).Upgrade(requestContext.Response(), request, nil)
+	connection, err := (&websocket.Upgrader{CheckOrigin: server.terminalOrigin, ReadBufferSize: 4096, WriteBufferSize: 32768}).Upgrade(w, request, nil)
 	if err != nil {
-		return err
+		return nil // The upgrader owns the HTTP error response.
 	}
 	defer connection.Close()
 	ctx, cancel := context.WithCancel(request.Context())
@@ -133,8 +133,8 @@ func (server *Server) terminal(requestContext echo.Context) error {
 		defer receiptMu.Unlock()
 		// Only fixed categories/phase names and identifiers: never log shell
 		// input, output, error text (which may contain output), or credentials.
-		slog.Info("terminal session ended", "project", requestContext.Param("project"),
-			"agent", request.URL.Query().Get("agent"), "phase", phase,
+		slog.Info("terminal session ended", "project", projectID,
+			"agent", agentID, "phase", phase,
 			"reason", endReason, "duration_ms", time.Since(started).Milliseconds())
 	}()
 	var writer sync.Mutex
@@ -180,7 +180,7 @@ func (server *Server) terminal(requestContext echo.Context) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := server.projectURLAccess(requestContext, "project", false, true); err != nil {
+				if err := server.checkEnvironment(token, projectID, agentID); err != nil {
 					markEnd("project_access_revoked")
 					cancel()
 					connection.Close()
@@ -209,7 +209,7 @@ func (server *Server) terminal(requestContext echo.Context) error {
 				markEnd(terminalWebSocketReadReason(err))
 				return
 			}
-			if err := server.projectURLAccess(requestContext, "project", false, true); err != nil {
+			if err := server.checkEnvironment(token, projectID, agentID); err != nil {
 				markEnd("project_access_revoked")
 				return
 			}
@@ -273,7 +273,7 @@ func (server *Server) terminal(requestContext echo.Context) error {
 	if err := event(map[string]string{"type": "status", "status": "starting"}); err != nil {
 		return nil
 	}
-	err = server.Engine.TerminalAttached(ctx, requestContext.Param("project"), request.URL.Query().Get("agent"), agent.TerminalAttachment{ID: attachmentID, OutputOffset: cursor, KeepOnDisconnect: func() bool { return !explicitlyClosed.Load() }}, cols, rows, func(sessionContext context.Context, terminal *remote.Terminal) error {
+	err = server.Engine.TerminalAttached(ctx, projectID, agentID, agent.TerminalAttachment{ID: attachmentID, OutputOffset: cursor, KeepOnDisconnect: func() bool { return !explicitlyClosed.Load() }}, cols, rows, func(sessionContext context.Context, terminal *remote.Terminal) error {
 		stop := context.AfterFunc(sessionContext, func() { connection.Close() })
 		defer stop()
 		receiptMu.Lock()

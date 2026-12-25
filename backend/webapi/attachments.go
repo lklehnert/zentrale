@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 )
 
@@ -21,69 +20,71 @@ func inputAttachmentArgs() graphql.FieldConfigArgument {
 	return args
 }
 
-func (server *Server) attachment(requestContext echo.Context) error {
-	r := requestContext.Request()
-	requestContext.Response().Header().Set("Cache-Control", "private, no-store")
-	requestContext.Response().Header().Set("X-Content-Type-Options", "nosniff")
+func (server *Server) attachment(w http.ResponseWriter, r *http.Request, agentID, id string) error {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.NewHTTPError(http.StatusForbidden, "origin rejected")
+		return reject(http.StatusForbidden, "origin rejected")
 	}
-	if !server.Auth.Valid(server.token(r)) {
-		return echo.NewHTTPError(http.StatusUnauthorized, "authentication required")
+	user, ok := server.Auth.User(server.token(r))
+	if !ok {
+		return reject(http.StatusUnauthorized, "authentication required")
 	}
-	owner, err := server.Engine.UserAttachmentTarget(requestContext.Param("agent"))
+	if server.agentAccess(user, agentID, r.Method == http.MethodPost) != nil {
+		return reject(http.StatusNotFound)
+	}
+	owner, err := server.Engine.UserAttachmentTarget(agentID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusForbidden, "attachment target rejected")
+		return reject(http.StatusForbidden, "attachment target rejected")
 	}
-	id := requestContext.Param("id")
+
 	action := agent.AttachmentRequest(id, r.Method == http.MethodPost, r.URL.Query().Get("download") == "1", owner.ChatOwnerID != "", r.ContentLength)
 	switch action {
 	case agent.InvalidAttachment:
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid attachment ID")
+		return reject(http.StatusBadRequest, "invalid attachment ID")
 	case agent.AttachmentTooLarge:
-		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "attachment exceeds 25 MiB")
+		return reject(http.StatusRequestEntityTooLarge, "attachment exceeds 25 MiB")
 	case agent.Upload:
-		return server.uploadAttachment(requestContext)
+		return server.uploadAttachment(w, r, agentID, id)
 	case agent.Download, agent.Preview:
 		metadata, data, err := server.Engine.ReadAttachment(owner, id, action == agent.Preview)
 		if err != nil {
-			return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+			return reject(http.StatusNotFound, "attachment not found")
 		}
 		if action == agent.Preview {
-			return requestContext.Blob(http.StatusOK, metadata.MimeType, data)
+			return writeBody(w, http.StatusOK, metadata.MimeType, data)
 		}
 		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": metadata.Name})
 		if disposition == "" {
 			disposition = "attachment"
 		}
-		headers := requestContext.Response().Header()
+		headers := w.Header()
 		headers.Set("Content-Disposition", disposition)
 		headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		return requestContext.Blob(http.StatusOK, "application/octet-stream", data)
+		return writeBody(w, http.StatusOK, "application/octet-stream", data)
 	default:
-		return echo.NewHTTPError(http.StatusNotFound, "attachment not found")
+		return reject(http.StatusNotFound, "attachment not found")
 	}
 }
 
-func (server *Server) uploadAttachment(requestContext echo.Context) error {
-	r := requestContext.Request()
+func (server *Server) uploadAttachment(w http.ResponseWriter, r *http.Request, agentID, id string) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	// Interrupt a stalled raw body read even if the client stops sending data.
-	controller := http.NewResponseController(requestContext.Response().Writer)
+	controller := http.NewResponseController(w)
 	_ = controller.SetReadDeadline(time.Now().Add(10 * time.Minute))
 	defer controller.SetReadDeadline(time.Time{})
-	body := http.MaxBytesReader(requestContext.Response(), r.Body, agent.MaxAttachmentBytes)
+	body := http.MaxBytesReader(w, r.Body, agent.MaxAttachmentBytes)
 	defer body.Close()
 	stopRead := context.AfterFunc(ctx, func() { _ = body.Close() })
 	defer stopRead()
-	metadata, err := server.Engine.UploadAttachment(ctx, requestContext.Param("agent"), requestContext.Param("id"), r.URL.Query().Get("name"), r.Header.Get("Content-Type"), body)
+	metadata, err := server.Engine.UploadAttachment(ctx, agentID, id, r.URL.Query().Get("name"), r.Header.Get("Content-Type"), body)
 	if err != nil {
 		var maximum *http.MaxBytesError
 		if errors.As(err, &maximum) {
-			return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "attachment exceeds 25 MiB")
+			return reject(http.StatusRequestEntityTooLarge, "attachment exceeds 25 MiB")
 		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return reject(http.StatusBadRequest, err.Error())
 	}
-	return requestContext.JSON(http.StatusOK, metadata)
+	return writeJSON(w, http.StatusOK, metadata)
 }

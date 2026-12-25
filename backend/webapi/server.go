@@ -13,7 +13,6 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/graphql-go/graphql"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/auth"
 	"github.com/lklehnert/zentrale/auth/oidc"
@@ -73,7 +72,7 @@ func (server *Server) token(r *http.Request) string {
 	return cookie.Value
 }
 
-func (server *Server) Handler() (*echo.Echo, error) {
+func (server *Server) Handler() (http.Handler, error) {
 	if server.Workbench == nil {
 		server.Workbench = vscode.NewWorkbench("")
 	}
@@ -83,156 +82,113 @@ func (server *Server) Handler() (*echo.Echo, error) {
 		return nil, err
 	}
 
-	e := echo.New()
-	e.HideBanner = true
-	e.HidePort = true
-	if server.OIDC != nil {
-		server.registerOIDC(e)
-	}
-
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(requestContext echo.Context) error {
-			requestContext.Response().Header().Set("X-Content-Type-Options", "nosniff")
-			requestContext.Response().Header().Set("Referrer-Policy", "same-origin")
-			requestContext.Response().Header().Set("X-Frame-Options", "SAMEORIGIN")
-
-			if strings.HasSuffix(requestContext.Request().URL.Path, "/oauth/callback") {
-				requestContext.Response().Header().Set("Cache-Control", "no-store")
-				requestContext.Response().Header().Set("Referrer-Policy", "no-referrer")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := server.dispatch(w, r, schema); err != nil {
+			failure, ok := err.(httpFailure)
+			if !ok {
+				failure = httpFailure{http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError)}
 			}
-
-			if strings.HasPrefix(requestContext.Request().URL.Path, "/graphql") ||
-				strings.HasPrefix(requestContext.Request().URL.Path, "/events") ||
-				strings.HasPrefix(requestContext.Request().URL.Path, "/terminal/") ||
-				strings.HasPrefix(requestContext.Request().URL.Path, "/side/") {
-				requestContext.Response().Header().Set("Cache-Control", "no-store")
-			}
-
-			return next(requestContext)
+			_ = writeJSON(w, failure.code, map[string]string{"message": failure.message})
 		}
-	})
-
-	e.POST("/graphql", func(requestContext echo.Context) error {
-		if !server.sameOrigin(requestContext.Request()) {
-			return echo.NewHTTPError(403, "origin rejected")
-		}
-
-		if !strings.HasPrefix(requestContext.Request().Header.Get("Content-Type"), "application/json") {
-			return echo.NewHTTPError(415, "application/json required")
-		}
-
-		var request struct {
-			Query         string         `json:"query"`
-			Variables     map[string]any `json:"variables"`
-			OperationName string         `json:"operationName"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(requestContext.Response(), requestContext.Request().Body, 128*1024)).Decode(&request); err != nil {
-			return echo.NewHTTPError(400, "invalid GraphQL request")
-		}
-
-		user, receipt := server.Auth.Session(server.token(requestContext.Request()))
-		valid := receipt != ""
-		if err := ValidateQuery(request.Query, request.OperationName, valid); err != nil {
-			status := http.StatusBadRequest
-			if errors.Is(err, errAuthenticationRequired) {
-				status = http.StatusUnauthorized
-			}
-			return requestContext.JSON(status, graphQLErrorResult(err))
-		}
-
-		secure := server.SecureCookie || requestContext.Request().TLS != nil
-
-		origin := server.Origin
-		if origin == "" {
-			scheme := "http"
-			if secure {
-				scheme = "https"
-			}
-
-			origin = scheme + "://" + requestContext.Request().Host
-		}
-
-		session := &requestState{
-			authenticated: valid,
-			user:          user,
-			sessionHash:   receipt,
-			origin:        origin,
-			client:        clientAddress(requestContext.Request()),
-		}
-		session.login = func(username, password string) (bool, error) {
-			token, err := server.Auth.LoginAccount(username, password, session.client)
-			if err != nil {
-				return false, err
-			}
-
-			server.setSessionCookie(requestContext, token)
-			session.user, session.sessionHash = server.Auth.Session(token)
-			session.authenticated = session.sessionHash != ""
-
-			return session.authenticated, nil
-		}
-
-		session.logout = func() error {
-			err := server.Store.DeleteUserSession(session.sessionHash)
-			server.setSessionCookie(requestContext, "")
-			session.authenticated = false
-			session.user = domain.User{}
-			session.sessionHash = ""
-
-			return err
-		}
-
-		ctx := context.WithValue(requestContext.Request().Context(), requestKey{}, session)
-		result := graphql.Do(graphql.Params{
-			Schema:         schema,
-			RequestString:  request.Query,
-			VariableValues: request.Variables,
-			OperationName:  request.OperationName,
-			Context:        ctx,
-		})
-		if (valid || session.authenticated) && isMutationOperation(request.Query, request.OperationName) {
-			// Cover key/configuration resolvers that do not otherwise emit engine
-			// events. Never include query/variables: they can contain credentials.
-			// Partial mutation errors may still follow committed earlier fields.
-			server.Engine.Emit("resource_changed", "", nil)
-		}
-
-		return requestContext.JSON(200, result)
-	})
-
-	e.GET("/events", func(requestContext echo.Context) error { return server.events(requestContext, schema) })
-	e.POST("/attachments/:agent/:id", server.attachment, server.projectURL("agent", true, true))
-	e.GET("/attachments/:agent/:id", server.attachment, server.projectURL("agent", true, false))
-	e.POST("/short-chat-knowledge", server.uploadShortChatDocument)
-	e.GET("/short-chat-knowledge/:id", server.downloadShortChatDocument)
-	e.GET("/transcript-export/:agent", server.transcriptExport)
-	e.GET("/workspace-file/:project", server.workspaceFile, server.projectURL("project", false, true))
-	e.GET("/workspace-changes/:agent", server.workspaceChanges)
-	e.POST("/workspace-changes/:agent", server.workspaceChanges)
-	e.GET("/agent-ssh/:agent", server.agentSSHAccess)
-	e.POST("/agent-ssh/:agent", server.agentSSHAccess)
-	e.GET("/terminal/:project", server.terminal)
-	e.GET("/side/:agent", server.side)
-	e.GET("/private-chat", server.privateChat)
-	e.HEAD("/side/:agent", server.sideStatus)
-	e.POST("/terminal/:project", server.terminal)
-	e.Any("/ide/:project/:session/*", server.ide, server.projectURL("project", false, true))
-	e.Any("/preview/:project/:session/:port/*", server.preview, server.projectURL("project", false, true))
-	e.Any("/preview/:project/:session/:port", server.preview, server.projectURL("project", false, true))
-
-	e.GET("/*", server.browser)
-
-	return e, nil
+	}), nil
 }
 
-func (server *Server) events(requestContext echo.Context, schema graphql.Schema) error {
-	token := server.token(requestContext.Request())
-	if !server.Auth.Valid(token) {
-		return echo.ErrUnauthorized
+func (server *Server) graph(w http.ResponseWriter, r *http.Request, schema graphql.Schema) error {
+	if !server.sameOrigin(r) {
+		return reject(403, "origin rejected")
 	}
 
-	if !server.sameOrigin(requestContext.Request()) {
-		return echo.ErrForbidden
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		return reject(415, "application/json required")
+	}
+
+	var request struct {
+		Query         string         `json:"query"`
+		Variables     map[string]any `json:"variables"`
+		OperationName string         `json:"operationName"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&request); err != nil {
+		return reject(400, "invalid GraphQL request")
+	}
+
+	user, receipt := server.Auth.Session(server.token(r))
+	valid := receipt != ""
+	if err := ValidateQuery(request.Query, request.OperationName, valid); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errAuthenticationRequired) {
+			status = http.StatusUnauthorized
+		}
+		return writeJSON(w, status, graphQLErrorResult(err))
+	}
+
+	secure := server.SecureCookie || r.TLS != nil
+
+	origin := server.Origin
+	if origin == "" {
+		scheme := "http"
+		if secure {
+			scheme = "https"
+		}
+
+		origin = scheme + "://" + r.Host
+	}
+
+	session := &requestState{
+		authenticated: valid,
+		user:          user,
+		sessionHash:   receipt,
+		origin:        origin,
+		client:        clientAddress(r),
+	}
+	session.login = func(username, password string) (bool, error) {
+		token, err := server.Auth.LoginAccount(username, password, session.client)
+		if err != nil {
+			return false, err
+		}
+
+		server.setSessionCookie(w, r, token)
+		session.user, session.sessionHash = server.Auth.Session(token)
+		session.authenticated = session.sessionHash != ""
+
+		return session.authenticated, nil
+	}
+
+	session.logout = func() error {
+		err := server.Store.DeleteUserSession(session.sessionHash)
+		server.setSessionCookie(w, r, "")
+		session.authenticated = false
+		session.user = domain.User{}
+		session.sessionHash = ""
+
+		return err
+	}
+
+	ctx := context.WithValue(r.Context(), requestKey{}, session)
+	result := graphql.Do(graphql.Params{
+		Schema:         schema,
+		RequestString:  request.Query,
+		VariableValues: request.Variables,
+		OperationName:  request.OperationName,
+		Context:        ctx,
+	})
+	if (valid || session.authenticated) && isMutationOperation(request.Query, request.OperationName) {
+		// Cover key/configuration resolvers that do not otherwise emit engine
+		// events. Never include query/variables: they can contain credentials.
+		// Partial mutation errors may still follow committed earlier fields.
+		server.Engine.Emit("resource_changed", "", nil)
+	}
+
+	return writeJSON(w, 200, result)
+}
+
+func (server *Server) events(w http.ResponseWriter, r *http.Request, schema graphql.Schema) error {
+	token := server.token(r)
+	if !server.Auth.Valid(token) {
+		return reject(http.StatusUnauthorized)
+	}
+
+	if !server.sameOrigin(r) {
+		return reject(http.StatusForbidden)
 	}
 
 	upgrader := websocket.Upgrader{
@@ -241,9 +197,9 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 		WriteBufferSize: 4096,
 	}
 
-	conn, err := upgrader.Upgrade(requestContext.Response(), requestContext.Request(), nil)
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		return err
+		return nil // The upgrader owns the HTTP error response.
 	}
 	defer conn.Close()
 	defer func() {
@@ -254,9 +210,9 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 		}
 	}()
 
-	ctx, cancel := context.WithCancel(requestContext.Request().Context())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	client := clientAddress(requestContext.Request())
+	client := clientAddress(r)
 	conn.SetReadLimit(socketQueryReadLimit)
 	_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 	conn.SetPongHandler(func(string) error {
@@ -296,14 +252,14 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 	events, unsubscribe := server.Engine.Subscribe()
 	defer unsubscribe()
 
-	after, _ := strconv.ParseInt(requestContext.QueryParam("after"), 10, 64)
-	if requestContext.QueryParam("after") == "latest" {
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if r.URL.Query().Get("after") == "latest" {
 		// A fresh page reads current state through GraphQL, not the entire
 		// durable event history. Subscribe first so concurrent changes remain
 		// queued, and send a watermark to close the query/subscribe race.
 		after, err = server.Store.LatestEventID()
 		if err != nil {
-			return err
+			return nil
 		}
 		if ctx.Err() != nil || !server.Auth.Valid(token) {
 			return nil
@@ -351,7 +307,7 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 	for {
 		past, err := server.Store.Events(after, 500)
 		if err != nil {
-			return err
+			return nil
 		}
 
 		for _, event := range past {
@@ -498,7 +454,7 @@ func (server *Server) events(requestContext echo.Context, schema graphql.Schema)
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second)); err != nil {
 				return nil
 			}
-		case <-requestContext.Request().Context().Done():
+		case <-r.Context().Done():
 			return nil
 		}
 	}

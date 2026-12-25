@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 )
 
@@ -25,25 +24,25 @@ type privateRequest struct {
 
 // A socket never appears in the persistent event stream. Authentication and
 // idle time are independent of transport pings and inference progress.
-func (server *Server) privateChat(request echo.Context) error {
-	token := server.token(request.Request())
+func (server *Server) privateChat(w http.ResponseWriter, r *http.Request) error {
+	token := server.token(r)
 	user, ok := server.Auth.User(token)
 	if !ok {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
-	if !server.sameOrigin(request.Request()) {
-		return echo.ErrForbidden
+	if !server.sameOrigin(r) {
+		return reject(http.StatusForbidden)
 	}
-	if !websocket.IsWebSocketUpgrade(request.Request()) {
-		return echo.NewHTTPError(http.StatusUpgradeRequired)
+	if !websocket.IsWebSocketUpgrade(r) {
+		return reject(http.StatusUpgradeRequired)
 	}
 	upgrader := websocket.Upgrader{CheckOrigin: server.sameOrigin}
-	conn, err := upgrader.Upgrade(request.Response(), request.Request(), http.Header{"Cache-Control": {"no-store"}})
+	conn, err := upgrader.Upgrade(w, r, http.Header{"Cache-Control": {"no-store"}})
 	if err != nil {
-		return err
+		return nil // The upgrader owns the HTTP error response.
 	}
 	defer conn.Close()
-	ctx, cancel := context.WithCancel(request.Request().Context())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	chat, err := server.Engine.OpenPrivateChat(ctx, user.ID)
 	if err != nil {

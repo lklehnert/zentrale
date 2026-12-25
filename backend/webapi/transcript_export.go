@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -30,27 +29,27 @@ type transcriptArchive struct {
 	Attachments      map[string]map[string][]byte `json:"attachments"`
 }
 
-func (server *Server) transcriptExport(request echo.Context) error {
-	request.Response().Header().Set("Cache-Control", "no-store")
-	if !server.sameOrigin(request.Request()) {
-		return echo.ErrForbidden
+func (server *Server) transcriptExport(w http.ResponseWriter, r *http.Request, agentID string) error {
+	w.Header().Set("Cache-Control", "no-store")
+	if !server.sameOrigin(r) {
+		return reject(http.StatusForbidden)
 	}
-	user, ok := server.Auth.User(server.token(request.Request()))
+	user, ok := server.Auth.User(server.token(r))
 	if !ok {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
 
-	root, group, err := server.Store.ConversationHeader(user.ID, request.Param("agent"), "")
+	root, group, err := server.Store.ConversationHeader(user.ID, agentID, "")
 	if err != nil {
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	}
-	ctx := request.Request().Context()
+	ctx := r.Context()
 	threads, err := server.Store.ExportThreads(ctx, user.ID, root)
 	if err != nil {
-		return echo.ErrInternalServerError.WithInternal(err)
+		return err
 	}
 	if len(threads) == 0 {
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	}
 	archive := transcriptArchive{
 		Version: 1, ExportedAt: time.Now().UTC(), ProjectID: root.ProjectID,
@@ -61,32 +60,32 @@ func (server *Server) transcriptExport(request echo.Context) error {
 		thread := exportedThread{ID: record.ID, ParentID: record.ParentID, Role: record.Role, Name: record.Name}
 		messages, err := server.Store.MessageHistory(ctx, thread.ID)
 		if err != nil {
-			return echo.ErrInternalServerError.WithInternal(err)
+			return err
 		}
 		thread.Messages = make([]map[string]any, 0, len(messages))
 		for _, message := range messages {
 			thread.Messages = append(thread.Messages, mapOf(message))
 			for _, attachment := range message.Attachments {
 				if err := server.archiveAttachment(&archive, thread.ID, attachment.ID); err != nil {
-					return echo.ErrInternalServerError.WithInternal(err)
+					return err
 				}
 			}
 		}
 		for batch := range slices.Chunk(thread.Messages, 100) {
 			if err := server.Store.AddMessageDetails(thread.ID, batch, true, []string{"id", "messageId", "path", "kind", "patch", "added", "removed", "truncated", "notice"}); err != nil {
-				return echo.ErrInternalServerError.WithInternal(err)
+				return err
 			}
 		}
 		if thread.Role != "approver" {
 			thread.Goal, err = server.Engine.CurrentGoal(thread.ID)
 			if err != nil {
-				return echo.ErrInternalServerError.WithInternal(err)
+				return err
 			}
 		}
 
 		archive.Threads = append(archive.Threads, thread)
 	}
-	return request.JSON(http.StatusOK, archive)
+	return writeJSON(w, http.StatusOK, archive)
 }
 
 func (server *Server) archiveAttachment(archive *transcriptArchive, agentID, id string) error {

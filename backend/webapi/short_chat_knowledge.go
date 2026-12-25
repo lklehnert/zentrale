@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/agent"
 	"github.com/lklehnert/zentrale/datastore"
 )
@@ -61,24 +60,23 @@ func (builder *schemaBuilder) shortChatKnowledgeFields(queries, mutations graphq
 	}
 }
 
-func (server *Server) uploadShortChatDocument(c echo.Context) error {
-	r := c.Request()
+func (server *Server) uploadShortChatDocument(w http.ResponseWriter, r *http.Request) error {
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
 	user, valid := server.Auth.User(server.token(r))
 	if !valid {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
 	if !user.IsAdmin() {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
 	if r.ContentLength > agent.MaxAttachmentBytes {
-		return echo.NewHTTPError(http.StatusRequestEntityTooLarge)
+		return reject(http.StatusRequestEntityTooLarge)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	body := http.MaxBytesReader(c.Response(), r.Body, agent.MaxAttachmentBytes)
+	body := http.MaxBytesReader(w, r.Body, agent.MaxAttachmentBytes)
 	defer body.Close()
 	stopRead := context.AfterFunc(ctx, func() { _ = body.Close() })
 	defer stopRead()
@@ -86,29 +84,28 @@ func (server *Server) uploadShortChatDocument(c echo.Context) error {
 	if err != nil {
 		var maximum *http.MaxBytesError
 		if errors.As(err, &maximum) {
-			return echo.NewHTTPError(http.StatusRequestEntityTooLarge)
+			return reject(http.StatusRequestEntityTooLarge)
 		}
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return reject(http.StatusBadRequest, err.Error())
 	}
-	c.Response().Header().Set("Cache-Control", "private, no-store")
-	return c.JSON(http.StatusCreated, doc)
+	w.Header().Set("Cache-Control", "private, no-store")
+	return writeJSON(w, http.StatusCreated, doc)
 }
 
-func (server *Server) downloadShortChatDocument(c echo.Context) error {
-	r := c.Request()
+func (server *Server) downloadShortChatDocument(w http.ResponseWriter, r *http.Request, id string) error {
 	if !server.sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		return echo.ErrForbidden
+		return reject(http.StatusForbidden)
 	}
 	if !server.Auth.Valid(server.token(r)) {
-		return echo.ErrUnauthorized
+		return reject(http.StatusUnauthorized)
 	}
-	name, data, err := server.Store.ShortChatDocument(r.Context(), c.Param("id"))
+	name, data, err := server.Store.ShortChatDocument(r.Context(), id)
 	if err != nil {
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	}
-	headers := c.Response().Header()
+	headers := w.Header()
 	headers.Set("Cache-Control", "private, no-store")
 	headers.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	return c.Blob(http.StatusOK, "application/octet-stream", data)
+	return writeBody(w, http.StatusOK, "application/octet-stream", data)
 }

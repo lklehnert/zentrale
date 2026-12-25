@@ -125,6 +125,14 @@ extern "C" fn zentrale_session_subject(key: &[u8; 32], token: Text, now: i64) ->
 }
 
 #[no_mangle]
+extern "C" fn zentrale_endpoint(method: Text, path: Text, oidc: bool) -> Text {
+    Text::reply(match (method.read(), path.read()) {
+        (Some(method), Some(path)) => http::endpoint(method, path, oidc),
+        _ => "missing",
+    })
+}
+
+#[no_mangle]
 extern "C" fn zentrale_route(root: Text, path: Text, host: Text, encoding: Text) -> Reply {
     let (body, asset) = match (root.read(), path.read(), host.read()) {
         (Some(root), Some(path), Some(host)) if !root.is_empty() => {

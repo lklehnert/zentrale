@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/domain"
 	xhtml "golang.org/x/net/html"
 )
@@ -28,46 +27,38 @@ var previewWorker string
 
 type previewCredentialsKey struct{}
 
-func (server *Server) preview(requestContext echo.Context) error {
-	request := requestContext.Request()
-	if !server.Auth.Valid(server.token(request)) {
-		return echo.ErrUnauthorized
-	}
-	if !server.sameOrigin(request) {
-		return echo.ErrForbidden
+func (server *Server) preview(w http.ResponseWriter, request *http.Request, projectID, sessionID, portValue, suffix string) error {
+	var project domain.Project
+	if err := server.Store.Load("project", projectID, &project); err != nil {
+		return reject(http.StatusNotFound)
 	}
 
-	var project domain.Project
-	if err := server.Store.Load("project", requestContext.Param("project"), &project); err != nil {
-		return echo.ErrNotFound
-	}
-	sessionID := requestContext.Param("session")
 	if _, err := server.Engine.Editors.Info(project, sessionID); err != nil {
-		return echo.NewHTTPError(http.StatusConflict, "preview session expired; reopen VS Code")
+		return reject(http.StatusConflict, "preview session expired; reopen VS Code")
 	}
 	root := "/preview/" + project.ID + "/" + sessionID + "/"
-	asset := requestContext.Param("port") == "_zentrale"
+	asset := portValue == "_zentrale"
 	if asset {
-		requestContext.Response().Header().Set("Cache-Control", "no-store")
-		requestContext.Response().Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		switch requestContext.Param("*") {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		switch suffix {
 		case "runtime.js":
-			return requestContext.String(http.StatusOK, previewRuntime)
+			return writeBody(w, http.StatusOK, "text/plain; charset=UTF-8", []byte(previewRuntime))
 		case "worker.js":
-			requestContext.Response().Header().Set("Service-Worker-Allowed", root)
-			return requestContext.String(http.StatusOK, previewWorker)
+			w.Header().Set("Service-Worker-Allowed", root)
+			return writeBody(w, http.StatusOK, "text/plain; charset=UTF-8", []byte(previewWorker))
 		default:
-			return echo.ErrNotFound
+			return reject(http.StatusNotFound)
 		}
 	}
 
-	port, err := strconv.Atoi(requestContext.Param("port"))
-	if err != nil || port < 1 || port > 65535 || port == 9842 || strconv.Itoa(port) != requestContext.Param("port") {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid preview port")
+	port, err := strconv.Atoi(portValue)
+	if err != nil || port < 1 || port > 65535 || port == 9842 || strconv.Itoa(port) != portValue {
+		return reject(http.StatusBadRequest, "invalid preview port")
 	}
 	prefix := root + strconv.Itoa(port) + "/"
 	if request.URL.Path == strings.TrimSuffix(prefix, "/") {
-		return requestContext.Redirect(http.StatusTemporaryRedirect, prefix+querySuffix(request.URL))
+		return redirect(w, http.StatusTemporaryRedirect, prefix+querySuffix(request.URL))
 	}
 
 	// A scoped worker routes root-relative assets for this tab without touching
@@ -75,21 +66,21 @@ func (server *Server) preview(requestContext echo.Context) error {
 	// the application's module graph starts loading.
 	if strings.Contains(request.Header.Get("Accept"), "text/html") &&
 		request.Header.Get("X-Zentrale-Preview") != "1" && request.Method == http.MethodGet {
-		requestContext.Response().Header().Set("Cache-Control", "no-store")
-		requestContext.Response().Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'")
-		return requestContext.HTML(http.StatusOK, "<!doctype html><meta charset=utf-8><title>Preview · Zentrale</title><p id=preview-status>Connecting preview…</p>"+
-			previewScript(root, port, true, ""))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'")
+		return writeBody(w, http.StatusOK, "text/html; charset=UTF-8", []byte("<!doctype html><meta charset=utf-8><title>Preview · Zentrale</title><p id=preview-status>Connecting preview…</p>"+
+			previewScript(root, port, true, "")))
 	}
 
 	transport, release, err := server.Engine.Editors.PortTransport(project, sessionID, port)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusConflict, err.Error())
+		return reject(http.StatusConflict, err.Error())
 	}
 	defer release()
 	defer transport.CloseIdleConnections()
 
 	secure := server.SecureCookie || request.TLS != nil || strings.HasPrefix(server.Origin, "https://")
-	previewProxy(transport, root, port, secure).ServeHTTP(requestContext.Response(), request)
+	previewProxy(transport, root, port, secure).ServeHTTP(w, request)
 	return nil
 }
 

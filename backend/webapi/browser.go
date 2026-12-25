@@ -7,9 +7,13 @@ package webapi
 typedef struct { const char *ptr; size_t len; } Text;
 typedef enum { Missing, Invalid, Redirect, Entry, File, Gzip, Inflate } Body;
 typedef struct { Body body; bool office, vary; char *path, *policy, *cache, *mime; } Reply;
+Text zentrale_endpoint(Text, Text, bool);
 Reply zentrale_route(Text, Text, Text, Text);
 void zentrale_release(Reply);
 static Text view(_GoString_ s) { return (Text){_GoStringPtr(s), _GoStringLen(s)}; }
+static Text endpoint(_GoString_ method, _GoString_ path, bool oidc) {
+    return zentrale_endpoint(view(method), view(path), oidc);
+}
 static Reply route(_GoString_ root, _GoString_ path, _GoString_ host, _GoString_ encoding) {
     return zentrale_route(view(root), view(path), view(host), view(encoding));
 }
@@ -18,19 +22,22 @@ import "C"
 
 import (
 	"compress/gzip"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-
-	"github.com/labstack/echo/v4"
 )
+
+func endpoint(method, path string, oidc bool) string {
+	name := C.endpoint(method, path, C.bool(oidc))
+	return C.GoStringN(name.ptr, C.int(name.len))
+}
 
 // Rust selects the response. Stream it through the same HTTP connection as
 // the authenticated API, with no second listener or internal proxy.
-func (server *Server) browser(c echo.Context) error {
-	r := c.Request()
+func (server *Server) browser(w http.ResponseWriter, r *http.Request) error {
 	host := r.Host
 	if server.Origin != "" {
 		if origin, err := url.Parse(server.Origin); err == nil && origin.Host != "" {
@@ -45,17 +52,17 @@ func (server *Server) browser(c echo.Context) error {
 	defer C.zentrale_release(reply)
 	switch reply.body {
 	case C.Missing:
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	case C.Invalid:
-		return echo.ErrBadRequest
+		return reject(http.StatusBadRequest)
 	case C.Redirect:
-		return c.Redirect(http.StatusTemporaryRedirect, "/app/")
+		return redirect(w, http.StatusTemporaryRedirect, "/app/")
 	case C.Entry:
 		if server.OIDC != nil && !server.Auth.Valid(server.token(r)) {
-			return server.startOIDC(c)
+			return server.startOIDC(w, r)
 		}
 	}
-	headers := c.Response().Header()
+	headers := w.Header()
 	for key, value := range map[string]*C.char{
 		"Cache-Control": reply.cache, "Content-Type": reply.mime, "Content-Security-Policy": reply.policy,
 	} {
@@ -75,11 +82,11 @@ func (server *Server) browser(c echo.Context) error {
 	case C.Gzip:
 		headers.Set("Content-Encoding", "gzip")
 		headers.Set("Content-Type", mime.TypeByExtension(filepath.Ext(filename)))
-		return c.File(filename + ".gz")
+		filename += ".gz"
 	case C.Inflate:
 		file, err := os.Open(filename + ".gz")
 		if err != nil {
-			return echo.ErrNotFound
+			return reject(http.StatusNotFound)
 		}
 		defer file.Close()
 		reader, err := gzip.NewReader(file)
@@ -87,7 +94,19 @@ func (server *Server) browser(c echo.Context) error {
 			return err
 		}
 		defer reader.Close()
-		return c.Stream(http.StatusOK, mime.TypeByExtension(filepath.Ext(filename)), reader)
+		headers.Set("Content-Type", mime.TypeByExtension(filepath.Ext(filename)))
+		_, _ = io.Copy(w, reader)
+		return nil
 	}
-	return c.File(filename)
+	file, err := os.Open(filename)
+	if err != nil {
+		return reject(http.StatusNotFound)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return reject(http.StatusNotFound)
+	}
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+	return nil
 }

@@ -71,8 +71,12 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   stateless JSON requests from the bundled worker. It accepts a tool call
   only for a declared name with a request ID and the required arguments.
   Approval and capability checks also run before the tool executes.
-- The native HTTP module in `crates/engine/src/http.rs` resolves browser
-  requests for the application shells, GPUI, Office, PDF and PWA assets.
+- The native HTTP module in `crates/engine/src/http.rs` matches request
+  methods and paths, including WebSocket upgrades, editor proxy routes,
+  OAuth and the application shells, GPUI, Office, PDF and PWA assets.
+  The transport uses Go’s standard HTTP interfaces directly. It validates
+  access before starting a transfer and rechecks editor and preview
+  connections on changes to permissions.
   It selects the file, security policy, caching and compressed representation.
   The existing Go HTTP transport streams the response and handles sign-in.
   The two languages communicate in memory through `transport.rs` and

@@ -7,31 +7,22 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/labstack/echo/v4"
 	"github.com/lklehnert/zentrale/domain"
 	"github.com/lklehnert/zentrale/remote"
 	"github.com/lklehnert/zentrale/vscode"
 )
 
-func (server *Server) ide(requestContext echo.Context) error {
-	if !server.Auth.Valid(server.token(requestContext.Request())) {
-		return echo.ErrUnauthorized
-	}
-
-	if !server.sameOrigin(requestContext.Request()) {
-		return echo.ErrForbidden
-	}
-
+func (server *Server) ide(w http.ResponseWriter, request *http.Request, projectID, sessionID string) error {
 	var project domain.Project
-	if err := server.Store.Load("project", requestContext.Param("project"), &project); err != nil {
-		return echo.ErrNotFound
+	if err := server.Store.Load("project", projectID, &project); err != nil {
+		return reject(http.StatusNotFound)
 	}
 
-	session, err := server.Engine.Editors.Info(project, requestContext.Param("session"))
+	session, err := server.Engine.Editors.Info(project, sessionID)
 	launchURL := "/#/editor/" + url.PathEscape(project.ID)
 	agentID := session.AgentID
 	if agentID == "" {
-		agentID = requestContext.Request().URL.Query().Get("agent")
+		agentID = request.URL.Query().Get("agent")
 	}
 
 	if agentID != "" {
@@ -39,19 +30,18 @@ func (server *Server) ide(requestContext echo.Context) error {
 	}
 
 	if err != nil {
-		if strings.Contains(requestContext.Request().Header.Get("Accept"), "text/html") {
-			return requestContext.Redirect(http.StatusSeeOther, launchURL)
+		if strings.Contains(request.Header.Get("Accept"), "text/html") {
+			return redirect(w, http.StatusSeeOther, launchURL)
 		}
 
-		return echo.NewHTTPError(http.StatusConflict, err.Error())
+		return reject(http.StatusConflict, err.Error())
 	}
 
 	prefix := "/ide/" + project.ID + "/" + session.ID
-	request := requestContext.Request()
 	if request.URL.Path == prefix+"/" &&
 		request.Header.Get("Upgrade") == "" &&
 		server.Engine.Editors.CurrentFor(project, session.AgentID).ID != session.ID {
-		return requestContext.Redirect(http.StatusSeeOther, launchURL)
+		return redirect(w, http.StatusSeeOther, launchURL)
 	}
 
 	authority, machineName := session.MachineID, session.MachineName
@@ -61,7 +51,7 @@ func (server *Server) ide(requestContext echo.Context) error {
 		machineName += " · Fedora MicroVM"
 	}
 
-	if server.Workbench.Serve(requestContext.Response(), request, prefix, session.Directory, authority, machineName) {
+	if server.Workbench.Serve(w, request, prefix, session.Directory, authority, machineName) {
 		return nil
 	}
 
@@ -74,25 +64,25 @@ func (server *Server) ide(requestContext echo.Context) error {
 		endpoint == "/vscode-remote-resource" ||
 		endpoint == "/delay-shutdown" ||
 		endpoint == "/version") {
-		return echo.ErrNotFound
+		return reject(http.StatusNotFound)
 	}
 	if websocket {
 		releaseClient, err := server.Engine.Editors.Client(project.ID, session.ID)
 		if err != nil {
-			return echo.NewHTTPError(http.StatusConflict, err.Error())
+			return reject(http.StatusConflict, err.Error())
 		}
 		defer releaseClient()
 	}
 
 	transport, release, err := server.Engine.Editors.Transport(project, session.ID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusConflict, err.Error())
+		return reject(http.StatusConflict, err.Error())
 	}
 	defer release()
 	defer transport.CloseIdleConnections()
 
-	proxy := editorProxy(transport, prefix, server.SecureCookie || requestContext.Request().TLS != nil)
-	proxy.ServeHTTP(requestContext.Response(), requestContext.Request())
+	proxy := editorProxy(transport, prefix, server.SecureCookie || request.TLS != nil)
+	proxy.ServeHTTP(w, request)
 
 	return nil
 }
