@@ -1,8 +1,6 @@
 package webapi
 
 import (
-	"database/sql"
-	"errors"
 	"reflect"
 	"strings"
 
@@ -132,18 +130,15 @@ func (builder *schemaBuilder) providerQueries() graphql.Fields {
 			if err != nil {
 				return nil, err
 			}
-			var model map[string]any
-			err = server.Store.Load("model", provider.ID+":"+params.Args["modelId"].(string), &model)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil
+			choice := domain.ModelChoice{ProviderID: provider.ID, ModelID: params.Args["modelId"].(string)}
+			s, err := server.Store.ModelSelection("", choice)
+			if err != nil || s.Denied != "" || s.Model.ID == "" {
+				return nil, err
 			}
-			if err == nil {
-				if levels, ok := model["reasoningLevels"].([]any); !ok || len(levels) == 0 {
-					model["reasoningLevels"] = domain.ReasoningLevels(provider.Kind, params.Args["modelId"].(string))
-				}
+			if len(s.Model.ReasoningLevels) == 0 {
+				s.Model.ReasoningLevels = domain.ReasoningLevels(provider.Kind, choice.ModelID)
 			}
-
-			return model, err
+			return mapOf(s.Model), nil
 		}),
 	}
 

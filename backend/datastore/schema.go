@@ -20,6 +20,7 @@ type schemaPlan struct {
 	DDL, ImportGrants, ExportThreads, Seed, Environment              string
 	Upgrades                                                         map[int]struct{ Before, After string }
 	Tables                                                           []string
+	DescribeModels, SearchModels, CheckModels                        string
 	ArchiveAccounts, Validate, Choice, Access, Header, MemoryReceipt string
 	Sources                                                          []struct {
 		Name, Target string

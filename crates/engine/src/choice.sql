@@ -4,14 +4,7 @@
 SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
        coalesce(m.data,'{}'),
        CASE
-         WHEN a.id IS NOT NULL AND (
-           json_type(a.data) <> 'object'
-           OR coalesce(json_type(a.data,'$.restricted'),'false') NOT IN ('true','false')
-           OR (a.data->>'restricted' AND NOT EXISTS (
-             SELECT 1 FROM json_each(a.data,'$.models')
-             WHERE json_type(a.data,'$.models')='array' AND type='text' AND value=?2
-           ))
-         ) THEN 'this model is not enabled by an administrator'
+         WHEN EXISTS (SELECT 1 FROM restriction) AND ?2 NOT IN permitted THEN 'this model is not enabled by an administrator'
          WHEN s.configured AND r.model_id IS NULL
            THEN 'this model is not enabled for this conversation'
          ELSE ''
@@ -30,11 +23,6 @@ SELECT coalesce(p.data->>'kind',''), coalesce(p.owner_id,''),
        CASE WHEN s.configured THEN r.default_effort END
 FROM (SELECT 1)
 LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=?1
-LEFT JOIN model_catalog m ON m.kind='model' AND m.id=?1||':'||?2
-    AND m.data->>'id'=?2
-    -- Older catalogs only store the provider in parent_id.
-    AND coalesce(nullif(m.data->>'providerId',''),m.parent_id)=?1
-    AND m.parent_id IN ('',?1)
-LEFT JOIN model_catalog a ON a.kind='model_policy' AND a.id=?1
+LEFT JOIN catalog m ON m.id=?1||':'||?2 AND m.provider_id=?1 AND m.model_id=?2
 LEFT JOIN model_policies s ON s.scope=?3 AND coalesce(p.owner_id,'')=''
 LEFT JOIN model_releases r ON r.scope=s.scope AND r.provider_id=?1 AND r.model_id=?2

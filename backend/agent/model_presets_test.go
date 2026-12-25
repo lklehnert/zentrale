@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -91,4 +92,44 @@ func TestModelSelectionUsesOneSnapshot(t *testing.T) {
 	check("user", "high", "high")
 	save("model", "test:a:b", domain.LanguageModel{ProviderID: "test:a", ID: "b"})
 	check("user", "high", "")
+}
+
+func TestAccountModelAllowlistUsesOneSnapshot(t *testing.T) {
+	store, err := datastore.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	engine := &Engine{Store: store}
+	if err = store.Save("provider", "a", "", domain.Provider{ID: "a", Kind: "openai"}); err != nil {
+		t.Fatal(err)
+	}
+	models := map[string]any{}
+	var ids []string
+	for n := range 1000 {
+		id := fmt.Sprintf("model:%04d", n)
+		ids = append(ids, id)
+		models["a:"+id] = domain.LanguageModel{ID: id, ProviderID: "a"}
+	}
+	if err = store.ReplaceCollection("model", "a", models); err != nil {
+		t.Fatal(err)
+	}
+	check := func(fail bool) {
+		t.Helper()
+		before := store.ReadQueryCount()
+		_, err := engine.SaveModelPolicy("a", ModelPolicy{Restricted: true, Models: ids})
+		if (err != nil) != fail {
+			t.Fatal("invalid allowlist result", err)
+		}
+		if got := store.ReadQueryCount() - before; got != 1 {
+			t.Fatalf("1000 entries used %d reads", got)
+		}
+	}
+	check(false)
+	ids[999] = "missing"
+	check(true)
+	got, err := engine.ModelPolicy("a")
+	if err != nil || len(got.Models) != 1000 || got.Models[999] != "model:0999" {
+		t.Fatal("invalid draft changed active policy", err)
+	}
 }

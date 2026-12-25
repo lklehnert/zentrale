@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"slices"
@@ -68,18 +67,11 @@ func (builder *schemaBuilder) selectedModelContextWindow(params graphql.ResolveP
 		return nil, nil
 	}
 
-	var model domain.LanguageModel
-	if err := builder.server.Store.LoadFields("model", providerID+":"+modelID, &model, []string{"contextWindow"}); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
+	rows, err := builder.server.Store.DescribeModels(params.Context, []domain.ModelChoice{{ProviderID: providerID, ModelID: modelID}})
+	if err != nil {
 		return nil, err
 	}
-	if model.ContextWindow <= 0 {
-		return nil, nil
-	}
-
-	return model.ContextWindow, nil
+	return rows[0]["contextWindow"], nil
 }
 
 func (server *Server) selectableModelPresets(scope string, user domain.User) ([]domain.ModelChoice, error) {

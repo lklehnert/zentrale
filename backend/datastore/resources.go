@@ -305,16 +305,7 @@ func (i *Instance) DescribeModels(ctx context.Context, choices []domain.ModelCho
 	if err != nil {
 		return nil, err
 	}
-	const q = `SELECT json_set(c.value,
-		'$.providerName',p.data->>'name','$.providerKind',p.data->>'kind',
-		'$.displayName',m.data->>'name','$.reasoningLevels',m.data->'reasoningLevels',
-		'$.contextWindow',CASE WHEN m.data->>'contextWindow'>0 THEN m.data->>'contextWindow' END,
-		'$.known',m.id IS NOT NULL AND p.id IS NOT NULL)
-	FROM json_each(?) c
-	LEFT JOIN model_catalog p ON p.kind='provider' AND p.id=c.value->>'providerId' AND c.value->>'modelId'<>''
-	LEFT JOIN model_catalog m ON m.kind='model' AND m.id=(c.value->>'providerId')||':'||(c.value->>'modelId')
-	ORDER BY c.key`
-	rows, err := queryResourceRows[map[string]any](ctx, i, q, string(encoded))
+	rows, err := queryResourceRows[map[string]any](ctx, i, layout.DescribeModels, string(encoded))
 	if err != nil {
 		return nil, err
 	}
@@ -438,24 +429,7 @@ func (i *Instance) SearchProjectModels(providerID, projectID, search string, lim
 	}
 
 	pattern := "%" + strings.ToLower(search) + "%"
-	query := `SELECT data FROM model_catalog
-  WHERE kind='model' AND parent_id=?
-  AND (lower(json_extract(data,'$.name')) LIKE ? OR lower(json_extract(data,'$.id')) LIKE ?)
-  AND NOT EXISTS (
-    SELECT 1 FROM model_catalog AS policy
-    WHERE policy.kind='model_policy' AND policy.id=model_catalog.parent_id
-      AND json_extract(policy.data,'$.restricted')=1
-      AND json_extract(model_catalog.data,'$.id') NOT IN (SELECT value FROM json_each(policy.data,'$.models'))
-  )`
-	args := []any{providerID, pattern, pattern}
-	if projectID != "" {
-		query += ` AND json_extract(data,'$.id') IN (
-			SELECT json_extract(a.data,'$.modelId') FROM conversations AS a
-			WHERE a.kind='agent' AND a.parent_id=? AND json_extract(a.data,'$.providerId')=?
-		)`
-		args = append(args, projectID, providerID)
-	}
-	return i.queryResources(query+` ORDER BY json_extract(data,'$.name'),id LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	return i.queryResources(layout.SearchModels, providerID, pattern, projectID, limit, offset)
 }
 
 // Both JSON keys and paths are bound parameters, even though GraphQL validates

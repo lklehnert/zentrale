@@ -558,3 +558,48 @@ func TestVPNSettingsAreAdminOnly(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// A provider and a model can both contain ':'. Their storage key alone
+// cannot establish which account supplied a discovered model.
+func TestCatalogMatchesAccountAndModelAcrossViews(t *testing.T) {
+	admin, _, _ := settingsAccounts(t)
+	store := admin.engine.Store
+	put := func(kind, id, parent string, value any) {
+		t.Helper()
+		if err := store.Save(kind, id, parent, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const detail = `{model(providerId:"lab",modelId:"eu:chat"){id name} models(providerId:"lab"){id}}`
+	for _, id := range []string{"lab", "lab:eu"} {
+		put("provider", id, "", domain.Provider{ID: id, Kind: "openai"})
+	}
+	put("model", "lab:eu:chat", "lab:eu", domain.LanguageModel{ID: "chat", ProviderID: "lab:eu", Name: "Other account"})
+	selection := []domain.ModelChoice{{ProviderID: "lab", ModelID: "eu:chat"}}
+	expectHidden := func() {
+		t.Helper()
+		got := requireData(t, admin.query(t, detail, nil))
+		if got["model"] != nil || len(got["models"].([]any)) != 0 {
+			t.Errorf("different catalog views: %v", got)
+		}
+	}
+	expectHidden()
+	shown, err := store.DescribeModels(t.Context(), selection)
+	if err != nil || len(shown) != 1 || shown[0]["displayName"] != nil {
+		t.Errorf("foreign model displayed %v %v", shown, err)
+	}
+	const release = `mutation{saveModelPolicy(providerId:"lab",input:{restricted:true,models:["eu:chat"]}){models}}`
+	if admin.query(t, release, nil)["errors"] == nil {
+		t.Error("foreign model accepted")
+	}
+	put("model", "lab:eu:chat", "lab", domain.LanguageModel{ID: "eu:chat", ProviderID: "lab", Name: "Own model"})
+	requireData(t, admin.query(t, release, nil))
+	own := requireData(t, admin.query(t, detail, nil))
+	if own["model"].(map[string]any)["name"] != "Own model" || len(own["models"].([]any)) != 1 {
+		t.Fatal(own)
+	}
+	for _, restriction := range []any{true, "maybe", 1} {
+		put("model_policy", "lab", "lab", map[string]any{"restricted": restriction, "models": []string{}})
+		expectHidden()
+	}
+}

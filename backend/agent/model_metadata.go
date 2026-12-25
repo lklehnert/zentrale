@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 
+	"github.com/lklehnert/zentrale/datastore"
 	"github.com/lklehnert/zentrale/domain"
 )
 
@@ -34,11 +35,10 @@ func (engine *Engine) SaveModelMetadata(providerID, modelID string, metadata dom
 	model := s.Model
 	applyModelMetadata(&model, metadata)
 	id := modelResourceID(providerID, modelID)
-	if err := engine.Store.Save("model_metadata", id, providerID, metadata); err != nil {
-		return err
-	}
-
-	if err := engine.Store.Save("model", id, providerID, model); err != nil {
+	if err := engine.Store.SaveResources([]datastore.ResourceWrite{
+		{Kind: "model_metadata", ID: id, Parent: providerID, Value: metadata},
+		{Kind: "model", ID: id, Parent: providerID, Value: model},
+	}); err != nil {
 		return err
 	}
 

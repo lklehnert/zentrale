@@ -3,11 +3,8 @@ package agent
 import (
 	"database/sql"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/lklehnert/zentrale/domain"
 )
 
 type ModelPolicy struct {
@@ -27,11 +24,6 @@ func (engine *Engine) ModelPolicy(providerID string) (ModelPolicy, error) {
 func (engine *Engine) SaveModelPolicy(providerID string, policy ModelPolicy) (ModelPolicy, error) {
 	engine.configMu.Lock()
 	defer engine.configMu.Unlock()
-	var provider domain.Provider
-	if err := engine.Store.Load("provider", providerID, &provider); err != nil {
-		return policy, err
-	}
-
 	if len(policy.Models) > 1000 {
 		return policy, errors.New("select at most 1000 models")
 	}
@@ -43,15 +35,14 @@ func (engine *Engine) SaveModelPolicy(providerID string, policy ModelPolicy) (Mo
 			if id == "" {
 				continue
 			}
-			var model domain.LanguageModel
-			if err := engine.Store.Load("model", modelResourceID(providerID, id), &model); err != nil {
-				return policy, fmt.Errorf("model %q is not in the provider catalog", id)
-			}
 			models = append(models, id)
 		}
 	}
 	slices.Sort(models)
 	policy.Models = slices.Compact(models)
+	if err := engine.Store.CheckModels(providerID, policy.Models); err != nil {
+		return policy, err
+	}
 	if err := engine.Store.Save("model_policy", providerID, providerID, policy); err != nil {
 		return policy, err
 	}

@@ -161,12 +161,16 @@ pub fn schema() -> Value {
         upgrades.insert(version, json!({"before":before,"after":after}));
     }
     upgrades.insert(0, json!({"after":defaults}));
+    let catalog = |query: &str| format!("{}\n{query}", include_str!("catalog.sql"));
     json!({
         "application":APPLICATION, "version":VERSION, "ddl":ddl, "upgrades":upgrades,
         "sources":sources(), "validate":include_str!("validate.sql"),
         "archiveAccounts":archive_accounts("prior"),
         "seed":include_str!("seed.sql"),
-        "choice":include_str!("choice.sql"),
+        "choice":catalog(include_str!("choice.sql")),
+        "searchModels":catalog(include_str!("search_models.sql")),
+        "describeModels":catalog(include_str!("describe_models.sql")),
+        "checkModels":catalog(include_str!("check_models.sql")),
         "memoryReceipt":include_str!("memory_receipt.sql"),
         "access":include_str!("access.sql"),
         "header":include_str!("header.sql"),

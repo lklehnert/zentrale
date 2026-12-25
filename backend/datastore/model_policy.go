@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/lklehnert/zentrale/domain"
 )
@@ -50,6 +51,23 @@ func (s ModelSelection) Check(owner string) error {
 
 func (s ModelSelection) Reasoning(choice domain.ModelChoice, role string) (domain.ModelChoice, error) {
 	return domain.SelectReasoning(s.Kind, s.Model, choice, role, s.Initial.String, s.Initial.Valid)
+}
+
+// Check a complete allowlist in one snapshot under the configuration lock.
+// No credentials or catalog payloads leave SQLite.
+func (i *Instance) CheckModels(provider string, ids []string) error {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	var unknown sql.NullString
+	if err := i.readDB().QueryRow(layout.CheckModels, provider, string(encoded)).Scan(&unknown); err != nil {
+		return err
+	}
+	if unknown.Valid {
+		return fmt.Errorf("model %q is not in the provider catalog", unknown.String)
+	}
+	return nil
 }
 
 // Read defaults and ordered releases from one snapshot. Configured with no

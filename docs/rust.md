@@ -69,6 +69,10 @@ older release requires a [one-time offline import](getting-started.md#migrate-an
   cannot invent model IDs, expose unrelated hidden models or prove a TEE.
   Discovery and inference share account headers. Catalog credentials stay
   in the HTTP host and redirects are refused.
+  The catalog queries in `catalog.sql` match the provider and model separately
+  even when either ID contains a colon. An allowlist of up to 1,000 IDs
+  needs one lookup. Inference, search and details apply the same restrictions.
+  Existing selections keep their own labels after revocation.
 - The worker gets only the tools registered for its current session.
   Its authenticated MCP endpoints use the same tool definitions as Codex
   dynamic tools. The Rust dispatcher in `crates/engine/src/mcp.rs` serves

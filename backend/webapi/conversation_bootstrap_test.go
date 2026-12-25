@@ -288,7 +288,11 @@ func TestConversationBootstrapIncludesSavedSandboxObservation(t *testing.T) {
 func TestContextWindowReportsTheSelectedModelLimitAndConversationTokens(t *testing.T) {
 	f := bootstrapFixture(t)
 	saveBootstrapResource(t, f, "project", "context-project", "", map[string]any{"name": "Context"})
-	saveBootstrapResource(t, f, "model", "context-provider:context-model", "context-provider", map[string]any{"contextWindow": 128000})
+	// A catalog entry stores its own model ID, distinct from its composite resource key.
+	if err := f.engine.Store.Save("model", "context-provider:context-model", "context-provider",
+		domain.LanguageModel{ID: "context-model", ContextWindow: 128000}); err != nil {
+		t.Fatal(err)
+	}
 	saveBootstrapResource(t, f, "agent", "context-agent", "context-project", map[string]any{
 		"projectId": "context-project", "role": "main", "providerId": "context-provider", "modelId": "context-model", "contextTokens": 32000,
 	})
