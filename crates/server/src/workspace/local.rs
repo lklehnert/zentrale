@@ -73,7 +73,7 @@ impl Local {
         app: &App,
         network: Network,
         identity: Option<goose::GuestIdentity>,
-        terminal: bool,
+        task: Task<'_>,
     ) -> Result<goose::Remote> {
         let route = app
             .turns
@@ -85,15 +85,14 @@ impl Local {
             return Err(PRIVATE.into());
         }
         let mut command = Self::command(&self.cache);
-        command.args([
-            "local",
-            if terminal { "terminal" } else { "serve" },
-            &self.scope,
-        ]);
+        command.args(["local", task.name(), &self.scope]);
         if let Some(ram) = &self.ram {
             command.arg(&ram.0);
         } else {
             command.arg("-");
+        }
+        if let Some(bootstrap) = task.bootstrap() {
+            command.arg(bootstrap);
         }
         if let Some(route) = &route {
             command.arg(&route.socket).arg(&route.argument);

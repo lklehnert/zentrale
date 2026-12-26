@@ -9426,6 +9426,8 @@ dependencies = [
  "base64ct",
  "flate2",
  "getrandom 0.4.4",
+ "hyper",
+ "hyper-util",
  "libc",
  "openidconnect",
  "rawzip",

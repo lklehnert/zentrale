@@ -10,6 +10,8 @@ import pwd
 import shlex
 import signal
 import socket
+import socketserver
+import sys
 import subprocess
 import tempfile
 import threading
@@ -78,6 +80,35 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode())
 
 
+def editor_fixture(prefix):
+    socket_path = Path("/dev/shm/zentrale-editor-" + prefix.rsplit("/", 1)[1])
+    socket_path.mkdir(mode=0o700)
+    class Request(socketserver.StreamRequestHandler):
+        def handle(self):
+            path = self.rfile.readline().split()[1].decode()
+            headers = {}
+            while line := self.rfile.readline().strip():
+                name, value = line.split(b":", 1)
+                headers[name.lower()] = value.strip()
+            assert b"cookie" not in headers and b"authorization" not in headers
+            body = b"editor transport fixture" if path == prefix + "/version" else b""
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
+                             + str(len(body)).encode() + b"\r\n\r\n" + body)
+
+    def stop(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGHUP, stop)
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        with socketserver.UnixStreamServer(str(socket_path / "browser"), Request) as listener:
+            print("ZENTRALE_EDITOR_READY", flush=True)
+            listener.serve_forever()
+    finally:
+        (socket_path / "browser").unlink(missing_ok=True)
+        socket_path.rmdir()
+
+
 @unittest.skipUnless(os.getenv("ZENTRALE_TEST_SSHD"), "requires matching OpenSSH suite")
 class RepositoryTest(unittest.TestCase):
     def api(self, op, **args):
@@ -121,9 +152,8 @@ KbdInteractiveAuthentication no
 AuthenticationMethods publickey
 StrictModes no
 AllowTcpForwarding local
-PermitOpen {HOST}:{endpoint}
 AllowAgentForwarding no
-AllowStreamLocalForwarding no
+AllowStreamLocalForwarding yes
 AllowUsers {user}
 SshdSessionPath {ssh}/sshd-session
 SshdAuthPath {ssh}/sshd-auth
@@ -230,6 +260,7 @@ esac
             marker = root / "worker.pid"
             terminal = Path("backend/remote/scripts/terminal.py").resolve()
             launch = base64.b64encode(b"exec /bin/bash --noprofile --norc -i").decode()
+            script = shlex.quote(str(Path(__file__).resolve()))
             worker.write_text(f"""#!/bin/sh
 export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
@@ -242,6 +273,11 @@ case "$SSH_ORIGINAL_COMMAND" in
 "exec /bin/sh -c "*" sh terminal "*" gpu")
   cd {shlex.quote(str(root))}
   exec /usr/bin/python3 -BsE {shlex.quote(str(terminal))} {launch} --protocol ;;
+*" sh editor "*)
+  prefix=${{SSH_ORIGINAL_COMMAND##* }}
+  prefix=${{prefix#\\'}}
+  prefix=${{prefix%\\'}}
+  exec /usr/bin/python3 -BsE {script} --editor "$prefix" ;;
 "exec /bin/sh -c "*" sh usage "*" cpu")
   test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
   printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
@@ -252,7 +288,7 @@ case "$SSH_ORIGINAL_COMMAND" in
 esac
 """)
             worker.chmod(0o700)
-            (root / "keys").write_text(git_key + f'restrict,command="{worker}" ' + key["publicKey"] + "\n")
+            (root / "keys").write_text(git_key + f'restrict,port-forwarding,command="{worker}" ' + key["publicKey"] + "\n")
             checked = self.api("testMachine", id="worker")["testMachine"]
             self.assertTrue(checked["connected"] and checked["gpuVerified"])
             gateway = self.api("generateSSHKey", personal=True)["generateSSHKey"]
@@ -343,10 +379,15 @@ esac
                 self.fail((state, agent))
             (root/"offline").touch()
             self.api("submitInput", id="plain", agentId=plain, mode="steer", text="Plain chat")
-            wait_state("error")
+            for _ in range(150):
+                view = self.api("conversation", id=plain)["conversation"]["agent"]
+                if "erneut" in view.get("error", ""):
+                    break
+                time.sleep(.1)
+            else:
+                self.fail("worker retry was not reported")
             self.assertEqual(len(model.requests), 3)
             (root/"offline").unlink()
-            self.api("resumeInputs", agentId=plain)
             wait_state("idle")
             self.assertEqual(len(model.requests), 4)
             self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
@@ -393,4 +434,7 @@ esac
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:2] == ["--editor"]:
+        editor_fixture(sys.argv[2])
+    else:
+        unittest.main()

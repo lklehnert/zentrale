@@ -905,8 +905,10 @@ def virtme_arguments(runtime, kernel, invocation, request):
         )
     if request.get("buildImage"):
         arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
+    if request.get("editorDirectory"):
+        arguments.extend(["--rodir", "/run/zentrale-editor=" + request["editorDirectory"]])
     if request.get("chatImage"):
-        if request.get("network") and not request.get("gateway"):
+        if request.get("network") and not (request.get("gateway") or request.get("editorSocket")):
             arguments.extend(["--net", "user"])
     elif (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
         arguments.extend(["--net", "user"])
@@ -931,14 +933,23 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("gateway"):
-        relay = shlex.join([
-            "/usr/bin/python3", "-BsE", request["gatewayRelay"], request["gatewayProxy"],
-        ]).replace(",", ",,")
+    if request.get("gateway") or request.get("editorSocket"):
+        network = "user,id=zentrale"
+        if request.get("gateway"):
+            network += ",restrict=on,ipv6=off"
+
+        def forward(port, path):
+            relay = shlex.join([
+                "/usr/bin/python3", "-BsE", request["gatewayRelay"], path,
+            ]).replace(",", ",,")
+            return f",guestfwd=tcp:10.0.2.100:{port}-cmd:" + relay
+
+        if request.get("gateway"):
+            network += forward(1080, request["gatewayProxy"])
+        if request.get("editorSocket"):
+            network += forward(9842, request["editorSocket"])
         arguments.extend([
-            "-netdev", "user,id=zentrale,restrict=on,ipv6=off,"
-            "guestfwd=tcp:10.0.2.100:1080-cmd:" + relay,
-            "-device", "virtio-net-" + transport + ",netdev=zentrale",
+            "-netdev", network, "-device", "virtio-net-" + transport + ",netdev=zentrale",
         ])
     elif request.get("chatImage") and not request.get("network"):
         arguments.extend(["-nic", "none"])
@@ -1115,6 +1126,8 @@ def prepare_control(directory, configuration, runtime, request):
     (directory / "terminal.py").write_text(configuration["terminal"], encoding="utf-8")
     if "network" in configuration:
         (directory / "network.py").write_text(configuration["network"], encoding="utf-8")
+    if request.get("editorDirectory"):
+        (directory / "editor-bridge.py").write_text(configuration["editor_bridge"], encoding="utf-8")
     if "nvidia" in configuration:
         (directory / "nvidia.py").write_text(configuration["nvidia"], encoding="utf-8")
     entry = directory / "virtme-init"

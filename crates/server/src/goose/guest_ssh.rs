@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 
 const FAILED: &str = "Die SSH-Identität konnte in der MicroVM nicht geladen werden.";
 
+#[derive(Clone)]
 pub struct Access {
     pub keys: Vec<Zeroizing<Vec<u8>>>,
     pub hosts: String,

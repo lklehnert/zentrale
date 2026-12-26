@@ -168,7 +168,7 @@ def main():
         # Use the normal Dockerfile without persistent BuildKit cache mounts.
         recipe = (ROOT / "Dockerfile").read_text()
         recipe = re.sub(r"--mount=type=cache,\S+ ", "", recipe)
-        recipe = re.sub(r"(?m)^FROM (?:--platform=\$BUILDPLATFORM )?(rust|node|debian):",
+        recipe = re.sub(r"(?m)^FROM (?:--platform=\$BUILDPLATFORM )?(rust|node|debian|python):",
                         r"FROM docker.io/library/\1:", recipe)
         file = work / "Containerfile"
         file.write_text(recipe)

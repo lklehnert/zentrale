@@ -374,6 +374,13 @@ separate Unix-socket forward for their network relay. Provider credentials
 stay with the server. **VM-Terminal** uses the same work directory and
 takes its own guest lease.
 
+**VS Code** opens the same chat workspace in a new tab. Zentrale serves the
+matched Workbench and opens a guest lease. The machine prepares a verified
+editor runtime in its own cache and mounts it read-only when needed. The
+prepared Fedora base stays compact. Workbench HTTP and WebSocket traffic
+use a private Unix stream and the user's Zentrale session. The editor
+releases its VM when closed or idle.
+
 **Verbindung testen** boots the guest and checks its tools. For NVIDIA
 it also runs a CUDA kernel and checks the result. The pool test checks
 each member's prerequisites without building the guest image on each
@@ -399,8 +406,6 @@ A newly configured endpoint cannot automatically receive
 imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
-The GPUI controls cover more operations than the service currently handles.
-VS Code and some provider-specific services still need end-to-end coverage.
 Keep production on its released branch while testing this rewrite.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

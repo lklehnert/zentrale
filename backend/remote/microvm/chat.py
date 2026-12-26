@@ -1,9 +1,12 @@
 """SSH entry point for one leased Goose guest. Only fixed commands cross into Fedora."""
 
+from contextlib import nullcontext, redirect_stdout
 import json
 import os
 from pathlib import Path
 import re
+import runpy
+import shlex
 import signal
 import shutil
 import socket
@@ -11,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+import editor_bridge
 import network
 import runner
 
@@ -27,7 +31,7 @@ def configuration(selection):
         raise ValueError("invalid GPU selection")
     sources = {
         name: (HERE / (name + ".py")).read_text()
-        for name in ("init", "guest", "network", "streams", "terminal", "vfio", "nvidia")
+        for name in ("init", "guest", "network", "streams", "terminal", "vfio", "nvidia", "editor_bridge")
     }
     return dict(
         sources, release=json.loads((HERE / "release.json").read_text()),
@@ -72,8 +76,8 @@ def swap_disabled():
     )
 
 
-def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
-    if action not in ("setup", "preflight", "check", "serve", "terminal", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
+def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=None):
+    if action not in ("setup", "preflight", "check", "serve", "terminal", "editor", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
     if ram:
@@ -94,6 +98,8 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
             lease.bind(f"\0zentrale-{os.getuid()}-{chat}")
             return storage(action, root, chat)
     os.nice(max(0, 10 - os.nice(0)))
+    if (action == "editor") != bool(editor):
+        raise ValueError("invalid editor request")
     config = runner.resolve_gpu_configuration(configuration(selection))
     kernel = runner.prerequisites(config)
     if action == "preflight":
@@ -104,7 +110,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
         os.execl(binary, str(binary), "-check-goose")
     command = "exec /opt/zentrale/worker/zentrale -goose-worker-v1"
     interactive = action == "terminal"
-    config["chatNetwork"] = action in ("serve", "terminal")
+    config["chatNetwork"] = action in ("serve", "terminal", "editor")
     if interactive:
         command = "exec /bin/bash --noprofile --norc -i"
     elif action == "check":
@@ -118,6 +124,17 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
             command = f"set -e\npython3 -I - <<'CUDA'\n{test}\nCUDA\n{command}"
     # Provision shared image assets before exposing any chat directory.
     cache = runner.private_directory(runner.private_directory(root) / "runtime")
+    bridge = nullcontext()
+    if editor:
+        prefix, nonce = editor
+        manifest = json.loads((HERE / "editor.json").read_text())
+        os.environ["ZENTRALE_VSCODE_SERVER_CACHE"] = str(cache / "editor")
+        with redirect_stdout(sys.stderr):
+            installed = runpy.run_path(str(HERE / "editor_install.py"))["install_server"](manifest)
+        bridge = editor_bridge.Host("/dev/shm/zentrale-editor-" + nonce)
+        command = shlex.join([
+            "/usr/bin/python3", "-BsE", "/opt/zentrale/editor-bridge.py", prefix,
+        ])
     if action == "setup":
         _, image, _ = runner.ensure_ready(cache, config, kernel)
         print(image)
@@ -134,6 +151,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
         with (
             tempfile.TemporaryDirectory(dir=ram or "/tmp", prefix="zentrale-vm-") as directory,
             tempfile.TemporaryDirectory(dir="/dev/shm", prefix="zentrale-control-") as control,
+            bridge,
         ):
             os.environ["ZENTRALE_LOCAL_VM_ROOT"] = control
             if ram:
@@ -149,10 +167,14 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
                 network=config["chatNetwork"], protocolIO=True, command=command,
                 tty=interactive, terminalProtocol=interactive,
             )
+            if gateway or editor:
+                execution["gatewayRelay"] = str(HERE / "network.py")
             if gateway:
                 execution["gateway"] = gateway
                 execution["gatewayProxy"] = proxy
-                execution["gatewayRelay"] = str(HERE / "network.py")
+            if editor:
+                execution["editorSocket"] = str(bridge.path / "guest")
+                execution["editorDirectory"] = str(Path(installed).parent.parent)
             state = runner.validate_execution(execution)
             scope = runner.scope_directory(state, execution)
             try:
@@ -171,18 +193,27 @@ if __name__ == "__main__":
         signal.signal(sig, stop)
     if sys.argv[1:2] == ["setup"] and len(sys.argv) == 3:
         sys.exit(serve("setup", "0" * 64, sys.argv[2]))
-    if sys.argv[1:2] == ["local"] and len(sys.argv) in (5, 7):
+    if sys.argv[1:2] == ["local"] and len(sys.argv) >= 5:
         _, _, action, chat, ram, *arguments = sys.argv
-        if action not in ("serve", "terminal"):
-            raise ValueError("invalid local guest action")
-        config = network.gateway(*arguments, local=True) if arguments else None
-        sys.exit(serve(action, chat, "cpu", config, arguments[0] if config else None,
-                       ram=ram if ram != "-" else None))
-    if len(sys.argv) == 6 and sys.argv[1] in ("serve", "terminal"):
-        endpoint = sys.argv[4]
-        gateway = network.gateway(endpoint, sys.argv[5])
-        try:
-            sys.exit(serve(*sys.argv[1:4], gateway, endpoint))
-        finally:
-            Path(endpoint).unlink(missing_ok=True)
-    sys.exit(serve(*sys.argv[1:]))
+        selection = "cpu"
+        local = True
+    else:
+        _, action, chat, selection, *arguments = sys.argv
+        local = False
+        ram = "-"
+    editor = None
+    if action == "editor":
+        prefix, *arguments = arguments
+        match = re.fullmatch(r"/ide/[A-Za-z0-9_-]{1,80}/([a-f0-9]{32})", prefix)
+        if not match:
+            raise ValueError("invalid editor route")
+        editor = (prefix, match[1])
+    if len(arguments) not in (0, 2):
+        raise ValueError("invalid guest gateway arguments")
+    config = network.gateway(*arguments, local=local) if arguments else None
+    try:
+        sys.exit(serve(action, chat, selection, config, arguments[0] if config else None,
+                       ram=ram if ram != "-" else None, editor=editor))
+    finally:
+        if config and not local:
+            Path(arguments[0]).unlink(missing_ok=True)

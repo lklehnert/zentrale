@@ -94,6 +94,29 @@ impl Query {
     }
 }
 
+pub(crate) enum Task<'a> {
+    Chat,
+    Terminal,
+    Editor(&'a crate::editor::Bridge),
+}
+
+impl Task<'_> {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Chat => "serve",
+            Self::Terminal => "terminal",
+            Self::Editor(_) => "editor",
+        }
+    }
+
+    pub fn bootstrap(&self) -> Option<&str> {
+        match self {
+            Self::Editor(bridge) => Some(&bridge.prefix),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Grant {
     agent: String,
@@ -195,7 +218,7 @@ impl Grant {
 
     pub async fn worker(&self, app: &App) -> Result<Option<goose::Remote>> {
         if self.local.is_some() || self.worker_pins.is_some() {
-            Ok(Some(self.start(app, false).await?))
+            Ok(Some(self.start(app, Task::Chat).await?))
         } else {
             Ok(None)
         }
@@ -206,14 +229,14 @@ impl Grant {
             || self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
     }
 
-    async fn start(&self, app: &App, terminal: bool) -> Result<goose::Remote> {
+    async fn start(&self, app: &App, task: Task<'_>) -> Result<goose::Remote> {
         let identity = {
             let mut store = app.store()?;
             self.check(&store.db)?;
-            if terminal && lifecycle::busy(&store.db, &self.agent)? {
+            if !matches!(task, Task::Chat) && lifecycle::busy(&store.db, &self.agent)? {
                 return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
             }
-            if terminal || self.repository_keys.is_empty() {
+            if !matches!(task, Task::Chat) || self.repository_keys.is_empty() {
                 None
             } else {
                 let keys = self
@@ -231,7 +254,7 @@ impl Grant {
             }
         };
         if let Some(local) = &self.local {
-            return local.start(app, self.network, identity, terminal).await;
+            return local.start(app, self.network, identity, task).await;
         }
         let network = app
             .turns
@@ -245,14 +268,22 @@ impl Grant {
             &mut store,
             &self.agent,
             &self.owner,
-            terminal,
+            task,
             network,
         )?;
         Ok(goose::Remote { group, identity })
     }
 
     pub async fn terminal(&self, app: &App) -> Result<Group> {
-        Ok(self.start(app, true).await?.group)
+        Ok(self.start(app, Task::Terminal).await?.group)
+    }
+
+    pub fn uses_local_guest(&self) -> bool {
+        self.local.is_some()
+    }
+
+    pub async fn editor(&self, app: &App, bridge: &crate::editor::Bridge) -> Result<Group> {
+        Ok(self.start(app, Task::Editor(bridge)).await?.group)
     }
 
     pub fn declare(&self, tools: &mut Value) {

@@ -347,8 +347,21 @@ async fn run(
             |update| {
                 match update {
                     Update::Preview(visible) => publish(app, agent, &response, visible, "running"),
-                    Update::Retry => publish(app, agent, &response, "", "cancelled"),
-                    Update::Resuming => response = id()?,
+                    Update::Retry => {
+                        publish(app, agent, &response, "", "cancelled");
+                        status(
+                            &app.store()?.db,
+                            agent,
+                            "running",
+                            "Verbindung unterbrochen. Zentrale versucht es erneut.",
+                        )?;
+                        app.changed.send_replace(());
+                    }
+                    Update::Resuming => {
+                        response = id()?;
+                        status(&app.store()?.db, agent, "running", "")?;
+                        app.changed.send_replace(());
+                    }
                     Update::Next => {
                         publish(app, agent, &response, "", "cancelled");
                         response = id()?;
@@ -505,21 +518,19 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
-    let worker = if let Some((local, identity)) = request.local.take() {
-        Some(local.start(app, request.network, identity, false).await?)
-    } else if let Some(workspace) = &request.workspace {
-        workspace.worker(app).await?
-    } else {
-        None
+    let mut attempt = 0;
+    let mut agent = loop {
+        match connect_worker(app, &request).await {
+            Ok(worker) => break worker,
+            Err(Error::Session) => return Err(Error::Session),
+            Err(error) => {
+                if !retry_after(attempt, &mut notify).await? {
+                    return Err(error);
+                }
+                attempt += 1;
+            }
+        }
     };
-    let prompt = request.body["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .find(|m| m["role"] == "user")
-        .map_or("", |m| text(m, "content"));
-    let mut agent = goose::Session::start(worker, &request.body["tools"], prompt).await?;
     let mut used = std::collections::HashSet::new();
     let mut trees = std::collections::BTreeMap::new();
     loop {
@@ -649,6 +660,46 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     }
 }
 
+async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Session> {
+    let worker = if let Some((local, identity)) = &request.local {
+        Some(
+            local
+                .start(
+                    app,
+                    request.network,
+                    identity.clone(),
+                    workspace::Task::Chat,
+                )
+                .await?,
+        )
+    } else if let Some(workspace) = &request.workspace {
+        workspace.worker(app).await?
+    } else {
+        None
+    };
+    let prompt = request.body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|m| m["role"] == "user")
+        .map_or("", |m| text(m, "content"));
+    goose::Session::start(worker, &request.body["tools"], prompt).await
+}
+
+async fn retry_after(
+    attempt: usize,
+    notify: &mut impl FnMut(Update<'_>) -> Result<()>,
+) -> Result<bool> {
+    notify(Update::Retry)?;
+    let Some(delay) = RETRY_SECONDS.get(attempt) else {
+        return Ok(false);
+    };
+    tokio::time::sleep(Duration::from_secs(u64::from(*delay))).await;
+    notify(Update::Resuming)?;
+    Ok(true)
+}
+
 enum Step {
     Truncated,
     Text(String),
@@ -704,27 +755,22 @@ async fn retry<F: Future<Output = Result<bool>>>(
         if !runner.config.active(&request.endpoint) {
             return Err("Die Modellverbindung wurde geändert.".into());
         }
-        if request.network == Network::Vpn
-            && (request.endpoint.provider != endpoint::PRIMARY
-                || !vpn::available(request.private).await)
-        {
-            return Ok(None);
-        }
-        if attempt > 0 {
-            notify(Update::Resuming)?
-        }
-        let result = inference::call(
-            &runner.routes,
-            inference::Request {
-                endpoint: &request.endpoint,
-                body: &request.body,
-                key: personal.as_ref().map(|s| s.as_str()),
-                network: request.network,
-                private: request.private,
-            },
-            |body| notify(Update::Preview(body)),
-        )
-        .await;
+        let result = if request.network == Network::Vpn && !vpn::available(request.private).await {
+            Err(std::io::Error::other("WireGuard route unavailable"))
+        } else {
+            inference::call(
+                &runner.routes,
+                inference::Request {
+                    endpoint: &request.endpoint,
+                    body: &request.body,
+                    key: personal.as_ref().map(|s| s.as_str()),
+                    network: request.network,
+                    private: request.private,
+                },
+                |body| notify(Update::Preview(body)),
+            )
+            .await
+        };
         if let Ok((step, mut counters)) =
             result.and_then(|wire| finish(request, purpose, &wire.result, wire.function))
         {
@@ -734,11 +780,9 @@ async fn retry<F: Future<Output = Result<bool>>>(
             counters["reasoningLevel"] = request.body["reasoning_effort"].clone();
             return Ok(record(Record::Usage(counters)).await?.then_some(step));
         }
-        notify(Update::Retry)?;
-        let Some(delay) = RETRY_SECONDS.get(attempt) else {
+        if !retry_after(attempt, &mut notify).await? {
             break;
-        };
-        tokio::time::sleep(Duration::from_secs(*delay as u64)).await;
+        }
     }
     Ok(None)
 }

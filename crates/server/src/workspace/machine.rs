@@ -1,4 +1,5 @@
 //! SSH access and the worker lifecycle for a selected computation target.
+use super::Task;
 use super::transport::{self, COMMAND_TIMEOUT, Group, Host, Scratch, quote};
 use crate::{
     App, Error, Result, Store, accounts, chat, config, id, identity, routes::GuestNetwork, text,
@@ -156,7 +157,7 @@ impl Machine {
         &self,
         store: &mut Store,
         remote: &str,
-        network: Option<&GuestNetwork>,
+        forwards: &[(&str, String)],
     ) -> Result<(Scratch, Command)> {
         let dir = Scratch::new()?;
         dir.write(
@@ -172,15 +173,16 @@ impl Machine {
         let ssh = dir.ssh(&self.host, &store.db, &self.owner, &self.hops)?;
         let mut cmd = dir.command(&ssh[0]);
         cmd.args(&ssh[1..]);
-        if let Some(network) = network {
+        if !forwards.is_empty() {
             cmd.args([
                 "-o",
                 "ClearAllForwardings=no",
                 "-o",
                 "ExitOnForwardFailure=yes",
-                "-R",
-                &network.forwarding(),
             ]);
+            for (option, argument) in forwards {
+                cmd.args([*option, argument.as_str()]);
+            }
         }
         cmd.args(["--", "destination", remote]);
         Ok((dir, cmd))
@@ -195,29 +197,35 @@ impl Machine {
         store: &mut Store,
         chat: &str,
         owner: &str,
-        terminal: bool,
+        task: Task<'_>,
         network: Option<GuestNetwork>,
     ) -> Result<Group> {
         let mut command = if let Worker::Guest(device) = &self.worker {
-            let action = if terminal { "terminal" } else { "serve" };
+            let action = task.name();
             let scope = accounts::digest(chat);
             format!(
                 "exec /bin/sh -c {} sh {action} {scope} {device}",
                 quote(GUEST)
             )
-        } else if terminal || network.is_some() {
+        } else if !matches!(task, Task::Chat) || network.is_some() {
             return Err(UNAVAILABLE.into());
         } else {
             self.worker.command(Some(chat), false)?
         };
+        let mut forwards = Vec::new();
+        if let Task::Editor(bridge) = task {
+            command.push_str(&format!(" {}", quote(&bridge.prefix)));
+            forwards.push(("-L", bridge.forwarding()));
+        }
         if let Some(route) = &network {
             command.push_str(&format!(
                 " {} {}",
                 quote(&route.remote),
                 quote(&route.argument)
             ));
+            forwards.push(("-R", route.forwarding()));
         }
-        let (dir, cmd) = self.ssh(store, &command, network.as_ref())?;
+        let (dir, cmd) = self.ssh(store, &command, &forwards)?;
         if self.is_guest() {
             let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
             workspaces::track(&store.db, chat, owner, &member, &self.config)?;
@@ -254,7 +262,7 @@ impl Machine {
     ) -> Result<Vec<u8>> {
         let (_dir, cmd) = {
             let mut store = app.store()?;
-            self.ssh(&mut store, remote, None)?
+            self.ssh(&mut store, remote, &[])?
         };
         transport::run_with_timeout(cmd, input, limit, UNAVAILABLE, timeout).await
     }

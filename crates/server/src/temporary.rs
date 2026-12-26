@@ -479,9 +479,15 @@ impl Session {
                 result=async{active.as_mut().unwrap().await},if active.is_some()=>{
                     active=None;
                     access.validate(app,self.network,&self.model).await?;
-                    let reply=result?;
                     while let Ok(frame)=frames.try_recv(){send(socket,frame.to_string()).await?;}
-                    let end=self.finish(reply.as_deref());
+                    let end=match result {
+                        Ok(reply) => self.finish(reply.as_deref()),
+                        Err(Error::Session) => return Err(Error::Session),
+                        Err(error) => {
+                            self.finish(None);
+                            json!({"type":"error","error":error.message()})
+                        }
+                    };
                     send(socket,end.to_string()).await?;
                 }
             }

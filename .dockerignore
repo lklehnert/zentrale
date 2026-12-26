@@ -15,7 +15,7 @@ deploy/inference/**
 !deploy/inference/route*.mjs
 !deploy/wireguard/
 !deploy/wireguard/entrypoint.py
-!deploy/wireguard/start.py
+!deploy/wireguard/profile.py
 !backend/
 backend/**
 !backend/remote/
@@ -26,6 +26,12 @@ backend/remote/microvm/test_*.py
 !backend/remote/microvm/release.json
 !backend/remote/scripts/
 !backend/remote/scripts/terminal.py
+!backend/remote/scripts/editor.py
+!backend/vscode/
+!backend/vscode/release.json
+!backend/vscode/install-web.py
+!backend/vscode/workbench.html
+!backend/vscode/workbench.js
 !scripts/
 scripts/**
 !scripts/install-worker

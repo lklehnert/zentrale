@@ -17,7 +17,7 @@ def configure(profile, run):
         raise ValueError("the WireGuard profile must be readable by root only")
     if info.st_size > 16 * 1024:
         raise ValueError("the WireGuard profile exceeds the size limit")
-    parse = runpy.run_path(Path(__file__).with_name("start.py"))["parse_profile"]
+    parse = runpy.run_path(Path(__file__).with_name("profile.py"))["parse_profile"]
     addresses, resolvers, mtu, peer = parse(profile.read_text())
     run("ip", "link", "add", "wg0", "type", "wireguard")
     run("wg", "setconf", "wg0", "/dev/stdin", data=peer)

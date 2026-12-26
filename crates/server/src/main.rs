@@ -2,6 +2,7 @@
 mod accounts;
 mod budget;
 mod chat;
+mod editor;
 mod endpoint;
 mod files;
 mod git_providers;
@@ -165,6 +166,7 @@ struct Service {
     origins: Origins,
     changed: watch::Sender<()>,
     permissions: watch::Sender<()>,
+    editors: editor::Editors,
     live: broadcast::Sender<(String, String)>,
     turns: turns::Runner,
 }
@@ -315,6 +317,12 @@ async fn api(
     }
     if matches!(req.query.as_str(), "workspaceUsage" | "clearWorkspace") {
         return Ok(Json(workspaces::handle(&app, &headers, &req).await?).into_response());
+    }
+    if matches!(
+        req.query.as_str(),
+        "editorSession" | "startEditor" | "stopEditor"
+    ) {
+        return Ok(Json(editor::api(&app, &headers, &req)?).into_response());
     }
     if req.query == "attachGitRepository" {
         return Ok(
@@ -517,6 +525,7 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
         "/office/",
         "/assets/",
         "/licenses/",
+        "/vscode/",
     ]
     .iter()
     .any(|p| route.starts_with(p))
@@ -681,6 +690,7 @@ async fn main() -> database::Result<()> {
         origins,
         changed: watch::channel(()).0,
         permissions: watch::channel(()).0,
+        editors: editor::Editors::default(),
         live: broadcast::channel(128).0,
         turns,
     });
@@ -692,6 +702,11 @@ async fn main() -> database::Result<()> {
         .route(
             "/terminal/chat/{id}",
             get(vm_terminal::connect).post(vm_terminal::diagnose),
+        )
+        .route("/ide/{chat}/{id}/", axum::routing::any(editor::open))
+        .route(
+            "/ide/{chat}/{id}/{*resource}",
+            axum::routing::any(editor::resource),
         )
         .route("/private-chat", get(temporary::connect))
         .route("/side/{agent}", get(temporary::connect))

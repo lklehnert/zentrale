@@ -8,6 +8,10 @@ COPY frontend/scripts/prepare-office.py frontend/scripts/office-* /src/
 RUN --mount=type=cache,target=/var/cache/office \
     python3 /src/prepare-office.py /out/office /var/cache/office --compact
 
+FROM --platform=$BUILDPLATFORM python:3.13-slim-bookworm AS vscode
+COPY backend/vscode/install-web.py backend/vscode/release.json /src/
+RUN python3 -B /src/install-web.py /src/release.json /out
+
 FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS wasm
 WORKDIR /src
 COPY crates/web/install-tools.sh crates/web/
@@ -85,17 +89,21 @@ COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
      backend/remote/microvm/image.sh backend/remote/microvm/init.py \
      backend/remote/microvm/guest.py backend/remote/microvm/memory.py \
      backend/remote/microvm/project_scratch.py backend/remote/microvm/nvidia.py \
-     backend/remote/microvm/network.py \
+     backend/remote/microvm/network.py backend/remote/microvm/editor_bridge.py \
      backend/remote/microvm/vfio.py backend/remote/microvm/streams.py \
      backend/remote/microvm/runner.py backend/remote/microvm/release.json \
      backend/remote/scripts/terminal.py /opt/zentrale/worker/microvm/
+COPY backend/vscode/release.json /opt/zentrale/worker/microvm/editor.json
+COPY backend/remote/scripts/editor.py /opt/zentrale/worker/microvm/editor_install.py
 RUN ln -s /usr/local/bin/zentrale /opt/zentrale/worker/zentrale
 COPY scripts/install-worker /usr/local/share/zentrale/install-worker
-COPY deploy/wireguard/entrypoint.py deploy/wireguard/start.py /opt/zentrale/wireguard/
+COPY deploy/wireguard/entrypoint.py deploy/wireguard/profile.py /opt/zentrale/wireguard/
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=gpui /out/ ./frontend/app/
 COPY --from=office-assets /out/office/ ./frontend/office/
+COPY --from=vscode /out/ ./frontend/vscode/
+COPY backend/vscode/workbench.html backend/vscode/workbench.js ./frontend/vscode/
 ENV ZENTRALE_ORIGIN=http://127.0.0.1:8080
 VOLUME ["/data"]
 USER 10001:10001

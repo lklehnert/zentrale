@@ -55,11 +55,11 @@ def initialize_filesystems():
     exports = []
     for part in Path("/proc/cmdline").read_text().split():
         match = re.fullmatch(
-            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker|storage-[0-7]))",
+            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker|editor|storage-[0-7]))",
             part,
         )
         if match:
-            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia", "worker")))
+            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia", "worker", "editor")))
     if not {"/run/zentrale-workspace", "/run/zentrale-temporary", CONTROL}.issubset(
         {entry[1] for entry in exports}
     ):
@@ -361,6 +361,13 @@ def prepare_fedora(request):
             )
         with (root / "etc/group").open("a") as output:
             output.write("zentrale:x:{gid}:\n".format(**request))
+
+    if request.get("editorDirectory"):
+        editor = root / "opt/zentrale/editor"
+        editor.mkdir(parents=True, exist_ok=True)
+        mount("/run/zentrale-editor", str(editor), flags=BIND)
+        bridge = root / "opt/zentrale/editor-bridge.py"
+        bridge.write_bytes((Path(CONTROL) / "editor-bridge.py").read_bytes())
 
     resolver = root / "etc/resolv.conf"
     resolver.unlink(missing_ok=True)

@@ -110,6 +110,27 @@ try {
   expect(resultFromPty.output).toContain("48 115");
   expect(resultFromPty.ack).toBe(2);
   expect(resultFromPty.exit).toBe(0);
+  const api = async (query, variables) =>
+    (
+      await ctx.request.post("/api", {
+        headers: { Origin: baseURL },
+        data: { query, variables },
+      })
+    ).json();
+  const started = (await api("startEditor", { id: chat })).startEditor.session;
+  const version = started.url + "version";
+  const guest = await browser.newContext({ baseURL });
+  expect((await guest.request.get(version)).status()).toBe(401);
+  await guest.close();
+  await expect
+    .poll(async () => (await ctx.request.get(version)).text())
+    .toBe("editor transport fixture");
+  expect(
+    (await api("stopEditor", { id: chat, session: started.id })).stopEditor,
+  ).toBe(true);
+  await expect
+    .poll(async () => (await ctx.request.get(version)).ok())
+    .toBe(false);
   await command("/repo");
   const operation = page.locator('[name="query.operation"]');
   const search = page.locator('[name="query.query"]');

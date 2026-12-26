@@ -46,23 +46,28 @@ impl Route {
         if pin.is_none() && dns.is_none() {
             return Ok(None);
         }
-        let uri = url.parse::<Uri>()?;
-        let host = uri.host().ok_or("missing VPN provider")?;
-        if uri.scheme_str() != Some("https")
-            || !host.contains('.')
-            || !host
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
-            || !host
-                .rsplit('.')
-                .next()
-                .is_some_and(|s| s.bytes().any(|c| c.is_ascii_alphabetic()))
-            || uri.authority().is_none_or(|a| {
-                a.as_str().contains('@') || a.as_str().contains(':') && a.port_u16().is_none()
-            })
-        {
-            return Err("VPN requires an HTTPS provider hostname".into());
-        }
+        let pinned_host = if pin.is_some() {
+            let uri = url.parse::<Uri>()?;
+            let host = uri.host().ok_or("missing VPN provider")?;
+            if uri.scheme_str() != Some("https")
+                || !host.contains('.')
+                || !host
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
+                || !host
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|s| s.bytes().any(|c| c.is_ascii_alphabetic()))
+                || uri.authority().is_none_or(|a| {
+                    a.as_str().contains('@') || a.as_str().contains(':') && a.port_u16().is_none()
+                })
+            {
+                return Err("VPN requires an HTTPS provider hostname".into());
+            }
+            Some(host.to_owned())
+        } else {
+            None
+        };
         let address = |s: &str| {
             s.parse::<IpAddr>()
                 .ok()
@@ -71,10 +76,7 @@ impl Route {
         };
         Ok(Some(Self {
             device: b"wg0",
-            pin: pin
-                .map(address)
-                .transpose()?
-                .map(|ip| (host.to_owned(), ip)),
+            pin: pinned_host.zip(pin.map(address).transpose()?),
             dns: dns
                 .map(address)
                 .transpose()?
@@ -135,6 +137,7 @@ mod tests {
             assert!(Route::new(url, Some(ip), None).is_err());
             assert!(Route::new(url, None, Some(ip)).is_err())
         }
+        assert!(Route::new("", None, Some("10.0.0.53")).unwrap().is_some());
         let link = r#"[{"ifname":"wg0","flags":["UP"],"linkinfo":{"info_kind":"wireguard"}}]"#;
         assert!(wireguard(link.as_bytes()));
         for bad in [

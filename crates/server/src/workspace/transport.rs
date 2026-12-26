@@ -195,6 +195,7 @@ impl Scratch {
         let mut config = format!(
             r#"Host *
 BatchMode yes
+KexAlgorithms mlkem768x25519-sha256,curve25519-sha256,curve25519-sha256@libssh.org
 IdentitiesOnly yes
 IdentityAgent none
 ClearAllForwardings yes
