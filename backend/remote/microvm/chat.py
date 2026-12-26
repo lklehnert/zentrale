@@ -1,4 +1,4 @@
-"""SSH entry point for one leased Goose guest. Only fixed commands cross into Fedora."""
+"""SSH entry point for one leased Fedora MicroVM."""
 
 import errno
 import json
@@ -161,9 +161,8 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_own
         # A pool can contain hundreds of machines. Check prerequisites and
         # the worker without allocating a VM and installing Fedora on each.
         binary = HERE.parent / "zentrale"
-        os.environ["ZENTRALE_GOOSE_BINARY"] = str(HERE.parent / "goose")
-        os.execl(binary, str(binary), "-check-goose")
-    command = "exec /opt/zentrale/worker/zentrale -goose-worker-v1"
+        os.execl(binary, str(binary), "-vm-worker-version")
+    command = "exec /opt/zentrale/worker/zentrale -vm-worker-v2"
     interactive = action == "terminal"
     config["chatNetwork"] = action in ("serve", "terminal")
     if interactive:
@@ -172,7 +171,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_own
         command = (
             "set -e\n"
             "for tool in curl rg find git python3; do \"$tool\" --version >/dev/null; done\n"
-            "exec /opt/zentrale/worker/zentrale -check-goose"
+            "exec /opt/zentrale/worker/zentrale -vm-worker-version"
         )
         if config.get("gpuBackend") == "nvidia":
             test = (HERE / "check_cuda.py").read_text()

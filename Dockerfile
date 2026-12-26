@@ -80,7 +80,7 @@ COPY --from=inference /usr/local/bin/node /usr/local/bin/node
 COPY --from=inference /opt/zentrale-inference/ /opt/zentrale-inference/
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale
 COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer
-COPY --from=keygen /goose /opt/zentrale/worker/goose
+COPY --from=keygen /goose /opt/zentrale/goose
 COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
      backend/remote/microvm/image.sh backend/remote/microvm/init.py \
      backend/remote/microvm/guest.py backend/remote/microvm/memory.py \

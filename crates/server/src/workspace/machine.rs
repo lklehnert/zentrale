@@ -268,7 +268,7 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
         .and_then(|store| Machine::load(&store.db, peer))
         .ok();
     let mut connected = false;
-    let mut goose = false;
+    let mut worker = false;
     if let Some(ref target) = target {
         connected = target
             .run(app, "printf 'Zentrale SSH ready\\n'", 1024, COMMAND_TIMEOUT)
@@ -278,16 +278,16 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
             let action = if pool { "preflight" } else { "check" };
             let command = guest_command(action, &accounts::digest(&scope), device);
             let timeout = if pool { COMMAND_TIMEOUT } else { VM_START };
-            goose = target
+            worker = target
                 .run(app, &command, 1024, timeout)
                 .await
-                .is_ok_and(|r| r == b"Goose and MCP ready\n");
+                .is_ok_and(|r| r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes()));
         }
     }
     let guest = target.as_ref().is_some_and(Machine::is_guest);
-    let verified = guest && goose && !pool;
+    let verified = guest && worker && !pool;
     json!({
-        "connected":connected, "goose":goose, "preflight":guest && goose && pool,
+        "connected":connected, "worker":worker, "preflight":guest && worker && pool,
         "vmVerified":verified, "gpuVerified":verified && config::wants_gpu(peer).unwrap_or(false),
         "jumpHostOnly":peer["jumpHostOnly"], "name":peer["name"], "machineId":peer["id"],
         "error":if connected{""}else{"SSH-Zugang und Hostschlüssel prüfen."}

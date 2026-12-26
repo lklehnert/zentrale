@@ -79,7 +79,7 @@ impl Local {
         network: Network,
         identity: Option<goose::GuestIdentity>,
         task: Task,
-    ) -> Result<goose::Remote> {
+    ) -> Result<vm_worker::Remote> {
         let route = app
             .turns
             .routes
@@ -111,7 +111,7 @@ impl Local {
             )?;
         }
         let group = Group::start(command, None, MISSING)?.with_network(route);
-        Ok(goose::Remote { group, identity })
+        Ok(vm_worker::Remote { group, identity })
     }
     pub async fn storage(agent: &str, clear: bool) -> Result<Value> {
         Self::storage_request(

@@ -149,7 +149,7 @@ pub fn branch(
     let branch = id()?;
     let mut new = chat::project(
         &agent,
-        "providerId modelId nativeEndpoint requireVpn network reasoningLevel approverModelId approverReasoningLevel approverProviderId approverEndpoint branchRootId preferredTarget preferredMember remoteGoose",
+        "providerId modelId nativeEndpoint requireVpn network reasoningLevel approverModelId approverReasoningLevel approverProviderId approverEndpoint branchRootId preferredTarget preferredMember",
     );
     let name = format!(
         "{} · Zweig",

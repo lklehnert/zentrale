@@ -22,6 +22,7 @@ mod usage;
 mod vpn;
 use zentrale_engine::network::Network;
 mod vm_terminal;
+mod vm_worker;
 mod workspace;
 mod workspaces;
 
@@ -615,15 +616,19 @@ fn main() -> database::Result<()> {
 
 #[tokio::main]
 async fn serve() -> database::Result<()> {
-    if env::args().skip(1).eq(["-goose-worker-v1"]) {
+    if env::args().skip(1).eq(["-vm-worker-v2"]) {
         use tokio::signal::unix::{SignalKind, signal};
         let mut terminate = signal(SignalKind::terminate())?;
         let mut hangup = signal(SignalKind::hangup())?;
         tokio::select! {
-            result = goose::serve() => result.map_err(|e| e.message())?,
+            result = vm_worker::serve() => result.map_err(|e| e.message())?,
             _ = terminate.recv() => (),
             _ = hangup.recv() => (),
         }
+        return Ok(());
+    }
+    if env::args().skip(1).eq(["-vm-worker-version"]) {
+        println!("{}", vm_worker::VERSION);
         return Ok(());
     }
     if env::args().skip(1).eq(["-check-tor"]) {

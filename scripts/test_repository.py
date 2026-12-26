@@ -173,7 +173,7 @@ LogLevel ERROR
             if "ZENTRALE_GOOSE_BINARY" in os.environ:
                 env["ZENTRALE_GOOSE_BINARY"] = os.environ["ZENTRALE_GOOSE_BINARY"]
             frontend = Path("frontend/dist")
-            stack.enter_context(process(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale"),
+            server = stack.enter_context(process(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale"),
                 "-addr", address, "-db", root / "test.db", "-frontend", frontend, env=env))
             for _ in range(100):
                 try:
@@ -272,7 +272,6 @@ esac
             # A forced SSH command stands in for the installed worker path.
             worker = root / "machine"
             binary = Path(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale")).resolve()
-            goose = Path(os.environ.get("ZENTRALE_GOOSE_BINARY", "/opt/zentrale/worker/goose")).resolve()
             marker = root / "worker.pid"
             guest = root / "guest"
             guest.mkdir()
@@ -280,15 +279,14 @@ esac
             terminal = Path("backend/remote/scripts/terminal.py").resolve()
             launch = base64.b64encode(b"exec /bin/bash --noprofile --norc -i").decode()
             worker.write_text(f"""#!/bin/sh
-export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
-"exec /bin/sh -c "*" sh check "*" gpu"|"exec /bin/sh -c "*" sh preflight "*" gpu") exec {shlex.quote(str(binary))} -check-goose ;;
+"exec /bin/sh -c "*" sh check "*" gpu"|"exec /bin/sh -c "*" sh preflight "*" gpu") exec {shlex.quote(str(binary))} -vm-worker-version ;;
 "exec /bin/sh -c "*" sh serve "*" gpu")
   echo $$ > {marker}
   test ! -f {root}/offline || exit 1
   cd {shlex.quote(str(guest))}
   export ZENTRALE_SANDBOX=microvm
-  exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
+  exec {shlex.quote(str(binary))} -vm-worker-v2 ;;
 "exec /bin/sh -c "*" sh terminal "*" gpu")
   cd {shlex.quote(str(root))}
   exec /usr/bin/python3 -BsE {shlex.quote(str(terminal))} {launch} --protocol ;;
@@ -326,7 +324,7 @@ esac
             )
             checked = self.api("testPool", id="pool")["testPool"]["machines"][0]
             self.assertTrue(checked["connected"])
-            self.assertTrue(checked["goose"] and checked["preflight"])
+            self.assertTrue(checked["worker"] and checked["preflight"])
             self.assertFalse(checked["gpuVerified"])
             self.api("setConversationTarget", id=chat, target="pool:pool")
             # Add an unavailable member in the slot a fresh hash would choose.
@@ -345,7 +343,7 @@ esac
             with self.assertRaises(ValueError):
                 pool_members(["spare"])
             self.assertFalse(marker.exists())
-            self.api("setConversationTarget", id=chat, target="pool:pool", remoteGoose=True)
+            self.api("setConversationTarget", id=chat, target="pool:pool")
             with self.assertRaises(ValueError):
                 self.api("setConversationVPN", id=chat, required=True)
             self.api("submitInput", id="inspect", agentId=chat, mode="steer", text="Read README")
@@ -371,7 +369,7 @@ esac
             self.assertNotIn("PRIVATE KEY", json.dumps(model.requests))
             self.assertNotIn("repository", [t["function"]["name"] for t in model.requests[0]["tools"]])
             def profiles():
-                return list(Path("/dev/shm").glob("zentrale-goose-" + marker.read_text().strip() + "-*"))
+                return list(Path("/dev/shm").glob(f"zentrale-goose-{server.pid}-*"))
             self.assertFalse(profiles())
             pool_members(["worker"])
             self.api("deleteResource", kind="machine", id="spare")
@@ -380,12 +378,12 @@ esac
                                check=True, timeout=90)
             # Only the shell instruction needs the selected worker.
             plain = self.api("createConversation", requireVpn=True)["createConversation"]["id"]
-            placement = dict(id=plain, target="machine:worker", remoteGoose=True)
+            placement = dict(id=plain, target="machine:worker")
             with self.assertRaises(ValueError):
                 self.api("setConversationTarget", **placement)
             self.api("setConversationVPN", id=plain, required=False)
             self.api("setConversationTarget", **placement)
-            self.assertTrue(self.api("placement", id=plain)["agent"]["remoteGoose"])
+            self.assertEqual(self.api("placement", id=plain)["agent"]["preferredTarget"], "machine:worker")
             def workspaces():
                 return [item for item in self.api("agentWorkspaces")["agentWorkspaces"]
                         if item["chat"] == plain]
@@ -467,6 +465,7 @@ esac
             fd = os.pidfd_open(int(marker.read_text()))
             try:
                 self.assertEqual(len(profiles()), 1)
+                self.assertFalse(list(Path("/dev/shm").glob(f"zentrale-goose-{marker.read_text().strip()}-*")))
                 signal.pidfd_send_signal(fd, signal.SIGTERM)
             finally:
                 os.close(fd)

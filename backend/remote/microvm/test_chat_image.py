@@ -15,8 +15,7 @@ class ChatImageTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        for binary in ("goose", "zentrale"):
-            (self.root / binary).write_bytes(binary.encode())
+        (self.root / "zentrale").write_bytes(b"worker")
         self.artifact = {"sha256": "a" * 64}
         self.config = dict(workerDirectory=str(self.root), buildImage="recipe",
                            release={"fedora": self.artifact})
@@ -30,8 +29,7 @@ class ChatImageTests(unittest.TestCase):
         self.assertEqual(self.path(), path)
         for change in (lambda: self.artifact.update(sha256="b" * 64),
                        lambda: self.config.update(buildImage="v2"),
-                       lambda: (self.root / "zentrale").write_bytes(b"new"),
-                       lambda: (self.root / "goose").write_bytes(b"new")):
+                       lambda: (self.root / "zentrale").write_bytes(b"new")):
             change()
             self.assertNotEqual(path, self.path())
             path = self.path()
@@ -89,7 +87,7 @@ class ChatImageTests(unittest.TestCase):
         self.assertLessEqual(prepared.st_size, 100 * 2**20)
         result = subprocess.check_output([*command, "check", os.urandom(32).hex(), mode],
                                          stdin=subprocess.DEVNULL)
-        self.assertEqual(result, b"Goose and MCP ready\n")
+        self.assertEqual(result, b"Zentrale MicroVM worker v2\n")
         self.assertEqual(path.stat().st_ino, prepared.st_ino)
         self.assertEqual(path.stat().st_mtime_ns, prepared.st_mtime_ns)
 

@@ -239,7 +239,8 @@ A hard kill of a standalone server can leave its profiles in that mount
 until it is discarded. On restart, the server resumes active regular
 inputs. An interrupted provider request can be billed again.
 
-Goose calls a per-turn Chat Completions endpoint on loopback. Zentrale
+Goose runs on the Zentrale server for regular and private turns and calls
+a per-turn Chat Completions endpoint on loopback. Zentrale
 builds the provider request from its own authenticated conversation and
 streams the response to the browser. The agent receives verified model
 calls and dispatches tools through MCP. For each call the server checks a
@@ -247,7 +248,9 @@ one-time identifier, exact arguments and current permissions. Only declared
 tools are accepted. Goose acknowledges each result with a single-use receipt.
 The bridge supplies the original result to the next provider request. This
 keeps long results out of Goose's temporary files and excludes internal
-status messages from the conversation. If a VM disconnects during
+status messages from the conversation. Goose starts with a synthetic
+instruction. The actual dialogue enters the provider adapter from Zentrale.
+If a VM disconnects during
 inference, Zentrale continues with the tool results it already has. A tool
 that needs the VM can open a fresh lease. When the connection drops during
 a command, the model receives an unknown outcome and can inspect the
@@ -368,7 +371,7 @@ Tinfoil sends filtered search terms to its search provider.
 Web search uses the chat's network route. The Tinfoil adapter verifies
 attestation over the selected route. Private chats can enable search with `/web`.
 
-## Remote Goose
+## Remote workers
 
 Text replies, web search and Humanizer requests do not start a microVM.
 Shell commands, file delivery and a VM terminal start one on demand. Use `/machine` to choose a machine or pool when a workspace is
@@ -379,9 +382,9 @@ released when the session closes.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
 Use a trusted account with SSH and the [KVM and QEMU prerequisites](vm-hosts.md).
-The remote administrator can see the current prompt, tool schemas, tool
-arguments and final answer. Provider credentials and the conversation
-database stay on the server.
+The remote administrator can see the guest's commands, workspace and
+staged files. Goose, provider connections and the conversation database
+stay on the server.
 
 Install the x86-64 worker from the same release. The service binary in the
 image requires compatible glibc. For example, extract the worker from an
@@ -392,7 +395,6 @@ mkdir -p worker
 container=$(docker compose ps -q zentrale)
 docker cp "$container:/opt/zentrale/worker/." worker/
 docker cp "$container:/usr/local/bin/zentrale" worker/zentrale
-docker cp "$container:/usr/share/doc/goose/LICENSE" worker/goose.LICENSE
 docker cp "$container:/usr/local/share/zentrale/install-worker" ./install-worker
 ```
 
@@ -413,7 +415,7 @@ detection. Hosts prepared for VFIO can instead specify their PCI devices.
 NVIDIA forwarding uses the host driver and is intended for trusted workloads.
 
 The first use builds a compressed, read-only Fedora image. It includes
-Goose, the Rust worker, curl, ripgrep, find, Git and Python. To prepare a
+the Rust worker, curl, ripgrep, find, Git and Python. To prepare a
 worker ahead of time, run this command as the SSH account on that host.
 Use `gpu` for NVIDIA detection or a comma-separated PCI list for VFIO.
 
@@ -423,7 +425,7 @@ Use `gpu` for NVIDIA detection or a comma-separated PCI list for VFIO.
 
 Run it on each desired pool member to warm the pool. The cache defaults
 to `/var/tmp/zentrale-worker-<uid>/runtime` on each machine. The Fedora
-base, build recipe and worker binaries identify the cached image.
+base, build recipe and worker binary identify the cached image.
 After 14 days the next startup rebuilds it with current Fedora packages
 before starting a new guest. The live image test checks the 100 MiB
 target separately from worker startup.
@@ -438,8 +440,8 @@ failure Zentrale retries at increasing intervals, capped at five minutes.
 The cleanup record survives restarts until removal is confirmed.
 A concurrent lease for the same conversation on that host is rejected.
 Once the lease ends, the runner stops the guest and removes its mailbox.
-Goose and MCP use loopback. Shell commands run as the guest user.
-The worker protocol uses SSH standard streams. Protected guests use a
+Shell commands run as the guest user. The worker receives only commands and
+workspace file requests over SSH standard streams. Protected guests use a
 separate Unix-socket forward for their network relay. Provider credentials
 stay with the server. **VM-Terminal** uses the same work directory and
 takes its own guest lease.

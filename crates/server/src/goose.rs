@@ -2,10 +2,8 @@
 //! history, network policy and tool grants. One process and bridge per turn.
 use super::*;
 mod guest_ssh;
-mod session;
 use axum::{Router, body::Bytes};
-pub use guest_ssh::{Access as GuestIdentity, GithubRepository, Signer, git_ssh};
-pub use session::{Remote, Session, serve};
+pub use guest_ssh::{Access as GuestIdentity, GithubRepository, Signer, Wire, git_ssh};
 use std::process::Stdio;
 use tokio::{
     net::TcpListener,
@@ -92,7 +90,7 @@ async fn tools(State(b): State<Arc<Bridge>>, headers: HeaderMap, raw: Bytes) -> 
     }
 }
 
-struct Agent {
+pub struct Agent {
     child: Child,
     _profile: Profile,
     server: tokio::task::JoinHandle<()>,
@@ -108,7 +106,7 @@ impl Drop for Agent {
 }
 
 impl Agent {
-    async fn start(tools_list: &Value, prompt: &str) -> Result<Self> {
+    pub async fn start(tools_list: &Value) -> Result<Self> {
         use tokio::io::AsyncWriteExt;
         let token = id()?;
         let profile = Profile::new(&id()?)
@@ -163,11 +161,11 @@ impl Agent {
             events,
             model: None,
         };
-        // Prefix input so a user slash command can never become a CLI directive.
+        // Zentrale supplies the conversation to the provider. Goose needs
+        // only a synthetic input to start its loop on the local bridge.
         let mut stdin = agent.child.stdin.take().ok_or(FAILED)?;
-        stdin.write_all(b"Zentrale\n").await.map_err(|_| FAILED)?;
         stdin
-            .write_all(prompt.as_bytes())
+            .write_all(b"Run the conversation.\n")
             .await
             .map_err(|_| FAILED)?;
         drop(stdin);
@@ -243,7 +241,7 @@ impl Agent {
         })
     }
 
-    async fn resume(&mut self, invocation: Invocation) -> Result<()> {
+    pub async fn resume(&mut self, invocation: Invocation) -> Result<()> {
         // A receipt keeps the result in Zentrale. Goose can spool large
         // responses to a file or append turn metadata after a tool message.
         let receipt = json!({"completed":invocation.key}).to_string();
@@ -270,7 +268,7 @@ impl Agent {
     }
 }
 
-struct Invocation {
+pub struct Invocation {
     key: String,
     rpc: String,
     reply: Reply,
@@ -280,7 +278,7 @@ struct Invocation {
 /// Goose bridge without opening the installation database or a provider.
 pub async fn check() -> Result<()> {
     use zentrale_worker::goose::TOOL_LIMIT;
-    let mut agent = Agent::start(&tools::declarations(true), "Test").await?;
+    let mut agent = Agent::start(&tools::declarations(true)).await?;
     for index in 0..TOOL_LIMIT {
         let arguments = json!({"texts":[format!("sample-{index}")],"network":true}).to_string();
         let invocation = agent.dispatch("humanize_text", &arguments).await?;

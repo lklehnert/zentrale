@@ -8,7 +8,6 @@ dnf5 -y --installroot="$root" --releasever=45 --use-host-config \
     install fedora-release-container bash coreutils-single curl-minimal ca-certificates \
     findutils ripgrep grep gawk sed diffutils patch tar gzip git-core openssh-clients python3 libgcc libstdc++
 install -Dm755 /opt/worker/zentrale "$root/opt/zentrale/worker/zentrale"
-install -Dm755 /opt/worker/goose "$root/opt/zentrale/worker/goose"
 # Build the pinned source used by OpenWrt. Build tools stay in this builder VM.
 net_source=$(mktemp -d)
 trap 'rm -rf -- "$net_source"' EXIT

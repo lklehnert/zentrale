@@ -1,19 +1,25 @@
-//! One guest worker connection. The server owns the model conversation,
-//! authorizes calls and accepts only acknowledgements from the worker.
+//! A leased MicroVM executes commands and reads workspace files.
 use super::*;
 use base64ct::{Base64, Encoding};
+use goose::{GithubRepository, GuestIdentity, Signer};
+use serde::Serialize;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 use workspace::Group;
 use zentrale_engine::attachments;
 
-const OFFLINE: &str = "Goose konnte auf der Fernmaschine nicht ausgeführt werden. SSH und Worker-Installation prüfen.";
+const OFFLINE: &str =
+    "Die MicroVM konnte nicht verbunden werden. SSH und Worker-Installation prüfen.";
+const INVALID: &str = "Die MicroVM hat eine ungültige Werkzeugnachricht gesendet.";
+const FAILED: &str = "Der MicroVM-Worker wurde unterbrochen.";
 const LIMIT: usize = 8 * 1024 * 1024;
 const FILE_CHUNK: usize = 256 * 1024;
 const NO_FILE: u32 = u32::MAX;
-const READY: &[u8] = b"zentrale-goose-v1\n";
+const READY: &[u8] = b"zentrale-vm-v2\n";
+pub const VERSION: &str = "Zentrale MicroVM worker v2";
 
 pub struct Session {
     worker: Group,
@@ -26,12 +32,17 @@ pub struct Remote {
 
 #[derive(serde::Serialize)]
 struct Start<'a> {
-    tools: &'a Value,
-    prompt: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     identity: Option<Identity<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     files: Vec<&'a files::Entry>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Operation<T> {
+    name: T,
+    arguments: T,
 }
 
 #[derive(serde::Serialize)]
@@ -47,11 +58,11 @@ impl Session {
             group: mut worker,
             identity,
         }: Remote,
-        tools: &Value,
-        prompt: &str,
         inputs: &files::Inputs,
     ) -> Result<Self> {
-        exchange(&mut worker, None).await?;
+        tokio::time::timeout(workspace::VM_START, ack(&mut worker))
+            .await
+            .map_err(|_| OFFLINE)??;
         worker.authenticated();
         let identity = identity
             .as_ref()
@@ -72,16 +83,7 @@ impl Session {
         let files: Vec<_> = inputs.iter().map(|(entry, _)| entry).collect();
         let timeout = Duration::from_secs(if files.is_empty() { 45 } else { 180 });
         tokio::time::timeout(timeout, async {
-            write_frame(
-                &mut worker,
-                Start {
-                    tools,
-                    prompt,
-                    identity,
-                    files,
-                },
-            )
-            .await?;
+            write_frame(&mut worker, Start { identity, files }).await?;
             for (_, file) in inputs.iter() {
                 for bytes in file.bytes().chunks(FILE_CHUNK) {
                     let chunk = Zeroizing::new(Base64::encode_string(bytes));
@@ -102,30 +104,33 @@ impl Session {
         }
     }
 
-    pub async fn dispatch(&mut self, name: &str, arguments: &str) -> Result<()> {
-        exchange(
-            &mut self.worker,
-            Some(json!({"name":name,"arguments":arguments})),
-        )
-        .await
+    pub async fn close(mut self) {
+        self.worker.0.stdin.take();
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.worker.0.wait()).await;
     }
 
-    pub async fn execute(&mut self) -> Result<Value> {
+    pub async fn execute(&mut self, arguments: &str) -> Result<Value> {
         let bytes = self
-            .report(tools::shell::FRAME_LIMIT)
+            .report(tools::shell::TOOL, arguments, tools::shell::FRAME_LIMIT)
             .await?
             .ok_or(INVALID)?;
         serde_json::from_slice(&bytes).map_err(|_| INVALID.into())
     }
 
-    pub async fn file(&mut self) -> Result<Option<Vec<u8>>> {
-        self.report(tools::delivery::LIMIT).await
+    pub async fn file(&mut self, arguments: &str) -> Result<Option<Vec<u8>>> {
+        self.report(tools::DELIVER, arguments, tools::delivery::LIMIT)
+            .await
     }
 
-    async fn report(&mut self, limit: usize) -> Result<Option<Vec<u8>>> {
+    async fn report(
+        &mut self,
+        name: &str,
+        arguments: &str,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>> {
         let ssh = &mut self.worker;
         let report = async {
-            write_frame(ssh, json!("execute")).await?;
+            write_frame(ssh, Operation { name, arguments }).await?;
             let stdout = ssh.0.stdout.as_mut().ok_or(OFFLINE)?;
             let len = stdout.read_u32().await.map_err(|_| OFFLINE)?;
             let bytes = if len == NO_FILE {
@@ -137,43 +142,12 @@ impl Session {
                 stdout.read_exact(&mut bytes).await.map_err(|_| OFFLINE)?;
                 Some(bytes)
             };
-            // Read the next READY before the normal resume handshake.
-            ack(ssh).await?;
             Ok(bytes)
         };
         tokio::time::timeout(Duration::from_secs(125), report)
             .await
             .map_err(|_| OFFLINE)?
     }
-
-    pub async fn resume(&mut self) -> Result<()> {
-        exchange(&mut self.worker, Some(json!("resume"))).await
-    }
-
-    pub async fn finish(mut self, content: &str) -> Result<()> {
-        exchange(&mut self.worker, Some(json!({"finish":content}))).await?;
-        self.worker.0.stdin.take();
-        match tokio::time::timeout(Duration::from_secs(10), self.worker.0.wait()).await {
-            Ok(Ok(status)) if status.success() => Ok(()),
-            _ => Err(OFFLINE.into()),
-        }
-    }
-}
-
-async fn exchange(ssh: &mut Group, frame: Option<Value>) -> Result<()> {
-    let timeout = if frame.is_none() {
-        workspace::VM_START
-    } else {
-        Duration::from_secs(45)
-    };
-    tokio::time::timeout(timeout, async {
-        if let Some(frame) = frame {
-            write_frame(ssh, frame).await?;
-        }
-        ack(ssh).await
-    })
-    .await
-    .map_err(|_| OFFLINE)?
 }
 
 async fn write_frame(ssh: &mut Group, frame: impl serde::Serialize) -> Result<()> {
@@ -216,13 +190,6 @@ fn ready() -> Result<()> {
         .map_err(|_| FAILED.into())
 }
 
-async fn receive<T: serde::de::DeserializeOwned>(
-    input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
-) -> Result<T> {
-    ready()?;
-    read_frame(input).await
-}
-
 async fn read_frame<T: serde::de::DeserializeOwned>(
     input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
 ) -> Result<T> {
@@ -235,9 +202,7 @@ async fn read_frame<T: serde::de::DeserializeOwned>(
 
 #[derive(serde::Deserialize)]
 struct Bootstrap {
-    tools: Value,
-    prompt: String,
-    identity: Option<guest_ssh::Wire>,
+    identity: Option<goose::Wire>,
     #[serde(default)]
     files: Vec<files::Entry>,
 }
@@ -323,68 +288,53 @@ pub async fn serve() -> Result<()> {
             }
         }
     });
-    let first: Bootstrap = receive(&mut input).await?;
+    ready()?;
+    let first: Bootstrap = read_frame(&mut input).await?;
     let files = StagedFiles::receive(&first.files, &mut input).await?;
     let signer = if let Some(identity) = first.identity {
         Some(Signer::start(identity).await?)
     } else {
         None
     };
-    let mut agent = Agent::start(&first.tools, &first.prompt).await?;
-    for index in 0..=zentrale_worker::goose::TOOL_LIMIT {
-        let frame: Value = tokio::select! {
-            _ = agent.child.wait() => return Err(FAILED.into()),
-            frame = receive(&mut input) => frame?,
+    ready()?;
+    for _ in 0..zentrale_worker::goose::TOOL_LIMIT {
+        let Some(frame) = tokio::time::timeout(Duration::from_secs(3600), input.recv())
+            .await
+            .map_err(|_| FAILED)?
+        else {
+            return Ok(());
         };
-        if let Some(content) = frame["finish"].as_str() {
-            agent.finish(content).await?;
-            return ready();
-        }
-        if index == zentrale_worker::goose::TOOL_LIMIT {
-            break;
-        }
-        let name = frame["name"].as_str().ok_or(INVALID)?;
-        let arguments = frame["arguments"].as_str().ok_or(INVALID)?;
-        let invocation = agent.dispatch(name, arguments).await?;
-        let mut directive: Value = receive(&mut input).await?;
-        if directive == "execute" {
-            let bytes = match name {
-                tools::shell::TOOL => {
-                    let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
-                    let result = tools::shell::execute(
-                        shell,
-                        signer.as_ref(),
-                        files.as_ref().map(|files| files.0.as_path()),
-                    )
-                    .await
-                    .unwrap_or_else(|error| json!({"error":error.message()}));
-                    let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
-                    if bytes.len() > tools::shell::FRAME_LIMIT {
-                        return Err(INVALID.into());
-                    }
-                    Some(bytes)
+        let Operation { name, arguments }: Operation<String> =
+            serde_json::from_slice(&frame).map_err(|_| INVALID)?;
+        let bytes = match name.as_str() {
+            tools::shell::TOOL => {
+                let shell = tools::shell::Shell::parse(&arguments).ok_or(INVALID)?;
+                let result = tools::shell::execute(
+                    shell,
+                    signer.as_ref(),
+                    files.as_ref().map(|files| files.0.as_path()),
+                )
+                .await
+                .unwrap_or_else(|error| json!({"error":error.message()}));
+                let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
+                if bytes.len() > tools::shell::FRAME_LIMIT {
+                    return Err(INVALID.into());
                 }
-                tools::DELIVER => {
-                    let file = tools::delivery::WorkspaceFile::parse(arguments).ok_or(INVALID)?;
-                    blocking(move || Ok(file.read())).await?
-                }
-                _ => return Err(INVALID.into()),
-            };
-            {
-                let mut stdout = std::io::stdout().lock();
-                let len = bytes.as_ref().map_or(NO_FILE, |bytes| bytes.len() as u32);
-                stdout
-                    .write_all(&len.to_be_bytes())
-                    .and_then(|_| stdout.write_all(bytes.as_deref().unwrap_or_default()))
-                    .and_then(|_| stdout.flush())
-                    .map_err(|_| FAILED)?;
+                Some(bytes)
             }
-            directive = receive(&mut input).await?;
-        }
-        if directive != "resume" {
-            return Err(INVALID.into());
-        }
-        agent.resume(invocation).await?;
+            tools::DELIVER => {
+                let file = tools::delivery::WorkspaceFile::parse(&arguments).ok_or(INVALID)?;
+                blocking(move || Ok(file.read())).await?
+            }
+            _ => return Err(INVALID.into()),
+        };
+        let mut stdout = std::io::stdout().lock();
+        let len = bytes.as_ref().map_or(NO_FILE, |bytes| bytes.len() as u32);
+        stdout
+            .write_all(&len.to_be_bytes())
+            .and_then(|_| stdout.write_all(bytes.as_deref().unwrap_or_default()))
+            .and_then(|_| stdout.flush())
+            .map_err(|_| FAILED)?;
     }
-    Err(INVALID.into())
+    Ok(())
 }

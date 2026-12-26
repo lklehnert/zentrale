@@ -82,8 +82,6 @@ expect(original.equals(readFileSync(old))).toBe(true);
 const transport = join(work, "vm-worker-fixture");
 const workerLog = join(work, "workers");
 const shellArg = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-const goose = process.env.ZENTRALE_GOOSE_BINARY;
-if (!goose) throw Error("ZENTRALE_GOOSE_BINARY is required");
 writeFileSync(
   transport,
   [
@@ -92,8 +90,8 @@ writeFileSync(
     'case "$command" in',
     '  *" sh serve "*)',
     `    printf '%s\\n' "$$" >> ${shellArg(workerLog)}`,
-    `    export ZENTRALE_SANDBOX=microvm ZENTRALE_GOOSE_BINARY=${shellArg(resolve(goose))}`,
-    `    exec ${shellArg(resolve(binary))} -goose-worker-v1 ;;`,
+    "    export ZENTRALE_SANDBOX=microvm",
+    `    exec ${shellArg(resolve(binary))} -vm-worker-v2 ;;`,
     `  *" sh clear "*|*" sh usage "*) echo '{"bytes":0,"exists":false}' ;;`,
     "  *) exit 1 ;;",
     "esac",
@@ -309,12 +307,10 @@ const workerPids = () =>
   existsSync(workerLog)
     ? (readFileSync(workerLog, "utf8").match(/^[0-9]+$/gm) ?? [])
     : [];
-const profiles = () => {
-  const started = new Set(workerPids());
-  return readdirSync("/dev/shm").filter((name) =>
-    started.has(/^zentrale-goose-([0-9]+)-[0-9a-f]{32}$/.exec(name)?.[1]),
+const profiles = () =>
+  readdirSync("/dev/shm").filter((name) =>
+    name.startsWith(`zentrale-goose-${server?.pid}-`),
   );
-};
 const workerAlive = (pid) => {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -333,10 +329,7 @@ async function stop() {
     expect(exit).toBe(0);
   }
   await expect.poll(() => workerPids().filter(workerAlive)).toEqual([]);
-  // The protocol fixture shares the test host. A real guest's tmpfs is
-  // dropped with the VM so the controller has no profile directories to clean.
-  for (const profile of profiles())
-    rmSync(join("/dev/shm", profile), { recursive: true, force: true });
+  expect(profiles()).toEqual([]);
   rmSync(workerLog, { force: true });
 }
 
@@ -1260,6 +1253,7 @@ try {
     providerId: "native",
   });
   const countTools = requests.length;
+  const workersBeforeDelivery = workerPids();
   await api("submitInput", {
     ...input,
     id: "deliver",
@@ -1304,6 +1298,7 @@ try {
   expect(calls[2].messages.at(-1).content).toBe("test passage");
   expect(calls[2]).not.toHaveProperty("tools");
   expect(calls[4].messages.at(-1).tool_call_id).toBe("call-deliver_file");
+  expect(workerPids()).toEqual(workersBeforeDelivery);
   const deliveredUrl =
     "/attachments/" + id + "/" + delivered.attachments[0].id + "?download=1";
   expect(await (await context.request.get(deliveredUrl)).text()).toBe(
@@ -1829,7 +1824,7 @@ try {
       .poll(() => requests.at(-1).messages.at(-1).content)
       .toBe("warten");
     expect(routes.at(-1)).toBe("first");
-    expect(profiles()).toHaveLength(0);
+    expect(profiles()).toHaveLength(1);
     await stop();
     await start(true);
     await expect

@@ -135,7 +135,7 @@ fn probe_pool(id: &str, owner: String) {
     load(PROBE_POOL, json!({"id":id}), move |data| {
         let options = rows(&data["testPool"], "machines").iter().map(|m| {
             let status = if m["connected"] == true
-                && (m["jumpHostOnly"] == true || m["goose"] == true)
+                && (m["jumpHostOnly"] == true || m["worker"] == true)
                 && text(m, "error").is_empty()
                 && text(&m["sandbox"], "error").is_empty()
             {
@@ -175,15 +175,13 @@ fn result(id: String, owner: String, check: &Value) {
     let mut form = Form::new(title, tr("Schließen"), "", json!({}));
     if check["connected"] == true && check["jumpHostOnly"] != true {
         form = form.note(if check["gpuVerified"] == true {
-            tr("Goose ist bereit. Die MicroVM hat die GPU erkannt.")
+            tr("Die MicroVM und ihre GPU sind einsatzbereit.")
         } else if check["vmVerified"] == true {
-            tr("Goose ist in der MicroVM bereit.")
+            tr("Die MicroVM ist einsatzbereit.")
         } else if check["preflight"] == true {
             tr("Voraussetzungen geprüft. Die MicroVM startet beim ersten Einsatz.")
-        } else if check["goose"] == true {
-            tr("Goose und Git sind einsatzbereit.")
         } else {
-            tr("Git ist verfügbar. Für Goose die Worker-Installation und Linux-Isolation prüfen.")
+            tr("Die MicroVM konnte nicht geprüft werden. Prüfe die Worker-Installation und die VM-Voraussetzungen.")
         });
     }
     form.note(text(check, "error"))

@@ -108,7 +108,7 @@ impl PrivateWorkspace {
         app: &App,
         network: Network,
         sources: &[String],
-    ) -> Result<goose::Remote> {
+    ) -> Result<vm_worker::Remote> {
         let vm = self.vm(app).await?;
         let identity = blocking({
             let (app, workspace, sources) = (app.clone(), self.clone(), sources.to_vec());
@@ -152,7 +152,7 @@ impl PrivateVm {
         app: &App,
         network: Network,
         identity: Option<goose::GuestIdentity>,
-    ) -> Result<goose::Remote> {
+    ) -> Result<vm_worker::Remote> {
         self.launch(app, network, identity, Task::Chat).await
     }
 
@@ -166,7 +166,7 @@ impl PrivateVm {
         network: Network,
         identity: Option<goose::GuestIdentity>,
         task: Task,
-    ) -> Result<goose::Remote> {
+    ) -> Result<vm_worker::Remote> {
         match self {
             Self::Local(local) => local.start(app, network, identity, task).await,
             Self::Remote { machine, scope } => {
@@ -184,7 +184,7 @@ impl PrivateVm {
                     Task::PrivateChat
                 };
                 let group = machine.start(&mut store, scope, "", task, Some(route))?;
-                Ok(goose::Remote { group, identity })
+                Ok(vm_worker::Remote { group, identity })
             }
         }
     }

@@ -23,7 +23,6 @@ pub fn select(db: &Connection, user: &Value, agent: &mut Value, target: &str) ->
         String::new()
     };
     targets::select(db, user, agent, target)?;
-    agent["remoteGoose"] = (!target.is_empty()).into();
     let member = if target.is_empty() {
         String::new()
     } else {
@@ -99,7 +98,8 @@ impl Grant {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let remote_agent = a["remoteGoose"] == true;
+        let target = text(a, "preferredTarget");
+        let remote_agent = !target.is_empty();
         let owner = text(a, "chatOwnerId");
         let agent = text(a, "id");
         let local = if remote_agent {
@@ -114,7 +114,6 @@ impl Grant {
             return Err(chat::GONE.into());
         }
         let network = Network::read(a, "requireVpn")?;
-        let target = text(a, "preferredTarget");
         let machine = if target.is_empty() {
             None
         } else {
@@ -197,7 +196,7 @@ impl Grant {
         }))
     }
 
-    pub async fn worker(&self, app: &App) -> Result<goose::Remote> {
+    pub async fn worker(&self, app: &App) -> Result<vm_worker::Remote> {
         self.start(app, Task::Chat).await
     }
 
@@ -206,7 +205,7 @@ impl Grant {
             || self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
     }
 
-    async fn start(&self, app: &App, task: Task) -> Result<goose::Remote> {
+    async fn start(&self, app: &App, task: Task) -> Result<vm_worker::Remote> {
         let identity = {
             let mut store = app.store()?;
             self.check(&store.db)?;
@@ -280,7 +279,7 @@ impl Grant {
             task,
             network,
         )?;
-        Ok(goose::Remote { group, identity })
+        Ok(vm_worker::Remote { group, identity })
     }
 
     pub async fn terminal(&self, app: &App) -> Result<Group> {

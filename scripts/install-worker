@@ -23,7 +23,7 @@ def install(source, root, selection):
     ):
         raise ValueError(f"{root} must be a private directory owned by the SSH user")
 
-    names = ("zentrale", "goose", "goose.LICENSE", *(
+    names = ("zentrale", *(
         f"microvm/{name}" for name in (
             "chat.py", "check_cuda.py", "guest.py", "image.sh", "init.py", "memory.py",
             "nvidia.py", "network.py", "project_scratch.py", "release.json", "runner.py",
@@ -37,7 +37,7 @@ def install(source, root, selection):
         for name in names:
             target = stage / name
             shutil.copyfile(source / name, target)
-            target.chmod(0o500 if name in ("zentrale", "goose") else 0o400)
+            target.chmod(0o500 if name == "zentrale" else 0o400)
             with target.open("rb") as stream:
                 digest = hashlib.sha256()
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):

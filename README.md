@@ -84,7 +84,7 @@ can select released models and adjust reasoning per conversation. Use
 Use `/ssh` to display the active chat's public SSH key. Attach sources with
 `/add-repo`. The agent runs Git inside its VM when a task needs it.
 Use `/machine` to choose a machine or pool for VM work.
-[Install the worker](docs/rust.md#remote-goose) on
+[Install the worker](docs/rust.md#remote-workers) on
 remote machines before selecting them. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.

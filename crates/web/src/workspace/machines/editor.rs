@@ -66,9 +66,7 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
     advanced.set_class_name("machine-vm");
     append(&advanced, "summary", tr("VM-Einstellungen"));
     form.controls = advanced;
-    form = form.note(tr(
-        "Goose läuft in einer MicroVM. Für NVIDIA die PCI-Liste leer lassen.",
-    ));
+    form = form.note(tr("Für NVIDIA die PCI-Liste leer lassen."));
     form = form
         .list("input.gpuDevices", tr("GPU-PCI-Geräte"), &v["gpuDevices"])
         .list(

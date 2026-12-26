@@ -53,8 +53,7 @@ impl Profile {
 
     pub fn command(&self, port: u16, token: &str, tools: bool) -> io::Result<Command> {
         let path = PathBuf::from(
-            env::var_os("ZENTRALE_GOOSE_BINARY")
-                .unwrap_or_else(|| "/opt/zentrale/worker/goose".into()),
+            env::var_os("ZENTRALE_GOOSE_BINARY").unwrap_or_else(|| "/opt/zentrale/goose".into()),
         )
         .canonicalize()?;
         let url = format!("http://127.0.0.1:{port}");

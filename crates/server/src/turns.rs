@@ -562,19 +562,27 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
-    let mut agent: Option<goose::Session> = None;
+    let mut goose = None;
+    let mut worker: Option<vm_worker::Session> = None;
     loop {
+        let mut agent = if let Some(agent) = goose.take() {
+            agent
+        } else {
+            retry_operation(&mut notify, || goose::Agent::start(&request.body["tools"]))
+                .await?
+                .0
+        };
         let next = {
             let model = retry(app, &mut request, "chat", &mut notify, &mut record);
             tokio::pin!(model);
             tokio::select! {
                 _ = async {
-                    if let Some(worker) = &mut agent { worker.closed().await }
+                    if let Some(worker) = &mut worker { worker.closed().await }
                     else { std::future::pending().await }
                 } => {
                     // This request already has the results of completed tools.
                     // A VM lease ending here does not invalidate the response.
-                    agent = None;
+                    worker = None;
                     model.await?
                 },
                 result = &mut model => result?,
@@ -588,30 +596,41 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 return Err("Die Antwort hat die maximale Ausgabelänge erreicht.".into());
             }
             Step::Text(text) => {
-                if let Some(agent) = agent {
-                    let _ = agent.finish(&text).await;
-                }
+                let close = async {
+                    if let Some(worker) = worker {
+                        worker.close().await;
+                    }
+                };
+                let _ = tokio::join!(close, agent.finish(&text));
                 return Ok(Some(text));
             }
             Step::Call(call) => call,
         };
         let f = call.function;
         request.used_calls.insert(f.id.clone());
-        if let Some(worker) = &mut agent
-            && worker.dispatch(&f.name, &f.arguments).await.is_err()
-        {
-            agent = None;
-        }
+        let (mut agent, invocation) = match agent.dispatch(&f.name, &f.arguments).await {
+            Ok(invocation) => (agent, invocation),
+            Err(_) => {
+                drop(agent);
+                retry_operation(&mut notify, || async {
+                    let mut agent = goose::Agent::start(&request.body["tools"]).await?;
+                    let invocation = agent.dispatch(&f.name, &f.arguments).await?;
+                    Ok((agent, invocation))
+                })
+                .await?
+                .0
+            }
+        };
         let mut unavailable = None;
-        if agent.is_none()
+        if worker.is_none()
             && matches!(
                 call.job,
-                tools::Job::Shell(_) | tools::Job::Deliver(_) | tools::Job::DeliverWorkspace(_)
+                tools::Job::Shell(_) | tools::Job::DeliverWorkspace(_)
             )
         {
             in_use.store(true, std::sync::atomic::Ordering::Relaxed);
-            match open_worker(app, &request, &f, &mut notify).await {
-                Ok(worker) => agent = Some(worker),
+            match open_worker(app, &request, &mut notify).await {
+                Ok(session) => worker = Some(session),
                 Err(Error::Session) => return Err(Error::Session),
                 Err(error) => unavailable = Some(error),
             }
@@ -623,7 +642,12 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             match call.job {
                 tools::Job::Deliver(file) => tools::Activity::deliver(file),
                 tools::Job::DeliverWorkspace(file) => {
-                    match agent.as_mut().ok_or(Error::Internal)?.file().await {
+                    match worker
+                        .as_mut()
+                        .ok_or(Error::Internal)?
+                        .file(&f.arguments)
+                        .await
+                    {
                         Ok(Some(bytes)) => tools::Activity::deliver(tools::delivery::File {
                             name: file.name,
                             bytes,
@@ -633,7 +657,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                             "Cannot read this workspace file. Use a regular file up to 25 MiB without symlinks.",
                         ),
                         Err(_) => {
-                            agent = None;
+                            worker = None;
                             tools::Activity::delivery_error(
                                 &file.name,
                                 "The VM disconnected during the transfer. Try delivering the file again.",
@@ -642,10 +666,15 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                     }
                 }
                 tools::Job::Shell(command) => {
-                    let output = match agent.as_mut().ok_or(Error::Internal)?.execute().await {
+                    let output = match worker
+                        .as_mut()
+                        .ok_or(Error::Internal)?
+                        .execute(&f.arguments)
+                        .await
+                    {
                         Ok(output) => output,
                         Err(_) => {
-                            agent = None;
+                            worker = None;
                             json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
                         }
                     };
@@ -673,10 +702,8 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
-        if let Some(worker) = &mut agent
-            && worker.resume().await.is_err()
-        {
-            agent = None;
+        if agent.resume(invocation).await.is_ok() {
+            goose = Some(agent);
         }
         let messages = request.body["messages"]
             .as_array_mut()
@@ -712,9 +739,8 @@ pub async fn answer<F: Future<Output = Result<bool>>>(
 async fn open_worker(
     app: &App,
     request: &Completion,
-    function: &zentrale_engine::stream::Function,
     notify: &mut impl FnMut(Update<'_>) -> Result<()>,
-) -> Result<goose::Session> {
+) -> Result<vm_worker::Session> {
     if request.private_vm.is_none()
         && !request
             .workspace
@@ -733,17 +759,13 @@ async fn open_worker(
             }
             Ok(())
         },
-        || async {
-            let mut worker = connect_worker(app, request).await?;
-            worker.dispatch(&function.name, &function.arguments).await?;
-            Ok(worker)
-        },
+        || connect_worker(app, request),
     )
     .await?;
     Ok(worker)
 }
 
-async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Session> {
+async fn connect_worker(app: &App, request: &Completion) -> Result<vm_worker::Session> {
     let worker = if let Some((machine, sources)) = &request.private_vm {
         machine.start(app, request.network, sources).await?
     } else {
@@ -754,14 +776,7 @@ async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Sessio
             .worker(app)
             .await?
     };
-    let prompt = request.body["messages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .rev()
-        .find(|m| m["role"] == "user")
-        .map_or("", |m| text(m, "content"));
-    goose::Session::start(worker, &request.body["tools"], prompt, &request.inputs).await
+    vm_worker::Session::start(worker, &request.inputs).await
 }
 
 async fn retry_operation<T, F: Future<Output = Result<T>>>(

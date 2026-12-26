@@ -1,6 +1,6 @@
 # VM host requirements
 
-[Setup and operation](rust.md#remote-goose) · [Chat networking](vpn-and-private-chats.md)
+[Setup and operation](rust.md#remote-workers) · [Chat networking](vpn-and-private-chats.md)
 
 Workers need x86-64 Linux, accessible `/dev/kvm`, QEMU with the `microvm`
 machine, `qemu-img`, Python 3.10+ with LZMA support, `mkfs.ext4`, `tar`,

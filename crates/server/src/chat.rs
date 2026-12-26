@@ -209,7 +209,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
                 "placement" => {
                     let a = editable(db, caller, id)?;
                     let mut data = workspace::placement(db, user)?;
-                    data["agent"] = project(&a, "preferredTarget remoteGoose requireVpn network");
+                    data["agent"] = project(&a, "preferredTarget requireVpn network");
                     data
                 }
                 _ => json!({"agent":project(&editable(db,caller,id)?,"repositories")}),
@@ -478,14 +478,12 @@ pub fn write(
                         return Err("Ungültige Verbindung".into());
                     }
                     let network = Network::read(&args, "required")?;
-                    if network == Network::Vpn
-                        && a["remoteGoose"] == true
-                        && runner.routes.vpn.is_none()
-                    {
+                    let remote = !text(&a, "preferredTarget").is_empty();
+                    if network == Network::Vpn && remote && runner.routes.vpn.is_none() {
                         return Err(workspace::VPN_REMOTE.into());
                     }
                     network.apply(&mut a);
-                    if a["remoteGoose"] == true {
+                    if remote {
                         workspace::Grant::resolve(db, &a)?;
                     }
                 }

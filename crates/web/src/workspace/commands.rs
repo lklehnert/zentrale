@@ -433,11 +433,6 @@ impl Workspace {
             if options.is_empty() {
                 return actions::inspect(tr("Ausführungsort"), tr(create::NO_MACHINE));
             }
-            let selected = if current["remoteGoose"] == true {
-                &current["preferredTarget"]
-            } else {
-                &Value::Null
-            };
             let mut form = Form::new(
                 tr("Ausführungsort"),
                 tr("Speichern"),
@@ -449,8 +444,13 @@ impl Workspace {
                     "Das Arbeitsverzeichnis bleibt auf der jeweiligen Maschine.",
                 ));
             }
-            form.select("target", tr("Maschine oder Pool"), options, selected)
-                .save();
+            form.select(
+                "target",
+                tr("Maschine oder Pool"),
+                options,
+                &current["preferredTarget"],
+            )
+            .save();
         });
     }
 

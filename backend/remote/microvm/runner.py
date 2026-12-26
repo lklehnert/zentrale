@@ -1174,12 +1174,11 @@ def fedora_base_path(cache, artifact, prepare_tools=False):
 def chat_image_path(cache, artifact, config):
     digest = hashlib.sha256(artifact["sha256"].encode())
     digest.update(config["buildImage"].encode())
-    for name in ("zentrale", "goose"):
-        with (Path(config["workerDirectory"]) / name).open("rb") as binary:
-            content = hashlib.sha256()
-            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
-                content.update(chunk)
-            digest.update(content.digest())
+    with (Path(config["workerDirectory"]) / "zentrale").open("rb") as binary:
+        content = hashlib.sha256()
+        for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+            content.update(chunk)
+        digest.update(content.digest())
     return cache / ("agent-" + digest.hexdigest() + ".squashfs")
 
 
