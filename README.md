@@ -82,9 +82,9 @@ for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
 can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
 Use `/ssh` to display the active chat's public SSH key. Attach sources with
-`/add-repo`, inspect them with `/repo` and review proposals with `/diff`.
-Choose a MicroVM machine or pool when starting a chat. Use `/machine` to
-change its placement. [Install the worker](docs/rust.md#remote-goose) on
+`/add-repo`. The agent runs Git inside its VM when a task needs it.
+Use `/machine` to choose a machine or pool for VM work.
+[Install the worker](docs/rust.md#remote-goose) on
 remote machines before selecting them. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.

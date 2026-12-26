@@ -1,11 +1,11 @@
-//! Render unified patches as inert text, with optional line feedback.
+//! Render transcript patches as inert text.
 use super::*;
+use forms::{append, text};
+use web_sys::Element;
 use zentrale_transcript::patch::Coordinates;
 
-pub type Comment = Rc<dyn Fn(&Value)>;
 struct Patch {
     lines: Vec<Value>,
-    comment: Option<Comment>,
 }
 
 impl Patch {
@@ -13,24 +13,12 @@ impl Patch {
         for line in self.lines.iter().skip(start).take(80) {
             let row = append(body, "tr", "");
             row.set_class_name(text(line, "kind"));
-            for (key, label) in [("oldLine", tr("Alte Zeile")), ("newLine", tr("Neue Zeile"))] {
+            for key in ["oldLine", "newLine"] {
                 let cell = append(&row, "td", "");
                 let Some(n) = line[key].as_u64() else {
                     continue;
                 };
-                if let Some(comment) = self
-                    .comment
-                    .as_ref()
-                    .filter(|_| key == "newLine" || line["newLine"].is_null())
-                {
-                    let line = line.clone();
-                    let select = comment.clone();
-                    let b = Form::button(&cell, &n.to_string(), move || select(&line));
-                    b.set_attribute("aria-label", &format!("{label} {n}"))
-                        .unwrap();
-                } else {
-                    cell.set_text_content(Some(&n.to_string()));
-                }
+                cell.set_text_content(Some(&n.to_string()));
             }
             append(
                 &row,
@@ -60,7 +48,7 @@ impl Patch {
     }
 }
 
-pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
+pub fn show(host: &Element, change: &Value) {
     let raw = text(change, "patch");
     let path = change["path"]
         .as_str()
@@ -124,5 +112,5 @@ pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
         append(&header, "th", name);
     }
     let body = append(&table, "tbody", "");
-    Rc::new(Patch { lines, comment }).page(&body, 0);
+    Rc::new(Patch { lines }).page(&body, 0);
 }

@@ -1,5 +1,5 @@
 //! Only operator-pinned SSH endpoints and explicitly admitted Git origins.
-//! Never inherit the service's SSH agent, Git configuration, proxy or secrets.
+//! Run worker SSH without inheriting the service’s configuration or agent.
 use super::*;
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
     process::Stdio,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncReadExt,
     process::{Child, Command},
 };
 use zentrale_engine::access::Repository;
@@ -16,8 +16,6 @@ use zentrale_engine::access::Repository;
 const BAD: &str = "Ungültige Git-Adresse oder SSH-Verbindung.";
 const TRUST: &str =
     "SSH-Hostschlüssel fehlt. Bitte unter SSH-Schlüssel den Host prüfen und hinzufügen.";
-const LIMIT: &str = "Das Repository ist zu groß.";
-pub const MAX_PACK: usize = 64 * 1024 * 1024;
 pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,7 +56,7 @@ fn hostname(name: &str) -> bool {
         })
 }
 
-pub fn origin(url: &str, check_allowlist: bool) -> Result<Option<Host>> {
+pub fn origin(url: &str) -> Result<Option<Host>> {
     let source = Repository::parse(url).ok_or(BAD)?;
     let (authority, path) = if let Some(rest) = url
         .strip_prefix("https://")
@@ -84,15 +82,6 @@ pub fn origin(url: &str, check_allowlist: bool) -> Result<Option<Host>> {
     if source.is_ssh() {
         return Ok(Some(peer));
     }
-    let allow = env::var("ZENTRALE_GIT_HOSTS")
-        .unwrap_or_else(|_| "github.com,gitlab.com,codeberg.org,bitbucket.org".into());
-    if check_allowlist
-        && !allow
-            .split(',')
-            .any(|h| h.trim().eq_ignore_ascii_case(authority))
-    {
-        return Err("Dieser HTTPS-Git-Host ist nicht freigegeben.".into());
-    }
     Ok(None)
 }
 
@@ -104,7 +93,7 @@ pub struct Scratch(pub PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         if fs::remove_dir_all(&self.0).is_err() {
-            eprintln!("unable to release temporary Git snapshot")
+            eprintln!("unable to release temporary SSH configuration")
         }
     }
 }
@@ -126,25 +115,12 @@ impl Scratch {
             .and_then(|mut f| f.write_all(bytes))
             .map_err(|_| Error::Internal)
     }
-    pub fn keys(&self, store: &mut Store, agent: &str) -> Result<()> {
-        self.write(
-            "identity",
-            &identity::secret(store, agent, false, true)?.ok_or(chat::GONE)?,
-        )?;
-        if let Some(extra) = identity::secret(store, agent, true, false)? {
-            self.write("compatible", &extra)?;
-        }
-        Ok(())
-    }
     pub fn command(&self, program: &str) -> Command {
         let mut cmd = Command::new(program);
         cmd.env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("LC_ALL", "C")
             .env("HOME", &self.0)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_LITERAL_PATHSPECS", "1")
             .current_dir(&self.0);
         cmd
     }
@@ -174,14 +150,6 @@ impl Scratch {
             return Err(TRUST.into());
         }
         Ok(known)
-    }
-    pub fn check_pins(&self, db: &Connection, owner: &str, host: &Host) -> Result<()> {
-        if Self::pins(host, db, owner)?
-            != fs::read_to_string(self.0.join("known_hosts")).map_err(|_| TRUST)?
-        {
-            return Err(TRUST.into());
-        }
-        Ok(())
     }
     pub fn ssh(
         &self,
@@ -224,9 +192,6 @@ UserKnownHostsFile {dir}/known_hosts
             "Host {selector}\nHostName {}\nPort {}\nUser {}\nIdentityFile {dir}/identity\n",
             host.name, host.port, host.user
         ));
-        if self.0.join("compatible").exists() {
-            config.push_str(&format!("IdentityFile {dir}/compatible\n"));
-        }
         self.write("known_hosts", known.as_bytes())?;
         self.write("config", config.as_bytes())?;
         let mut args = vec![
@@ -267,8 +232,7 @@ impl Group {
 impl Drop for Group {
     fn drop(&mut self) {
         if let Some(pid) = self.0.id() {
-            // SAFETY: this live child leads its own group. Stop Git's SSH and
-            // pack helpers too when steering or a timeout drops the future.
+            // SAFETY: this live child leads its own process group.
             unsafe {
                 libc::kill(-(pid as i32), libc::SIGKILL);
             }
@@ -276,33 +240,19 @@ impl Drop for Group {
     }
 }
 
-pub async fn run(cmd: Command, input: &[u8], limit: usize, why: &'static str) -> Result<Vec<u8>> {
-    run_with_timeout(cmd, input, limit, why, COMMAND_TIMEOUT).await
+pub async fn run(cmd: Command, limit: usize, why: &'static str) -> Result<Vec<u8>> {
+    run_with_timeout(cmd, limit, why, COMMAND_TIMEOUT).await
 }
 
 pub(super) async fn run_with_timeout(
-    mut cmd: Command,
-    input: &[u8],
+    cmd: Command,
     limit: usize,
     why: &'static str,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
     let work = async {
-        // SAFETY: only the async-signal-safe setrlimit syscall runs after fork.
-        unsafe {
-            cmd.pre_exec(|| {
-                let cap = libc::rlimit {
-                    rlim_cur: MAX_PACK as _,
-                    rlim_max: MAX_PACK as _,
-                };
-                if libc::setrlimit(libc::RLIMIT_FSIZE, &cap) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         let mut child = Group::start(cmd, None, why)?;
-        let mut stdin = child.0.stdin.take().ok_or(Error::Internal)?;
+        child.0.stdin.take();
         let mut stdout = child
             .0
             .stdout
@@ -310,21 +260,13 @@ pub(super) async fn run_with_timeout(
             .ok_or(Error::Internal)?
             .take(limit as u64 + 1);
         let mut bytes = Vec::new();
-        let write = async move { stdin.write_all(input).await.map_err(|_| why) };
-        let read = async {
-            stdout.read_to_end(&mut bytes).await.map_err(|_| why)?;
-            if bytes.len() > limit {
-                return Err(LIMIT);
-            }
-            Ok(())
-        };
-        tokio::try_join!(write, read)?;
-        if !child.0.wait().await.map_err(|_| why)?.success() {
+        stdout.read_to_end(&mut bytes).await.map_err(|_| why)?;
+        if bytes.len() > limit || !child.0.wait().await.map_err(|_| why)?.success() {
             return Err(why.into());
         }
         Ok(bytes)
     };
     tokio::time::timeout(timeout, work)
         .await
-        .map_err(|_| "Zeitlimit für die Git-Anfrage erreicht.")?
+        .map_err(|_| "Zeitlimit für die SSH-Anfrage erreicht.")?
 }

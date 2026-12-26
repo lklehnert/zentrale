@@ -327,11 +327,13 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
     body.enable_tools(tools::permitted(&tx, &a)?);
-    if let Some(access) = &workspace {
-        access.declare(&mut body.body["tools"]);
-    } else {
-        tools::declare_shell(&mut body.body["tools"], &[]);
-    }
+    let sources = a["repositories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| text(entry, "url").to_owned())
+        .collect::<Vec<_>>();
+    tools::declare_shell(&mut body.body["tools"], &sources);
     body.workspace = workspace;
     status(&tx, agent, "running", "")?;
     tx.commit()?;
@@ -555,7 +557,6 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
 ) -> Result<Option<String>> {
     let mut agent: Option<goose::Session> = None;
     let mut used = std::collections::HashSet::new();
-    let mut trees = std::collections::BTreeMap::new();
     loop {
         let next = tokio::select! {
             biased;
@@ -601,12 +602,6 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             tools::Job::Search(query) => {
                 let found = tools::search::execute(app, request.network, &query).await;
                 tools::Activity::searched(&query, found)
-            }
-            tools::Job::Repository(q) => {
-                let grant = request.workspace.as_ref().ok_or(Error::Internal)?;
-                let result = grant.inspect(app, &mut trees, &q).await;
-                grant.check(&app.store()?.db)?;
-                tools::Activity::repository(q, result)
             }
             tools::Job::Rewrite(texts) => {
                 let grant = request.humanizer.as_deref().ok_or(Error::Internal)?;

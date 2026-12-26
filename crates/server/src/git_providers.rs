@@ -69,7 +69,7 @@ fn allowed(db: &Connection, kind: &str, origin: &str) -> Result<bool> {
     Ok(db.query_row(&sql, [kind, origin], |r| r.get(0))?)
 }
 
-pub fn configure(store: &mut Store, user: &Value, args: &Value) -> Result<Value> {
+fn configure(store: &mut Store, user: &Value, args: &Value) -> Result<Value> {
     let input = &args["input"];
     let global = input["global"] == true;
     if global {
@@ -289,6 +289,44 @@ pub async fn repositories(app: &App, headers: &HeaderMap, input: &Value) -> Resu
 static MUTATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const BINDINGS: &str =
     "FROM targets WHERE kind='repository_binding' AND id GLOB 'native-binding/*'";
+
+pub async fn manage(app: &App, headers: &HeaderMap, request: &Request) -> Result<Value> {
+    let _mutation = MUTATIONS.lock().await;
+    let mut store = app.store()?;
+    let user = app.require(&store.db, headers)?;
+    let result = if request.query == "configureGitConnection" {
+        configure(&mut store, &user, &request.variables)?
+    } else {
+        disconnect(&mut store, &user, text(&request.variables, "id"))?;
+        json!(true)
+    };
+    app.changed.send_replace(());
+    Ok(json!({request.query.as_str():result}))
+}
+
+fn disconnect(store: &mut Store, user: &Value, id: &str) -> Result<()> {
+    let connection = config(&store.db, user, id)?;
+    if connection["ownerId"] == "" {
+        chat::admin(user)?;
+    }
+    let used: bool = store.db.query_row(
+        &format!("SELECT EXISTS(SELECT 1 {BINDINGS} AND data->>'provider'=?)"),
+        [id],
+        |row| row.get(0),
+    )?;
+    if used {
+        return Err("Entferne zuerst die über diese Verbindung hinzugefügten Git-Quellen.".into());
+    }
+    store
+        .with_credential(&credential(id), None, |db| {
+            db.execute(
+                "DELETE FROM integrations WHERE kind='git_account' AND id=?",
+                [id],
+            )?;
+            Ok(())
+        })
+        .map_err(|_| Error::Internal)
+}
 
 pub(crate) fn active(db: &Connection, owner: &str, chat: &str) -> Result<Vec<Value>> {
     chat::rows(

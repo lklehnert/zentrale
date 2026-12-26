@@ -101,7 +101,7 @@ impl Workspace {
                     change["added"],
                     change["removed"]
                 );
-                review::diff::show(&section(&body, &title, true), change, None);
+                diff::show(&section(&body, &title, true), change);
             }
         }
         if body.child_element_count() == 0 {

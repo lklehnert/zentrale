@@ -48,9 +48,9 @@ jobs:
       - run: make test
       - name: Import SQLite, start the Rust process and exercise GPUI with a local provider
         run: ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen make e2e
-      - name: Test SSH identities, Git snapshots, pool dispatch and reviewed pushes on loopback
+      - name: Test SSH identities, guest Git, pool dispatch and editor on loopback
         run: |
-          install -m 0755 /tmp/test-ssh/ssh-agent /tmp/test-ssh/ssh-add /usr/bin/
+          install -m 0755 /tmp/test-ssh/ssh /tmp/test-ssh/ssh-agent /tmp/test-ssh/ssh-add /usr/bin/
           useradd --create-home --shell /bin/sh fixture
           runuser -u fixture -- env ZENTRALE_TEST_BROWSER=1 ZENTRALE_GOOSE_BINARY="$ZENTRALE_GOOSE_BINARY" ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
   image:

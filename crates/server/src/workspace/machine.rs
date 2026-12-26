@@ -210,7 +210,7 @@ impl Machine {
         let action = if clear { "clear" } else { "usage" };
         let scope = accounts::digest(chat);
         let remote = format!("exec /bin/sh -c {} sh {action} {scope} cpu", quote(GUEST));
-        let answer = self.run(app, &remote, &[], 1024, COMMAND_TIMEOUT).await?;
+        let answer = self.run(app, &remote, 1024, COMMAND_TIMEOUT).await?;
         let value: Value = serde_json::from_slice(&answer).map_err(|_| UNAVAILABLE)?;
         if value["bytes"].as_u64().is_none()
             || !value["exists"].is_boolean()
@@ -225,7 +225,6 @@ impl Machine {
         &self,
         app: &App,
         remote: &str,
-        input: &[u8],
         limit: usize,
         timeout: Duration,
     ) -> Result<Vec<u8>> {
@@ -233,7 +232,7 @@ impl Machine {
             let mut store = app.store()?;
             self.ssh(&mut store, remote, &[])?
         };
-        transport::run_with_timeout(cmd, input, limit, UNAVAILABLE, timeout).await
+        transport::run_with_timeout(cmd, limit, UNAVAILABLE, timeout).await
     }
 }
 
@@ -261,21 +260,15 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
     let mut goose = false;
     if let Some(ref target) = target {
         connected = target
-            .run(
-                app,
-                "PATH=/usr/bin:/bin git --version",
-                &[],
-                1024,
-                COMMAND_TIMEOUT,
-            )
+            .run(app, "printf 'Zentrale SSH ready\\n'", 1024, COMMAND_TIMEOUT)
             .await
-            .is_ok_and(|r| r.starts_with(b"git version "));
+            .is_ok_and(|r| r == b"Zentrale SSH ready\n");
         if connected && let (Some(device), Ok(scope)) = (target.device.as_deref(), id()) {
             let action = if pool { "preflight" } else { "check" };
             let command = guest_command(action, &accounts::digest(&scope), device);
             let timeout = if pool { COMMAND_TIMEOUT } else { VM_START };
             goose = target
-                .run(app, &command, &[], 1024, timeout)
+                .run(app, &command, 1024, timeout)
                 .await
                 .is_ok_and(|r| r == b"Goose and MCP ready\n");
         }
@@ -286,6 +279,6 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
         "connected":connected, "goose":goose, "preflight":guest && goose && pool,
         "vmVerified":verified, "gpuVerified":verified && config::wants_gpu(peer).unwrap_or(false),
         "jumpHostOnly":peer["jumpHostOnly"], "name":peer["name"], "machineId":peer["id"],
-        "error":if connected{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}
+        "error":if connected{""}else{"SSH-Zugang und Hostschlüssel prüfen."}
     })
 }

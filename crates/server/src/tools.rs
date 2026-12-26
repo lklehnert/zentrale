@@ -72,7 +72,6 @@ pub enum Job {
     Search(search::Query),
     Deliver(File),
     Rewrite(Vec<String>),
-    Repository(workspace::Query),
 }
 pub struct Call {
     pub function: Function,
@@ -90,7 +89,6 @@ impl Call {
         let job = match f.name.as_str() {
             shell::TOOL => Job::Shell(shell::Shell::parse(&f.arguments)?),
             search::TOOL => Job::Search(search::Query::parse(&f.arguments)?),
-            workspace::TOOL => Job::Repository(workspace::Query::parse(&f.arguments)?),
             DELIVER => Job::Deliver(File::parse(&f.arguments)?),
             HUMANIZE => {
                 let Batch { texts, network } = serde_json::from_str(&f.arguments).ok()?;
@@ -115,7 +113,6 @@ impl Call {
 pub struct Activity {
     summary: Value,
     file: Option<File>,
-    proposal: Option<Value>,
 }
 
 impl Activity {
@@ -128,7 +125,6 @@ impl Activity {
             Self {
                 summary,
                 file: None,
-                proposal: None,
             },
         )
     }
@@ -154,29 +150,10 @@ impl Activity {
             Self {
                 summary,
                 file: None,
-                proposal: None,
             },
         )
     }
 
-    pub fn repository(q: workspace::Query, result: Result<Value>) -> (Value, Self) {
-        let mut output = result.unwrap_or_else(|e| json!({"error":e.message()}));
-        let proposal = output.as_object_mut().and_then(|v| v.remove("proposal"));
-        if proposal.is_some() {
-            output["status"] =
-                "Proposal ready for owner review with /diff. No push performed.".into()
-        }
-        let summary = json!({"name":workspace::TOOL,"arguments":json!(q).to_string(),
-           "content":output.get("error").or_else(||output.get("revision")),"network":true});
-        (
-            output,
-            Self {
-                summary,
-                file: None,
-                proposal,
-            },
-        )
-    }
     pub fn deliver(file: File) -> (Value, Self) {
         let output = json!({"name":file.name,"size":file.bytes.len()});
         let summary = json!({"name":DELIVER,"arguments":output.to_string(),"content":"delivered"});
@@ -185,7 +162,6 @@ impl Activity {
             Self {
                 summary,
                 file: Some(file),
-                proposal: None,
             },
         )
     }
@@ -197,7 +173,6 @@ impl Activity {
             Self {
                 summary,
                 file: None,
-                proposal: None,
             },
         )
     }
@@ -205,16 +180,6 @@ impl Activity {
         message["role"] = "tool".into();
         message["toolName"] = self.summary["name"].clone();
         message["activities"] = json!([self.summary]);
-        if let Some(mut change) = self.proposal {
-            let key = id()?;
-            change["agentId"] = agent.into();
-            change["messageId"] = message["id"].clone();
-            change["id"] = json!(key);
-            db.execute(
-                "INSERT INTO transcript(kind,id,parent_id,data) VALUES ('file_change',?,?,?)",
-                params![key, agent, change],
-            )?;
-        }
         if let Some(file) = self.file {
             let key = format!("delivered-{}", text(message, "id"));
             let meta = files::store(db, agent, &key, &file.name, &file.bytes)?;
@@ -251,7 +216,6 @@ impl Activity {
         Self {
             summary,
             file: None,
-            proposal: None,
         }
     }
 }

@@ -84,7 +84,7 @@ fn restore(raw: &str) -> Vec<Outgoing> {
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
-pub use browser::{Outbox, SUBMIT, Update};
+pub use browser::{Outbox, Update};
 
 #[cfg(test)]
 mod tests {

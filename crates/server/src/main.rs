@@ -291,31 +291,6 @@ async fn api(
         })
         .into_response());
     }
-    if matches!(
-        req.query.as_str(),
-        "inspectRepository" | "repositoryChanges" | "publishRepositoryChange"
-    ) {
-        let grant = {
-            let store = app.store()?;
-            let user = app.require(&store.db, &headers)?;
-            let agent = chat::editable(&store.db, text(&user, "id"), text(&req.variables, "id"))?;
-            workspace::Grant::resolve(&store.db, &agent)?.ok_or(
-                "Keine Git-Quelle verfügbar. Mit VPN oder Tor ist der Git-Zugriff gesperrt.",
-            )?
-        };
-        if req.query == "repositoryChanges" {
-            return Ok(Json(grant.proposals(&app.store()?.db)?).into_response());
-        }
-        if req.query == "publishRepositoryChange" {
-            return Ok(Json(grant.publish(&app, &headers, &req.variables).await?).into_response());
-        }
-        let q = workspace::Query::parse(&req.variables["query"].to_string())
-            .ok_or("Ungültige Git-Anfrage.")?;
-        let result = grant.inspect(&app, &mut Default::default(), &q).await?;
-        let store = app.store()?;
-        app.require(&store.db, &headers)?;
-        return Ok(Json(json!({"inspectRepository":result})).into_response());
-    }
     if matches!(req.query.as_str(), "workspaceUsage" | "clearWorkspace") {
         return Ok(Json(workspaces::handle(&app, &headers, &req).await?).into_response());
     }
@@ -340,6 +315,12 @@ async fn api(
             Json(git_providers::repositories(&app, &headers, &req.variables).await?)
                 .into_response(),
         );
+    }
+    if matches!(
+        req.query.as_str(),
+        "configureGitConnection" | "disconnectGitConnection"
+    ) {
+        return Ok(Json(git_providers::manage(&app, &headers, &req).await?).into_response());
     }
     let (data,job)=blocking({
         let app=app.clone();
@@ -377,10 +358,6 @@ async fn api(
             if req.query=="gitConnections" {
                 let rows=git_providers::list(&store.db,&user,req.variables["global"].as_bool())?;
                 return Ok((json!({"gitConnections":rows}),None));
-            }
-            if req.query=="configureGitConnection" {
-                let data=git_providers::configure(&mut store,&user,&req.variables)?;
-                return Ok((json!({"configureGitConnection":data}),None));
             }
             if req.query=="agentWorkspaces" {
                 return Ok((json!({"agentWorkspaces":workspaces::list(&store.db,text(&user,"id"))?}),None))

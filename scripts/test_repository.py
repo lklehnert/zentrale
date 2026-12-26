@@ -56,28 +56,26 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.server.release.wait(timeout=20)
             self.server.ended.set()
             return
-        if msg.get("content") in ("VM shell", *interruption):
+        prompt = msg.get("content")
+        tool = msg.get("tool_call_id")
+        if prompt == "Read README":
+            url = shlex.quote(self.server.repository_url)
+            command = (
+                "set -e; temp=$(mktemp -d); trap 'rm -rf -- \"$temp\"' EXIT; "
+                f'git clone --quiet -- {url} "$temp/repo"; '
+                'cat "$temp/repo/README.md"; '
+                'printf "agent change\\n" > "$temp/repo/README.md"; '
+                'git -C "$temp/repo" -c user.name=fixture -c user.email=ci@example.test commit -qam "Agent change"; '
+                'git -C "$temp/repo" push --quiet origin HEAD:refs/heads/agent-branch'
+            )
+            fn = dict(name="run_shell", arguments=json.dumps(dict(command=command)))
+            delta, reason = {"tool_calls":[dict(index=0, type="function", id="git-probe", function=fn)]}, "tool_calls"
+        elif prompt in ("VM shell", *interruption):
             fn = dict(name="run_shell", arguments=json.dumps(dict(command="printf %s workspace-marker")))
             delta, reason = {"tool_calls":[dict(index=0, type="function", id="shell-probe", function=fn)]}, "tool_calls"
-        elif msg.get("tool_call_id") == "shell-probe":
-            delta, reason = {"content": "Shell completed"}, "stop"
-        elif msg.get("content") == "Plain chat":
-            delta, reason = {"content": "Remote answer"}, "stop"
-        elif msg["role"] == "tool" and msg["tool_call_id"] == "call-1":
-            query = dict(source=1, operation="propose", patch=(
-                "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
-                "@@ -1 +1 @@\n-only committed contents\n+proposed change\n"))
-            fn = dict(name="repository", arguments=json.dumps(query))
-            delta = {"tool_calls": [dict(index=0, type="function", id="call-2", function=fn)]}
-            reason = "tool_calls"
-        elif msg["role"] == "tool":
-            delta = {"content": "finished"}
-            reason = "stop"
         else:
-            query = dict(source=1, operation="read", path="README.md")
-            fn = dict(name="repository", arguments=json.dumps(query))
-            delta = {"tool_calls": [dict(index=0, type="function", id="call-1", function=fn)]}
-            reason = "tool_calls"
+            reply = {"git-probe": "Git completed", "shell-probe": "Shell completed"}.get(tool, "Remote answer")
+            delta, reason = {"content": reply}, "stop"
         event = dict(choices=[dict(delta=delta, finish_reason=reason)])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -139,7 +137,6 @@ class RepositoryTest(unittest.TestCase):
             repo = root / "repo"
             subprocess.run(["git", "init", "-q", repo], check=True)
             (repo / "README.md").write_text("only committed contents\n")
-            (repo / "link").symlink_to("/etc/passwd")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
             subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=ci@example.test",
                             "commit", "-qm", "test"], cwd=repo, check=True)
@@ -231,6 +228,22 @@ LogLevel ERROR
             self.assertEqual([x["kind"] for x in connections], ["github", "gitlab"])
             self.assertNotIn("synthetic-git-token", json.dumps(connections))
             self.assertEqual(len(self.api("gitConnections", **{"global": True})["gitConnections"]), 1)
+            self.api("saveUser", input=dict(
+                username="other", name="Other", role="user", monthlyTokenLimit=0, monthlyCostLimit=0,
+            ), password="separate-fixture-password")
+            admin_http = self.http
+            self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            try:
+                self.api("login", username="other", password="separate-fixture-password")
+                with self.assertRaises(ValueError):
+                    self.api("disconnectGitConnection", id=connections[0]["id"])
+                with self.assertRaises(ValueError):
+                    self.api("disconnectGitConnection", id=connections[1]["id"])
+            finally:
+                self.http = admin_http
+            self.assertTrue(self.api("disconnectGitConnection", id=connections[0]["id"])["disconnectGitConnection"])
+            self.assertEqual(self.api("gitConnections")["gitConnections"], [connections[1]])
             chat = self.api("createConversation", requireVpn=False)["createConversation"]["id"]
             agent = self.api("conversationKeys", id=chat)["conversationKeys"]["publicKey"]
             key = self.api("generateSSHKey", personal=True)["generateSSHKey"]
@@ -252,17 +265,10 @@ esac
             url = f"ssh://{user}@{HOST}:{endpoint}{repo}"
             self.api("setConversationRepository", id=chat, url=url)
 
-            def inspect(op, **opts):
-                return self.api("inspectRepository", id=chat, query=dict(source=1, operation=op, **opts))["inspectRepository"]
-
-            with self.assertRaises(ValueError):
-                inspect("list")
+            model.repository_url = url
+            self.assertEqual(self.api("agentWorkspaces")["agentWorkspaces"], [])
+            self.assertEqual(self.api("repositories", id=chat)["agent"]["repositories"][0]["url"], url)
             self.api("trustHostKey", personal=True, publicKey=line, trust="trust")
-            self.assertEqual(inspect("list")["content"].splitlines(), ["README.md", "link"])
-            self.assertFalse(inspect("read", path="README.md")["remote"])
-            self.assertEqual(inspect("read", path="link")["content"], "/etc/passwd")
-            with self.assertRaises(ValueError):
-                inspect("read", path="../keys")
             machine = dict(ownerId="initial-admin", id="worker", user=user, name="Worker",
                            host=HOST, port=endpoint, keyId=key["id"], sandbox="auto", properties=["GPU"], workspaceRoot="~/work")
             self.api("saveMachine", input=machine)
@@ -325,13 +331,8 @@ esac
             self.assertTrue(checked["goose"] and checked["preflight"])
             self.assertFalse(checked["gpuVerified"])
             self.api("setConversationTarget", id=chat, target="pool:pool")
-            result = inspect("read", path="README.md")
-            self.assertEqual(result["content"], "only committed contents\n")
-            self.assertTrue(result["remote"])
-            self.assertIn("README.md", inspect("search", query="committed")["content"])
-            self.assertEqual(inspect("search", query="'; echo injected; #")["content"], "")
             # Add an unavailable member in the slot a fresh hash would choose.
-            # The existing chat must still read from its original worker.
+            # The existing chat must still use its original worker.
             spare = port()
             self.api("saveMachine", input=dict(machine, id="spare", name="Spare", port=spare))
             self.api("trustHostKey", personal=True, trust="trust",
@@ -345,9 +346,6 @@ esac
             pool_members(order)
             with self.assertRaises(ValueError):
                 pool_members(["spare"])
-            self.assertTrue(inspect("read", path="README.md")["remote"])
-            pool_members(["worker"])
-            self.api("deleteResource", kind="machine", id="spare")
             self.assertFalse(marker.exists())
             self.api("setConversationTarget", id=chat, target="pool:pool", remoteGoose=True)
             with self.assertRaises(ValueError):
@@ -355,42 +353,33 @@ esac
             self.api("submitInput", id="inspect", agentId=chat, mode="steer", text="Read README")
             for _ in range(120):
                 status = self.api("conversation",id=chat)["conversation"]["agent"]
-                if status.get("error"): self.fail(status["error"])
-                if len(model.requests) >= 3 and self.api("conversation",id=chat)["conversation"]["agent"]["status"]=="idle":
+                if status["status"] == "error": self.fail(status["error"])
+                if len(model.requests) == 2 and status["status"] == "idle":
                     break
                 time.sleep(.1)
-            self.assertEqual(len(model.requests), 3)
-            self.assertEqual(self.api("agentWorkspaces")["agentWorkspaces"], [])
-            self.assertFalse(marker.exists())
+            self.assertEqual(len(model.requests), 2)
+            result = json.loads(model.requests[1]["messages"][-1]["content"])
+            self.assertEqual(result["exitCode"], 0, result)
+            self.assertEqual(result["output"], "only committed contents\n")
+            self.assertEqual(
+                subprocess.check_output(["git", "show", "agent-branch:README.md"], cwd=repo),
+                b"agent change\n",
+            )
+            self.assertEqual(
+                subprocess.check_output(["git", "show", "HEAD:README.md"], cwd=repo),
+                b"only committed contents\n",
+            )
+            self.assertIn(url, model.requests[0]["tools"][-1]["function"]["description"])
+            self.assertNotIn("PRIVATE KEY", json.dumps(model.requests))
+            self.assertNotIn("repository", [t["function"]["name"] for t in model.requests[0]["tools"]])
             def profiles():
                 return list(Path("/dev/shm").glob("zentrale-goose-" + marker.read_text().strip() + "-*"))
-            self.assertNotIn(str(repo), json.dumps(model.requests))
-            self.assertIn("repository", [t["function"]["name"] for t in model.requests[0]["tools"]])
-            self.assertIn("only committed contents", model.requests[1]["messages"][-1]["content"])
-            change, = self.api("repositoryChanges",id=chat)["repositoryChanges"]
-            self.assertIn("+proposed change",change["patch"])
-            self.assertFalse(change["writable"])
-            def publish():
-                return self.api("publishRepositoryChange",id=chat,url=url,branch=change["branch"],
-                                change=change["id"],message="Reviewed")["publishRepositoryChange"]
-            with self.assertRaises(ValueError):
-                publish()
-            self.api("setConversationRepository",id=chat,url=url,writable=True)
+            self.assertFalse(profiles())
+            pool_members(["worker"])
+            self.api("deleteResource", kind="machine", id="spare")
             if os.environ.get("ZENTRALE_TEST_BROWSER"):
-                branch = change["branch"]
-                subprocess.run(["node", "frontend/scripts/repository.mjs", self.base, chat, branch],
+                subprocess.run(["node", "frontend/scripts/repository.mjs", self.base, chat],
                                check=True, timeout=90)
-            else:
-                branch=publish()["branch"]
-            self.assertEqual(branch,change["branch"])
-            def show(revision):
-                return subprocess.check_output(["git","show",revision+":README.md"],cwd=repo)
-            self.assertEqual(show(branch),b"proposed change\n")
-            self.assertEqual(show("HEAD"),b"only committed contents\n")
-            subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=ci@example.test",
-                            "commit", "-qam", "changed"], cwd=repo, check=True)
-            with self.assertRaisesRegex(ValueError,"Quelle hat sich"):
-                publish()
             # Only the shell instruction needs the selected worker.
             plain = self.api("createConversation", requireVpn=True)["createConversation"]["id"]
             placement = dict(id=plain, target="machine:worker", remoteGoose=True)
@@ -409,9 +398,11 @@ esac
                         return
                     time.sleep(.1)
                 self.fail((state, agent))
+            marker.unlink()
+            before = len(model.requests)
             (root/"offline").touch()
             self.api("submitInput", id="plain", agentId=plain, mode="steer", text="Plain chat")
-            wait_state("idle", 4)
+            wait_state("idle", before + 1)
             self.assertFalse(marker.exists())
             self.assertEqual(workspaces(), [])
             self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
@@ -423,9 +414,9 @@ esac
                 time.sleep(.1)
             else:
                 self.fail("worker retry was not reported")
-            self.assertEqual(len(model.requests), 5)
+            self.assertEqual(len(model.requests), before + 2)
             (root/"offline").unlink()
-            wait_state("idle", 6)
+            wait_state("idle", before + 3)
             output = json.loads(model.requests[-1]["messages"][-1]["content"])
             self.assertEqual(output, {"output": "workspace-marker", "exitCode": 0, "truncated": False})
             tracked, = workspaces()
@@ -462,8 +453,6 @@ esac
                 time.sleep(.05)
             self.assertFalse(profiles())
             self.api("deleteConversation", id=plain, stop=True)
-            with self.assertRaises(ValueError):
-                inspect("list")
             with self.assertRaises(ValueError):
                 self.api("deleteSSHKey", personal=True, id=key["id"])
             self.api("setConversationTarget", id=chat, target="")

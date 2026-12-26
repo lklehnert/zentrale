@@ -64,75 +64,6 @@ impl Workspace {
             .filter(|a| a.project_id.is_empty() && self.chat.can_write())
             .map(|a| Target::Chat(a.id.clone()))
     }
-    pub(super) fn inspect_repository(&mut self) {
-        let Some(Target::Chat(id)) = self.git_target() else {
-            return;
-        };
-        load("repositories", json!({"id":id}), move |data| {
-            let sources = rows(&data["agent"], "repositories");
-            let title = tr("Git-Quelle durchsuchen");
-            if sources.is_empty() {
-                return actions::inspect(title, tr("Diese Unterhaltung hat keine Git-Quellen."));
-            }
-            let options = sources
-                .iter()
-                .enumerate()
-                .map(|(i, r)| (text(r, "url").to_owned(), json!(i + 1)));
-            let actions = [
-                (tr("Dateien auflisten"), "list"),
-                (tr("Datei lesen"), "read"),
-                (tr("Nach Text suchen"), "search"),
-            ];
-            let form = Form::new(
-                title,
-                tr("Öffnen"),
-                "inspectRepository",
-                json!({"id":id,"query":{}}),
-            )
-            .select("query.source", tr("Quelle"), options, &json!(1))
-            .select(
-                "query.operation",
-                tr("Aktion"),
-                settings::pick(&actions),
-                &json!("list"),
-            )
-            .field(
-                "query.path",
-                tr("Pfad zur Datei oder zum Ordner"),
-                "blank",
-                "",
-            )
-            .field("query.query", tr("Suchtext"), "blank", "");
-            let operation: web_sys::HtmlSelectElement = form.control("query.operation");
-            let path: web_sys::HtmlInputElement = form.control("query.path");
-            let search: web_sys::HtmlInputElement = form.control("query.query");
-            let update = move |picker: &web_sys::HtmlSelectElement| {
-                let action = actions[picker.selected_index() as usize].1;
-                path.set_required(action == "read");
-                search.set_required(action == "search");
-                search.set_disabled(action != "search");
-                search
-                    .parent_element()
-                    .unwrap()
-                    .unchecked_into::<web_sys::HtmlElement>()
-                    .set_hidden(action != "search");
-            };
-            update(&operation);
-            let change = Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| {
-                update(&e.target().unwrap().unchecked_into());
-            });
-            operation.set_onchange(Some(change.into_js_value().unchecked_ref()));
-            form.show(move |d| {
-                let content = text(&d["inspectRepository"], "content");
-                let form = Form::new(title, tr("Schließen"), "", json!({}));
-                if content.is_empty() {
-                    form.note(tr("Keine Ergebnisse.")).save()
-                } else {
-                    form.preview("pre").set_text_content(Some(content))
-                }
-            });
-        });
-    }
     pub(super) fn add_repository(&mut self) {
         if let Some(target) = self.git_target() {
             target.edit(None, "")
@@ -179,17 +110,9 @@ impl Target {
                 );
                 return;
             }
-            let options = repos.iter().map(|repo| {
-                let mode = if repo["readOnly"] == true {
-                    tr("Lesen")
-                } else {
-                    tr("Lesen und Schreiben")
-                };
-                (
-                    format!("{} · {mode}", text(repo, "url")),
-                    repo["url"].clone(),
-                )
-            });
+            let options = repos
+                .iter()
+                .map(|repo| (text(repo, "url").to_owned(), repo["url"].clone()));
             Form::new(tr("Git-Quelle entfernen"), tr("Entfernen"), query, args)
                 .select("url", tr("Quelle"), options, &Value::Null)
                 .note(if private {
@@ -206,7 +129,9 @@ impl Target {
                     "text",
                     url,
                 )
-                .check("writable", tr("Push über SSH erlauben"), false);
+                .note(tr(
+                    "Die Zugriffsrechte für diese Adresse werden beim Git-Anbieter vergeben.",
+                ));
             if private {
                 form.note(tr("Diese Adresse gilt für die Sitzung. Für SSH kannst du den Schlüssel aus /ssh beim Git-Anbieter hinterlegen."))
             } else {
@@ -384,6 +309,20 @@ fn provider_form(account: Value, global: bool) {
         form = form.note(tr(
             "Diese Git-Verbindung steht allen Nutzern zur Verfügung.",
         ));
+    }
+    if let Some(id) = existing {
+        let id = id.to_owned();
+        let name = text(&account, "name").to_owned();
+        form = form.secondary(tr("Verbindung trennen"), move || {
+            Form::new(
+                tr("Git-Verbindung trennen?"),
+                tr("Trennen"),
+                "disconnectGitConnection",
+                json!({"id":id}),
+            )
+            .note(&name)
+            .show(move |_| providers(global));
+        });
     }
     form.show(move |_| providers(global));
 }

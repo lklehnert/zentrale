@@ -124,7 +124,7 @@ impl Local {
             &accounts::digest(agent),
             "cpu",
         ]);
-        let answer = transport::run(command, &[], 1024, MISSING).await?;
+        let answer = transport::run(command, 1024, MISSING).await?;
         serde_json::from_slice(&answer).map_err(|_| MISSING.into())
     }
 }

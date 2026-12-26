@@ -25,8 +25,9 @@ the matching client. The container includes both programs and Git. For
 the disposable loopback test, pass a second destination directory to the
 build script and set `ZENTRALE_TEST_SSHD` to the resulting sshd path when
 running `python3 -B scripts/test_repository.py` as an ordinary user.
-Set `ZENTRALE_TEST_BROWSER=1` after `make e2e` to exercise the Git reader
-and publish the reviewed branch from Chromium on the same local fixture.
+The fixture exercises Git clone and push through the chat worker.
+Set `ZENTRALE_TEST_BROWSER=1` after `make e2e` to exercise the chat controls
+and editor on the same fixture.
 The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
@@ -324,8 +325,9 @@ configured personal or global Git provider registers a repo-scoped deployment
 key. Read access is the default. Enable push or request the compatible signing
 key explicitly. GitHub gets a separate compatible deploy key per attached
 repository. Git selects it for the ordinary GitHub SSH URL.
-`/remove-repo` revokes the deployment key. The agent clones
-repositories and configures remotes in its own workspace when needed.
+`/remove-repo` revokes the deployment key. The agent runs Git in its VM
+and manages its own clones and remotes. If you enter an address manually,
+configure its SSH permissions at the Git provider.
 
 Add verified OpenSSH host keys in the corresponding personal or global
 keyring, or supply a file via `ZENTRALE_KNOWN_HOSTS`. The chat's deployment
@@ -357,7 +359,7 @@ A private workspace is allocated in RAM on its first VM operation and
 released when the session closes.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
-Use a trusted account with SSH, Git and the [KVM and QEMU prerequisites](sandbox-and-editor.md).
+Use a trusted account with SSH and the [KVM and QEMU prerequisites](sandbox-and-editor.md).
 The remote administrator can see the current prompt, tool schemas, tool
 arguments and final answer. Provider credentials and the conversation
 database stay on the server.

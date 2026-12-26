@@ -93,13 +93,6 @@ impl Workspace {
             || agent.is_some_and(|a| a.project_id.is_empty()),
             |session| session.vm,
         ) {
-            if private.is_none() {
-                commands.push(Command(
-                    "/repo",
-                    tr("Git-Quelle durchsuchen"),
-                    Self::inspect_repository,
-                ));
-            }
             commands.extend([
                 Command(
                     "/add-repo",
@@ -134,7 +127,6 @@ impl Workspace {
                 w.model("approver")
             }),
             Command("/rename", tr("Unterhaltung umbenennen"), Self::rename),
-            Command("/diff", tr("Git-Änderungen prüfen"), Self::review),
             Command("/export", tr("Verlauf als HTML speichern"), Self::export),
             Command("/terminal", tr("VM-Terminal öffnen"), Self::terminal),
             Command("/editor", tr("VS Code öffnen"), Self::editor),
@@ -215,9 +207,6 @@ impl Workspace {
                 ]);
                 if !self.chat.imported {
                     options.push(Command("export", tr("Als HTML exportieren"), Self::export));
-                }
-                if !self.chat.archived && a.role != "approver" {
-                    options.push(Command("diff", tr("Git-Änderungen"), Self::review));
                 }
             }
             if !a.approver_id.is_empty() && a.role == "main" {
