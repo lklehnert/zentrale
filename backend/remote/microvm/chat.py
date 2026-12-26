@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+import network
 import runner
 
 
@@ -26,7 +27,7 @@ def configuration(selection):
         raise ValueError("invalid GPU selection")
     sources = {
         name: (HERE / (name + ".py")).read_text()
-        for name in ("init", "guest", "streams", "terminal", "vfio", "nvidia")
+        for name in ("init", "guest", "network", "streams", "terminal", "vfio", "nvidia")
     }
     return dict(
         sources, release=json.loads((HERE / "release.json").read_text()),
@@ -58,10 +59,29 @@ def storage(action, root, chat):
     return 0
 
 
-def serve(action, chat, selection):
+def memory_storage(path):
+    return subprocess.check_output(
+        ["/usr/bin/stat", "-f", "-c", "%T", path], timeout=4
+    ).strip() == b"tmpfs"
+
+
+def swap_disabled():
+    return (
+        len(Path("/proc/swaps").read_text().splitlines()) == 1
+        or Path("/sys/fs/cgroup/memory.swap.max").read_text().strip() == "0"
+    )
+
+
+def serve(action, chat, selection, gateway=None, proxy=None, ram=None):
     if action not in ("setup", "preflight", "check", "serve", "terminal", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
+    if ram:
+        ram = Path(ram)
+        if (ram != Path("/zentrale-private", chat) or not gateway
+                or not swap_disabled() or not memory_storage(ram)):
+            raise ValueError("private VM requires anonymous memory storage and a protected route")
+        runner.private_directory(ram, create=False)
     root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
     if action in ("usage", "clear"):
         if not root.exists():
@@ -83,7 +103,6 @@ def serve(action, chat, selection):
         os.environ["ZENTRALE_GOOSE_BINARY"] = str(HERE.parent / "goose")
         os.execl(binary, str(binary), "-check-goose")
     command = "exec /opt/zentrale/worker/zentrale -goose-worker-v1"
-    # Zentrale uses this worker only for regular chats on the direct route.
     interactive = action == "terminal"
     config["chatNetwork"] = action in ("serve", "terminal")
     if interactive:
@@ -110,16 +129,19 @@ def serve(action, chat, selection):
         os.environ["ZENTRALE_PRIVATE_BASE_CACHE"] = str(cache)
         # The worker bootstrap and its signing capability only traverse
         # mailboxes backed by memory. Leave the regular workspace on disk.
-        if subprocess.check_output(["/usr/bin/stat", "-f", "-c", "%T", "/dev/shm"]).strip() != b"tmpfs":
+        if not memory_storage("/dev/shm"):
             raise RuntimeError("chat VM control requires tmpfs")
         with (
-            tempfile.TemporaryDirectory(dir="/tmp", prefix="zentrale-vm-") as directory,
+            tempfile.TemporaryDirectory(dir=ram or "/tmp", prefix="zentrale-vm-") as directory,
             tempfile.TemporaryDirectory(dir="/dev/shm", prefix="zentrale-control-") as control,
         ):
             os.environ["ZENTRALE_LOCAL_VM_ROOT"] = control
-            work = workspace(root, chat, create=True) if config["chatNetwork"] else (
-                runner.private_directory(Path(directory) / "work")
-            )
+            if ram:
+                work = runner.private_directory(ram / "work")
+            elif config["chatNetwork"]:
+                work = workspace(root, chat, create=True)
+            else:
+                work = runner.private_directory(Path(directory) / "work")
             execution = dict(
                 agentId=chat, projectId="chat",
                 workspace=str(work),
@@ -127,6 +149,10 @@ def serve(action, chat, selection):
                 network=config["chatNetwork"], protocolIO=True, command=command,
                 tty=interactive, terminalProtocol=interactive,
             )
+            if gateway:
+                execution["gateway"] = gateway
+                execution["gatewayProxy"] = proxy
+                execution["gatewayRelay"] = str(HERE / "network.py")
             state = runner.validate_execution(execution)
             scope = runner.scope_directory(state, execution)
             try:
@@ -145,4 +171,18 @@ if __name__ == "__main__":
         signal.signal(sig, stop)
     if sys.argv[1:2] == ["setup"] and len(sys.argv) == 3:
         sys.exit(serve("setup", "0" * 64, sys.argv[2]))
+    if sys.argv[1:2] == ["local"] and len(sys.argv) in (5, 7):
+        _, _, action, chat, ram, *arguments = sys.argv
+        if action not in ("serve", "terminal"):
+            raise ValueError("invalid local guest action")
+        config = network.gateway(*arguments, local=True) if arguments else None
+        sys.exit(serve(action, chat, "cpu", config, arguments[0] if config else None,
+                       ram=ram if ram != "-" else None))
+    if len(sys.argv) == 6 and sys.argv[1] in ("serve", "terminal"):
+        endpoint = sys.argv[4]
+        gateway = network.gateway(endpoint, sys.argv[5])
+        try:
+            sys.exit(serve(*sys.argv[1:4], gateway, endpoint))
+        finally:
+            Path(endpoint).unlink(missing_ok=True)
     sys.exit(serve(*sys.argv[1:]))

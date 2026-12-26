@@ -26,7 +26,7 @@ def install(source, root, selection):
     names = ("zentrale", "goose", "goose.LICENSE", *(
         f"microvm/{name}" for name in (
             "chat.py", "check_cuda.py", "guest.py", "image.sh", "init.py", "memory.py",
-            "nvidia.py", "project_scratch.py", "release.json", "runner.py",
+            "nvidia.py", "network.py", "project_scratch.py", "release.json", "runner.py",
             "streams.py", "terminal.py", "vfio.py",
         )
     ))

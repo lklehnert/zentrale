@@ -90,7 +90,7 @@ async fn serve(
     if grant(app, headers, id)? != access {
         return Err(Error::Session);
     }
-    let mut worker = access.terminal(app)?;
+    let mut worker = access.terminal(app).await?;
     let mut stdin = worker.0.stdin.take().ok_or(FAILED)?;
     let mut stdout = worker.0.stdout.take().ok_or(FAILED)?;
     packet(&mut stdin, &size.value()).await?;

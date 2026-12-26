@@ -281,10 +281,7 @@ pub fn selected(db: &Connection, name: &str) -> Result<Value> {
 
 pub fn service_options(db: &Connection, name: &str) -> Result<Value> {
     let current = selected(db, name)?;
-    let mut choices = released(db)?;
-    if name == PRIVATE {
-        choices.retain(|m| m["providerId"] == endpoint::PRIMARY);
-    }
+    let choices = released(db)?;
     Ok(json!({"choice":chat::project(&current,"providerId modelId"),"choices":choices}))
 }
 
@@ -296,16 +293,15 @@ pub fn configure(
 ) -> Result<Value> {
     let mut model = json!({});
     if choice != &json!({}) {
-        if name == PRIVATE
-            && runner.routes.vpn.is_none()
-            && !tor::Tor::supports(&runner.config.current())
-        {
-            return Err("Für private Chats ist VPN oder Tor erforderlich.".into());
-        }
-        if name == PRIVATE && choice["providerId"] != endpoint::PRIMARY {
-            return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
-        }
         assign(db, &mut model, choice, false)?;
+        if name == PRIVATE {
+            let endpoint = runner
+                .config
+                .resolve(text(&model, "providerId"), text(&model, "nativeEndpoint"))?;
+            if !tor::Tor::supports(&endpoint) && runner.routes.vpn.is_none() {
+                return Err("Für private Chats ist VPN oder Tor erforderlich.".into());
+            }
+        }
     }
     db.execute("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
         params![name,model])?;
@@ -314,9 +310,6 @@ pub fn configure(
 
 pub fn options(db: &Connection, agent: &Value) -> Result<Value> {
     let mut choices = released(db)?;
-    if Network::read(agent, "requireVpn")? == Network::Vpn {
-        choices.retain(|m| m["providerId"] == endpoint::PRIMARY);
-    }
     let destinations=db.prepare("SELECT id, data->>'nativeEndpoint' FROM model_catalog WHERE kind='provider' AND data->>'nativeEndpoint' IS NOT NULL")?
         .query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<HashMap<String,String>>>()?;
     for m in &mut choices {

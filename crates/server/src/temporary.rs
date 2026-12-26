@@ -53,9 +53,12 @@ impl Access {
                     Network::read(&agent, "requireVpn")? == network && agent["modelId"] == model
                 }
                 None => {
+                    let choice = models::selected(&state.db, models::PRIVATE)?;
                     (network == Network::Tor
                         || network == Network::Vpn && app.turns.routes.vpn.is_some())
-                        && models::selected(&state.db, models::PRIVATE)?["modelId"] == model
+                        && choice["modelId"] == model
+                        && choice["providerId"] == a.endpoint.provider
+                        && choice["nativeEndpoint"] == a.endpoint.destination()
                 }
             };
             if !valid {
@@ -87,11 +90,22 @@ pub async fn connect(
         move || {
             let store = app.store()?;
             let user = app.require(&store.db, &headers)?;
+            let private_choice = if source.is_none() {
+                Some(models::selected(&store.db, models::PRIVATE)?)
+            } else {
+                None
+            };
             let endpoint = if let Some(id) = &source {
                 let agent = chat::editable(&store.db, text(&user, "id"), id)?;
                 app.turns
                     .config
                     .resolve(text(&agent, "providerId"), text(&agent, "nativeEndpoint"))?
+            } else if let Some(choice) = &private_choice
+                && !text(choice, "modelId").is_empty()
+            {
+                app.turns
+                    .config
+                    .resolve(text(choice, "providerId"), text(choice, "nativeEndpoint"))?
             } else {
                 app.turns.config.current()
             };
@@ -129,7 +143,7 @@ pub async fn connect(
                     false,
                 )
             } else {
-                let choice = models::selected(&store.db, models::PRIVATE)?;
+                let choice = private_choice.ok_or(Error::Internal)?;
                 Session::new(
                     &models::supported(&choice),
                     text(&choice, "modelId"),
@@ -225,13 +239,13 @@ impl Session {
             bytes: 0,
         }
     }
-    fn ready(&self, kind: &str) -> Value {
+    fn ready(&self, kind: &str, vm: bool) -> Value {
         if !self.private {
             return json!({"type":"ready","readOnly":true});
         }
         let levels: Vec<_> = self.levels.split_whitespace().collect();
         json!({"type":"ready","model":self.model,"providerKind":kind,"effort":self.effort,
-            "levels":levels,"search":"off","vm":false,"uploads":true})
+            "levels":levels,"search":"off","vm":vm,"uploads":true})
     }
     fn accept(&mut self, frame: Value) -> Result<Action> {
         let kind = text(&frame, "type");
@@ -353,13 +367,23 @@ impl Session {
         socket: &mut WebSocket,
     ) -> Result<()> {
         let mut keys = identity::Temporary::default();
+        let machine = if self.private {
+            workspace::Local::private()?
+        } else {
+            None
+        };
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
         type InFlight = Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>>;
         let mut active: Option<InFlight> = None;
         let mut frames = mpsc::unbounded_channel::<Value>().1;
-        send(socket, self.ready(access.endpoint.kind()).to_string()).await?;
+        send(
+            socket,
+            self.ready(access.endpoint.kind(), machine.is_some())
+                .to_string(),
+        )
+        .await?;
         loop {
             tokio::select! {
                 _=changes.changed()=>access.validate(app,self.network,&self.model).await?,
@@ -410,6 +434,9 @@ impl Session {
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
                             let mut request=self.completion(access.endpoint.clone());
+                            if let Some(machine) = &machine {
+                                request.local(machine.clone(), Some(keys.guest()?));
+                            }
                             if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
@@ -469,7 +496,10 @@ mod tests {
     #[test]
     fn private_effort_respects_discovered_levels() {
         let mut chat = Session::new("low high", "custom", "high", vec![], Network::Vpn, true);
-        assert_eq!(chat.ready("openai")["levels"], json!(["low", "high"]));
+        assert_eq!(
+            chat.ready("openai", false)["levels"],
+            json!(["low", "high"])
+        );
         let Ok(Action::Answer(answer)) = chat.accept(json!({"type":"thinking","text":"medium"}))
         else {
             panic!()
@@ -497,7 +527,7 @@ mod tests {
     #[test]
     fn private_steering_stays_in_one_socket() {
         let mut chat = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);
-        assert!(chat.ready("openai")["vm"] == false);
+        assert!(chat.ready("openai", false)["vm"] == false);
         for (kind, id) in [("question", "one"), ("steer", "two")] {
             let frame = json!({"type":kind,"id":id,"text":id});
             assert!(matches!(chat.accept(frame.clone()), Ok(Action::Run)));

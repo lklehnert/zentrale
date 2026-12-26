@@ -53,10 +53,12 @@ pub(super) async fn call(
     let bad = || Error::other("incomplete model response");
     let body = request.body;
     if request.endpoint.encrypted() {
-        let mut result =
-            tokio::time::timeout(Duration::from_secs(300), verified::run(&request, preview))
-                .await
-                .map_err(|_| bad())??;
+        let mut result = tokio::time::timeout(
+            Duration::from_secs(300),
+            verified::run(routes, &request, preview),
+        )
+        .await
+        .map_err(|_| bad())??;
         let function = Stream::completed_function(&mut result["choices"][0]);
         return Ok(Reply { result, function });
     }

@@ -30,20 +30,24 @@ fn unavailable() -> Error {
 
 impl Tor {
     pub fn supports(e: &endpoint::Endpoint) -> bool {
-        !e.encrypted()
-            && e.url.parse::<Uri>().is_ok_and(|uri| {
-                uri.scheme_str() == Some("https")
-                    && uri.host().is_some_and(|h| {
-                        h.len() <= 253
-                            && h.contains('.')
-                            && h.parse::<std::net::IpAddr>().is_err()
-                            && h.bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
-                    })
-            })
+        e.url.parse::<Uri>().is_ok_and(|uri| {
+            uri.scheme_str() == Some("https")
+                && uri.host().is_some_and(|h| {
+                    h.len() <= 253
+                        && h.contains('.')
+                        && h.parse::<std::net::IpAddr>().is_err()
+                        && h.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
+                })
+        })
     }
 
     pub async fn bind(&self, cmd: &mut Command) -> Result<()> {
+        let socket = self.socket().await?;
+        proxy(cmd, &socket)
+    }
+
+    pub async fn socket(&self) -> Result<PathBuf> {
         let mut slot = self.0.lock().await;
         if let Some(client) = slot.as_mut()
             && client.child.try_wait()?.is_some()
@@ -93,7 +97,7 @@ impl Tor {
                 return Err(unavailable());
             }
             if socket.exists() {
-                return proxy(cmd, &socket);
+                return Ok(socket);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

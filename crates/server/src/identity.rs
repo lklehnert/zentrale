@@ -140,6 +140,21 @@ pub struct Temporary {
 }
 
 impl Temporary {
+    pub fn guest(&mut self) -> Result<goose::GuestIdentity> {
+        if self.main.is_none() {
+            self.main = Some(generate(false)?);
+        }
+        Ok(goose::GuestIdentity {
+            keys: self
+                .main
+                .iter()
+                .chain(self.compatible.iter())
+                .map(|key| Zeroizing::new(key.to_vec()))
+                .collect(),
+            hosts: String::new(),
+        })
+    }
+
     pub fn keys(&mut self, compatible: bool) -> Result<Value> {
         if self.main.is_none() {
             self.main = Some(generate(false)?)

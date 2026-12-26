@@ -20,6 +20,11 @@ pub struct Tunnel {
     dir: PathBuf,
     task: JoinHandle<()>,
 }
+impl Tunnel {
+    pub fn socket(&self) -> PathBuf {
+        self.dir.join("socks")
+    }
+}
 impl Drop for Tunnel {
     fn drop(&mut self) {
         self.task.abort();
@@ -29,26 +34,27 @@ impl Drop for Tunnel {
 
 impl Route {
     pub fn bind(&self, cmd: &mut Command) -> Result<Tunnel> {
+        let tunnel = self.listen()?;
+        crate::local_proxy(cmd, &tunnel.socket(), "")?;
+        Ok(tunnel)
+    }
+
+    pub fn listen(&self) -> Result<Tunnel> {
         let dir = PathBuf::from(format!(
             "/dev/shm/zentrale-vpn-{}",
             crate::id().map_err(|_| invalid())?
         ));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let socket = dir.join("socks");
-        let listener = UnixListener::bind(&socket)
-            .and_then(|listener| {
-                crate::local_proxy(cmd, &socket, "")?;
-                Ok(listener)
-            })
-            .inspect_err(|_| {
-                let _ = std::fs::remove_dir_all(&dir);
-            })?;
+        let listener = UnixListener::bind(&socket).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+        })?;
         let route = self.clone();
         let task = tokio::spawn(async move {
             let mut active = JoinSet::new();
             loop {
                 tokio::select! {
-                    accepted=listener.accept(), if active.len()<16 => {
+                    accepted=listener.accept(), if active.len()<128 => {
                         let Ok((client,_)) = accepted else {break};
                         active.spawn(route.clone().relay(client));
                     }
@@ -60,17 +66,21 @@ impl Route {
     }
 
     async fn relay(self, mut client: UnixStream) -> Result<()> {
-        let Ok(Ok(mut upstream)) =
-            timeout(Duration::from_secs(14), self.connect(&mut client)).await
+        const CONNECTED: &[u8] = &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        let Ok(Ok(upstream)) = timeout(Duration::from_secs(14), self.connect(&mut client)).await
         else {
             return client.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await;
         };
-        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-        copy_bidirectional(&mut client, &mut upstream).await?;
-        Ok(())
+        client.write_all(CONNECTED).await?;
+        if let Some(mut upstream) = upstream {
+            copy_bidirectional(&mut client, &mut upstream).await?;
+            Ok(())
+        } else {
+            self.relay_udp(&mut client).await
+        }
     }
 
-    async fn connect(&self, client: &mut UnixStream) -> Result<TcpStream> {
+    async fn connect(&self, client: &mut UnixStream) -> Result<Option<TcpStream>> {
         if client.read_u8().await? != 5 {
             return Err(invalid());
         }
@@ -82,6 +92,14 @@ impl Route {
         client.write_all(&[5, 0]).await?;
         let mut header = [0; 4];
         client.read_exact(&mut header).await?;
+        if matches!(header, [5, 5, 0, 1 | 4]) {
+            // UDP over TCP starts with a SOCKS address. Actual destinations
+            // are carried in each frame rather than the handshake.
+            let mut ignored = [0; 18];
+            let len = if header[3] == 1 { 6 } else { 18 };
+            client.read_exact(&mut ignored[..len]).await?;
+            return Ok(None);
+        }
         let ips = match header {
             [5, 1, 0, 3] => {
                 let mut raw = vec![0; client.read_u8().await? as usize];
@@ -99,7 +117,7 @@ impl Route {
                 && let Ok(Ok(stream)) =
                     timeout(Duration::from_secs(3), self.tcp(SocketAddr::new(ip, port))).await
             {
-                return Ok(stream);
+                return Ok(Some(stream));
             }
         }
         Err(invalid())

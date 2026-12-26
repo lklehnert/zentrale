@@ -62,11 +62,14 @@ FROM node:26-bookworm-slim AS inference
 WORKDIR /opt/zentrale-inference
 COPY deploy/inference/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY deploy/inference/worker.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs ./
-RUN node --test && rm clients.test.mjs tinfoil-web.test.mjs
+COPY deploy/inference/worker.mjs deploy/inference/route*.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs ./
+RUN node --test && rm clients.test.mjs tinfoil-web.test.mjs route.test.mjs
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 tor libatomic1 libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 tor libatomic1 libstdc++6 python3 wireguard-tools \
+    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+         apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs kmod file; \
+       fi \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
 RUN printf 'zentrale:x:10001:10001:Zentrale:/data:/usr/sbin/nologin\n' >> /etc/passwd
 COPY --from=keygen /ssh-keygen /usr/bin/ssh-keygen
@@ -82,10 +85,13 @@ COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
      backend/remote/microvm/image.sh backend/remote/microvm/init.py \
      backend/remote/microvm/guest.py backend/remote/microvm/memory.py \
      backend/remote/microvm/project_scratch.py backend/remote/microvm/nvidia.py \
+     backend/remote/microvm/network.py \
      backend/remote/microvm/vfio.py backend/remote/microvm/streams.py \
      backend/remote/microvm/runner.py backend/remote/microvm/release.json \
      backend/remote/scripts/terminal.py /opt/zentrale/worker/microvm/
+RUN ln -s /usr/local/bin/zentrale /opt/zentrale/worker/zentrale
 COPY scripts/install-worker /usr/local/share/zentrale/install-worker
+COPY deploy/wireguard/entrypoint.py deploy/wireguard/start.py /opt/zentrale/wireguard/
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=gpui /out/ ./frontend/app/
@@ -94,4 +100,5 @@ ENV ZENTRALE_ORIGIN=http://127.0.0.1:8080
 VOLUME ["/data"]
 USER 10001:10001
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/zentrale", "-addr", "0.0.0.0:8080", "-db", "/data/zentrale.sqlite", "-frontend", "/app/frontend"]
+ENTRYPOINT ["/usr/bin/python3", "-I", "/opt/zentrale/wireguard/entrypoint.py"]
+CMD ["/usr/local/bin/zentrale", "-addr", "0.0.0.0:8080", "-db", "/data/zentrale.sqlite", "-frontend", "/app/frontend"]

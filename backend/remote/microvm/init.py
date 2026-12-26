@@ -164,7 +164,7 @@ def enable_memory_hotplug(devices=Path("/sys/bus/virtio/devices")):
         return False
 
 
-def configure_network(enabled):
+def configure_network(enabled, gateway=None):
     busybox = CONTROL + "/busybox"
     subprocess.run([busybox, "ip", "link", "set", "lo", "up"], check=True)
     if not enabled:
@@ -179,13 +179,19 @@ def configure_network(enabled):
     commands = [
         ["link", "set", "eth0", "up"],
         ["addr", "add", "10.0.2.15/24", "dev", "eth0"],
-        ["route", "add", "default", "via", "10.0.2.2"],
     ]
     for arguments in commands:
         subprocess.run([busybox, "ip"] + arguments, check=True)
 
+    if gateway:
+        networking = runpy.run_path(CONTROL + "/network.py", run_name="zentrale_guest_network")
+        networking["connect_tunnel"](gateway, FEDORA, busybox, load_module)
+        dns = gateway["dns"]
+    else:
+        subprocess.run([busybox, "ip", "route", "add", "default", "via", "10.0.2.2"], check=True)
+        dns = "10.0.2.3"
     resolver = Path("/run/zentrale-resolv.conf")
-    resolver.write_text("nameserver 10.0.2.3\n", encoding="ascii")
+    resolver.write_text(f"nameserver {dns}\n", encoding="ascii")
     resolver.chmod(0o644)
     target = Path("/etc/resolv.conf").resolve()
     if not target.exists():
@@ -358,7 +364,8 @@ def prepare_fedora(request):
 
     resolver = root / "etc/resolv.conf"
     resolver.unlink(missing_ok=True)
-    resolver.write_text("nameserver 10.0.2.3\n")
+    nameserver = (request.get("gateway") or {}).get("dns", "10.0.2.3")
+    resolver.write_text(f"nameserver {nameserver}\n", encoding="ascii")
     LIBC.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE: task roots cannot inspect PID 1.
 
 
@@ -1009,7 +1016,10 @@ def serve_jobs(request):
         nvidia = runpy.run_path(CONTROL + "/nvidia.py", run_name="zentrale_nvidia")
         nvidia["initialize_guest"](Path(FEDORA), request, load_module, mount, BIND)
     socket.sethostname("zentrale-microvm")
-    configure_network(not request.get("chatImage") or request.get("network", False))
+    configure_network(
+        not request.get("chatImage") or request.get("network", False),
+        request.get("gateway"),
+    )
     if request.get("buildImage"):
         destination = Path(FEDORA, "opt/worker")
         destination.mkdir(parents=True, exist_ok=True)

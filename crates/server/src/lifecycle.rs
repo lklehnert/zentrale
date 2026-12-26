@@ -243,10 +243,11 @@ pub fn busy(db: &Connection, agent: &str) -> Result<bool> {
 }
 
 pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bool) -> Result<()> {
-    native(tx, owner, agent)?;
+    let chat = native(tx, owner, agent)?;
     if !stop && busy(tx, agent)? {
         return Err("Die Unterhaltung läuft noch.".into());
     }
+    git_providers::retire(tx, agent, Network::read(&chat, "requireVpn")?)?;
     for cmd in [
         "UPDATE usage_ledger SET parent_id='' WHERE parent_id=?",
         "DELETE FROM transcript WHERE parent_id=?",

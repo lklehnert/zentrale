@@ -1,5 +1,4 @@
 import { once } from "node:events";
-import { redPill, nearAI, privatemode } from "./clients.mjs";
 
 // Only RedPill may emit newline-delimited preview frames. The final SDK
 // reply always extends to EOF. Never copy errors or raw SSE into the pipe.
@@ -11,7 +10,11 @@ async function preview(text) {
 async function main() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  const { kind, apiKey, body } = JSON.parse(Buffer.concat(chunks).toString());
+  const { kind, apiKey, body, network } = JSON.parse(
+    Buffer.concat(chunks).toString(),
+  );
+  if (network) (await import("./route.mjs")).protect(network);
+  const { redPill, nearAI, privatemode } = await import("./clients.mjs");
   if (kind === "tinfoil-web") {
     const { tinfoilWeb } = await import("./tinfoil-web.mjs");
     return { status: 200, result: await tinfoilWeb(apiKey, body) };

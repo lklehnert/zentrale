@@ -6,6 +6,7 @@ use tokio::process::Command;
 
 mod dns;
 mod proxy;
+mod udp;
 pub use proxy::Tunnel;
 
 #[derive(Clone)]
@@ -25,6 +26,10 @@ fn valid_ip(ip: IpAddr) -> bool {
 }
 
 impl Route {
+    pub fn nameserver(&self) -> Option<IpAddr> {
+        self.dns.map(|value| value.ip())
+    }
+
     pub fn configured(url: &str) -> database::Result<Option<Self>> {
         let setting = |key| match env::var(key) {
             Ok(value) => Ok(Some(value)),

@@ -76,6 +76,9 @@ pub async fn handle(app: &App, headers: &HeaderMap, request: &Request) -> Result
 }
 
 async fn remote(app: &App, row: &Value, clear: bool) -> Result<Value> {
+    if row["machine"]["local"] == true {
+        return workspace::Local::storage(text(row, "chat"), clear).await;
+    }
     let machine = workspace::Machine::load(&app.store()?.db, &row["machine"])?;
     machine.storage(app, text(row, "chat"), clear).await
 }

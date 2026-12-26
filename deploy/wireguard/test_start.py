@@ -113,3 +113,22 @@ class WireGuardTests(unittest.TestCase):
                 client.shutdown(socket.SHUT_WR)
                 thread.join(2)
             self.assertFalse(thread.is_alive())
+
+
+class ChatOnlyRouteTests(unittest.TestCase):
+    def test_routes_apply_only_to_sockets_bound_to_wireguard(self):
+        import entrypoint
+        from types import SimpleNamespace
+
+        profile = PROFILE
+        file = SimpleNamespace(
+            stat=lambda: SimpleNamespace(st_mode=0o100600, st_uid=0, st_size=len(profile)),
+            read_text=lambda: profile,
+        )
+        with patch.object(entrypoint, "runpy") as loader:
+            loader.run_path.return_value = {"parse_profile": start.parse_profile}
+            calls = []
+            resolver = entrypoint.configure(file, lambda *args, **kw: calls.append(args))
+        self.assertIn(resolver, profile)
+        self.assertTrue(any("oif" in entry and "wg0" in entry for entry in calls))
+        self.assertFalse(any("nft" in entry or "fwmark" in entry for entry in calls))

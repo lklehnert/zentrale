@@ -19,6 +19,7 @@ import re
 import resource
 import runpy
 import secrets
+import shlex
 import shutil
 import signal
 import stat
@@ -905,7 +906,7 @@ def virtme_arguments(runtime, kernel, invocation, request):
     if request.get("buildImage"):
         arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
     if request.get("chatImage"):
-        if request.get("network"):
+        if request.get("network") and not request.get("gateway"):
             arguments.extend(["--net", "user"])
     elif (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
         arguments.extend(["--net", "user"])
@@ -930,7 +931,16 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("chatImage") and not request.get("network"):
+    if request.get("gateway"):
+        relay = shlex.join([
+            "/usr/bin/python3", "-BsE", request["gatewayRelay"], request["gatewayProxy"],
+        ]).replace(",", ",,")
+        arguments.extend([
+            "-netdev", "user,id=zentrale,restrict=on,ipv6=off,"
+            "guestfwd=tcp:10.0.2.100:1080-cmd:" + relay,
+            "-device", "virtio-net-" + transport + ",netdev=zentrale",
+        ])
+    elif request.get("chatImage") and not request.get("network"):
         arguments.extend(["-nic", "none"])
     elif not request.get("chatImage") and request.get("editorPort"):
         # Only loopback is reachable on the SSH host. The guest relay also
@@ -1103,6 +1113,8 @@ def prepare_control(directory, configuration, runtime, request):
     (directory / "guest.py").write_text(configuration["guest"], encoding="utf-8")
     (directory / "streams.py").write_text(configuration["streams"], encoding="utf-8")
     (directory / "terminal.py").write_text(configuration["terminal"], encoding="utf-8")
+    if "network" in configuration:
+        (directory / "network.py").write_text(configuration["network"], encoding="utf-8")
     if "nvidia" in configuration:
         (directory / "nvidia.py").write_text(configuration["nvidia"], encoding="utf-8")
     entry = directory / "virtme-init"

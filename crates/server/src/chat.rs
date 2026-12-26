@@ -440,10 +440,16 @@ pub fn write(
                             args["target"].as_str().ok_or("Unbekanntes Ziel")?,
                         )?;
                         let remote = !get("target").is_empty() && args["remoteGoose"] == true;
-                        if remote && a["requireVpn"] == true {
+                        if remote
+                            && Network::read(&a, "requireVpn")? == Network::Vpn
+                            && runner.routes.vpn.is_none()
+                        {
                             return Err(workspace::VPN_REMOTE.into());
                         }
                         a["remoteGoose"] = remote.into();
+                        if remote {
+                            workspace::Grant::resolve(db, &a)?;
+                        }
                     } else {
                         if args["remove"] != true {
                             workspace::validate_url(get("url").trim())?;
@@ -474,10 +480,16 @@ pub fn write(
                         return Err("Ungültige Verbindung".into());
                     }
                     let network = Network::read(&args, "required")?;
-                    if network != Network::Direct && a["remoteGoose"] == true {
+                    if network == Network::Vpn
+                        && a["remoteGoose"] == true
+                        && runner.routes.vpn.is_none()
+                    {
                         return Err(workspace::VPN_REMOTE.into());
                     }
                     network.apply(&mut a);
+                    if a["remoteGoose"] == true {
+                        workspace::Grant::resolve(db, &a)?;
+                    }
                 }
                 "setConversationPinned" => {
                     let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;

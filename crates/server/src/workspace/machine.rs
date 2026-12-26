@@ -1,6 +1,9 @@
 //! SSH access and the worker lifecycle for a selected computation target.
 use super::transport::{self, COMMAND_TIMEOUT, Group, Host, Scratch, quote};
-use crate::{App, Error, Result, Store, accounts, chat, config, id, identity, text, workspaces};
+use crate::{
+    App, Error, Result, Store, accounts, chat, config, id, identity, routes::GuestNetwork, text,
+    workspaces,
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -149,7 +152,12 @@ impl Machine {
             .collect()
     }
 
-    fn ssh(&self, store: &mut Store, remote: &str) -> Result<(Scratch, Command)> {
+    fn ssh(
+        &self,
+        store: &mut Store,
+        remote: &str,
+        network: Option<&GuestNetwork>,
+    ) -> Result<(Scratch, Command)> {
         let dir = Scratch::new()?;
         dir.write(
             "identity",
@@ -163,7 +171,18 @@ impl Machine {
         }
         let ssh = dir.ssh(&self.host, &store.db, &self.owner, &self.hops)?;
         let mut cmd = dir.command(&ssh[0]);
-        cmd.args(&ssh[1..]).args(["--", "destination", remote]);
+        cmd.args(&ssh[1..]);
+        if let Some(network) = network {
+            cmd.args([
+                "-o",
+                "ClearAllForwardings=no",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-R",
+                &network.forwarding(),
+            ]);
+        }
+        cmd.args(["--", "destination", remote]);
         Ok((dir, cmd))
     }
 
@@ -171,29 +190,39 @@ impl Machine {
         matches!(self.worker, Worker::Guest(_))
     }
 
-    pub(super) fn start(&self, store: &mut Store, chat: &str, owner: &str) -> Result<Group> {
-        let remote = self.worker.command(Some(chat), false)?;
-        let (dir, cmd) = self.ssh(store, &remote)?;
+    pub(super) fn start(
+        &self,
+        store: &mut Store,
+        chat: &str,
+        owner: &str,
+        terminal: bool,
+        network: Option<GuestNetwork>,
+    ) -> Result<Group> {
+        let mut command = if let Worker::Guest(device) = &self.worker {
+            let action = if terminal { "terminal" } else { "serve" };
+            let scope = accounts::digest(chat);
+            format!(
+                "exec /bin/sh -c {} sh {action} {scope} {device}",
+                quote(GUEST)
+            )
+        } else if terminal || network.is_some() {
+            return Err(UNAVAILABLE.into());
+        } else {
+            self.worker.command(Some(chat), false)?
+        };
+        if let Some(route) = &network {
+            command.push_str(&format!(
+                " {} {}",
+                quote(&route.remote),
+                quote(&route.argument)
+            ));
+        }
+        let (dir, cmd) = self.ssh(store, &command, network.as_ref())?;
         if self.is_guest() {
             let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
             workspaces::track(&store.db, chat, owner, &member, &self.config)?;
         }
-        Group::start(cmd, Some(dir), UNAVAILABLE)
-    }
-
-    pub(super) fn terminal(&self, store: &mut Store, chat: &str, owner: &str) -> Result<Group> {
-        let Worker::Guest(device) = &self.worker else {
-            return Err(UNAVAILABLE.into());
-        };
-        let scope = accounts::digest(chat);
-        let remote = format!(
-            "exec /bin/sh -c {} sh terminal {scope} {device}",
-            quote(GUEST)
-        );
-        let (scratch, cmd) = self.ssh(store, &remote)?;
-        let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
-        workspaces::track(&store.db, chat, owner, &member, &self.config)?;
-        Group::start(cmd, Some(scratch), UNAVAILABLE)
+        Ok(Group::start(cmd, Some(dir), UNAVAILABLE)?.with_network(network))
     }
 
     pub(crate) async fn storage(&self, app: &App, chat: &str, clear: bool) -> Result<Value> {
@@ -225,7 +254,7 @@ impl Machine {
     ) -> Result<Vec<u8>> {
         let (_dir, cmd) = {
             let mut store = app.store()?;
-            self.ssh(&mut store, remote)?
+            self.ssh(&mut store, remote, None)?
         };
         transport::run_with_timeout(cmd, input, limit, UNAVAILABLE, timeout).await
     }

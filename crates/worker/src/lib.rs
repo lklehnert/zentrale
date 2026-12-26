@@ -23,6 +23,18 @@ pub fn swap_disabled() -> bool {
         || fs::read_to_string("/sys/fs/cgroup/memory.swap.max").is_ok_and(|s| s.trim() == "0")
 }
 
+pub fn is_tmpfs(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mut buffer = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: the live descriptor and writable buffer have the required types.
+    unsafe {
+        libc::fstatfs(file.as_raw_fd(), buffer.as_mut_ptr()) == 0
+            && buffer.assume_init().f_type == libc::TMPFS_MAGIC
+    }
+}
+
 pub fn serve(path: &Path, mode: u32, accept: impl Fn(UnixStream)) -> io::Result<()> {
     let dir = File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     dir.try_lock()?;

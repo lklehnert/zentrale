@@ -150,7 +150,14 @@ impl Account {
         Ok(Self { info, token })
     }
 
-    async fn call(&self, path: &str, body: Option<&Value>, delete: bool) -> Result<String> {
+    async fn call(
+        &self,
+        routes: &routes::Routes,
+        network: Network,
+        path: &str,
+        body: Option<&Value>,
+        delete: bool,
+    ) -> Result<String> {
         let kind = text(&self.info, "kind");
         let base = text(&self.info, "baseUrl");
         let api = match kind {
@@ -197,6 +204,7 @@ impl Account {
         if delete {
             cmd.args(["--request", "DELETE"]);
         }
+        let _route = routes.bind(network, &mut cmd).await.map_err(|_| FAILED)?;
         let mut child = cmd.spawn().map_err(|_| FAILED)?;
         if let Some(body) = body {
             let bytes = serde_json::to_vec(body).map_err(|_| Error::Internal)?;
@@ -225,10 +233,19 @@ impl Account {
 }
 
 pub async fn repositories(app: &App, headers: &HeaderMap, input: &Value) -> Result<Value> {
-    let account = {
+    let (account, network) = {
         let mut store = app.store()?;
         let user = app.require(&store.db, headers)?;
-        Account::load(&mut store, &user, text(input, "id"))?
+        let network = if let Some(id) = input["chat"].as_str() {
+            let chat = chat::editable(&store.db, text(&user, "id"), id)?;
+            Network::read(&chat, "requireVpn")?
+        } else {
+            Network::Direct
+        };
+        (
+            Account::load(&mut store, &user, text(input, "id"))?,
+            network,
+        )
     };
     let page: u32 = input["offset"]
         .as_u64()
@@ -245,7 +262,13 @@ pub async fn repositories(app: &App, headers: &HeaderMap, input: &Value) -> Resu
     let first = text(&first, "path");
     let path = first.strip_suffix("page=1").ok_or(Error::Internal)?;
     let raw = account
-        .call(&format!("{path}page={}", page + 1), None, false)
+        .call(
+            &app.turns.routes,
+            network,
+            &format!("{path}page={}", page + 1),
+            None,
+            false,
+        )
         .await?;
     let result = forge::step(kind, "", "repos", "", "", page + 1, &raw).map_err(|_| FAILED)?;
     let search = text(input, "search").to_lowercase();
@@ -284,14 +307,12 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
     let repo = text(input, "repo");
     let compatible = input["compatible"] == true;
     let writable = input["writable"] == true;
-    let (account, key, owner) = {
+    let (account, key, owner, network) = {
         let mut store = app.store()?;
         let user = app.require(&store.db, headers)?;
         let owner = text(&user, "id");
         let chat = chat::editable(&store.db, owner, agent)?;
-        if lifecycle::busy(&store.db, agent)?
-            || Network::read(&chat, "requireVpn")? != Network::Direct
-        {
+        if lifecycle::busy(&store.db, agent)? {
             return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
         }
         let account = Account::load(&mut store, &user, provider)?;
@@ -305,11 +326,19 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
             },
         )
         .to_owned();
-        (account, key, owner.to_owned())
+        (
+            account,
+            key,
+            owner.to_owned(),
+            Network::read(&chat, "requireVpn")?,
+        )
     };
     let kind = text(&account.info, "kind");
     let request = plan(kind, "repo", repo, "")?;
-    let raw = account.call(text(&request, "path"), None, false).await?;
+    let routes = &app.turns.routes;
+    let raw = account
+        .call(routes, network, text(&request, "path"), None, false)
+        .await?;
     let found = decode(kind, "repo", repo, &raw)?;
     let url = text(&found, "sshUrl");
     workspace::validate_url(url)?;
@@ -321,12 +350,12 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
         accounts::digest(&json!([provider, repo]).to_string())
     );
     let mut binding = json!({"id":id,"ownerId":owner,"provider":provider,"repo":repo,
-        "publicKey":key,"url":url,"writable":writable,"compatible":compatible});
+        "publicKey":key,"url":url,"writable":writable,"compatible":compatible,"network":network});
     {
         let store = app.store()?;
         app.require(&store.db, headers)?;
         let a = chat::editable(&store.db, &owner, agent)?;
-        if Network::read(&a, "requireVpn")? != Network::Direct
+        if Network::read(&a, "requireVpn")? != network
             || lifecycle::busy(&store.db, agent)?
             || a["repositories"]
                 .as_array()
@@ -358,7 +387,7 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
     if binding["keyId"].is_null() {
         let title = format!("Zentrale {agent}");
         let record = account
-            .existing_key(repo, |r| {
+            .existing_key(routes, network, repo, |r| {
                 r["title"] == title && matches_key(text(r, "publicKey"), &key)
             })
             .await?;
@@ -368,7 +397,13 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
             let input = json!({"title":title,"key":key,"writable":writable});
             let request = plan(kind, "add-key", repo, &input.to_string())?;
             let raw = account
-                .call(text(&request, "path"), Some(&request["body"]), false)
+                .call(
+                    routes,
+                    network,
+                    text(&request, "path"),
+                    Some(&request["body"]),
+                    false,
+                )
                 .await?;
             decode(kind, "add-key", repo, &raw)?
         };
@@ -387,7 +422,7 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
     let store = app.store()?;
     app.require(&store.db, headers)?;
     let mut a = chat::editable(&store.db, &owner, agent)?;
-    if Network::read(&a, "requireVpn")? != Network::Direct || lifecycle::busy(&store.db, agent)? {
+    if Network::read(&a, "requireVpn")? != network || lifecycle::busy(&store.db, agent)? {
         return Err("Der Schlüssel ist eingerichtet. Die Unterhaltung war beim Verbinden beschäftigt. Bitte erneut versuchen.".into());
     }
     change_source(&store.db, &mut a, url, false, writable)?;
@@ -430,11 +465,11 @@ pub async fn detach(app: &App, headers: &HeaderMap, input: &Value) -> Result<boo
         .as_str()
         .unwrap_or_else(|| text(input, "agentId"));
     let url = text(input, "url");
-    let (owner, records) = {
+    let (owner, records, network) = {
         let store = app.store()?;
         let user = app.require(&store.db, headers)?;
         let owner = text(&user, "id");
-        chat::editable(&store.db, owner, agent)?;
+        let chat = chat::editable(&store.db, owner, agent)?;
         let rows = chat::rows(
             &store.db,
             &format!("SELECT data {BINDINGS} AND parent_id=? AND owner_id=? AND data->>'url'=?"),
@@ -446,10 +481,10 @@ pub async fn detach(app: &App, headers: &HeaderMap, input: &Value) -> Result<boo
         if lifecycle::busy(&store.db, agent)? {
             return Err("Die Unterhaltung läuft noch.".into());
         }
-        (owner.to_owned(), rows)
+        (owner.to_owned(), rows, Network::read(&chat, "requireVpn")?)
     };
     for row in records {
-        revoke(app, &row, agent).await?;
+        revoke(app, &row, agent, network).await?;
     }
     let store = app.store()?;
     app.require(&store.db, headers)?;
@@ -463,13 +498,15 @@ pub async fn detach(app: &App, headers: &HeaderMap, input: &Value) -> Result<boo
 impl Account {
     async fn existing_key(
         &self,
+        routes: &routes::Routes,
+        network: Network,
         repo: &str,
         matches: impl Fn(&Value) -> bool,
     ) -> Result<Option<Value>> {
         let kind = text(&self.info, "kind");
         let mut path = text(&plan(kind, "keys", repo, "")?, "path").to_owned();
         for page in 1..=100 {
-            let raw = self.call(&path, None, false).await?;
+            let raw = self.call(routes, network, &path, None, false).await?;
             let result = forge::step(kind, "", "keys", repo, "", page, &raw).map_err(|_| FAILED)?;
             if let Some(record) = result["items"]
                 .as_array()
@@ -504,7 +541,8 @@ fn decode(kind: &str, action: &str, reference: &str, raw: &str) -> Result<Value>
     Ok(forge::step(kind, "", action, reference, "", 1, raw).map_err(|_| FAILED)?["item"].take())
 }
 
-async fn revoke(app: &App, record: &Value, agent: &str) -> Result<()> {
+async fn revoke(app: &App, record: &Value, agent: &str, network: Network) -> Result<()> {
+    let routes = &app.turns.routes;
     let account = {
         let mut store = app.store()?;
         let owner = json!({"id":record["ownerId"]});
@@ -519,7 +557,7 @@ async fn revoke(app: &App, record: &Value, agent: &str) -> Result<()> {
                 && matches_key(text(r, "publicKey"), text(record, "publicKey"))
         }
     };
-    if let Some(key) = account.existing_key(repo, managed).await? {
+    if let Some(key) = account.existing_key(routes, network, repo, managed).await? {
         let id = key["id"].as_i64().ok_or(FAILED)?;
         let request = plan(
             text(&account.info, "kind"),
@@ -527,11 +565,22 @@ async fn revoke(app: &App, record: &Value, agent: &str) -> Result<()> {
             repo,
             &id.to_string(),
         )?;
-        account.call(text(&request, "path"), None, true).await?;
+        account
+            .call(routes, network, text(&request, "path"), None, true)
+            .await?;
     }
     app.store()?.db.execute(
         "DELETE FROM targets WHERE kind='repository_binding' AND id=?",
         [text(record, "id")],
+    )?;
+    Ok(())
+}
+
+pub fn retire(db: &Connection, agent: &str, network: Network) -> Result<()> {
+    db.execute(
+        "UPDATE targets SET data=json_set(data,'$.network',json(?))
+         WHERE kind='repository_binding' AND id GLOB 'native-binding/*' AND parent_id=?",
+        params![json!(network), agent],
     )?;
     Ok(())
 }
@@ -547,6 +596,8 @@ pub async fn clean_retired(app: &App) {
     };
     for row in items {
         // Keep the binding available for a later retry on authorization or network failure.
-        let _ = revoke(app, &row, text(&row, "chat")).await;
+        if let Ok(network) = Network::read(&row, "requireVpn") {
+            let _ = revoke(app, &row, text(&row, "chat"), network).await;
+        }
     }
 }

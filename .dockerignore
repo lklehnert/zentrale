@@ -12,6 +12,10 @@ deploy/inference/**
 !deploy/inference/clients*.mjs
 !deploy/inference/worker.mjs
 !deploy/inference/tinfoil-web*.mjs
+!deploy/inference/route*.mjs
+!deploy/wireguard/
+!deploy/wireguard/entrypoint.py
+!deploy/wireguard/start.py
 !backend/
 backend/**
 !backend/remote/

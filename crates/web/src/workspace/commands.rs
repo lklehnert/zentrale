@@ -354,10 +354,7 @@ impl Workspace {
         forms::load("placement", json!({"id":id}), move |data| {
             let current = &data["agent"];
             let mut options = vec![(tr("Zentrale-Server").into(), json!(""))];
-            let vpn = current["requireVpn"] == true;
-            if !vpn {
-                options.extend(settings::targets(&data));
-            }
+            options.extend(settings::targets(&data));
             let mut form = Form::new(
                 tr("Ausführungsort"),
                 tr("Speichern"),
@@ -365,11 +362,7 @@ impl Workspace {
                 json!({"id":id}),
             );
             if options.len() == 1 {
-                form = form.note(if vpn {
-                    tr("Mit VPN oder Tor läuft Goose auf dem Zentrale-Server.")
-                } else {
-                    tr("Für dein Konto ist keine weitere Maschine verfügbar.")
-                });
+                form = form.note(tr("Für dein Konto ist keine weitere Maschine verfügbar."));
             }
             let form = form.select(
                 "target",

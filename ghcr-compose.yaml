@@ -20,6 +20,7 @@ services:
       ZENTRALE_SECURE_COOKIE: "${ZENTRALE_SECURE_COOKIE:-true}"
       ZENTRALE_OIDC_DIRECT: "${ZENTRALE_OIDC_DIRECT:-false}"
       KVM_GID: "${KVM_GID:?}"
+      ZENTRALE_VM_DATA: /data/vm
 
     tmpfs:
       - /zentrale-private:rw,exec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=4g

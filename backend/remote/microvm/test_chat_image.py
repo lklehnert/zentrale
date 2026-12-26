@@ -64,6 +64,21 @@ class ChatImageTests(unittest.TestCase):
         self.assertNotIn("-netdev", args)
         self.assertEqual(args[args.index("-nic") + 1], "none")
 
+    def test_protected_guest_only_has_the_relay_nic(self):
+        request = dict(
+            chatImage=True, network=True, gateway={"mode": "tor"},
+            gatewayProxy="/dev/shm/zentrale-net-fixture.sock",
+            gatewayRelay="/opt/zentrale/worker/microvm/network.py",
+        )
+        with patch.object(runner, "supports_free_page_reporting", return_value=False), \
+             patch.object(runner, "qemu_binary", return_value="qemu"):
+            args = runner.virtme_arguments(self.root, Path("/boot/kernel"), self.root, request)
+        self.assertNotIn("--net", args)
+        self.assertEqual(args.count("-netdev"), 1)
+        self.assertIn("restrict=on,ipv6=off,guestfwd=tcp:10.0.2.100:1080-cmd:",
+                      args[args.index("-netdev") + 1])
+        self.assertFalse(any("hostfwd=" in arg for arg in args))
+
     @unittest.skipUnless(os.environ.get("ZENTRALE_TEST_VM"), "needs a configured KVM worker")
     def test_prepared_disk_and_tools(self):
         mode = os.environ["ZENTRALE_TEST_VM"]

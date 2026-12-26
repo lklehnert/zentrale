@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpSocket, TcpStream, UdpSocket},
+    net::{TcpSocket, TcpStream},
     time::timeout,
 };
 
@@ -38,13 +38,7 @@ impl Route {
             .questions
             .push(Question::new(name, kind.into(), CLASS::IN.into(), false));
         let wire = query.build_bytes_vec().map_err(|_| invalid())?;
-        let local: IpAddr = if dns.is_ipv4() {
-            Ipv4Addr::UNSPECIFIED.into()
-        } else {
-            Ipv6Addr::UNSPECIFIED.into()
-        };
-        let socket = UdpSocket::bind(SocketAddr::new(local, 0)).await?;
-        socket.bind_device(Some(self.device))?;
+        let socket = self.udp_socket(dns.is_ipv4()).await?;
         socket.connect(dns).await?;
         socket.send(&wire).await?;
         let mut buf = vec![0; 4096];
@@ -138,6 +132,7 @@ mod tests {
         ResourceRecord,
         rdata::{A, CNAME},
     };
+    use tokio::net::UdpSocket;
     use tokio::{net::TcpListener, process::Command};
 
     #[tokio::test]

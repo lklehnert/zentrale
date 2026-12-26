@@ -126,18 +126,15 @@ pub async fn execute(app: &App, network: Network, query: &Query) -> Result<Value
         Search::load(&mut store)?
     };
     if search.provider == "tinfoil" {
-        if network != Network::Direct {
-            return Err(
-                "Für Tinfoil-Suche ist keine bestätigte Route durch VPN oder Tor verfügbar.".into(),
-            );
-        }
         let key = search.key()?.ok_or(INVALID)?;
-        let result =
-            tokio::time::timeout(Duration::from_secs(40), tinfoil::call(key, query.text()))
-                .await
-                .ok()
-                .and_then(std::result::Result::ok)
-                .ok_or("Die geprüfte Tinfoil-Verbindung oder Suche ist fehlgeschlagen.")?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(40),
+            tinfoil::call(&app.turns.routes, network, key, query.text()),
+        )
+        .await
+        .ok()
+        .and_then(std::result::Result::ok)
+        .ok_or("Die geprüfte Tinfoil-Verbindung oder Suche ist fehlgeschlagen.")?;
         return search.output(&result);
     }
     let mut cmd = search.command()?;

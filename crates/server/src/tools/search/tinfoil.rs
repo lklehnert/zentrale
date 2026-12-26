@@ -8,9 +8,15 @@ fn invalid() -> Error {
     Error::other("verified search failed")
 }
 
-pub(super) async fn call(key: &str, query: &str) -> Result<Value> {
+pub(super) async fn call(
+    routes: &crate::routes::Routes,
+    network: crate::Network,
+    key: &str,
+    query: &str,
+) -> Result<Value> {
     let request = json!({"name":"search","arguments":{"query":query,"max_results":8,"max_content_chars":600}});
-    let mut child = sdk::start("tinfoil-web", key, &request).await?;
+    let mut worker = sdk::start("tinfoil-web", key, &request, routes, network).await?;
+    let child = &mut worker.child;
     let mut bytes = Vec::new();
     child
         .stdout

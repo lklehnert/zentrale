@@ -142,7 +142,9 @@ RedPill requires the pinned gateway, Phala and zero data retention. It
 streams authenticated text into a transient preview. A failed receipt
 withdraws the preview before retry. Only a successful final response can
 produce messages, usage or Goose tool calls. NEAR AI and Privatemode
-return complete responses. The SDK workers cannot use WireGuard or Tor. No ordinary HTTP adapter is available for Lebrel.
+return complete responses. When a protected route is selected, SDK workers
+can open only Unix sockets. Their TLS connections use that route and retain
+the SDK's certificate and attestation checks.
 
 The image includes Node for these vendor SDKs. To run from source, install
 the locked runtime dependencies with `npm ci --ignore-scripts --omit=dev`
@@ -241,36 +243,19 @@ chat uses Tor if selected before opening it, otherwise WireGuard. The
 private socket keeps this route until close. Direct mode is unavailable
 for private chats.
 
-- **Kein VPN** uses the server's ordinary network and resolver.
-- **VPN** requires a preconfigured WireGuard interface named `wg0` and
-  an HTTPS model endpoint. Set `ZENTRALE_VPN_DNS` to the numeric address
-  of the DNS server reachable through the tunnel. The local proxy binds
-  all DNS and TCP sockets to `wg0` before connecting. It queries A and
-  AAAA records over UDP port 53 and retries truncated replies over TCP
-  through the same device. The container includes iproute2. The operator
-  configures the tunnel and its routes. Catalog refresh uses this binding
-  when configured.
-  An optional `ZENTRALE_VPN_IP` pins only the model hostname and skips the
-  DNS query for it. With only this legacy pin, other hostnames fail closed.
-- **Tor** starts the packaged Tor client on demand with a private Unix
-  socket in `/dev/shm`. Each command gets a fresh SOCKS identity.
-  SOCKS5h passes destination hostnames to Tor for resolution. The operator
-  can set `ZENTRALE_TOR_BINARY` for installations outside the container.
-  The first connection may take longer while Tor builds its circuits.
+- **Kein VPN** uses the execution machine's ordinary network and resolver.
+- **VPN** uses the Zentrale server's WireGuard device `wg0`. Set
+  `ZENTRALE_VPN_DNS` to a numeric resolver reachable through the tunnel.
+  The relay binds every DNS, TCP and UDP socket to the device.
+- **Tor** uses the packaged Tor client and a separate circuit identity per
+  VM. The guest hands TLS and TCP destinations to Tor by name. Tor resolves
+  those names at exit. Protocols Tor cannot carry, such as QUIC, fail closed.
 
-Model requests, retries, side questions, reviewer and Humanizer follow
-the selected connection. Neither protected mode falls back to direct.
-Both disable Git and remote Goose. SSO uses the normal server route.
-
-Both modes set `ALL_PROXY` and `all_proxy` to a local SOCKS5h Unix
-socket. A child process such as curl inherits the route for any hostname.
-Linux restricts these processes to Unix sockets across fork and exec.
-Clients that ignore the proxy cannot open direct internet or DNS sockets.
-The WireGuard proxy runs for the lifetime of the operation. The Tor
-daemon establishes its own circuits. Key generation runs offline.
-The interface check uses netlink only. If a restriction cannot be applied,
-startup or the request fails. The application does not grant arbitrary
-shell access. A new helper needs an explicit network policy before launch.
+A protected guest has one network adapter. It can reach only its relay, via
+an authenticated SSH forward on remote machines. The guest's default routes
+and resolver use that relay, including commands such as `curl` and Git.
+Model requests, SDK attestations, the reviewer, the Humanizer and web search
+use the same selected route. SSO uses the ordinary server route.
 
 Neither Tor nor VPN hides the provider account or the submitted content
 from the chosen model provider.
@@ -290,35 +275,16 @@ ECDSA P-521 key for older hosts on request. Only the owner can retrieve
 the public keys. Regular chats keep their encrypted keys across restarts.
 Branches get independent identities. Expiry and deletion remove the stored
 keys. A private socket keeps its own keys in memory until it closes.
-Owners can add and remove sources with `/add-repo` and `/remove-repo`.
-Use `/repo` to list, search and read committed UTF-8 files. A regular
-chat with sources gets one repository tool. The model sees source numbers
-and names. Requested contents reach the model. Git is unavailable with
-VPN or Tor. Set `ZENTRALE_GIT_HOSTS` to override the comma-separated
-list of public HTTPS origins (github.com, gitlab.com, codeberg.org and
-bitbucket.org). HTTPS redirects are disabled.
+Owners connect repositories with `/add-repo`. Selecting a repository from a
+configured personal or global Git provider registers a repo-scoped deployment
+key. Read access is the default. Enable push or request the compatible signing
+key explicitly. `/remove-repo` revokes the deployment key. The agent clones
+repositories and configures remotes in its own workspace when needed.
 
-Before connecting over SSH, verify the host key independently and add
-its OpenSSH known_hosts line in the corresponding personal or global
-keyring. An operator can also supply a file via `ZENTRALE_KNOWN_HOSTS`.
-The host and port must match. The conversation key authenticates Git
-operations. Machines use separate encrypted keys from their owner's keyring.
-
-A turn uses a temporary shallow bare clone per requested source. With
-`/machine`, list, read and search send the committed tree to the selected
-SSH machine or a stable pool member. An ordered list of Jump-Hosts can relay
-the connection. Each hop uses its own key and pinned host identity.
-This requires a trusted account
-with Git and a POSIX shell. The temporary bare repository is removed on
-shell exit. A hard machine crash can leave files in its temporary directory.
-SSH keys stay local. The Git tool runs only fixed queries.
-
-The model can propose a unified text diff. Zentrale verifies it against
-a temporary Git index and keeps the resulting patch with the activity.
-The owner can use `/diff` to review it. Publishing requires an SSH source
-with write access, an unchanged base commit, and a commit message. Zentrale
-recreates the reviewed tree and pushes to a new `zentrale/` branch with a
-lease requiring that the branch does not exist.
+Add verified OpenSSH host keys in the corresponding personal or global
+keyring, or supply a file via `ZENTRALE_KNOWN_HOSTS`. The chat's deployment
+keys are available to Git via an ephemeral signing socket inside the guest.
+The forge API token stays on Zentrale. Machine and jump-host keys are separate.
 
 ## Web search
 
@@ -331,9 +297,8 @@ Goose sends one query and receives up to eight titles, links and snippets.
 Zentrale uses Parallel's EU endpoint. The Tinfoil adapter verifies the web
 search enclave and requires the provider's PII and prompt-injection checks.
 Tinfoil sends filtered search terms to its search provider.
-The curl-backed services use the chat's VPN or Tor route when selected.
-The Tinfoil SDK adapter currently requires a direct route and returns an
-error for VPN or Tor. Private chats currently leave web search off.
+Web search uses the chat's network route. The Tinfoil adapter verifies
+attestation over the selected route. Private chats leave web search off.
 
 ## Remote Goose
 
@@ -403,12 +368,11 @@ clear an individual directory while its chat is idle. After chat deletion or
 expiry the server retries remote cleanup until the machine confirms removal.
 A concurrent lease for the same conversation on that host is rejected.
 Once the lease ends, the runner stops the guest and removes its mailbox.
-Goose and MCP use loopback. A regular remote chat on the direct route may
-run shell commands as its guest user and use the VM's network. Remote
-VPN and Tor still need an isolated network gateway.
-The worker uses a bounded protocol over standard streams, with no SSH
-port forwarding or remote model credentials. Sandbox setting `none`
-runs the existing Landlock-confined worker on the host.
+Goose and MCP use loopback. Shell commands run as the guest user.
+The worker protocol uses SSH standard streams. Protected guests use a
+separate Unix-socket forward for their network relay. Provider credentials
+stay with the server. **VM-Terminal** uses the same work directory and
+takes its own guest lease.
 
 **Verbindung testen** boots the guest and checks its tools. For NVIDIA
 it also runs a CUDA kernel and checks the result. The pool test checks
@@ -436,9 +400,8 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, provider device login, Lebrel, hosted GPU jobs, chat network
-gateways, external services and provider billing still need
-end-to-end integration. Do not deploy this branch as a production upgrade.
+VS Code and some provider-specific services still need end-to-end coverage.
+Keep production on its released branch while testing this rewrite.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)
 contains the original tests and build instructions. A separate local

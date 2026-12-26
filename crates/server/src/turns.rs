@@ -19,7 +19,11 @@ impl Runner {
         let endpoint = config.current();
         let private_model = env::var("ZENTRALE_PRIVATE_MODEL").unwrap_or_default();
         let vpn = vpn::Route::configured(&endpoint.url)?;
-        if vpn.is_some() && endpoint.encrypted() {
+        if vpn
+            .as_ref()
+            .is_some_and(|route| route.nameserver().is_none())
+            && endpoint.encrypted()
+        {
             return Err(
                 "The verified inference SDK cannot bind to the configured VPN route".into(),
             );
@@ -48,7 +52,9 @@ impl Runner {
         self.account_allowed(user)?;
         let network = Network::read(agent, "requireVpn")?;
         if network == Network::Vpn
-            && (self.routes.vpn.is_none() || agent["providerId"] != endpoint::PRIMARY)
+            && !self.routes.vpn.as_ref().is_some_and(|route| {
+                route.nameserver().is_some() || agent["providerId"] == endpoint::PRIMARY
+            })
         {
             return Err("Kein bestätigter VPN-Tunnel verfügbar.".into());
         }
@@ -148,6 +154,7 @@ pub struct Completion {
     body: Value,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
+    local: Option<(workspace::Local, Option<goose::GuestIdentity>)>,
     network: Network,
     private: bool,
 }
@@ -169,8 +176,14 @@ impl Completion {
             private,
             humanizer: None,
             workspace: None,
+            local: None,
         }
     }
+    pub fn local(&mut self, machine: workspace::Local, identity: Option<goose::GuestIdentity>) {
+        tools::declare_shell(&mut self.body["tools"], &[]);
+        self.local = Some((machine, identity));
+    }
+
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
         self.body["tools"] = tools::declarations(humanizer.is_some());
         if !self.private {
@@ -492,12 +505,13 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
-    let worker = request
-        .workspace
-        .as_ref()
-        .map(|grant| grant.worker(app))
-        .transpose()?
-        .flatten();
+    let worker = if let Some((local, identity)) = request.local.take() {
+        Some(local.start(app, request.network, identity, false).await?)
+    } else if let Some(workspace) = &request.workspace {
+        workspace.worker(app).await?
+    } else {
+        None
+    };
     let prompt = request.body["messages"]
         .as_array()
         .into_iter()

@@ -2,8 +2,10 @@
 //! and turn. No worktree, submodules, client hooks or agent-selected remotes.
 use super::*;
 mod changes;
+mod local;
 mod machine;
 mod transport;
+pub use local::Local;
 use machine::UNAVAILABLE;
 pub(crate) use machine::{Machine, VM_START, probe, validate_machine};
 use std::collections::BTreeMap;
@@ -12,7 +14,7 @@ use transport::{Host, Scratch, quote, run};
 use zentrale_engine::access::git_path;
 
 pub const TOOL: &str = "repository";
-pub const VPN_REMOTE: &str = "Für VPN oder Tor unter /machine zuerst den Zentrale-Server wählen.";
+pub const VPN_REMOTE: &str = "Für VPN oder Tor wird eine Netzverbindung für die MicroVM benötigt.";
 const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";
@@ -102,6 +104,8 @@ pub struct Grant {
     worker_pins: Option<Vec<String>>,
     repository_keys: Vec<bool>,
     hosts: String,
+    network: Network,
+    local: Option<Local>,
 }
 impl Grant {
     pub fn resolve(db: &Connection, a: &Value) -> Result<Option<Self>> {
@@ -110,19 +114,21 @@ impl Grant {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let remote_agent = a["remoteGoose"] == true;
-        if sources.is_empty() && !remote_agent {
-            return Ok(None);
-        }
         let owner = text(a, "chatOwnerId");
         let agent = text(a, "id");
+        let local = if remote_agent {
+            None
+        } else {
+            Local::regular(agent, owner)
+        };
+        if !remote_agent && local.is_none() && sources.is_empty() {
+            return Ok(None);
+        }
         if !config::valid_id(agent) || lifecycle::imported(a) {
             return Err(chat::GONE.into());
         }
-        // Remote placement currently supports only the direct network.
-        if Network::read(a, "requireVpn")? != Network::Direct {
-            if remote_agent {
-                return Err(VPN_REMOTE.into());
-            }
+        let network = Network::read(a, "requireVpn")?;
+        if !remote_agent && local.is_none() && network != Network::Direct {
             return Ok(None);
         }
         let target = text(a, "preferredTarget");
@@ -137,6 +143,12 @@ impl Grant {
                 .map_err(|_| Error::Internal)?;
             Some(Machine::load(db, &peers[slot as usize % peers.len()])?)
         };
+        if remote_agent
+            && network != Network::Direct
+            && !machine.as_ref().is_some_and(Machine::is_guest)
+        {
+            return Err(VPN_REMOTE.into());
+        }
         // Keep the complete route bound to the turn. Removing a trust
         // entry, including one on a jump host, interrupts the worker.
         let worker_pins = if remote_agent {
@@ -146,7 +158,9 @@ impl Grant {
         };
         let mut repository_keys = Vec::new();
         let mut hosts = BTreeMap::new();
-        if worker_pins.is_some() && machine.as_ref().is_some_and(Machine::is_guest) {
+        if local.is_some()
+            || worker_pins.is_some() && machine.as_ref().is_some_and(Machine::is_guest)
+        {
             let bindings = git_providers::active(db, owner, agent)?;
             for binding in bindings {
                 let url = text(&binding, "url");
@@ -167,6 +181,8 @@ impl Grant {
         }
         Ok(Some(Self {
             worker_pins,
+            network,
+            local,
             repository_keys,
             hosts: hosts.into_values().collect(),
             agent: agent.into(),
@@ -177,54 +193,70 @@ impl Grant {
         }))
     }
 
-    pub fn worker(&self, app: &App) -> Result<Option<goose::Remote>> {
-        if self.worker_pins.is_none() {
-            return Ok(None);
+    pub async fn worker(&self, app: &App) -> Result<Option<goose::Remote>> {
+        if self.local.is_some() || self.worker_pins.is_some() {
+            Ok(Some(self.start(app, false).await?))
+        } else {
+            Ok(None)
         }
+    }
+
+    pub fn guest(&self) -> bool {
+        self.local.is_some()
+            || self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
+    }
+
+    async fn start(&self, app: &App, terminal: bool) -> Result<goose::Remote> {
+        let identity = {
+            let mut store = app.store()?;
+            self.check(&store.db)?;
+            if terminal && lifecycle::busy(&store.db, &self.agent)? {
+                return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
+            }
+            if terminal || self.repository_keys.is_empty() {
+                None
+            } else {
+                let keys = self
+                    .repository_keys
+                    .iter()
+                    .map(|compatible| {
+                        identity::secret(&mut store, &self.agent, *compatible, false)?
+                            .ok_or(chat::GONE.into())
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Some(goose::GuestIdentity {
+                    keys,
+                    hosts: self.hosts.clone(),
+                })
+            }
+        };
+        if let Some(local) = &self.local {
+            return local.start(app, self.network, identity, terminal).await;
+        }
+        let network = app
+            .turns
+            .routes
+            .guest(self.network)
+            .await
+            .map_err(|_| VPN_REMOTE)?;
         let mut store = app.store()?;
         self.check(&store.db)?;
-        let identity = if self.repository_keys.is_empty() {
-            None
-        } else {
-            let keys = self
-                .repository_keys
-                .iter()
-                .map(|compatible| {
-                    identity::secret(&mut store, &self.agent, *compatible, false)?
-                        .ok_or(chat::GONE.into())
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Some(goose::GuestIdentity {
-                keys,
-                hosts: self.hosts.clone(),
-            })
-        };
         let group = self.machine.as_ref().ok_or(UNAVAILABLE)?.start(
             &mut store,
             &self.agent,
             &self.owner,
+            terminal,
+            network,
         )?;
-        Ok(Some(goose::Remote { group, identity }))
+        Ok(goose::Remote { group, identity })
     }
 
-    pub fn guest(&self) -> bool {
-        self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
-    }
-
-    pub fn terminal(&self, app: &App) -> Result<Group> {
-        let mut store = app.store()?;
-        self.check(&store.db)?;
-        if lifecycle::busy(&store.db, &self.agent)? {
-            return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
-        }
-        self.machine
-            .as_ref()
-            .ok_or(UNAVAILABLE)?
-            .terminal(&mut store, &self.agent, &self.owner)
+    pub async fn terminal(&self, app: &App) -> Result<Group> {
+        Ok(self.start(app, true).await?.group)
     }
 
     pub fn declare(&self, tools: &mut Value) {
-        if self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest) {
+        if self.guest() {
             let sources = if self.repository_keys.is_empty() {
                 &[][..]
             } else {
@@ -232,7 +264,10 @@ impl Grant {
             };
             crate::tools::declare_shell(tools, sources);
         }
-        if self.urls.is_empty() || !self.repository_keys.is_empty() {
+        if self.urls.is_empty()
+            || !self.repository_keys.is_empty()
+            || self.network != Network::Direct
+        {
             return;
         }
         let names: Vec<_> = self
@@ -259,6 +294,11 @@ impl Grant {
     }
 
     async fn fetch(&self, app: &App, source: usize) -> Result<Tree> {
+        if self.network != Network::Direct {
+            return Err(
+                "Diese Git-Quelle wird direkt im Arbeitsverzeichnis der VM geöffnet.".into(),
+            );
+        }
         let url = self.urls.get(source - 1).ok_or(INVALID)?;
         let origin = transport::origin(url, true)?;
         let scratch = Scratch::new()?;

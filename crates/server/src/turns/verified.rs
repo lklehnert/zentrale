@@ -1,7 +1,7 @@
 //! Single-use vendor SDK process. Only authenticated RedPill text can be
 //! previewed. No final result is usable before EOF and a successful exit.
 use super::inference::Request;
-use crate::{Network, sdk, text};
+use crate::{Network, routes::Routes, sdk, text};
 use serde_json::Value;
 use std::io::{Error, Result};
 use std::time::Duration;
@@ -12,19 +12,20 @@ fn invalid() -> Error {
 }
 
 pub(super) async fn run(
+    routes: &Routes,
     request: &Request<'_>,
     mut preview: impl FnMut(&str) -> crate::Result<()>,
 ) -> Result<Value> {
     let kind = request.endpoint.kind();
     let key = request.key.unwrap_or(&request.endpoint.key);
-    if request.private
-        || request.network != Network::Direct
+    if request.private && request.network == Network::Direct
         || key.is_empty()
         || !request.endpoint.encrypted()
     {
         return Err(invalid());
     }
-    let mut child = sdk::start(kind, key, request.body).await?;
+    let mut worker = sdk::start(kind, key, request.body, routes, request.network).await?;
+    let child = &mut worker.child;
 
     const LIMIT: u64 = 32 * 1024 * 1024;
     let mut out = BufReader::new(child.stdout.take().ok_or_else(invalid)?.take(LIMIT + 1));

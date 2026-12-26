@@ -9,13 +9,14 @@ const LIST: &str = "gitRepositories";
 
 struct Repositories {
     id: Value,
+    chat: Value,
 }
 
 impl Catalog for Repositories {
     fn query(&self, search: &str, offset: u64) -> (&'static str, Value) {
         (
             LIST,
-            json!({"id":self.id,"offset":offset,"search":search,"deployKeys":false}),
+            json!({"id":self.id,"chat":self.chat,"offset":offset,"search":search}),
         )
     }
 
@@ -246,7 +247,16 @@ impl Target {
             json!({}),
         );
         let note = tr("Wähle ein Repository, dessen SSH-Zugriff du verwalten kannst.");
-        Repositories { id: id.clone() }.present(
+        let chat = if let Self::Chat(id) = &self {
+            json!(id)
+        } else {
+            Value::Null
+        };
+        Repositories {
+            id: id.clone(),
+            chat,
+        }
+        .present(
             form.note(note),
             tr("Repositories suchen"),
             tr("Repositories"),

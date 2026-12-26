@@ -241,7 +241,7 @@ UserKnownHostsFile {dir}/known_hosts
     }
 }
 
-pub(crate) struct Group(pub Child, Option<Scratch>);
+pub(crate) struct Group(pub Child, Option<Scratch>, Option<routes::GuestNetwork>);
 impl Group {
     pub fn start(mut cmd: Command, dir: Option<Scratch>, why: &'static str) -> Result<Self> {
         let child = cmd
@@ -252,8 +252,13 @@ impl Group {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| why)?;
-        Ok(Self(child, dir))
+        Ok(Self(child, dir, None))
     }
+    pub fn with_network(mut self, network: Option<routes::GuestNetwork>) -> Self {
+        self.2 = network;
+        self
+    }
+
     pub fn authenticated(&mut self) {
         self.1.take();
     }
