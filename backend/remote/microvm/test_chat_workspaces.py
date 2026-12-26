@@ -1,10 +1,12 @@
 """Check workspace ownership, persistence across leases and idle cleanup."""
 import contextlib
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -90,6 +92,40 @@ class ChatWorkspaces(unittest.TestCase):
             json.loads(output.getvalue()),
             {self.scope: self.storage("usage")["bytes"], blank: 0, unavailable: None},
         )
+
+    def test_import_publishes_only_a_complete_copy_into_an_idle_empty_workspace(self):
+        source = self.root / "previous"
+        source.mkdir()
+        (source / "notes.txt").write_bytes(b"fixture\0")
+        (source / ".hidden").touch()
+        (source / "reference").symlink_to("notes.txt")
+        cache = self.root / "worker"
+        cache.mkdir(mode=0o700)
+        scope = hashlib.sha256(b"continued-chat").hexdigest()
+        target = chat.workspace(cache, scope, create=True)
+        with patch.dict(os.environ, {"ZENTRALE_LOCAL_VM_ROOT": str(cache)}):
+            with socket.socket(socket.AF_UNIX) as lease:
+                lease.bind(f"\0zentrale-{os.getuid()}-{scope}")
+                with self.assertRaises(OSError):
+                    chat.import_workspace("continued-chat", source)
+
+            def partial_copy(args, **_):
+                (args[-1] / "partial").touch()
+                raise subprocess.CalledProcessError(1, args)
+
+            with patch.object(chat.subprocess, "run", side_effect=partial_copy):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    chat.import_workspace("continued-chat", source)
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertEqual(list(target.parent.iterdir()), [target])
+
+            chat.import_workspace("continued-chat", source)
+            self.assertEqual((target / "notes.txt").read_bytes(), b"fixture\0")
+            self.assertTrue((target / ".hidden").is_file())
+            self.assertEqual((target / "reference").readlink(), Path("notes.txt"))
+            self.assertEqual((source / "notes.txt").read_bytes(), b"fixture\0")
+            with self.assertRaisesRegex(ValueError, "not empty"):
+                chat.import_workspace("continued-chat", source)
 
     def storage(self, action):
         with contextlib.redirect_stdout(io.StringIO()) as output:

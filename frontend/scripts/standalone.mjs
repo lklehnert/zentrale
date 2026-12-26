@@ -213,7 +213,10 @@ const provider = createServer(async (req, res) => {
       if (!holdToolReply) res.end("data: [DONE]\n\n");
       return;
     }
-    if (output.error?.includes("before the connection closed")) {
+    if (
+      output.error?.includes("before the connection closed") ||
+      output.error?.includes("before the command result could be confirmed")
+    ) {
       return func("run_shell", uncertain, "repeated-uncertain-call");
     }
   }
@@ -1988,6 +1991,26 @@ try {
     expect(workerPids()).toEqual([]);
     expect(readFileSync(uncertainMarker, "utf8")).toBe("started\n");
     expect(toolReceipts(interruptedTool)).toEqual([]);
+
+    const disconnectedTool = await newWorkerChat();
+    await api("submitInput", {
+      ...send,
+      agentId: disconnectedTool,
+      id: "disconnected-tool",
+      text: "Recover interrupted tool",
+    });
+    await expect
+      .poll(() => readFileSync(uncertainMarker, "utf8"))
+      .toBe("started\nstarted\n");
+    const liveWorker = workerPids().at(-1);
+    expect(workerAlive(liveWorker)).toBe(true);
+    process.kill(Number(liveWorker), "SIGKILL");
+    await expect
+      .poll(async () => (await view(disconnectedTool)).messages[0]?.content)
+      .toContain("before the connection closed");
+    expect(workerPids()).toEqual([liveWorker]);
+    expect(readFileSync(uncertainMarker, "utf8")).toBe("started\nstarted\n");
+    expect(toolReceipts(disconnectedTool)).toEqual([]);
     // Two providers serve the same model ID with distinct credentials.
     await api("saveModelServer", {
       create: true,

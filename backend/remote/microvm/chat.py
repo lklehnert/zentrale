@@ -1,6 +1,7 @@
 """SSH entry point for one leased Fedora MicroVM."""
 
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -92,6 +93,33 @@ def storage(action, root, chat):
     shutil.rmtree(path)
     print(json.dumps({"bytes": 0, "exists": False}))
     return 0
+
+
+def import_workspace(conversation, directory):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}", conversation):
+        raise ValueError("invalid conversation ID")
+    root = runner.private_directory(storage_root(), create=False)
+    source = Path(directory).resolve(strict=True)
+    if not source.is_dir() or runner.within(root, source) or runner.within(source, root):
+        raise ValueError("source must be a directory outside the worker cache")
+
+    scope = hashlib.sha256(conversation.encode()).hexdigest()
+    with socket.socket(socket.AF_UNIX) as lease:
+        lease.bind(f"\0zentrale-{os.getuid()}-{scope}")
+        target = workspace(root, scope)
+        if any(target.iterdir()):
+            raise ValueError("destination workspace is not empty")
+        # Stage on the same filesystem and publish only after the copy completes.
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".import-") as staging:
+            copy = Path(staging) / "workspace"
+            copy.mkdir(mode=0o700)
+            subprocess.run(
+                ["/usr/bin/cp", "-a", "--reflink=auto", "--no-preserve=ownership",
+                 "--", str(source) + "/.", copy],
+                check=True,
+            )
+            copy.chmod(0o700)
+            copy.rename(target)
 
 
 def memory_storage(path):
@@ -234,6 +262,9 @@ def stop(signum, _frame):
 if __name__ == "__main__":
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, stop)
+    if sys.argv[1:2] == ["import-workspace"] and len(sys.argv) == 4:
+        import_workspace(*sys.argv[2:])
+        sys.exit(0)
     if sys.argv[1:2] == ["setup"] and len(sys.argv) == 3:
         sys.exit(serve("setup", "0" * 64, sys.argv[2]))
     if sys.argv[1:2] == ["local"] and len(sys.argv) >= 5:

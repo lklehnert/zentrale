@@ -708,6 +708,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !request.private && !record(Record::ToolStarted(f.clone())).await? {
             return Ok(None);
         }
+        let mut confirmed = true;
         let (output, activity) = if let Some(error) = unavailable {
             tools::Activity::failed(&f.name, json!({}), error.message())
         } else {
@@ -747,6 +748,8 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                         Ok(output) => output,
                         Err(_) => {
                             worker = None;
+                            confirmed = false;
+                            request.uncertain.push(f.clone());
                             json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
                         }
                     };
@@ -772,7 +775,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             }
         };
         let output = output.to_string();
-        let receipt = (!request.private).then(|| recovery::Output {
+        let receipt = (!request.private && confirmed).then(|| recovery::Output {
             id: f.id.clone(),
             content: output.clone(),
         });

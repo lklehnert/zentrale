@@ -91,6 +91,23 @@ The new conversation has its own access grants and signing identity. Its
 network follows the original protected route. The model receives dialogue
 only after the owner sends or resumes an input.
 
+To carry over an old working directory, take a snapshot of the files you
+want this conversation to access. Choose the destination machine in the new
+conversation, open its VM terminal once, then close it. Run the following on
+that machine as the worker's SSH account. Use the ID of the new conversation
+from its URL and the path to the snapshot on the destination machine.
+
+```sh
+/usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py import-workspace CHAT_ID /path/to/snapshot
+```
+
+For a per-user worker installation, use
+`/var/tmp/zentrale-worker-$(id -u)/install/microvm/chat.py`. For a local
+worker, run the command in the container with `ZENTRALE_LOCAL_VM_ROOT` set
+to the configured `ZENTRALE_VM_DATA`. The command copies into an idle, empty
+workspace. The source stays available for any other conversations that
+used the old shared directory.
+
 ## Single sign-on
 
 For an SSO installation, set `ZENTRALE_OIDC_ISSUER`,
