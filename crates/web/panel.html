@@ -1,12 +1,14 @@
-<form method="dialog" id="fields">
+<form id="fields">
   <header class="panel-heading">
     <h1 id="heading" tabindex="-1" autofocus></h1>
     <button type="button" id="close-panel"><span aria-hidden="true">×</span></button>
   </header>
-  <div id="panel-body"><div id="controls"></div></div>
-  <div class="panel-status">
-    <p id="feedback" role="status"></p>
-    <p id="problem" role="alert" tabindex="-1"></p>
+  <div id="panel-content">
+    <div id="panel-body"><div id="controls"></div></div>
+    <div class="panel-status">
+      <p id="feedback" role="status"></p>
+      <p id="problem" role="alert" tabindex="-1"></p>
+    </div>
   </div>
   <footer>
     <button type="button" id="previous" hidden></button>

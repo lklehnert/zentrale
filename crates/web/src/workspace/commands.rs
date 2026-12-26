@@ -272,7 +272,7 @@ impl Workspace {
             .map(|Command(id, label, _)| json!({"id":id,"label":label}))
             .collect();
         let notify = self.web.notify.clone().unwrap();
-        palette::open(json!({"commands":actions}), true, move |key| {
+        palette::open(json!({"commands":actions}), move |key| {
             notify(Event::QuickAction(key))
         });
     }
@@ -509,7 +509,7 @@ fn regular_keys(id: String, compatible: bool) {
             crate::browser::post("conversationKeys", json!({"id":id,"compatible":compatible}))
                 .await
                 .map(|mut v| v["conversationKeys"].take());
-        if scope != forms::generation() || origin != location() || forms::panel().open() {
+        if scope != forms::generation() || origin != location() || forms::is_open() {
             return;
         }
         let _ = forms::panel().remove_attribute("data-loading");

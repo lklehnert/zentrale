@@ -69,10 +69,6 @@ body.login #startup {
 body.login {
   background: #f7f7fc;
 }
-body.login #panel::backdrop {
-  background: transparent;
-}
-
 .activity { overflow: auto; font-size: 14px; user-select: text; }
 .activity details { border-top: 1px solid #e6e6ee; padding: 12px 0; }
 .activity summary { font-weight: 550; cursor: pointer; }
@@ -96,7 +92,7 @@ body.login #panel::backdrop {
 .activity dd { text-align: right; font-variant-numeric: tabular-nums; }
 .activity h2 { font-size: 14px; margin: 20px 0 8px; }
 
-html.dark body, html.dark body dialog { color-scheme: dark; }
+html.dark body { color-scheme: dark; }
 html.dark body #problem { color: #ffafac; }
 
 #terminal[open] {
@@ -117,10 +113,8 @@ html.dark body #problem { color: #ffafac; }
 #terminal section { flex: 1; min-height: 0; width: 100%; }
 
 #login-display {display:none}
-body.login #login-display {display:flex;justify-content:flex-end;padding:12px}
+body.login #login-display {position:fixed;inset:0 0 auto auto;z-index:3;display:flex;padding:12px}
 html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a34}
 
 body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }
-body.login #panel { --panel-width: 27rem; }
-body.login #panel #apply { flex: 1; }
 html.dark body.login { background: #17181d; }

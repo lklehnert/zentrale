@@ -13,7 +13,7 @@ mod catalog;
 mod commands;
 mod composer;
 mod create;
-mod dialogs;
+pub(crate) mod dialogs;
 mod diff;
 mod export;
 mod files;
@@ -23,7 +23,7 @@ mod keys;
 mod machines;
 mod menu;
 mod models;
-mod palette;
+pub(crate) mod palette;
 pub(super) mod private_chat;
 mod providers;
 mod report;
@@ -112,7 +112,7 @@ impl Workspace {
             Event::SideInput(false) => self.close_side(),
             Event::Route => {
                 self.close_side();
-                forms::close();
+                forms::abandon();
                 dialogs::dismiss();
                 crate::terminal::close();
                 self.command.clear();
@@ -685,6 +685,9 @@ impl Render for Workspace {
             .text_size(px(15.))
             .text_color(color(INK))
             .bg(color(BACKGROUND));
+        if self.account.is_null() {
+            return root;
+        }
         if self.settings_open {
             self.web.hide_editor();
             self.web.transcript(&[]);
@@ -1218,9 +1221,6 @@ impl Render for Workspace {
 pub async fn start() {
     crate::appearance::current().apply();
     forms::mount();
-    let Some(account) = forms::account().await else {
-        return;
-    };
     gpui_kit::platform::web_init();
     gpui_kit::platform::single_threaded_web()
         .with_assets(ChatIcons)
@@ -1240,32 +1240,43 @@ pub async fn start() {
                 cx.new(|cx| {
                     let entity = cx.weak_entity();
                     let app = cx.to_async();
-                    let mut workspace = Workspace {
-                        account,
-                        ..Default::default()
-                    };
-                    workspace.web.connect(
-                        workspace.account["id"].as_str().unwrap_or_default(),
-                        Rc::new(move |event| {
-                            let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
-                                if let Err(e) = this.receive(event) {
-                                    this.error = Some(e.to_string())
-                                }
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let Some(account) = forms::account().await else {
+                            return;
+                        };
+                        let guard = entity.clone();
+                        let connection = app.clone();
+                        let _ = entity.update(
+                            &mut app.clone(),
+                            move |workspace: &mut Workspace, cx| {
+                                workspace.account = account;
+                                let id = workspace.account["id"].as_str().unwrap_or_default();
+                                workspace.web.connect(
+                                    id,
+                                    Rc::new(move |event| {
+                                        let _ = guard.update(
+                                            &mut connection.clone(),
+                                            |this: &mut Workspace, cx| {
+                                                if let Err(e) = this.receive(event) {
+                                                    this.error = Some(e.to_string())
+                                                }
+                                                cx.notify();
+                                            },
+                                        );
+                                    }),
+                                );
+                                let notify = workspace.web.notify.clone().unwrap();
+                                workspace.outbox = Outbox::open(id, move |event| {
+                                    let notify = notify.clone();
+                                    wasm_bindgen_futures::spawn_local(async move {
+                                        notify(Event::Delivery(event))
+                                    });
+                                });
                                 cx.notify();
-                            });
-                        }),
-                    );
-                    let notify = workspace.web.notify.clone().unwrap();
-                    workspace.outbox = Outbox::open(
-                        workspace.account["id"].as_str().unwrap_or_default(),
-                        move |event| {
-                            let notify = notify.clone();
-                            wasm_bindgen_futures::spawn_local(async move {
-                                notify(Event::Delivery(event))
-                            });
-                        },
-                    );
-                    workspace
+                            },
+                        );
+                    });
+                    Workspace::default()
                 })
             })
             .detach_and_log_err(cx);

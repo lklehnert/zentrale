@@ -308,10 +308,13 @@ impl Browser {
                     return;
                 }
                 let doc = window().document().unwrap();
-                if doc.get_element_by_id("palette-search").is_some() {
-                    crate::forms::close()
+                if doc
+                    .document_element()
+                    .is_some_and(|root| root.has_attribute("data-kit-palette"))
+                {
+                    crate::workspace::palette::dismiss()
                 } else if doc
-                    .query_selector("dialog[open],dialog[data-loading],html[data-kit-dialog]")
+                    .query_selector("dialog[open],#panel[data-loading],#panel:not([hidden]),html[data-kit-dialog]")
                     .ok()
                     .flatten()
                     .is_none()

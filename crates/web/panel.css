@@ -1,79 +1,51 @@
 #panel {
-  --panel-width: 32rem;
-  --panel-viewport-margin: 24px;
-  --panel-height: calc(100dvh - var(--panel-viewport-margin) * 2);
-  --panel-gutter: clamp(16px, 4vw, 24px);
   --panel-hover: color-mix(in srgb, var(--muted) 9%, var(--surface));
   --panel-selected: color-mix(in srgb, var(--primary) 9%, var(--surface));
   --panel-accent-edge: color-mix(in srgb, var(--primary) 45%, var(--border));
   --panel-danger: light-dark(#a32f28, #ffb1a7);
   --panel-success: light-dark(#086c50, #8ee3c2);
-  box-sizing: border-box;
-  width: min(var(--panel-width), calc(100% - var(--panel-viewport-margin) * 2));
-  max-width: none;
-  max-height: var(--panel-height);
-  margin: auto;
-  padding: 0;
-  overflow: hidden;
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
   color: var(--foreground, #212232);
-  background: var(--surface, #fff);
-  border: 1px solid var(--border, #e6e6ee);
-  border-radius: 16px;
-  box-shadow: 0 20px 70px #17142138;
-  color-scheme: light;
 }
-#panel:has(select[size], fieldset[data-page]) { --panel-width: 38rem; }
-#panel:has(.preview, .git-review, textarea[name="yaml"]) { --panel-width: 58rem; }
-#panel:has(.model-browser, .settings-overview, .usage-report) #fields {
-  min-height: min(33rem, calc(var(--panel-height) - 2px));
-}
-:is(#panel, #terminal)::backdrop { background: #11112073; }
-
-#panel #fields {
+#panel:not([data-positioned]) { visibility: hidden; }
+#panel-content {
+  position: fixed;
   display: flex;
-  min-height: 0;
-  max-height: calc(var(--panel-height) - 2px);
   flex-direction: column;
-  margin: 0;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: auto;
 }
-#panel .panel-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex: none;
-  padding: 12px var(--panel-gutter);
-  border-bottom: 1px solid var(--border);
+#panel #heading {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-#panel .panel-heading h1 {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 1.125rem;
-  font-weight: 650;
-  line-height: 1.35;
-}
-#panel #heading:focus { outline: none; }
-#panel #close-panel {
-  margin-inline-end: -6px;
-  flex: none;
-  width: 40px;
-  min-height: 40px;
+#panel :is(#close-panel, #apply, #dismiss, #previous) {
+  position: fixed;
+  min-height: 0;
   padding: 0;
+  border: 0;
+  color: transparent;
   background: transparent;
-  border-color: transparent;
-  color: var(--muted);
-  font-size: 1.5rem;
-  line-height: 1;
+  pointer-events: auto;
+}
+#panel :is(#close-panel, #apply, #dismiss, #previous):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--muted) 9%, transparent);
 }
 #panel #panel-body {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 16px var(--panel-gutter) 20px;
+  padding: 3px;
 }
-#panel #panel-body:has(#controls:empty) { display: none; }
 #panel #controls {
+  display: flow-root;
   min-width: 0;
   overflow-wrap: anywhere;
   line-height: 1.5;
@@ -81,6 +53,8 @@
 #panel #controls > :first-child { margin-block-start: 0; }
 #panel #controls > :last-child { margin-block-end: 0; }
 #panel #controls :where(h2, h3) { font-size: 0.95rem; font-weight: 650; }
+#terminal::backdrop { background: #11112073; }
+
 #panel p { white-space: pre-line; overflow-wrap: anywhere; }
 #panel #controls > p {
   margin-block: 0 14px;
@@ -146,45 +120,11 @@
 #panel button { min-height: 40px; }
 #panel button:not(:disabled):hover { background: var(--panel-hover); }
 :is(#panel, #terminal) button:disabled { opacity: 0.55; cursor: default; }
-#panel #apply {
-  color: var(--primary-foreground, #fff);
-  background: var(--primary, #5949cf);
-  border-color: var(--primary, #5949cf);
-  font-weight: 600;
-}
-#panel #apply:not(:disabled):hover { filter: brightness(0.94); }
-#panel #fields[aria-busy="true"] #apply::after {
-  content: "";
-  display: inline-block;
-  vertical-align: middle;
-  width: 0.85em;
-  height: 0.85em;
-  margin-inline-start: 0.6em;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
-  animation: panel-loading 0.7s linear infinite;
-}
-@keyframes panel-loading { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  #panel #fields[aria-busy="true"] #apply::after { animation: none; }
-}
-#panel #fields > footer {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px var(--panel-gutter);
-  border-top: 1px solid var(--border);
-}
-#panel #fields > footer:not(:has(> button:not([hidden]))) { display: none; }
-#panel footer #previous { margin-inline-end: auto; }
 #panel .panel-status {
   overflow: auto;
   max-height: 25dvh;
   flex: none;
-  padding: 0 var(--panel-gutter) 12px;
+  padding: 3px;
 }
 #panel .panel-status:not(:has(p:not(:empty))) { display: none; }
 #panel .panel-status p {
@@ -253,20 +193,6 @@
 }
 #panel article p { white-space: pre-wrap; user-select: text; margin-block: .65rem; }
 #panel article button + button { margin-inline-start: .5rem; }
-#panel button[role="switch"]::after {
-  content: "";
-  display: inline-block;
-  vertical-align: middle;
-  margin-inline-start: .6rem;
-  width: 1.65rem;
-  height: 1rem;
-  border-radius: 1rem;
-  background: radial-gradient(circle at .5rem, white .33rem, transparent .37rem) #63736f;
-  border: 1px solid #fff9;
-}
-#panel button[aria-checked="true"]::after {
-  background: radial-gradient(circle at 1.15rem, var(--primary) .33rem, transparent .37rem) var(--panel-selected);
-}
 #panel .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .875rem; }
 #panel select[size] { padding: .25rem; }
 #panel select[size] option { padding: .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -294,32 +220,9 @@
 #panel #advanced::after { content: " +"; }
 #panel #advanced[aria-expanded="true"]::after { content: " −"; }
 
-#panel[data-login] { position: relative; margin: clamp(1rem, 9vh, 6rem) auto; --panel-height: calc(100dvh - 140px); }
 #panel #controls[data-step="access"] > :is(p:last-of-type,button),
 #panel #controls[data-step="author"] > p:first-of-type { display: none; }
 #panel #controls[data-step] > p { font-size: .9rem; }
-
-@media (max-width: 600px) {
-  #panel {
-    --panel-viewport-margin: 12px;
-    --panel-gutter: 16px;
-  }
-  body:not(.login) #panel {
-    --panel-height: calc(100dvh - 16px);
-    width: 100%;
-    margin: auto 0 0;
-    border-radius: 16px 16px 0 0;
-  }
-  body:not(.login) #panel:has(.settings-overview, .model-browser, .usage-report) {
-    --panel-height: 100dvh;
-    border-radius: 0;
-  }
-  #panel:has(.settings-overview, .model-browser, .usage-report) #fields {
-    min-height: calc(var(--panel-height) - 2px);
-  }
-  #panel #fields > footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
-  #panel #fields > footer button { min-height: 44px; }
-}
 
 /* Shared account and model controls, inline or in a GPUI panel. */
 [data-provider-account] { min-width: 0; border: 1px solid #85968f50; border-radius: .85rem; padding: 1rem; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -400,42 +303,6 @@
 
 #panel textarea[name="yaml"] {height: min(26rem, 45dvh); min-width: 0; overflow: hidden; border: 1px solid #80968b66; border-radius: 6px;}
 #panel textarea[name="yaml"] {font:14px/1.5 monospace; overflow: auto;}
-
-#panel:has(#palette-search) { --panel-width: 38rem; }
-#panel:has(#palette-search) #fields > footer { display: none; }
-#panel label:has(> #palette-search) { margin: 0 0 12px; }
-#panel #palette-search { margin: 0; }
-#panel #results {
-  max-height: min(47dvh, 26rem);
-  margin-inline: -4px;
-  padding-inline: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-#panel #results strong {
-  display: block;
-  padding: 12px 10px 6px;
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-#panel #results button[role=option] {
-  display: flex;
-  text-align: start;
-  width: 100%;
-  align-items: center;
-  gap: 12px;
-  justify-content: space-between;
-  border-color: transparent;
-  background: transparent;
-}
-#results :is(span, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#results small { max-width: 38%; color: var(--muted); flex-shrink: 0; }
-#panel #results [role=option]:hover { background: var(--panel-hover); }
-#panel #results [role=option][data-focused] {
-  background: var(--panel-selected);
-  border-color: var(--panel-accent-edge);
-}
 
 .display-settings { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:12px; }
 .display-settings label {font-size:14px}

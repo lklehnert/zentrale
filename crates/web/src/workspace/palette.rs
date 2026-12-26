@@ -1,17 +1,27 @@
 //! Search the authorized directory, including conversations outside the sidebar.
 //! Search terms and results stay in this dialog, independent of chat drafts.
 use super::*;
-use forms::{Submitted, append, element, rows, text};
+use forms::{rows, text};
+use gpui_kit::component::{
+    WindowExt as _,
+    command::{Command, CommandItem, CommandState},
+    dialog::{DialogEntrance, DialogId},
+};
+use std::cell::{Cell, RefCell};
 use web_sys::{
-    HtmlButtonElement, HtmlInputElement, KeyboardEvent,
+    HtmlElement,
     js_sys::{JsString, RegExp},
 };
+
+thread_local! {
+    static ACTIVE: Cell<Option<DialogId>> = const { Cell::new(None) };
+    static TRIGGER: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+}
 
 struct Entry {
     target: String,
     title: String,
     hint: String,
-    group: &'static str,
     recent: bool,
     name: String,
     terms: String,
@@ -67,7 +77,6 @@ fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
             title: title.into(),
             target,
             hint: hint.into(),
-            group,
             recent,
             name,
             terms,
@@ -78,11 +87,7 @@ fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
         add(
             key.into(),
             text(action, "label"),
-            if key.starts_with('/') {
-                key
-            } else {
-                tr("Aktion")
-            },
+            if key.starts_with('/') { key } else { "" },
             tr("Aktionen"),
             true,
         );
@@ -112,172 +117,136 @@ fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
     list
 }
 
-fn input() -> HtmlInputElement {
-    element("palette-search").unchecked_into()
+fn closed() -> Option<HtmlElement> {
+    ACTIVE.set(None);
+    crate::watch::close();
+    let _ = overlay().remove_attribute("data-kit-palette");
+    TRIGGER.take()
 }
 
-fn active() -> Option<HtmlButtonElement> {
-    element("results")
-        .query_selector("[data-focused]")
-        .ok()
-        .flatten()
-        .map(JsCast::unchecked_into)
-}
-
-fn highlight(index: usize) {
-    let input = input();
-    if let Some(old) = active() {
-        old.remove_attribute("data-focused").unwrap();
-        old.set_attribute("aria-selected", "false").unwrap();
-    }
-    let id = format!("option-{index}");
-    let row = element(&id);
-    row.set_attribute("data-focused", "true").unwrap();
-    row.set_attribute("aria-selected", "true").unwrap();
-    input.set_attribute("aria-activedescendant", &id).unwrap();
-    let list = element("results");
-    let rect = row.get_bounding_client_rect();
-    let bounds = list.get_bounding_client_rect();
-    let shift = (rect.bottom() - bounds.bottom()).max(0.) + (rect.top() - bounds.top()).min(0.);
-    list.set_scroll_top(list.scroll_top() + shift.round() as i32);
-}
-
-fn render(entries: &[Entry]) {
-    let query = fold(&input().value());
-    let mut matches: Vec<_> = entries
-        .iter()
-        .filter_map(|row| row.rank(&query).map(|rank| (rank, row)))
-        .collect();
-    matches.sort_by_key(|(rank, _)| *rank);
-    let list = element("results");
-    list.set_text_content(None);
-    list.set_scroll_top(0);
-    let mut group = list.clone();
-    let mut last = "";
-    for (i, (_, row)) in matches.iter().enumerate() {
-        if query.is_empty() && row.group != last {
-            last = row.group;
-            group = append(&list, "div", "");
-            group.set_attribute("role", "group").unwrap();
-            group.set_attribute("aria-label", last).unwrap();
-            if entries.iter().any(|entry| entry.group != last) {
-                append(&group, "strong", last);
-            }
-        }
-        let button = Form::action(&group, "", &row.target);
-        button.set_id(&format!("option-{i}"));
-        button.set_tab_index(-1);
-        button.set_attribute("role", "option").unwrap();
-        button.set_attribute("aria-selected", "false").unwrap();
-        append(&button, "span", &row.title);
-        if !query.is_empty() || row.target.starts_with('/') {
-            append(&button, "small", &row.hint);
-        }
-    }
-    if matches.is_empty() {
-        let _ = input().remove_attribute("aria-activedescendant");
-        element("feedback").set_text_content(Some(tr("Keine Treffer")));
-    } else {
-        element("feedback").set_text_content(None);
-        highlight(0);
-    }
-}
-
-fn key(event: KeyboardEvent) {
-    if event.is_composing() {
-        return;
-    }
-    let key = event.key();
-    if !matches!(key.as_str(), "ArrowDown" | "ArrowUp" | "Enter") {
-        return;
-    }
-    event.prevent_default();
-    let Some(row) = active() else { return };
-    if key == "Enter" {
-        row.click();
-        return;
-    }
-    let n = element("results")
-        .query_selector_all("[role=option]")
+fn overlay() -> web_sys::Element {
+    crate::browser::window()
+        .document()
         .unwrap()
-        .length() as usize;
-    let i: usize = row.id()["option-".len()..].parse().unwrap();
-    highlight(if key == "ArrowDown" {
-        (i + 1) % n
-    } else {
-        (i + n - 1) % n
+        .document_element()
+        .unwrap()
+}
+
+pub(crate) fn dismiss() {
+    dialogs::in_window(|window, cx| {
+        if let Some(id) = ACTIVE.get() {
+            let trigger = closed();
+            window.close_dialog_by_id(id, cx);
+            dialogs::restore_focus(window, trigger);
+        }
     });
 }
 
-pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + 'static) {
-    let form = Form::new(
-        if include_chats {
-            tr("Befehlspalette")
-        } else {
-            tr("Aktionen")
-        },
-        tr("Öffnen"),
-        "",
-        json!({}),
-    )
-    .field(
-        "filter",
-        if include_chats {
-            tr("Aktionen und Unterhaltungen suchen")
-        } else {
-            tr("Suchen")
-        },
-        "blank",
-        "",
-    );
-    let search: HtmlInputElement = form.control("filter");
-    search.set_id("palette-search");
-    search.set_attribute("aria-controls", "results").unwrap();
-    search.set_attribute("aria-autocomplete", "list").unwrap();
-    let results = append(&form.controls, "div", "");
-    results.set_id("results");
-    results.set_attribute("role", "listbox").unwrap();
-    results.set_attribute("aria-label", tr("Befehle")).unwrap();
-    let handler = Closure::<dyn Fn(KeyboardEvent)>::new(key);
-    search.set_onkeydown(Some(handler.into_js_value().unchecked_ref()));
-    form.execute(
-        |_, action| {
-            let target = if action.is_empty() {
-                active().map(|b| b.value()).unwrap_or_default()
-            } else {
-                action
-            };
-            async move {
-                if target.is_empty() {
-                    return Err(tr("Keine Treffer").into());
-                }
-                Ok(Submitted::Finish(json!(target)))
+pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
+    let source = Rc::new(RefCell::new(entries(&Value::Null, &actions)));
+    let run: Rc<dyn Fn(String)> = Rc::new(run);
+    let scope = forms::generation();
+    dialogs::in_window(move |window, cx| {
+        if scope != forms::generation() || forms::is_open() || window.has_active_dialog(cx) {
+            return;
+        }
+        TRIGGER.set(
+            overlay()
+                .owner_document()
+                .and_then(|doc| doc.active_element())
+                .filter(|node| matches!(node.id().as_str(), "draft" | "side-draft"))
+                .map(JsCast::unchecked_into),
+        );
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let initial_focus = Cell::new(true);
+        let error = Rc::new(RefCell::new(String::new()));
+        let visible = source.clone();
+        let problem = error.clone();
+        let id = window.open_dialog(cx, move |dialog, window, cx| {
+            let query = fold(&state.read(cx).query(cx));
+            let list = visible.borrow();
+            let mut matches: Vec<_> = list
+                .iter()
+                .filter_map(|row| row.rank(&query).map(|rank| (rank, row)))
+                .collect();
+            matches.sort_by_key(|(rank, _)| *rank);
+            let targets: Vec<_> = matches.iter().map(|(_, row)| row.target.clone()).collect();
+            let run = run.clone();
+            let caption = tr("Aktionen und Unterhaltungen suchen");
+            let mut palette = Command::new(&state)
+                .filterable(false)
+                .bordered(false)
+                .placeholder(caption)
+                .aria_label(caption)
+                .max_h(px(
+                    (f32::from(window.viewport_size().height) * 0.6).min(460.)
+                ))
+                .empty(|_, _, _| tr("Keine Treffer"))
+                .on_query(|_, window, _| window.refresh())
+                .on_confirm(move |index, window, cx| {
+                    let Some(target) = targets.get(index.row).cloned() else {
+                        return;
+                    };
+                    let _ = closed();
+                    window.close_dialog(cx);
+                    wasm_bindgen_futures::spawn_local({
+                        let run = run.clone();
+                        async move { run(target) }
+                    });
+                });
+            for (_, row) in matches {
+                let (title, hint) = (row.title.clone(), row.hint.clone());
+                palette =
+                    palette.item(CommandItem::new().label(title.clone()).child(move |_, _| {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(div().min_w_0().flex_1().truncate().child(title.clone()))
+                            .when(!hint.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .max_w(px(160.))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(color(MUTED))
+                                        .child(hint.clone()),
+                                )
+                            })
+                    }));
             }
-        },
-        move |selected| {
-            let target = selected.as_str().unwrap_or_default();
-            run(target.into())
-        },
-    );
-    let update = move |data: &Value| {
-        let list = entries(data, &actions);
-        render(&list);
-        let refresh = Closure::<dyn Fn()>::new(move || render(&list));
-        input().set_oninput(Some(refresh.into_js_value().unchecked_ref()));
-    };
-    update(&Value::Null);
-    let _ = search.focus();
-    if !include_chats {
-        return;
-    }
-    element("feedback").set_text_content(Some(tr("Suche …")));
-    crate::watch::subscribe(
-        "conversationDirectory",
-        json!({}),
-        move |result| {
-            update(&result["data"]);
-            element("problem").set_text_content(result["errors"][0]["message"].as_str());
-        },
-        || {},
-    );
+            if initial_focus.replace(false) {
+                state.update(cx, |state, cx| state.focus(window, cx));
+            }
+            dialog
+                .title(tr("Befehlspalette"))
+                .width(px(620.))
+                .entrance(DialogEntrance::None)
+                .close_button(false)
+                .child(palette)
+                .when(!problem.borrow().is_empty(), |dialog| {
+                    dialog.child(
+                        div()
+                            .text_sm()
+                            .text_color(color(MUTED))
+                            .child(problem.borrow().clone()),
+                    )
+                })
+                .on_close(|_, window, _| dialogs::restore_focus(window, closed()))
+        });
+        ACTIVE.set(Some(id));
+        let _ = overlay().set_attribute("data-kit-palette", "");
+        crate::watch::subscribe(
+            "conversationDirectory",
+            json!({}),
+            move |result| {
+                *source.borrow_mut() = entries(&result["data"], &actions);
+                *error.borrow_mut() = text(&result["errors"][0], "message").into();
+                dialogs::in_window(|window, _| window.refresh());
+            },
+            || {},
+        );
+    });
 }

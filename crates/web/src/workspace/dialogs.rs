@@ -26,18 +26,21 @@ pub(super) fn install(window: &Window, cx: &App) {
         if e.key() == "Escape"
             && !e.is_composing()
             && !e.default_prevented()
-            && root.has_attribute(OPEN)
-            && !forms::panel().open()
+            && (root.has_attribute(OPEN) || forms::is_open())
         {
             e.prevent_default();
-            in_window(|window, cx| window.dispatch_action(Box::new(Cancel), cx));
+            if forms::is_open() {
+                forms::cancel();
+            } else {
+                in_window(|window, cx| window.dispatch_action(Box::new(Cancel), cx));
+            }
         }
     });
     let _ =
         browser.add_event_listener_with_callback("keydown", key.into_js_value().unchecked_ref());
 }
 
-fn in_window(run: impl FnOnce(&mut Window, &mut App) + 'static) {
+pub(crate) fn in_window(run: impl FnOnce(&mut Window, &mut App) + 'static) {
     wasm_bindgen_futures::spawn_local(async move {
         WINDOW.with(|state| {
             if let Some(window) = state.get() {
@@ -45,6 +48,18 @@ fn in_window(run: impl FnOnce(&mut Window, &mut App) + 'static) {
             }
         });
     });
+}
+
+pub(crate) fn restore_focus(window: &Window, target: Option<HtmlElement>) {
+    if let Some(target) = target {
+        window.on_next_frame(move |_, _| {
+            wasm_bindgen_futures::spawn_local(async move {
+                if !forms::is_open() && target.is_connected() {
+                    let _ = target.focus();
+                }
+            });
+        });
+    }
 }
 
 pub(super) fn sync(window: &mut Window, cx: &mut App) -> bool {
@@ -62,6 +77,7 @@ pub(super) fn sync(window: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(super) fn dismiss() {
+    super::palette::dismiss();
     in_window(|window, cx| {
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
@@ -73,7 +89,7 @@ pub(super) fn notice(title: &str, message: &str) {
     let (title, message) = (title.to_owned(), message.to_owned());
     let scope = forms::generation();
     in_window(move |window, cx| {
-        if scope != forms::generation() || forms::panel().open() {
+        if scope != forms::generation() || forms::is_open() {
             return;
         }
         let doc = crate::browser::window().document().unwrap();
@@ -106,15 +122,7 @@ pub(super) fn notice(title: &str, message: &str) {
                         ),
                     ),
                 )
-                .on_close(move |_, window, _| {
-                    if let Some(editor) = editor.clone() {
-                        window.on_next_frame(move |_, _| {
-                            wasm_bindgen_futures::spawn_local(async move {
-                                let _ = editor.focus();
-                            });
-                        });
-                    }
-                })
+                .on_close(move |_, window, _| restore_focus(window, editor.clone()))
         });
     });
 }

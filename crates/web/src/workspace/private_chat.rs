@@ -378,7 +378,7 @@ impl Workspace {
         if self.private.take().is_some() {
             crate::terminal::close();
             self.command.clear();
-            forms::close();
+            forms::abandon();
             dialogs::dismiss();
             self.web.transcript(&[]);
             self.web.editor("", false, false);

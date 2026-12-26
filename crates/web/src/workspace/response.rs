@@ -29,7 +29,7 @@ pub(super) fn install_copy(window: &Window, cx: &App) {
             .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
             .and_then(|target| {
                 target
-                    .closest("#draft, #side-draft, input, dialog, [contenteditable]")
+                    .closest("#draft, #side-draft, #panel, input, dialog, [contenteditable]")
                     .ok()
                     .flatten()
             })

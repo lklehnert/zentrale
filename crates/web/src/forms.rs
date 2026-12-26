@@ -1,26 +1,43 @@
-//! Native controls provide IME, autofill, keyboard navigation and a focus
-//! trap over the GPUI canvas. The Rust form owns its fields and action.
+//! Form values, validation and submissions for the shared Kit dialog.
 use crate::browser::{label, post, window};
 pub mod account;
 mod guide;
+mod kit;
 pub use guide::focus;
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlDialogElement, HtmlFormElement};
+use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlElement, HtmlFormElement};
 
 pub(crate) fn element(id: &str) -> Element {
     panel().query_selector(&format!("#{id}")).unwrap().unwrap()
 }
 
-pub(crate) fn panel() -> HtmlDialogElement {
+pub(crate) fn panel() -> HtmlElement {
     window()
         .document()
         .unwrap()
         .get_element_by_id("panel")
         .unwrap()
         .unchecked_into()
+}
+
+pub(crate) fn is_open() -> bool {
+    !panel().hidden()
+}
+
+pub(crate) fn set_result(value: &str) {
+    let _ = panel().set_attribute("data-result", value);
+}
+
+pub(crate) fn cancel() {
+    let _ = panel().dispatch_event(&Event::new("cancel").unwrap());
+}
+
+fn show() {
+    panel().set_hidden(false);
+    kit::show();
 }
 
 pub(crate) fn copy(row: &Element, title: &str, text: &str) {
@@ -53,10 +70,11 @@ pub(crate) fn copy(row: &Element, title: &str, text: &str) {
 
 pub fn mount() {
     // All dynamic labels and values go through DOM properties.
-    panel().set_return_value("");
+    set_result("");
     let _ = panel().remove_attribute("data-saved-id");
     panel().set_inner_html(include_str!("../panel.html"));
     element("dismiss").set_text_content(Some(label("Abbrechen")));
+    kit::mount();
 }
 
 pub use zentrale_transcript::dom::{append, rows, text};
@@ -69,11 +87,19 @@ pub fn generation() -> u64 {
     DISMISSED.get()
 }
 
+pub(crate) fn abandon() {
+    let _ = panel().remove_attribute("data-parent");
+    close();
+}
+
 pub fn close() {
     crate::watch::close();
     DISMISSED.set(DISMISSED.get().wrapping_add(1));
     let _ = panel().remove_attribute("data-loading");
-    panel().close();
+    let was_open = is_open();
+    panel().set_hidden(true);
+    let _ = panel().remove_attribute("data-positioned");
+    kit::hide();
     panel().set_oncancel(None);
     for id in ["dismiss", "close-panel", "previous"] {
         element(id)
@@ -91,6 +117,14 @@ pub fn close() {
     element("fields")
         .unchecked_into::<HtmlFormElement>()
         .set_onsubmit(None);
+    if was_open {
+        let scope = generation();
+        spawn_local(async move {
+            if scope == generation() && !is_open() {
+                let _ = panel().dispatch_event(&Event::new("close").unwrap());
+            }
+        });
+    }
 }
 
 // Keep the actual controls, including partial input and selection, while a
@@ -102,26 +136,30 @@ pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
     let outer = host.onclose();
     let nested = host.has_attribute("data-parent");
     let trigger = host.owner_document().and_then(|d| d.active_element());
-    let saved = host.return_value();
+    let saved = host.get_attribute("data-result").unwrap_or_default();
     parent.remove();
     host.set_attribute("data-parent", "").unwrap();
     mount();
     let restore = Closure::<dyn Fn()>::new(move || {
-        if !host.is_connected() || host.open() || host.has_attribute("data-loading") {
+        if !host.is_connected() || is_open() || host.has_attribute("data-loading") {
             return;
         }
-        let result = host.return_value();
+        if !host.has_attribute("data-parent") {
+            host.set_onclose(None);
+            return;
+        }
+        let result = host.get_attribute("data-result").unwrap_or_default();
         host.set_onclose(outer.as_ref());
         host.set_oncancel(cancel.as_ref());
         if !nested {
             host.remove_attribute("data-parent").unwrap();
         }
-        host.set_return_value(if result == "saved" { "saved" } else { &saved });
+        set_result(if result == "saved" { "saved" } else { &saved });
         host.set_text_content(None);
         host.append_child(&parent).unwrap();
-        let _ = host.show_modal();
+        show();
         if let Some(trigger) = &trigger {
-            let _ = trigger.unchecked_ref::<web_sys::HtmlElement>().focus();
+            kit::focus_on_layout(trigger.clone().unchecked_into());
         }
         resume(result);
     });
@@ -601,9 +639,13 @@ impl Form {
         submit_request: impl Fn(Value, String) -> F + 'static,
         done: impl Fn(Value) + 'static,
     ) {
-        let embedded = panel().has_attribute("data-login");
-        let login =
-            embedded || window().document().unwrap().body().unwrap().class_name() == "login";
+        let login = window()
+            .document()
+            .unwrap()
+            .body()
+            .unwrap()
+            .class_list()
+            .contains("login");
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         let view =
             self.query.is_empty() && self.action == label("Schließen") && self.dismiss.is_none();
@@ -668,6 +710,11 @@ impl Form {
                     return;
                 }
             };
+            let focus = panel()
+                .owner_document()
+                .and_then(|document| document.active_element())
+                .filter(|node| panel().contains(Some(node)))
+                .map(JsCast::unchecked_into::<HtmlElement>);
             let _ = self.controls.set_attribute("inert", "");
             let _ = element("fields").set_attribute("aria-busy", "true");
             for button in &buttons {
@@ -686,6 +733,11 @@ impl Form {
                 for button in buttons {
                     button.set_disabled(false);
                 }
+                if matches!(&reply, Ok(Submitted::Update(_) | Submitted::Status(_)))
+                    && let Some(focus) = focus.filter(|node| node.is_connected())
+                {
+                    let _ = focus.focus();
+                }
                 match reply {
                     Ok(Submitted::Update(update)) => update(),
                     Ok(Submitted::Status(message)) => {
@@ -693,7 +745,7 @@ impl Form {
                     }
                     Ok(Submitted::Finish(data)) => {
                         if mutation {
-                            panel().set_return_value("saved");
+                            set_result("saved");
                         }
                         close();
                         done(data)
@@ -712,11 +764,7 @@ impl Form {
         element("fields")
             .unchecked_into::<HtmlFormElement>()
             .set_onsubmit(Some(submit.into_js_value().unchecked_ref()));
-        if embedded {
-            panel().show();
-        } else {
-            let _ = panel().show_modal();
-        }
+        show();
     }
 }
 
@@ -792,7 +840,7 @@ pub fn load_result(
     let _ = panel().set_attribute("data-loading", "");
     spawn_local(async move {
         let result = post(query, args).await;
-        if scope != DISMISSED.get() || location != crate::browser::location() || panel().open() {
+        if scope != DISMISSED.get() || location != crate::browser::location() || is_open() {
             return;
         }
         let _ = panel().remove_attribute("data-loading");

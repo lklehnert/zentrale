@@ -81,7 +81,7 @@ fn release_on_close(viewer: impl 'static + Sized) {
     let resource = std::cell::Cell::new(Some(viewer));
     let release = Closure::<dyn Fn()>::new(move || {
         let panel = forms::panel();
-        if panel.open() {
+        if forms::is_open() {
             return;
         }
         resource.take();

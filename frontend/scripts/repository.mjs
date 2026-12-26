@@ -1,3 +1,4 @@
+import { chooseCommand } from "./command-palette.mjs";
 // Exercise the UI using the SSH worker fixture.
 import { chromium, expect } from "@playwright/test";
 
@@ -141,11 +142,7 @@ try {
   await command("/activity");
   await expect(page.locator(".preview.activity")).toContainText("git clone");
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Control+k");
-  const search = page.locator("#palette-search");
-  await expect(search).toBeFocused();
-  await search.fill("Arbeitsverzeichnisse");
-  await search.press("Enter");
+  await chooseCommand(page, "Arbeitsverzeichnisse");
   await expect(page.locator("#heading")).toHaveText("Worker (127.0.0.1)");
   await page.getByRole("button", { name: /64.0 KiB/ }).click();
   await expect(

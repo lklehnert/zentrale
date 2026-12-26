@@ -292,7 +292,7 @@ pub fn edit_identity(form: Form) {
                         Err(label("Speichern nicht bestätigt.").into())
                     }
                     Ok(_) => Ok(Submitted::Update(Box::new(move || {
-                        panel().set_return_value("saved");
+                        set_result("saved");
                         state.0.replace(input);
                         if current() == original {
                             state.show();

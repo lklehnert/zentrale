@@ -143,6 +143,6 @@ pub(super) fn draft(target: &Value, choice: &Value) {
                 text(&args,"level")
             };
             let selected=json!({"modelId":choice["id"], "providerId":choice["providerId"], "reasoningLevel":level});
-            forms::panel().set_return_value(&json!({"model":choice,"choice":selected}).to_string());
+            forms::set_result(&json!({"model":choice,"choice":selected}).to_string());
         });
 }

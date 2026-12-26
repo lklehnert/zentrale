@@ -1,3 +1,4 @@
+import { chooseCommand } from "./command-palette.mjs";
 import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -533,11 +534,7 @@ try {
   ]);
   expect(imported.conversation.messages[0].changes[0].path).toBe("draft.txt");
   expect(requests).toHaveLength(0);
-  await page.keyboard.press("Control+k");
-  const search = page.locator("#palette-search");
-  await expect(search).toBeFocused();
-  await search.fill("Neue Unterhaltung");
-  await search.press("Enter");
+  await chooseCommand(page, "Neue Unterhaltung");
   await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
   const id = page.url().split("/").at(-1);
   const requiresVpn = async () =>
@@ -797,11 +794,8 @@ try {
   expect(
     (await call("usageReport", { from: day(-400), to: day(1) })).ok(),
   ).toBe(false);
-  await page.keyboard.press("Control+k");
-  await expect(search).toBeFocused();
-  await search.fill("/usage");
-  await search.press("Enter");
-  const metrics = page.locator("dialog[open] dl");
+  await chooseCommand(page, "/usage");
+  const metrics = page.locator("#panel dl");
   await expect(metrics).toContainText("11 Tokens");
   await expect(metrics.locator("dd")).toHaveText([
     "1",
@@ -1078,10 +1072,7 @@ try {
   await page.setViewportSize({ width: 360, height: 640 });
   const regular = "Entwurf im regulären Chat";
   await draft.fill(regular);
-  await page.keyboard.press("Control+k");
-  await expect(search).toBeFocused();
-  await search.fill("Privater Chat");
-  await search.press("Enter");
+  await chooseCommand(page, "Privater Chat");
   await expect(page.getByLabel("Maschine oder Pool")).toHaveCount(0);
   await page.locator('[name="network"]').selectOption({ label: "Tor" });
   const modelChoice = page.locator('[name="choice"]');
@@ -1098,9 +1089,7 @@ try {
   await expect(draft).toHaveAttribute("autocomplete", "off");
   await expect(draft).toHaveValue("");
   await expect(draft).toBeVisible();
-  await page.keyboard.press("Control+k");
-  await search.fill("Datenschutz dieses Chats");
-  await search.press("Enter");
+  await chooseCommand(page, "Datenschutz dieses Chats");
   await expect(page.locator("#dialog-announcement")).toContainText(
     "30 Minuten",
   );
@@ -1612,10 +1601,7 @@ try {
     )
     .toBe(true);
   await expect(draft).toBeHidden();
-  await page.keyboard.press("Control+k");
-  await expect(search).toBeFocused();
-  await search.fill("In neuer Unterhaltung fortsetzen");
-  await search.press("Enter");
+  await chooseCommand(page, "In neuer Unterhaltung fortsetzen");
   const release = page.locator('select[name="choice"]');
   await expect(release).toBeVisible();
   expect(await release.locator("option").count()).toBe(2);
@@ -1871,21 +1857,21 @@ try {
     await setup.setViewportSize({ width: 1207, height: 712 });
     await openHome(setup);
     const url = setup.locator('[name="url"]');
-    await setup.keyboard.press("Control+k");
-    const settings = setup.locator("#palette-search");
-    await expect(settings).toBeFocused();
-    await settings.fill("Modellserver");
-    await settings.press("Enter");
+    await chooseCommand(setup, "Modellserver");
     await expect(url).toBeVisible();
     await setup.setViewportSize({ width: 390, height: 460 });
     const form = setup.getByRole("dialog", { name: "Modellserver" });
-    await setup.locator("#panel-body").evaluate((body) => {
-      body.scrollTop = body.scrollHeight;
-    });
-    await expect(form.getByRole("heading")).toBeInViewport();
-    await expect(
-      form.getByRole("button", { name: "Speichern" }),
-    ).toBeInViewport();
+    const scroll = form.locator("#panel-body");
+    const save = form.getByRole("button", { name: "Speichern" });
+    await expect(save).toBeInViewport();
+    const before = await save.boundingBox();
+    expect(
+      await scroll.evaluate((body) => {
+        body.scrollTop = body.scrollHeight;
+        return body.scrollTop;
+      }),
+    ).toBeGreaterThan(0);
+    expect(await save.boundingBox()).toEqual(before);
     await setup.setViewportSize({ width: 1207, height: 712 });
     await expect(setup.locator("#model-server-addresses option")).toHaveText([
       "Venice",
@@ -2547,10 +2533,7 @@ try {
     const ownerPage = await ownerContext.newPage();
     ownerPage.on("pageerror", (e) => errors.push(e.message));
     await openHome(ownerPage);
-    await ownerPage.keyboard.press("Control+k");
-    const directory = ownerPage.locator("#palette-search");
-    await directory.fill("Meine Anbieter");
-    await directory.press("Enter");
+    await chooseCommand(ownerPage, "Meine Anbieter");
     await ownerPage
       .getByRole("button", { name: "Anbieter hinzufügen" })
       .click();
