@@ -58,6 +58,23 @@ fn describe(choice: &Value, with_effort: bool) -> String {
     parts.join(" · ")
 }
 
+fn model_label(choice: &Value) -> String {
+    let id = text(choice, "modelId");
+    let title = choice["displayName"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(id);
+    let provider = choice["providerName"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| text(choice, "providerId"));
+    [title, provider, trust(text(choice, "providerKind"), id).0]
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 pub(super) fn metadata(model: &Value) {
     let title = format!(
         "{} · {}",
@@ -185,6 +202,7 @@ fn service_model(
 }
 
 pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, Value)>) -> Form {
+    let compact = form.controls.has_attribute("data-command-picker");
     let mut choices = Vec::new();
     if let Some((label, value)) = default {
         choices.push((label.to_owned(), value));
@@ -197,7 +215,9 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
     });
     for model in models {
         choices.push((
-            if single_provider.is_some() && text(model, "providerKind") != "venice" {
+            if compact {
+                model_label(model)
+            } else if single_provider.is_some() && text(model, "providerKind") != "venice" {
                 text(model, "modelId").to_owned()
             } else {
                 describe(model, false)
@@ -206,8 +226,10 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
         ));
     }
     let search = choices.len() > 6;
-    let form = form.select("choice", tr("Modell"), choices, &data["choice"]);
-    let form = if let Some(provider) = single_provider {
+    let form = form
+        .select("choice", tr("Modell"), choices, &data["choice"])
+        .picker_terms("choice", |model| text(model, "modelId"));
+    let form = if let Some(provider) = single_provider.filter(|_| !compact) {
         form.note(&format!(
             "{} · {}",
             text(provider, "providerName"),
@@ -240,7 +262,14 @@ fn picker(data: Value, target: Value, project: String) {
         } else if review {
             item["reasoningLevel"] = json!("low");
         }
-        options.push((describe(&item, review), item));
+        options.push((
+            if forms::inline() {
+                model_label(&item)
+            } else {
+                describe(&item, review)
+            },
+            item,
+        ));
     }
     for provider in rows(&data, "modelProviders") {
         if !presets.is_null() && provider["personal"] != true {
@@ -278,8 +307,9 @@ fn picker(data: Value, target: Value, project: String) {
         },
         "",
         json!({}),
-    );
-    {
+    )
+    .compact_picker(tr("Modelle suchen"));
+    if !forms::inline() {
         let heading = if review {
             tr("Aktives Prüfmodell")
         } else {
@@ -315,6 +345,7 @@ fn picker(data: Value, target: Value, project: String) {
         options,
         &selection,
     )
+    .picker_terms("source", |model| text(model, "modelId"))
     .searchable(
         "source",
         crate::appearance::variant("Modelle suchen", "Find models"),
@@ -410,7 +441,7 @@ fn choose_model(mut target: Value, choice: &Value) {
             SAVE,
             target.clone(),
         )
-        .note(&describe(choice, false))
+        .compact_picker(tr("Denkstufe suchen"))
         .effort("choice.reasoningLevel", tr("Stufe"), choice)
         .show(move |_| saved(&target));
         return;
@@ -431,7 +462,7 @@ fn choose_model(mut target: Value, choice: &Value) {
 
 fn thinking_form(query: &'static str, args: Value, choice: &Value) -> Form {
     Form::new(tr("Denkaufwand"), tr("Übernehmen"), query, args)
-        .note(&describe(choice, false))
+        .compact_picker(tr("Denkstufe suchen"))
         .effort("choice.reasoningLevel", tr("Stufe"), choice)
 }
 
@@ -442,7 +473,7 @@ impl Workspace {
             let send = private.control();
             let choice = json!({"reasoningLevels":session.levels,"reasoningLevel":session.effort});
             Form::new(tr("Denkaufwand"), tr("Übernehmen"), "", json!({}))
-                .note(&session.model)
+                .compact_picker(tr("Denkstufe suchen"))
                 .effort("effort", tr("Stufe"), &choice)
                 .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
             return;

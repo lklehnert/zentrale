@@ -137,9 +137,11 @@ impl<C: Catalog> Picker<C> {
             let mut items = catalog.items.borrow_mut();
             for row in rows {
                 let index = items.len();
-                append(&list, "option", &row.label)
-                    .set_attribute("value", &index.to_string())
-                    .unwrap();
+                let option = append(&list, "option", &row.label);
+                option.set_attribute("value", &index.to_string()).unwrap();
+                if row.selected {
+                    option.set_attribute("data-current", "").unwrap();
+                }
                 if index == 0 || (!more && row.selected) {
                     list.set_selected_index(index as i32);
                 }

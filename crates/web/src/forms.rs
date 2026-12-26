@@ -268,6 +268,7 @@ impl Form {
         let _ = element("fields").remove_attribute("aria-busy");
         let controls = element("controls");
         controls.set_text_content(None);
+        let _ = controls.remove_attribute("data-command-picker");
         let _ = controls.remove_attribute("data-editor");
         let _ = controls.remove_attribute("data-page");
         clear_feedback();
@@ -288,6 +289,29 @@ impl Form {
 
     pub fn prepare(mut self, prepare: impl Fn(&mut Value) -> Result<(), String> + 'static) -> Self {
         self.prepare = Some(Box::new(prepare));
+        self
+    }
+
+    pub(crate) fn compact_picker(self, placeholder: &str) -> Self {
+        if inline() {
+            self.controls
+                .set_attribute("data-command-picker", placeholder)
+                .unwrap();
+        }
+        self
+    }
+
+    pub(crate) fn picker_terms(self, name: &str, terms: impl Fn(&Value) -> &str) -> Self {
+        if self.controls.has_attribute("data-command-picker")
+            && let Some((_, _, values)) = self.fields.iter().find(|field| field.0 == name)
+        {
+            let select: web_sys::HtmlSelectElement = self.control(name);
+            for (index, value) in values.iter().enumerate() {
+                if let Some(option) = select.item(index as u32) {
+                    let _ = option.set_attribute("data-picker-terms", terms(value));
+                }
+            }
+        }
         self
     }
 
@@ -763,7 +787,7 @@ impl Form {
         let mutation = !self.query.is_empty();
         let button: HtmlButtonElement = element("apply").unchecked_into();
         button.set_disabled(false);
-        button.set_hidden(view);
+        button.set_hidden(view || element("controls").has_attribute("data-command-picker"));
         dismiss.set_disabled(false);
         button.set_text_content(Some(self.action));
         let buttons = [

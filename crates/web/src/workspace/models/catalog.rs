@@ -31,14 +31,18 @@ impl Catalog for Models {
         let items = rows
             .iter()
             .map(|entry| {
+                let compact = forms::inline();
                 let mut label = text(entry, "name").to_owned();
                 let id = text(entry, "id");
                 if label.is_empty() {
                     label = id.to_owned()
-                } else if label != id {
+                } else if label != id && !compact {
                     label.push_str(&format!(" · {id}"))
                 }
-                if let Some(window) = entry["contextWindow"].as_u64().filter(|n| *n > 0) {
+                if let Some(window) = entry["contextWindow"]
+                    .as_u64()
+                    .filter(|n| *n > 0 && !compact)
+                {
                     label.push_str(&format!(" · {window} Tokens"));
                 }
 
@@ -75,11 +79,15 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
         json!({}),
     );
     if sources.len() == 1 {
-        form = form.note(&format!(
-            "{} · {}",
-            text(first, "name"),
-            trust(text(first, "kind"), "").0
-        ));
+        form = if forms::inline() {
+            form.compact_picker(tr("Modelle suchen"))
+        } else {
+            form.note(&format!(
+                "{} · {}",
+                text(first, "name"),
+                trust(text(first, "kind"), "").0
+            ))
+        };
     } else {
         let options = sources.iter().map(|p| {
             (

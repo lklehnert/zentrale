@@ -416,7 +416,7 @@ impl Workspace {
                 return;
             }
             if self.start_model().is_empty() {
-                self.choose_home_model();
+                forms::command(|| self.choose_home_model());
                 return;
             }
             self.create_chat(text);
@@ -426,7 +426,7 @@ impl Workspace {
             && self.chat.can_write()
             && forms::text(&self.chat.conversation_models["main"], "modelId").is_empty()
         {
-            self.model("main");
+            forms::command(|| self.model("main"));
             return;
         }
         if let Some(id) = self.replying.clone() {
@@ -532,7 +532,8 @@ impl Workspace {
                 );
             }
             data["choice"] = models::reference(&current);
-            let form = Form::new(tr("Modell wählen"), tr("Übernehmen"), "", json!({}));
+            let form = Form::new(tr("Modell wählen"), tr("Übernehmen"), "", json!({}))
+                .compact_picker(tr("Modelle suchen"));
             models::select_released(form, &data, None).show(move |mut args| {
                 let mut choice = args["choice"].take();
                 if let Some(selected) = forms::rows(&data, "choices").iter().find(|m| {

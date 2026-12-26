@@ -635,15 +635,19 @@ try {
   const effort = page.getByRole("combobox", { name: "Stufe", exact: true });
   await command("/thinking");
   await expect(effort).toBeFocused();
+  await expect(effort).toHaveAttribute("placeholder", "Denkstufe suchen");
+  await expect(page.locator("#apply")).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
   const activeOption = page.locator(
     '#panel [role="option"][aria-selected="true"]',
   );
   await expect(activeOption).toHaveText("Provider-Standard");
+  await expect(activeOption).toHaveAttribute("aria-current", "true");
   await effort.fill("high");
   await expect(activeOption).toHaveText("high");
   await effort.press("ArrowDown");
   await expect(activeOption).toHaveText("xhigh");
+  await expect(activeOption).not.toHaveAttribute("aria-current", "true");
   await effort.press("ArrowUp");
   await expect(activeOption).toHaveText("high");
   await effort.press("Enter");
@@ -672,9 +676,11 @@ try {
     page.getByRole("region", { name: "Modelle der Unterhaltung" }),
   ).toBeVisible();
   await expect(effort).toHaveCount(0);
-  await page
-    .getByRole("combobox", { name: "Modell", exact: true })
-    .press("Enter");
+  await expect(
+    page.getByRole("combobox", { name: "Modell", exact: true }),
+  ).toHaveAttribute("placeholder", "Modelle suchen");
+  await expect(page.locator("#apply")).toBeHidden();
+  await page.locator('#panel [role="option"][aria-current="true"]').click();
   await expect(page.locator("#panel")).toBeHidden();
   await expect(effort).toHaveCount(0);
   await expect

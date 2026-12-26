@@ -74,6 +74,47 @@
   padding: 7px 9px;
   color: var(--muted);
 }
+#panel[data-inline]:has(#controls[data-command-picker]) #close-panel {
+  z-index: 1;
+}
+#panel[data-inline] #controls[data-command-picker] > label {
+  margin: 0 32px 3px 0;
+  font-size: 0;
+  line-height: 0;
+}
+#panel[data-inline] #controls[data-command-picker] > label:has(> input) {
+  border-bottom: 1px solid var(--border);
+}
+#panel[data-inline] #controls[data-command-picker] input[role="combobox"] {
+  min-height: 32px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  outline-offset: -2px;
+}
+#panel[data-inline] #controls[data-command-picker] .command-options {
+  border: 0;
+  padding: 0;
+}
+#panel[data-inline] #controls[data-command-picker] [role="option"] {
+  position: relative;
+  min-height: 32px;
+  padding: 5px 28px 5px 8px;
+}
+#panel[data-inline] #controls[data-command-picker] [aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 8px;
+  width: 9px;
+  height: 5px;
+  border: solid var(--primary);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-65%) rotate(-45deg);
+}
 #panel #controls {
   display: flow-root;
   min-width: 0;

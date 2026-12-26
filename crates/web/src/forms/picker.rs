@@ -30,12 +30,16 @@ pub(crate) fn attach(select: &HtmlSelectElement, search: Option<HtmlInputElement
     let field = select.parent_element().unwrap();
     let group = field.parent_element().unwrap();
     let local = search.is_none();
+    let placeholder = element("controls").get_attribute("data-command-picker");
     let query: HtmlInputElement = search.unwrap_or_else(|| {
         let input: HtmlInputElement = append(&field, "input", "").unchecked_into();
         input.set_type("search");
         input.set_autocomplete("off");
         input
     });
+    if let Some(placeholder) = &placeholder {
+        query.set_placeholder(placeholder);
+    }
     let list: HtmlElement = append(&group, "div", "").unchecked_into();
     group
         .insert_before(&list, field.next_sibling().as_ref())
@@ -82,6 +86,7 @@ pub(crate) fn attach(select: &HtmlSelectElement, search: Option<HtmlInputElement
         query,
         list,
         local,
+        compact: placeholder.is_some(),
     });
     let target = picker.query.clone();
     let state = picker.clone();
@@ -157,6 +162,7 @@ struct Picker {
     query: HtmlInputElement,
     list: HtmlElement,
     local: bool,
+    compact: bool,
 }
 
 impl Picker {
@@ -181,7 +187,11 @@ impl Picker {
                 continue;
             }
             let title = option.text_content().unwrap_or_default();
-            if !title.to_lowercase().contains(&filter) {
+            if !title.to_lowercase().contains(&filter)
+                && !option
+                    .get_attribute("data-picker-terms")
+                    .is_some_and(|terms| terms.to_lowercase().contains(&filter))
+            {
                 continue;
             }
             let row: HtmlButtonElement = append(&self.list, "button", &title).unchecked_into();
@@ -191,6 +201,11 @@ impl Picker {
             row.set_id(&format!("{}-{i}", self.list.id()));
             row.set_attribute("role", "option").unwrap();
             row.set_attribute("aria-selected", "false").unwrap();
+            if self.compact
+                && (option.has_attribute("selected") || option.has_attribute("data-current"))
+            {
+                row.set_attribute("aria-current", "true").unwrap();
+            }
             if current == i as i32 {
                 selected = Some(row.unchecked_into());
             }
@@ -230,11 +245,14 @@ impl Picker {
     }
 
     fn expand(&self, open: bool) {
+        if self.compact && !open {
+            return;
+        }
         self.list.set_hidden(!open);
         self.query
             .set_attribute("aria-expanded", if open { "true" } else { "false" })
             .unwrap();
-        if self.local {
+        if self.local && !self.compact {
             self.query.set_value("");
             let title = self
                 .select

@@ -237,17 +237,17 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
     use crate::browser::label;
     let theme = crate::appearance::current();
     let color = |tone| gpui_kit::rgb(theme.color(tone));
-    let title = element("heading").text_content().unwrap_or_default();
+    let compact = is_open() && element("controls").has_attribute("data-command-picker");
     div()
+        .relative()
         .flex()
         .flex_col()
         .flex_shrink_0()
         .border_1()
         .border_color(color(LINE))
-        .rounded_lg()
         .bg(color(SURFACE))
-        .p_3()
-        .gap_2()
+        .when(compact, |surface| surface.rounded_md().p_1())
+        .when(!compact, |surface| surface.rounded_lg().p_3().gap_2())
         .when(loading() && !is_open(), |surface| {
             surface.child(
                 div()
@@ -267,25 +267,36 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
         })
         .when(is_open(), |surface| {
             surface
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(action("close-panel")),
-                )
+                .when(!compact, |surface| {
+                    surface.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(element("heading").text_content().unwrap_or_default()),
+                            )
+                            .child(action("close-panel")),
+                    )
+                })
                 .child(body(
-                    px((width - 26.).max(40.)),
+                    px((width - if compact { 10. } else { 26. }).max(40.)),
                     px((viewport_height * 0.48).max(64.)),
                 ))
+                .when(compact, |surface| {
+                    surface.child(
+                        div()
+                            .absolute()
+                            .top(px(7.))
+                            .right(px(8.))
+                            .child(action("close-panel")),
+                    )
+                })
                 .when(
                     !control("previous").hidden() || !control("apply").hidden(),
                     |surface| {
