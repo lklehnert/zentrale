@@ -256,43 +256,13 @@ impl Activity {
     }
 }
 
-/// A chat transcript, tool result, imported goal or queued input cannot
-/// authorize a new transfer. Read the owner's active receipts newest first.
-pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
-    let batch = batch_rewrite::target(db)?;
-    let choice = models::selected(db, models::HUMANIZER)?;
-    if batch.is_none() && !choice["modelId"].is_string() {
-        return Ok(None);
-    }
-    let mut q = db.prepare(
-        "SELECT data->>'text' FROM work_queue
-        WHERE parent_id=? AND kind='agent_input' AND state='active' AND data->>'userId'=?
-        ORDER BY created_at DESC,rowid DESC",
-    )?;
-    for raw in q.query_map([text(a, "id"), text(a, "chatOwnerId")], |r| {
-        r.get::<_, String>(0)
-    })? {
-        let instruction = raw?;
+fn explicit_instruction(
+    inputs: impl IntoIterator<Item = rusqlite::Result<String>>,
+) -> Result<Option<String>> {
+    for input in inputs {
+        let instruction = input?;
         match humanizer::decide(&instruction, "prompt", "", "Permission refused") {
-            Decision::Allow => {
-                let mut review = models::current(db, a)?["approver"].take();
-                review["nativeEndpoint"] = a
-                    .get("approverEndpoint")
-                    .unwrap_or(&a["nativeEndpoint"])
-                    .clone();
-                models::available(db, &review)?;
-                return Ok(Some(Arc::new(Grant {
-                    batch,
-                    provider: text(&choice, "providerId").into(),
-                    destination: text(&choice, "nativeEndpoint").into(),
-                    review_provider: text(&review, "providerId").into(),
-                    review_destination: text(&review, "nativeEndpoint").into(),
-                    model: text(&choice, "modelId").into(),
-                    reviewer: text(&review, "modelId").into(),
-                    effort: text(&review, "reasoningLevel").into(),
-                    instruction,
-                })));
-            }
+            Decision::Allow => return Ok(Some(instruction)),
             Decision::Withhold => break,
             _ => (),
         }
@@ -300,9 +270,79 @@ pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
     Ok(None)
 }
 
+fn grant(
+    db: &Connection,
+    a: &Value,
+    latest: impl FnOnce() -> Result<Option<String>>,
+) -> Result<Option<Arc<Grant>>> {
+    let batch = batch_rewrite::target(db)?;
+    let choice = models::selected(db, models::HUMANIZER)?;
+    if batch.is_none() && !choice["modelId"].is_string() {
+        return Ok(None);
+    }
+    let Some(instruction) = latest()? else {
+        return Ok(None);
+    };
+    let mut review = models::current(db, a)?["approver"].take();
+    review["nativeEndpoint"] = a
+        .get("approverEndpoint")
+        .unwrap_or(&a["nativeEndpoint"])
+        .clone();
+    models::available(db, &review)?;
+    Ok(Some(Arc::new(Grant {
+        batch,
+        provider: text(&choice, "providerId").into(),
+        destination: text(&choice, "nativeEndpoint").into(),
+        review_provider: text(&review, "providerId").into(),
+        review_destination: text(&review, "nativeEndpoint").into(),
+        model: text(&choice, "modelId").into(),
+        reviewer: text(&review, "modelId").into(),
+        effort: text(&review, "reasoningLevel").into(),
+        instruction,
+    })))
+}
+
+/// Read only the owner's active receipts in reverse chronological order.
+pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
+    grant(db, a, || {
+        let mut q = db.prepare(
+            "SELECT data->>'text' FROM work_queue
+            WHERE parent_id=? AND kind='agent_input' AND state='active' AND data->>'userId'=?
+            ORDER BY created_at DESC,rowid DESC",
+        )?;
+        let inputs = q.query_map([text(a, "id"), text(a, "chatOwnerId")], |row| row.get(0))?;
+        explicit_instruction(inputs)
+    })
+}
+
+pub fn permitted_private(
+    db: &Connection,
+    endpoint: &endpoint::Endpoint,
+    model: &str,
+    active: impl IntoIterator<Item = String>,
+) -> Result<Option<Arc<Grant>>> {
+    // Keep approval on the same connection as the private conversation.
+    let model = json!({"providerId":endpoint.provider,"nativeEndpoint":endpoint.destination(),"modelId":model});
+    grant(db, &model, || {
+        explicit_instruction(active.into_iter().map(Ok))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn steering_can_replace_or_withdraw_humanizer_permission() {
+        let newest = |inputs: &[&str]| {
+            explicit_instruction(inputs.iter().map(|text| Ok((*text).to_owned()))).unwrap()
+        };
+        let allow = "Jetzt hau den Text durch den Humanizer!";
+        let withhold = "Jetzt ohne Humanizer.";
+        assert_eq!(newest(&[withhold, allow]), None);
+        assert_eq!(newest(&[allow, withhold]).as_deref(), Some(allow));
+        assert_eq!(newest(&["ja"]), None);
+    }
+
     fn parse(name: &str, args: Value, rewrite: bool) -> Option<Job> {
         Call::parse(
             Function {

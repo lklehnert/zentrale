@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import {
   mkdtempSync,
+  existsSync,
   rmSync,
   writeFileSync,
   readFileSync,
@@ -79,6 +80,7 @@ execFileSync(binary, ["-migrate-from", old, "-db", file]);
 expect(original.equals(readFileSync(old))).toBe(true);
 // Browser tests exercise the VM worker protocol without requiring KVM.
 const transport = join(work, "vm-worker-fixture");
+const workerLog = join(work, "workers");
 const shellArg = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 const goose = process.env.ZENTRALE_GOOSE_BINARY;
 if (!goose) throw Error("ZENTRALE_GOOSE_BINARY is required");
@@ -89,6 +91,7 @@ writeFileSync(
     "for command do :; done",
     'case "$command" in',
     '  *" sh serve "*)',
+    `    printf '%s\\n' "$$" >> ${shellArg(workerLog)}`,
     `    export ZENTRALE_SANDBOX=microvm ZENTRALE_GOOSE_BINARY=${shellArg(resolve(goose))}`,
     `    exec ${shellArg(resolve(binary))} -goose-worker-v1 ;;`,
     `  *" sh clear "*|*" sh usage "*) echo '{"bytes":0,"exists":false}' ;;`,
@@ -286,18 +289,41 @@ async function start(managed = false) {
     })
     .toBe(204);
 }
-const profiles = () =>
-  readdirSync("/dev/shm").filter((name) =>
-    name.startsWith("zentrale-goose-" + server.pid + "-"),
+const workerPids = () =>
+  existsSync(workerLog)
+    ? (readFileSync(workerLog, "utf8").match(/^[0-9]+$/gm) ?? [])
+    : [];
+const profiles = () => {
+  const started = new Set(workerPids());
+  return readdirSync("/dev/shm").filter((name) =>
+    started.has(/^zentrale-goose-([0-9]+)-[0-9a-f]{32}$/.exec(name)?.[1]),
   );
+};
+const workerAlive = (pid) => {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return (
+      stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z"
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+};
 async function stop() {
   if (server?.exitCode === null && server.signalCode === null) {
     server.kill();
     const [exit] = await once(server, "exit");
     expect(exit).toBe(0);
-    expect(profiles()).toEqual([]);
   }
+  await expect.poll(() => workerPids().filter(workerAlive)).toEqual([]);
+  // The protocol fixture shares the test host. A real guest's tmpfs is
+  // dropped with the VM so the controller has no profile directories to clean.
+  for (const profile of profiles())
+    rmSync(join("/dev/shm", profile), { recursive: true, force: true });
+  rmSync(workerLog, { force: true });
 }
+
 let browser;
 try {
   await start();

@@ -620,8 +620,14 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                         json!({"role":"system","content":policy}),
                         json!({"role":"user","content":content}),
                     ];
-                    let mut job =
-                        Completion::new(endpoint, model, level, messages, request.network, false);
+                    let mut job = Completion::new(
+                        endpoint,
+                        model,
+                        level,
+                        messages,
+                        request.network,
+                        request.private,
+                    );
                     job.owner = request.owner.clone();
                     job
                 };

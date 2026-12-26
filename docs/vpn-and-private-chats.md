@@ -36,6 +36,8 @@ without input discards them. Steering and cancellation apply immediately
 to the active request.
 Use `/web` to enable the same configured web search for this session. Its
 queries use the selected route. A new private session starts with search off.
+A message explicitly requesting the Humanizer enables it for that turn.
+The requested passages go to the configured Humanizer over the chat route.
 Use `/add-repo` to give the agent a Git URL for the session. For an SSH
 repository, manage access using the temporary public key shown by `/ssh`.
 

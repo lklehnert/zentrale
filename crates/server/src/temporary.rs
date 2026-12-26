@@ -355,7 +355,25 @@ impl Session {
         self.pending += 1;
         Ok(Action::Run)
     }
-    fn completion(&self, endpoint: Arc<endpoint::Endpoint>) -> Completion {
+    fn active_instructions(&self) -> impl Iterator<Item = &str> {
+        self.history
+            .iter()
+            .rev()
+            .take(self.pending)
+            .map(|item| text(item, "content"))
+    }
+
+    fn completion(&self, db: &Connection, endpoint: Arc<endpoint::Endpoint>) -> Result<Completion> {
+        let humanizer = if self.private {
+            tools::permitted_private(
+                db,
+                &endpoint,
+                &self.model,
+                self.active_instructions().map(str::to_owned),
+            )?
+        } else {
+            None
+        };
         let mut history = self.history.clone();
         for (index, part) in &self.files {
             let item = &mut history[*index];
@@ -370,12 +388,12 @@ impl Session {
             self.private,
         );
         if self.private {
-            request.enable_tools(None);
+            request.enable_tools(humanizer);
             if self.search {
                 request.enable_search();
             }
         }
-        request
+        Ok(request)
     }
     fn finish(&mut self, reply: Option<&str>) -> Value {
         self.files.clear();
@@ -528,7 +546,17 @@ impl Session {
                             }
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
-                            let mut request=self.completion(access.endpoint.clone());
+                            let selected = app.store().and_then(|store| {
+                                self.completion(&store.db, access.endpoint.clone())
+                            });
+                            let mut request = match selected {
+                                Ok(request) => request,
+                                Err(error) => {
+                                    self.finish(None);
+                                    send(socket, json!({"type":"error","error":error.message()}).to_string()).await?;
+                                    continue;
+                                }
+                            };
                             if let Some(machine) = &machine {
                                 let sources: Vec<_> = self.repos.as_array().into_iter().flatten()
                                     .map(|source| text(source, "url").to_owned()).collect();
@@ -673,7 +701,12 @@ mod tests {
             );
         }
         assert_eq!(chat.history.len(), 2);
+        assert_eq!(
+            chat.active_instructions().collect::<Vec<_>>(),
+            ["two", "one"]
+        );
         assert_eq!(chat.finish(Some("done"))["text"], "done");
+        assert_eq!(chat.active_instructions().count(), 0);
         assert_eq!(chat.history.len(), 3);
         assert!(
             matches!(chat.accept(json!({"type":"thinking","text":"low"})),Ok(Action::Answer(data)) if data["accepted"]==true)
