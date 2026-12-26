@@ -27,12 +27,6 @@ backend/remote/microvm/test_*.py
 !backend/remote/microvm/release.json
 !backend/remote/scripts/
 !backend/remote/scripts/terminal.py
-!backend/remote/scripts/editor.py
-!backend/vscode/
-!backend/vscode/release.json
-!backend/vscode/install-web.py
-!backend/vscode/workbench.html
-!backend/vscode/workbench.js
 !scripts/
 scripts/**
 !scripts/install-worker

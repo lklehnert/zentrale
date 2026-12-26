@@ -169,9 +169,7 @@ impl Activity {
             },
         )
     }
-    pub fn missing_file(name: &str) -> (Value, Self) {
-        let error =
-            "Cannot read this workspace file. Use a regular file up to 25 MiB without symlinks.";
+    pub fn delivery_error(name: &str, error: &str) -> (Value, Self) {
         let summary =
             json!({"name":DELIVER,"arguments":json!({"name":name}).to_string(),"content":error});
         (

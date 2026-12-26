@@ -247,8 +247,12 @@ one-time identifier, exact arguments and current permissions. Only declared
 tools are accepted. Goose acknowledges each result with a single-use receipt.
 The bridge supplies the original result to the next provider request. This
 keeps long results out of Goose's temporary files and excludes internal
-status messages from the conversation. Budget accounting, the Humanizer reviewer and retries
-stay with the same provider client. Side questions have no MCP extension.
+status messages from the conversation. If a VM disconnects during
+inference, Zentrale continues with the tool results it already has. A tool
+that needs the VM can open a fresh lease. When the connection drops during
+a command, the model receives an unknown outcome and can inspect the
+workspace. Budget accounting, the Humanizer reviewer and retries use the
+same provider client. Side questions have no MCP extension.
 
 Imported Codex state is retained solely for migration. It is never executed
 or loaded as a Goose profile.

@@ -78,12 +78,11 @@ impl Session {
         Ok(Self { worker })
     }
 
-    pub async fn closed(&mut self) -> Error {
+    pub async fn closed(&mut self) {
         // wait() closes the child's stdin. Watch the read side instead.
         if let Some(output) = self.worker.0.stdout.as_mut() {
             let _ = output.read_u8().await;
         }
-        OFFLINE.into()
     }
 
     pub async fn dispatch(&mut self, name: &str, arguments: &str) -> Result<()> {

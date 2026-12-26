@@ -55,7 +55,8 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.server.waiting.set()
             self.server.release.wait(timeout=20)
             self.server.ended.set()
-            return
+            if latest_input == "Wait for revocation":
+                return
         prompt = msg.get("content")
         tool = msg.get("tool_call_id")
         if prompt == "Read README":
@@ -418,6 +419,7 @@ esac
             self.assertFalse(profiles())
             # Disconnect the test worker while the provider is deliberately
             # silent. A pidfd targets only our own live fixture process.
+            before_interrupt = len(model.requests)
             self.api("submitInput", id="interrupt", agentId=plain, mode="steer", text="Worker interrupted")
             self.assertTrue(model.waiting.wait(timeout=12))
             fd = os.pidfd_open(int(marker.read_text()))
@@ -426,10 +428,15 @@ esac
                 signal.pidfd_send_signal(fd, signal.SIGTERM)
             finally:
                 os.close(fd)
-            wait_state("error")
-            self.assertFalse(profiles())
             model.release.set()
             self.assertTrue(model.ended.wait(timeout=5))
+            wait_state("idle", before_interrupt + 2)
+            self.assertEqual(len(model.requests), before_interrupt + 2)
+            self.assertEqual(
+                self.api("conversation", id=plain)["conversation"]["messages"][0]["content"],
+                "Shell completed",
+            )
+            self.assertFalse(profiles())
             model.waiting.clear()
             model.release.clear()
             self.api("submitInput", id="revoke", agentId=plain, mode="steer", text="Wait for revocation")

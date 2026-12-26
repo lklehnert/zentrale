@@ -558,13 +558,21 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     let mut agent: Option<goose::Session> = None;
     let mut used = std::collections::HashSet::new();
     loop {
-        let next = tokio::select! {
-            biased;
-            error = async {
-                if let Some(agent) = &mut agent { agent.closed().await }
-                else { std::future::pending().await }
-            } => return Err(error),
-            result = retry(app, &mut request, "chat", &mut notify, &mut record) => result?,
+        let next = {
+            let model = retry(app, &mut request, "chat", &mut notify, &mut record);
+            tokio::pin!(model);
+            tokio::select! {
+                _ = async {
+                    if let Some(worker) = &mut agent { worker.closed().await }
+                    else { std::future::pending().await }
+                } => {
+                    // This request already has the results of completed tools.
+                    // A VM lease ending here does not invalidate the response.
+                    agent = None;
+                    model.await?
+                },
+                result = &mut model => result?,
+            }
         };
         let Some(step) = next else {
             return Ok(None);
@@ -575,7 +583,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             }
             Step::Text(text) => {
                 if let Some(agent) = agent {
-                    agent.finish(&text).await?;
+                    let _ = agent.finish(&text).await;
                 }
                 return Ok(Some(text));
             }
@@ -585,6 +593,11 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !used.insert(f.id.clone()) {
             return Err("Das Modell hat eine Werkzeugkennung wiederverwendet.".into());
         }
+        if let Some(worker) = &mut agent
+            && worker.dispatch(&f.name, &f.arguments).await.is_err()
+        {
+            agent = None;
+        }
         if agent.is_none()
             && matches!(
                 call.job,
@@ -592,25 +605,40 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             )
         {
             in_use.store(true, std::sync::atomic::Ordering::Relaxed);
-            agent = Some(open_worker(app, &request, &mut notify).await?);
-        }
-        if let Some(agent) = &mut agent {
-            agent.dispatch(&f.name, &f.arguments).await?;
+            let mut worker = open_worker(app, &request, &mut notify).await?;
+            worker.dispatch(&f.name, &f.arguments).await?;
+            agent = Some(worker);
         }
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
             tools::Job::DeliverWorkspace(file) => {
-                match agent.as_mut().ok_or(Error::Internal)?.file().await? {
-                    Some(bytes) => tools::Activity::deliver(tools::delivery::File {
+                match agent.as_mut().ok_or(Error::Internal)?.file().await {
+                    Ok(Some(bytes)) => tools::Activity::deliver(tools::delivery::File {
                         name: file.name,
                         bytes,
                     }),
-                    None => tools::Activity::missing_file(&file.name),
+                    Ok(None) => tools::Activity::delivery_error(
+                        &file.name,
+                        "Cannot read this workspace file. Use a regular file up to 25 MiB without symlinks.",
+                    ),
+                    Err(_) => {
+                        agent = None;
+                        tools::Activity::delivery_error(
+                            &file.name,
+                            "The VM disconnected during the transfer. Try delivering the file again.",
+                        )
+                    }
                 }
             }
             tools::Job::Shell(command) => {
-                let output = agent.as_mut().ok_or(Error::Internal)?.execute().await?;
+                let output = match agent.as_mut().ok_or(Error::Internal)?.execute().await {
+                    Ok(output) => output,
+                    Err(_) => {
+                        agent = None;
+                        json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
+                    }
+                };
                 tools::Activity::shell(&command, output)
             }
             tools::Job::Search(query) => {
@@ -746,8 +774,10 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
-        if let Some(agent) = &mut agent {
-            agent.resume().await?;
+        if let Some(worker) = &mut agent
+            && worker.resume().await.is_err()
+        {
+            agent = None;
         }
         let messages = request.body["messages"]
             .as_array_mut()
