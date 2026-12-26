@@ -121,38 +121,3 @@ export async function mountEditor(
     if (document.activeElement === input) editor.focus();
   }
 }
-
-export async function panelEditor(
-  host: HTMLElement,
-  source: HTMLElement,
-  name: string,
-  locale: MonacoLocale,
-) {
-  const dialog = host.closest("dialog");
-  if (!dialog?.open) throw new Error("Editor host closed");
-  const life = new AbortController();
-  // Native close events are queued. The same dialog may already contain
-  // a new form when an earlier close arrives.
-  dialog.addEventListener(
-    "close",
-    () => {
-      if (!dialog.open || !host.isConnected) life.abort();
-    },
-    { signal: life.signal },
-  );
-  const input = source instanceof HTMLTextAreaElement ? source : undefined;
-  await mountEditor(
-    host,
-    {
-      name,
-      locale,
-      input,
-      language: input ? "yaml" : undefined,
-      line: Number(source.dataset.line) || undefined,
-      dark: document.documentElement.classList.contains("dark"),
-      text: input ? "" : (source.textContent ?? ""),
-    },
-    life.signal,
-  );
-  life.signal.throwIfAborted();
-}

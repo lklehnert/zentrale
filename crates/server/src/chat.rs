@@ -138,6 +138,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let id = text(args, "id");
     let query = request.query.as_str();
     let data = match query {
+        "machines" | "sshKeys" => targets::machines(db, user, args["personal"] == true)?,
         "usageSummary" => usage::summary(db, caller, id)?,
         "usageReport" => {
             admin(user)?;
@@ -263,6 +264,12 @@ pub fn write(
     let get = |key| text(&args, key);
     let mut wake = None;
     let data = match query.as_str() {
+        "generateSSHKey" | "trustHostKey" | "deleteSSHKey" | "renameSSHKey" => {
+            identity::manage(store, user, &query, &args)?
+        }
+        "saveMachine" | "savePool" | "deleteResource" => {
+            targets::configure(db, user, &query, &args)?
+        }
         "conversationKeys" => identity::keys(store, caller, get("id"), args["compatible"] == true)?,
         "setHumanizer" | "savePrivateChatSettings" => {
             admin(user)?;
@@ -429,11 +436,19 @@ pub fn write(
                             args["target"].as_str().ok_or("Unbekanntes Ziel")?,
                         )?;
                     } else {
+                        if args["remove"] != true {
+                            workspace::validate_url(get("url").trim())?;
+                        }
                         let list = zentrale_engine::access::repositories(&a["repositories"].to_string(),
                               get("url").trim(),args["remove"]==true,args["writable"]==true)
                               .ok_or("Eine gültige SSH- oder öffentliche HTTPS-Adresse angeben. Push erfordert SSH.")?;
                         a["repositories"] =
                             serde_json::from_str(&list).map_err(|_| Error::Internal)?;
+                        if args["remove"] != true
+                            && a["repositories"].as_array().is_some_and(|r| r.len() > 16)
+                        {
+                            return Err("Maximal 16 Git-Quellen pro Chat.".into());
+                        }
                     }
                 }
                 "renameAgent" => {
@@ -443,7 +458,7 @@ pub fn write(
                     a["chatNamed"] = true.into()
                 }
                 "setConversationVPN" => {
-                    if a["status"] == "running" {
+                    if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
                     a["requireVpn"] = args["required"]

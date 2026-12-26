@@ -63,3 +63,178 @@ pub fn select(db: &Connection, user: &Value, agent: &mut Value, target: &str) ->
     agent["preferredTarget"] = target.into();
     Ok(())
 }
+
+const UNKNOWN: &str = "Maschine oder Pool nicht verfügbar.";
+const BUSY: &str = "Das Ziel wird noch von einem Pool oder einer Unterhaltung verwendet.";
+pub fn scope(user: &Value, personal: bool) -> Result<&str> {
+    if personal {
+        return Ok(text(user, "id"));
+    }
+    if user["role"] == "admin" {
+        return Ok("");
+    }
+    Err(UNKNOWN.into())
+}
+
+pub fn machines(db: &Connection, user: &Value, personal: bool) -> Result<Value> {
+    let owner = scope(user, personal)?;
+    let mut list = identity::keyring(db, owner)?;
+    for (kind, key) in [("machine", "machines"), ("pool", "pools")] {
+        let entries = chat::rows(
+            db,
+            "SELECT data FROM targets WHERE kind=? AND coalesce(owner_id,'')=? ORDER BY data->>'name' COLLATE NOCASE",
+            [kind, owner],
+        )?;
+        list[key]=entries.iter().map(|m|chat::project(m,"id name ownerId host user port jumps jumpHostOnly workspaceRoot keyId properties gpuDevices singleUser containers sandbox microVMCommand memberIds")).collect();
+    }
+    Ok(list)
+}
+
+fn owned(db: &Connection, kind: &str, key: &str, user: &Value) -> Result<Value> {
+    let data: Value = db
+        .query_row(
+            "SELECT data FROM targets WHERE kind=? AND id=? AND parent_id=''",
+            [kind, key],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(UNKNOWN)?;
+    let owner = text(&data, "ownerId");
+    if scope(user, !owner.is_empty())? != owner {
+        return Err(UNKNOWN.into());
+    }
+    Ok(data)
+}
+
+fn referenced(db: &Connection, kind: &str, key: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(
+        SELECT 1 FROM conversations WHERE kind='agent' AND data->>'preferredTarget'=?1
+        UNION ALL SELECT 1 FROM conversation_defaults WHERE target=?1
+        UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.memberIds') m
+        WHERE ?2='machine' AND t.kind='pool' AND m.value=?3)",
+        params![format!("{kind}:{key}"), kind, key],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Result<Value> {
+    let input = &args["input"];
+    let deleting = op == "deleteResource";
+    let kind = match op {
+        "saveMachine" => "machine",
+        "savePool" => "pool",
+        "deleteResource" if matches!(text(args, "kind"), "machine" | "pool") => text(args, "kind"),
+        _ => return Err(UNKNOWN.into()),
+    };
+    let key = text(if deleting { args } else { input }, "id");
+    if !config::valid_id(key) {
+        return Err(UNKNOWN.into());
+    }
+    let tx = db.unchecked_transaction()?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM targets WHERE kind=? AND id=?)",
+        [kind, key],
+        |r| r.get(0),
+    )?;
+    let mut data = if exists {
+        owned(&tx, kind, key, user)?
+    } else {
+        json!({})
+    };
+    if exists && referenced(&tx, kind, key)? {
+        return Err(BUSY.into());
+    }
+    if deleting {
+        if !exists {
+            return Err(UNKNOWN.into());
+        }
+        tx.execute("DELETE FROM targets WHERE kind=? AND id=?", [kind, key])?;
+    } else {
+        let owner = text(input, "ownerId");
+        if scope(user, !owner.is_empty())? != owner || exists && text(&data, "ownerId") != owner {
+            return Err(UNKNOWN.into());
+        }
+        data["id"] = key.into();
+        data["name"] = config::display_name(text(input, "name"))
+            .ok_or("Ungültiger Name")?
+            .into();
+        data["ownerId"] = owner.into();
+        if kind == "machine" {
+            config::machine(input, true).map_err(|_| "Ungültige Maschine.")?;
+            workspace::validate_machine(input)?;
+            let ring = identity::keyring(&tx, owner)?;
+            if !ring["sshKeys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k["id"] == input["keyId"])
+            {
+                return Err("Ungültiger SSH-Schlüssel.".into());
+            }
+            data.as_object_mut().unwrap().extend(chat::project(input,"host user port keyId workspaceRoot jumpHostOnly jumps properties gpuDevices singleUser containers sandbox microVMCommand").as_object().unwrap().clone());
+        } else {
+            let ids = input["memberIds"]
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 128)
+                .ok_or("Bitte mindestens eine Maschine auswählen.")?;
+            let mut seen = std::collections::HashSet::new();
+            for member in ids {
+                let id = member.as_str().ok_or(UNKNOWN)?;
+                let m = owned(&tx, "machine", id, user)?;
+                if text(&m, "ownerId") != owner || m["jumpHostOnly"] == true || !seen.insert(id) {
+                    return Err(UNKNOWN.into());
+                }
+            }
+            data["memberIds"] = input["memberIds"].clone();
+        }
+        tx.execute("INSERT INTO targets(kind,id,data,created_at) VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",params![kind,key,data,timestamp(&tx)?])?;
+    }
+    tx.commit()?;
+    Ok(json!(true))
+}
+
+pub fn members(db: &Connection, kind: &str, key: &str) -> Result<Vec<Value>> {
+    let data: Value = db
+        .query_row(
+            "SELECT data FROM execution_targets WHERE kind=? AND id=?",
+            [kind, key],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(UNKNOWN)?;
+    if kind == "machine" {
+        return Ok(vec![data]);
+    }
+    if let Some(ids) = data["memberIds"].as_array() {
+        let machines = chat::rows(
+            db,
+            "SELECT t.data FROM json_each(?1) m JOIN execution_targets t ON t.id=m.value
+            WHERE t.kind='machine' AND coalesce(t.owner_id,'')=?2 ORDER BY m.key",
+            params![data["memberIds"], text(&data, "ownerId")],
+        )?;
+        if machines.len() != ids.len() || machines.is_empty() {
+            return Err(UNKNOWN.into());
+        }
+        return Ok(machines);
+    }
+    // Imported pools may contain inline peers. Never borrow another owner's key.
+    let mut peers = data["machines"]
+        .as_array()
+        .filter(|m| !m.is_empty())
+        .ok_or(UNKNOWN)?
+        .clone();
+    for peer in &mut peers {
+        if !peer.is_object() {
+            return Err(UNKNOWN.into());
+        }
+        peer["ownerId"] = data["ownerId"].clone();
+        peer["keyId"] = data["keyId"].clone();
+    }
+    Ok(peers)
+}
+
+pub fn probes(db: &Connection, user: &Value, kind: &str, key: &str) -> Result<Vec<Value>> {
+    owned(db, kind, key, user)?;
+    members(db, kind, key)
+}

@@ -14,6 +14,9 @@ use web_sys::{
 impl Workspace {
     pub(super) fn review(&mut self) {
         if let Some(a) = &self.chat.agent {
+            if a.project_id.is_empty() && !self.chat.imported {
+                return proposals(a.id.clone());
+            }
             open(
                 &a.id,
                 !a.project_id.is_empty() && self.chat.can_write(),
@@ -511,4 +514,60 @@ impl Review {
             self.notes.as_ref().map(|notes| notes.callback(patch)),
         );
     }
+}
+
+fn proposals(id: String) {
+    forms::load("repositoryChanges", json!({"id":id}), move |data| {
+        let changes = rows(&data, "repositoryChanges");
+        let title = tr("Git-Änderungen prüfen");
+        if changes.is_empty() {
+            return actions::inspect(title, tr("Es liegen keine Änderungsvorschläge vor."));
+        }
+        let review = move |change: Value| {
+            let writable = change["writable"] == true;
+            let mut form = if writable {
+                Form::new(
+                    title,
+                    tr("Auf neuen Branch pushen"),
+                    "publishRepositoryChange",
+                    json!({"id":id,"change":change["id"],"url":change["url"],"branch":change["branch"]}),
+                )
+            } else {
+                Form::new(title, tr("Schließen"), "", json!({}))
+                    .note(tr("Diese Quelle ist schreibgeschützt."))
+            };
+            form = form
+                .note(text(&change, "url"))
+                .note(text(&change, "branch"))
+                .note(text(&change, "base"));
+            // Retain every header, including mode changes and all affected paths.
+            append(&form.controls, "pre", text(&change, "patch")).set_class_name("patch");
+            if writable {
+                form.field("message", tr("Commit-Nachricht"), "text", "")
+                    .show(|reply| {
+                        let result = &reply["publishRepositoryChange"];
+                        actions::inspect(
+                            tr("Push abgeschlossen."),
+                            &format!("{} · {}", text(result, "branch"), text(result, "commit")),
+                        )
+                    })
+            } else {
+                form.save()
+            }
+        };
+        if changes.len() == 1 {
+            return review(changes[0].clone());
+        }
+        let options = changes.iter().map(|c| {
+            (
+                format!("{} · {}", text(c, "url"), text(c, "branch")),
+                c.clone(),
+            )
+        });
+        Form::new(title, tr("Weiter"), "", json!({})).choose(
+            tr("Änderungsvorschlag"),
+            options,
+            review,
+        )
+    });
 }

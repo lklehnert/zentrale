@@ -21,7 +21,10 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
     let find = |kind: &str| uses.iter().find(|u| u["kind"] == kind);
     let repo = find("repository");
     let pool = find("pool");
-    let algorithm = match text(key, "publicKey").split_whitespace().next() {
+    let algorithm = match text(key, "publicKey")
+        .split_whitespace()
+        .nth(usize::from(hosts))
+    {
         Some("ssh-mldsa44-ed25519") => "ML-DSA-44 + Ed25519",
         Some("ssh-ed25519") => "Ed25519",
         Some(a) if a.starts_with("ecdsa-") => "ECDSA",
@@ -29,7 +32,7 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
         None => "SSH",
     };
     let name = if hosts {
-        tr("Vertrauenswürdiger Host").to_string()
+        text(key, "name").to_owned()
     } else {
         [key]
             .into_iter()
@@ -184,7 +187,7 @@ fn public(key: &Value, personal: bool) -> Form {
 }
 
 pub(super) fn edit(action: &str, personal: bool, key: &Value) {
-    let args = json!({"id":key["id"]});
+    let args = json!({"id":key["id"],"personal":personal});
     let fp = text(key, "fingerprint");
     let remove = tr("Entfernen");
     match action {
@@ -197,6 +200,8 @@ pub(super) fn edit(action: &str, personal: bool, key: &Value) {
         .note(tr(
             "Vergleiche den Schlüssel vorher mit einer vertrauenswürdigen Quelle.",
         ))
+        .note("git.example.org ssh-ed25519 AAAA…")
+        .note("[git.example.org]:2222 ssh-ed25519 AAAA…")
         .multiline("publicKey", tr("Öffentlicher Host-Schlüssel"), "")
         .prepare(|v| trim(v, "publicKey")),
         "distrust" => Form::new(

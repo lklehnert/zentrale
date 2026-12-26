@@ -96,21 +96,39 @@ pub fn keys(store: &mut Store, owner: &str, agent: &str, compatible: bool) -> Re
         return Err(chat::GONE.into());
     }
     let mut load = |compat| {
-        let get = |store: &mut Store, bytes: &[u8]| {
-            store
-                .agent_key(agent, compat, bytes)
-                .map(|v| v.map(Zeroizing::new))
-                .map_err(|_| Error::Internal)
-        };
-        let secret = match get(store, &[])? {
-            Some(saved) => saved,
-            None if compat && !compatible => return Ok(String::new()),
-            None if lifecycle::imported(&a) => return Err(chat::GONE.into()),
-            None => get(store, &generate(compat)?)?.ok_or(chat::GONE)?,
+        let Some(secret) = secret(
+            store,
+            agent,
+            compat,
+            !lifecycle::imported(&a) && (!compat || compatible),
+        )?
+        else {
+            if compat && !compatible {
+                return Ok(String::new());
+            }
+            return Err(chat::GONE.into());
         };
         public(&secret, compat)
     };
     Ok(json!({"publicKey":load(false)?,"compatiblePublicKey":load(true)?,"canEdit":true}))
+}
+
+pub fn secret(
+    store: &mut Store,
+    agent: &str,
+    compatible: bool,
+    create: bool,
+) -> Result<Option<Secret>> {
+    let get = |store: &mut Store, bytes: &[u8]| {
+        store
+            .agent_key(agent, compatible, bytes)
+            .map(|v| v.map(Zeroizing::new))
+            .map_err(|_| Error::Internal)
+    };
+    match get(store, &[])? {
+        None if create => get(store, &generate(compatible)?),
+        other => Ok(other),
+    }
 }
 
 #[derive(Default)]
@@ -136,4 +154,164 @@ impl Temporary {
             .unwrap_or_default();
         Ok(json!({"type":"ssh","key":main,"compatiblePublicKey":other,"accepted":true}))
     }
+}
+
+const UNKNOWN: &str = "SSH-Schlüssel nicht verfügbar.";
+const MANAGED: &str = "native-ssh/";
+fn fingerprint(key: &str) -> Result<String> {
+    let out =
+        keygen(&["-l", "-f", "/dev/stdin"], format!("{key}\n").as_bytes()).map_err(|_| UNKNOWN)?;
+    Ok(std::str::from_utf8(&out)
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1))
+        .ok_or(UNKNOWN)?
+        .into())
+}
+
+pub fn keyring(db: &Connection, owner: &str) -> Result<Value> {
+    let keys=chat::rows(db,
+        "SELECT json_set(k.data,'$.canDelete',json(CASE WHEN EXISTS(
+           SELECT 1 FROM targets t WHERE t.kind='machine' AND t.data->>'keyId'=k.data->>'id')
+           THEN 'false' ELSE 'true' END), '$.usages',json((SELECT json_group_array(json_object(
+              'kind','machine','name',t.data->>'name')) FROM targets t WHERE t.kind='machine'
+              AND t.owner_id=k.owner_id AND t.data->>'keyId'=k.data->>'id')))
+         FROM targets k WHERE k.kind='ssh_key_name' AND k.id LIKE 'native-ssh/%' AND k.owner_id=? ORDER BY k.created_at",[owner])?;
+    let hosts = chat::rows(
+        db,
+        "SELECT data FROM targets WHERE kind='agent_ssh_host' AND id LIKE 'native-ssh/%' AND owner_id=? ORDER BY created_at",
+        [owner],
+    )?;
+    Ok(json!({"sshKeys":keys,"trustedKeys":hosts}))
+}
+
+pub fn manage(store: &mut Store, user: &Value, op: &str, args: &Value) -> Result<Value> {
+    let personal = args["personal"] == true;
+    let owner = targets::scope(user, personal)?;
+    if op == "trustHostKey" {
+        let raw = text(args, "publicKey").trim();
+        if raw.len() > 8192 || raw.chars().any(char::is_control) {
+            return Err(UNKNOWN.into());
+        }
+        let mut parts = raw.split_ascii_whitespace();
+        let host = parts.next().ok_or(UNKNOWN)?;
+        if !workspace::valid_alias(host) {
+            return Err("Host und öffentlichen Schlüssel im OpenSSH-Format eingeben.".into());
+        }
+        let algorithm = parts
+            .next()
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "ssh-ed25519"
+                        | "ssh-rsa"
+                        | "ssh-mldsa44-ed25519"
+                        | "ecdsa-sha2-nistp256"
+                        | "ecdsa-sha2-nistp384"
+                        | "ecdsa-sha2-nistp521"
+                )
+            })
+            .ok_or(UNKNOWN)?;
+        let key = format!("{} {}", algorithm, parts.next().ok_or(UNKNOWN)?);
+        let fp = fingerprint(&key)?;
+        let line = format!("{host} {key}");
+        let id = format!(
+            "{MANAGED}{}",
+            accounts::digest(&json!([owner, line]).to_string())
+        );
+        match text(args, "trust") {
+            "trust" => {
+                let data = json!({"name":host,"ownerId":owner,"publicKey":line,"fingerprint":fp});
+                store.db.execute("INSERT INTO targets(kind,id,data) VALUES ('agent_ssh_host',?,?) ON CONFLICT DO NOTHING",params![id,data])?;
+            }
+            "distrust" => {
+                store.db.execute(
+                    "DELETE FROM targets WHERE kind='agent_ssh_host' AND id=? AND owner_id=?",
+                    params![id, owner],
+                )?;
+            }
+            _ => return Err(UNKNOWN.into()),
+        }
+        return Ok(json!(true));
+    }
+    use zentrale_engine::storage::credentials::Resource;
+    let key_id = if op == "generateSSHKey" {
+        (u64::from_be_bytes(random()?) >> 12) + 1
+    } else {
+        args["id"].as_u64().ok_or(UNKNOWN)?
+    };
+    let name = format!("{MANAGED}{key_id}");
+    let created = timestamp(&store.db)?;
+    if op == "generateSSHKey" {
+        let compat = args["compatibility"] == true;
+        let secret = generate(compat)?;
+        let key = public(&secret, compat)?;
+        let meta = json!({"ownerId":owner,"id":key_id,"publicKey":key,"fingerprint":fingerprint(&key)?,"canDelete":true});
+        if store.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM targets WHERE kind='ssh_key_name' AND id=?)",
+            [&name],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::Internal);
+        }
+        store
+            .change(
+                &name,
+                Some(&secret),
+                Resource {
+                    kind: "ssh_key_name",
+                    id: &name,
+                    parent: "",
+                    data: &meta.to_string(),
+                    created: &created,
+                },
+            )
+            .map_err(|_| Error::Internal)?;
+        return Ok(meta);
+    }
+    let ring = keyring(&store.db, owner)?;
+    let key = ring["sshKeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["id"] == key_id)
+        .ok_or(UNKNOWN)?;
+    match op {
+        "deleteSSHKey" if key["canDelete"] == true => {
+            store
+                .change(
+                    &name,
+                    None,
+                    Resource {
+                        kind: "ssh_key_name",
+                        id: &name,
+                        parent: "",
+                        data: "",
+                        created: &created,
+                    },
+                )
+                .map_err(|_| Error::Internal)?;
+        }
+        "renameSSHKey" => {
+            let title = config::display_name(text(args, "name")).ok_or("Ungültiger Name")?;
+            store.db.execute("UPDATE targets SET data=json_set(data,'$.name',?) WHERE kind='ssh_key_name' AND id=? AND owner_id=?",params![title,name,owner])?;
+        }
+        _ => return Err(UNKNOWN.into()),
+    }
+    Ok(json!(true))
+}
+
+pub fn machine_key(store: &mut Store, owner: &str, key: u64) -> Result<Secret> {
+    let name = format!("{MANAGED}{key}");
+    if !store.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM targets WHERE owner_id=? AND kind='ssh_key_name' AND id=?)",
+        params![owner, name],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(UNKNOWN.into());
+    }
+    store
+        .read(&name)
+        .map_err(|_| Error::Internal)?
+        .map(Zeroizing::new)
+        .ok_or(UNKNOWN.into())
 }

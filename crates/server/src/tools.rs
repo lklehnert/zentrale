@@ -1,5 +1,5 @@
-//! Native tools operate on request data only. No shell, host path or
-//! provider-selected URL is accepted. Only a summary goes into the activity log.
+//! Models select declared operations. Source addresses and SSH destinations
+//! come from owner settings. Only a summary goes into the activity log.
 use super::*;
 use base64ct::{Base64, Encoding};
 use zentrale_engine::{
@@ -42,6 +42,7 @@ struct Batch {
 pub enum Job {
     Deliver(File),
     Rewrite(Vec<String>),
+    Repository(workspace::Query),
 }
 pub struct Call {
     pub function: Function,
@@ -57,6 +58,7 @@ impl Call {
             return None;
         }
         let job = match f.name.as_str() {
+            workspace::TOOL => Job::Repository(workspace::Query::parse(&f.arguments)?),
             DELIVER => {
                 let file: File = serde_json::from_str(&f.arguments).ok()?;
                 attachments::filename(&file.name)?;
@@ -88,9 +90,28 @@ impl Call {
 pub struct Activity {
     summary: Value,
     file: Option<File>,
+    proposal: Option<Value>,
 }
 
 impl Activity {
+    pub fn repository(q: workspace::Query, result: Result<Value>) -> (Value, Self) {
+        let mut output = result.unwrap_or_else(|e| json!({"error":e.message()}));
+        let proposal = output.as_object_mut().and_then(|v| v.remove("proposal"));
+        if proposal.is_some() {
+            output["status"] =
+                "Proposal ready for owner review with /diff. No push performed.".into()
+        }
+        let summary = json!({"name":workspace::TOOL,"arguments":json!(q).to_string(),
+           "content":output.get("error").or_else(||output.get("revision")),"network":true});
+        (
+            output,
+            Self {
+                summary,
+                file: None,
+                proposal,
+            },
+        )
+    }
     pub fn deliver(file: File) -> (Value, Self) {
         let output = json!({"name":file.name,"size":file.content.len()});
         let summary = json!({"name":DELIVER,"arguments":output.to_string(),"content":"delivered"});
@@ -99,6 +120,7 @@ impl Activity {
             Self {
                 summary,
                 file: Some(file),
+                proposal: None,
             },
         )
     }
@@ -110,6 +132,7 @@ impl Activity {
             Self {
                 summary,
                 file: None,
+                proposal: None,
             },
         )
     }
@@ -117,6 +140,16 @@ impl Activity {
         message["role"] = "tool".into();
         message["toolName"] = self.summary["name"].clone();
         message["activities"] = json!([self.summary]);
+        if let Some(mut change) = self.proposal {
+            let key = id()?;
+            change["agentId"] = agent.into();
+            change["messageId"] = message["id"].clone();
+            change["id"] = json!(key);
+            db.execute(
+                "INSERT INTO transcript(kind,id,parent_id,data) VALUES ('file_change',?,?,?)",
+                params![key, agent, change],
+            )?;
+        }
         if let Some(file) = self.file {
             let key = format!("delivered-{}", text(message, "id"));
             let meta = files::store(db, agent, &key, &file.name, file.content.as_bytes())?;
@@ -148,6 +181,7 @@ impl Activity {
         Self {
             summary,
             file: None,
+            proposal: None,
         }
     }
 }

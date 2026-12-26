@@ -176,6 +176,7 @@ pub struct Completion {
     owner: Option<String>,
     body: Value,
     humanizer: Option<Arc<tools::Grant>>,
+    workspace: Option<workspace::Grant>,
     vpn: bool,
     private: bool,
 }
@@ -192,6 +193,7 @@ impl Completion {
             vpn,
             private,
             humanizer: None,
+            workspace: None,
         }
     }
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
@@ -312,6 +314,10 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
     body.enable_tools(tools::permitted(&tx, &a)?);
+    body.workspace = workspace::Grant::resolve(&tx, &a)?;
+    if let Some(access) = &body.workspace {
+        access.declare(&mut body.body["tools"])
+    }
     status(&tx, agent, "running", "")?;
     tx.commit()?;
     app.changed.send_replace(());
@@ -338,6 +344,7 @@ async fn run(
     }
     let mut response = id()?;
     let humanizer = body.humanizer.clone();
+    let workspace = body.workspace.clone();
     let result = {
         let request = infer(
             app,
@@ -367,7 +374,12 @@ async fn run(
                 _=permissions.changed()=>{
                     let(app,agent)=(app.clone(),agent.to_owned());
                     let model=humanizer.clone();
-                    if let Err(cause)=blocking(move ||access(&app,&app.store()?.db,&agent,model.as_deref())).await {
+                    let grant=workspace.clone();
+                    if let Err(cause)=blocking(move ||{
+                        let store=app.store()?;
+                        if let Some(grant)=grant{grant.check(&store.db)?}
+                        access(&app,&store.db,&agent,model.as_deref())
+                    }).await {
                         break Err(cause)
                     }
                 }
@@ -498,6 +510,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
     let mut used = std::collections::HashSet::new();
+    let mut trees = std::collections::BTreeMap::new();
     loop {
         let Some(step) = retry(app, &mut request, "chat", &mut notify, &mut record).await? else {
             return Ok(None);
@@ -516,6 +529,12 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
+            tools::Job::Repository(q) => {
+                let grant = request.workspace.as_ref().ok_or(Error::Internal)?;
+                let result = grant.inspect(app, &mut trees, &q).await;
+                grant.check(&app.store()?.db)?;
+                tools::Activity::repository(q, result)
+            }
             tools::Job::Rewrite(texts) => {
                 let grant = request.humanizer.as_deref().ok_or(Error::Internal)?;
                 // No transcript, tool output, rewritten passages or private reasoning enter the review.

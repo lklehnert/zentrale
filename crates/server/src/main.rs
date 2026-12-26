@@ -13,6 +13,7 @@ mod tools;
 mod turns;
 mod usage;
 mod vpn;
+mod workspace;
 
 use axum::{
     Json, Router,
@@ -226,6 +227,55 @@ async fn api(
     if matches!(req.query.as_str(), "setup" | "login" | "logout") {
         return blocking(move || app.authenticate(peer.ip(), &token, req)).await;
     }
+    if matches!(req.query.as_str(), "testMachine" | "testPool") {
+        let pool = req.query == "testPool";
+        let peers = {
+            let store = app.store()?;
+            let user = app.require(&store.db, &headers)?;
+            targets::probes(
+                &store.db,
+                &user,
+                if pool { "pool" } else { "machine" },
+                text(&req.variables, "id"),
+            )?
+        };
+        let mut results = Vec::new();
+        for peer in peers {
+            results.push(workspace::probe(&app, &peer).await);
+        }
+        app.require(&app.store()?.db, &headers)?;
+        return Ok(Json(if pool {
+            json!({"testPool":{"machines":results}})
+        } else {
+            json!({"testMachine":results[0]})
+        })
+        .into_response());
+    }
+    if matches!(
+        req.query.as_str(),
+        "inspectRepository" | "repositoryChanges" | "publishRepositoryChange"
+    ) {
+        let grant = {
+            let store = app.store()?;
+            let user = app.require(&store.db, &headers)?;
+            let agent = chat::editable(&store.db, text(&user, "id"), text(&req.variables, "id"))?;
+            workspace::Grant::resolve(&store.db, &agent)?.ok_or(
+                "Keine Git-Quelle verfügbar. VPN-Chats benötigen eine geschützte Git-Verbindung.",
+            )?
+        };
+        if req.query == "repositoryChanges" {
+            return Ok(Json(grant.proposals(&app.store()?.db)?).into_response());
+        }
+        if req.query == "publishRepositoryChange" {
+            return Ok(Json(grant.publish(&app, &headers, &req.variables).await?).into_response());
+        }
+        let q = workspace::Query::parse(&req.variables["query"].to_string())
+            .ok_or("Ungültige Git-Anfrage.")?;
+        let result = grant.inspect(&app, &mut Default::default(), &q).await?;
+        let store = app.store()?;
+        app.require(&store.db, &headers)?;
+        return Ok(Json(json!({"inspectRepository":result})).into_response());
+    }
     let (data,job)=blocking({
         let app=app.clone();
         move ||{
@@ -238,7 +288,7 @@ async fn api(
             }
             let user=app.require(&store.db,&headers)?;
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
-            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants");
+            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
             let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
             if permissions{app.permissions.send_replace(());}
             app.changed.send_replace(());

@@ -9411,6 +9411,7 @@ dependencies = [
  "base64ct",
  "flate2",
  "getrandom 0.4.4",
+ "libc",
  "openidconnect",
  "rusqlite",
  "serde",

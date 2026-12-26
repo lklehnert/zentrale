@@ -31,7 +31,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sh .github/scripts/install-test-deps.sh ca-certificates git python3 openssh-client curl openssl fish
-          sh crates/server/build-keygen.sh /tmp/zentrale-keygen
+          sh crates/server/build-keygen.sh /tmp/zentrale-keygen /tmp/test-ssh
           sh crates/web/install-tools.sh
           rustup component add clippy rustfmt
           cd frontend && npm ci && npx playwright install --with-deps chromium
@@ -44,6 +44,10 @@ jobs:
       - run: make test
       - name: Import SQLite, start the Rust process and exercise GPUI with a local provider
         run: ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen make e2e
+      - name: Test SSH identities, Git snapshots, pool dispatch and reviewed pushes on loopback
+        run: |
+          useradd --create-home --shell /bin/sh fixture
+          runuser -u fixture -- env ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
   image:
     name: Single Rust container
     runs-on: ubuntu-24.04

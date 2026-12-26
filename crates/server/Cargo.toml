@@ -18,3 +18,4 @@ getrandom = "0.4"
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 flate2 = "1"
 base64ct = { version = "1.8", features = ["alloc"] }
+libc = "0.2"

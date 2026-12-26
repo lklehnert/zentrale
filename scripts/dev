@@ -180,7 +180,7 @@ def main():
             "--publish", f"{address}:8080", "--env", f"ZENTRALE_ORIGIN=http://{address}",
             *options, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ulimit=core=0:0",
             "--tmpfs", "/data:rw,mode=1777,noexec,nosuid,nodev,size=256m",
-            "--tmpfs", "/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m",
+            "--tmpfs", "/tmp:rw,mode=1777,noexec,nosuid,nodev,size=256m",
             "--entrypoint", "/bin/sh", IMAGE, "-ec", """
                 umask 077
                 cd /data

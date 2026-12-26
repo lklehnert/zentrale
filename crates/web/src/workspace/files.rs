@@ -1,7 +1,6 @@
 use super::*;
 mod pane;
 use crate::document::{Document, Widget};
-use wasm_bindgen_futures::spawn_local;
 use web_sys::{File, Url, UrlSearchParams};
 
 const ERROR: &str = "Die Vorschau ist nicht verfügbar. Du kannst die Datei herunterladen.";
@@ -240,46 +239,4 @@ impl Workspace {
             }
         }))
     }
-}
-
-#[wasm_bindgen(inline_js = r#"
-export async function code(host,source,name,locale){
-  await (await import("/code-editor.js")).panelEditor(host,source,name,locale);
-}
-"#)]
-extern "C" {
-    #[wasm_bindgen(catch)]
-    async fn code(
-        host: &web_sys::Element,
-        source: &web_sys::Element,
-        name: &str,
-        locale: &str,
-    ) -> Result<JsValue, JsValue>;
-}
-
-// The plain text remains available throughout loading and on failure.
-pub(super) fn yaml_editor(source: web_sys::Element) {
-    let host = forms::append(&forms::element("controls"), "div", "");
-    host.set_class_name("code-editor");
-    host.set_attribute("hidden", "").unwrap();
-    spawn_local(async move {
-        let result = code(
-            &host,
-            &source,
-            "YAML",
-            crate::appearance::current().locale(),
-        )
-        .await;
-        if !source.is_connected() {
-            return;
-        }
-        if result.is_err() {
-            host.remove();
-            forms::element("feedback").set_text_content(Some(tr("Der Code-Editor konnte nicht geladen werden. Du kannst YAML weiterhin als Text bearbeiten."))) ;
-            return;
-        }
-        let plain = source.parent_element().unwrap();
-        let _ = plain.set_attribute("hidden", "");
-        let _ = host.remove_attribute("hidden");
-    })
 }

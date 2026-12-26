@@ -57,10 +57,11 @@ COPY crates/server/build-keygen.sh /build-keygen.sh
 RUN sh /build-keygen.sh /ssh-keygen
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl iproute2 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
 RUN printf 'zentrale:x:10001:10001:Zentrale:/data:/usr/sbin/nologin\n' >> /etc/passwd
 COPY --from=keygen /ssh-keygen /usr/bin/ssh-keygen
+COPY --from=keygen /ssh-keygen.client /usr/bin/ssh
 COPY --from=keygen /ssh-keygen.LICENCE /usr/share/doc/openssh/LICENCE
 WORKDIR /app
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale

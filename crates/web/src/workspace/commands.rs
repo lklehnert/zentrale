@@ -73,6 +73,13 @@ impl Workspace {
             || agent.is_some_and(|a| a.project_id.is_empty()),
             |session| session.vm,
         ) {
+            if private.is_none() {
+                commands.push(Command(
+                    "/repo",
+                    tr("Git-Quelle durchsuchen"),
+                    Self::inspect_repository,
+                ));
+            }
             commands.extend([
                 Command(
                     "/add-repo",
@@ -355,7 +362,7 @@ impl Workspace {
                 &data["agent"]["preferredTarget"],
             )
             .note(tr(
-                "Die Auswahl speichert das Ziel. Sie startet noch keine Remote-Sitzung.",
+                "Bei Git-Abfragen erhält die ausgewählte Maschine eine Kopie des aktuellen Dateistands. Die SSH-Schlüssel bleiben auf dem Server.",
             ))
             .save();
         });

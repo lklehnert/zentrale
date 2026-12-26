@@ -20,7 +20,11 @@ a C toolchain for SQLite, Node 22.13 or later, Make, curl, gzip, OpenSSL and
 Python 3. The `/ssh` command and integration tests need ssh-keygen with
 ML-DSA support. Use `sh crates/server/build-keygen.sh /tmp/zentrale-keygen`
 and `export ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen` if the system version
-does not support it. The container builds this utility automatically.
+does not support it. Set `ZENTRALE_SSH=/tmp/zentrale-keygen.client` to use
+the matching client. The container includes both programs and Git. For
+the disposable loopback test, pass a second destination directory to the
+build script and set `ZENTRALE_TEST_SSHD` to the resulting sshd path when
+running `python3 -B scripts/test_repository.py` as an ordinary user.
 The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
@@ -178,9 +182,32 @@ the public keys. Regular chats keep their encrypted keys across restarts.
 Branches get independent identities. Expiry and deletion remove the stored
 keys. A private socket keeps its own keys in memory until it closes.
 Owners can add and remove sources with `/add-repo` and `/remove-repo`.
-Only SSH sources can request write access. The `/machine` picker stores a
-preference among personal and granted machines and pools. Neither selection
-starts a remote session or a checkout yet.
+Use `/repo` to list, search and read committed UTF-8 files. A regular
+chat with sources gets one repository tool. The model sees source numbers
+and names. Requested contents reach the model. Git is unavailable when
+VPN is required. Set `ZENTRALE_GIT_HOSTS` to override the comma-separated
+list of public HTTPS origins (github.com, gitlab.com, codeberg.org and
+bitbucket.org). HTTPS redirects are disabled.
+
+Before connecting over SSH, verify the host key independently and add
+its OpenSSH known_hosts line in the corresponding personal or global
+keyring. An operator can also supply a file via `ZENTRALE_KNOWN_HOSTS`.
+The host and port must match. The conversation key authenticates Git
+operations. Machines use separate encrypted keys from their owner's keyring.
+
+A turn uses a temporary shallow bare clone per requested source. With
+`/machine`, list, read and search send the committed tree to the selected
+SSH machine or a stable pool member. This requires a trusted account
+with Git and a POSIX shell. The temporary bare repository is removed on
+shell exit. A hard machine crash can leave files in its temporary directory.
+Keys stay local. The machine runs fixed Git queries only.
+
+The model can propose a unified text diff. Zentrale verifies it against
+a temporary Git index and keeps the resulting patch with the activity.
+The owner can use `/diff` to review it. Publishing requires an SSH source
+with write access, an unchanged base commit, and a commit message. Zentrale
+recreates the reviewed tree and pushes to a new `zentrale/` branch with a
+lease requiring that the branch does not exist.
 
 ## Coverage
 
@@ -203,8 +230,8 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, managed providers and TEE sessions, hosted GPU jobs, repository
-and remote machine operations, external services and provider billing still need
+Private VMs, managed providers and TEE sessions, hosted GPU jobs, remote
+Codex sessions, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

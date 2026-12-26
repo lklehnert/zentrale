@@ -64,6 +64,58 @@ impl Workspace {
             .filter(|a| a.project_id.is_empty() && self.chat.can_write())
             .map(|a| Target::Chat(a.id.clone()))
     }
+    pub(super) fn inspect_repository(&mut self) {
+        let Some(Target::Chat(id)) = self.git_target() else {
+            return;
+        };
+        load("repositories", json!({"id":id}), move |data| {
+            let sources = rows(&data["agent"], "repositories");
+            let title = tr("Git-Quelle durchsuchen");
+            if sources.is_empty() {
+                return actions::inspect(title, tr("Diese Unterhaltung hat keine Git-Quellen."));
+            }
+            let options = sources
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (text(r, "url").to_owned(), json!(i + 1)));
+            Form::new(
+                title,
+                tr("Öffnen"),
+                "inspectRepository",
+                json!({"id":id,"query":{}}),
+            )
+            .select("query.source", tr("Quelle"), options, &json!(1))
+            .select(
+                "query.operation",
+                tr("Aktion"),
+                settings::pick(&[
+                    (tr("Dateien auflisten"), "list"),
+                    (tr("Datei lesen"), "read"),
+                    (tr("Nach Text suchen"), "search"),
+                ]),
+                &json!("list"),
+            )
+            .field(
+                "query.path",
+                tr("Pfad zur Datei oder zum Ordner"),
+                "blank",
+                "",
+            )
+            .field("query.query", tr("Suchtext für die Textsuche"), "blank", "")
+            .show(move |d| {
+                let content = text(&d["inspectRepository"], "content");
+                let mut form = Form::new(title, tr("Schließen"), "", json!({}));
+                if content.is_empty() {
+                    form = form.note(tr("Keine Ergebnisse."))
+                } else {
+                    form = form.multiline("content", tr("Inhalt"), content);
+                    let field: web_sys::HtmlTextAreaElement = form.control("content");
+                    field.set_read_only(true);
+                }
+                form.save()
+            });
+        });
+    }
     pub(super) fn add_repository(&mut self) {
         if let Some(target) = self.git_target() {
             target.edit(None, "")
@@ -129,7 +181,8 @@ impl Target {
                 .field("url",tr("SSH-Adresse oder öffentliche HTTPS-Adresse"),"text",url)
                 .secondary(tr("Git-Konto durchsuchen"),move||target.clone().accounts())
                 .check("writable",tr("Push über SSH erlauben"),false)
-                .note(tr("Speichert die Adresse und die Berechtigung. Der automatische Checkout ist noch nicht verfügbar."))
+                .note(tr("Mit /diff kannst du Vorschläge prüfen und auf einen neuen Branch pushen."))
+                .note(tr("Der Agent kann eingecheckte Dateien lesen und an das Modell senden. Mit VPN ist der Git-Zugriff gesperrt."))
         };
         form.show(move|data|if let Self::Private(send)=&self{
             send(json!({"type":"repository","text":data["url"],"remove":data["remove"],"writable":data["writable"]}));
