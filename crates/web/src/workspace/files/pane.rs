@@ -4,7 +4,7 @@ use super::{Source, document_control};
 use crate::{
     appearance::{current, label as tr},
     browser::window,
-    document::{self, Document},
+    document,
     forms::{self, append},
     gaeb::GaebViewer,
     preview::{Preview, gaeb_root},
@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     AbortController, AbortSignal, Blob, Element, HtmlIFrameElement, HtmlImageElement, RequestInit,
-    RequestRedirect, Response, ScrollIntoViewOptions, ScrollLogicalPosition, Url, UrlSearchParams,
+    RequestRedirect, Response, Url, UrlSearchParams,
     js_sys::{Function, Uint8Array, encode_uri_component},
 };
 use zentrale_engine::attachments::workspace_limit;
@@ -47,22 +47,12 @@ impl Drop for FilePreview {
 
 struct Pane {
     host: Element,
-    document: Document,
     signal: AbortSignal,
     content: Rc<std::cell::RefCell<Resources>>,
 }
 
 impl Source {
-    pub(super) fn workspace(url: &str, kind: Preview) -> Self {
-        Self::Delivered(format!("{url}&preview={}", kind.request()))
-    }
-    pub(super) fn mount(
-        self,
-        host: Element,
-        name: &str,
-        kind: Preview,
-        document: Document,
-    ) -> FilePreview {
+    pub(super) fn mount(self, host: Element, name: &str, kind: Preview) -> FilePreview {
         host.set_text_content(None);
         host.class_list().add_1("file-content").unwrap();
         let status = append(&host, "div", "");
@@ -78,7 +68,6 @@ impl Source {
         };
         let pane = Pane {
             host,
-            document,
             signal: viewer.life.signal(),
             content: viewer.content.clone(),
         };
@@ -116,9 +105,6 @@ impl Source {
                 if !response.ok() {
                     return Err(match response.status() {
                         413 => LARGE,
-                        404 if url.starts_with("/workspace-file/") => {
-                            "Die Datei wurde im Projekt nicht gefunden."
-                        }
                         _ => ERROR,
                     });
                 }
@@ -260,17 +246,9 @@ impl Pane {
         if text.is_empty() {
             append(&self.host, "p", tr("Leere Datei."));
         } else if kind == Preview::Markdown && !private {
-            self.document.render(&self.host, &text, document_control);
+            document::render(&self.host, &text, document_control);
         } else {
-            let pre = append(&self.host, "pre", &text);
-            if let Some(line) = self.document.line {
-                document::plain_text(&pre, &text, line)
-            }
-        }
-        if let Ok(Some(mark)) = self.host.query_selector("[data-line]") {
-            let options = ScrollIntoViewOptions::new();
-            options.set_block(ScrollLogicalPosition::Center);
-            mark.scroll_into_view_with_scroll_into_view_options(&options);
+            append(&self.host, "pre", &text);
         }
         Ok(())
     }

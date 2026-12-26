@@ -110,7 +110,6 @@ fn referenced(db: &Connection, kind: &str, key: &str) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(
         SELECT 1 FROM conversations WHERE kind='agent' AND data->>'preferredTarget'=?1
-        UNION ALL SELECT 1 FROM conversation_defaults WHERE target=?1
         UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.memberIds') m
         WHERE ?2='machine' AND t.kind='pool' AND m.value=?3
         UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.jumps') j

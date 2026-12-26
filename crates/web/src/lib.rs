@@ -34,5 +34,3 @@ mod translation;
 mod watch;
 #[cfg(target_arch = "wasm32")]
 mod workspace;
-#[cfg(any(target_arch = "wasm32", test))]
-mod workspace_link;

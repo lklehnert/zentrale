@@ -27,7 +27,7 @@ build script and set `ZENTRALE_TEST_SSHD` to the resulting sshd path when
 running `python3 -B scripts/test_repository.py` as an ordinary user.
 The fixture exercises Git clone and push through the chat worker.
 Set `ZENTRALE_TEST_BROWSER=1` after `make e2e` to exercise the chat controls
-and editor on the same fixture.
+and VM terminal on the same fixture.
 The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
@@ -255,14 +255,14 @@ or loaded as a Goose profile.
 
 ## Model tools
 
-Regular and private chats use `deliver_file` for a single UTF-8 file or a
-ZIP containing up to 64 UTF-8 files. The model supplies a filename and
-either `content` or, for a ZIP, a `files` array of relative names and contents.
-The limit is 1 MiB of encoded arguments per call. Zentrale builds the archive
-in memory and rejects ambiguous paths, traversal and duplicate entries.
-The tool cannot read host files. The activity records the download name and
-byte count. Regular chats commit both the activity and the download before
-the next model request. Private chats send both directly to the tab.
+Regular and private chats use `deliver_file` to send a download. Supply
+a filename and a relative `path` to a regular file in the VM workspace.
+The worker accepts up to 25 MiB and rejects symlinks. Use the same release
+of the worker on each machine. For inline output, supply `content` or a ZIP
+with a `files` array of at most 64 relative names and UTF-8 contents. Inline
+arguments are limited to 1 MiB. The activity records the name and size.
+Regular chats commit both the activity and download before the next model
+request. Private chats send both directly to the tab.
 Side questions have no tools.
 
 Administrators can connect a [Smaug HTTP service](../deploy/humanizer/README.md)
@@ -351,15 +351,14 @@ attestation over the selected route. Private chats can enable search with `/web`
 ## Remote Goose
 
 Text replies, web search and Humanizer requests do not start a microVM.
-Shell commands, file delivery, a VM terminal and VS Code start one on
-demand. Use `/machine` to choose a machine or pool when a workspace is
+Shell commands, file delivery and a VM terminal start one on demand. Use `/machine` to choose a machine or pool when a workspace is
 needed. The server offers local placement when `ZENTRALE_VM_DATA` points
 to a writable VM cache and the server has the KVM and QEMU prerequisites.
 A private workspace is allocated in RAM on its first VM operation and
 released when the session closes.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
-Use a trusted account with SSH and the [KVM and QEMU prerequisites](sandbox-and-editor.md).
+Use a trusted account with SSH and the [KVM and QEMU prerequisites](vm-hosts.md).
 The remote administrator can see the current prompt, tool schemas, tool
 arguments and final answer. Provider credentials and the conversation
 database stay on the server.
@@ -423,13 +422,6 @@ separate Unix-socket forward for their network relay. Provider credentials
 stay with the server. **VM-Terminal** uses the same work directory and
 takes its own guest lease.
 
-**VS Code** opens the same chat workspace in a new tab. Zentrale serves the
-matched Workbench and opens a guest lease. The machine prepares a verified
-editor runtime in its own cache and mounts it read-only when needed. The
-prepared Fedora base stays compact. Workbench HTTP and WebSocket traffic
-use a private Unix stream and the user's Zentrale session. The editor
-releases its VM when closed or idle.
-
 **Verbindung testen** boots the guest and checks its tools. For NVIDIA
 it also runs a CUDA kernel and checks the result. The pool test checks
 each member's prerequisites without building the guest image on each
@@ -447,9 +439,9 @@ files, tool activities and changes in the authenticated offline export.
 
 The service checks for expired local conversations on startup and hourly.
 The default is 45 days since the most recent user input, with half the
-retention period as a grace period after unpinning. Pending work, pinned
-chats and imported conversations are excluded. Explicit
-deletion of busy local conversations requires confirmation.
+retention period as a grace period after unpinning. Pinned chats and
+imported conversations are excluded. Expiry also clears queued work.
+Explicit deletion of busy local conversations requires confirmation.
 
 A newly configured endpoint cannot automatically receive
 imported conversations. VPN-required requests fail closed without a

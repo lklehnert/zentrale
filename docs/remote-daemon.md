@@ -13,7 +13,7 @@ SSH bootstraps a small authenticated bridge to a private Unix socket under
 `/tmp/zentrale-daemon-<installation hash>`. A filesystem lock prevents duplicate
 daemons. When `/var/tmp` is on a separate filesystem, the daemon stores admission
 receipts and output in a private directory there. Existing daemons adopt this
-layout at their next start. Commands, process IO, VS Code connections and VM
+layout at their next start. Commands, process IO and VM
 terminals use that daemon. Connections share transports, while callers hold
 independent references.
 Closing a connection releases its reference; it does not terminate remote work.
@@ -32,7 +32,7 @@ for binary data. A shared daemon keeps its inherited priority and applies the
 The daemon remains alive for 15 minutes without authenticated contact from its
 Zentrale. During that interval, processes and upstream sockets survive SSH loss
 and a restart of the host running Zentrale. When Zentrale returns with its
-original database and credentials, running jobs and editors attach to their
+original database and credentials, running jobs attach to their
 original resource IDs. Browser terminals reconnect to the same shell and replay
 only unacknowledged input. Agent turns resume using their persisted histories.
 Reconnects happen in the transport layer and need no model request.
@@ -41,8 +41,7 @@ Every resource has an admission ID, daemon generation and command fingerprint.
 The daemon journals admission before executing a side effect. A repeated create
 with the same identity retrieves its existing status. Input uses byte offsets
 and content receipts; repeated identical input is acknowledged without writing
-it twice. Conflicting input is rejected. Outputs use byte cursors. A retained
-VS Code upstream socket is never replaced by silently replaying an HTTP request.
+it twice. Conflicting input is rejected. Outputs use byte cursors.
 
 An absent resource, expired lease or changed daemon generation produces an
 explicit error. Zentrale never launches the command again just to conceal that
@@ -82,7 +81,7 @@ The authenticated user resets project VMs from the project's three-dot menu.
 Agents cannot reset them, gain terminal-only sudo privileges or request host
 execution from a VM. Automatic sandbox selection requires the configured VM
 isolation and fails when it cannot provide it. See
-[Sandboxes, GPUs, and editor](sandbox-and-editor.md) for tooling and permissions.
+[VM host requirements](vm-hosts.md) for tooling and permissions.
 
 Disposable evaluation snapshots must receive a fresh installation identity and
 remove runtime attachments before starting an engine. The VM integration tests do this

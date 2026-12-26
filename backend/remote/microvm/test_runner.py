@@ -218,7 +218,11 @@ class MicroVMRunnerTests(unittest.TestCase):
             "memoryMode": "hotplug",
             "memoryMiB": 16384,
             "memorySocket": "/tmp/qmp.sock",
-            "editorPort": 12345,
+            "chatImage": True,
+            "network": True,
+            "gateway": {"mode": "vpn"},
+            "gatewayProxy": "/dev/shm/zentrale-test.sock",
+            "gatewayRelay": "/opt/zentrale/worker/microvm/network.py",
         }
         with (
             patch.object(runner, "qemu_binary", return_value="/usr/bin/qemu-system-x86_64"),

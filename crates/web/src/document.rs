@@ -1,27 +1,13 @@
 //! Render only the parser's structural vocabulary. Source HTML is text.
-//! The caller supplies code, formula and authorized file controls.
-use crate::{appearance::label, forms::append, workspace_link};
+//! The caller supplies code, formula and link controls.
+use crate::{appearance::label, forms::append};
 use wasm_bindgen::prelude::*;
 use web_sys::{Element, HtmlButtonElement};
 use zentrale_transcript::markup::tokens;
 
 type Tokens = std::vec::IntoIter<(&'static str, String, bool)>;
-pub type Location = (String, String, Option<u32>);
-
-#[derive(Default, serde::Deserialize)]
-#[serde(default)]
-pub struct Document {
-    pub group: String,
-    pub agent: String,
-    pub directory: String,
-    pub document: String,
-    pub line: Option<u32>,
-    pub math: bool,
-    pub preview: bool,
-}
-
 pub enum Widget<'a> {
-    Link(&'a str, Option<Location>, Element),
+    Link(&'a str, Element),
     Code(&'a str, String),
     Math(&'a str),
 }
@@ -31,31 +17,8 @@ fn text(parent: &Element, s: &str) {
     parent.append_child(&node).unwrap();
 }
 
-pub fn plain_text(host: &Element, content: &str, line: u32) {
-    let Some(n) = line.checked_sub(1) else { return };
-    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-    let start = if n == 0 {
-        0
-    } else {
-        let Some((at, _)) = normalized.match_indices('\n').nth(n as usize - 1) else {
-            return;
-        };
-        at + 1
-    };
-    let selected = normalized[start..].split('\n').next().unwrap();
-    host.set_text_content(Some(&normalized[..start]));
-    append(host, "mark", selected)
-        .set_attribute("data-line", &line.to_string())
-        .unwrap();
-    text(host, &normalized[start + selected.len()..]);
-}
-
-fn reference(parent: &Element, id: String, preview: bool) {
+fn reference(parent: &Element, id: String) {
     let sup = append(parent, "sup", "");
-    if preview {
-        sup.set_text_content(Some(&id));
-        return;
-    }
     let button: HtmlButtonElement = append(&sup, "button", &id).unchecked_into();
     button.set_type("button");
     let click = Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| {
@@ -76,7 +39,6 @@ fn reference(parent: &Element, id: String, preview: bool) {
 }
 
 struct Renderer<'a> {
-    scope: &'a Document,
     widget: &'a dyn Fn(&Element, Widget),
 }
 
@@ -85,52 +47,23 @@ impl Renderer<'_> {
         if !children.has_child_nodes() {
             children.set_text_content(Some(if image { label("Bild öffnen") } else { href }));
         }
-        if self.scope.preview || href.contains('\\') || href.chars().any(char::is_control) {
+        if href.contains('\\') || href.chars().any(char::is_control) {
             children.set_class_name("inactive-link");
             parent.append_child(&children).unwrap();
             return;
         }
-        let s = self.scope;
-        let file = workspace_link::location(href, &s.group, &s.agent, &s.directory, &s.document);
-        if image
-            && !s.document.is_empty()
-            && let Some((_, url, _)) = &file
-        {
-            let item = append(parent, "img", "");
-            item.set_attribute("loading", "lazy").unwrap();
-            item.set_attribute("decoding", "async").unwrap();
-            item.set_attribute("alt", &children.text_content().unwrap_or_default())
-                .unwrap();
-            item.set_attribute("src", &format!("{url}&preview=image"))
-                .unwrap();
-        } else {
-            (self.widget)(
-                &append(parent, "span", ""),
-                Widget::Link(href, file, children),
-            );
-        }
+        (self.widget)(&append(parent, "span", ""), Widget::Link(href, children));
     }
 
     fn body(&self, host: &Element, tokens: &mut Tokens, root: bool) {
-        while let Some((tag, value, marked)) = tokens.next() {
+        while let Some((tag, value, _)) = tokens.next() {
             if tag == "/" {
                 return;
             }
             if root && host.has_child_nodes() {
                 text(host, "\n")
             }
-            let mark;
-            let parent = if marked {
-                mark = append(host, "div", "");
-                mark.set_attribute(
-                    "data-line",
-                    &self.scope.line.unwrap_or_default().to_string(),
-                )
-                .unwrap();
-                &mark
-            } else {
-                host
-            };
+            let parent = host;
             let el = |tag| append(parent, tag, "");
             let nested = match tag {
                 "text" => {
@@ -160,7 +93,7 @@ impl Renderer<'_> {
                     continue;
                 }
                 "reference" => {
-                    reference(parent, value, self.scope.preview);
+                    reference(parent, value);
                     continue;
                 }
                 "math" => {
@@ -238,15 +171,9 @@ impl Renderer<'_> {
     }
 }
 
-impl Document {
-    pub fn render(&self, host: &Element, content: &str, widget: impl Fn(&Element, Widget)) {
-        host.set_text_content(None);
-        host.class_list().add_1("z-prose").unwrap();
-        let body = tokens(content, self.math, self.line.unwrap_or_default() as usize);
-        Renderer {
-            scope: self,
-            widget: &widget,
-        }
-        .body(host, &mut body.into_iter(), true)
-    }
+pub fn render(host: &Element, content: &str, widget: impl Fn(&Element, Widget)) {
+    host.set_text_content(None);
+    host.class_list().add_1("z-prose").unwrap();
+    let body = tokens(content, false, 0);
+    Renderer { widget: &widget }.body(host, &mut body.into_iter(), true)
 }

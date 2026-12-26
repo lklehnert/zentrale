@@ -286,7 +286,7 @@ fn prune(db: &Connection, after: &str) -> Result<(String, bool)> {
     )?;
     let mut changed = false;
     for entry in &candidates {
-        match remove(&tx, text(entry, "owner"), text(entry, "id"), false) {
+        match remove(&tx, text(entry, "owner"), text(entry, "id"), true) {
             Ok(()) => changed = true,
             Err(Error::Invalid(_)) => continue,
             Err(e) => return Err(e),
@@ -312,6 +312,7 @@ pub async fn maintenance(app: App) {
                 break;
             };
             if changed {
+                app.permissions.send_replace(());
                 app.changed.send_replace(());
             }
             if next.is_empty() {

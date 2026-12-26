@@ -1,8 +1,15 @@
-//! Model output only. Archive entries are inline text, never filesystem paths to read.
+//! Deliver inline model output or read a file in the leased guest.
 use flate2::{Compression, write::DeflateEncoder};
 use serde::Deserialize;
-use std::{collections::HashSet, io::Write};
+use std::{
+    collections::HashSet,
+    ffi::CString,
+    io::{Read, Write},
+    os::fd::{AsRawFd, FromRawFd},
+};
 use zentrale_engine::attachments;
+
+pub const LIMIT: usize = attachments::MAX_FILE as usize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +28,53 @@ enum Delivery {
 pub struct File {
     pub name: String,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceFile {
+    pub name: String,
+    path: String,
+}
+
+impl WorkspaceFile {
+    pub fn parse(arguments: &str) -> Option<Self> {
+        let mut file: Self = serde_json::from_str(arguments).ok()?;
+        if !valid(&file.name) {
+            return None;
+        }
+        file.path = attachments::chat_path(&file.path)?.to_owned();
+        Some(file)
+    }
+
+    pub fn read(&self) -> Option<Vec<u8>> {
+        // Worker startup sets the current directory to the guest's workspace.
+        // Walk from that open directory so symlink changes cannot redirect an
+        // earlier component, and use nonblocking open to reject FIFOs.
+        let mut file = std::fs::File::open(".").ok()?;
+        let mut components = self.path.split('/').peekable();
+        while let Some(component) = components.next() {
+            let component = CString::new(component).ok()?;
+            let mut flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+            if components.peek().is_some() {
+                flags |= libc::O_DIRECTORY;
+            }
+            // SAFETY: the name is a single NUL-terminated component, the
+            // parent is open and a successful call owns a fresh descriptor.
+            let fd = unsafe { libc::openat(file.as_raw_fd(), component.as_ptr(), flags) };
+            if fd < 0 {
+                return None;
+            }
+            file = unsafe { std::fs::File::from_raw_fd(fd) };
+        }
+        let info = file.metadata().ok()?;
+        if !info.is_file() || info.len() > LIMIT as u64 {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        file.take(LIMIT as u64 + 1).read_to_end(&mut bytes).ok()?;
+        (bytes.len() <= LIMIT).then_some(bytes)
+    }
 }
 
 fn valid(name: &str) -> bool {

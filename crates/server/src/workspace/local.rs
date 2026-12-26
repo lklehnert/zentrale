@@ -78,7 +78,7 @@ impl Local {
         app: &App,
         network: Network,
         identity: Option<goose::GuestIdentity>,
-        task: Task<'_>,
+        task: Task,
     ) -> Result<goose::Remote> {
         let route = app
             .turns
@@ -95,9 +95,6 @@ impl Local {
             command.arg(&ram.0);
         } else {
             command.arg("-");
-        }
-        if let Some(bootstrap) = task.bootstrap() {
-            command.arg(bootstrap);
         }
         if let Some(route) = &route {
             command.arg(&route.socket).arg(&route.argument);

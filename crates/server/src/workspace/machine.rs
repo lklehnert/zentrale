@@ -177,16 +177,12 @@ impl Machine {
         store: &mut Store,
         chat: &str,
         owner: &str,
-        task: Task<'_>,
+        task: Task,
         network: Option<GuestNetwork>,
     ) -> Result<Group> {
         let device = self.device.as_deref().ok_or(UNAVAILABLE)?;
         let mut command = guest_command(task.name(), &accounts::digest(chat), device);
         let mut forwards = Vec::new();
-        if let Task::Editor(bridge) = task {
-            command.push_str(&format!(" {}", quote(&bridge.prefix)));
-            forwards.push(("-L", bridge.forwarding()));
-        }
         if let Some(route) = &network {
             command.push_str(&format!(
                 " {} {}",

@@ -8,12 +8,10 @@ mod catalog;
 mod commands;
 mod create;
 mod diff;
-mod editor;
 mod export;
 mod files;
 mod git;
 mod goals;
-mod huggingface;
 mod keys;
 mod machines;
 mod menu;
@@ -861,13 +859,9 @@ impl Render for Workspace {
                     }
                 }
                 "assistant" if !m.content.is_empty() => {
-                    let blocks = m.formatted.get_or_init(|| {
-                        crate::markdown::parse_links(&m.content, |href| {
-                            let a = agent
-                                .filter(|_| writable && !m.streaming && self.private.is_none())?;
-                            crate::workspace_link::link(href, &a.project_id, &a.id)
-                        })
-                    });
+                    let blocks = m
+                        .formatted
+                        .get_or_init(|| crate::markdown::parse(&m.content));
                     row = row.child(response::answer(
                         blocks,
                         (!m.streaming).then_some(m.content.as_str()),
@@ -1268,17 +1262,6 @@ impl Render for Workspace {
 pub async fn start() {
     crate::appearance::current().apply();
     forms::mount();
-    let hash = location();
-    if let Some(target) = Editor::parse(&hash) {
-        if let Some(account) = forms::account().await {
-            editor::launch(target, account);
-        }
-        return;
-    }
-    if hash.starts_with("#/editor/") {
-        let _ = crate::browser::window().location().replace("/app/");
-        return;
-    }
     let Some(account) = forms::account().await else {
         return;
     };

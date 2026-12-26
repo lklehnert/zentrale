@@ -123,11 +123,6 @@ try {
   await shell.getByRole("button", { name: "Schließen" }).click();
   await expect(shell).toBeHidden();
 
-  await command("/editor");
-  await expect(
-    page.getByRole("link", { name: "VS Code in neuem Tab öffnen" }),
-  ).toHaveAttribute("href", "/#/editor/" + chat);
-  await page.keyboard.press("Escape");
   const api = async (query, variables) =>
     (
       await ctx.request.post("/api", {
@@ -135,20 +130,9 @@ try {
         data: { query, variables },
       })
     ).json();
-  const started = (await api("startEditor", { id: chat })).startEditor.session;
-  const version = started.url + "version";
-  const guest = await browser.newContext({ baseURL });
-  expect((await guest.request.get(version)).status()).toBe(401);
-  await guest.close();
-  await expect
-    .poll(async () => (await ctx.request.get(version)).text())
-    .toBe("editor transport fixture");
-  expect(
-    (await api("stopEditor", { id: chat, session: started.id })).stopEditor,
-  ).toBe(true);
-  await expect
-    .poll(async () => (await ctx.request.get(version)).ok())
-    .toBe(false);
+  expect((await ctx.request.get("/ide/" + chat + "/invalid/")).status()).toBe(
+    404,
+  );
   await command("/add-repo");
   await expect(
     page.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),

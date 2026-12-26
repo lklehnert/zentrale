@@ -7,9 +7,6 @@ use gpui_kit::{
 use web_sys::{HtmlAnchorElement, Url};
 
 fn open(url: &str) {
-    if url.starts_with("/workspace-file/") {
-        return files::open_workspace(url);
-    }
     let Ok(url) = Url::new(url) else { return };
     if !matches!(url.protocol().as_str(), "http:" | "https:")
         || !url.username().is_empty()

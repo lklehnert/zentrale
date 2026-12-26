@@ -1,7 +1,7 @@
 use super::*;
 mod pane;
-use crate::document::{Document, Widget};
-use web_sys::{File, Url, UrlSearchParams};
+use crate::document::Widget;
+use web_sys::{File, Url};
 
 const ERROR: &str = "Die Vorschau ist nicht verfügbar. Du kannst die Datei herunterladen.";
 
@@ -13,15 +13,7 @@ enum Source {
 
 impl Source {
     fn show(self, name: &str, kind: Preview) {
-        self.present(
-            name,
-            kind,
-            Form::new(name, tr("Schließen"), "", json!({})),
-            Document::default(),
-        )
-    }
-
-    fn present(self, name: &str, kind: Preview, panel: Form, document: Document) {
+        let panel = Form::new(name, tr("Schließen"), "", json!({}));
         if let Preview::Office(editor) = kind {
             let source = match self {
                 Self::Delivered(path) => path.into(),
@@ -73,7 +65,7 @@ impl Source {
                 forms::close();
             }
         } else {
-            release_on_close(self.mount(panel.preview("div"), name, kind, document));
+            release_on_close(self.mount(panel.preview("div"), name, kind));
         }
     }
 }
@@ -106,21 +98,10 @@ fn document_control(target: &web_sys::Element, widget: Widget) {
             }
         }
         Widget::Math(expression) => target.set_text_content(Some(expression)),
-        Widget::Link(href, location, children) => {
+        Widget::Link(href, children) => {
             let link = forms::append(target, "a", "");
             link.append_child(&children).unwrap();
-            if let Some((_, mut url, line)) = location {
-                if let Some(n) = line {
-                    url.push_str(&format!("#L{n}"))
-                }
-                link.set_attribute("href", &url).unwrap();
-                let click = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
-                    event.prevent_default();
-                    forms::child(|| open_workspace(&url), |_| {});
-                });
-                link.unchecked_into::<web_sys::HtmlElement>()
-                    .set_onclick(Some(click.into_js_value().unchecked_ref()));
-            } else if let Ok(url) = Url::new(href)
+            if let Ok(url) = Url::new(href)
                 && matches!(url.protocol().as_str(), "https:" | "http:")
                 && url.username().is_empty()
                 && url.password().is_empty()
@@ -133,78 +114,7 @@ fn document_control(target: &web_sys::Element, widget: Widget) {
     }
 }
 
-pub(super) fn open_workspace(target: &str) {
-    let (url, line) = target
-        .split_once("#L")
-        .map_or((target, None), |(url, n)| (url, n.parse().ok()));
-    let Some((route, query)) = url
-        .strip_prefix("/workspace-file/")
-        .and_then(|route| route.split_once('?'))
-    else {
-        return;
-    };
-    let Ok(query) = UrlSearchParams::new_with_str(query) else {
-        return;
-    };
-    let Some(path) = query.get("path") else {
-        return;
-    };
-    let (group, agent) = if let Some(id) = route.strip_prefix("chat/") {
-        (String::new(), id.to_owned())
-    } else {
-        (route.to_owned(), query.get("agent").unwrap_or_default())
-    };
-    let document = Document {
-        group,
-        agent,
-        document: path.clone(),
-        line,
-        ..Document::default()
-    };
-    let name = path.rsplit('/').next().unwrap_or(&path);
-    let panel = Form::new(name, tr("Schließen"), "", json!({})).link(tr("Herunterladen"), url);
-    let Some(kind) = Preview::workspace(name) else {
-        return panel.save();
-    };
-    Source::workspace(url, kind).present(name, kind, panel, document);
-}
-
 impl Workspace {
-    pub(super) fn workspace_file(&mut self) {
-        let Some(a) = self
-            .chat
-            .agent
-            .as_ref()
-            .filter(|_| self.chat.can_write() && self.private.is_none())
-        else {
-            return;
-        };
-        Form::new(
-            tr("Datei öffnen"),
-            tr("Öffnen"),
-            "",
-            json!({"group":a.project_id,"agent":a.id}),
-        )
-        .field("path", tr("Pfad im Arbeitsverzeichnis"), "text", "")
-        .prepare(|v| {
-            let url = crate::workspace_link::manual(
-                v["group"].as_str().unwrap_or_default(),
-                v["agent"].as_str().unwrap_or_default(),
-                v["path"].as_str().unwrap_or_default(),
-            )
-            .ok_or(tr(
-                "Gib einen Pfad im Arbeitsverzeichnis dieser Unterhaltung ein.",
-            ))?;
-            v["url"] = url.into();
-            Ok(())
-        })
-        .show(|v| {
-            if let Some(url) = v["url"].as_str() {
-                open_workspace(url)
-            }
-        })
-    }
-
     pub(super) fn preview_file(&self, owner: &str, id: &str, name: &str, kind: Preview) {
         let source = match &self.private {
             Some(chat) if chat.owner == owner => {

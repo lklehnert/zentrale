@@ -157,7 +157,7 @@ does not cache chats, attachments, workspace files or other private data.
    `/add-repo` to attach repositories. Grant only the access this task requires.
 
 The SSH host needs a POSIX shell and Python 3; Git is needed for repositories.
-Managed Fedora VMs have additional [host requirements](sandbox-and-editor.md).
+Managed Fedora VMs have additional [host requirements](vm-hosts.md).
 Connection and sandbox preparation are shown before inference starts.
 
 ## Run behind HTTPS

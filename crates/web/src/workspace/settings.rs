@@ -2,9 +2,6 @@ mod overview;
 mod search;
 mod storage;
 pub(super) use overview::open as overview;
-mod shares;
-pub(super) use shares::shares;
-mod services;
 mod vpn;
 use super::*;
 use forms::{load, rows, text};
@@ -119,11 +116,10 @@ impl Workspace {
                     keys::open(false, false)
                 }),
                 ("VPN", Glyph::ShieldAlert, |_| vpn()),
-                (tr("Wissen und Dienste"), Glyph::BookOpen, |_| {
-                    services::open()
+                (tr("Systemanweisungen"), Glyph::BookOpen, |_| {
+                    system_prompt()
                 }),
                 (tr("Websuche"), Glyph::Search, |_| web_search()),
-                (tr("Dateifreigaben"), Glyph::Paperclip, |_| shares()),
             ]
         } else {
             &[
@@ -388,27 +384,20 @@ pub(super) fn grants(user: Value) {
 pub(super) fn short_chat_settings() {
     load("shortChatSettings", json!({}), |data| {
         let settings = &data["shortChatSettings"];
-        let mut choices = pick(&[
-            (tr("Deaktiviert"), "disabled"),
-            (tr("Zentrale (lokal)"), "local"),
-        ]);
-        choices.extend(targets(&data));
-        let current = &settings["vmTarget"];
-        if !text(settings, "vmTarget").is_empty() && !choices.iter().any(|(_, key)| key == current)
-        {
-            choices.push((
-                format!("{} · {}", text(settings, "vmTarget"), tr("Nicht verfügbar")),
-                current.clone(),
-            ));
-        }
-        Form::new(tr("Reguläre Chats konfigurieren"),tr("Speichern"),
-                "saveShortChatSettings",json!({}))
-                .select("input.vmTarget",tr("VM-Ziel für reguläre Chats"),choices,current)
-                .note(tr("Die MicroVM startet erst beim ersten Befehl."))
-                .field("input.retentionDays",tr("Chat-Aufbewahrung (Tage)"),"days",&settings["retentionDays"].to_string())
-                .note(tr("Angeheftete Chats bleiben erhalten. Jede Nachricht startet die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist."))
-                .field("input.vmLifetimeDays",tr("VM-Lebensdauer (Tage)"),"days",&settings["vmLifetimeDays"].to_string())
-                .note(tr("Nach Ablauf werden VMs und Arbeitsdateien gelöscht. Chat-Anhänge bleiben erhalten.")).save()
+        Form::new(
+            tr("Aufbewahrung regulärer Chats"),
+            tr("Speichern"),
+            "saveShortChatSettings",
+            json!({}),
+        )
+        .field(
+            "input.retentionDays",
+            tr("Chat-Aufbewahrung (Tage)"),
+            "days",
+            &settings["retentionDays"].to_string(),
+        )
+        .note(tr("Angeheftete Chats bleiben erhalten. Deine Nachrichten starten die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist."))
+        .save()
     })
 }
 

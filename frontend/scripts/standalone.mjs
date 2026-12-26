@@ -1722,11 +1722,46 @@ try {
       ...(await personalServers())[0],
       key: "own-fixture-key",
     });
+    const expired = (await api("createConversation")).createConversation.id;
+    const pinned = (await api("createConversation")).createConversation.id;
+    await api("setConversationPinned", { id: pinned, pinned: true });
+    expect(
+      (await api("saveShortChatSettings", { input: { retentionDays: 30 } }))
+        .saveShortChatSettings,
+    ).toEqual({ retentionDays: 30 });
     await setup.close();
     await stop();
+    const old = new DatabaseSync(configured);
+    old
+      .prepare(
+        `UPDATE conversations
+      SET created_at='2000-01-01',data=json_set(data,'$.nativeEndpoint',?)
+      WHERE kind='agent' AND id IN (?,?)`,
+      )
+      .run("0".repeat(64), expired, pinned);
+    old
+      .prepare(
+        `INSERT INTO work_queue(kind,id,parent_id,data,created_at)
+      VALUES('agent_input','old-input',?,'{"status":"queued"}','2000-01-01')`,
+      )
+      .run(expired);
+    old.close();
     expect(readFileSync(configured).includes("fixture-token")).toBe(false);
     expect(readFileSync(configured).includes("own-fixture-key")).toBe(false);
     await start(true);
+    await expect
+      .poll(async () => (await call("conversation", { id: expired })).status())
+      .toBe(400);
+    expect(
+      (await api("conversation", { id: pinned })).conversation.agent.chatPinned,
+    ).toBe(true);
+    const reopened = new DatabaseSync(configured, { readOnly: true });
+    expect(
+      reopened
+        .prepare("SELECT count(*) AS total FROM work_queue WHERE parent_id=?")
+        .get(expired).total,
+    ).toBe(0);
+    reopened.close();
     const profile = (await api("modelServer")).modelServer;
     expect(profile).toMatchObject({
       url: endpoint,

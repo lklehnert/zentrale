@@ -19,7 +19,7 @@ cd frontend
 npm run dev
 ```
 
-Vite proxies GraphQL, events, and editor routes to the backend. `make generate`
+Vite proxies GraphQL and events to the backend. `make generate`
 regenerates the classic client's TypeScript types directly from the backend.
 Only the type declarations are checked in. To inspect the raw GraphQL schema
 run `go run -C backend ./cmd/schema` after building the native engine.
@@ -61,8 +61,7 @@ No provider credentials are needed for the tests.
 | `backend/providers`  | Direct provider checks, Humanizer inference, and usage    |
 | `backend/datastore`  | SQLite resources, key ownership, and current schema       |
 | `backend/gitforge`   | Git accounts and repository bindings                      |
-| `backend/webapi`     | Authenticated API, events, and editor routes              |
-| `backend/vscode`     | Pinned browser workbench distribution                     |
+| `backend/webapi`     | Authenticated API and events              |
 | `frontend/src`       | React interface and generated API types                   |
 | `frontend/tests`     | Browser workflows and isolated UI fixtures                |
 
@@ -78,7 +77,7 @@ see [database operation and concurrency](database-latency.md).
 
 ## Execution environment
 
-Managed Fedora commands, VS Code and terminals use `/home/zentrale/project`
+Managed Fedora commands and terminals use `/home/zentrale/project`
 and the project's shared `/tmp/zentrale` scratch directory on that host. Runtime
 context reports this execution view; persisted project/cleanup records describe
 host-backed storage. `remote.PathsForExecution` selects paths from the actual
@@ -92,8 +91,7 @@ process working directory and `TMPDIR`. Git inventories store project-relative
 paths, and existing storage coordinates are validated against the configured
 project root before use. Checkout data and Fedora disks are retained. Old host
 path mount aliases, receipt-less clone compatibility and worker-owned scratch
-fallbacks are not supported. Shared Fedora provisioning owns baseline packages;
-starting VS Code must not install a separate environment.
+fallbacks are not supported. Shared Fedora provisioning owns baseline packages.
 
 ## Shared application flows
 
@@ -186,7 +184,7 @@ New opaque resource IDs use 96 cryptographically random bits encoded as 17
 URL-safe characters (including a letter prefix for VM scope compatibility),
 shared by the Go domain generator and frontend helper.
 Saved IDs are never rewritten or truncated: older long IDs remain valid. These
-references are not credentials; session tokens, editor secrets, CSP nonces and
+references are not credentials; session tokens, CSP nonces and
 integrity/ownership fingerprints retain their separate generators and lengths.
 
 ## Context and usage
@@ -285,17 +283,11 @@ test directories, and read each test's setup before running it:
 - [Managed VM and GPUs](../backend/remote/microvm_live_test.go):
   `ZENTRALE_MICROVM_TEST_SNAPSHOT` and `ZENTRALE_MICROVM_TEST_MACHINE`.
   Optional storage and quota variables exercise extra mounts.
-- [Browser editor over SSH](../backend/webapi/editor_live_test.go): matching
-  extracted releases via `ZENTRALE_VSCODE_SMOKE_WEB` and
-  `ZENTRALE_VSCODE_SMOKE_SERVER`.
-- [Browser editor inside a VM](../backend/webapi/editor_microvm_live_test.go):
-  a separate `ZENTRALE_VSCODE_MICROVM_TEST_SNAPSHOT`, a test machine, and the
-  matching browser release.
 
-Release artifacts are described by the runtime and editor `release.json` files.
+The runtime `release.json` describes release artifacts.
 Alpine APKs resolve through a cached, signature-verified repository index. The
 release file pins the repository and signing key.
-GPU passthrough additionally requires [host preparation](sandbox-and-editor.md#gpu-passthrough);
+GPU passthrough additionally requires [host preparation](vm-hosts.md#gpu-passthrough);
 CPU VM tests do not demonstrate working physical GPU passthrough.
 
 ### Agent runtime

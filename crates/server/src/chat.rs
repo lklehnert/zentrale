@@ -256,8 +256,12 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         }
         "shortChatSettings" => {
             admin(user)?;
-            let settings:Value=db.query_row("SELECT json_object('retentionDays',retention_days,'vmLifetimeDays',lifetime_days,'vmTarget',target) FROM conversation_settings",[],|r|r.get(0))?;
-            json!({query:settings,"targets":targets::choices(db,user,true)?})
+            let days: i64 = db.query_row(
+                "SELECT retention_days FROM conversation_settings",
+                [],
+                |row| row.get(0),
+            )?;
+            json!({query:{"retentionDays":days}})
         }
         _ => return Ok(None),
     };
@@ -346,25 +350,15 @@ pub fn write(
         }
         "saveShortChatSettings" => {
             admin(user)?;
-            let s = &args["input"];
-            let days = |key: &str| {
-                s[key]
-                    .as_i64()
-                    .filter(|d| (1..=3650).contains(d))
-                    .ok_or("Ungültige Aufbewahrungsfrist")
-            };
-            if !matches!(text(s, "vmTarget"), "disabled" | "local") {
-                targets::validate(db, user, text(s, "vmTarget"), true)?;
-            }
+            let days = args["input"]["retentionDays"]
+                .as_i64()
+                .filter(|days| (1..=3650).contains(days))
+                .ok_or("Ungültige Aufbewahrungsfrist")?;
             db.execute(
-                "UPDATE conversation_defaults SET retention=?,lifetime=?,target=? WHERE id=1",
-                params![
-                    days("retentionDays")?,
-                    days("vmLifetimeDays")?,
-                    text(s, "vmTarget")
-                ],
+                "UPDATE conversation_defaults SET retention=? WHERE id=1",
+                [days],
             )?;
-            s.clone()
+            json!({"retentionDays":days})
         }
         "createConversation" => json!({"id":lifecycle::create(db, user, &args, runner)?}),
         "setConversationShare" => {

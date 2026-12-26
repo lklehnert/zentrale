@@ -331,7 +331,7 @@ GitHub, Zentrale loads host keys over HTTPS from the official
 [metadata API](https://docs.github.com/en/rest/meta/meta#get-github-meta-information)
 and scopes them to GitHub's SSH host. For other Git hosts, confirm the
 fingerprint in Zentrale. The confirmation is stored for the host and port and
-applies to existing checkouts, including Git in the VM terminal and VS Code.
+applies to existing checkouts, including Git in the VM terminal.
 Use **Check Git connection** in the project menu or VM terminal after a host key
 change. Confirming a new key for an algorithm replaces that algorithm's pin and
 preserves the endpoint's other confirmed algorithms.
@@ -346,9 +346,8 @@ Git account must be connected.
 
 Set a global name and email in Settings. A project can override both, or leave
 both empty to inherit the default. Source preparation writes repository-local
-`user.name` and `user.email`, so agent commands, VS Code's Git integration, and
-terminals share the identity without changing global Git configuration. Reopen an
-existing editor after changing the identity to refresh preparation.
+`user.name` and `user.email`, so agent commands and terminals share the identity without changing global
+Git configuration.
 
 Each configured checkout also receives its intended repository key and pinned
 host keys in private Git metadata, with restrictive file permissions. Plain Git
@@ -360,8 +359,7 @@ effective immediately at the remote provider.
 
 The selected repository's HTTPS clone URLs also resolve to its SSH key inside
 the checkout. Preparation replaces stale `origin` push addresses and overrides
-host-wide SSH-to-HTTPS rewrites for that repository. Agent commands and VS Code
-therefore use the same deploy key for pushes. SSH transport alone does not remove
+host-wide SSH-to-HTTPS rewrites for that repository. Agent commands use the same deploy key for pushes. SSH transport alone does not remove
 GitHub's restrictions on a key registered through an OAuth application.
 
 For a Git SSH destination authorized to accept the public key shown under the

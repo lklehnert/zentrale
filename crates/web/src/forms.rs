@@ -191,11 +191,7 @@ impl Form {
     }
 
     pub fn link(self, label: &str, url: &str) -> Self {
-        if url.starts_with("https://")
-            || url.starts_with("/#/editor/")
-            || url.starts_with("/preview/")
-            || url.starts_with("/workspace-file/")
-        {
+        if url.starts_with("https://") {
             let link = append(&self.controls, "a", label);
             for (key, value) in [
                 ("href", url),
@@ -531,40 +527,6 @@ impl Form {
 
     pub fn save(self) {
         self.show(|_| {});
-    }
-
-    pub fn upload(self, label: &str, path: &'static str, accept: &str, done: impl Fn() + 'static) {
-        let picker: web_sys::HtmlInputElement =
-            append(&self.controls, "input", "").unchecked_into();
-        picker.set_type("file");
-        picker.set_hidden(true);
-        picker.set_accept(accept);
-        let change = Closure::<dyn Fn()>::new(|| {
-            let _ = element("fields")
-                .unchecked_into::<HtmlFormElement>()
-                .request_submit();
-        });
-        picker.set_onchange(Some(change.into_js_value().unchecked_ref()));
-        let input = picker.clone();
-        Self::button(&self.controls, label, move || input.click());
-        self.execute(
-            move |_, _| {
-                let file = picker.files().and_then(|files| files.item(0));
-                picker.set_value("");
-                async move {
-                    let Some(file) = file else {
-                        return Ok(Submitted::Finish(Value::Bool(false)));
-                    };
-                    crate::browser::upload(path, &file).await?;
-                    Ok(Submitted::Finish(Value::Bool(true)))
-                }
-            },
-            move |uploaded| {
-                if uploaded == true {
-                    done()
-                }
-            },
-        )
     }
 
     pub fn show(self, done: impl Fn(Value) + 'static) {

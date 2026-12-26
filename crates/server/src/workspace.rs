@@ -61,29 +61,20 @@ pub fn default_target(db: &Connection, user: &Value) -> Result<Option<String>> {
     })
 }
 
-pub(crate) enum Task<'a> {
+pub(crate) enum Task {
     Chat,
     PrivateChat,
     PrivateTerminal,
     Terminal,
-    Editor(&'a crate::editor::Bridge),
 }
 
-impl Task<'_> {
+impl Task {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Chat => "serve",
             Self::PrivateChat => "private-serve",
             Self::PrivateTerminal => "private-terminal",
             Self::Terminal => "terminal",
-            Self::Editor(_) => "editor",
-        }
-    }
-
-    pub fn bootstrap(&self) -> Option<&str> {
-        match self {
-            Self::Editor(bridge) => Some(&bridge.prefix),
-            _ => None,
         }
     }
 }
@@ -215,7 +206,7 @@ impl Grant {
             || self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
     }
 
-    async fn start(&self, app: &App, task: Task<'_>) -> Result<goose::Remote> {
+    async fn start(&self, app: &App, task: Task) -> Result<goose::Remote> {
         let identity = {
             let mut store = app.store()?;
             self.check(&store.db)?;
@@ -294,14 +285,6 @@ impl Grant {
 
     pub async fn terminal(&self, app: &App) -> Result<Group> {
         Ok(self.start(app, Task::Terminal).await?.group)
-    }
-
-    pub fn uses_local_guest(&self) -> bool {
-        self.local.is_some()
-    }
-
-    pub async fn editor(&self, app: &App, bridge: &crate::editor::Bridge) -> Result<Group> {
-        Ok(self.start(app, Task::Editor(bridge)).await?.group)
     }
 
     pub fn check(&self, db: &Connection) -> Result<()> {

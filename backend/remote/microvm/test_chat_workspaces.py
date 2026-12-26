@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import socket
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -65,19 +64,6 @@ class ChatWorkspaces(unittest.TestCase):
             self.assertTrue(workspaces[0].is_dir())
         self.assertEqual(self.storage("clear"), {"bytes": 0, "exists": False})
         self.assertFalse(workspaces[0].exists())
-
-    def test_editor_stops_when_its_lease_pipe_closes(self):
-        reader, writer = os.pipe()
-        read = os.read
-        self.addCleanup(os.close, reader)
-        with patch("chat.os.read", side_effect=lambda _, count: read(reader, count)), \
-                patch("chat.os.kill") as stop:
-            watcher = threading.Thread(target=chat.watch_editor_connection, daemon=True)
-            watcher.start()
-            stop.assert_not_called()
-            os.close(writer)
-            watcher.join(timeout=2)
-            stop.assert_called_once_with(os.getpid(), chat.signal.SIGTERM)
 
     def test_only_the_validated_private_ram_directory_can_be_exported(self):
         ram = Path("/dev/shm") / f"zentrale-private-{self.scope}"

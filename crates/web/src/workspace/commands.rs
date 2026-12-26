@@ -129,14 +129,7 @@ impl Workspace {
             Command("/rename", tr("Unterhaltung umbenennen"), Self::rename),
             Command("/export", tr("Verlauf als HTML speichern"), Self::export),
             Command("/terminal", tr("VM-Terminal öffnen"), Self::terminal),
-            Command("/editor", tr("VS Code öffnen"), Self::editor),
-            Command(
-                "/file",
-                tr("Datei im Arbeitsverzeichnis öffnen"),
-                Self::workspace_file,
-            ),
             Command("/usage", tr("Verbrauch und Diagnose"), Self::usage),
-            Command("/jobs", tr("Aufträge"), Self::jobs),
             Command("/new", tr("Neue Unterhaltung mit Modellwahl"), |_| {
                 create::open(None)
             }),
@@ -173,6 +166,19 @@ impl Workspace {
             ]);
         }
         commands
+    }
+
+    pub(super) fn terminal(&mut self) {
+        if let Some(chat) = &self.private {
+            chat.terminal();
+            return;
+        }
+        if let Some(agent) = self.chat.agent.as_ref()
+            && self.chat.can_write()
+            && valid_id(&agent.id)
+        {
+            crate::terminal::open(&agent.id);
+        }
     }
 
     fn private_search(&mut self) {

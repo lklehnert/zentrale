@@ -7,6 +7,7 @@ use workspace::Group;
 
 const OFFLINE: &str = "Goose konnte auf der Fernmaschine nicht ausgeführt werden. SSH und Worker-Installation prüfen.";
 const LIMIT: usize = 8 * 1024 * 1024;
+const NO_FILE: u32 = u32::MAX;
 const READY: &[u8] = b"zentrale-goose-v1\n";
 
 pub struct Session {
@@ -94,19 +95,35 @@ impl Session {
     }
 
     pub async fn execute(&mut self) -> Result<Value> {
+        let bytes = self
+            .report(tools::shell::FRAME_LIMIT)
+            .await?
+            .ok_or(INVALID)?;
+        serde_json::from_slice(&bytes).map_err(|_| INVALID.into())
+    }
+
+    pub async fn file(&mut self) -> Result<Option<Vec<u8>>> {
+        self.report(tools::delivery::LIMIT).await
+    }
+
+    async fn report(&mut self, limit: usize) -> Result<Option<Vec<u8>>> {
         let ssh = &mut self.worker;
         let report = async {
             write_frame(ssh, json!("execute")).await?;
             let stdout = ssh.0.stdout.as_mut().ok_or(OFFLINE)?;
-            let len = stdout.read_u32().await.map_err(|_| OFFLINE)? as usize;
-            if len > tools::shell::FRAME_LIMIT {
+            let len = stdout.read_u32().await.map_err(|_| OFFLINE)?;
+            let bytes = if len == NO_FILE {
+                None
+            } else if len as usize > limit {
                 return Err(INVALID.into());
-            }
-            let mut bytes = vec![0; len];
-            stdout.read_exact(&mut bytes).await.map_err(|_| OFFLINE)?;
+            } else {
+                let mut bytes = vec![0; len as usize];
+                stdout.read_exact(&mut bytes).await.map_err(|_| OFFLINE)?;
+                Some(bytes)
+            };
             // Read the next READY before the normal resume handshake.
             ack(ssh).await?;
-            serde_json::from_slice(&bytes).map_err(|_| INVALID.into())
+            Ok(bytes)
         };
         tokio::time::timeout(Duration::from_secs(125), report)
             .await
@@ -247,20 +264,31 @@ pub async fn serve() -> Result<()> {
         let arguments = frame["arguments"].as_str().ok_or(INVALID)?;
         let invocation = agent.dispatch(name, arguments).await?;
         let mut directive: Value = receive(&mut input).await?;
-        if name == tools::shell::TOOL && directive == "execute" {
-            let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
-            let result = tools::shell::execute(shell, signer.as_ref())
-                .await
-                .unwrap_or_else(|error| json!({"error":error.message()}));
-            let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
-            if bytes.len() > tools::shell::FRAME_LIMIT {
-                return Err(INVALID.into());
-            }
+        if directive == "execute" {
+            let bytes = match name {
+                tools::shell::TOOL => {
+                    let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
+                    let result = tools::shell::execute(shell, signer.as_ref())
+                        .await
+                        .unwrap_or_else(|error| json!({"error":error.message()}));
+                    let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
+                    if bytes.len() > tools::shell::FRAME_LIMIT {
+                        return Err(INVALID.into());
+                    }
+                    Some(bytes)
+                }
+                tools::DELIVER => {
+                    let file = tools::delivery::WorkspaceFile::parse(arguments).ok_or(INVALID)?;
+                    blocking(move || Ok(file.read())).await?
+                }
+                _ => return Err(INVALID.into()),
+            };
             {
                 let mut stdout = std::io::stdout().lock();
+                let len = bytes.as_ref().map_or(NO_FILE, |bytes| bytes.len() as u32);
                 stdout
-                    .write_all(&(bytes.len() as u32).to_be_bytes())
-                    .and_then(|_| stdout.write_all(&bytes))
+                    .write_all(&len.to_be_bytes())
+                    .and_then(|_| stdout.write_all(bytes.as_deref().unwrap_or_default()))
                     .and_then(|_| stdout.flush())
                     .map_err(|_| FAILED)?;
             }

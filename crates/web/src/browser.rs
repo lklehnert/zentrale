@@ -93,10 +93,6 @@ pub fn download_path(path: &str) {
     link.click();
 }
 
-pub async fn upload(path: &str, file: &File) -> Result<Value, String> {
-    upload_as(path, file, None).await
-}
-
 async fn upload_as(path: &str, file: &File, account: Option<&str>) -> Result<Value, String> {
     let query = UrlSearchParams::new().map_err(|_| label("Ungültiger Dateiname"))?;
     query.set("name", &file.name());

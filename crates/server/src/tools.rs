@@ -8,19 +8,19 @@ use zentrale_engine::{
 };
 
 pub mod batch_rewrite;
-mod delivery;
+pub(crate) mod delivery;
 pub mod search;
 pub mod shell;
-use delivery::File;
+use delivery::{File, WorkspaceFile};
 
-const DELIVER: &str = "deliver_file";
+pub(crate) const DELIVER: &str = "deliver_file";
 const HUMANIZE: &str = "humanize_text";
 
 pub fn declarations(rewrite: bool) -> Value {
     let mut list = vec![json!({"type":"function","function":{
-        "name":DELIVER,"description":"Create a downloadable file for the user when requested. This starts the chat VM. Supply name and UTF-8 content, or a .zip name and files (relative paths, UTF-8 contents).",
+        "name":DELIVER,"description":"Give the user a download. Supply name and path relative to the chat workspace (up to 25 MiB), name and UTF-8 content, or a .zip name and inline files.",
         "parameters":{"type":"object","properties":{
-            "name":{"type":"string"},"content":{"type":"string"},
+            "name":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"},
             "files":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object",
                 "properties":{"name":{"type":"string"},"content":{"type":"string"}},
                 "required":["name","content"],"additionalProperties":false}}},
@@ -71,6 +71,7 @@ pub enum Job {
     Shell(shell::Shell),
     Search(search::Query),
     Deliver(File),
+    DeliverWorkspace(WorkspaceFile),
     Rewrite(Vec<String>),
 }
 pub struct Call {
@@ -89,7 +90,10 @@ impl Call {
         let job = match f.name.as_str() {
             shell::TOOL => Job::Shell(shell::Shell::parse(&f.arguments)?),
             search::TOOL => Job::Search(search::Query::parse(&f.arguments)?),
-            DELIVER => Job::Deliver(File::parse(&f.arguments)?),
+            DELIVER => match WorkspaceFile::parse(&f.arguments) {
+                Some(file) => Job::DeliverWorkspace(file),
+                None => Job::Deliver(File::parse(&f.arguments)?),
+            },
             HUMANIZE => {
                 let Batch { texts, network } = serde_json::from_str(&f.arguments).ok()?;
                 if !network
@@ -162,6 +166,19 @@ impl Activity {
             Self {
                 summary,
                 file: Some(file),
+            },
+        )
+    }
+    pub fn missing_file(name: &str) -> (Value, Self) {
+        let error =
+            "Cannot read this workspace file. Use a regular file up to 25 MiB without symlinks.";
+        let summary =
+            json!({"name":DELIVER,"arguments":json!({"name":name}).to_string(),"content":error});
+        (
+            json!({"error":error}),
+            Self {
+                summary,
+                file: None,
             },
         )
     }

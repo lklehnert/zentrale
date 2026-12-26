@@ -282,8 +282,12 @@ class GPUArgumentTests(unittest.TestCase):
     def test_microvm_enables_pci_for_gpu_and_keeps_mmio_transports(self):
         arguments = self.arguments(
             {
-                "editorPort": 12345,
                 "gpuDevices": ["0000:01:00.1", "0000:01:00.0"],
+                "chatImage": True,
+                "network": True,
+                "gateway": {"mode": "vpn"},
+                "gatewayProxy": "/dev/shm/zentrale-test.sock",
+                "gatewayRelay": "/opt/zentrale/worker/microvm/network.py",
             }
         )
         self.assertEqual(arguments[arguments.index("--arch") + 1], "microvm")

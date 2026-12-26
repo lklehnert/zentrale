@@ -54,8 +54,8 @@ class ChatImageTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), b"previous")
             self.assertEqual(build.call_count, 3)
 
-    def test_guest_disk_is_read_only_without_editor_or_default_nic(self):
-        request = dict(chatImage=True, editorPort=12345)
+    def test_guest_disk_is_read_only_without_a_default_nic(self):
+        request = dict(chatImage=True)
         with patch.object(runner, "supports_free_page_reporting", return_value=False), \
              patch.object(runner, "qemu_binary", return_value="qemu"):
             args = runner.virtme_arguments(self.root, Path("/boot/kernel"), self.root, request)

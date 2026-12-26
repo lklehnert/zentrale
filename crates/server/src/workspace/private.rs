@@ -165,7 +165,7 @@ impl PrivateVm {
         app: &App,
         network: Network,
         identity: Option<goose::GuestIdentity>,
-        task: Task<'_>,
+        task: Task,
     ) -> Result<goose::Remote> {
         match self {
             Self::Local(local) => local.start(app, network, identity, task).await,

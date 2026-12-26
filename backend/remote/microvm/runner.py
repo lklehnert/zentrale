@@ -905,13 +905,13 @@ def virtme_arguments(runtime, kernel, invocation, request):
         )
     if request.get("buildImage"):
         arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
-    if request.get("editorDirectory"):
-        arguments.extend(["--rodir", "/run/zentrale-editor=" + request["editorDirectory"]])
-    if request.get("chatImage"):
-        if request.get("network") and not (request.get("gateway") or request.get("editorSocket")):
+    if not request.get("gateway"):
+        if request.get("chatImage"):
+            direct_network = request.get("network")
+        else:
+            direct_network = not request.get("provision") or request.get("prepareTools")
+        if direct_network:
             arguments.extend(["--net", "user"])
-    elif (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
-        arguments.extend(["--net", "user"])
     # Order 2 covers 16 KiB blocks, including fragmented free memory that
     # Linux's default 2 MiB reporting granularity can leave resident in QEMU.
     free_page_reporting = (
@@ -933,39 +933,17 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("gateway") or request.get("editorSocket"):
-        network = "user,id=zentrale"
-        if request.get("gateway"):
-            network += ",restrict=on,ipv6=off"
-
-        def forward(port, path):
-            relay = shlex.join([
-                "/usr/bin/python3", "-BsE", request["gatewayRelay"], path,
-            ]).replace(",", ",,")
-            return f",guestfwd=tcp:10.0.2.100:{port}-cmd:" + relay
-
-        if request.get("gateway"):
-            network += forward(1080, request["gatewayProxy"])
-        if request.get("editorSocket"):
-            network += forward(9842, request["editorSocket"])
+    if request.get("gateway"):
+        relay = shlex.join([
+            "/usr/bin/python3", "-BsE", request["gatewayRelay"], request["gatewayProxy"],
+        ]).replace(",", ",,")
         arguments.extend([
-            "-netdev", network, "-device", "virtio-net-" + transport + ",netdev=zentrale",
+            "-netdev", "user,id=zentrale,restrict=on,ipv6=off,"
+            "guestfwd=tcp:10.0.2.100:1080-cmd:" + relay,
+            "-device", "virtio-net-" + transport + ",netdev=zentrale",
         ])
     elif request.get("chatImage") and not request.get("network"):
         arguments.extend(["-nic", "none"])
-    elif not request.get("chatImage") and request.get("editorPort"):
-        # Only loopback is reachable on the SSH host. The guest relay also
-        # authenticates every stream before exposing its private VS Code socket.
-        arguments.extend(
-            [
-                "-netdev",
-                "user,id=zentrale,hostfwd=tcp:127.0.0.1:"
-                + str(request["editorPort"])
-                + "-:9842",
-                "-device",
-                "virtio-net-" + transport + ",netdev=zentrale",
-            ]
-        )
     if hotplug:
         arguments.extend([
             "-machine", "q35,accel=kvm", "-nodefaults", "-no-user-config",
@@ -1126,8 +1104,6 @@ def prepare_control(directory, configuration, runtime, request):
     (directory / "terminal.py").write_text(configuration["terminal"], encoding="utf-8")
     if "network" in configuration:
         (directory / "network.py").write_text(configuration["network"], encoding="utf-8")
-    if request.get("editorDirectory"):
-        (directory / "editor-bridge.py").write_text(configuration["editor_bridge"], encoding="utf-8")
     if "nvidia" in configuration:
         (directory / "nvidia.py").write_text(configuration["nvidia"], encoding="utf-8")
     entry = directory / "virtme-init"
@@ -1848,7 +1824,7 @@ def ensure_session(scope, configuration, kernel, execution):
             if (error.errno in (errno.ENOSPC, errno.EDQUOT) and len(caches) == 2
                     and control.is_relative_to(caches[0]) and not active_invocations(control)
                     and offload_available(caches[0].parent, caches[1].parent)):
-                # Let the harness check editors, terminals and jobs before
+                # Let the harness check terminals and jobs before
                 # stopping the old guest. Its next session can use the disk.
                 raise RecoveryRequired("storage_full") from error
             raise
@@ -1865,7 +1841,7 @@ def ensure_session(scope, configuration, kernel, execution):
                 return control
         if alive_supervisor and not responsive:
             # Missing heartbeats cannot authorize killing an active guest.
-            # Ask Zentrale to check its own job, terminal and editor state
+            # Ask Zentrale to check its own job and terminal state
             # even when no host mailbox is currently visible.
             raise RecoveryRequired("guest_busy" if active else "unresponsive")
         if active:
@@ -1954,16 +1930,12 @@ def boot_session(scope, configuration, runtime, kernel, disk, execution, identit
 def launch_session(scope, configuration, runtime, kernel, disk, execution, identity, vcpus, mode="", capacity=DEFAULT_RAM):
     control = scope / "session"
     addresses = gpu_devices(configuration)
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        editor_port = reservation.getsockname()[1]
     request = dict(
         execution,
         uid=os.getuid(),
         gid=os.getgid(),
         chatImage=bool(configuration.get("buildImage")),
         network=not configuration.get("buildImage") or configuration.get("chatNetwork", False),
-        editorPort=None if configuration.get("buildImage") else editor_port,
         controlProtocol=CONTROL_PROTOCOL,
         vcpus=vcpus,
         standardTools=configuration.get("release", {}).get("tools", {}),
@@ -2212,7 +2184,7 @@ def run_terminal_invocation(invocation, streams):
     raise TimeoutError("MicroVM terminal stream did not connect")
 
 
-def run_invocation(invocation, *, read_stdin=True):
+def run_invocation(invocation):
     control = invocation.parent.parent
     try:
         supervisor = (control / "supervisor.pid").read_text()
@@ -2264,8 +2236,7 @@ def run_invocation(invocation, *, read_stdin=True):
         except FileNotFoundError:
             pass  # The VM generation and its mailbox have already been removed.
 
-    if read_stdin:
-        threading.Thread(target=copy_input, daemon=True).start()
+    threading.Thread(target=copy_input, daemon=True).start()
     (invocation / "started").touch()
     streams = {name: MailboxStream(invocation, name) for name in ("stdout", "stderr")}
 
@@ -2390,9 +2361,6 @@ def main():
                     scope, configuration, kernel, execution
                 )
                 proof = json.loads((control / "ready.json").read_text())
-                proof["editorPort"] = json.loads(
-                    (control / "request.json").read_text()
-                )["editorPort"]
                 print(json.dumps(proof), flush=True)
             return 0
 

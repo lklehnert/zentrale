@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import http.cookiejar
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,6 @@ import pwd
 import shlex
 import signal
 import socket
-import socketserver
-import sys
 import subprocess
 import tempfile
 import threading
@@ -20,6 +19,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 
 HOST = "127.0.0.1"
 
@@ -73,6 +73,16 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif prompt in ("VM shell", *interruption):
             fn = dict(name="run_shell", arguments=json.dumps(dict(command="printf %s workspace-marker")))
             delta, reason = {"tool_calls":[dict(index=0, type="function", id="shell-probe", function=fn)]}, "tool_calls"
+        elif prompt == "Deliver workspace archive":
+            archive = "import zipfile; z=zipfile.ZipFile('bundle.zip','w'); z.writestr('bytes.bin',bytes(range(256))); z.close()"
+            command = "python3 -c " + shlex.quote(archive) + " && ln -s ../outside.txt link.txt"
+            fn = dict(name="run_shell", arguments=json.dumps(dict(command=command)))
+            delta, reason = {"tool_calls":[dict(index=0, type="function", id="create-archive", function=fn)]}, "tool_calls"
+        elif tool in ("create-archive", "deliver-archive"):
+            path = "bundle.zip" if tool == "create-archive" else "link.txt"
+            key = "deliver-archive" if tool == "create-archive" else "deliver-link"
+            fn = dict(name="deliver_file", arguments=json.dumps(dict(name=path, path=path)))
+            delta, reason = {"tool_calls":[dict(index=0, type="function", id=key, function=fn)]}, "tool_calls"
         else:
             reply = {"git-probe": "Git completed", "shell-probe": "Shell completed"}.get(tool, "Remote answer")
             delta, reason = {"content": reply}, "stop"
@@ -81,35 +91,6 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.wfile.write(f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode())
-
-
-def editor_fixture(prefix):
-    socket_path = Path("/dev/shm/zentrale-editor-" + prefix.rsplit("/", 1)[1])
-    socket_path.mkdir(mode=0o700)
-    class Request(socketserver.StreamRequestHandler):
-        def handle(self):
-            path = self.rfile.readline().split()[1].decode()
-            headers = {}
-            while line := self.rfile.readline().strip():
-                name, value = line.split(b":", 1)
-                headers[name.lower()] = value.strip()
-            assert b"cookie" not in headers and b"authorization" not in headers
-            body = b"editor transport fixture" if path == prefix + "/version" else b""
-            self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "
-                             + str(len(body)).encode() + b"\r\n\r\n" + body)
-
-    def stop(*_):
-        raise SystemExit(0)
-
-    signal.signal(signal.SIGHUP, stop)
-    signal.signal(signal.SIGTERM, stop)
-    try:
-        with socketserver.UnixStreamServer(str(socket_path / "browser"), Request) as listener:
-            print("ZENTRALE_EDITOR_READY", flush=True)
-            listener.serve_forever()
-    finally:
-        (socket_path / "browser").unlink(missing_ok=True)
-        socket_path.rmdir()
 
 
 @unittest.skipUnless(os.getenv("ZENTRALE_TEST_SSHD"), "requires matching OpenSSH suite")
@@ -177,8 +158,9 @@ LogLevel ERROR
                        ZENTRALE_CHAT_URL=f"http://{HOST}:{model.server_port}/v1/chat/completions")
             if "ZENTRALE_GOOSE_BINARY" in os.environ:
                 env["ZENTRALE_GOOSE_BINARY"] = os.environ["ZENTRALE_GOOSE_BINARY"]
+            frontend = Path("frontend/dist")
             stack.enter_context(process(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale"),
-                "-addr", address, "-db", root / "test.db", "-frontend", "frontend/dist", env=env))
+                "-addr", address, "-db", root / "test.db", "-frontend", frontend, env=env))
             for _ in range(100):
                 try:
                     self.api("status")
@@ -278,9 +260,11 @@ esac
             binary = Path(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale")).resolve()
             goose = Path(os.environ.get("ZENTRALE_GOOSE_BINARY", "/opt/zentrale/worker/goose")).resolve()
             marker = root / "worker.pid"
+            guest = root / "guest"
+            guest.mkdir()
+            (root / "outside.txt").write_text("outside workspace")
             terminal = Path("backend/remote/scripts/terminal.py").resolve()
             launch = base64.b64encode(b"exec /bin/bash --noprofile --norc -i").decode()
-            script = shlex.quote(str(Path(__file__).resolve()))
             worker.write_text(f"""#!/bin/sh
 export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
@@ -288,16 +272,12 @@ case "$SSH_ORIGINAL_COMMAND" in
 "exec /bin/sh -c "*" sh serve "*" gpu")
   echo $$ > {marker}
   test ! -f {root}/offline || exit 1
+  cd {shlex.quote(str(guest))}
   export ZENTRALE_SANDBOX=microvm
   exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
 "exec /bin/sh -c "*" sh terminal "*" gpu")
   cd {shlex.quote(str(root))}
   exec /usr/bin/python3 -BsE {shlex.quote(str(terminal))} {launch} --protocol ;;
-*" sh editor "*)
-  prefix=${{SSH_ORIGINAL_COMMAND##* }}
-  prefix=${{prefix#\\'}}
-  prefix=${{prefix%\\'}}
-  exec /usr/bin/python3 -BsE {script} --editor "$prefix" ;;
 "exec /bin/sh -c "*" sh usage "*" cpu")
   test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
   printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
@@ -419,6 +399,17 @@ esac
             wait_state("idle", before + 3)
             output = json.loads(model.requests[-1]["messages"][-1]["content"])
             self.assertEqual(output, {"output": "workspace-marker", "exitCode": 0, "truncated": False})
+            before_archive = len(model.requests)
+            self.api("submitInput", id="archive", agentId=plain, mode="steer", text="Deliver workspace archive")
+            wait_state("idle", before_archive + 4)
+            self.assertIn("error", json.loads(model.requests[-1]["messages"][-1]["content"]))
+            view = self.api("conversation", id=plain)["conversation"]
+            attachment, = [file for message in view["messages"] for file in message.get("attachments", [])]
+            self.assertEqual(attachment["name"], "bundle.zip")
+            self.assertEqual(attachment["mimeType"], "application/zip")
+            with self.http.open(self.base + f"/attachments/{plain}/{attachment['id']}?download=1", timeout=5) as response:
+                with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+                    self.assertEqual(archive.read("bytes.bin"), bytes(range(256)))
             tracked, = workspaces()
             self.assertEqual(tracked["machine"], "Worker")
             self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
@@ -462,7 +453,4 @@ esac
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--editor"]:
-        editor_fixture(sys.argv[2])
-    else:
-        unittest.main()
+    unittest.main()

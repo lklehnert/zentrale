@@ -1,4 +1,4 @@
-//! One preview policy for files on disk, uploads and delivered attachments.
+//! Preview policy for uploads and delivered attachments.
 use crate::conversation::Attachment;
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -61,23 +61,6 @@ fn is_source(name: &str, ext: &str, mime: &str) -> bool {
 }
 
 impl Preview {
-    pub fn workspace(name: &str) -> Option<Self> {
-        // Only the workspace endpoint infers images from the path. Attachments
-        // need a detected raster type before we can use the image URL.
-        let mime = match name
-            .rsplit_once('.')
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("png") => "image/png",
-            Some("jpg" | "jpeg") => "image/jpeg",
-            Some("gif") => "image/gif",
-            Some("webp") => "image/webp",
-            _ => "",
-        };
-        Attachment::kind(name, mime, false)
-    }
-
     pub fn request(self) -> &'static str {
         match self {
             Self::Image(_) => "image",
@@ -166,7 +149,10 @@ mod tests {
     use super::*;
     #[test]
     fn recognize_source_files_drafts_and_generic_xml() {
-        assert_eq!(Preview::workspace("Beispiel.D86"), Some(Preview::Gaeb));
+        assert_eq!(
+            Attachment::kind("Beispiel.D86", "", false),
+            Some(Preview::Gaeb)
+        );
         for phase in ["81", "82", "83"] {
             for prefix in ["D", "P", "X"] {
                 assert_eq!(
@@ -185,7 +171,7 @@ mod tests {
         assert!(gaeb_root(format!("<GAEB>{}", "€".repeat(1500)).as_bytes()));
         assert!(!gaeb_root(b"<!DOCTYPE GAEB><GAEB>"));
         assert!(matches!(
-            Preview::workspace("settings.xml"),
+            Attachment::kind("settings.xml", "", false),
             Some(Preview::Text)
         ));
         assert_eq!(
@@ -203,7 +189,7 @@ mod tests {
             ".env.example",
         ] {
             assert!(
-                matches!(Preview::workspace(name), Some(Preview::Text)),
+                matches!(Attachment::kind(name, "", false), Some(Preview::Text)),
                 "{name}"
             );
         }
@@ -223,7 +209,7 @@ mod tests {
         );
         assert_eq!(Attachment::kind("file.webp", "", false), None);
         assert_eq!(
-            Preview::workspace("file.webp"),
+            Attachment::kind("file.webp", "image/webp", false),
             Some(Preview::Image("image/webp"))
         );
         assert_eq!(Preview::Markdown.request(), "text");

@@ -585,7 +585,12 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !used.insert(f.id.clone()) {
             return Err("Das Modell hat eine Werkzeugkennung wiederverwendet.".into());
         }
-        if agent.is_none() && matches!(call.job, tools::Job::Shell(_) | tools::Job::Deliver(_)) {
+        if agent.is_none()
+            && matches!(
+                call.job,
+                tools::Job::Shell(_) | tools::Job::Deliver(_) | tools::Job::DeliverWorkspace(_)
+            )
+        {
             in_use.store(true, std::sync::atomic::Ordering::Relaxed);
             agent = Some(open_worker(app, &request, &mut notify).await?);
         }
@@ -595,6 +600,15 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
+            tools::Job::DeliverWorkspace(file) => {
+                match agent.as_mut().ok_or(Error::Internal)?.file().await? {
+                    Some(bytes) => tools::Activity::deliver(tools::delivery::File {
+                        name: file.name,
+                        bytes,
+                    }),
+                    None => tools::Activity::missing_file(&file.name),
+                }
+            }
             tools::Job::Shell(command) => {
                 let output = agent.as_mut().ok_or(Error::Internal)?.execute().await?;
                 tools::Activity::shell(&command, output)

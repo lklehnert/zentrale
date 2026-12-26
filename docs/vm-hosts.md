@@ -7,11 +7,11 @@ machine, `qemu-img`, Python 3.10+ with LZMA support, `mkfs.ext4`, `tar`,
 `modprobe` and `depmod`. Make the host kernel readable by the worker
 or allow it to download the verified guest kernel on first use. Remote
 workers need an SSH account with stream-local forwarding enabled for
-VPN, Tor and VS Code.
+VPN and Tor.
 
 Zentrale builds and caches the Fedora runtime per machine. Each lease boots
-its own VM from the read-only base. An idle chat can start a terminal or
-VS Code with its existing workspace. The editor runtime has its own cache.
+its own VM from the read-only base. An idle chat can open a terminal in
+its existing workspace.
 
 ## GPU passthrough
 
