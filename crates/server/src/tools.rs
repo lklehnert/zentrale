@@ -18,7 +18,7 @@ const HUMANIZE: &str = "humanize_text";
 
 pub fn declarations(rewrite: bool) -> Value {
     let mut list = vec![json!({"type":"function","function":{
-        "name":DELIVER,"description":"Give the user a download. Supply name and UTF-8 content, or a .zip name and files (relative paths, UTF-8 contents).",
+        "name":DELIVER,"description":"Create a downloadable file for the user when requested. This starts the chat VM. Supply name and UTF-8 content, or a .zip name and files (relative paths, UTF-8 contents).",
         "parameters":{"type":"object","properties":{
             "name":{"type":"string"},"content":{"type":"string"},
             "files":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object",
@@ -47,7 +47,7 @@ pub fn declare_search(list: &mut Value) {
 
 pub fn declare_shell(list: &mut Value, sources: &[String]) {
     let mut description =
-        "Run a POSIX shell command in this chat’s VM workspace. Keep work files here.".to_owned();
+        "Run a POSIX command to work with files or execute a command. Starts the chat VM on demand. Answer ordinary questions directly.".to_owned();
     if !sources.is_empty() {
         description
             .push_str(" The user selected these Git sources. Clone them yourself when needed: ");
@@ -288,7 +288,7 @@ fn grant(
         .get("approverEndpoint")
         .unwrap_or(&a["nativeEndpoint"])
         .clone();
-    models::available(db, &review)?;
+    models::available(db, &review, a["chatOwnerId"].as_str())?;
     Ok(Some(Arc::new(Grant {
         batch,
         provider: text(&choice, "providerId").into(),
@@ -322,7 +322,7 @@ pub fn permitted_private(
     active: impl IntoIterator<Item = String>,
 ) -> Result<Option<Arc<Grant>>> {
     // Keep approval on the same connection as the private conversation.
-    let model = json!({"providerId":endpoint.provider,"nativeEndpoint":endpoint.destination(),"modelId":model});
+    let model = json!({"providerId":endpoint.provider,"nativeEndpoint":endpoint.destination(),"modelId":model,"chatOwnerId":endpoint.owner});
     grant(db, &model, || {
         explicit_instruction(active.into_iter().map(Ok))
     })

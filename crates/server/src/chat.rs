@@ -144,7 +144,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             let mut limits = workspace::placement(db, user)?;
             let settings = models::service_options(db, models::PRIVATE)?;
             limits["choice"] = settings["choice"].clone();
-            limits["choices"] = settings["choices"].clone();
+            limits["choices"] = models::released(db, Some(caller))?.into();
             limits
         }
         "usageReport" => {
@@ -183,14 +183,11 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             } else {
                 json!({})
             };
-            data["choices"] = models::released(db)?.into();
+            data["choices"] = models::released(db, Some(caller))?.into();
             data
         }
-        "modelProviders" => json!({query:models::providers(db)?}),
-        "models" => {
-            admin(user)?;
-            json!({query:models::catalog(db,args)?})
-        }
+        "modelProviders" => json!({query:models::providers(db, Some(caller))?}),
+        "models" => json!({query:models::catalog(db,user,args)?}),
         "modelOptions" | "conversationModels" => {
             let agent = if query == "conversationModels" {
                 id
@@ -198,7 +195,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
                 text(args, "agentId")
             };
             let (a, ..) = header(db, caller, agent, "")?;
-            models::options(db, &a)?
+            models::options(db, &a, caller)?
         }
         "grants" => {
             admin(user)?;
@@ -303,10 +300,7 @@ pub fn write(
                 runner,
             )?
         }
-        "saveModelMetadata" => {
-            admin(user)?;
-            models::metadata(db, &args)?
-        }
+        "saveModelMetadata" => models::metadata(db, user, &args)?,
         "setModelPresetPolicy" => {
             admin(user)?;
             models::save(db, &args, None)?
@@ -399,7 +393,7 @@ pub fn write(
             let a = editable(db, caller, agent)?;
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
-            let ready = runner.admit(db, user, &a);
+            let ready = runner.allowed(db, user, &a);
             let tx = store
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -426,7 +420,7 @@ pub fn write(
             let a = editable(db, caller, agent)?;
             let resume = query == "resumeInputs";
             if resume {
-                runner.admit(db, user, &a)?
+                runner.allowed(db, user, &a)?
             }
             turns::control(db, agent, &query, get("id"))?;
             if query != "cancelInput" {
@@ -515,7 +509,7 @@ pub fn write(
                     let review = get("role") == "approver";
                     let old = a["nativeEndpoint"].clone();
                     let previous = a["providerId"].clone();
-                    models::assign(db, &mut a, &args["choice"], review)?;
+                    models::assign(db, &mut a, &args["choice"], review, Some(caller))?;
                     if !review && (old!=a["nativeEndpoint"] || previous!=a["providerId"]) &&
                         args["confirmDestination"]!=a["nativeEndpoint"] && db.query_row(
                         "SELECT EXISTS(SELECT 1 FROM transcript WHERE parent_id=?1 UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1)",

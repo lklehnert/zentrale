@@ -168,7 +168,7 @@ pub fn branch(
         .clone(),
     );
     if edit.is_some() {
-        runner.admit(&tx, user, &new)?;
+        runner.allowed(&tx, user, &new)?;
     }
     let at = timestamp(&tx)?;
     insert(&tx, owner, &new, &at)?;

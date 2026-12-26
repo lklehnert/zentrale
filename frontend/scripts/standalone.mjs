@@ -257,7 +257,7 @@ let server;
 const configured = join(work, "configured.sqlite");
 const endpoint =
   "http://127.0.0.1:" + provider.address().port + "/v1/chat/completions";
-async function start(managed = false) {
+async function start(managed = false, override = !managed) {
   server = spawn(
     binary,
     ["-addr", addr, "-db", managed ? configured : file, "-frontend", assets],
@@ -270,7 +270,7 @@ async function start(managed = false) {
         ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
         ZENTRALE_GOOSE_BINARY: process.env.ZENTRALE_GOOSE_BINARY,
         ZENTRALE_SSH: transport,
-        ...(!managed && {
+        ...(override && {
           ZENTRALE_API_KEY_FILE: key,
           ZENTRALE_MODEL: "fixture",
           ZENTRALE_MODELS: "gpt-5.3-fixture,other",
@@ -288,6 +288,18 @@ async function start(managed = false) {
       }
     })
     .toBe(204);
+}
+async function openHome(page) {
+  const ready = page
+    .waitForEvent("websocket", (socket) => socket.url().includes("/events?"))
+    .then((socket) =>
+      socket.waitForEvent(
+        "framereceived",
+        ({ payload }) => JSON.parse(payload).requestId === "index",
+      ),
+    );
+  await page.goto("/#/chats");
+  await ready;
 }
 const workerPids = () =>
   existsSync(workerLog)
@@ -414,19 +426,12 @@ try {
     providerId: "native",
     model: "fixture",
   });
-  // With no selection or usable VM there must be no billable request.
+  // A chat can exist before a compute target or workspace does.
   expect(await api("placement")).toMatchObject({ local: false });
   const unplaced = (
     await api("createConversation", { target: "", network: "direct" })
   ).createConversation.id;
-  const blocked = await call("submitInput", {
-    agentId: unplaced,
-    id: "no-guest",
-    text: "VM only",
-    mode: "steer",
-  });
-  expect(blocked.status()).toBe(400);
-  expect((await blocked.json()).message).toContain("MicroVM");
+  expect((await api("agentWorkspaces")).agentWorkspaces).toEqual([]);
   expect(requests).toHaveLength(0);
   await api("deleteConversation", { id: unplaced });
   await installWorker();
@@ -863,13 +868,16 @@ try {
   const frames = [];
   let ended = false;
   let chosen;
+  let privateTargetAvailable = false;
   const terminalFrames = [];
   await page.route("**/api", (route) => {
     if (route.request().postDataJSON()?.query === "privateTargets")
       return route.fulfill({
         json: {
-          local: true,
-          targets: [{ kind: "machine", id: "fixture", name: "Testmaschine" }],
+          local: false,
+          targets: privateTargetAvailable
+            ? [{ kind: "machine", id: "fixture", name: "Testmaschine" }]
+            : [],
           choice: { providerId: "native", modelId: "fixture" },
           choices: [
             {
@@ -887,75 +895,76 @@ try {
       });
     return route.continue();
   });
-  await page.routeWebSocket(
-    /\/private-chat\?network=tor&target=machine:fixture&choice=1$/,
-    (ws) => {
-      const send = (frame) => ws.send(JSON.stringify(frame));
-      ws.onClose(() => {
-        ended = true;
-      });
-      ws.onMessage((data) => {
-        const frame = JSON.parse(data);
-        if (frame.type === "activity") return;
-        if (frame.type === "model") {
-          chosen = frame.choice;
+  await page.routeWebSocket(/\/private-chat\?network=tor&choice=1$/, (ws) => {
+    const send = (frame) => ws.send(JSON.stringify(frame));
+    ws.onClose(() => {
+      ended = true;
+    });
+    ws.onMessage((data) => {
+      const frame = JSON.parse(data);
+      if (frame.type === "activity") return;
+      if (frame.type === "model") {
+        chosen = frame.choice;
+        send({
+          type: "ready",
+          model: frame.choice.modelId,
+          providerKind: frame.choice.providerId,
+          search: "off",
+          vm: true,
+          uploads: true,
+        });
+        return;
+      }
+      if (frame.type === "terminal") {
+        terminalFrames.push(frame);
+        const reply = (type, payload) =>
           send({
-            type: "ready",
-            model: frame.choice.modelId,
-            providerKind: frame.choice.providerId,
-            search: "off",
-            vm: true,
-            uploads: true,
+            type: "terminal",
+            id: frame.id,
+            frame: { type, ...payload },
           });
-          return;
-        }
-        if (frame.type === "terminal") {
-          terminalFrames.push(frame);
-          const reply = (type, payload) =>
-            send({
-              type: "terminal",
-              id: frame.id,
-              frame: { type, ...payload },
+        switch (frame.frame.type) {
+          case "open":
+            reply("status", { status: "ready" });
+            reply("output", {
+              data: Buffer.from("Only in this shell\r\n").toString("base64"),
             });
-          switch (frame.frame.type) {
-            case "open":
-              reply("status", { status: "ready" });
-              reply("output", {
-                data: Buffer.from("Only in this shell\r\n").toString("base64"),
-              });
-              break;
-            case "ping":
-              reply("pong", {});
-              break;
-            case "resize":
-            case "input":
-              reply("ack", { sequence: frame.frame.sequence });
-          }
-          return;
+            break;
+          case "ping":
+            reply("pong", {});
+            break;
+          case "resize":
+          case "input":
+            reply("ack", { sequence: frame.frame.sequence });
         }
-        frames.push(frame);
-        if (frame.type === "search") {
-          send({ type: "search", enabled: frame.enabled });
-          return;
-        }
-        send({ type: "accepted", id: frame.id });
-        if (frame.type === "question") {
-          send({
-            type: "tool",
-            id: "t1",
-            activity: {
-              name: "humanize_text",
-              status: "completed",
-              arguments: { text: "Ein Beispiel." },
-            },
-          });
-          send({ type: "delta", id: "r1", text: "Ich überarbeite den Text." });
-        } else {
-          send({ type: "done", text: "Wir treffen uns morgen." });
-        }
-      });
-    },
-  );
+        return;
+      }
+      frames.push(frame);
+      if (frame.type === "search") {
+        send({ type: "search", enabled: frame.enabled });
+        return;
+      }
+      if (frame.type === "placement") {
+        send({ type: "placement", error: null });
+        return;
+      }
+      send({ type: "accepted", id: frame.id });
+      if (frame.type === "question") {
+        send({
+          type: "tool",
+          id: "t1",
+          activity: {
+            name: "humanize_text",
+            status: "completed",
+            arguments: { text: "Ein Beispiel." },
+          },
+        });
+        send({ type: "delta", id: "r1", text: "Ich überarbeite den Text." });
+      } else {
+        send({ type: "done", text: "Wir treffen uns morgen." });
+      }
+    });
+  });
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });
   const regular = "Entwurf im regulären Chat";
@@ -964,9 +973,7 @@ try {
   await expect(search).toBeFocused();
   await search.fill("Privater Chat");
   await search.press("Enter");
-  await page
-    .getByLabel("Maschine oder Pool")
-    .selectOption({ label: "Testmaschine · Maschine" });
+  await expect(page.getByLabel("Maschine oder Pool")).toHaveCount(0);
   await page.locator('[name="network"]').selectOption({ label: "Tor" });
   const modelChoice = page.locator('[name="choice"]');
   const secureChoice = modelChoice.locator("option").filter({
@@ -1009,6 +1016,18 @@ try {
   );
   await page.keyboard.press("Escape");
   await expect(page.locator(".preview.activity")).toBeHidden();
+  expect(terminalFrames).toEqual([]);
+  privateTargetAvailable = true;
+  await draft.fill("/machine");
+  await draft.press("Enter");
+  await page
+    .getByLabel("Maschine oder Pool")
+    .selectOption({ label: "Testmaschine · Maschine" });
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .poll(() => frames.at(-1))
+    .toEqual({ type: "placement", target: "machine:fixture" });
+  await expect(transcript).toContainText("Zentrale. Wir treffen uns morgen.");
   await draft.fill("/terminal");
   await draft.press("Enter");
   const shell = page.locator("#terminal");
@@ -1677,8 +1696,7 @@ try {
     const setup = await context.newPage();
     setup.on("pageerror", (error) => errors.push(error.message));
     await setup.setViewportSize({ width: 1207, height: 712 });
-    await setup.goto("/");
-    await expect(setup.locator("canvas")).toBeVisible({ timeout: 30000 });
+    await openHome(setup);
     const url = setup.locator('[name="url"]');
     await setup.keyboard.press("Control+k");
     const settings = setup.locator("#palette-search");
@@ -1745,7 +1763,7 @@ try {
       .poll(() => requests.at(-1).messages.at(-1).content)
       .toBe("warten");
     expect(routes.at(-1)).toBe("first");
-    expect(profiles()).toHaveLength(1);
+    expect(profiles()).toHaveLength(0);
     await stop();
     await start(true);
     await expect
@@ -2175,6 +2193,226 @@ try {
     await api("savePrivateChatSettings", { choice: {} });
     expect(await privateChoice(alternateChoice)).toBe("model");
     await inspect.close();
+
+    const account = (
+      await api("saveUser", {
+        input: {
+          username: "provider-owner",
+          name: "Provider owner",
+          role: "user",
+          monthlyTokenLimit: 0,
+          monthlyCostLimit: 0,
+        },
+        password,
+      })
+    ).saveUser;
+    await api("setTargetGrants", {
+      id: account.id,
+      targets: ["machine:vm-fixture"],
+    });
+    const ownerContext = await browser.newContext({ baseURL });
+    const ownerCall = (query, variables = {}) =>
+      ownerContext.request.post("/api", {
+        data: { query, variables },
+        headers: { Origin: baseURL, Connection: "close" },
+      });
+    const ownerApi = async (...args) => {
+      const result = await ownerCall(...args);
+      const data = await result.json();
+      if (!result.ok()) throw new Error(args[0] + " " + data.message);
+      return data;
+    };
+    await ownerApi("login", { username: "provider-owner", password });
+    const draftProvider = {
+      personal: true,
+      create: true,
+      model: "owner-model",
+      models: [],
+      key: "owner-secret-fixture",
+    };
+    expect(
+      (
+        await ownerCall("saveModelServer", { ...draftProvider, url: endpoint })
+      ).ok(),
+    ).toBe(false);
+    const ownerPage = await ownerContext.newPage();
+    ownerPage.on("pageerror", (e) => errors.push(e.message));
+    await openHome(ownerPage);
+    await ownerPage.keyboard.press("Control+k");
+    const directory = ownerPage.locator("#palette-search");
+    await directory.fill("Meine Anbieter");
+    await directory.press("Enter");
+    await ownerPage
+      .getByRole("button", { name: "Anbieter hinzufügen" })
+      .click();
+    await ownerPage
+      .locator('select[name="url"]')
+      .selectOption({ label: "RedPill" });
+    await ownerPage.locator('[name="model"]').fill(draftProvider.model);
+    await ownerPage.locator('[name="key"]').fill(draftProvider.key);
+    await ownerPage.locator("#apply").click();
+    await expect(
+      ownerPage.getByRole("heading", { name: "Eigene Verbindungen" }),
+    ).toBeVisible();
+    const [owned] = (await ownerApi("modelServer", { personal: true }))
+      .modelServer.additional;
+    expect(owned).toMatchObject({
+      kind: "redpill",
+      personal: true,
+      model: draftProvider.model,
+      hasKey: true,
+    });
+    const ownChoice = { providerId: owned.providerId, modelId: owned.model };
+    expect(JSON.stringify(await ownerApi("personalProviders"))).not.toContain(
+      draftProvider.key,
+    );
+    expect(
+      (await api("modelServer")).modelServer.additional,
+    ).not.toContainEqual(
+      expect.objectContaining({ providerId: owned.providerId }),
+    );
+    expect((await api("releasedModels")).choices).not.toContainEqual(
+      expect.objectContaining(ownChoice),
+    );
+    for (const q of [
+      "models",
+      "refreshModels",
+      "testProvider",
+      "saveModelMetadata",
+    ]) {
+      expect((await call(q, ownChoice)).ok()).toBe(false);
+    }
+    expect((await call("createConversation", { choice: ownChoice })).ok()).toBe(
+      false,
+    );
+    expect(
+      (
+        await call("saveModelServer", {
+          ...owned,
+          personal: true,
+          disconnect: true,
+        })
+      ).ok(),
+    ).toBe(false);
+    expect((await ownerApi("releasedModels")).choices).toContainEqual(
+      expect.objectContaining({ ...ownChoice, personal: true }),
+    );
+    expect((await ownerApi("models", ownChoice)).models).toContainEqual(
+      expect.objectContaining({ id: ownChoice.modelId }),
+    );
+    await ownerApi("saveModelMetadata", {
+      ...ownChoice,
+      input: {
+        contextWindow: 16384,
+        pricesKnown: true,
+        inputPrice: 1,
+        outputPrice: 2,
+      },
+    });
+    await ownerApi("setPersonalModelDefaults", {
+      defaults: { main: ownChoice, approver: ownChoice },
+    });
+    expect((await ownerApi("sidebar")).start).toMatchObject({
+      providerId: owned.providerId,
+      model: owned.model,
+    });
+    await api("setTargetGrants", { id: account.id, targets: [] });
+    await api("saveWebSettings", {
+      provider: "tinfoil",
+      key: "search-fixture",
+    });
+    writeFileSync(
+      join(work, "worker.mjs"),
+      `
+      const parts = [];
+      for await (const part of process.stdin) parts.push(part);
+      const {kind, apiKey, body} = JSON.parse(Buffer.concat(parts));
+      const send = result => process.stdout.write(JSON.stringify({status:200,result}));
+      if (kind === "tinfoil-web" && apiKey === "search-fixture" && body.name === "search") {
+        send({results:[{title:"Search fixture", url:"https://example.test/", content:"Websuche aus dem Fixture"}]});
+      } else {
+        if (kind !== "redpill" || apiKey !== "owner-secret-fixture" || body.model !== "owner-model") throw Error();
+        const last = body.messages.at(-1);
+        const message = {role:"assistant", content:last.content + " · eigene Verbindung"};
+        const tool = last.content === "Websuche testen" ? ["web_search",{query:"Test"}]
+          : last.content === "Führe den Testbefehl aus" ? ["run_shell",{command:"printf vm"}] : null;
+        if (last.role === "tool") {
+          const output = JSON.parse(last.content);
+          message.content = last.tool_call_id === "web_search"
+            ? output.results[0].snippet
+            : "Befehl abgeschlossen: " + output.exitCode;
+        }
+        if (tool) message.tool_calls = [{id:tool[0],type:"function",function:{name:tool[0],arguments:JSON.stringify(tool[1])}}];
+        send({choices:[{message,finish_reason:tool?"tool_calls":"stop"}],usage:{prompt_tokens:2,completion_tokens:3}});
+      }
+    `,
+    );
+    await ownerPage.close();
+    await stop();
+    expect(readFileSync(configured).includes(draftProvider.key)).toBe(false);
+    await start(true, true);
+    expect((await ownerApi("sidebar")).start).toMatchObject({
+      providerId: owned.providerId,
+      model: owned.model,
+    });
+    const conversationPage = await ownerContext.newPage();
+    conversationPage.on("pageerror", (e) => errors.push(e.message));
+    await openHome(conversationPage);
+    const ownerDraft = conversationPage.locator("#draft");
+    await expect(ownerDraft).toBeVisible();
+    await ownerDraft.fill("Test");
+    await ownerDraft.press("Enter");
+    await expect(conversationPage).toHaveURL(/#\/chats\/[a-z0-9]+$/);
+    const ownerChat = conversationPage.url().split("/").at(-1);
+    const snapshot = async () =>
+      (await ownerApi("conversation", { id: ownerChat })).conversation;
+    const prompt = (id, text) =>
+      ownerApi("submitInput", { ...send, agentId: ownerChat, id, text });
+    const answer = async (text) =>
+      expect
+        .poll(async () => (await snapshot()).messages[0]?.content)
+        .toBe(text);
+    await answer("Test · eigene Verbindung");
+    expect(workerPids()).toEqual([]);
+    expect((await ownerApi("agentWorkspaces")).agentWorkspaces).toEqual([]);
+
+    await prompt("web", "Websuche testen");
+    await answer("Websuche aus dem Fixture");
+    expect(workerPids()).toEqual([]);
+
+    await prompt("vm", "Führe den Testbefehl aus");
+    await expect
+      .poll(async () => (await snapshot()).agent.error)
+      .toContain("Maschine oder einen Pool");
+    expect(workerPids()).toEqual([]);
+    expect((await ownerApi("agentWorkspaces")).agentWorkspaces).toEqual([]);
+
+    await api("setTargetGrants", {
+      id: account.id,
+      targets: ["machine:vm-fixture"],
+    });
+    await ownerApi("setConversationTarget", {
+      id: ownerChat,
+      target: "machine:vm-fixture",
+    });
+    await ownerApi("resumeInputs", { agentId: ownerChat });
+    await answer("Befehl abgeschlossen: 0");
+    expect(workerPids()).not.toEqual([]);
+    expect((await ownerApi("agentWorkspaces")).agentWorkspaces.length).toBe(1);
+    await ownerApi("saveModelServer", { ...owned, disconnect: true });
+    expect((await ownerApi("releasedModels")).choices).not.toContainEqual(
+      expect.objectContaining(ownChoice),
+    );
+    expect(
+      (
+        await ownerCall("submitInput", {
+          ...send,
+          agentId: ownerChat,
+          id: "revoked-provider",
+        })
+      ).ok(),
+    ).toBe(false);
+    await ownerContext.close();
   }
   expect(errors).toEqual([]);
   console.log(

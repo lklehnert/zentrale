@@ -41,6 +41,7 @@ pub(super) fn activate(store: &mut Store) -> database::Result<()> {
         };
         let mut endpoint = Endpoint {
             provider: id.clone(),
+            owner: None,
             name: text(&old, "name").into(),
             url: format!("{}/chat/completions", profile.endpoint),
             model: model.clone(),

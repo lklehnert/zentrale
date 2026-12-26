@@ -25,7 +25,6 @@ pub enum Event {
     Palette,
     HomeModel(Value),
     HomeNetwork(zentrale_engine::network::Network),
-    NewChat(String, Value, Option<String>),
     Appearance,
     QuickAction(String),
     PrivatePlacement(String, zentrale_engine::network::Network, Value),

@@ -22,26 +22,6 @@ pub(super) fn locations(data: &Value) -> Vec<(String, Value)> {
     options
 }
 
-pub(super) fn choose_location(
-    query: &'static str,
-    title: &'static str,
-    action: &'static str,
-    done: impl Fn(Value) + 'static,
-) {
-    forms::load(query, json!({}), move |data| {
-        let options = locations(&data);
-        match options.as_slice() {
-            [] => actions::inspect(title, tr(NO_MACHINE)),
-            [(_, target)] => done(target.clone()),
-            _ => Form::new(title, action, "", json!({})).choose(
-                tr("Maschine oder Pool"),
-                options,
-                done,
-            ),
-        }
-    });
-}
-
 pub(super) fn open(source: Option<String>) {
     forms::load("releasedModels", json!({"placement":true}), move |data| {
         let title = if source.is_some() {
@@ -49,10 +29,7 @@ pub(super) fn open(source: Option<String>) {
         } else {
             tr("Neue Unterhaltung")
         };
-        let options = locations(&data);
-        if options.is_empty() {
-            return actions::inspect(title, tr(NO_MACHINE));
-        }
+        let mut options = locations(&data);
         let mut args = json!({});
         if let [(_, target)] = options.as_slice() {
             args["target"] = target.clone();
@@ -66,7 +43,8 @@ pub(super) fn open(source: Option<String>) {
         }
         let mut form = Form::new(title, tr("Unterhaltung starten"), CREATE, args);
         if options.len() > 1 {
-            form = form.select("target", tr("Maschine oder Pool"), options, &Value::Null);
+            options.insert(0, (tr("Später auswählen").into(), json!("")));
+            form = form.select("target", tr("Maschine oder Pool"), options, &json!(""));
         }
         let default = if source.is_some() {
             form = form.note(tr("Aus den letzten 100 Einträgen werden nur deine Nachrichten und die Antworten als Text kopiert. Wenn du eine Nachricht sendest, erhält das gewählte Modell diesen Verlauf. Das Original bleibt erhalten."));

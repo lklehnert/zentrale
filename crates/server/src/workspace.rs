@@ -9,18 +9,16 @@ mod transport;
 pub use local::Local;
 use machine::UNAVAILABLE;
 pub(crate) use machine::{Machine, VM_START, probe, validate_machine};
-pub(crate) use private::{Private, PrivateVm};
+pub(crate) use private::PrivateWorkspace;
 use std::collections::BTreeMap;
 pub(crate) use transport::Group;
 use transport::{Host, Scratch, quote, run};
 use zentrale_engine::access::git_path;
 
 pub const TOOL: &str = "repository";
+pub const VM_STARTING: &str = "MicroVM wird gestartet …";
 pub const VM_REQUIRED: &str = "Wähle eine Maschine oder einen Pool für die MicroVM.";
 pub const VPN_REMOTE: &str = "Für VPN oder Tor wird eine Netzverbindung für die MicroVM benötigt.";
-pub fn require_guest(access: Option<Grant>) -> Result<Grant> {
-    access.filter(Grant::guest).ok_or(VM_REQUIRED.into())
-}
 
 pub fn select(db: &Connection, user: &Value, agent: &mut Value, target: &str) -> Result<()> {
     let current = if agent["preferredTarget"] == target {
@@ -395,14 +393,12 @@ impl Grant {
     }
 
     pub fn declare(&self, tools: &mut Value) {
-        if self.guest() {
-            let sources = if self.repository_keys.is_empty() {
-                &[][..]
-            } else {
-                &self.urls
-            };
-            crate::tools::declare_shell(tools, sources);
-        }
+        let sources = if self.repository_keys.is_empty() {
+            &[][..]
+        } else {
+            &self.urls
+        };
+        crate::tools::declare_shell(tools, sources);
         if self.urls.is_empty()
             || !self.repository_keys.is_empty()
             || self.network != Network::Direct

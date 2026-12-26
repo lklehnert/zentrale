@@ -107,17 +107,6 @@ impl Workspace {
             Event::Command(prefix) => self.command = prefix,
             Event::HomeModel(model) => self.home_model = model,
             Event::HomeNetwork(mode) => self.home_network = mode,
-            Event::NewChat(route, variables, draft)
-                if route == location()
-                    && !self.offline
-                    && self.private.is_none()
-                    && self.pending.is_none() =>
-            {
-                self.pending = Some(json!({"firstDraft":draft}));
-                self.error = None;
-                self.web.mutate("createConversation", variables);
-            }
-            Event::NewChat(..) => (),
             Event::Palette => self.directory(),
             Event::Appearance => (),
             Event::QuickAction(key) => self.quick_action(&key),
@@ -397,7 +386,7 @@ impl Workspace {
                 self.choose_home_model();
                 return;
             }
-            self.choose_location(Some(text));
+            self.create_chat(Some(text));
             return;
         }
         if self.replying.is_none()
@@ -509,25 +498,20 @@ impl Workspace {
         });
     }
 
-    fn choose_location(&self, draft: Option<String>) {
-        let (notify, route) = (self.web.notify.clone().unwrap(), location());
+    fn create_chat(&mut self, draft: Option<String>) {
+        if self.offline || self.private.is_some() || self.pending.is_some() {
+            return;
+        }
+        self.pending = Some(json!({"firstDraft":draft}));
+        self.error = None;
         let variables = json!({"choice":self.home_model,"network":self.home_network});
-        create::choose_location(
-            "placement",
-            tr("Neue Unterhaltung"),
-            tr("Unterhaltung starten"),
-            move |target| {
-                let mut variables = variables.clone();
-                variables["target"] = target;
-                notify(Event::NewChat(route.clone(), variables, draft.clone()));
-            },
-        );
+        self.web.mutate("createConversation", variables);
     }
 
     fn new_chat(&mut self) {
         self.end_private();
         if self.index.start["connected"] != false {
-            self.choose_location(None);
+            self.create_chat(None);
         } else {
             self.select_chat(&Route::Home.path());
         }
@@ -978,7 +962,11 @@ impl Render for Workspace {
                     .child(response::answer(&crate::markdown::parse(&frame.text), None)),
             );
         }
+        let starting_vm = agent.is_some_and(|a| {
+            a.status == "running" && a.error.as_deref() == Some("MicroVM wird gestartet …")
+        });
         if let Some(e) = agent
+            .filter(|_| !starting_vm)
             .and_then(|a| a.error.as_ref())
             .filter(|s| !s.is_empty())
         {
@@ -1149,7 +1137,9 @@ impl Render for Workspace {
                 .map(|r| r.phase.as_str())
                 .unwrap_or("");
             let status = match phase {
+                _ if starting_vm => tr("MicroVM wird gestartet …"),
                 "retrying_turn" => tr("Unterbrochen · neuer Versuch folgt automatisch"),
+                "starting_vm" => tr("MicroVM wird gestartet …"),
                 "waiting_pool" => tr("Wartet auf einen freien Rechner"),
                 _ if private.is_some_and(|p| p.session.busy)
                     || agent.is_some_and(|a| a.status == "running") =>

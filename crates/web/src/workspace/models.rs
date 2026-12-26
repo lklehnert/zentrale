@@ -44,6 +44,9 @@ fn describe(choice: &Value) -> String {
     if text(choice, "providerName").is_empty() {
         parts.push(text(choice, "providerId"))
     }
+    if choice["personal"] == true {
+        parts.push(tr("Persönlich"));
+    }
     parts.push(trust(text(choice, "providerKind"), text(choice, "modelId")).0);
     parts.join(" · ")
 }

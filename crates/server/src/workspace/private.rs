@@ -24,8 +24,121 @@ pub(super) fn guest_targets(db: &Connection, user: &Value) -> Result<Vec<Value>>
         .collect())
 }
 
+pub(crate) struct PrivateWorkspace {
+    owner: String,
+    target: Mutex<String>,
+    lease: tokio::sync::OnceCell<Mutex<Private>>,
+    keys: Mutex<identity::Temporary>,
+}
+
+impl PrivateWorkspace {
+    pub fn new(owner: &str, target: &str) -> Self {
+        Self {
+            owner: owner.to_owned(),
+            target: Mutex::new(target.to_owned()),
+            lease: tokio::sync::OnceCell::new(),
+            keys: Mutex::default(),
+        }
+    }
+
+    async fn vm(&self, app: &App) -> Result<PrivateVm> {
+        let lease = self
+            .lease
+            .get_or_try_init(|| async {
+                let mut target = self.target.lock().map_err(|_| Error::Internal)?.clone();
+                if target.is_empty() {
+                    let store = app.store()?;
+                    let user = account(&store.db, &self.owner)?;
+                    target = super::default_target(&store.db, &user)?.unwrap_or_default();
+                    if target.is_empty() && !Local::configured() {
+                        return Err(VM_REQUIRED.into());
+                    }
+                }
+                Private::open(app, &self.owner, &target)
+                    .await
+                    .map(Mutex::new)
+            })
+            .await?;
+        let mut private = lease.lock().map_err(|_| Error::Internal)?;
+        private.check(&app.store()?.db, &self.owner)?;
+        Ok(private.vm.clone())
+    }
+
+    pub fn check(&self, app: &App) -> Result<()> {
+        if let Some(lease) = self.lease.get() {
+            lease
+                .lock()
+                .map_err(|_| Error::Internal)?
+                .check(&app.store()?.db, &self.owner)?;
+        }
+        Ok(())
+    }
+
+    pub fn select(&self, app: &App, target: &str) -> Result<()> {
+        if self.lease.get().is_some() {
+            return Err(
+                "Diese Unterhaltung hat bereits ein Arbeitsverzeichnis auf einer Maschine.".into(),
+            );
+        }
+        if target.is_empty() {
+            if !Local::configured() {
+                return Err(VM_REQUIRED.into());
+            }
+        } else {
+            let store = app.store()?;
+            let user = account(&store.db, &self.owner)?;
+            targets::validate(&store.db, &user, target, false)?;
+            if guest_machines(&store.db, target)?.is_empty() {
+                return Err(OFFLINE.into());
+            }
+        }
+        *self.target.lock().map_err(|_| Error::Internal)? = target.to_owned();
+        Ok(())
+    }
+
+    pub fn keys(&self, compatible: bool) -> Result<Value> {
+        self.keys
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .keys(compatible)
+    }
+
+    pub async fn start(
+        self: &Arc<Self>,
+        app: &App,
+        network: Network,
+        sources: &[String],
+    ) -> Result<goose::Remote> {
+        let vm = self.vm(app).await?;
+        let identity = blocking({
+            let (app, workspace, sources) = (app.clone(), self.clone(), sources.to_vec());
+            move || {
+                let mut pins = BTreeMap::new();
+                let store = app.store()?;
+                for source in &sources {
+                    if let Some((host, key)) = repository_host(&store.db, &workspace.owner, source)?
+                    {
+                        pins.insert(host, key);
+                    }
+                }
+                workspace
+                    .keys
+                    .lock()
+                    .map_err(|_| Error::Internal)?
+                    .guest(pins.into_values().collect())
+            }
+        })
+        .await?;
+        vm.start(app, network, Some(identity)).await
+    }
+
+    pub async fn terminal(&self, app: &App, network: Network) -> Result<Group> {
+        self.vm(app).await?.terminal(app, network).await
+    }
+}
+
 #[derive(Clone)]
-pub(crate) enum PrivateVm {
+enum PrivateVm {
     Local(Local),
     Remote {
         machine: Box<Machine>,
@@ -77,8 +190,8 @@ impl PrivateVm {
     }
 }
 
-pub(crate) struct Private {
-    pub vm: PrivateVm,
+struct Private {
+    vm: PrivateVm,
     lease: Option<Group>,
     target: String,
     pins: Vec<String>,

@@ -48,10 +48,12 @@ async fn fetch(e: &endpoint::Endpoint, route: Option<&vpn::Route>) -> Result<Str
 pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Value> {
     let endpoint = {
         let store = app.store()?;
-        chat::admin(&app.require(&store.db, &headers)?)?;
+        let user = app.require(&store.db, &headers)?;
+        let provider = text(&req.variables, "providerId");
+        models::manage_provider(&store.db, &user, provider)?;
         app.turns
             .config
-            .provider(text(&req.variables, "providerId"))?
+            .provider(provider, Some(text(&user, "id")))?
     };
     let raw = fetch(&endpoint, app.turns.routes.vpn.as_ref()).await?;
     let app = app.clone();
@@ -79,7 +81,8 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
             model["discovered"] = true.into();
         }
         let mut store = app.store()?;
-        chat::admin(&app.require(&store.db, &headers)?)?;
+        let user = app.require(&store.db, &headers)?;
+        models::manage_provider(&store.db, &user, &endpoint.provider)?;
         if !app.turns.config.active(&endpoint) {
             return Err(FAILED.into());
         }
@@ -98,8 +101,9 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
     .await
 }
 
-pub fn metadata(db: &Connection, args: &Value) -> Result<Value> {
+pub fn metadata(db: &Connection, user: &Value, args: &Value) -> Result<Value> {
     let provider = text(args, "providerId");
+    models::manage_provider(db, user, provider)?;
     let model = text(args, "modelId");
     let input = &args["input"];
     let window = input["contextWindow"]

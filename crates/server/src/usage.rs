@@ -97,5 +97,5 @@ pub fn report(db: &Connection, args: &Value, owner: Option<&str>) -> Result<Valu
          FROM users WHERE ?1 IS NULL OR id=?1 ORDER BY username",
         [owner],
     )?;
-    Ok(json!({"usageReport":data,"users":users,"modelProviders":models::providers(db)?}))
+    Ok(json!({"usageReport":data,"users":users,"modelProviders":models::providers(db, owner)?}))
 }

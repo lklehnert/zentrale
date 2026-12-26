@@ -315,10 +315,7 @@ impl Workspace {
             "vpn"
         };
         forms::load("privateTargets", json!({}), move |data| {
-            let places = create::locations(&data);
-            if places.is_empty() {
-                return actions::inspect(tr("Privater Chat"), tr(create::NO_MACHINE));
-            }
+            let mut places = create::locations(&data);
             let mut args = json!({});
             if let [(_, value)] = places.as_slice() {
                 args["target"] = value.clone();
@@ -332,7 +329,8 @@ impl Workspace {
                     &json!(initial),
                 );
             if places.len() > 1 {
-                form = form.select("target", tr("Maschine oder Pool"), places, &Value::Null);
+                places.insert(0, (tr("Später auswählen").into(), json!("")));
+                form = form.select("target", tr("Maschine oder Pool"), places, &json!(""));
             }
             if !data["choice"]["modelId"].is_string() {
                 return actions::inspect(

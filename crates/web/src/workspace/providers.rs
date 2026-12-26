@@ -1,4 +1,4 @@
-//! Both provider lists share a row. Personal keys can only target a released server.
+//! The same connection editor serves both account scopes.
 use super::*;
 use forms::{append, load, rows, text};
 
@@ -15,11 +15,27 @@ fn row(root: &web_sys::Element, item: &Value, detail: &str, open: impl Fn() + 's
 pub(super) fn personal() {
     load("personalProviders", json!({}), |data| {
         let sources = rows(&data, "personalProviders");
+        let connections = &data["connections"];
         let mut form = Form::new(tr("Meine Anbieter"), tr("Schließen"), "", json!({}));
-        if sources.is_empty() {
-            form = form.note(tr("Keine Modelle für diese Auswahl verfügbar."));
+        if connections["locked"] != true {
+            form = form.secondary(tr("Anbieter hinzufügen"), || {
+                edit_server(&json!({"create":true,"personal":true}));
+            });
         }
         let root = form.preview("div");
+        let own = rows(connections, "additional");
+        if !own.is_empty() {
+            append(&root, "h3", tr("Eigene Verbindungen"));
+            for item in own {
+                let edit = item.clone();
+                row(&root, item, text(item, "model"), move || edit_server(&edit));
+            }
+        }
+        if !sources.is_empty() {
+            append(&root, "h3", tr("Globale Verbindungen"));
+        } else if own.is_empty() && connections["locked"] == true {
+            append(&root, "p", tr("Keine Modelle für diese Auswahl verfügbar."));
+        }
         for item in sources {
             let config = item.clone();
             let key = if item["hasKey"] == true {
@@ -110,54 +126,77 @@ fn edit_server(config: &Value) {
     let destination = config["destination"].clone();
     let provider = config["providerId"].clone();
     let create = config["create"] == true;
-    let mut form = Form::new(
-        title,
-        tr("Speichern"),
-        "saveModelServer",
-        if create {
-            json!({"create":true})
-        } else {
-            json!({"providerId":provider,"destination":destination})
-        },
-    )
-    .field(
+    let personal_scope = config["personal"] == true;
+    let mut vars = if create {
+        json!({"create":true})
+    } else {
+        json!({"providerId":provider,"destination":destination})
+    };
+    if personal_scope {
+        vars["personal"] = true.into();
+    }
+    let mut form = Form::new(title, tr("Speichern"), "saveModelServer", vars.clone()).field(
         "label",
         tr("Anzeigename"),
-        if provider == "native" {
+        if personal_scope || provider == "native" {
             "text?"
         } else {
             "text"
         },
         text(config, "label"),
-    )
-    .field(
-        "url",
-        tr("Chat-Completions-Adresse"),
-        "url",
-        text(config, "url"),
-    )
-    .field("model", tr("Standardmodell"), "text", text(config, "model"))
-    .field("key", tr("API-Schlüssel"), "password?", "");
-    let url: web_sys::HtmlInputElement = form.control("url");
-    url.set_placeholder("https://…/v1/chat/completions");
-    let addresses = append(&url.parent_element().unwrap(), "datalist", "");
-    addresses.set_id("model-server-addresses");
-    url.set_attribute("list", "model-server-addresses").unwrap();
-    for kind in ["venice", "tinfoil", "chutes", "nearai"] {
-        let profile = zentrale_engine::provider::profile(kind).unwrap();
-        let option = append(&addresses, "option", profile.name);
-        option
-            .set_attribute("value", &format!("{}/chat/completions", profile.endpoint))
-            .unwrap();
+    );
+    if personal_scope {
+        let options = zentrale_engine::provider::CHAT_PROVIDERS
+            .iter()
+            .map(|kind| {
+                let profile = zentrale_engine::provider::profile(kind).unwrap();
+                (
+                    profile.name.into(),
+                    json!(format!("{}/chat/completions", profile.endpoint)),
+                )
+            });
+        form = form.select("url", tr("Anbieter"), options, &config["url"]);
+    } else {
+        form = form.field(
+            "url",
+            tr("Chat-Completions-Adresse"),
+            "url",
+            text(config, "url"),
+        );
+        let url: web_sys::HtmlInputElement = form.control("url");
+        url.set_placeholder("https://…/v1/chat/completions");
+        let addresses = append(&url.parent_element().unwrap(), "datalist", "");
+        addresses.set_id("model-server-addresses");
+        url.set_attribute("list", "model-server-addresses").unwrap();
+        for kind in ["venice", "tinfoil", "chutes", "nearai"] {
+            let profile = zentrale_engine::provider::profile(kind).unwrap();
+            let option = append(&addresses, "option", profile.name);
+            option
+                .set_attribute("value", &format!("{}/chat/completions", profile.endpoint))
+                .unwrap();
+        }
     }
+    form = form
+        .field("model", tr("Standardmodell"), "text", text(config, "model"))
+        .field(
+            "key",
+            tr("API-Schlüssel"),
+            if personal_scope && create {
+                "password"
+            } else {
+                "password?"
+            },
+            "",
+        );
     form.control::<web_sys::HtmlInputElement>("key")
         .set_autocomplete("off");
     if config["hasKey"] == true {
-        form = form
-            .note(tr(
-                "Leer lassen, um den bisherigen Schlüssel für dieselbe Adresse zu behalten.",
-            ))
-            .check("removeKey", tr("Gespeicherten Schlüssel entfernen"), false);
+        form = form.note(tr(
+            "Leer lassen, um den bisherigen Schlüssel für dieselbe Adresse zu behalten.",
+        ));
+        if !personal_scope {
+            form = form.check("removeKey", tr("Gespeicherten Schlüssel entfernen"), false);
+        }
     }
     form = form
         .list(
@@ -167,6 +206,7 @@ fn edit_server(config: &Value) {
         )
         .note(tr("Der Modellkatalog zeigt den TEE-Schutz pro Modell."));
     if !text(config, "url").is_empty() {
+        vars["disconnect"] = true.into();
         form = form.secondary(tr("Modellkatalog"), catalog).secondary(
             tr("Verbindung trennen"),
             move || {
@@ -174,14 +214,20 @@ fn edit_server(config: &Value) {
                     tr("Verbindung trennen?"),
                     tr("Trennen"),
                     "saveModelServer",
-                    json!({"providerId":provider,"destination":destination,"disconnect":true}),
+                    vars.clone(),
                 )
                 .note(tr(
                     "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.",
                 ))
-                .save()
+                .show(move |_| if personal_scope { personal() } else { server() })
             },
         );
     }
-    form.show(|_| models::releases::open(false));
+    form.show(move |_| {
+        if personal_scope {
+            personal()
+        } else {
+            models::releases::open(false)
+        }
+    });
 }

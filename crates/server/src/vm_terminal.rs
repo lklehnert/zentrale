@@ -104,7 +104,7 @@ impl Private {
         data: &Value,
         app: App,
         network: Network,
-        machine: workspace::PrivateVm,
+        machine: Arc<workspace::PrivateWorkspace>,
     ) -> Result<Self> {
         let size = serde_json::from_value(data.clone()).map_err(|_| FAILED)?;
         let (input, mut commands) = mpsc::channel(16);

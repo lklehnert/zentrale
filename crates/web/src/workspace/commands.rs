@@ -115,11 +115,14 @@ impl Workspace {
         }
         if let Some(session) = private {
             if session.vm && !session.busy {
-                commands.push(Command(
-                    "/terminal",
-                    tr("VM-Terminal öffnen"),
-                    Self::terminal,
-                ));
+                commands.extend([
+                    Command("/terminal", tr("VM-Terminal öffnen"), Self::terminal),
+                    Command(
+                        "/machine",
+                        tr("Maschine oder Pool wählen"),
+                        Self::machine_choice,
+                    ),
+                ]);
             }
             return commands;
         }
@@ -198,6 +201,11 @@ impl Workspace {
 
     fn quick_actions(&self) -> Vec<Command> {
         let mut options = self.choices();
+        if self.private.is_none() {
+            options.push(Command("my-providers", tr("Meine Anbieter"), |_| {
+                providers::personal()
+            }));
+        }
         if let Some(a) = self.chat.agent.as_ref().filter(|_| self.private.is_none()) {
             options.push(Command("branches", tr("Zweige"), Self::branches));
             if !self.chat.can_write() || self.chat.imported || a.role != "main" {
@@ -401,6 +409,20 @@ impl Workspace {
     }
 
     fn machine_choice(&mut self) {
+        if let Some(chat) = &self.private {
+            let send = chat.control();
+            forms::load("privateTargets", json!({}), move |data| {
+                let options = create::locations(&data);
+                if options.is_empty() {
+                    return actions::inspect(tr("Ausführungsort"), tr(create::NO_MACHINE));
+                }
+                let send = send.clone();
+                Form::new(tr("Ausführungsort"), tr("Speichern"), "", json!({}))
+                    .select("target", tr("Maschine oder Pool"), options, &Value::Null)
+                    .show(move |args| send(json!({"type":"placement","target":args["target"]})));
+            });
+            return;
+        }
         let Some(agent) = &self.chat.agent else {
             return;
         };
@@ -409,10 +431,7 @@ impl Workspace {
             let current = &data["agent"];
             let options = create::locations(&data);
             if options.is_empty() {
-                return actions::inspect(
-                    tr("Ausführungsort"),
-                    tr("Für diese Unterhaltung ist keine MicroVM verfügbar."),
-                );
+                return actions::inspect(tr("Ausführungsort"), tr(create::NO_MACHINE));
             }
             let selected = if current["remoteGoose"] == true {
                 &current["preferredTarget"]

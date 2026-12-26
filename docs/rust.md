@@ -119,13 +119,19 @@ Additional catalogs stay on disk. A configured `ZENTRALE_VPN_DNS` allows
 VPN requests to each enabled endpoint. The older single-address VPN setting
 applies to the primary server.
 
-A personal key takes precedence for regular calls, side questions and
-reviews for that account and destination. Private sessions and catalog
-refreshes use the server credential. After an address change, remove and
-re-enter a personal key to authorize the new destination.
+**My providers** can connect an official provider using the account's own
+API key. The connection and its catalog are visible to that account, and
+its models can be selected in the same dialogs as released global models.
+Administrators manage the shared release list. Personal catalogs refresh
+with their own connection key. Inference and usage use the selected
+connection. An account can also override the key for an existing global
+connection. The override applies to regular calls, side questions and
+reviews, and is bound to the exact address. Private chats on a global
+connection use its server key.
 
-A release applies to every supported reasoning level. A personal
-default may only use a released model. The reviewer preference follows the
+A release applies to every supported reasoning level. Personal defaults
+can use released global models and models from the account's own connections.
+The reviewer preference follows the
 conversation model at low effort unless overridden. The Humanizer uses this reviewer. Every account can change its personal
 defaults in Settings.
 
@@ -212,8 +218,8 @@ require an account without monthly limits because their replies lack usage count
 ## Goose
 
 The [pinned Goose CLI](https://github.com/aaif-goose/goose/releases/tag/v1.64.0)
-runs once per turn. Docker and Make use the same SHA-256 verified static
-Linux build for x86-64 or ARM64. For a standalone binary set
+runs once per turn that needs a VM. Docker and Make use the same SHA-256
+verified static Linux build for x86-64 or ARM64. For a standalone binary set
 `ZENTRALE_GOOSE_BINARY` to the absolute path of that executable.
 Run `zentrale -check-goose` to exercise startup, all eight tool rounds,
 a large result and final completion. This uses synthetic data and requires
@@ -333,20 +339,22 @@ Regular chats can use `web_search`. The administrator selects a service in
 and Tinfoil require an API key. SearXNG requires the HTTPS search URL and
 JSON enabled on the instance. Switching providers replaces the active key.
 
-Goose sends one query and receives up to eight titles, links and snippets.
+The model sends one query and receives up to eight titles, links and snippets.
 Zentrale uses Parallel's EU endpoint. The Tinfoil adapter verifies the web
 search enclave and requires the provider's PII and prompt-injection checks.
 Tinfoil sends filtered search terms to its search provider.
 Web search uses the chat's network route. The Tinfoil adapter verifies
-attestation over the selected route. Private chats leave web search off.
+attestation over the selected route. Private chats can enable search with `/web`.
 
 ## Remote Goose
 
-Chats require a Fedora MicroVM. Select a machine or pool when starting the
-chat. Use `/machine` to change the placement of a regular chat. The server
-offers local placement when `ZENTRALE_VM_DATA` points to a writable VM cache
-and the server has the KVM and QEMU prerequisites. Development instances
-can select a remote machine when local KVM is unavailable.
+Text replies, web search and Humanizer requests do not start a microVM.
+Shell commands, file delivery, a VM terminal and VS Code start one on
+demand. Use `/machine` to choose a machine or pool when a workspace is
+needed. The server offers local placement when `ZENTRALE_VM_DATA` points
+to a writable VM cache and the server has the KVM and QEMU prerequisites.
+A private workspace is allocated in RAM on its first VM operation and
+released when the session closes.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
 Use a trusted account with SSH, Git and the [KVM and QEMU prerequisites](sandbox-and-editor.md).

@@ -13,6 +13,8 @@ pub enum Update {
         id: String,
         frame: Value,
     },
+    #[serde(rename = "vm_starting")]
+    VmStarting,
     Ready {
         model: String,
         #[serde(default, rename = "providerKind")]
@@ -42,6 +44,9 @@ pub enum Update {
     },
     Search {
         enabled: bool,
+    },
+    Placement {
+        error: Option<String>,
     },
     Accepted {
         id: String,
@@ -81,7 +86,10 @@ pub enum Update {
     },
     Retry,
     Resuming,
-    Error,
+    Error {
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -160,7 +168,7 @@ impl Session {
         self.chat.messages[idx].delivery.as_mut()
     }
 
-    pub fn receive(&mut self, frame: Update) -> Result<(), &'static str> {
+    pub fn receive(&mut self, frame: Update) -> Result<(), String> {
         self.changed = None;
         match frame {
             #[cfg(target_arch = "wasm32")]
@@ -185,10 +193,15 @@ impl Session {
             Update::Repository { accepted, sources } => {
                 if !accepted {
                     return Err(
-                        "Die Git-Quelle konnte nicht geändert werden. Bitte prüfe Adresse und Zugriffsart.",
+                        "Die Git-Quelle konnte nicht geändert werden. Bitte prüfe Adresse und Zugriffsart.".into(),
                     );
                 }
                 self.repositories = sources;
+            }
+            Update::Placement { error } => {
+                if let Some(error) = error {
+                    return Err(error);
+                }
             }
             Update::Search { enabled } => {
                 self.search = if enabled { "on" } else { "off" }.into();
@@ -199,13 +212,13 @@ impl Session {
                 compatible,
             } => {
                 if !accepted {
-                    return Err("Kein SSH-Schlüssel verfügbar.");
+                    return Err("Kein SSH-Schlüssel verfügbar.".into());
                 }
                 self.public_key = Some((key, compatible));
             }
             Update::Thinking { accepted, effort } => {
                 if !accepted {
-                    return Err("Denkaufwand konnte nicht geändert werden.");
+                    return Err("Denkaufwand konnte nicht geändert werden.".into());
                 }
                 self.effort = effort;
             }
@@ -246,6 +259,7 @@ impl Session {
                 row.content = text;
             }
             Update::Tool { id, activity } => {
+                self.chat.agent_run_state = None;
                 let row = self.item("tool", &id);
                 row.tool_name = activity["name"].as_str().map(str::to_owned);
                 row.activities = vec![activity];
@@ -266,6 +280,11 @@ impl Session {
                         ..Default::default()
                     },
                 );
+            }
+            Update::VmStarting => {
+                self.chat.agent_run_state = Some(crate::conversation::Run {
+                    phase: "starting_vm".into(),
+                });
             }
             Update::Retry => {
                 self.chat.messages.retain(|m| !m.streaming);
@@ -321,7 +340,7 @@ impl Session {
                 self.busy = more;
                 self.stopping = false;
             }
-            Update::Error => {
+            Update::Error { error } => {
                 self.chat.agent_run_state = None;
                 self.chat.messages.retain(|m| !m.streaming);
                 for m in &mut self.chat.messages {
@@ -345,7 +364,9 @@ impl Session {
                 self.turn += 1;
                 self.busy = false;
                 self.stopping = false;
-                return Err("Antwort abgebrochen oder nicht verfügbar.");
+                return Err(
+                    error.unwrap_or_else(|| "Antwort abgebrochen oder nicht verfügbar.".into())
+                );
             }
         }
         Ok(())
@@ -395,7 +416,7 @@ mod tests {
             s.receive(serde_json::from_value(update).unwrap()).unwrap()
         }
         s.sent("steer", "pending".into(), None);
-        assert!(s.receive(Update::Error).is_err());
+        assert!(s.receive(Update::Error { error: None }).is_err());
         assert_eq!(s.chat.messages.len(), 3);
         assert_eq!(
             s.chat.messages[0].delivery.as_ref().unwrap().status,
@@ -483,7 +504,7 @@ mod tests {
             json!({"type":"delta","id":"unconfirmed","text":"discard me"}),
         ))
         .unwrap();
-        assert!(s.receive(Update::Error).is_err());
+        assert!(s.receive(Update::Error { error: None }).is_err());
         assert!(!s.chat.messages.iter().any(|m| m.content == "discard me"));
         assert!(s.chat.messages.iter().any(|m| m.content == "Start"));
     }

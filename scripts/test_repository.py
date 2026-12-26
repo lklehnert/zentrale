@@ -47,12 +47,16 @@ class Model(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(request)
         msg = request["messages"][-1]
-        if msg.get("content") in ("Wait for revocation", "Worker interrupted"):
+        interruption = ("Wait for revocation", "Worker interrupted")
+        latest_input = next(
+            (m["content"] for m in reversed(request["messages"]) if m["role"] == "user"), None
+        )
+        if msg.get("tool_call_id") == "shell-probe" and latest_input in interruption:
             self.server.waiting.set()
             self.server.release.wait(timeout=20)
             self.server.ended.set()
             return
-        if msg.get("content") == "VM shell":
+        if msg.get("content") in ("VM shell", *interruption):
             fn = dict(name="run_shell", arguments=json.dumps(dict(command="printf %s workspace-marker")))
             delta, reason = {"tool_calls":[dict(index=0, type="function", id="shell-probe", function=fn)]}, "tool_calls"
         elif msg.get("tool_call_id") == "shell-probe":
@@ -356,16 +360,10 @@ esac
                     break
                 time.sleep(.1)
             self.assertEqual(len(model.requests), 3)
-            tracked, = self.api("agentWorkspaces")["agentWorkspaces"]
-            self.assertEqual(tracked["chat"], chat)
-            self.assertEqual(tracked["machine"], "Worker")
-            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
-            self.assertFalse(self.api("clearWorkspace", id=tracked["id"])["clearWorkspace"]["exists"])
-            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 0)
-            self.assertTrue(marker.exists())
+            self.assertEqual(self.api("agentWorkspaces")["agentWorkspaces"], [])
+            self.assertFalse(marker.exists())
             def profiles():
                 return list(Path("/dev/shm").glob("zentrale-goose-" + marker.read_text().strip() + "-*"))
-            self.assertFalse(profiles())
             self.assertNotIn(str(repo), json.dumps(model.requests))
             self.assertIn("repository", [t["function"]["name"] for t in model.requests[0]["tools"]])
             self.assertIn("only committed contents", model.requests[1]["messages"][-1]["content"])
@@ -393,8 +391,7 @@ esac
                             "commit", "-qam", "changed"], cwd=repo, check=True)
             with self.assertRaisesRegex(ValueError,"Quelle hat sich"):
                 publish()
-            # Even without a repository the selected worker must run. A missing
-            # binary must block delivery before a billable model request.
+            # Only the shell instruction needs the selected worker.
             plain = self.api("createConversation", requireVpn=True)["createConversation"]["id"]
             placement = dict(id=plain, target="machine:worker", remoteGoose=True)
             with self.assertRaises(ValueError):
@@ -402,15 +399,23 @@ esac
             self.api("setConversationVPN", id=plain, required=False)
             self.api("setConversationTarget", **placement)
             self.assertTrue(self.api("placement", id=plain)["agent"]["remoteGoose"])
-            def wait_state(state):
+            def workspaces():
+                return [item for item in self.api("agentWorkspaces")["agentWorkspaces"]
+                        if item["chat"] == plain]
+            def wait_state(state, requests=0):
                 for _ in range(150):
                     agent = self.api("conversation", id=plain)["conversation"]["agent"]
-                    if agent["status"] == state:
+                    if agent["status"] == state and len(model.requests) >= requests:
                         return
                     time.sleep(.1)
                 self.fail((state, agent))
             (root/"offline").touch()
             self.api("submitInput", id="plain", agentId=plain, mode="steer", text="Plain chat")
+            wait_state("idle", 4)
+            self.assertFalse(marker.exists())
+            self.assertEqual(workspaces(), [])
+            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
+            self.api("submitInput", id="shell", agentId=plain, mode="steer", text="VM shell")
             for _ in range(150):
                 view = self.api("conversation", id=plain)["conversation"]["agent"]
                 if "erneut" in view.get("error", ""):
@@ -418,15 +423,17 @@ esac
                 time.sleep(.1)
             else:
                 self.fail("worker retry was not reported")
-            self.assertEqual(len(model.requests), 3)
+            self.assertEqual(len(model.requests), 5)
             (root/"offline").unlink()
-            wait_state("idle")
-            self.assertEqual(len(model.requests), 4)
-            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
-            self.api("submitInput", id="shell", agentId=plain, mode="steer", text="VM shell")
-            wait_state("idle")
+            wait_state("idle", 6)
             output = json.loads(model.requests[-1]["messages"][-1]["content"])
             self.assertEqual(output, {"output": "workspace-marker", "exitCode": 0, "truncated": False})
+            tracked, = workspaces()
+            self.assertEqual(tracked["machine"], "Worker")
+            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
+            self.assertFalse(self.api("clearWorkspace", id=tracked["id"])["clearWorkspace"]["exists"])
+            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 0)
+            self.assertFalse(profiles())
             # Disconnect the test worker while the provider is deliberately
             # silent. A pidfd targets only our own live fixture process.
             self.api("submitInput", id="interrupt", agentId=plain, mode="steer", text="Worker interrupted")

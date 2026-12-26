@@ -354,12 +354,14 @@ async fn api(
             let user=app.require(&store.db,&headers)?;
             if matches!(req.query.as_str(),"personalProviders"|"savePersonalProvider"){
                 let owner=text(&user,"id");
+                let config=&app.turns.config;
                 let data=if req.query=="personalProviders"{
-                    endpoint::personal::list(&app.turns.config,&mut store,owner)?
+                    json!({"personalProviders":endpoint::personal::list(config,&mut store,owner)?,
+                        "connections":config.display(Some(owner))})
                 }else{
-                    endpoint::personal::save(&app.turns.config,&mut store,owner,&req.variables)?
+                    json!({"savePersonalProvider":endpoint::personal::save(config,&mut store,owner,&req.variables)?})
                 };
-                return Ok((json!({req.query:data}),None))
+                return Ok((data,None))
             }
             if matches!(req.query.as_str(),"smaugSettings"|"saveSmaugSettings") {
                 chat::admin(&user)?;
@@ -391,9 +393,14 @@ async fn api(
                 return Ok((json!({req.query:data}),None))
             }
             if matches!(req.query.as_str(),"modelServer"|"saveModelServer"){
-                chat::admin(&user)?;
-                let data=if req.query=="modelServer"{app.turns.config.display()}else{
-                    let result=app.turns.config.update(&mut store,&req.variables)?;
+                let owner=if req.variables["personal"]==true{
+                    Some(text(&user,"id"))
+                }else{
+                    chat::admin(&user)?;
+                    None
+                };
+                let data=if req.query=="modelServer"{app.turns.config.display(owner)}else{
+                    let result=app.turns.config.update(&mut store,owner,&req.variables)?;
                     app.permissions.send_replace(());
                     app.changed.send_replace(());
                     result

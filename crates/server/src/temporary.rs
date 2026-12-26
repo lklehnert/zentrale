@@ -65,6 +65,7 @@ impl Access {
                                 "providerId":a.endpoint.provider,
                                 "nativeEndpoint":a.endpoint.destination()
                             }),
+                            Some(&a.account),
                         )
                         .is_ok()
                 }
@@ -180,22 +181,31 @@ impl Start {
         blocking(move || {
             let store = app.store()?;
             let user = app.require(&store.db, &headers)?;
+            let owner = text(&user, "id");
             let private_choice = if source.is_none() {
-                Some(models::private_choice(&store.db, requested.as_ref())?)
+                Some(models::private_choice(
+                    &store.db,
+                    owner,
+                    requested.as_ref(),
+                )?)
             } else {
                 None
             };
             let endpoint = if let Some(id) = &source {
                 let agent = chat::editable(&store.db, text(&user, "id"), id)?;
-                app.turns
-                    .config
-                    .resolve(text(&agent, "providerId"), text(&agent, "nativeEndpoint"))?
+                app.turns.config.resolve(
+                    text(&agent, "providerId"),
+                    text(&agent, "nativeEndpoint"),
+                    Some(owner),
+                )?
             } else if let Some(choice) = &private_choice
                 && !text(choice, "modelId").is_empty()
             {
-                app.turns
-                    .config
-                    .resolve(text(choice, "providerId"), text(choice, "nativeEndpoint"))?
+                app.turns.config.resolve(
+                    text(choice, "providerId"),
+                    text(choice, "nativeEndpoint"),
+                    Some(owner),
+                )?
             } else {
                 app.turns.config.current()
             };
@@ -279,14 +289,12 @@ async fn run_chat(
     {
         return Ok((4403, "vpn"));
     }
-    let machine = if chat.private {
-        match workspace::Private::open(app, &access.account, &access.target).await {
-            Ok(placement) => Some(placement),
-            Err(_) => return Ok((4403, "placement")),
-        }
-    } else {
-        None
-    };
+    let machine = chat.private.then(|| {
+        Arc::new(workspace::PrivateWorkspace::new(
+            &access.account,
+            &access.target,
+        ))
+    });
     chat.listen(app, access, socket, machine).await?;
     Ok((1000, ""))
 }
@@ -517,9 +525,8 @@ impl Session {
         app: &App,
         access: &Arc<Access>,
         socket: &mut WebSocket,
-        mut machine: Option<workspace::Private>,
+        machine: Option<Arc<workspace::PrivateWorkspace>>,
     ) -> Result<()> {
-        let mut keys = identity::Temporary::default();
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
@@ -537,15 +544,15 @@ impl Session {
             tokio::select! {
                 _=changes.changed()=>{
                     access.validate(app,self.network,&self.model).await?;
-                    if let Some(machine) = &mut machine {
-                        machine.check(&app.store()?.db, &access.account)?;
+                    if let Some(machine) = &machine {
+                        machine.check(app)?;
                     }
                 },
                 _=check.tick()=>{
                     if activity.elapsed()>=Duration::from_secs(1800){break}
                     access.validate(app,self.network,&self.model).await?;
-                    if let Some(machine) = &mut machine {
-                        machine.check(&app.store()?.db, &access.account)?;
+                    if let Some(machine) = &machine {
+                        machine.check(app)?;
                     }
                     if self.network==Network::Vpn && !vpn::available(self.private).await{break}
                     socket.send(Message::Ping(Bytes::new())).await.map_err(|_|Error::Session)?;
@@ -570,10 +577,9 @@ impl Session {
                             access.validate(app,self.network,&self.model).await?;
                             let result = if shell.is_some() || active.is_some() {
                                 Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into())
-                            } else if let Some(machine) = &mut machine {
-                                machine.check(&app.store()?.db, &access.account)?;
+                            } else if let Some(machine) = &machine {
                                 vm_terminal::Private::open(
-                                    id, command, app.clone(), self.network, machine.vm.clone(),
+                                    id, command, app.clone(), self.network, machine.clone(),
                                 )
                             } else {
                                 Err("Keine MicroVM für diesen privaten Chat verfügbar.".into())
@@ -600,13 +606,21 @@ impl Session {
                     }
                     access.validate(app,self.network,&self.model).await?;
                     if self.network==Network::Vpn && !vpn::available(self.private).await{break}
-                    if self.private && text(&frame,"type")=="ssh" {
+                    if let Some(machine) = &machine && frame["type"] == "placement" {
+                        let error = if active.is_some() || shell.is_some() {
+                            Some("Warte, bis die laufende Arbeit beendet ist.")
+                        } else {
+                            machine.select(app, text(&frame, "target")).err().map(|error| error.message())
+                        };
+                        send(socket,json!({"type":"placement","error":error}).to_string()).await?;
+                        continue;
+                    }
+                    if let Some(machine) = &machine && text(&frame,"type")=="ssh" {
                         let compatible=frame["compatible"]==true;
-                        let (kept,answer)=blocking(move ||{
-                            let answer=keys.keys(compatible).unwrap_or_else(|_|json!({"type":"ssh","key":"","accepted":false}));
-                            Ok((keys,answer))
+                        let workspace=machine.clone();
+                        let answer=blocking(move ||{
+                            Ok(workspace.keys(compatible).unwrap_or_else(|_|json!({"type":"ssh","key":"","accepted":false})))
                         }).await?;
-                        keys=kept;
                         send(socket,answer.to_string()).await?;
                         continue
                     }
@@ -619,9 +633,6 @@ impl Session {
                             send(socket,json!({"type":"done"}).to_string()).await?;
                         }
                         Action::Run=>{
-                            if let Some(machine) = &mut machine {
-                                machine.check(&app.store()?.db, &access.account)?;
-                            }
                             drop(active.take());
                             if !prior.is_empty(){
                                 send(socket,json!({"type":"discard","id":prior}).to_string()).await?;
@@ -645,17 +656,7 @@ impl Session {
                             if let Some(machine) = &machine {
                                 let sources: Vec<_> = self.repos.as_array().into_iter().flatten()
                                     .map(|source| text(source, "url").to_owned()).collect();
-                                let hosts = {
-                                    let store = app.store()?;
-                                    let mut pins = std::collections::BTreeMap::new();
-                                    for source in &sources {
-                                        if let Some((host, key)) = workspace::repository_host(&store.db, &access.account, source)? {
-                                            pins.insert(host, key);
-                                        }
-                                    }
-                                    pins.into_values().collect()
-                                };
-                                request.private_vm(machine.vm.clone(), Some(keys.guest(hosts)?), &sources);
+                                request.private_vm(machine.clone(), sources);
                             }
                             if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
@@ -670,6 +671,7 @@ impl Session {
                                             sent=text.len();
                                             json!({"type":if private{"preview"}else{"delta"},"id":id,"text":fragment})
                                         }
+                                        Update::VmStarting=>json!({"type":"vm_starting"}),
                                         Update::Next=>{
                                             sent=0;
                                             json!({"type":"discard","id":id})
@@ -692,7 +694,7 @@ impl Session {
                                     _ => Ok(true),
                                 });
                                 if private {
-                                    turns::infer(&app, request, notify, record).await
+                                    turns::infer(&app, request, &std::sync::atomic::AtomicBool::new(false), notify, record).await
                                 } else {
                                     turns::answer(&app, request, notify, record).await
                                 }
