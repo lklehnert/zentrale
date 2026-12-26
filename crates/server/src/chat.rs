@@ -158,7 +158,13 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             json!({"chats":rows(db,&sql::SIDEBAR,[caller])?, "start":models::start(db,caller)?})
         }
         "conversationDirectory" => {
-            json!({"conversationDirectory":rows(db,&sql::DIRECTORY,[caller])?})
+            let mut chats = rows(db, &sql::DIRECTORY, [caller])?;
+            if args["editableOnly"] == true {
+                chats.retain(|chat| {
+                    text(chat, "role") == "main" && editable(db, caller, text(chat, "id")).is_ok()
+                });
+            }
+            json!({"conversationDirectory":chats})
         }
         "conversation" => json!({"conversation":snapshot(db,caller,args)?}),
         "recentMessages" | "prompts" => {
@@ -426,6 +432,7 @@ pub fn write(
         | "setConversationVPN"
         | "setConversationPinned"
         | "setConversationModel"
+        | "setConversationThinking"
         | "setConversationRepository"
         | "setConversationTarget" => {
             let agent = if args["agentId"].is_string() {
@@ -477,7 +484,13 @@ pub fn write(
                     if !args["network"].is_string() && !args["required"].is_boolean() {
                         return Err("Ungültige Verbindung".into());
                     }
-                    let network = Network::read(&args, "required")?;
+                    let mut network = Network::read(&args, "required")?;
+                    if args["toggle"] == true {
+                        if network == Network::Direct || args.get("required").is_some() {
+                            return Err("Ungültige Verbindung".into());
+                        }
+                        network = Network::read(&a, "requireVpn")?.toggle(network);
+                    }
                     let remote = !text(&a, "preferredTarget").is_empty();
                     if network == Network::Vpn && remote && runner.routes.vpn.is_none() {
                         return Err(workspace::VPN_REMOTE.into());
@@ -498,7 +511,19 @@ pub fn write(
                     if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
-                    let review = get("role") == "approver";
+                    let thinking = query == "setConversationThinking";
+                    if thinking {
+                        if !zentrale_engine::models::same(&a, &args["choice"]) {
+                            return Err(
+                                "Das Modell hat sich geändert. Öffne /thinking erneut.".into()
+                            );
+                        }
+                        if !args["choice"]["reasoningLevel"].is_string() {
+                            return Err("Ungültiger Denkaufwand".into());
+                        }
+                        models::available(db, &a, Some(caller))?;
+                    }
+                    let review = !thinking && get("role") == "approver";
                     let old = a["nativeEndpoint"].clone();
                     let previous = a["providerId"].clone();
                     models::assign(db, &mut a, &args["choice"], review, Some(caller))?;

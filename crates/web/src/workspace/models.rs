@@ -33,9 +33,16 @@ fn saved(target: &Value) {
     }
 }
 
-fn describe(choice: &Value) -> String {
+pub(super) fn reference(choice: &Value) -> Value {
+    json!({"modelId":choice["modelId"],"providerId":choice["providerId"]})
+}
+
+fn describe(choice: &Value, with_effort: bool) -> String {
     let mut parts = Vec::new();
     for key in ["displayName", "modelId", "providerName", "reasoningLevel"] {
+        if key == "reasoningLevel" && !with_effort {
+            continue;
+        }
         let value = text(choice, key);
         if !value.is_empty() && !parts.contains(&value) {
             parts.push(value)
@@ -193,9 +200,9 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
             if single_provider.is_some() && text(model, "providerKind") != "venice" {
                 text(model, "modelId").to_owned()
             } else {
-                describe(model)
+                describe(model, false)
             },
-            json!({"modelId":model["modelId"],"providerId":model["providerId"]}),
+            reference(model),
         ));
     }
     let search = choices.len() > 6;
@@ -233,7 +240,7 @@ fn picker(data: Value, target: Value, project: String) {
         } else if review {
             item["reasoningLevel"] = json!("low");
         }
-        options.push((describe(&item), item));
+        options.push((describe(&item, review), item));
     }
     for provider in rows(&data, "modelProviders") {
         if !presets.is_null() && provider["personal"] != true {
@@ -264,7 +271,11 @@ fn picker(data: Value, target: Value, project: String) {
     }
     let mut form = Form::new(
         title,
-        crate::appearance::variant("Weiter", "Next"),
+        if review || !rows(&data, "modelProviders").is_empty() {
+            tr("Weiter")
+        } else {
+            tr("Übernehmen")
+        },
         "",
         json!({}),
     );
@@ -281,7 +292,7 @@ fn picker(data: Value, target: Value, project: String) {
         let summary = if text(current, "modelId").is_empty() {
             tr("Gesprächsstandard").to_owned()
         } else {
-            describe(current)
+            describe(current, review)
         };
         forms::append(&group, "p", &summary);
         let (button, next) = if review {
@@ -293,32 +304,44 @@ fn picker(data: Value, target: Value, project: String) {
         let group = project.clone();
         form = form.secondary(button, move || conversation(&id, &group, next));
     }
-    form.select("source", tr("Modell oder Katalog"), options, &selection)
-        .searchable(
-            "source",
-            crate::appearance::variant("Modelle suchen", "Find models"),
-        )
-        .show(move |mut args| {
-            let source = args["source"].take();
-            if source["auto"] == true {
-                let mut vars = target.clone();
-                vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
-                Form::new(
-                    tr("Automatische Prüfung"),
-                    tr("Übernehmen"),
-                    SAVE,
-                    vars.clone(),
-                )
-                .note(tr(
-                    "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
-                ))
-                .show(move |_| saved(&vars));
-            } else if source["modelId"].is_string() {
-                effort_form(target.clone(), &source);
-            } else {
-                search(&source, &project, target.clone());
-            }
-        });
+    let current = current.clone();
+    form.select(
+        "source",
+        if rows(&data, "modelProviders").is_empty() {
+            tr("Modell")
+        } else {
+            tr("Modell oder Katalog")
+        },
+        options,
+        &selection,
+    )
+    .searchable(
+        "source",
+        crate::appearance::variant("Modelle suchen", "Find models"),
+    )
+    .show(move |mut args| {
+        let source = args["source"].take();
+        if source["auto"] == true {
+            let mut vars = target.clone();
+            vars["choice"] = json!({"providerId":"","modelId":"","reasoningLevel":""});
+            Form::new(
+                tr("Automatische Prüfung"),
+                tr("Übernehmen"),
+                SAVE,
+                vars.clone(),
+            )
+            .note(tr(
+                "Das Prüfmodell folgt dem Gesprächsmodell mit wenig Denkaufwand.",
+            ))
+            .show(move |_| saved(&vars));
+        } else if source["modelId"].is_string() {
+            choose_model(target.clone(), &source);
+        } else {
+            let mut next = target.clone();
+            next["current"] = current.clone();
+            search(&source, &project, next);
+        }
+    });
 }
 
 mod browser;
@@ -375,29 +398,41 @@ impl Form {
     }
 }
 
-fn effort_form(mut target: Value, choice: &Value) {
+fn choose_model(mut target: Value, choice: &Value) {
     if target["title"].is_string() {
         return catalog::draft(&target, choice);
     }
-    target["choice"] = json!({"modelId":choice["modelId"],"providerId":choice["providerId"]});
-    let title = if target["role"] == "approver" {
-        tr("Automatische Prüfung")
-    } else {
-        tr("Denkaufwand")
-    };
-    let transfer = target["role"] == "main" && choice["confirmDestination"].is_string();
-    let action = if transfer {
-        target["confirmDestination"] = choice["confirmDestination"].clone();
-        tr("Anbieter wechseln")
-    } else {
-        tr("Übernehmen")
-    };
-    let mut form = Form::new(title, action, SAVE, target.clone()).note(&describe(choice));
-    if transfer {
-        form=form.note(tr("Bei der nächsten Nachricht erhält der neue Anbieter den bisherigen Gesprächsverlauf und verwendete Anhänge."));
-    }
-    form.effort("choice.reasoningLevel", tr("Stufe"), choice)
+    target["choice"] = reference(choice);
+    if target["role"] == "approver" {
+        Form::new(
+            tr("Automatische Prüfung"),
+            tr("Übernehmen"),
+            SAVE,
+            target.clone(),
+        )
+        .note(&describe(choice, false))
+        .effort("choice.reasoningLevel", tr("Stufe"), choice)
         .show(move |_| saved(&target));
+        return;
+    }
+    if choice["reasoningLevel"].is_string() {
+        target["choice"]["reasoningLevel"] = choice["reasoningLevel"].clone();
+    }
+    if choice["confirmDestination"].is_string() {
+        target["confirmDestination"] = choice["confirmDestination"].clone();
+        Form::new(tr("Modell wählen"), tr("Anbieter wechseln"), SAVE, target)
+            .note(&describe(choice, false))
+            .note(tr("Bei der nächsten Nachricht erhält der neue Anbieter den bisherigen Gesprächsverlauf und verwendete Anhänge."))
+            .save();
+    } else {
+        forms::load(SAVE, target, |_| {});
+    }
+}
+
+fn thinking_form(query: &'static str, args: Value, choice: &Value) -> Form {
+    Form::new(tr("Denkaufwand"), tr("Übernehmen"), query, args)
+        .note(&describe(choice, false))
+        .effort("choice.reasoningLevel", tr("Stufe"), choice)
 }
 
 impl Workspace {
@@ -410,6 +445,31 @@ impl Workspace {
                 .note(&session.model)
                 .effort("effort", tr("Stufe"), &choice)
                 .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
+            return;
+        }
+        if self.route == Route::Home {
+            let choice = self.home_choice();
+            let notify = self.web.notify.clone().unwrap();
+            load("releasedModels", json!({}), move |data| {
+                let Some(model) = rows(&data, "choices")
+                    .iter()
+                    .find(|model| zentrale_engine::models::same(&choice, model))
+                else {
+                    actions::inspect(
+                        tr("Denkaufwand"),
+                        tr("Wähle zuerst mit /model ein Modell aus."),
+                    );
+                    return;
+                };
+                let mut model = model.clone();
+                if choice["reasoningLevel"].is_string() {
+                    model["reasoningLevel"] = choice["reasoningLevel"].clone();
+                }
+                let args = json!({"choice":choice});
+                thinking_form("", args, &model).show(move |selection| {
+                    notify(Event::HomeModel(selection["choice"].clone()));
+                });
+            });
             return;
         }
         let Some(agent) = &self.chat.agent else {
@@ -425,7 +485,12 @@ impl Workspace {
                 );
                 return;
             }
-            effort_form(json!({"agentId":agent,"role":"main"}), model)
+            thinking_form(
+                "setConversationThinking",
+                json!({"id":agent,"choice":reference(model)}),
+                model,
+            )
+            .save();
         });
     }
 }

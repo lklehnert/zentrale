@@ -10,6 +10,17 @@ use wasm_bindgen_futures::spawn_local;
 
 struct Command(&'static str, &'static str, fn(&mut Workspace));
 
+fn network_commands() -> [Command; 2] {
+    [
+        Command("/vpn", tr("VPN umschalten"), |w| {
+            w.set_network(Network::Vpn, true)
+        }),
+        Command("/tor", tr("Tor umschalten"), |w| {
+            w.set_network(Network::Tor, true)
+        }),
+    ]
+}
+
 #[derive(Default)]
 pub(super) struct SlashMenu {
     prefix: String,
@@ -55,11 +66,7 @@ impl Workspace {
             tr("Werkzeuge und Änderungen"),
             Workspace::activity,
         );
-        let mut commands = vec![Command(
-            "/appearance",
-            tr("Darstellung und Sprache"),
-            Self::appearance,
-        )];
+        let mut commands = Vec::new();
         let private = self.private.as_ref().map(|p| &p.session);
         let agent = self.chat.agent.as_ref();
         if let Some(session) = private {
@@ -89,16 +96,15 @@ impl Workspace {
                     tr("Modell wählen"),
                     Self::choose_home_model,
                 ));
+                commands.extend(network_commands());
                 commands.push(Command(
-                    "/vpn",
-                    tr("Verbindung für diese Unterhaltung"),
-                    Self::vpn_policy,
+                    "/thinking",
+                    tr("Denkaufwand einstellen"),
+                    Self::thinking,
                 ));
-                if self.account["role"] == "admin" {
-                    commands.push(Command("model-server", tr("Modellserver"), |_| {
-                        providers::server()
-                    }));
-                }
+                commands.push(Command("/side", tr("Nebenfrage zum Verlauf"), |w| {
+                    w.open_side(String::new())
+                }));
             }
             if self.has_status() {
                 commands.push(Command("/status", tr("Aktueller Stand"), Self::status));
@@ -161,10 +167,12 @@ impl Workspace {
             }
             return commands;
         }
-        commands.extend([
-            Command("/side", tr("Nebenfrage zum Verlauf"), |w| {
+        if self.can_open_side() {
+            commands.push(Command("/side", tr("Nebenfrage zum Verlauf"), |w| {
                 w.open_side(String::new())
-            }),
+            }));
+        }
+        commands.extend([
             Command("/approver", tr("Automatische Prüfung"), |w| {
                 w.model("approver")
             }),
@@ -176,25 +184,16 @@ impl Workspace {
                 create::open(None)
             }),
         ]);
-        if self.account["role"] == "admin" {
-            commands.push(Command("/report", tr("Verbrauch aller Konten"), |_| {
-                report::open(false)
-            }));
-        }
         if agent.is_some_and(|a| !a.project_id.is_empty()) && self.chat.permission == "owner" {
             commands.push(Command("/share", tr("Freigaben verwalten"), Self::share));
         }
         if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
+            commands.extend(network_commands());
             commands.extend([
                 Command(
                     "/machine",
                     tr("Maschine oder Pool wählen"),
                     Self::machine_choice,
-                ),
-                Command(
-                    "/vpn",
-                    tr("Verbindung für diese Unterhaltung"),
-                    Self::vpn_policy,
                 ),
                 Command(
                     "/pin",
@@ -241,6 +240,11 @@ impl Workspace {
 
     fn quick_actions(&self) -> Vec<Command> {
         let mut options = self.choices();
+        options.push(Command(
+            "appearance",
+            tr("Darstellung und Sprache"),
+            Self::appearance,
+        ));
         if self.private.is_none() {
             options.push(Command("my-providers", tr("Meine Anbieter"), |_| {
                 providers::personal()
@@ -250,6 +254,14 @@ impl Workspace {
                 tr("Arbeitsverzeichnisse"),
                 Self::workspace_storage,
             ));
+            if self.account["role"] == "admin" {
+                options.push(Command("model-server", tr("Modellserver"), |_| {
+                    providers::server()
+                }));
+                options.push(Command("report", tr("Verbrauch aller Konten"), |_| {
+                    report::open(false)
+                }));
+            }
         }
         if let Some(a) = self.chat.agent.as_ref().filter(|_| self.private.is_none()) {
             options.push(Command("branches", tr("Zweige"), Self::branches));
@@ -465,13 +477,8 @@ impl Workspace {
         }
         let (owner, draft) = self.web.draft();
         if let Some(question) = crate::composer::side_question(&draft)
-            && self.private.is_none()
-            && self
-                .chat
-                .agent
-                .as_ref()
-                .is_some_and(|a| a.id == owner && a.role == "main")
-            && self.chat.can_write()
+            && (self.can_open_side() && self.chat.agent.as_ref().is_some_and(|a| a.id == owner)
+                || self.private.is_none() && self.route == Route::Home && owner == HOME_DRAFT)
         {
             let owner = owner.to_owned();
             self.web.clear(&owner, &draft);
@@ -512,32 +519,6 @@ impl Workspace {
         self.command.clear();
         self.error = None;
         run(self);
-    }
-
-    fn vpn_policy(&mut self) {
-        let Some(agent) = &self.chat.agent else {
-            if self.route == Route::Home && self.private.is_none() {
-                let notify = self.web.notify.clone().unwrap();
-                let form = Form::new(tr("Verbindung"), tr("Speichern"), "", json!({}));
-                ui::network_select(form, "", self.home_network).show(move |args| {
-                    if let Ok(mode) = serde_json::from_value(args["network"].clone()) {
-                        notify(Event::HomeNetwork(mode));
-                    }
-                });
-            }
-            return;
-        };
-        let form = Form::new(
-            tr("Verbindung"),
-            tr("Speichern"),
-            "setConversationVPN",
-            json!({"id":agent.id}),
-        );
-        ui::network_select(form, "", self.current_network())
-            .note(tr(
-                "Die Einstellung gilt auch für den Netzwerkverkehr der MicroVM.",
-            ))
-            .save();
     }
 
     fn machine_choice(&mut self) {

@@ -62,7 +62,6 @@ impl Catalog for Models {
     }
 }
 pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
-    let draft = target["title"].is_string();
     let title = target["title"]
         .as_str()
         .unwrap_or_else(|| tr("Modellkatalog"));
@@ -113,12 +112,10 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
                 saved["reasoningLevel"].clone()
             } else if target["role"] == "approver" {
                 json!("low")
-            } else if draft {
-                json!("")
             } else {
-                json!("default")
+                json!("")
             };
-            effort_form(target.clone(), &choice);
+            choose_model(target.clone(), &choice);
         },
     );
 }
@@ -130,7 +127,7 @@ pub(super) fn draft(target: &Value, choice: &Value) {
         "",
         json!({}),
     )
-    .note(&describe(choice));
+    .note(&describe(choice, false));
     if rows(choice, "reasoningLevels").is_empty() {
         form=form.note(tr("Die unterstützten Denkstufen sind unbekannt. Der Anbieter kann einzelne Werte ablehnen."));
     }

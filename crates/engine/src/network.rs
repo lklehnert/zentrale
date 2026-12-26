@@ -14,6 +14,14 @@ pub enum Network {
 impl Network {
     pub const ALL: [Self; 3] = [Self::Direct, Self::Vpn, Self::Tor];
 
+    pub fn toggle(self, mode: Self) -> Self {
+        if self == mode {
+            Self::Direct
+        } else {
+            mode
+        }
+    }
+
     pub fn read(data: &Value, legacy: &str) -> Result<Self, &'static str> {
         const BAD: &str = "Ungültige Verbindung";
         let old = data

@@ -40,8 +40,13 @@ impl Composer {
         }
     }
 
-    pub fn recall(&self, event: KeyboardEvent, chat: &Conversation) {
-        self.navigate(event, || {
+    pub fn recall(
+        &self,
+        event: KeyboardEvent,
+        chat: &Conversation,
+        loaded: impl FnOnce() + 'static,
+    ) {
+        self.navigate(event, loaded, || {
             History::start(
                 chat.messages
                     .iter()
@@ -56,7 +61,12 @@ impl Composer {
         });
     }
 
-    fn navigate(&self, event: KeyboardEvent, start: impl FnOnce() -> History) {
+    fn navigate(
+        &self,
+        event: KeyboardEvent,
+        loaded: impl FnOnce() + 'static,
+        start: impl FnOnce() -> History,
+    ) {
         if event.default_prevented()
             || event.is_composing()
             || event.shift_key()
@@ -161,6 +171,7 @@ impl Composer {
                         let text = history.current().to_owned();
                         drop(history);
                         apply(&text);
+                        loaded();
                         return;
                     }
                     history.loading = history.before.is_some();

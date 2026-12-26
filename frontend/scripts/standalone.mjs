@@ -462,6 +462,7 @@ try {
     providerKind: "openai",
     providerId: "native",
     model: "fixture",
+    reasoningLevel: "default",
   });
   // A chat can exist before a compute target or workspace does.
   expect(await api("placement")).toMatchObject({ local: false });
@@ -494,32 +495,24 @@ try {
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
   const commandSelection = page.locator("#command-selection");
-  const saveNetwork = async (label) => {
-    await page.getByRole("radio", { name: label, exact: true }).check();
-    await page.locator("#apply").click();
-    await expect(page.locator("#panel")).toBeHidden();
-  };
   await draft.fill("/");
-  await expect(commandSelection).toHaveText(/^\/appearance /);
-  await draft.press("ArrowDown");
   await expect(commandSelection).toHaveText(/^\/model /);
+  await draft.press("ArrowDown");
+  await expect(commandSelection).toHaveText(/^\/vpn /);
+  await draft.press("ArrowDown");
+  await expect(commandSelection).toHaveText(/^\/tor /);
   await draft.press("v");
   await expect(draft).toHaveValue("/v");
   await expect(commandSelection).toHaveText(/^\/vpn /);
   await draft.press("Backspace");
-  await expect(commandSelection).toHaveText(/^\/appearance /);
-  await draft.press("ArrowUp");
+  await expect(commandSelection).toHaveText(/^\/model /);
+  await draft.press("ArrowDown");
   await expect(commandSelection).toHaveText(/^\/vpn /);
   await draft.press("Enter");
   await expect(draft).toHaveValue("");
   await expect(commandSelection).toBeEmpty();
-  await saveNetwork("VPN");
-  const setNetwork = async (label) => {
-    await draft.fill("/v");
-    await expect(commandSelection).toHaveText(/^\/vpn /);
-    await draft.press("Enter");
-    await saveNetwork(label);
-  };
+  await expect(page.locator("#panel")).toBeHidden();
+  await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -584,23 +577,94 @@ try {
   expect((await call("submitInput", protectedInput)).status()).toBe(400);
   expect(requests).toHaveLength(0);
   await expect(draft).toBeVisible();
+  await draft.fill("/appearance");
+  await expect(commandSelection).toBeEmpty();
+  await draft.fill("/repo");
+  await expect(commandSelection).toBeEmpty();
+  await draft.fill("");
   const network = async () =>
     (await api("conversation", { id })).conversation.agent.network;
   expect(await network()).toBe("vpn");
-  const switchNetwork = async (label, mode) => {
-    await setNetwork(label);
-    await expect.poll(network).toBe(mode);
+  const command = async (value) => {
+    await draft.fill(value);
+    await draft.press("Enter");
   };
-  await switchNetwork("Tor", "tor");
+  const switchNetwork = async (value, mode) => {
+    await command(value);
+    await expect.poll(network).toBe(mode);
+    await expect(page.locator("#panel")).toBeHidden();
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-kit-dialog",
+      "",
+    );
+  };
+  await switchNetwork("/tor", "tor");
   expect((await call("submitInput", protectedInput)).status()).toBe(400);
   expect(requests).toHaveLength(0);
   expect(
     (await call("setConversationVPN", { id, network: "other" })).status(),
   ).toBe(400);
   expect(await network()).toBe("tor");
-  await switchNetwork("Kein VPN", "direct");
+  await switchNetwork("/tor", "direct");
+  await api("setConversationTarget", { id, target: "" });
+  await switchNetwork("/vpn", "vpn");
+  await switchNetwork("/vpn", "direct");
+  await api("setConversationTarget", { id, target: "machine:vm-fixture" });
   expect(await requiresVpn()).toBe(false);
   expect(await network()).toBe("direct");
+  await page.goto("/#/chats");
+  await expect(draft).not.toHaveAttribute("data-conversation", /.+/);
+  await command("/side");
+  const sidePicker = page.getByRole("dialog", {
+    name: "Nebenfrage zum Verlauf",
+  });
+  await expect(sidePicker.locator("select option")).toHaveCount(1);
+  await sidePicker.getByRole("button", { name: "Öffnen" }).click();
+  await expect(page).toHaveURL(new RegExp("/" + id + "$"));
+  const sideDraft = page.locator("#side-draft");
+  await expect(sideDraft).toBeVisible();
+  await sideDraft.press("Escape");
+  await expect(sideDraft).toBeHidden();
+
+  const effort = page.locator('[name="choice.reasoningLevel"]');
+  await command("/thinking");
+  await expect(effort).toBeVisible();
+  await effort.selectOption({ label: "high" });
+  await page.locator("#apply").click();
+  const modelSettings = async () =>
+    (await api("conversationModels", { id })).conversationModels.main;
+  await expect.poll(modelSettings).toMatchObject({
+    modelId: "fixture",
+    providerId: "native",
+    reasoningLevel: "high",
+  });
+  expect(
+    (
+      await call("setConversationThinking", {
+        id,
+        choice: {
+          modelId: "stale",
+          providerId: "native",
+          reasoningLevel: "low",
+        },
+      })
+    ).status(),
+  ).toBe(400);
+  await command("/model");
+  await expect(
+    page.getByRole("dialog", { name: "Modelle der Unterhaltung" }),
+  ).toBeVisible();
+  await expect(effort).toHaveCount(0);
+  await page.locator("#apply").click();
+  await expect(page.locator("#panel")).toBeHidden();
+  await expect(effort).toHaveCount(0);
+  await expect
+    .poll(modelSettings)
+    .toMatchObject({ modelId: "fixture", reasoningLevel: "high" });
+  await command("/thinking");
+  await effort.selectOption({ label: "Provider-Standard" });
+  await page.locator("#apply").click();
+  await expect.poll(modelSettings).toMatchObject({ reasoningLevel: "default" });
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
   const placement = async (id) =>
@@ -2208,7 +2272,36 @@ try {
         })
       ).ok(),
     ).toBe(false);
-    await api("setConversationModel", { ...change, confirmDestination });
+    const modelPage = await context.newPage();
+    modelPage.on("pageerror", (e) => errors.push(e.message));
+    await modelPage.goto("/#/chats/" + local);
+    const modelDraft = modelPage.locator("#draft");
+    await expect(modelDraft).toHaveAttribute("data-conversation", local);
+    await modelDraft.fill("/model");
+    await modelDraft.press("Enter");
+    const modelSource = modelPage.locator('select[name="source"]');
+    await modelSource.selectOption({
+      label: await modelSource
+        .locator("option", { hasText: "Second" })
+        .innerText(),
+    });
+    await modelPage.locator("#apply").click();
+    const confirmModel = modelPage.getByRole("button", {
+      name: "Anbieter wechseln",
+    });
+    await expect(confirmModel).toBeVisible();
+    await expect(
+      modelPage.locator('[name="choice.reasoningLevel"]'),
+    ).toHaveCount(0);
+    await confirmModel.click();
+    await expect
+      .poll(
+        async () =>
+          (await api("conversationModels", { id: local })).conversationModels
+            .main.providerId,
+      )
+      .toBe(other.providerId);
+    await modelPage.close();
     await api("setHumanizer", { choice: other });
     const startAt = routes.length;
     await api("submitInput", {
@@ -2686,6 +2779,15 @@ try {
     await openHome(conversationPage);
     const ownerDraft = conversationPage.locator("#draft");
     await expect(ownerDraft).toBeVisible();
+    await ownerDraft.fill("/thinking");
+    await ownerDraft.press("Enter");
+    const ownerEffort = conversationPage.locator(
+      '[name="choice.reasoningLevel"]',
+    );
+    await expect(ownerEffort).toBeVisible();
+    await ownerEffort.selectOption({ label: "low" });
+    await conversationPage.locator("#apply").click();
+    await expect(ownerEffort).toHaveCount(0);
     const ownerDirectory = async () =>
       (await ownerApi("conversationDirectory")).conversationDirectory
         .map((chat) => chat.id)
@@ -2714,7 +2816,11 @@ try {
       }
     });
     await ownerDraft.fill("Test");
-    await ownerDraft.press("Enter");
+    const composer = await ownerDraft.boundingBox();
+    await conversationPage.mouse.click(
+      composer.x + composer.width - 24,
+      composer.y + composer.height + 23,
+    );
     await expect(conversationPage).toHaveURL(/#\/chats\/[a-z0-9]+$/);
     const ownerChat = conversationPage.url().split("/").at(-1);
     await expect.poll(() => uploadAttempts).toBe(1);
@@ -2730,6 +2836,10 @@ try {
         .poll(async () => (await snapshot()).messages[0]?.content)
         .toBe(text);
     await answer("Test · eigene Verbindung");
+    expect(
+      (await ownerApi("conversationModels", { id: ownerChat }))
+        .conversationModels.main.reasoningLevel,
+    ).toBe("low");
     expect(uploadAttempts).toBe(2);
     expect(await ownerDirectory()).toEqual([...beforeDraft, ownerChat].sort());
     expect(

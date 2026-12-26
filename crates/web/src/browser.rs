@@ -15,17 +15,18 @@ use web_sys::{
 pub enum Event {
     Side,
     SideInput(bool),
+    SideSource(String, String),
     Route,
     Connected,
     Disconnected,
     Reconnect,
     Message(String),
     DraftArrow(KeyboardEvent),
+    DraftChanged,
     Submit(bool),
     Command(String),
     Palette,
     HomeModel(Value),
-    HomeNetwork(zentrale_engine::network::Network),
     QuickAction(String),
     PrivatePlacement(String, zentrale_engine::network::Network, Value),
     Private(String, crate::workspace::private_chat::Action),
@@ -286,6 +287,7 @@ pub struct Browser {
     pub composer: Rc<RefCell<Composer>>,
     drafts: HashMap<String, String>,
     slash_active: Rc<Cell<bool>>,
+    has_text: Rc<Cell<bool>>,
 }
 
 impl Browser {
@@ -341,17 +343,22 @@ impl Browser {
         input().set_onkeydown(Some(key.into_js_value().unchecked_ref()));
         let sender = notify.clone();
         let selecting = self.slash_active.clone();
+        let has_text = self.has_text.clone();
         let composer = self.composer.clone();
         let change = Closure::<dyn Fn()>::new(move || {
             let value = input().value();
             composer.borrow().edit(&value);
             let prefix = slash_prefix(&value);
+            let nonempty = !value.trim().is_empty();
+            let changed = has_text.replace(nonempty) != nonempty;
             if selecting.replace(prefix.is_some()) || prefix.is_some() {
                 sender(Event::Command(if prefix.is_some() {
                     value
                 } else {
                     String::new()
                 }));
+            } else if changed {
+                sender(Event::DraftChanged);
             }
         });
         input().set_oninput(Some(change.into_js_value().unchecked_ref()));
@@ -543,6 +550,7 @@ impl Browser {
         }
         input.set_hidden(!visible || owner.is_empty());
         input.set_read_only(locked);
+        self.has_text.set(!input.value().trim().is_empty());
         changed
     }
 
@@ -598,6 +606,10 @@ impl Browser {
 
     pub fn draft(&self) -> (&str, String) {
         (&self.active, input().value())
+    }
+
+    pub fn has_text(&self) -> bool {
+        self.has_text.get()
     }
 
     pub fn move_draft(&mut self, from: &str, to: &str, text: &str) {

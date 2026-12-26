@@ -36,7 +36,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
             item["providerKind"] = p["kind"].clone();
             item["providerName"] = p["name"].clone();
         }
-        describe(&item)
+        describe(&item, true)
     };
     let title = if personal {
         tr("Persönliche Modellstandards")

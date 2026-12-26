@@ -2,7 +2,7 @@ use crate::browser::label as tr;
 mod actions;
 mod ui;
 use gpui_kit::component::{
-    Selectable as _, Sizable as _,
+    Disableable as _, Selectable as _, Sizable as _,
     alert::Alert,
     button::ButtonVariants as _,
     empty::{Empty, EmptyDescription, EmptyHeader},
@@ -69,6 +69,7 @@ struct Workspace {
     chat: Conversation,
     visit: Option<goals::Visit>,
     side: Option<side::SideChat>,
+    side_source: Option<(String, String)>,
     side_scroll: ScrollHandle,
     private: Option<private_chat::PrivateChat>,
     replying: Option<String>,
@@ -99,8 +100,8 @@ impl Workspace {
             }
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command.set(&prefix),
+            Event::DraftChanged => {}
             Event::HomeModel(model) => self.home_model = model,
-            Event::HomeNetwork(mode) => self.home_network = mode,
             Event::Palette => self.directory(),
             Event::QuickAction(key) => self.quick_action(&key),
             Event::Side => {
@@ -110,6 +111,10 @@ impl Workspace {
             }
             Event::SideInput(true) => self.send_side(),
             Event::SideInput(false) => self.close_side(),
+            Event::SideSource(id, initial) => {
+                self.select_chat(&Route::Chat(id.clone()).path());
+                self.side_source = Some((id, initial));
+            }
             Event::Route => {
                 self.close_side();
                 forms::abandon();
@@ -121,6 +126,11 @@ impl Workspace {
                     .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
                 self.generation += 1;
                 self.route = Route::parse(&location());
+                if self.side_source.as_ref().is_some_and(
+                    |(id, _)| !matches!(&self.route, Route::Chat(active) if active == id),
+                ) {
+                    self.side_source = None;
+                }
                 self.home_model = Value::Null;
                 self.home_network = Network::Direct;
                 self.chat = Conversation::default();
@@ -167,6 +177,7 @@ impl Workspace {
                         if let Some(message) = event["result"]["errors"][0]["message"].as_str() {
                             if !index {
                                 self.close_side();
+                                self.side_source = None;
                                 self.chat = Conversation::default();
                                 self.refresh_status();
                             }
@@ -216,6 +227,11 @@ impl Workspace {
                         if !self.chat.can_write() {
                             self.close_side();
                         }
+                        if let Some((id, initial)) = self.side_source.take()
+                            && self.chat.agent.as_ref().is_some_and(|a| a.id == id)
+                        {
+                            self.open_side(initial);
+                        }
                     }
                     "response" | "response_preview" => {
                         if let Some(data) = event["data"].as_str() {
@@ -247,7 +263,11 @@ impl Workspace {
                         .private
                         .as_ref()
                         .map_or(&self.chat, |p| &p.session.chat);
-                    self.web.composer.borrow().recall(key, chat)
+                    let notify = self.web.notify.clone().unwrap();
+                    self.web
+                        .composer
+                        .borrow()
+                        .recall(key, chat, move || notify(Event::DraftChanged));
                 }
             }
             Event::Submit(queue) => self.compose(queue),
@@ -479,13 +499,18 @@ impl Workspace {
             .unwrap_or_else(|| forms::text(&self.index.start, "model"))
     }
 
+    fn home_choice(&self) -> Value {
+        if self.home_model.is_object() {
+            return self.home_model.clone();
+        }
+        let start = &self.index.start;
+        json!({"providerId":start["providerId"],"providerKind":start["providerKind"],
+               "modelId":start["model"],"reasoningLevel":start["reasoningLevel"]})
+    }
+
     fn choose_home_model(&mut self) {
         let notify = self.web.notify.clone().unwrap();
-        let provider = self
-            .home_model
-            .get("providerId")
-            .unwrap_or(&self.index.start["providerId"]);
-        let choice = json!({"providerId":provider,"modelId":self.start_model()});
+        let current = self.home_choice();
         forms::load("releasedModels", json!({}), move |mut data| {
             if forms::rows(&data, "choices").is_empty() {
                 return actions::inspect(
@@ -493,7 +518,7 @@ impl Workspace {
                     tr("Keine Modelle für diese Auswahl verfügbar."),
                 );
             }
-            data["choice"] = choice;
+            data["choice"] = models::reference(&current);
             let form = Form::new(tr("Modell wählen"), tr("Übernehmen"), "", json!({}));
             models::select_released(form, &data, None).show(move |mut args| {
                 let mut choice = args["choice"].take();
@@ -501,6 +526,11 @@ impl Workspace {
                     m["providerId"] == choice["providerId"] && m["modelId"] == choice["modelId"]
                 }) {
                     choice["providerKind"] = selected["providerKind"].clone();
+                }
+                if zentrale_engine::models::same(&choice, &current)
+                    && current["reasoningLevel"].is_string()
+                {
+                    choice["reasoningLevel"] = current["reasoningLevel"].clone();
                 }
                 notify(Event::HomeModel(choice));
             });
@@ -1093,11 +1123,11 @@ impl Render for Workspace {
         );
         if show_editor {
             area = area.children(commands);
-            if let Some(files) = private
+            let staged = private
                 .map(|p| &p.uploads)
                 .or_else(|| self.uploads.get(editor_owner))
-                .filter(|files| !files.is_empty() && reply.is_none())
-            {
+                .filter(|files| !files.is_empty() && reply.is_none());
+            if let Some(files) = staged {
                 area = area.child(
                     div()
                         .id("files")
@@ -1166,12 +1196,17 @@ impl Render for Workspace {
                         .child(status)
                     })
             };
+            let can_send = !editor_locked
+                && (private.is_some() || !self.offline && self.pending.is_none())
+                && (self.web.has_text() || staged.is_some());
             let send = if busy {
                 button(tr("Steuern"), true, cx, |this| this.compose(false))
+                    .rounded(px(16.))
+                    .disabled(!can_send)
                     .tooltip(tr("Anweisung senden"))
                     .accessibility_label(tr("Anweisung senden"))
             } else {
-                icon_button(Glyph::ArrowUp, cx, |this| this.compose(false))
+                composer::send(tr("Senden"), can_send, cx, |this| this.compose(false))
             };
             let toolbar = composer::toolbar("chat-toolbar")
                 .when(allow_file, |d| {

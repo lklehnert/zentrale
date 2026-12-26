@@ -272,7 +272,7 @@ pub fn start(db: &Connection, user: &str) -> Result<Value> {
         .find(|p| p["id"] == agent["providerId"])
         .map(|p| &p["kind"]);
     Ok(
-        json!({"connected":true,"model":agent["modelId"],"providerId":agent["providerId"],"providerKind":kind}),
+        json!({"connected":true,"model":agent["modelId"],"providerId":agent["providerId"],"providerKind":kind,"reasoningLevel":agent["reasoningLevel"]}),
     )
 }
 

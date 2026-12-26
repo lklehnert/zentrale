@@ -133,13 +133,7 @@ pub(super) fn icon_button(
 
 fn icon_control(button: Button, glyph: Glyph, label: &'static str) -> Button {
     button
-        .map(|b| {
-            if glyph == Glyph::ArrowUp {
-                b.primary()
-            } else {
-                b.ghost()
-            }
-        })
+        .ghost()
         .w(px(40.))
         .h(px(40.))
         .p_0()
@@ -156,7 +150,6 @@ fn header_action(
     click: impl Fn(&mut Workspace) + 'static,
 ) -> Button {
     let label = match glyph {
-        Glyph::ArrowUp => tr("Senden"),
         Glyph::Paperclip => tr("Dateien anhängen"),
         Glyph::X => tr("Schließen"),
         Glyph::Ellipsis => tr("Aktionen"),
@@ -244,6 +237,7 @@ impl Workspace {
                 matches!(
                     key,
                     "/model"
+                        | "/thinking"
                         | "/side"
                         | "/terminal"
                         | "/rename"
@@ -446,16 +440,29 @@ impl Workspace {
                 let Some(&mode) = selected.first().and_then(|i| Network::ALL.get(*i)) else {
                     return;
                 };
-                if mode == this.current_network() {
-                    return;
-                }
-                if this.route == Route::Home {
-                    this.home_network = mode;
-                } else if let Some(a) = &this.chat.agent {
-                    this.request("setConversationVPN", json!({"id":a.id,"network":mode}));
-                }
+                this.set_network(mode, false);
                 cx.notify();
             }))
+    }
+
+    pub(super) fn set_network(&mut self, mode: Network, toggle: bool) {
+        if self.private.is_some() {
+            return;
+        }
+        if self.route == Route::Home {
+            self.home_network = if toggle {
+                self.home_network.toggle(mode)
+            } else {
+                mode
+            };
+        } else if (toggle || mode != self.current_network())
+            && let Some(a) = &self.chat.agent
+        {
+            self.request(
+                "setConversationVPN",
+                json!({"id":a.id,"network":mode,"toggle":toggle}),
+            );
+        }
     }
 
     pub(super) fn private_notice(&self) -> String {

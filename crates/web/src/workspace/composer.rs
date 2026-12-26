@@ -2,6 +2,8 @@ use super::*;
 use gpui_kit::{
     canvas,
     component::{
+        Icon,
+        button::Button,
         group_box::{GroupBox, GroupBoxVariants as _},
         toolbar::Toolbar,
     },
@@ -45,4 +47,22 @@ pub(super) fn surface(id: &'static str, field: &'static str, toolbar: Toolbar) -
 
 pub(super) fn toolbar(id: &'static str) -> Toolbar {
     Toolbar::new(id).w_full().h(px(46.)).gap_1().px_2()
+}
+
+pub(super) fn send(
+    label: &'static str,
+    enabled: bool,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    control(label, cx, click)
+        .primary()
+        .size(px(32.))
+        .ml_1()
+        .p_0()
+        .rounded(px(16.))
+        .icon(Icon::new(Glyph::ArrowUp).with_size(px(17.)))
+        .disabled(!enabled)
+        .tooltip(label)
+        .accessibility_label(label)
 }

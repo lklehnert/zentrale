@@ -110,7 +110,48 @@ pub(super) fn draft() -> HtmlTextAreaElement {
 }
 
 impl Workspace {
+    pub(super) fn can_open_side(&self) -> bool {
+        self.private.is_none()
+            && self.chat.permission == "owner"
+            && self.chat.can_write()
+            && self
+                .chat
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.role == "main")
+    }
+
     pub(super) fn open_side(&mut self, initial: String) {
+        if self.route == Route::Home && self.private.is_none() {
+            let notify = self.web.notify.clone().unwrap();
+            let title = tr("Nebenfrage zum Verlauf");
+            forms::load(
+                "conversationDirectory",
+                json!({"editableOnly":true}),
+                move |data| {
+                    let choices: Vec<_> = forms::rows(&data, "conversationDirectory")
+                        .iter()
+                        .filter_map(|row| serde_json::from_value::<Item>(row.clone()).ok())
+                        .filter(|item| valid_id(&item.id))
+                        .map(|item| (item.display_name(tr), json!(item.id)))
+                        .collect();
+                    if choices.is_empty() {
+                        dialogs::notice(title, tr("Öffne zuerst eine reguläre Unterhaltung."));
+                        return;
+                    }
+                    Form::new(title, tr("Öffnen"), "", json!({})).choose(
+                        tr("Unterhaltung"),
+                        choices,
+                        move |choice| {
+                            if let Some(id) = choice.as_str().filter(|id| valid_id(id)) {
+                                notify(Event::SideSource(id.into(), initial.clone()));
+                            }
+                        },
+                    );
+                },
+            );
+            return;
+        }
         if self.side.is_some() {
             if !initial.is_empty() {
                 draft().set_value(&initial);
@@ -118,12 +159,7 @@ impl Workspace {
             let _ = draft().focus();
             return;
         }
-        let Some(agent) = self
-            .chat
-            .agent
-            .as_ref()
-            .filter(|_| self.chat.can_write() && self.private.is_none())
-        else {
+        let Some(agent) = self.chat.agent.as_ref().filter(|_| self.can_open_side()) else {
             return;
         };
         let notify = self.web.notify.clone().unwrap();
@@ -147,6 +183,9 @@ impl Workspace {
                 let input = draft();
                 input.set_hidden(false);
                 let notify = self.web.notify.clone().unwrap();
+                let changed = notify.clone();
+                let change = Closure::<dyn Fn()>::new(move || changed(Event::DraftChanged));
+                input.set_oninput(Some(change.into_js_value().unchecked_ref()));
                 let key = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
                     if !event.is_composing()
                         && !event.shift_key()
@@ -168,6 +207,7 @@ impl Workspace {
             let input = draft();
             input.set_value("");
             input.set_onkeydown(None);
+            input.set_oninput(None);
             input.set_hidden(true);
         }
     }
@@ -263,9 +303,15 @@ impl Workspace {
                     "side-draft",
                     composer::toolbar("side-toolbar")
                         .content(div().flex_1())
-                        .when(!state.closed, |d| {
-                            d.child(button(tr("Fragen"), true, cx, Self::send_side))
-                        }),
+                        .content(composer::send(
+                            tr("Fragen"),
+                            state.ready
+                                && !state.closed
+                                && !state.busy
+                                && !input.value().trim().is_empty(),
+                            cx,
+                            Self::send_side,
+                        )),
                 )),
             )
     }
