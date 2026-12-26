@@ -236,12 +236,17 @@ impl Workspace {
         let vpn = private.is_some() || agent.is_some_and(|a| a.require_vpn);
         let (security, security_tone) = models::trust(kind);
         let show_vpn = writable && private.is_none() && chat.permission == "owner";
-        let caption = format!(
+        let mut caption = format!(
             "{}{} · {}",
             if vpn && !show_vpn { "VPN · " } else { "" },
             security,
             model
         );
+        let provider = forms::text(&chat.conversation_models["main"], "providerName");
+        if !matches!(provider, "" | "Chat Completions") {
+            caption.push_str(" · ");
+            caption.push_str(provider);
+        }
         let security_line = || {
             div()
                 .flex()

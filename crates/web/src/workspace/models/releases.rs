@@ -68,9 +68,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
         if available {
             Form::action(&form.controls, add, "add");
         } else {
-            form = form.secondary(tr("Provider konfigurieren"), || {
-                providers::list(String::new())
-            });
+            form = form.secondary(tr("Provider konfigurieren"), providers::server);
         }
     }
     for (field, role, label) in [

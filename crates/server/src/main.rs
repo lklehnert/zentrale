@@ -229,6 +229,9 @@ async fn api(
     if matches!(req.query.as_str(), "setup" | "login" | "logout") {
         return blocking(move || app.authenticate(peer.ip(), &token, req)).await;
     }
+    if matches!(req.query.as_str(), "refreshModels" | "testProvider") {
+        return Ok(Json(models::refresh(&app, headers, req).await?).into_response());
+    }
     if matches!(req.query.as_str(), "testMachine" | "testPool") {
         let pool = req.query == "testPool";
         let peers = {
@@ -289,6 +292,15 @@ async fn api(
                 return Ok((json!({"status":status}),None));
             }
             let user=app.require(&store.db,&headers)?;
+            if matches!(req.query.as_str(),"personalProviders"|"savePersonalProvider"){
+                let owner=text(&user,"id");
+                let data=if req.query=="personalProviders"{
+                    endpoint::personal::list(&app.turns.config,&mut store,owner)?
+                }else{
+                    endpoint::personal::save(&app.turns.config,&mut store,owner,&req.variables)?
+                };
+                return Ok((json!({req.query:data}),None))
+            }
             if matches!(req.query.as_str(),"modelServer"|"saveModelServer"){
                 chat::admin(&user)?;
                 let data=if req.query=="modelServer"{app.turns.config.display()}else{

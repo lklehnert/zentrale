@@ -164,15 +164,9 @@ fn picker(data: Value, target: Value, project: String) {
     let review = role == "approver";
     let presets = &data["conversationModelPresets"];
     let current = &data["conversationModels"][role];
-    let allowed = |id: &Value| !review || *id == data["conversationModels"]["main"]["providerId"];
     let mut options = Vec::new();
     let mut selection = Value::Null;
-    for choice in presets
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|v| allowed(&v["providerId"]))
-    {
+    for choice in presets.as_array().into_iter().flatten() {
         let mut item = choice.clone();
         let selected = same(choice, current);
         if selected {
@@ -184,7 +178,7 @@ fn picker(data: Value, target: Value, project: String) {
         options.push((describe(&item), item));
     }
     for provider in rows(&data, "modelProviders") {
-        if !allowed(&provider["id"]) || (!presets.is_null() && provider["personal"] != true) {
+        if !presets.is_null() && provider["personal"] != true {
             continue;
         }
         let label = format!(
@@ -277,11 +271,6 @@ fn search(source: &Value, project: &str, target: Value) {
     catalog::open(vec![source.clone()], project, target)
 }
 
-pub(super) const HUMANIZER_MODELS: [(&str, &str); 2] = [
-    ("Jialin", "jialinyyzz/humanizer"),
-    ("Smaug", "abacusai/Smaug-Humanizer"),
-];
-
 pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
@@ -331,9 +320,18 @@ fn effort_form(mut target: Value, choice: &Value) {
     } else {
         tr("Denkaufwand")
     };
-    Form::new(title, tr("Übernehmen"), SAVE, target.clone())
-        .note(&describe(choice))
-        .effort("choice.reasoningLevel", tr("Stufe"), choice)
+    let transfer = target["role"] == "main" && choice["confirmDestination"].is_string();
+    let action = if transfer {
+        target["confirmDestination"] = choice["confirmDestination"].clone();
+        tr("Anbieter wechseln")
+    } else {
+        tr("Übernehmen")
+    };
+    let mut form = Form::new(title, action, SAVE, target.clone()).note(&describe(choice));
+    if transfer {
+        form=form.note(tr("Bei der nächsten Nachricht erhält der neue Anbieter den bisherigen Gesprächsverlauf und verwendete Anhänge."));
+    }
+    form.effort("choice.reasoningLevel", tr("Stufe"), choice)
         .show(move |_| saved(&target));
 }
 

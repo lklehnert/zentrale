@@ -3,13 +3,13 @@ use super::*;
 use rusqlite::named_params;
 use zentrale_engine::usage::{REPORT, SUMMARY};
 
-pub fn counters(model: &Value, purpose: &str, reply: &Value) -> Value {
+pub fn counters(provider: &str, model: &Value, purpose: &str, reply: &Value) -> Value {
     let mut entry = chat::project(
         reply,
         "inputTokens outputTokens cachedTokens cacheReadKnown cacheWriteKnown cacheWriteTokens cacheWriteLongTokens",
     );
     entry["tokensKnown"] = reply["usageKnown"].clone();
-    entry["providerId"] = "native".into();
+    entry["providerId"] = provider.into();
     entry["modelId"] = model.clone();
     entry["purpose"] = purpose.into();
     entry["outcome"] = "completed".into();

@@ -98,9 +98,7 @@ impl Workspace {
                 (tr("Modellfreigaben"), Glyph::Layers, |_| {
                     models::releases::open(false)
                 }),
-                (tr("Globale Anbieter"), Glyph::Link, |_| {
-                    providers::list(String::new())
-                }),
+                (tr("Globale Anbieter"), Glyph::Link, |_| providers::server()),
                 ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
                 (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
                     short_chat_settings()
@@ -132,9 +130,7 @@ impl Workspace {
                 (tr("Meine Modellstandards"), Glyph::Layers, |_| {
                     models::releases::open(true)
                 }),
-                (tr("Meine Anbieter"), Glyph::Link, |w| {
-                    providers::list(text(&w.account, "id").to_owned())
-                }),
+                (tr("Meine Anbieter"), Glyph::Link, |_| providers::personal()),
                 (tr("Verbindungen"), Glyph::GitFork, Self::identity),
                 (tr("Maschinen und Pools"), Glyph::Server, |w| {
                     w.machines(true)

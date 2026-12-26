@@ -161,6 +161,10 @@ impl Activity {
 
 #[derive(PartialEq)]
 pub struct Grant {
+    pub provider: String,
+    pub destination: String,
+    pub review_provider: String,
+    pub review_destination: String,
     pub model: String,
     pub reviewer: String,
     pub effort: String,
@@ -197,15 +201,27 @@ pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
         let instruction = raw?;
         match humanizer::decide(&instruction, "prompt", "", "Permission refused") {
             Decision::Allow => {
-                let review = &models::current(db, a)?["approver"];
-                models::available(
-                    db,
-                    &json!({"providerId":"native","modelId":review["modelId"],"nativeEndpoint":a["nativeEndpoint"]}),
-                )?;
+                let mut review = models::current(db, a)?["approver"].take();
+                review["nativeEndpoint"] = a
+                    .get("approverEndpoint")
+                    .unwrap_or(&a["nativeEndpoint"])
+                    .clone();
+                models::available(db, &review)?;
+                if a["requireVpn"] == true
+                    && [&choice, &review]
+                        .iter()
+                        .any(|m| m["providerId"] != endpoint::PRIMARY)
+                {
+                    return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
+                }
                 return Ok(Some(Arc::new(Grant {
+                    provider: text(&choice, "providerId").into(),
+                    destination: text(&choice, "nativeEndpoint").into(),
+                    review_provider: text(&review, "providerId").into(),
+                    review_destination: text(&review, "nativeEndpoint").into(),
                     model: text(&choice, "modelId").into(),
-                    reviewer: text(review, "modelId").into(),
-                    effort: text(review, "reasoningLevel").into(),
+                    reviewer: text(&review, "modelId").into(),
+                    effort: text(&review, "reasoningLevel").into(),
                     instruction,
                 })));
             }

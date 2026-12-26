@@ -1,4 +1,12 @@
 {
+  "Dein Schlüssel gilt für reguläre Chats, Nebenfragen und Modellwerkzeuge dieses Anbieters. Private Chats verwenden den globalen Zugang.": "Your key applies to regular chats, side questions and model tools on this provider. Private chats use the shared connection.",
+  "Globalen Zugang verwenden?": "Use the shared connection?",
+  "Eigener Schlüssel": "Personal key",
+  "Im Anbieterkatalog prüfen": "Check provider catalog",
+  "Im Anbieterkatalog gefunden": "Listed by provider",
+  "Im Anbieterkatalog nicht gefunden": "Not listed by provider",
+  "Bei der nächsten Nachricht erhält der neue Anbieter den bisherigen Gesprächsverlauf und verwendete Anhänge.": "When you next send a message, the new provider will receive this conversation’s history and its attachments.",
+  "Anbieter wechseln": "Switch provider",
   "SSH-Route": "SSH route",
   "VM-Einstellungen": "VM settings",
   "Diese Einstellungen bleiben gespeichert. Goose nutzt derzeit ein temporäres Profil auf dem SSH-Ziel und startet keine VM.": "These settings are retained. Goose currently uses a temporary profile on the SSH host and does not start a VM.",

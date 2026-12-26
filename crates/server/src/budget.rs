@@ -47,11 +47,46 @@ impl Budget {
         Ok(budget)
     }
 
-    pub fn price(&self, entry: &mut Value) {
-        let Some(&rates) = self.prices.get(text(entry, "modelId")) else {
-            return;
+    pub fn rates(&self, db: &Connection, provider: &str, model: &str) -> Result<Rates> {
+        // Environment prices belong to the primary server alone.
+        if provider == endpoint::PRIMARY
+            && let Some(&rates) = self.prices.get(model)
+        {
+            return Ok(rates);
+        }
+        let data: Value = db.query_row(
+            "SELECT coalesce(e.data,m.data) FROM discovered_models m
+            LEFT JOIN model_estimates e USING(provider_id,model_id)
+            WHERE m.provider_id=? AND m.model_id=?",
+            [provider, model],
+            |r| r.get(0),
+        )?;
+        let unknown = Rates {
+            billed: true,
+            ..Rates::default()
         };
-        if entry["tokensKnown"] != true {
+        if data["pricesKnown"] != true {
+            return Ok(unknown);
+        }
+        let price = |key: &str| data[key].as_f64().filter(|v| (0.0..=1e9).contains(v));
+        match (
+            price("inputPrice"),
+            price("outputPrice"),
+            price("cachedPrice"),
+        ) {
+            (Some(input), Some(output), Some(cached)) => Ok(Rates {
+                input,
+                output,
+                cached,
+                known: true,
+                billed: true,
+            }),
+            _ => Ok(unknown),
+        }
+    }
+
+    pub fn price(rates: Rates, entry: &mut Value) {
+        if entry["tokensKnown"] != true || !rates.known {
             return;
         }
         let tokens = |field: &str| entry[field].as_i64().unwrap_or_default();
@@ -78,7 +113,7 @@ impl Budget {
         &self,
         db: &Connection,
         owner: &str,
-        model: &str,
+        rates: Rates,
         bytes: i64,
     ) -> Result<Option<(Arc<Amount>, i64)>> {
         let limit=db.query_row("SELECT monthly_token_limit,monthly_cost_limit FROM users WHERE id=? AND NOT disabled",
@@ -114,10 +149,6 @@ impl Budget {
             }
             true
         });
-        let rates = self.prices.get(model).copied().unwrap_or(Rates {
-            billed: true,
-            ..Rates::default()
-        });
         let bound =
             meter::reserve("openai", rates, limit, used, bytes, 4096).map_err(
                 |cause| match cause {
@@ -152,25 +183,41 @@ mod tests {
     fn simultaneous_calls_reserve_and_drop_releases_the_balance() {
         let c = db();
         let budget = Budget::default();
-        let (hold, output) = budget.hold(&c, "a", "chat", 50).unwrap().unwrap();
+        let rates = Rates {
+            billed: true,
+            ..Rates::default()
+        };
+        let (hold, output) = budget.hold(&c, "a", rates, 50).unwrap().unwrap();
         assert_eq!(output, 150);
-        assert!(budget.hold(&c, "a", "other", 1).is_err());
+        assert!(budget.hold(&c, "a", rates, 1).is_err());
         drop(hold);
         c.execute("INSERT INTO usage_ledger VALUES('usage','done','',?,datetime('now'))",
            [json!({"attribution":{"userId":"a"},"tokensKnown":true,"inputTokens":20,"outputTokens":30})]).unwrap();
-        assert_eq!(budget.hold(&c, "a", "other", 50).unwrap().unwrap().1, 100);
+        assert_eq!(budget.hold(&c, "a", rates, 50).unwrap().unwrap().1, 100);
         c.execute(
             "INSERT INTO usage_ledger VALUES('usage','unknown','',?,datetime('now'))",
             [json!({"attribution":{"userId":"a"}})],
         )
         .unwrap();
-        assert!(budget.hold(&c, "a", "other", 1).is_err());
+        assert!(budget.hold(&c, "a", rates, 1).is_err());
     }
     #[test]
     fn cost_limit_requires_prices_and_accounts_for_previous_monthly_spend() {
         let c = db();
         let mut budget = Budget::default();
-        assert!(budget.hold(&c, "b", "chat", 10).is_err());
+        assert!(
+            budget
+                .hold(
+                    &c,
+                    "b",
+                    Rates {
+                        billed: true,
+                        ..Rates::default()
+                    },
+                    10
+                )
+                .is_err()
+        );
         budget.prices.insert(
             "chat".into(),
             Rates {
@@ -182,7 +229,8 @@ mod tests {
             },
         );
         let mut usage = json!({"attribution":{"userId":"b"},"modelId":"chat","tokensKnown":true,"inputTokens":200,"cachedTokens":100,"outputTokens":50});
-        budget.price(&mut usage);
+        let rates = budget.rates(&c, "native", "chat").unwrap();
+        Budget::price(rates, &mut usage);
         assert_eq!(usage["realCost"], 0.25);
         assert_eq!(usage["estimated"], true);
         c.execute(
@@ -190,8 +238,8 @@ mod tests {
             [usage],
         )
         .unwrap();
-        assert_eq!(budget.hold(&c, "b", "chat", 100).unwrap().unwrap().1, 250);
-        assert!(budget.hold(&c, "b", "chat", 301).is_err());
-        assert_eq!(budget.hold(&c, "a", "chat", 10).unwrap().unwrap().1, 190);
+        assert_eq!(budget.hold(&c, "b", rates, 100).unwrap().unwrap().1, 250);
+        assert!(budget.hold(&c, "b", rates, 301).is_err());
+        assert_eq!(budget.hold(&c, "a", rates, 10).unwrap().unwrap().1, 190);
     }
 }

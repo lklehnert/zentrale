@@ -40,7 +40,7 @@ pub const SHARE: &str = "INSERT INTO conversation_shares(chat,owner,recipient,pe
 pub const EXPIRED: &str = "SELECT json_object('id',a.id,'owner',a.owner_id) FROM conversations AS a
     WHERE a.kind='agent' AND a.parent_id='' AND a.id>?1
     AND a.valid_owner=1
-    AND a.data->>'providerId'='native' AND a.data->>'nativeEndpoint' IS NOT NULL
+    AND (a.data->>'providerId'='native' OR a.data->>'providerId' GLOB 'native-*') AND a.data->>'nativeEndpoint' IS NOT NULL
     AND a.pinned=0 AND a.created_at<=?2
     AND coalesce(julianday(json_extract(a.data,'$.chatUnpinnedAt')),0)<=julianday(?3)
     AND NOT EXISTS (

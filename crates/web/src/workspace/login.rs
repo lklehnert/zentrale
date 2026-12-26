@@ -1,16 +1,14 @@
-//! Git and model accounts follow the same login lifecycle. Only a manual
-//! authorization code is exchanged by the browser. Device login and OAuth
-//! completion arrive on the current session's read-only subscription.
+//! Git login status arrives on the current session’s read-only subscription.
 use super::{Form, forms};
 use crate::{
     browser::{label, post, window},
     watch,
 };
-use forms::{Submitted, append, element, text};
+use forms::{append, element, text};
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlElement, HtmlInputElement};
+use web_sys::HtmlElement;
 
 pub(super) fn callback() -> String {
     format!(
@@ -20,41 +18,20 @@ pub(super) fn callback() -> String {
     )
 }
 
-const POLL: &str = "pollProviderLogin";
-
 #[derive(Clone)]
-enum Account {
-    Git(Value),
-    Provider(Value),
-}
-pub(super) fn provider(id: Value) {
-    Account::Provider(id).begin()
-}
+struct Account(Value);
 pub(super) fn git(id: Value) {
-    Account::Git(id).begin()
+    Account(id).begin()
 }
 
 impl Account {
     fn title(&self) -> &'static str {
-        match self {
-            Self::Git(_) => label("Git verbinden"),
-            Self::Provider(_) => label("Provider verbinden"),
-        }
+        label("Git verbinden")
     }
     fn begin(self) {
         let scope = forms::generation();
-        let (query, args, field) = match &self {
-            Self::Git(id) => (
-                "beginGitLogin",
-                json!({"connectionId":id,"redirectUri":callback()}),
-                "beginGitLogin",
-            ),
-            Self::Provider(id) => (
-                "beginProviderLogin",
-                json!({"providerId":id,"redirectUri":callback()}),
-                "beginProviderLogin",
-            ),
-        };
+        let query = "beginGitLogin";
+        let args = json!({"connectionId":self.0,"redirectUri":callback()});
         Form::new(self.title(), label("Schließen"), "", json!({}))
             .note(label("Anmeldung wird gestartet …"))
             .save();
@@ -63,8 +40,8 @@ impl Account {
             let reply = post(query, args).await;
             let current = scope == forms::generation();
             match reply {
-                Ok(mut data) if data[field]["id"].is_string() => {
-                    let value = data[field].take();
+                Ok(mut data) if data[query]["id"].is_string() => {
+                    let value = data[query].take();
                     if current {
                         self.observe(value)
                     } else {
@@ -79,13 +56,8 @@ impl Account {
     }
 
     fn cancel(&self, id: &Value) {
-        let (query, args) = match self {
-            Self::Git(account) => (
-                "cancelGitLogin",
-                json!({"connectionId":account,"loginId":id}),
-            ),
-            Self::Provider(_) => ("cancelProviderLogin", json!({"id":id})),
-        };
+        let query = "cancelGitLogin";
+        let args = json!({"connectionId":self.0,"loginId":id});
         spawn_local(async move {
             let _ = post(query, args).await;
         });
@@ -93,14 +65,8 @@ impl Account {
 
     fn observe(self, initial: Value) {
         let id = initial["id"].clone();
-        let (query, args, field) = match &self {
-            Self::Git(account) => (
-                "gitLogin",
-                json!({"connectionId":account,"loginId":id}),
-                "gitLogin",
-            ),
-            Self::Provider(_) => ("providerLogin", json!({"id":id}), "providerLogin"),
-        };
+        let query = "gitLogin";
+        let args = json!({"connectionId":self.0,"loginId":id});
         if initial["status"] != "pending" {
             self.finished(&initial);
             return;
@@ -116,7 +82,7 @@ impl Account {
                 if finished.get() {
                     return;
                 }
-                let next = &result["data"][field];
+                let next = &result["data"][query];
                 if let Some(error) = result["errors"][0]["message"].as_str() {
                     element("problem").set_text_content(Some(error));
                 } else if next.is_null() || (next["id"] == key && next["status"] != "pending") {
@@ -133,16 +99,8 @@ impl Account {
             self.failed(text(login, "error"));
             return;
         }
-        let (action, status) = match self {
-            Self::Git(_) => (
-                label("Fertig"),
-                label("Verbunden. Du kannst jetzt Repositories auswählen und erstellen."),
-            ),
-            Self::Provider(_) => (
-                label("Modelle ansehen"),
-                label("Provider verbunden. Die verfügbaren Modelle werden geladen."),
-            ),
-        };
+        let action = label("Fertig");
+        let status = label("Verbunden. Du kannst jetzt Repositories auswählen und erstellen.");
         forms::panel().set_return_value("saved");
         Form::new(self.title(), action, "", json!({})).save();
         hide("dismiss");
@@ -166,21 +124,14 @@ impl Account {
     }
 
     fn pending(&self, login: &Value) {
-        let manual = matches!(self, Self::Provider(_)) && login["method"] == "browser";
         let code = text(login, "userCode");
         let mut form = Form::new(
             self.title(),
-            if manual {
-                label("Verbinden")
-            } else {
-                label("Schließen")
-            },
+            label("Schließen"),
             "",
             json!({"id":login["id"]}),
         );
-        form=form.note(if manual {
-            label("Bei OpenRouter anmelden und den angezeigten Code hier einfügen.")
-        }else if code.is_empty(){
+        form=form.note(if code.is_empty(){
             label("Auf der Anmeldeseite zustimmen. Die Zentrale erkennt die Anmeldung automatisch.")
         }else{
             label("Diesen Code auf der Anmeldeseite eingeben. Die Zentrale erkennt die Anmeldung automatisch.")
@@ -204,30 +155,8 @@ impl Account {
                 time.get_minutes()
             ));
         }
-        if !manual {
-            form.save();
-            hide("dismiss");
-            return;
-        }
-        let form = form.field("code", label("Anmeldecode"), "text", "");
-        let input: HtmlInputElement = form.control("code");
-        let account = self.clone();
-        form.execute(
-            move |mut args, _| {
-                args["code"] = json!(text(&args, "code").trim());
-                let input = input.clone();
-                async move {
-                    let result = post(POLL, args).await?;
-                    let login = &result["pollProviderLogin"];
-                    if login["status"] == "pending" {
-                        let _ = input.set_attribute("aria-invalid", "true");
-                        return Err(text(login, "error").to_owned());
-                    }
-                    Ok(Submitted::Finish(login.clone()))
-                }
-            },
-            move |data| account.finished(&data),
-        );
+        form.save();
+        hide("dismiss");
     }
 }
 fn hide(id: &str) {

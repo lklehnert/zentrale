@@ -104,8 +104,20 @@ PKCE, browser binding, expiry, logout and login after a database import.
 ## Models
 
 The configured default is available until the first release policy is
-saved. Administrators can select models from this endpoint's configured
-catalog. A release applies to every supported reasoning level. A personal
+saved. Administrators can add servers under **Globale Anbieter**. Each
+server has a separate catalog, even when model IDs match. Refresh reads
+the provider's models endpoint with the server credential. Manual model
+entries remain available. Administrators can edit context limits and prices.
+Setting `ZENTRALE_CHAT_URL` or pinning a VPN destination with `ZENTRALE_VPN_IP`
+locks the configuration to the primary server. Additional catalogs stay on
+disk. VPN requests require that primary endpoint.
+
+A personal key takes precedence for regular calls, side questions and
+reviews for that account and destination. Private sessions and catalog
+refreshes use the server credential. After an address change, remove and
+re-enter a personal key to authorize the new destination.
+
+A release applies to every supported reasoning level. A personal
 default may only use a released model. The reviewer preference follows the
 conversation model at low effort unless overridden. The Humanizer uses this reviewer. Every account can change its personal
 defaults in Settings.
@@ -127,7 +139,9 @@ sessions leave no usage entries. Missing counts and prices are marked as
 unknown. Imported prices remain visible. Providers may bill interrupted
 requests, so these totals cannot replace a provider invoice. Regular chats reserve monthly headroom across concurrent requests. The server
 estimates input tokens from request bytes, caps output, then settles known
-usage after each successful call. Set `ZENTRALE_MODEL_RATES` to a JSON object
+usage after each successful call. The price comes from the
+selected provider and model at the start of the call. To override primary
+provider rates, set `ZENTRALE_MODEL_RATES` to a JSON object
 such as `{"model-id":{"input":1.0,"output":2.0,"cached":0.5}}` in USD per
 million tokens. The cached price defaults to the input price. A cost limit
 requires known rates. Missing monthly usage blocks further limited requests.
@@ -316,7 +330,7 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, managed providers and TEE sessions, hosted GPU jobs, remote
+Private VMs, provider device login and TEE sessions, hosted GPU jobs, remote
 Goose execution in VMs, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 

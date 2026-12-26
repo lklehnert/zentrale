@@ -163,7 +163,7 @@ impl Catalog {
                 menu::actions(
                     &top,
                     text(item, "name"),
-                    &[tr("Modell testen"), tr("Metadaten ergänzen")],
+                    &[tr("Im Anbieterkatalog prüfen"), tr("Metadaten ergänzen")],
                     move |action| {
                         if let Some(view) = view.upgrade() {
                             view.action(index, action)
@@ -197,7 +197,8 @@ impl Catalog {
     fn detail(&self, card: &Element, item: &Value) {
         let get = |tag: &str| card.query_selector(tag).unwrap().unwrap();
         get("h3").set_text_content(Some(text(item, "name")));
-        get("code").set_text_content(Some(text(item, "id")));
+        let id = text(item, "id");
+        get("code").set_text_content((id != text(item, "name")).then_some(id));
         let dl = get("dl");
         dl.set_text_content(None);
         let metric = |key: &str, label: &str| {
@@ -262,9 +263,9 @@ impl Catalog {
                 Ok(data) => view
                     .outcome
                     .set_text_content(Some(if data["testProvider"] == true {
-                        tr("Verbindung erfolgreich")
+                        tr("Im Anbieterkatalog gefunden")
                     } else {
-                        tr("Verbindung fehlgeschlagen")
+                        tr("Im Anbieterkatalog nicht gefunden")
                     })),
             }
         })

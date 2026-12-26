@@ -67,13 +67,14 @@ Open [Zentrale](http://127.0.0.1:8080). Set up an account or configure
 `ZENTRALE_ORIGIN` to the exact public HTTPS origin behind a reverse proxy.
 Preserve the Host and Origin headers and WebSocket upgrades.
 
-Administrators can configure one active model server under **Globale Anbieter**.
-Enter the HTTPS Chat Completions URL, a default model ID and the API key
-if needed. The service encrypts this configuration and saves the model
-catalog in the same SQLite transaction. Changing the URL requires a fresh
-key or explicit removal of the old one. Existing chats stay bound to the
-original endpoint. Environment configuration takes precedence and locks
-the form.
+Under **Globale Anbieter**, administrators can add multiple HTTPS Chat
+Completions endpoints, refresh each model catalog and configure prices and
+reasoning defaults. Release models per provider. Existing conversations stay
+bound to their original endpoint until the owner confirms a switch. Changing
+a URL requires a fresh key or explicit removal of the old one.
+Under **Meine Anbieter**, users can supply a personal key for a released
+provider. The server encrypts keys in SQLite and binds each personal key
+to its account, provider and exact destination.
 
 For configuration through the environment, set `ZENTRALE_CHAT_URL` to the complete HTTPS Chat
 Completions endpoint and `ZENTRALE_MODEL` to its model ID before creating a

@@ -21,7 +21,7 @@ impl Access {
             .account(db, &self.token)?
             .filter(|u| u["id"] == self.account)
             .ok_or(Error::Session)?;
-        if !Arc::ptr_eq(&self.endpoint, &app.turns.config.current()) {
+        if !app.turns.config.active(&self.endpoint) {
             return Err(Error::Session);
         }
         app.turns.account_allowed(&user)?;
@@ -36,6 +36,11 @@ impl Access {
         };
         let a = chat::editable(db, &self.account, agent)?;
         app.turns.allowed(db, &user, &a)?;
+        if a["providerId"] != self.endpoint.provider
+            || a["nativeEndpoint"] != self.endpoint.destination()
+        {
+            return Err(Error::Session);
+        }
         Ok(Some(a))
     }
     async fn validate(self: &Arc<Self>, app: &App, vpn: bool, model: &str) -> Result<()> {
@@ -74,8 +79,16 @@ pub async fn connect(
         move || {
             let store = app.store()?;
             let user = app.require(&store.db, &headers)?;
+            let endpoint = if let Some(id) = &source {
+                let agent = chat::editable(&store.db, text(&user, "id"), id)?;
+                app.turns
+                    .config
+                    .resolve(text(&agent, "providerId"), text(&agent, "nativeEndpoint"))?
+            } else {
+                app.turns.config.current()
+            };
             let access = Arc::new(Access {
-                endpoint: app.turns.config.current(),
+                endpoint,
                 token: accounts::cookie(&headers),
                 account: text(&user, "id").into(),
                 source,
@@ -98,7 +111,9 @@ pub async fn connect(
                         .flatten()
                         .map(|m| json!({"role":m["role"],"content":m["content"][0]["text"]})),
                 );
+                let details = models::current(&store.db, &agent)?;
                 Session::new(
+                    &models::supported(&details["main"]),
                     text(&agent, "modelId"),
                     text(&agent, "reasoningLevel"),
                     history,
@@ -108,6 +123,7 @@ pub async fn connect(
             } else {
                 let choice = models::selected(&store.db, models::PRIVATE)?;
                 Session::new(
+                    &models::supported(&choice),
                     text(&choice, "modelId"),
                     text(&choice, "reasoningLevel"),
                     vec![],
@@ -154,6 +170,7 @@ pub async fn connect(
 struct Session {
     model: String,
     effort: String,
+    levels: String,
     history: Vec<Value>,
     vpn: bool,
     private: bool,
@@ -169,10 +186,23 @@ enum Action {
     Stop,
 }
 impl Session {
-    fn new(model: &str, level: &str, history: Vec<Value>, vpn: bool, private: bool) -> Self {
+    fn new(
+        declared: &str,
+        model: &str,
+        level: &str,
+        history: Vec<Value>,
+        vpn: bool,
+        private: bool,
+    ) -> Self {
         Self {
             model: model.into(),
-            effort: effort::resolve("openai", model, "", level, false).into(),
+            levels: if declared.is_empty() {
+                effort::inferred("openai", model)
+            } else {
+                declared
+            }
+            .into(),
+            effort: effort::resolve("openai", model, declared, level, false).into(),
             history,
             vpn,
             private,
@@ -187,9 +217,7 @@ impl Session {
         if !self.private {
             return json!({"type":"ready","readOnly":true});
         }
-        let levels: Vec<_> = effort::inferred("openai", &self.model)
-            .split_whitespace()
-            .collect();
+        let levels: Vec<_> = self.levels.split_whitespace().collect();
         json!({"type":"ready","model":self.model,"providerKind":"openai","effort":self.effort,
             "levels":levels,"search":"off","vm":false,"uploads":true})
     }
@@ -201,7 +229,14 @@ impl Session {
         match kind {
             "cancel" if self.private => return Ok(Action::Stop),
             "thinking" if self.private => {
-                let level = effort::select("openai", &self.model, "", body, Some("default"), false);
+                let level = effort::select(
+                    "openai",
+                    &self.model,
+                    &self.levels,
+                    body,
+                    Some("default"),
+                    false,
+                );
                 if let Ok(value) = level {
                     self.effort = value.into();
                 }
@@ -362,7 +397,8 @@ impl Session {
                             }
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
-                            let request=self.completion(access.endpoint.clone());
+                            let mut request=self.completion(access.endpoint.clone());
+                            if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
                                 let mut sent=0;
@@ -419,9 +455,21 @@ impl Session {
 mod tests {
     use super::*;
     #[test]
+    fn private_effort_respects_discovered_levels() {
+        let mut chat = Session::new("low high", "custom", "high", vec![], true, true);
+        assert_eq!(chat.ready()["levels"], json!(["low", "high"]));
+        let Ok(Action::Answer(answer)) = chat.accept(json!({"type":"thinking","text":"medium"}))
+        else {
+            panic!()
+        };
+        assert_eq!(answer["accepted"], false);
+        assert_eq!(chat.effort, "high");
+    }
+
+    #[test]
     fn attachments_live_only_until_the_active_inputs_finish() {
-        let mut private = Session::new("fixture", "", vec![], true, true);
-        let mut side = Session::new("fixture", "", vec![], false, false);
+        let mut private = Session::new("", "fixture", "", vec![], true, true);
+        let mut side = Session::new("", "fixture", "", vec![], false, false);
         let mut frame = json!({"type":"question","id":"a","text":"read","file":{"name":"test.txt","data":"YWJj"}});
         assert!(matches!(side.accept(frame.clone()), Ok(Action::Answer(_))));
         assert!(matches!(private.accept(frame.clone()), Ok(Action::Run)));
@@ -436,7 +484,7 @@ mod tests {
     }
     #[test]
     fn private_steering_stays_in_one_socket() {
-        let mut chat = Session::new("gpt-5.3", "", vec![], true, true);
+        let mut chat = Session::new("", "gpt-5.3", "", vec![], true, true);
         assert!(chat.ready()["vm"] == false);
         for (kind, id) in [("question", "one"), ("steer", "two")] {
             let frame = json!({"type":kind,"id":id,"text":id});
@@ -455,7 +503,7 @@ mod tests {
             .unwrap();
         chat.finish(None);
         assert_eq!(chat.history.len(), 3);
-        let fresh = Session::new("gpt-5.3", "", vec![], true, true);
+        let fresh = Session::new("", "gpt-5.3", "", vec![], true, true);
         assert!(fresh.history.is_empty() && fresh.seen.is_empty());
     }
 }

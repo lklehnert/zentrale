@@ -4,11 +4,28 @@
 use super::*;
 use zeroize::Zeroize;
 
+pub mod personal;
+
 const NAME: &str = "native/active-endpoint/v1";
+const EXTRA: &str = "native/additional/";
+pub const PRIMARY: &str = "native";
+fn primary() -> String {
+    PRIMARY.into()
+}
+pub fn managed(provider: &str) -> bool {
+    provider == PRIMARY
+        || provider
+            .strip_prefix("native-")
+            .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
 const INVALID: &str = "Bitte Chat-Completions-Adresse, Modell-ID und Zugangsdaten prüfen.";
 
 #[derive(Default, Deserialize, serde::Serialize)]
 pub struct Endpoint {
+    #[serde(default = "primary")]
+    pub provider: String,
+    #[serde(default)]
+    pub name: String,
     pub url: String,
     pub model: String,
     pub models: Vec<String>,
@@ -21,10 +38,42 @@ impl Drop for Endpoint {
 }
 
 impl Endpoint {
+    /// Keep credentials off the command line, never follow redirects and
+    /// ignore ambient proxy settings for both generation and discovery.
+    pub fn request(&self, personal: Option<&str>) -> std::io::Result<tokio::process::Command> {
+        let key = personal.unwrap_or(&self.key);
+        use std::process::Stdio;
+        let mut cmd = tokio::process::Command::new("curl");
+        cmd.arg("-q").stderr(Stdio::null());
+        if !key.is_empty() {
+            use std::io::Write;
+            let (reader, mut writer) = std::io::pipe()?;
+            // Bound the complete header to one PIPE_BUF, even before spawn.
+            writeln!(writer, "Authorization: Bearer {}", key)?;
+            cmd.stderr(Stdio::from(reader))
+                .args(["--header", "@/proc/self/fd/2"]);
+        }
+        cmd.env_clear()
+            .args([
+                "--silent",
+                "--fail",
+                "--globoff",
+                "--proto",
+                "=https,http",
+                "--connect-timeout",
+                "15",
+            ])
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        Ok(cmd)
+    }
     pub fn destination(&self) -> String {
         accounts::digest(&self.url)
     }
     pub fn provider_name(&self) -> &str {
+        if !self.name.is_empty() {
+            return &self.name;
+        }
         match self.url.as_str() {
             "https://openrouter.ai/api/v1/chat/completions" => "OpenRouter",
             _ => "Chat Completions",
@@ -37,12 +86,17 @@ impl Endpoint {
         let Ok(uri) = self.url.parse::<Uri>() else {
             return false;
         };
-        self.url.len() <= 2048
+        self.name.len() <= 100
+            && !self.name.chars().any(char::is_control)
+            && self.url.len() <= 2048
             && !self.url.contains(['#', '\\'])
             && uri
                 .authority()
                 .is_some_and(|a| !a.as_str().contains(['@', '%']) && !a.host().is_empty())
             && uri.query().is_none()
+            && !uri
+                .host()
+                .is_some_and(zentrale_engine::provider::confidential)
             && (uri.scheme_str() == Some("https")
                 || uri.scheme_str() == Some("http")
                     && uri.host().is_some_and(|h| LOOPBACK.contains(&h)))
@@ -57,11 +111,13 @@ impl Endpoint {
 
 pub struct ConnectionConfig {
     locked: bool,
-    endpoint: Mutex<Arc<Endpoint>>,
+    endpoints: Mutex<std::collections::BTreeMap<String, Arc<Endpoint>>>,
 }
 impl ConnectionConfig {
     pub fn load(store: &mut Store) -> database::Result<Self> {
         let mut endpoint = Endpoint {
+            provider: primary(),
+            name: String::new(),
             url: env::var("ZENTRALE_CHAT_URL").unwrap_or_default(),
             model: env::var("ZENTRALE_MODEL").unwrap_or_default(),
             models: env::var("ZENTRALE_MODELS")
@@ -84,33 +140,144 @@ impl ConnectionConfig {
         }
         if !locked && let Some(data) = store.read(NAME)? {
             endpoint = serde_json::from_slice(&Zeroizing::new(data))?;
-            if !endpoint.valid() {
+            if endpoint.provider != PRIMARY || !endpoint.valid() {
                 return Err("invalid saved model endpoint".into());
             }
         }
+        let mut endpoints = std::collections::BTreeMap::new();
+        endpoints.insert(primary(), Arc::new(endpoint));
+        let names = store
+            .db
+            .prepare("SELECT name FROM credential_records WHERE name GLOB 'native/additional/*'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        let locked = locked || env::var_os("ZENTRALE_VPN_IP").is_some();
+        for name in names {
+            let provider = &name[EXTRA.len()..];
+            if !managed(provider) || provider == PRIMARY {
+                return Err("invalid provider id".into());
+            }
+            let mut item = Endpoint::default();
+            item.provider = provider.into();
+            if !locked {
+                let bytes = Zeroizing::new(store.read(&name)?.ok_or("missing endpoint")?);
+                item = serde_json::from_slice(&bytes)?;
+                if item.provider != provider || !item.valid() || item.url.is_empty() {
+                    return Err("invalid saved model endpoint".into());
+                }
+            }
+            endpoints.insert(provider.to_owned(), Arc::new(item));
+        }
         Ok(Self {
-            locked: locked || env::var_os("ZENTRALE_VPN_IP").is_some(),
-            endpoint: Mutex::new(Arc::new(endpoint)),
+            locked,
+            endpoints: Mutex::new(endpoints),
         })
     }
+    pub fn install(&self, tx: &Connection, private_model: &str) -> database::Result<()> {
+        for endpoint in self.endpoints.lock().unwrap().values() {
+            if self.locked && endpoint.provider != PRIMARY {
+                // A temporary environment override must not erase saved catalogs or prices.
+                tx.execute(
+                    "UPDATE model_catalog SET data=json_set(data,'$.inactive',1)
+                    WHERE kind='provider' AND id=? AND data->>'nativeEndpoint' IS NOT NULL",
+                    [&endpoint.provider],
+                )?;
+                continue;
+            }
+            models::install(
+                tx,
+                endpoint,
+                if endpoint.provider == PRIMARY {
+                    private_model
+                } else {
+                    ""
+                },
+            )?;
+        }
+        Ok(())
+    }
     pub fn current(&self) -> Arc<Endpoint> {
-        self.endpoint.lock().unwrap().clone()
+        self.endpoints.lock().unwrap()[PRIMARY].clone()
+    }
+    pub fn connected(&self) -> bool {
+        self.endpoints
+            .lock()
+            .unwrap()
+            .values()
+            .any(|e| !e.url.is_empty())
+    }
+    pub fn provider(&self, provider: &str) -> Result<Arc<Endpoint>> {
+        self.endpoints
+            .lock()
+            .unwrap()
+            .get(provider)
+            .filter(|e| !e.url.is_empty())
+            .cloned()
+            .ok_or(INVALID.into())
+    }
+    pub fn resolve(&self, provider: &str, destination: &str) -> Result<Arc<Endpoint>> {
+        self.endpoints
+            .lock()
+            .unwrap()
+            .get(provider)
+            .filter(|e| !e.url.is_empty() && e.destination() == destination)
+            .cloned()
+            .ok_or_else(|| "Das ursprüngliche Modell ist nicht verbunden.".into())
+    }
+    pub fn active(&self, endpoint: &Arc<Endpoint>) -> bool {
+        self.endpoints
+            .lock()
+            .unwrap()
+            .get(&endpoint.provider)
+            .is_some_and(|current| Arc::ptr_eq(endpoint, current))
     }
     pub fn display(&self) -> Value {
-        let e = self.current();
-        json!({"locked":self.locked,"url":if self.locked{""}else{&e.url},"model":e.model,"models":e.models,
-            "hasKey":!e.key.is_empty(),"destination":e.destination(),"name":e.provider_name()})
+        let all = self.endpoints.lock().unwrap();
+        let show = |e: &Endpoint| {
+            json!({"providerId":e.provider,"locked":self.locked,"url":if self.locked{""}else{&e.url},"model":e.model,"models":e.models,
+            "hasKey":!e.key.is_empty(),"destination":e.destination(),"name":e.provider_name(),"label":e.name})
+        };
+        let mut root = show(&all[PRIMARY]);
+        root["additional"] = all
+            .values()
+            .filter(|e| e.provider != PRIMARY && !e.url.is_empty())
+            .map(|e| show(e))
+            .collect();
+        root
     }
     pub fn update(&self, store: &mut Store, args: &Value) -> Result<Value> {
         if self.locked {
             return Err("Der Modellserver wird über die Serverumgebung verwaltet.".into());
         }
-        let mut current = self.endpoint.lock().map_err(|_| Error::Internal)?;
-        if args["destination"] != current.destination() {
+        let mut all = self.endpoints.lock().map_err(|_| Error::Internal)?;
+        let create = args["create"] == true;
+        let provider = if create {
+            if all.len() >= 64 || args["disconnect"] == true || args["providerId"].is_string() {
+                return Err(INVALID.into());
+            }
+            format!("native-{}", id()?)
+        } else {
+            args.get("providerId")
+                .map_or(Some(PRIMARY), Value::as_str)
+                .ok_or(INVALID)?
+                .to_owned()
+        };
+        let empty = Endpoint::default();
+        let current = if create {
+            &empty
+        } else {
+            all.get(&provider).ok_or(INVALID)?.as_ref()
+        };
+        if !create && args["destination"] != current.destination() {
             return Err("Die Verbindung hat sich geändert. Bitte erneut öffnen.".into());
         }
         let mut next = Endpoint::default();
+        next.provider = provider.clone();
         if args["disconnect"] != true {
+            next.name = text(args, "label").trim().to_owned();
+            if provider != PRIMARY && next.name.is_empty() {
+                return Err(INVALID.into());
+            }
             next.url = text(args, "url").trim().into();
             next.model = text(args, "model").trim().into();
             next.models = serde_json::from_value(args["models"].clone()).map_err(|_| INVALID)?;
@@ -135,17 +302,43 @@ impl ConnectionConfig {
             let mut unique = std::collections::HashSet::from([next.model.clone()]);
             next.models.retain(|m| unique.insert(m.clone()));
         }
+        if !next.url.is_empty()
+            && all.values().any(|e| {
+                e.provider != provider
+                    && !e.url.is_empty()
+                    && e.provider_name().to_lowercase() == next.provider_name().to_lowercase()
+            })
+        {
+            return Err("Dieser Anzeigename wird bereits verwendet.".into());
+        }
+        let key = if provider == PRIMARY {
+            NAME.to_owned()
+        } else {
+            format!("{EXTRA}{provider}")
+        };
         let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Error::Internal)?);
         store
             .with_credential(
-                NAME,
+                &key,
                 (!next.url.is_empty()).then_some(bytes.as_slice()),
-                |tx| models::install(tx, &next, ""),
+                |tx| {
+                    if next.url.is_empty() {
+                        tx.execute(
+                            "DELETE FROM credential_records WHERE name GLOB ?",
+                            [format!("native/personal/{provider}/*")],
+                        )?;
+                    }
+                    models::install(tx, &next, "")
+                },
             )
             .map_err(
                 |_| "Verbindung und Modellkatalog konnten nicht gemeinsam gespeichert werden.",
             )?;
-        *current = Arc::new(next);
+        if next.url.is_empty() && provider != PRIMARY {
+            all.remove(&provider);
+        } else {
+            all.insert(provider, Arc::new(next));
+        }
         Ok(json!(true))
     }
 }

@@ -6,7 +6,7 @@ use zentrale_engine::conversations;
 use zentrale_engine::storage::inbox;
 
 pub fn imported(a: &Value) -> bool {
-    a["providerId"] != "native"
+    !endpoint::managed(text(a, "providerId"))
         || !a["nativeEndpoint"].is_string()
         || !text(a, "projectId").is_empty()
 }
@@ -112,7 +112,7 @@ fn local(db: &Connection, owner: &str, agent: &str) -> Result<Value> {
     Ok(db
         .query_row(
             "SELECT a.data FROM active_conversations a WHERE a.id=?1 AND a.parent_id=''
-        AND a.owner_id=?2 AND a.data->>'providerId'='native'
+        AND a.owner_id=?2 AND (a.data->>'providerId'='native' OR a.data->>'providerId' GLOB 'native-*')
         AND length(a.data->>'nativeEndpoint')=64
         AND coalesce(a.data->>'executionTarget','')=''
         AND NOT EXISTS(SELECT 1 FROM placements WHERE id=?1 OR parent_id=?1)
@@ -143,7 +143,7 @@ pub fn branch(
     let branch = id()?;
     let mut new = chat::project(
         &agent,
-        "providerId modelId nativeEndpoint requireVpn reasoningLevel approverModelId approverReasoningLevel branchRootId",
+        "providerId modelId nativeEndpoint requireVpn reasoningLevel approverModelId approverReasoningLevel approverProviderId approverEndpoint branchRootId",
     );
     let name = format!(
         "{} · Zweig",

@@ -479,7 +479,11 @@ impl Workspace {
 
     fn choose_home_model(&mut self) {
         let notify = self.web.notify.clone().unwrap();
-        let choice = json!({"providerId":"native","modelId":self.start_model()});
+        let provider = self
+            .home_model
+            .get("providerId")
+            .unwrap_or(&self.index.start["providerId"]);
+        let choice = json!({"providerId":provider,"modelId":self.start_model()});
         forms::load("releasedModels", json!({}), move |mut data| {
             if forms::rows(&data, "choices").is_empty() {
                 return actions::inspect(

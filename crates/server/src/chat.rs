@@ -284,6 +284,10 @@ pub fn write(
                 runner,
             )?
         }
+        "saveModelMetadata" => {
+            admin(user)?;
+            models::metadata(db, &args)?
+        }
         "setModelPresetPolicy" => {
             admin(user)?;
             models::save(db, &args, None)?
@@ -485,15 +489,16 @@ pub fn write(
                     if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
-                    if a["nativeEndpoint"] != runner.destination() {
-                        if a["modelId"] != "" || db.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM transcript WHERE parent_id=?1 UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1)",
-                            [agent],|r|r.get::<_,bool>(0))?{
-                            return Err("Das ursprüngliche Modell ist nicht verbunden.".into())
-                        }
-                        a["nativeEndpoint"] = runner.destination().into();
+                    let review = get("role") == "approver";
+                    let old = a["nativeEndpoint"].clone();
+                    let previous = a["providerId"].clone();
+                    models::assign(db, &mut a, &args["choice"], review)?;
+                    if !review && (old!=a["nativeEndpoint"] || previous!=a["providerId"]) &&
+                        args["confirmDestination"]!=a["nativeEndpoint"] && db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM transcript WHERE parent_id=?1 UNION ALL SELECT 1 FROM work_queue WHERE parent_id=?1)",
+                        [agent],|r|r.get::<_,bool>(0))? {
+                        return Err("Bitte die Übertragung des Verlaufs an den neuen Modellserver bestätigen.".into())
                     }
-                    models::assign(db, &mut a, &args["choice"], get("role") == "approver")?
                 }
             }
             db.execute(

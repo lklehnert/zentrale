@@ -78,14 +78,44 @@ const original = readFileSync(old);
 execFileSync(binary, ["-migrate-from", old, "-db", file]);
 expect(original.equals(readFileSync(old))).toBe(true);
 const requests = [];
+const routes = [];
+let catalogOffline = false;
 const provider = createServer(async (req, res) => {
   let data = "";
   for await (const part of req) data += part;
-  if (req.headers.authorization !== "Bearer fixture-token") {
+  const secondary = req.url.startsWith("/second/");
+  const personalKey =
+    !secondary && req.headers.authorization === "Bearer own-fixture-key";
+  if (
+    !personalKey &&
+    req.headers.authorization !==
+      (secondary ? "Bearer second-token" : "Bearer fixture-token")
+  ) {
     res.writeHead(401).end();
     return;
   }
+  if (req.method === "GET" && req.url === "/second/models") {
+    if (catalogOffline) return res.writeHead(502).end();
+    return res.writeHead(200).end(
+      JSON.stringify({
+        data: [
+          {
+            id: "discovered",
+            context_length: 64000,
+            pricing: { prompt: "0.000002", completion: "0.000004" },
+          },
+          {
+            id: "fixture",
+            context_length: 32000,
+            supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }],
+          },
+          { id: "embedding-only" },
+        ],
+      }),
+    );
+  }
   const input = JSON.parse(data);
+  routes.push(personalKey ? "personal" : secondary ? "second" : "first");
   requests.push(input);
   if (
     requests.length === 1 ||
@@ -162,7 +192,10 @@ const provider = createServer(async (req, res) => {
     return;
   }
   if (last.content === "test passage") {
-    res.end(delta("Überarbeiteter Text", "stop") + "data: [DONE]\n\n");
+    const counts = secondary
+      ? 'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3}}}\n\n'
+      : "";
+    res.end(delta("Überarbeiteter Text", "stop") + counts + "data: [DONE]\n\n");
     return;
   }
   if (
@@ -307,6 +340,7 @@ try {
   });
   expect((await api("sidebar")).start).toEqual({
     connected: true,
+    providerId: "native",
     model: "fixture",
   });
   expect((await api("modelServer")).modelServer.locked).toBe(true);
@@ -1249,10 +1283,40 @@ try {
     (await api("conversationShares", { id: "one" })).conversationShares[0]
       .username,
   ).toBe("bob");
+  const personalServers = async () =>
+    (await api("personalProviders", { ownerId: "initial-admin" }))
+      .personalProviders;
+  const [binding] = await personalServers();
+  expect(binding.hasKey).toBe(false);
+  await api("savePersonalProvider", { ...binding, key: "own-fixture-key" });
+  expect((await personalServers())[0].hasKey).toBe(true);
+  expect(JSON.stringify(await personalServers())).not.toContain(
+    "own-fixture-key",
+  );
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
+  expect((await personalServers())[0].hasKey).toBe(false);
+  expect(
+    (
+      await call("savePersonalProvider", { ...binding, key: "bad\nheader" })
+    ).ok(),
+  ).toBe(false);
+  expect(
+    (
+      await call("savePersonalProvider", {
+        ...binding,
+        destination: "wrong",
+        key: "x",
+      })
+    ).ok(),
+  ).toBe(false);
   expect((await call("modelServer")).ok()).toBe(false);
+  for (const q of ["refreshModels", "testProvider", "saveModelMetadata"]) {
+    expect(
+      (await call(q, { providerId: "native", modelId: "fixture" })).ok(),
+    ).toBe(false);
+  }
   expect((await call("saveModelServer", {})).ok()).toBe(false);
   for (const source of ["one", fromConversation]) {
     expect(
@@ -1363,6 +1427,7 @@ try {
     .toBe("blocked");
   expect(requests.length).toBe(countBefore + 1);
   expect((await limited()).agent.error).toContain("Tokenlimit");
+  expect(routes.at(-1)).toBe("first");
   await page.close();
   await stop();
   {
@@ -1395,9 +1460,14 @@ try {
     await expect
       .poll(async () => (await api("sidebar")).start.model)
       .toBe("fixture");
+    await api("savePersonalProvider", {
+      ...(await personalServers())[0],
+      key: "own-fixture-key",
+    });
     await setup.close();
     await stop();
     expect(readFileSync(configured).includes("fixture-token")).toBe(false);
+    expect(readFileSync(configured).includes("own-fixture-key")).toBe(false);
     await start(true);
     const profile = (await api("modelServer")).modelServer;
     expect(profile).toMatchObject({
@@ -1422,12 +1492,19 @@ try {
             ?.role,
       )
       .toBe("assistant");
+    expect(routes.at(-1)).toBe("personal");
+    await api("savePersonalProvider", {
+      ...(await personalServers())[0],
+      remove: true,
+    });
+    expect((await personalServers())[0].hasKey).toBe(false);
     // Stop with Goose still waiting on the provider. The process must
     // remove its own profile, then recover the same input on restart.
     await api("submitInput", { ...send, id: "shutdown", text: "warten" });
     await expect
       .poll(() => requests.at(-1).messages.at(-1).content)
       .toBe("warten");
+    expect(routes.at(-1)).toBe("first");
     expect(profiles()).toHaveLength(1);
     await stop();
     await start(true);
@@ -1444,11 +1521,190 @@ try {
       recovered.filter((m) => m.role === "user" && m.content === "warten"),
     ).toHaveLength(1);
     expect(recovered.filter((m) => m.role === "assistant")).toHaveLength(2);
+    // Two providers serve the same model ID with distinct credentials.
+    await api("saveModelServer", {
+      create: true,
+      url: endpoint.replace("/v1/", "/second/"),
+      key: "second-token",
+      label: "Second",
+      model: "fixture",
+      models: [],
+    });
+    const retrieve = async () =>
+      (await api("modelServer")).modelServer.additional[0];
+    const otherServer = await retrieve();
+    expect(otherServer.name).toBe("Second");
+    expect(JSON.stringify(otherServer)).not.toContain("second-token");
+    const other = {
+      ...model,
+      providerId: otherServer.providerId,
+      reasoningLevel: "high",
+    };
+    const catalog = async () => (await api("models", other)).models;
+    await api("refreshModels", other);
+    expect((await catalog()).map((m) => m.id)).toEqual([
+      "discovered",
+      "fixture",
+    ]);
+    expect((await catalog())[0]).toMatchObject({
+      contextWindow: 64000,
+      inputPrice: 2,
+      outputPrice: 4,
+    });
+    expect((await api("testProvider", other)).testProvider).toBe(true);
+    catalogOffline = true;
+    expect((await call("refreshModels", other)).ok()).toBe(false);
+    expect(await catalog()).toHaveLength(2);
+    catalogOffline = false;
+    const estimate = {
+      contextWindow: 48000,
+      pricesKnown: true,
+      inputPrice: 2,
+      outputPrice: 5,
+      cachedPrice: 1,
+    };
+    expect(
+      (
+        await call("saveModelMetadata", {
+          ...other,
+          input: { ...estimate, inputPrice: -1 },
+        })
+      ).ok(),
+    ).toBe(false);
+    await api("saveModelMetadata", { ...other, input: estimate });
+    await api("refreshModels", other);
+    expect((await catalog())[1]).toMatchObject(estimate);
+    expect((await call("createConversation", { choice: other })).ok()).toBe(
+      false,
+    );
+    await api("setModelPresetPolicy", {
+      revision: 0,
+      defaults: { main: other, approver: model },
+      presets: [model, other],
+    });
+    await stop();
+    expect(readFileSync(configured).includes("second-token")).toBe(false);
+    await start(true);
+    expect(await retrieve()).toEqual(otherServer);
+    expect((await catalog())[1]).toMatchObject(estimate);
+    expect((await api("sidebar")).start.providerId).toBe(other.providerId);
+    expect(
+      (await api("releasedModels")).choices.map((m) => m.providerName),
+    ).toEqual(["Chat Completions", "Second"]);
+    const twin = (await api("createConversation")).createConversation.id;
+    const secondChat = async () =>
+      (await api("conversation", { id: twin })).conversation;
+    expect((await secondChat()).conversationModels).toMatchObject({
+      main: other,
+      approver: model,
+    });
+    expect(
+      (
+        await call("setConversationModel", {
+          agentId: twin,
+          role: "main",
+          choice: { ...other, reasoningLevel: "medium" },
+        })
+      ).ok(),
+    ).toBe(false);
+    const change = { agentId: local, choice: other, role: "main" };
+    expect((await call("setConversationModel", change)).ok()).toBe(false);
+    const options = await api("modelOptions", { agentId: local });
+    const { confirmDestination } = options.conversationModelPresets.find(
+      (m) => m.providerId === other.providerId,
+    );
+    expect(confirmDestination).toBe(otherServer.destination);
+    expect(
+      (
+        await call("setConversationModel", {
+          ...change,
+          confirmDestination: profile.destination,
+        })
+      ).ok(),
+    ).toBe(false);
+    await api("setConversationModel", { ...change, confirmDestination });
+    await api("setHumanizer", { choice: other });
+    const startAt = routes.length;
+    await api("submitInput", {
+      ...send,
+      id: "multi",
+      agentId: twin,
+      text: "Nutze den Humanizer. Gib mir das Ergebnis als Datei.",
+    });
+    await expect
+      .poll(() => routes.length, { timeout: 15000 })
+      .toBe(startAt + 5);
+    expect(routes.slice(startAt)).toEqual([
+      "second",
+      "first",
+      "second",
+      "second",
+      "second",
+    ]);
+    expect((await secondChat()).messages[0].attachments[0].name).toBe(
+      "Brief.txt",
+    );
+    await api("stopAgent", { agentId: twin });
+    const metered = await report();
+    expect(
+      metered.find(
+        (r) => r.providerId === other.providerId && r.purpose === "humanizer",
+      ),
+    ).toMatchObject({ estimatedCosts: 1, realCost: 0.000044 });
+    expect(
+      metered.find(
+        (r) => r.providerId === "native" && r.purpose === "approver",
+      ),
+    ).toMatchObject({ unknownPrices: 1 });
+    await api("submitInput", { ...send, id: "interrupt", text: "warten" });
+    await expect
+      .poll(() => requests.at(-1).messages.at(-1).content)
+      .toBe("warten");
+    expect(routes.at(-1)).toBe("second");
+    await api("saveModelServer", { ...otherServer, disconnect: true });
+    await expect
+      .poll(
+        async () =>
+          (await api("conversation", { id: local })).conversation.agentInputs[0]
+            ?.status,
+      )
+      .toBe("blocked");
+    expect((await call("submitInput", { ...send, id: "offline" })).ok()).toBe(
+      false,
+    );
+    expect((await api("humanizerSettings")).choice).toEqual({});
+    expect((await api("releasedModels")).choices).toHaveLength(1);
+    await api("setModelPresetPolicy", {
+      revision: 1,
+      defaults: { main: model },
+      presets: [model],
+    });
+    const originalChat = (await api("createConversation")).createConversation
+      .id;
+    await api("submitInput", {
+      ...send,
+      agentId: originalChat,
+      id: "original",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await api("conversation", { id: originalChat })).conversation
+            .messages[0]?.role,
+      )
+      .toBe("assistant");
+    expect(routes.at(-1)).toBe("first");
     const moved = { ...profile, url: endpoint.replace("/v1/", "/v2/") };
     expect((await call("saveModelServer", moved)).ok()).toBe(false);
     await api("saveModelServer", { ...moved, removeKey: true });
     expect(
-      (await call("submitInput", { ...send, id: "no-redirect" })).ok(),
+      (
+        await call("submitInput", {
+          ...send,
+          agentId: originalChat,
+          id: "no-redirect",
+        })
+      ).ok(),
     ).toBe(false);
     const active = (await api("modelServer")).modelServer;
     expect(active.hasKey).toBe(false);
