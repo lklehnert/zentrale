@@ -39,7 +39,6 @@ export default defineConfig({
       "/side/": socket,
       "/private-chat": socket,
       "/terminal/": socket,
-      "/ide/": socket,
     },
   },
 });

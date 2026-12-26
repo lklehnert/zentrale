@@ -186,38 +186,6 @@ def resolve_gpu_configuration(configuration):
     return configuration
 
 
-def storage_mounts(execution, configured=None):
-    mounts = execution.get("storage") or []
-    if not isinstance(mounts, list) or len(mounts) > 8:
-        raise RuntimeError("invalid project storage mounts")
-
-    ids = set()
-    for entry in mounts:
-        identifier = entry.get("id", "")
-        source = Path(entry.get("hostPath", ""))
-        if (
-            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", identifier)
-            or identifier in ids
-        ):
-            raise RuntimeError("invalid project storage id")
-        ids.add(identifier)
-        if entry.get("guestPath") != "/mnt/zentrale-storage/" + identifier:
-            raise RuntimeError("invalid project storage guest path")
-        if (
-            not source.is_absolute()
-            or source.is_symlink()
-            or source.name != "project-" + execution["projectId"]
-            or not source.is_dir()
-        ):
-            raise RuntimeError(
-                "project storage must be an existing managed project directory"
-            )
-
-    if configured is not None and ids != {entry["id"] for entry in configured}:
-        raise RuntimeError("configured project storage has not been prepared")
-    return mounts
-
-
 def prerequisites(configuration=None):
     configuration = configuration or {}
     addresses = gpu_devices(configuration)
@@ -887,16 +855,6 @@ def virtme_arguments(runtime, kernel, invocation, request):
                 "/run/zentrale-nvidia=" + str(Path(request["gpuRuntime"]) / "guest"),
             ]
         )
-    for index, entry in enumerate(request.get("storage") or []):
-        arguments.extend(
-            [
-                "--rwdir",
-                "/run/zentrale-storage-"
-                + str(index)
-                + "="
-                + str(invocation / ("storage-" + str(index))),
-            ]
-        )
     if request.get("buildImage"):
         arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
     if not request.get("gateway"):
@@ -1113,11 +1071,6 @@ def prepare_control(directory, configuration, runtime, request):
         ("temporary", request["temporaryDirectory"]),
     ]:
         (directory / name).symlink_to(source, target_is_directory=True)
-    for index, entry in enumerate(request.get("storage") or []):
-        (directory / ("storage-" + str(index))).symlink_to(
-            entry["hostPath"], target_is_directory=True
-        )
-
     private_directory(directory / "requests")
     private_directory(directory / "retired")
 
@@ -1619,7 +1572,7 @@ def boot_timeout(control, elapsed, memory=None):
     return None
 
 
-def session_identity(configuration, execution, vcpus):
+def session_identity(configuration, vcpus):
     addresses = gpu_devices(configuration)
     return hashlib.sha256(
         json.dumps(
@@ -1629,7 +1582,6 @@ def session_identity(configuration, execution, vcpus):
                 "gpuDevices": addresses,
                 "gpu": bool(configuration.get("gpu")),
                 "gpuInventory": configuration.get("gpuInventory"),
-                "storage": execution.get("storage") or [],
             },
             sort_keys=True,
         ).encode()
@@ -1677,7 +1629,7 @@ def guest_responding(control, timeout=5, check_workspace=False):
     return False
 
 
-def compatible_session(control, configuration, execution):
+def compatible_session(control, configuration):
     try:
         previous = json.loads((control / "request.json").read_text())
         devices = gpu_devices(configuration)
@@ -1688,7 +1640,6 @@ def compatible_session(control, configuration, execution):
             and bool(previous.get("chatImage")) == bool(configuration.get("buildImage"))
             and previous.get("gpuBackend") == configuration.get("gpuBackend")
             and previous.get("gpuInventory") == configuration.get("gpuInventory")
-            and (previous.get("storage") or []) == (execution.get("storage") or [])
         )
     except (FileNotFoundError, ValueError):
         return False
@@ -1800,10 +1751,10 @@ def ensure_session(scope, configuration, kernel, execution):
     control = session_scope(scope) / "session"
     addresses = gpu_devices(configuration)
     vcpus = available_vcpus()
-    identity = session_identity(configuration, execution, vcpus)
+    identity = session_identity(configuration, vcpus)
     if control.is_dir():
         check_cpu_stop(control)
-        compatible = compatible_session(control, configuration, execution)
+        compatible = compatible_session(control, configuration)
         check_workspace = execution.get("checkWorkspace") is True
         try:
             responsive = supervisor_running(control) and guest_responding(
@@ -2279,9 +2230,6 @@ def validate_execution(execution, *, private_root=None):
         raise RuntimeError("MicroVM workspace paths must be absolute")
     temporary = Path(execution["temporaryDirectory"])
     roots = [Path(execution["workspace"]).resolve()]
-    roots.extend(
-        Path(entry["hostPath"]).resolve() for entry in storage_mounts(execution)
-    )
     scratch_root = scratch_backing(temporary).parent.resolve()
     if any(within(root, scratch_root) or within(scratch_root, root) for root in roots):
         raise RuntimeError("MicroVM workspaces cannot expose protected project scratch storage")

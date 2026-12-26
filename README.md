@@ -3,9 +3,10 @@
 This development branch runs a Rust service with SQLite and a [GPUI Kit](https://github.com/longbridge/gpui-kit)
 browser client compiled to WebAssembly. One container serves the whole application.
 [Goose](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) runs the agent
-loop in a MicroVM for regular and private chats. Side questions use the existing
-conversation as read-only context. Zentrale handles model connections, billing
-limits, retries and tool permissions.
+loop on the server. A chat starts a MicroVM when it needs to work with files,
+run commands or open a terminal. Side questions use the existing conversation
+as read-only context. Zentrale handles model connections, billing limits,
+retries and tool permissions.
 The server uses a single account-scoped API and a live WebSocket. The browser
 uses small JavaScript adapters for the terminal and Office previews. The application builds without Go, React or a GraphQL server.
 
@@ -81,8 +82,8 @@ chat. Additional model IDs from the same endpoint can be made available
 for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
 can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
-Use `/ssh` to display the active chat's public SSH key. Attach sources with
-`/add-repo`. The agent runs Git inside its VM when a task needs it.
+Use `/ssh` to display the active chat's public SSH key. In regular chats, attach
+repositories with `/add-repo`. The agent manages Git inside its VM.
 Use `/machine` to choose a machine or pool for VM work.
 [Install the worker](docs/rust.md#remote-workers) on
 remote machines before selecting them. Generated text

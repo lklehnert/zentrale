@@ -673,7 +673,7 @@ class MicroVMRunnerTests(unittest.TestCase):
         (control / "requests").mkdir(parents=True)
         configuration = {"runnerHash": "fixture"}
         cpus = runner.available_vcpus()
-        (control / "version").write_text(runner.session_identity(configuration, {}, cpus))
+        (control / "version").write_text(runner.session_identity(configuration, cpus))
         (control / "supervisor.pid").write_text(json.dumps(runner.process_reference()))
         (control / "ready.json").write_text("{}")
         (control / "request.json").write_text(json.dumps({}))
@@ -754,7 +754,7 @@ class MicroVMRunnerTests(unittest.TestCase):
 
     def test_cpu_affinity_change_applies_after_running_jobs_finish(self):
         scope, control, configuration = self.cached_session()
-        (control / "version").write_text(runner.session_identity(configuration, {}, 2))
+        (control / "version").write_text(runner.session_identity(configuration, 2))
 
         class RestartRequested(Exception):
             pass
@@ -786,8 +786,6 @@ class MicroVMRunnerTests(unittest.TestCase):
                 scope, configuration, None, {"startupProgress": True}), control)
         fork.assert_not_called()
         self.assertEqual(output.getvalue(), "")
-        self.assertEqual(runner.session_identity(configuration, {}, 2),
-                         runner.session_identity(configuration, {"startupProgress": True}, 2))
 
     def test_boot_phase_is_emitted_only_after_new_supervisor_is_forked(self):
         for observe in (False, True):

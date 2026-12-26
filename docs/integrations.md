@@ -2,6 +2,9 @@
 
 [← Documentation](README.md)
 
+> This guide describes the reference release. For the Rust rewrite, see
+> [model and Git configuration](rust.md).
+
 Settings shows current model defaults, the commit identity, and connection
 status. Account setup opens in a modal. Edit the commit identity from its
 summary card; the additional GitHub API token lives under **Advanced API access**.

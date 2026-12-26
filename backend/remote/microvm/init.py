@@ -55,7 +55,7 @@ def initialize_filesystems():
     exports = []
     for part in Path("/proc/cmdline").read_text().split():
         match = re.fullmatch(
-            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker|storage-[0-7]))",
+            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker))",
             part,
         )
         if match:
@@ -255,11 +255,10 @@ STANDARD_PACKAGES = {
 }
 
 
-def project_exports():
-    return [
-        ("workspace", "/home/zentrale/project"),
-        ("temporary", "/tmp/zentrale"),
-    ]
+WORKSPACE_EXPORTS = (
+    ("workspace", "/home/zentrale/project"),
+    ("temporary", "/tmp/zentrale"),
+)
 
 
 def prepare_fedora(request):
@@ -339,10 +338,7 @@ def prepare_fedora(request):
     # CUDA and other startup probes need /proc even when no package install
     # runs. Individual jobs later mount their own PID namespace's procfs.
     mount("proc", str(root / "proc"), "proc", NOSUID | NODEV | NOEXEC)
-    for source, destination in project_exports() + [
-        ("storage-" + str(index), entry["guestPath"])
-        for index, entry in enumerate(request.get("storage") or [])
-    ]:
+    for source, destination in WORKSPACE_EXPORTS:
         target = root / destination.lstrip("/")
         target.mkdir(parents=True, exist_ok=True)
         mount("/run/zentrale-" + source, str(target), flags=BIND)
@@ -807,10 +803,7 @@ def prepare_tooling(request):
     (root / "dev/fd").symlink_to("/proc/self/fd")
     for number, name in enumerate(("stdin", "stdout", "stderr")):
         (root / "dev" / name).symlink_to("/proc/self/fd/" + str(number))
-    for source, destination in project_exports() + [
-        ("storage-" + str(index), entry["guestPath"])
-        for index, entry in enumerate(request.get("storage") or [])
-    ]:
+    for source, destination in WORKSPACE_EXPORTS:
         target = root / destination.lstrip("/")
         target.mkdir(parents=True, exist_ok=True)
         mount("/run/zentrale-" + source, str(target), flags=BIND)
@@ -1054,10 +1047,6 @@ def serve_jobs(request):
         "memoryMaxMiB": request.get("memoryMiB", 4096),
         "managedMemory": bool(request.get("memorySocket")),
         "gpuDevices": request.get("gpuDevices", []),
-        "storage": [
-            {"id": entry["id"], "path": entry["guestPath"]}
-            for entry in request.get("storage") or []
-        ],
     }
     if proof["gpuDevices"]:
         proof["guestGPUs"] = guest_gpus()
