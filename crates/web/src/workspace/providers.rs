@@ -9,6 +9,9 @@ const PROVIDERS: &str = "providers";
 const SAVE: &str = "saveProvider";
 
 pub(super) fn list(owner: String) {
+    if owner.is_empty() {
+        return server();
+    }
     load(
         PROVIDERS,
         json!({"personal":!owner.is_empty()}),
@@ -668,4 +671,62 @@ fn invalid(name: &str, reason: &str) -> String {
         field.set_attribute("aria-invalid", "true").unwrap();
     }
     reason.into()
+}
+
+pub(super) fn server() {
+    load("modelServer", json!({}), |data| {
+        let config = &data["modelServer"];
+        let title = tr("Modellserver");
+        if config["locked"] == true {
+            return Form::new(title, tr("Schließen"), "", json!({}))
+                .note(text(config, "name"))
+                .note(text(config, "model"))
+                .note(tr("Die Serverumgebung verwaltet diese Verbindung."))
+                .secondary(tr("Modellfreigaben"), || models::releases::open(false))
+                .save();
+        }
+        let destination = config["destination"].clone();
+        let mut form = Form::new(
+            title,
+            tr("Speichern"),
+            "saveModelServer",
+            json!({"destination":destination}),
+        )
+        .field(
+            "url",
+            tr("Chat-Completions-Adresse"),
+            "url",
+            text(config, "url"),
+        )
+        .field("model", tr("Standardmodell"), "text", text(config, "model"))
+        .field("key", tr("API-Schlüssel"), "password?", "");
+        let url: web_sys::HtmlInputElement = form.control("url");
+        url.set_placeholder("https://…/v1/chat/completions");
+        form.control::<web_sys::HtmlInputElement>("key")
+            .set_autocomplete("off");
+        if config["hasKey"] == true {
+            form = form
+                .note(tr(
+                    "Leer lassen, um den bisherigen Schlüssel für dieselbe Adresse zu behalten.",
+                ))
+                .check("removeKey", tr("Gespeicherten Schlüssel entfernen"), false);
+        }
+        form=form.list("models",tr("Weitere Modell-IDs (kommagetrennt)"),&config["models"])
+            .note(tr("Der Anbieter erhält Nachrichten und Anhänge. Diese Verbindung hat keinen verifizierten TEE-Schutz."));
+        if !text(config, "url").is_empty() {
+            form = form.secondary(tr("Verbindung trennen"), move || {
+                Form::new(
+                    tr("Verbindung trennen?"),
+                    tr("Trennen"),
+                    "saveModelServer",
+                    json!({"destination":destination,"disconnect":true}),
+                )
+                .note(tr(
+                    "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.",
+                ))
+                .save()
+            });
+        }
+        form.show(|_| models::releases::open(false));
+    })
 }

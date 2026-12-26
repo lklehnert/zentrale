@@ -182,19 +182,27 @@ writeFileSync(key, "fixture-token");
 const addr = "127.0.0.1:19834";
 const baseURL = "http://" + addr;
 let server;
-async function start() {
-  server = spawn(binary, ["-addr", addr, "-db", file, "-frontend", assets], {
-    stdio: ["ignore", "inherit", "inherit"],
-    env: {
-      PATH: process.env.PATH,
-      ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
-      ZENTRALE_API_KEY_FILE: key,
-      ZENTRALE_MODEL: "fixture",
-      ZENTRALE_MODELS: "gpt-5.3-fixture,other",
-      ZENTRALE_CHAT_URL:
-        "http://127.0.0.1:" + provider.address().port + "/v1/chat/completions",
+const configured = join(work, "configured.sqlite");
+const endpoint =
+  "http://127.0.0.1:" + provider.address().port + "/v1/chat/completions";
+async function start(managed = false) {
+  server = spawn(
+    binary,
+    ["-addr", addr, "-db", managed ? configured : file, "-frontend", assets],
+    {
+      stdio: ["ignore", "inherit", "inherit"],
+      env: {
+        PATH: process.env.PATH,
+        ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
+        ...(!managed && {
+          ZENTRALE_API_KEY_FILE: key,
+          ZENTRALE_MODEL: "fixture",
+          ZENTRALE_MODELS: "gpt-5.3-fixture,other",
+          ZENTRALE_CHAT_URL: endpoint,
+        }),
+      },
     },
-  });
+  );
   await expect
     .poll(async () => {
       try {
@@ -279,6 +287,10 @@ try {
     connected: true,
     model: "fixture",
   });
+  expect((await api("modelServer")).modelServer.locked).toBe(true);
+  expect((await call("saveModelServer", { disconnect: true })).ok()).toBe(
+    false,
+  );
   const draft = page.locator("#draft");
   await expect(draft).toBeVisible();
   await draft.fill("Ungesendeter Entwurf");
@@ -1184,6 +1196,8 @@ try {
   await api("logout");
   expect((await call("conversation", { id })).status()).toBe(401);
   await api("login", { username: "bob", password });
+  expect((await call("modelServer")).ok()).toBe(false);
+  expect((await call("saveModelServer", {})).ok()).toBe(false);
   for (const source of ["one", fromConversation]) {
     expect(
       (
@@ -1293,6 +1307,79 @@ try {
     .toBe("blocked");
   expect(requests.length).toBe(countBefore + 1);
   expect((await limited()).agent.error).toContain("Tokenlimit");
+  await page.close();
+  await stop();
+  {
+    await start(true);
+    await api("setup", {
+      username: "admin",
+      password,
+      identity: { name: "Test", email: "test@example.test" },
+    });
+    const setup = await context.newPage();
+    setup.on("pageerror", (error) => errors.push(error.message));
+    await setup.setViewportSize({ width: 1207, height: 712 });
+    await setup.goto("/");
+    await expect(setup.locator("canvas")).toBeVisible({ timeout: 30000 });
+    const url = setup.locator('[name="url"]');
+    await expect
+      .poll(
+        async () => {
+          if (!(await url.isVisible())) await setup.mouse.click(731, 427);
+          return url.isVisible();
+        },
+        { timeout: 15000 },
+      )
+      .toBe(true);
+    await url.fill(endpoint);
+    await setup.locator('[name="model"]').fill("fixture");
+    await setup.locator('[name="models"]').fill("gpt-5.3-fixture, other");
+    await setup.locator('[name="key"]').fill("fixture-token");
+    await setup.locator("#apply").click();
+    await expect
+      .poll(async () => (await api("sidebar")).start.model)
+      .toBe("fixture");
+    await setup.close();
+    await stop();
+    expect(readFileSync(configured).includes("fixture-token")).toBe(false);
+    await start(true);
+    const profile = (await api("modelServer")).modelServer;
+    expect(profile).toMatchObject({
+      url: endpoint,
+      hasKey: true,
+      model: "fixture",
+      models: ["gpt-5.3-fixture", "other"],
+    });
+    expect(JSON.stringify(profile)).not.toContain("fixture-token");
+    const local = (await api("createConversation")).createConversation.id;
+    const send = {
+      id: "managed-test",
+      agentId: local,
+      text: "Hello fixture",
+      mode: "steer",
+    };
+    await api("submitInput", send);
+    await expect
+      .poll(
+        async () =>
+          (await api("conversation", { id: local })).conversation.messages[0]
+            ?.role,
+      )
+      .toBe("assistant");
+    const moved = { ...profile, url: endpoint.replace("/v1/", "/v2/") };
+    expect((await call("saveModelServer", moved)).ok()).toBe(false);
+    await api("saveModelServer", { ...moved, removeKey: true });
+    expect(
+      (await call("submitInput", { ...send, id: "no-redirect" })).ok(),
+    ).toBe(false);
+    const active = (await api("modelServer")).modelServer;
+    expect(active.hasKey).toBe(false);
+    await api("saveModelServer", {
+      destination: active.destination,
+      disconnect: true,
+    });
+    expect((await api("sidebar")).start.connected).toBe(false);
+  }
   expect(errors).toEqual([]);
   console.log(
     "native migration, GPUI, sessions, streaming, retry, steering, restart and access checks passed",

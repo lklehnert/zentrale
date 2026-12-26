@@ -125,7 +125,7 @@ fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
     }
     Ok(snapshot)
 }
-fn admin(user: &Value) -> Result<()> {
+pub fn admin(user: &Value) -> Result<()> {
     if user["role"] == "admin" {
         Ok(())
     } else {

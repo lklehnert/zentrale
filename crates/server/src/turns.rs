@@ -9,47 +9,17 @@ use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS, stream::Strea
 pub struct Runner {
     budget: budget::Budget,
     slots: Mutex<HashMap<String, watch::Sender<u64>>>,
-    endpoint: String,
-    pub private_model: String,
+    pub config: endpoint::ConnectionConfig,
     pub vpn: Option<vpn::Route>,
-    fingerprint: String,
-    model: String,
-    key: Zeroizing<String>,
 }
 impl Runner {
-    pub fn new() -> database::Result<Self> {
-        let endpoint = env::var("ZENTRALE_CHAT_URL").unwrap_or_default();
-        let model = env::var("ZENTRALE_MODEL").unwrap_or_default();
-        let key = Zeroizing::new(match env::var_os("ZENTRALE_API_KEY_FILE") {
-            Some(path) => std::fs::read_to_string(path)?.trim().to_owned(),
-            None => String::new(),
-        });
-        if !endpoint.is_empty() {
-            let uri = endpoint.parse::<Uri>()?;
-            if uri.authority().is_none()
-                || uri.authority().unwrap().as_str().contains('@')
-                || uri.query().is_some()
-                || !(uri.scheme_str() == Some("https")
-                    || uri.scheme_str() == Some("http")
-                        && matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]")))
-            {
-                return Err("invalid model endpoint, use HTTPS or a loopback address".into());
-            }
-            if model.is_empty()
-                || model.len() > 256
-                || model.chars().any(char::is_control)
-                || key.len() > 4000
-                || key.chars().any(char::is_control)
-            {
-                return Err("invalid ZENTRALE_MODEL or key".into());
-            }
-        } else if !model.is_empty() || !key.is_empty() {
-            return Err("missing ZENTRALE_CHAT_URL".into());
-        }
+    pub fn new(store: &mut Store) -> database::Result<Self> {
+        let config = endpoint::ConnectionConfig::load(store)?;
+        let endpoint = config.current();
         let private_model = env::var("ZENTRALE_PRIVATE_MODEL").unwrap_or_default();
         let vpn = env::var("ZENTRALE_VPN_IP")
             .ok()
-            .map(|ip| vpn::Route::new(&endpoint, &ip))
+            .map(|ip| vpn::Route::new(&endpoint.url, &ip))
             .transpose()?;
         if private_model.len() > 256
             || private_model.chars().any(char::is_control)
@@ -57,30 +27,19 @@ impl Runner {
         {
             return Err("private chats require a valid model and a VPN route".into());
         }
-        let fingerprint = accounts::digest(&endpoint);
+        let budget = budget::Budget::configured()?;
+        let tx = store.db.transaction()?;
+        models::install(&tx, &endpoint, &private_model)?;
+        tx.commit()?;
         Ok(Self {
-            budget: budget::Budget::configured()?,
+            budget,
             slots: Mutex::new(HashMap::new()),
-            endpoint,
-            private_model,
+            config,
             vpn,
-            fingerprint,
-            model,
-            key,
         })
     }
-    pub fn provider_name(&self) -> &'static str {
-        match self.endpoint.as_str() {
-            "https://openrouter.ai/api/v1/chat/completions" => "OpenRouter",
-            _ => "Chat Completions",
-        }
-    }
-
-    pub fn destination(&self) -> &str {
-        &self.fingerprint
-    }
-    pub fn model(&self) -> &str {
-        &self.model
+    pub fn destination(&self) -> String {
+        self.config.current().destination()
     }
     pub fn allowed(&self, db: &Connection, user: &Value, agent: &Value) -> Result<()> {
         if agent["requireVpn"] == true && self.vpn.is_none() {
@@ -88,7 +47,7 @@ impl Runner {
         }
         self.account_allowed(user)?;
         if agent["providerId"] != "native"
-            || agent["nativeEndpoint"] != self.fingerprint
+            || agent["nativeEndpoint"] != self.destination()
             || agent["chatOwnerId"] != user["id"]
         {
             return Err("Das ursprüngliche Modell ist nicht verbunden.".into());
@@ -99,7 +58,7 @@ impl Runner {
         if user["disabled"] == true {
             return Err(Error::Session);
         }
-        if self.endpoint.is_empty() {
+        if self.config.current().url.is_empty() {
             return Err("Kein Modellserver konfiguriert.".into());
         }
         Ok(())
@@ -173,6 +132,7 @@ fn status(db: &Connection, agent: &str, state: &str, error: &str) -> Result<()> 
 }
 
 pub struct Completion {
+    endpoint: Arc<endpoint::Endpoint>,
     owner: Option<String>,
     body: Value,
     humanizer: Option<Arc<tools::Grant>>,
@@ -181,13 +141,21 @@ pub struct Completion {
     private: bool,
 }
 impl Completion {
-    pub fn new(model: &str, level: &str, history: Vec<Value>, vpn: bool, private: bool) -> Self {
+    pub fn new(
+        endpoint: Arc<endpoint::Endpoint>,
+        model: &str,
+        level: &str,
+        history: Vec<Value>,
+        vpn: bool,
+        private: bool,
+    ) -> Self {
         let mut body = json!({"model":model,"stream":true,"messages":history,
             "stream_options":{"include_usage":true}});
         if !matches!(level, "" | "default") {
             body["reasoning_effort"] = level.into();
         }
         Self {
+            endpoint,
             owner: None,
             body,
             vpn,
@@ -306,6 +274,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     }
     history.reverse();
     let mut body = Completion::new(
+        app.turns.config.current(),
         text(&a, "modelId"),
         text(&a, "reasoningLevel"),
         history,
@@ -545,7 +514,14 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                         json!({"role":"system","content":policy}),
                         json!({"role":"user","content":content}),
                     ];
-                    let mut job = Completion::new(model, level, messages, request.vpn, false);
+                    let mut job = Completion::new(
+                        request.endpoint.clone(),
+                        model,
+                        level,
+                        messages,
+                        request.vpn,
+                        false,
+                    );
                     job.owner = request.owner.clone();
                     job
                 };
@@ -650,6 +626,9 @@ async fn retry<F: Future<Output = Result<bool>>>(
     }
     let started = tokio::time::Instant::now();
     for attempt in 0..=RETRY_SECONDS.len() {
+        if !Arc::ptr_eq(&request.endpoint, &runner.config.current()) {
+            return Err("Die Modellverbindung wurde geändert.".into());
+        }
         if request.vpn && !vpn::available(request.private).await {
             return Ok(None);
         }
@@ -690,11 +669,15 @@ async fn stream(
     let body = &request.body;
     let mut cmd = tokio::process::Command::new("curl");
     cmd.arg("-q").stderr(Stdio::null());
-    if !runner.key.is_empty() {
+    if !request.endpoint.key.is_empty() {
         use std::io::Write;
         let (reader, mut writer) = std::io::pipe()?;
         // Bound the complete header to one PIPE_BUF, even before spawn.
-        writeln!(writer, "Authorization: Bearer {}", runner.key.as_str())?;
+        writeln!(
+            writer,
+            "Authorization: Bearer {}",
+            request.endpoint.key.as_str()
+        )?;
         cmd.stderr(Stdio::from(reader))
             .args(["--header", "@/proc/self/fd/2"]);
     }
@@ -719,7 +702,7 @@ async fn stream(
             "--data-binary",
             "@-",
             "--url",
-            &runner.endpoint,
+            &request.endpoint.url,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

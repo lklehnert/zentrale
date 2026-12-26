@@ -2,6 +2,7 @@
 mod accounts;
 mod budget;
 mod chat;
+mod endpoint;
 mod files;
 mod identity;
 mod lifecycle;
@@ -287,6 +288,16 @@ async fn api(
                 return Ok((json!({"status":status}),None));
             }
             let user=app.require(&store.db,&headers)?;
+            if matches!(req.query.as_str(),"modelServer"|"saveModelServer"){
+                chat::admin(&user)?;
+                let data=if req.query=="modelServer"{app.turns.config.display()}else{
+                    let result=app.turns.config.update(&mut store,&req.variables)?;
+                    app.permissions.send_replace(());
+                    app.changed.send_replace(());
+                    result
+                };
+                return Ok((json!({req.query:data}),None))
+            }
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
             let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
             let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
@@ -554,8 +565,7 @@ async fn main() -> database::Result<()> {
             .try_into()
             .map_err(|_| "invalid session key")?,
     );
-    let turns = turns::Runner::new()?;
-    models::install(&mut store.db, &turns)?;
+    let turns = turns::Runner::new(&mut store)?;
     let app = Arc::new(Service {
         store: Mutex::new(store),
         key,

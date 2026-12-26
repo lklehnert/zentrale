@@ -204,29 +204,42 @@ impl Store {
     }
 
     pub fn change(&mut self, name: &str, value: Option<&[u8]>, row: Resource<'_>) -> Result<()> {
+        self.with_credential(name, value, |tx| {
+            if value.is_some() {
+                if !row.kind.is_empty()
+                    && tx.execute(
+                        &super::save(table(row.kind)),
+                        (row.kind, row.id, row.parent, row.data, row.created),
+                    )? != 1
+                {
+                    return Err("resource identity changed".into());
+                }
+            } else if !row.kind.is_empty() {
+                tx.execute(
+                    &format!("DELETE FROM {} WHERE kind=? AND id=?", table(row.kind)),
+                    (row.kind, row.id),
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn with_credential(
+        &mut self,
+        name: &str,
+        value: Option<&[u8]>,
+        update: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         let encrypted = value.map(|v| seal(self.cipher()?, name, v)).transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(data) = encrypted {
             tx.execute("INSERT INTO credential_records VALUES (?,?) ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext",(name,data))?;
-            if !row.kind.is_empty()
-                && tx.execute(
-                    &super::save(table(row.kind)),
-                    (row.kind, row.id, row.parent, row.data, row.created),
-                )? != 1
-            {
-                return Err("resource identity changed".into());
-            }
         } else {
-            if !row.kind.is_empty() {
-                tx.execute(
-                    &format!("DELETE FROM {} WHERE kind=? AND id=?", table(row.kind)),
-                    (row.kind, row.id),
-                )?;
-            }
             tx.execute("DELETE FROM credential_records WHERE name=?", [name])?;
         }
+        update(&tx)?;
         tx.commit()?;
         Ok(())
     }

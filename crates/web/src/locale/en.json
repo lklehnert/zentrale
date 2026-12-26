@@ -1,5 +1,4 @@
 {
-  "Setze ZENTRALE_CHAT_URL, ZENTRALE_MODEL und bei Bedarf ZENTRALE_API_KEY_FILE vor dem Start des Servers.": "Set ZENTRALE_CHAT_URL, ZENTRALE_MODEL and optionally ZENTRALE_API_KEY_FILE before starting the server.",
   "Verbinde einen Modellserver, um Nachrichten zu senden.": "Connect a model server to send messages.",
   "Server einrichten": "Configure server",
   "Kein Modell verbunden": "No model connected",
@@ -1342,5 +1341,13 @@
   "Änderungsvorschlag": "Proposed change",
   "Diese Quelle ist schreibgeschützt.": "This source is read-only.",
   "Es liegen keine Änderungsvorschläge vor.": "There are no proposed changes.",
-  "Mit /diff kannst du Vorschläge prüfen und auf einen neuen Branch pushen.": "Use /diff to review changes and push them to a new branch."
+  "Mit /diff kannst du Vorschläge prüfen und auf einen neuen Branch pushen.": "Use /diff to review changes and push them to a new branch.",
+  "Modellserver": "Model server",
+  "Die Serverumgebung verwaltet diese Verbindung.": "The server environment manages this connection.",
+  "Chat-Completions-Adresse": "Chat Completions URL",
+  "Leer lassen, um den bisherigen Schlüssel für dieselbe Adresse zu behalten.": "Leave blank to keep the current key for the same URL.",
+  "Gespeicherten Schlüssel entfernen": "Remove saved key",
+  "Weitere Modell-IDs (kommagetrennt)": "Additional model IDs (comma-separated)",
+  "Der Anbieter erhält Nachrichten und Anhänge. Diese Verbindung hat keinen verifizierten TEE-Schutz.": "The provider receives messages and attachments. This connection has no verified TEE protection.",
+  "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.": "This removes the connection and keeps existing conversations."
 }

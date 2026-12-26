@@ -10,6 +10,7 @@ use turns::{Completion, Update};
 use zentrale_engine::{attachments, effort, receipt, seed};
 
 struct Access {
+    endpoint: Arc<endpoint::Endpoint>,
     token: String,
     account: String,
     source: Option<String>,
@@ -20,6 +21,9 @@ impl Access {
             .account(db, &self.token)?
             .filter(|u| u["id"] == self.account)
             .ok_or(Error::Session)?;
+        if !Arc::ptr_eq(&self.endpoint, &app.turns.config.current()) {
+            return Err(Error::Session);
+        }
         app.turns.account_allowed(&user)?;
         // These sockets deliberately have no persistent usage ledger.
         if user["monthlyTokenLimit"].as_i64().unwrap_or_default() > 0
@@ -71,6 +75,7 @@ pub async fn connect(
             let store = app.store()?;
             let user = app.require(&store.db, &headers)?;
             let access = Arc::new(Access {
+                endpoint: app.turns.config.current(),
                 token: accounts::cookie(&headers),
                 account: text(&user, "id").into(),
                 source,
@@ -243,14 +248,20 @@ impl Session {
         self.pending += 1;
         Ok(Action::Run)
     }
-    fn completion(&self) -> Completion {
+    fn completion(&self, endpoint: Arc<endpoint::Endpoint>) -> Completion {
         let mut history = self.history.clone();
         for (index, part) in &self.files {
             let item = &mut history[*index];
             item["content"] = json!([{"type":"text","text":item["content"]},part]);
         }
-        let mut request =
-            Completion::new(&self.model, &self.effort, history, self.vpn, self.private);
+        let mut request = Completion::new(
+            endpoint,
+            &self.model,
+            &self.effort,
+            history,
+            self.vpn,
+            self.private,
+        );
         if self.private {
             request.enable_tools(None);
         }
@@ -351,7 +362,7 @@ impl Session {
                             }
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
-                            let request=self.completion();
+                            let request=self.completion(access.endpoint.clone());
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
                                 let mut sent=0;

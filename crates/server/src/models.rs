@@ -14,29 +14,25 @@ fn levels(model: &str) -> Vec<&'static str> {
         .split_whitespace()
         .collect()
 }
-pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<()> {
-    let tx = db.transaction()?;
+pub fn install(
+    tx: &Connection,
+    runner: &endpoint::Endpoint,
+    private_model: &str,
+) -> database::Result<()> {
     let installed=tx.query_row(
         "SELECT coalesce(data->>'nativeEndpoint','') FROM model_catalog WHERE kind='provider' AND id='native'",
         [],|r|r.get::<_,String>(0)).optional()?;
     if installed.as_deref() == Some("") {
-        if runner.model().is_empty() {
+        if runner.model.is_empty() {
             return Ok(());
         }
         return Err("an imported provider already uses the reserved ID native".into());
     }
-    let more = env::var("ZENTRALE_MODELS").unwrap_or_default();
-    if runner.model().is_empty() && !more.is_empty() {
-        return Err("missing ZENTRALE_MODEL".into());
-    }
     let mut list = Vec::new();
-    for model in std::iter::once(runner.model())
-        .chain(more.split(',').map(str::trim))
+    for model in std::iter::once(&runner.model)
+        .chain(&runner.models)
         .filter(|m| !m.is_empty())
     {
-        if model.len() > 256 || model.chars().any(char::is_control) || list.len() >= 1000 {
-            return Err("invalid model catalog".into());
-        }
         list.push(
             json!({"id":model,"providerId":"native","name":model,"reasoningLevels":levels(model)}),
         );
@@ -59,22 +55,21 @@ pub fn install(db: &mut Connection, runner: &turns::Runner) -> database::Result<
     }
     if !list.is_empty() {
         let provider = json!({"id":"native","name":runner.provider_name(),"kind":"openai","authMode":"api",
-            "defaultModel":runner.model(),"nativeEndpoint":runner.destination()});
+            "defaultModel":runner.model,"nativeEndpoint":runner.destination()});
         tx.execute(
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider','native',?)",
             [provider],
         )?;
         tx.execute(sql::PUBLISH, params!["native", json!(list)])?;
         tx.execute(sql::READY, ["native"])?;
-        if !runner.private_model.is_empty() {
-            let initial = json!({"providerId":"native","modelId":runner.private_model,"nativeEndpoint":runner.destination()});
+        if !private_model.is_empty() {
+            let initial = json!({"providerId":"native","modelId":private_model,"nativeEndpoint":runner.destination()});
             tx.execute(
                 "INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO NOTHING",
                 params![PRIVATE, initial],
             )?;
         }
     }
-    tx.commit()?;
     Ok(())
 }
 

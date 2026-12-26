@@ -417,8 +417,7 @@ impl Workspace {
                 .child(note.child(tr("Verbinde einen Modellserver, um Nachrichten zu senden.")));
             if self.account["role"] == "admin" {
                 view = view.child(action(tr("Server einrichten"), Glyph::Settings, cx, |_| {
-                    let details = tr("Setze ZENTRALE_CHAT_URL, ZENTRALE_MODEL und bei Bedarf ZENTRALE_API_KEY_FILE vor dem Start des Servers.");
-                    actions::inspect(tr("Server einrichten"), details)
+                    providers::server()
                 }));
             }
             return view;

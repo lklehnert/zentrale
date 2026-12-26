@@ -33,13 +33,13 @@ are checkpointed. The script sends the snapshot and keys to container tmpfs over
 The server migrates legacy snapshots there. No SSH access is needed.
 Use a private machine for snapshots with real credentials.
 
-For replies, set `ZENTRALE_CHAT_URL`, `ZENTRALE_MODEL`, and optionally
+Administrators can use **Server einrichten** on the empty chat screen.
+To supply the connection from the environment, set `ZENTRALE_CHAT_URL`, `ZENTRALE_MODEL`, and optionally
 `ZENTRALE_MODELS` and `ZENTRALE_API_KEY_FILE` before running the script.
 With no explicit endpoint, a legacy snapshot can supply one global OpenRouter
 connection at the official endpoint. Only its released chat models are
 mapped in the disposable copy. If the default belongs to another provider,
-choose a model before sending. A real request can incur costs. With no
-connection the UI shows setup instructions.
+choose a model before sending. A real request can incur costs. Connection changes in the development container are discarded on exit.
 
 Press **Ctrl+C** to discard all changes. The script removes its container,
 images and private build storage on normal exit, errors, INT, TERM and HUP.
@@ -62,13 +62,23 @@ Open [Zentrale](http://127.0.0.1:8080). Set up an account or configure
 `ZENTRALE_ORIGIN` to the exact public HTTPS origin behind a reverse proxy.
 Preserve the Host and Origin headers and WebSocket upgrades.
 
-For actual replies, set `ZENTRALE_CHAT_URL` to the complete HTTPS Chat
+Administrators can configure one active model server under **Globale Anbieter**.
+Enter the HTTPS Chat Completions URL, a default model ID and the API key
+if needed. The service encrypts this configuration and saves the model
+catalog in the same SQLite transaction. Changing the URL requires a fresh
+key or explicit removal of the old one. Existing chats stay bound to the
+original endpoint. Environment configuration takes precedence and locks
+the form.
+
+For configuration through the environment, set `ZENTRALE_CHAT_URL` to the complete HTTPS Chat
 Completions endpoint and `ZENTRALE_MODEL` to its model ID before creating a
 chat. Additional model IDs from the same endpoint can be made available
 for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
 can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
-Use `/ssh` to display the active chat's public SSH key. Generated text
+Use `/ssh` to display the active chat's public SSH key. Attach sources with
+`/add-repo`, inspect them with `/repo` and review proposals with `/diff`.
+`/machine` selects a machine or pool for snapshot queries. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.
 Private chats also require a working VPN and disabled swap.
