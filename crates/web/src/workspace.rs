@@ -993,9 +993,12 @@ impl Render for Workspace {
                             .tool_label(name, &Value::Null)
                     })
                     .unwrap_or_else(|| tr("Aktivitäten und Änderungen").into());
-                row = row.child(button(format!("›  {label}"), false, cx, move |this| {
-                    this.details(Some(&key))
-                }));
+                row = row.child(div().flex().child(action(
+                    label,
+                    Glyph::ChevronRight,
+                    cx,
+                    move |this| this.details(Some(&key)),
+                )));
             }
             for file in &m.attachments {
                 let (owner, key, name) = (id.to_owned(), file.id.clone(), file.name.clone());
@@ -1231,7 +1234,11 @@ impl Render for Workspace {
                 }
                 _ => "",
             };
-            let hint = div().mx_4().py_1().text_sm().text_color(color(MUTED));
+            let hint = div()
+                .mx(px(gutter))
+                .py_1()
+                .text_sm()
+                .text_color(color(MUTED));
             let hint = if let Some(q) = reply {
                 hint.flex()
                     .items_center()

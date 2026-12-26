@@ -241,7 +241,8 @@ try {
   const call = (query, variables = {}, headers = {}) =>
     context.request.post("/api", {
       data: { query, variables },
-      headers: { Origin: baseURL, ...headers },
+      // A restart invalidates pooled sockets even though the next server uses the same port.
+      headers: { Origin: baseURL, Connection: "close", ...headers },
     });
   const api = async (...args) => {
     const res = await call(...args);
@@ -681,6 +682,77 @@ try {
   expect((await call("graphql")).ok()).toBe(false);
   expect(await usage(id)).toEqual(beforeSide);
   expect((await context.request.get("/graphql")).status()).toBe(404);
+
+  // Exercise private steering in the same GPUI workspace. The real server
+  // rejection without private configuration is covered separately above.
+  const frames = [];
+  let ended = false;
+  await page.routeWebSocket("**/private-chat", (ws) => {
+    const send = (frame) => ws.send(JSON.stringify(frame));
+    ws.onClose(() => {
+      ended = true;
+    });
+    ws.onMessage((data) => {
+      const frame = JSON.parse(data);
+      if (frame.type === "activity") return;
+      frames.push(frame);
+      send({ type: "accepted", id: frame.id });
+      if (frame.type === "question") {
+        send({
+          type: "tool",
+          id: "t1",
+          activity: {
+            name: "humanize_text",
+            status: "completed",
+            arguments: { text: "Ein Beispiel." },
+          },
+        });
+        send({ type: "delta", id: "r1", text: "Ich überarbeite den Text." });
+      } else {
+        send({ type: "done", text: "Wir treffen uns morgen." });
+      }
+    });
+    send({
+      type: "ready",
+      model: "fixture",
+      providerKind: "openai",
+      search: "off",
+      vm: false,
+      uploads: true,
+    });
+  });
+  const regular = "Entwurf im regulären Chat";
+  await draft.fill(regular);
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeFocused();
+  await search.fill("Privater Chat");
+  await search.press("Enter");
+  await expect(draft).toHaveAttribute("autocomplete", "off");
+  await expect(draft).toHaveValue("");
+  await expect(draft).toBeVisible();
+  await draft.fill("Formuliere den Satz um.");
+  await draft.press("Enter");
+  await expect.poll(() => frames[0]?.type).toBe("question");
+  await draft.fill("Bitte kürzer.");
+  await draft.press("Enter");
+  await expect.poll(() => frames[1]?.type).toBe("steer");
+  await draft.fill("/activity");
+  await draft.press("Enter");
+  await expect(page.locator(".preview.activity")).toContainText(
+    "Text umformulieren",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".preview.activity")).toBeHidden();
+  await draft.fill("/close");
+  await draft.press("Enter");
+  await expect.poll(() => ended).toBe(true);
+  await expect(draft).toHaveValue(regular);
+  await draft.fill("");
+  expect((await chat()).messages).toHaveLength(9);
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+  ).not.toContain("Bitte kürzer.");
+
   const fork = { id, message: "attachment" };
   for (const invalid of [
     { ...fork, text: " ".repeat(100001) },
