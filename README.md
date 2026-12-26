@@ -46,9 +46,16 @@ With no explicit endpoint, the server reconnects supported legacy API
 providers using the releases in the snapshot. Real model requests can incur
 costs. Connection changes in the development container are discarded on exit.
 
-Press **Ctrl+C** to discard all changes. The script removes its container,
-images and private build storage on normal exit, errors, INT, TERM and HUP.
-A power loss or SIGKILL can prevent cleanup.
+Each checkout reuses base images, build layers and dependency caches under
+`${XDG_CACHE_HOME:-$HOME/.cache}/zentrale/dev/`. The script prints the cache path.
+Use `scripts/dev --no-cache` for a build in disposable storage.
+To reclaim the cache space, stop all runs from the checkout and remove the
+printed directory with `podman unshare rm -rf -- PATH`.
+
+Press **Ctrl+C** to discard all changes. The script removes the container,
+runtime image and per-run storage on normal exit, errors, INT, TERM and HUP.
+The build cache contains only build inputs and artifacts. The database and keys
+live in container tmpfs. A power loss or SIGKILL can prevent cleanup.
 
 ## Local trial
 

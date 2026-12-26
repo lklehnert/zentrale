@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 
 def archive(spec, cache):
     repository, version, filename, checksum = spec
-    path = cache / filename
+    path = cache / f"{repository}-{version}.zip"
     if not path.exists():
         url = f"https://github.com/cryptpad/{repository}/releases/download/v{version.replace('+', '%2B')}/{filename}"
         temporary = path.with_suffix(".part")

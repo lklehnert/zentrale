@@ -11,12 +11,13 @@ import subprocess
 import sys
 import tempfile
 from contextlib import closing
+from fcntl import LOCK_EX, flock
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # Public test password 123456, Argon2id. Never change the production password policy.
 PASSWORD = "$argon2id$v=19$m=65536,t=3,p=2$WmVudHJhbGUtbG9jYWwtMQ$fjeakl1T5pT6XgI4nxskQHIB84MLvXjHd16XugbpFbU"
-IMAGE = "localhost/zentrale-dev:test"
 
 
 def seed(path):
@@ -92,6 +93,7 @@ def main():
     parser.add_argument("--db", type=Path, default=os.environ.get("ZENTRALE_DEV_DB") or None,
                         help="local SQLite template (default: ZENTRALE_DEV_DB or clean john.doe)")
     parser.add_argument("--port", type=int, default=8080, help="loopback port (default: 8080)")
+    parser.add_argument("--no-cache", action="store_true", help="build with disposable storage only")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -111,6 +113,13 @@ def main():
         if endpoint:
             options = ["--env", f"ZENTRALE_CHAT_URL={endpoint}", "--env", f"ZENTRALE_MODEL={model}",
                        "--env", f"ZENTRALE_MODELS={extra}", "--env", "ZENTRALE_API_KEY_FILE=/data/model.key"]
+        cache = None
+        if not args.no_cache:
+            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache").resolve()
+            # Checkout paths isolate Cargo fingerprints because every build sees its sources at /src.
+            checkout = sha256(os.fsencode(ROOT)).hexdigest()[:16]
+            cache = base / "zentrale" / "dev" / checkout
+            cache.mkdir(parents=True, exist_ok=True)
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.error(str(error))
     os.chdir(ROOT)
@@ -121,16 +130,33 @@ def main():
     pod = ["podman", "--root", str(work / "images"), "--runroot", str(work / "run"),
            "--tmpdir", str(work / "tmp"), "--storage-driver", "overlay"]
     name = work.name[1:]
+    image = f"localhost/zentrale-dev:{name}"
     try:
-        # Use the normal Dockerfile without persistent BuildKit cache mounts.
         recipe = (ROOT / "Dockerfile").read_text()
+        targets = set(re.findall(r"--mount=type=cache,(?:[^,\s]+,)*target=([^,\s]+)", recipe))
         recipe = re.sub(r"--mount=type=cache,\S+ ", "", recipe)
         recipe = re.sub(r"(?m)^FROM (?:--platform=\$BUILDPLATFORM )?(rust|node|debian|python):",
                         r"FROM docker.io/library/\1:", recipe)
+        if cache is None:
+            build_options = ["--no-cache", "--layers=false"]
+        else:
+            pod += ["--imagestore", str(cache / "images")]
+            build_options = ["--layers=true"]
+            for target in sorted(targets):
+                # Explicit sources keep dependency files with this checkout's layer cache.
+                source = cache / "dependencies" / target.lstrip("/")
+                source.mkdir(parents=True, exist_ok=True)
+                build_options += ["--volume", f"{source}:{target}:rw,z"]
+            print(f"Build cache: {cache}", flush=True)
         file = work / "Containerfile"
         file.write_text(recipe)
-        execute(pod + ["build", "--no-cache", "--layers=false", "--force-rm",
-                       "-t", IMAGE, "-f", str(file), "."])
+        build = pod + ["build", *build_options, "--force-rm", "-t", image, "-f", str(file), "."]
+        if cache is None:
+            execute(build)
+        else:
+            with (cache / "build.lock").open("a") as lock:
+                flock(lock, LOCK_EX)
+                execute(build)
         print(f"Zentrale · http://{address} · Ctrl+C to discard", flush=True)
         execute(pod + [
             "run", "--rm", "-i", "--init", "--stop-timeout=2", "--name", name, "--pull=never", "--image-volume=ignore",
@@ -138,7 +164,7 @@ def main():
             *options, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--ulimit=core=0:0",
             "--tmpfs", "/data:rw,mode=1777,noexec,nosuid,nodev,size=256m",
             "--tmpfs", "/tmp:rw,mode=1777,noexec,nosuid,nodev,size=256m",
-            "--entrypoint", "/bin/sh", IMAGE, "-ec", """
+            "--entrypoint", "/bin/sh", image, "-ec", """
                 umask 077
                 cd /data
                 dd iflag=fullblock bs=32 count=1 status=none of="$1.credentials.key"
@@ -154,17 +180,22 @@ def main():
     finally:
         for sig in signals:
             signal.signal(sig, signal.SIG_IGN)
-        # Subordinate UID files in overlay layers require the rootless user namespace.
-        subprocess.run(pod + ["rm", "--force", "--ignore", "--volumes", name],
-                       stdout=subprocess.DEVNULL)
-        subprocess.run(pod + ["unshare", "sh", "-ec", """
-            if mountpoint -q "$1/images/overlay"; then umount -R "$1/images/overlay"; fi
-            rm -rf -- "$1"
-        """, "cleanup", str(work)], check=True)
-        # Some Podman versions recreate lock files when unshare exits.
-        if work.exists():
-            shutil.rmtree(work)
-        print("Development container and private image storage removed.", flush=True)
+        try:
+            subprocess.run(pod + ["rm", "--force", "--ignore", "--volumes", name],
+                           stdout=subprocess.DEVNULL, check=True)
+            if cache is not None:
+                subprocess.run(pod + ["image", "rm", "--ignore", "--no-prune", image],
+                               stdout=subprocess.DEVNULL, check=True)
+        finally:
+            # Subordinate UID files in overlay layers require the rootless user namespace.
+            subprocess.run(pod + ["unshare", "sh", "-ec", """
+                if mountpoint -q "$1/images/overlay"; then umount -R "$1/images/overlay"; fi
+                rm -rf -- "$1"
+            """, "cleanup", str(work)], check=True)
+            # Some Podman versions recreate lock files when unshare exits.
+            if work.exists():
+                shutil.rmtree(work)
+        print("Development container and runtime image removed.", flush=True)
 
 
 if __name__ == "__main__":

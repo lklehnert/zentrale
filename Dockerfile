@@ -5,7 +5,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY frontend/scripts/prepare-office.py frontend/scripts/office-* /src/
-RUN --mount=type=cache,target=/var/cache/office \
+RUN --mount=type=cache,target=/var/cache/office,sharing=locked \
     python3 /src/prepare-office.py /out/office /var/cache/office --compact
 
 FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS wasm
