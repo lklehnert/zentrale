@@ -29,10 +29,11 @@ fn insert(db: &Connection, owner: &str, agent: &Value, at: &str) -> Result<()> {
 
 pub fn create(
     db: &Connection,
-    owner: &str,
+    user: &Value,
     args: &Value,
     runner: &turns::Runner,
 ) -> Result<String> {
+    let owner = text(user, "id");
     if !text(args, "workspaceId").is_empty() || !text(args, "githubUrl").is_empty() {
         return Err("Diese Konfiguration ist nicht verfügbar.".into());
     }
@@ -61,6 +62,13 @@ pub fn create(
         }
     }
     models::defaults(&tx, owner, &mut agent, &args["choice"])?;
+    let target = match args.get("target") {
+        Some(target) => Some(target.as_str().ok_or("Unbekanntes Ziel")?.to_owned()),
+        None => workspace::default_target(&tx, user)?,
+    };
+    if let Some(target) = target {
+        workspace::select(&tx, user, &mut agent, &target)?;
+    }
     insert(&tx, owner, &agent, &timestamp(&tx)?)?;
     if !source.is_empty() {
         // Copy only the text the owner can see. Keep all identities, tool
@@ -138,13 +146,10 @@ pub fn branch(
     let agent = native(&tx, owner, source)?;
     let cut = text(args, "message");
     let edit = args["text"].as_str();
-    if edit.is_some() {
-        runner.allowed(&tx, user, &agent)?;
-    }
     let branch = id()?;
     let mut new = chat::project(
         &agent,
-        "providerId modelId nativeEndpoint requireVpn network reasoningLevel approverModelId approverReasoningLevel approverProviderId approverEndpoint branchRootId",
+        "providerId modelId nativeEndpoint requireVpn network reasoningLevel approverModelId approverReasoningLevel approverProviderId approverEndpoint branchRootId preferredTarget preferredMember remoteGoose",
     );
     let name = format!(
         "{} · Zweig",
@@ -162,6 +167,9 @@ pub fn branch(
         .unwrap()
         .clone(),
     );
+    if edit.is_some() {
+        runner.admit(&tx, user, &new)?;
+    }
     let at = timestamp(&tx)?;
     insert(&tx, owner, &new, &at)?;
     let mut copied = std::collections::HashSet::new();

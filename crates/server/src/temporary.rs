@@ -182,7 +182,9 @@ pub async fn connect(
                 (4403, "vpn")
             } else {
                 let machine = if chat.private {
-                    workspace::Private::open(&app, &access.account, &access.target).await
+                    workspace::Private::open(&app, &access.account, &access.target)
+                        .await
+                        .map(Some)
                 } else {
                     Ok(None)
                 };
@@ -546,7 +548,8 @@ impl Session {
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
                             active=Some(Box::pin(async move{
                                 let mut sent=0;
-                                turns::infer(&app,request,|update|{
+                                let notify = |update: Update<'_>| {
+
                                     let frame=match update{
                                         Update::Preview(text)=>{
                                             if !private&&text.len()>48_000{return Ok(())}
@@ -566,14 +569,20 @@ impl Session {
                                         Update::Resuming=>return Ok(())
                                     };
                                     tx.send(frame).map_err(|_|Error::Session)
-                                }, |entry| std::future::ready(match entry {
+                                };
+                                let record = |entry| std::future::ready(match entry {
                                     turns::Record::Tool(activity) => activity.private_frames().and_then(|frames|{
                                         for frame in frames{tx.send(frame).map_err(|_|Error::Session)?;}
                                         Ok(true)
                                     }),
                                     // Neither private chats nor side questions write a ledger.
                                     _ => Ok(true),
-                                })).await
+                                });
+                                if private {
+                                    turns::infer(&app, request, notify, record).await
+                                } else {
+                                    turns::answer(&app, request, notify, record).await
+                                }
                             }));
                         }
                     }

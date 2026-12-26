@@ -144,7 +144,8 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
     } else {
         json!({})
     };
-    if exists && referenced(&tx, kind, key)? {
+    let in_use = exists && referenced(&tx, kind, key)?;
+    if in_use && (deleting || kind == "machine") {
         return Err(BUSY.into());
     }
     if deleting {
@@ -181,11 +182,29 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
                 .filter(|v| !v.is_empty() && v.len() <= 128)
                 .ok_or("Bitte mindestens eine Maschine auswählen.")?;
             let mut seen = std::collections::HashSet::new();
+            let mut members = std::collections::HashSet::new();
             for member in ids {
                 let id = member.as_str().ok_or(UNKNOWN)?;
                 let m = owned(&tx, "machine", id, user)?;
                 if text(&m, "ownerId") != owner || m["jumpHostOnly"] == true || !seen.insert(id) {
                     return Err(UNKNOWN.into());
+                }
+                if in_use {
+                    members.insert(workspace::Machine::load(&tx, &m)?.member_id());
+                }
+            }
+            if in_use {
+                let bound = chat::rows(
+                    &tx,
+                    "SELECT json_quote(coalesce(data->>'preferredMember','')) FROM conversations
+                     WHERE kind='agent' AND data->>'preferredTarget'=?",
+                    [format!("pool:{key}")],
+                )?;
+                if !bound
+                    .iter()
+                    .all(|id| id.as_str().is_some_and(|id| members.contains(id)))
+                {
+                    return Err(BUSY.into());
                 }
             }
             data["memberIds"] = input["memberIds"].clone();

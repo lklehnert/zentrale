@@ -27,74 +27,42 @@ fi
 exec /usr/bin/python3 -BsE "$worker/microvm/chat.py" "$@"
 "#;
 
-#[derive(Clone, PartialEq)]
-enum Worker {
-    Host,
-    Guest(String),
-    Unsupported,
+fn device(v: &Value) -> Option<String> {
+    // Imported pool members also pass through this boundary. Only validated
+    // PCI addresses may become part of a remote command.
+    if v["jumpHostOnly"] == true
+        || !matches!(text(v, "sandbox"), "auto" | "microvm")
+        || config::sandbox(v).is_err()
+        || !text(v, "microVMCommand").is_empty()
+    {
+        return None;
+    }
+    let devices = v["gpuDevices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    Some(if !devices.is_empty() {
+        devices.join(",")
+    } else if config::wants_gpu(v).unwrap_or_default() {
+        "gpu".into()
+    } else {
+        "cpu".into()
+    })
 }
 
-impl Worker {
-    fn from_config(v: &Value) -> Self {
-        // Imported pool members also pass through this boundary. Only validated
-        // PCI addresses may ever become part of a remote command.
-        if config::sandbox(v).is_err() || !text(v, "microVMCommand").is_empty() {
-            return Self::Unsupported;
-        }
-        match text(v, "sandbox") {
-            "none" => Self::Host,
-            "auto" | "microvm" => {
-                let devices = v["gpuDevices"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>();
-                let selection = if !devices.is_empty() {
-                    devices.join(",")
-                } else if config::wants_gpu(v).unwrap_or_default() {
-                    "gpu".into()
-                } else {
-                    "cpu".into()
-                };
-                Self::Guest(selection)
-            }
-            _ => Self::Unsupported,
-        }
-    }
-
-    fn command(&self, agent: Option<&str>, pool_probe: bool) -> Result<String> {
-        Ok(match self {
-            Self::Host => format!(
-                "exec /opt/zentrale/worker/zentrale {}",
-                if agent.is_some() {
-                    "-goose-worker-v1"
-                } else {
-                    "-check-goose"
-                }
-            ),
-            Self::Guest(device) => {
-                let (action, scope) = match agent {
-                    Some(agent) => ("serve", accounts::digest(agent)),
-                    None => (
-                        if pool_probe { "preflight" } else { "check" },
-                        accounts::digest(&id()?),
-                    ),
-                };
-                format!(
-                    "exec /bin/sh -c {} sh {action} {scope} {device}",
-                    quote(GUEST)
-                )
-            }
-            Self::Unsupported => return Err(UNAVAILABLE.into()),
-        })
-    }
+fn guest_command(action: &str, scope: &str, device: &str) -> String {
+    format!(
+        "exec /bin/sh -c {} sh {action} {scope} {device}",
+        quote(GUEST)
+    )
 }
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Machine {
     config: Value,
-    worker: Worker,
+    device: Option<String>,
     host: Host,
     owner: String,
     key: u64,
@@ -102,7 +70,12 @@ pub(crate) struct Machine {
 }
 
 pub fn validate_machine(db: &Connection, v: &Value) -> Result<()> {
-    Machine::load(db, v).map(drop)
+    let machine = Machine::load(db, v)?;
+    if v["jumpHostOnly"] == true || machine.is_guest() {
+        Ok(())
+    } else {
+        Err("Als Ausführungsumgebung wird nur MicroVM unterstützt.".into())
+    }
 }
 
 impl Machine {
@@ -132,11 +105,7 @@ impl Machine {
                 v,
                 "id name ownerId host user port jumps keyId properties gpuDevices sandbox",
             ),
-            worker: if v["jumpHostOnly"] == true {
-                Worker::Unsupported
-            } else {
-                Worker::from_config(v)
-            },
+            device: device(v),
             owner: owner.into(),
             host,
             key,
@@ -188,19 +157,17 @@ impl Machine {
         Ok((dir, cmd))
     }
 
+    pub(crate) fn member_id(&self) -> String {
+        accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()))
+    }
+
     pub(super) fn is_guest(&self) -> bool {
-        matches!(self.worker, Worker::Guest(_))
+        self.device.is_some()
     }
 
     pub(super) fn private_lease(&self, store: &mut Store, chat: &str) -> Result<Group> {
-        let Worker::Guest(device) = &self.worker else {
-            return Err(UNAVAILABLE.into());
-        };
-        let scope = accounts::digest(chat);
-        let command = format!(
-            "exec /bin/sh -c {} sh private-lease {scope} {device}",
-            quote(GUEST)
-        );
+        let device = self.device.as_deref().ok_or(UNAVAILABLE)?;
+        let command = guest_command("private-lease", &accounts::digest(chat), device);
         let (dir, cmd) = self.ssh(store, &command, &[])?;
         Group::start(cmd, Some(dir), UNAVAILABLE)
     }
@@ -213,18 +180,8 @@ impl Machine {
         task: Task<'_>,
         network: Option<GuestNetwork>,
     ) -> Result<Group> {
-        let mut command = if let Worker::Guest(device) = &self.worker {
-            let action = task.name();
-            let scope = accounts::digest(chat);
-            format!(
-                "exec /bin/sh -c {} sh {action} {scope} {device}",
-                quote(GUEST)
-            )
-        } else if !matches!(task, Task::Chat) || network.is_some() {
-            return Err(UNAVAILABLE.into());
-        } else {
-            self.worker.command(Some(chat), false)?
-        };
+        let device = self.device.as_deref().ok_or(UNAVAILABLE)?;
+        let mut command = guest_command(task.name(), &accounts::digest(chat), device);
         let mut forwards = Vec::new();
         if let Task::Editor(bridge) = task {
             command.push_str(&format!(" {}", quote(&bridge.prefix)));
@@ -239,9 +196,8 @@ impl Machine {
             forwards.push(("-R", route.forwarding()));
         }
         let (dir, cmd) = self.ssh(store, &command, &forwards)?;
-        if self.is_guest() && !matches!(task, Task::PrivateChat | Task::PrivateTerminal) {
-            let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
-            workspaces::track(&store.db, chat, owner, &member, &self.config)?;
+        if !matches!(task, Task::PrivateChat | Task::PrivateTerminal) {
+            workspaces::track(&store.db, chat, owner, &self.member_id(), &self.config)?;
         }
         Ok(Group::start(cmd, Some(dir), UNAVAILABLE)?.with_network(network))
     }
@@ -314,7 +270,9 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
             )
             .await
             .is_ok_and(|r| r.starts_with(b"git version "));
-        if connected && let Ok(command) = target.worker.command(None, pool) {
+        if connected && let (Some(device), Ok(scope)) = (target.device.as_deref(), id()) {
+            let action = if pool { "preflight" } else { "check" };
+            let command = guest_command(action, &accounts::digest(&scope), device);
             let timeout = if pool { COMMAND_TIMEOUT } else { VM_START };
             goose = target
                 .run(app, &command, &[], 1024, timeout)
@@ -322,7 +280,7 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
                 .is_ok_and(|r| r == b"Goose and MCP ready\n");
         }
     }
-    let guest = matches!(target.as_ref().map(|t| &t.worker), Some(Worker::Guest(_)));
+    let guest = target.as_ref().is_some_and(Machine::is_guest);
     let verified = guest && goose && !pool;
     json!({
         "connected":connected, "goose":goose, "preflight":guest && goose && pool,

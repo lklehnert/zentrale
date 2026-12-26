@@ -280,11 +280,11 @@ struct Invocation {
 /// Goose bridge without opening the installation database or a provider.
 pub async fn check() -> Result<()> {
     use zentrale_worker::goose::TOOL_LIMIT;
-    let mut agent = Session::start(None, &tools::declarations(true), "Test").await?;
+    let mut agent = Agent::start(&tools::declarations(true), "Test").await?;
     for index in 0..TOOL_LIMIT {
         let arguments = json!({"texts":[format!("sample-{index}")],"network":true}).to_string();
-        agent.dispatch("humanize_text", &arguments).await?;
-        agent.resume().await?;
+        let invocation = agent.dispatch("humanize_text", &arguments).await?;
+        agent.resume(invocation).await?;
     }
     agent.finish("ok").await
 }

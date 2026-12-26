@@ -1,5 +1,5 @@
-//! Same agent on either end of SSH. The server owns the model conversation,
-//! authorizes all calls and accepts only acknowledgements from the worker.
+//! One guest worker connection. The server owns the model conversation,
+//! authorizes calls and accepts only acknowledgements from the worker.
 use super::*;
 use std::io::{BufRead, Write};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -9,14 +9,8 @@ const OFFLINE: &str = "Goose konnte auf der Fernmaschine nicht ausgeführt werde
 const LIMIT: usize = 8 * 1024 * 1024;
 const READY: &[u8] = b"zentrale-goose-v1\n";
 
-enum Location {
-    Local(Agent),
-    Remote(Group),
-}
-
 pub struct Session {
-    location: Location,
-    pending: Option<Invocation>,
+    worker: Group,
 }
 
 pub struct Remote {
@@ -40,86 +34,67 @@ struct Identity<'a> {
 }
 
 impl Session {
-    pub async fn start(worker: Option<Remote>, tools: &Value, prompt: &str) -> Result<Self> {
-        let location = if let Some(Remote {
-            group: mut ssh,
+    pub async fn start(
+        Remote {
+            group: mut worker,
             identity,
-        }) = worker
-        {
-            // Complete the SSH handshake before sending any chat data.
-            exchange(&mut ssh, None).await?;
-            ssh.authenticated();
-            let identity = identity
-                .as_ref()
-                .map(|auth| -> Result<_> {
-                    let keys = auth
-                        .keys
-                        .iter()
-                        .map(|k| std::str::from_utf8(k))
-                        .collect::<std::result::Result<Vec<_>, _>>()
-                        .map_err(|_| Error::Internal)?;
-                    Ok(Identity {
-                        keys,
-                        hosts: &auth.hosts,
-                        repositories: &auth.repositories,
-                    })
+        }: Remote,
+        tools: &Value,
+        prompt: &str,
+    ) -> Result<Self> {
+        exchange(&mut worker, None).await?;
+        worker.authenticated();
+        let identity = identity
+            .as_ref()
+            .map(|auth| -> Result<_> {
+                let keys = auth
+                    .keys
+                    .iter()
+                    .map(|k| std::str::from_utf8(k))
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(|_| Error::Internal)?;
+                Ok(Identity {
+                    keys,
+                    hosts: &auth.hosts,
+                    repositories: &auth.repositories,
                 })
-                .transpose()?;
-            tokio::time::timeout(Duration::from_secs(45), async {
-                write_frame(
-                    &mut ssh,
-                    Start {
-                        tools,
-                        prompt,
-                        identity,
-                    },
-                )
-                .await?;
-                ack(&mut ssh).await
             })
-            .await
-            .map_err(|_| OFFLINE)??;
-            Location::Remote(ssh)
-        } else {
-            Location::Local(Agent::start(tools, prompt).await?)
-        };
-        Ok(Self {
-            location,
-            pending: None,
+            .transpose()?;
+        tokio::time::timeout(Duration::from_secs(45), async {
+            write_frame(
+                &mut worker,
+                Start {
+                    tools,
+                    prompt,
+                    identity,
+                },
+            )
+            .await?;
+            ack(&mut worker).await
         })
+        .await
+        .map_err(|_| OFFLINE)??;
+        Ok(Self { worker })
     }
 
     pub async fn closed(&mut self) -> Error {
-        match &mut self.location {
-            Location::Local(agent) => {
-                let _ = agent.child.wait().await;
-                FAILED.into()
-            }
-            Location::Remote(ssh) => {
-                // wait() closes the child's stdin. Watch the read side
-                // instead. No unsolicited messages are valid here.
-                if let Some(output) = ssh.0.stdout.as_mut() {
-                    let _ = output.read_u8().await;
-                }
-                OFFLINE.into()
-            }
+        // wait() closes the child's stdin. Watch the read side instead.
+        if let Some(output) = self.worker.0.stdout.as_mut() {
+            let _ = output.read_u8().await;
         }
+        OFFLINE.into()
     }
 
     pub async fn dispatch(&mut self, name: &str, arguments: &str) -> Result<()> {
-        match &mut self.location {
-            Location::Local(agent) => self.pending = Some(agent.dispatch(name, arguments).await?),
-            Location::Remote(ssh) => {
-                exchange(ssh, Some(json!({"name":name,"arguments":arguments}))).await?
-            }
-        }
-        Ok(())
+        exchange(
+            &mut self.worker,
+            Some(json!({"name":name,"arguments":arguments})),
+        )
+        .await
     }
 
     pub async fn execute(&mut self) -> Result<Value> {
-        let Location::Remote(ssh) = &mut self.location else {
-            return Err(INVALID.into());
-        };
+        let ssh = &mut self.worker;
         let report = async {
             write_frame(ssh, json!("execute")).await?;
             let stdout = ssh.0.stdout.as_mut().ok_or(OFFLINE)?;
@@ -139,25 +114,15 @@ impl Session {
     }
 
     pub async fn resume(&mut self) -> Result<()> {
-        match &mut self.location {
-            Location::Local(agent) => agent.resume(self.pending.take().ok_or(INVALID)?).await?,
-            Location::Remote(ssh) => exchange(ssh, Some(json!("resume"))).await?,
-        }
-
-        Ok(())
+        exchange(&mut self.worker, Some(json!("resume"))).await
     }
 
-    pub async fn finish(self, content: &str) -> Result<()> {
-        match self.location {
-            Location::Local(agent) => agent.finish(content).await,
-            Location::Remote(mut ssh) => {
-                exchange(&mut ssh, Some(json!({"finish":content}))).await?;
-                ssh.0.stdin.take();
-                match tokio::time::timeout(Duration::from_secs(10), ssh.0.wait()).await {
-                    Ok(Ok(status)) if status.success() => Ok(()),
-                    _ => Err(OFFLINE.into()),
-                }
-            }
+    pub async fn finish(mut self, content: &str) -> Result<()> {
+        exchange(&mut self.worker, Some(json!({"finish":content}))).await?;
+        self.worker.0.stdin.take();
+        match tokio::time::timeout(Duration::from_secs(10), self.worker.0.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            _ => Err(OFFLINE.into()),
         }
     }
 }
@@ -237,6 +202,9 @@ struct Bootstrap {
 }
 
 pub async fn serve() -> Result<()> {
+    if std::env::var("ZENTRALE_SANDBOX").as_deref() != Ok("microvm") {
+        return Err(workspace::VM_REQUIRED.into());
+    }
     // A dedicated reader lets signals cancel a worker even if the SSH peer
     // stalls halfway through a frame. No blocking reads on the runtime.
     let (send, mut input) = mpsc::channel(1);

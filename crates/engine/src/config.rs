@@ -183,7 +183,7 @@ fn pci(s: &str) -> bool {
 }
 
 fn mode(s: &str) -> bool {
-    matches!(s, "auto" | "microvm" | "bwrap" | "none")
+    matches!(s, "auto" | "microvm")
 }
 
 // Keep the affected input separate from the human-readable explanation.
@@ -201,24 +201,11 @@ pub fn wants_gpu(v: &Value) -> Result<bool, (&'static str, String)> {
 
 pub fn sandbox(v: &Value) -> FieldCheck {
     storage(v).map_err(|why| ("storage", why))?;
-    let runner = text(v, "microVMCommand");
-    let sandbox = text(v, "sandbox");
-    let managed = matches!(sandbox, "auto" | "microvm");
-    if !list(v, "storage")
-        .map_err(|why| ("storage", why))?
-        .is_empty()
-        && (!managed || !runner.is_empty())
-    {
-        return Err((
-            "sandbox",
-            "storage requires the built-in managed VM with sandbox auto or microvm".into(),
-        ));
+    if !mode(text(v, "sandbox")) {
+        return Err(("sandbox", "MicroVM is required".into()));
     }
-    if !runner.is_empty() && !runner.starts_with('/') {
-        return Err((
-            "microVMCommand",
-            "microvm_command must be an absolute path when supplied".into(),
-        ));
+    if !text(v, "microVMCommand").is_empty() {
+        return Err(("microVMCommand", "MicroVM uses the built-in runner".into()));
     }
     let devices = list(v, "gpuDevices").map_err(|why| ("gpuDevices", why))?;
     if devices.len() > 16 {
@@ -237,25 +224,7 @@ pub fn sandbox(v: &Value) -> FieldCheck {
             ));
         }
     }
-    let gpu = wants_gpu(v)?;
-    if gpu && !managed {
-        return Err((
-            "sandbox",
-            "GPU access requires sandbox auto or microvm".into(),
-        ));
-    }
-    if gpu && !runner.is_empty() {
-        return Err((
-            "microVMCommand",
-            "GPU access requires the built-in VM runner".into(),
-        ));
-    }
-    if !mode(sandbox) {
-        return Err((
-            "sandbox",
-            "sandbox must be auto, microvm, bwrap or none".into(),
-        ));
-    }
+    wants_gpu(v)?;
     Ok(())
 }
 
@@ -317,7 +286,7 @@ pub fn pool(v: &Value) -> Check {
     }
     let sandbox = text(v, "sandbox");
     if !sandbox.is_empty() && !mode(sandbox) {
-        return Err("pool sandbox must be auto, microvm, bwrap or none".into());
+        return Err("pool requires a MicroVM".into());
     }
     let root = text(v, "workspaceRoot");
     workspace_root(root).map_err(|why| format!("pool workspace_root: {why}"))?;

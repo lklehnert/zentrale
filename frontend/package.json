@@ -7,12 +7,10 @@
     "build": "node scripts/prepare-pdfjs.mjs && tsc -b && vite build",
     "typecheck": "tsc -b",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "test": "playwright test tests/"
+    "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@wterm/dom": "0.6.1",
-    "lowlight": "^3.3.0"
+    "@wterm/dom": "0.6.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

@@ -3,11 +3,11 @@
 This development branch runs a Rust service with SQLite and a [GPUI Kit](https://github.com/longbridge/gpui-kit)
 browser client compiled to WebAssembly. One container serves the whole application.
 [Goose](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) runs the agent
-loop for regular chats, private chats and side questions. Zentrale handles
-model connections, billing limits, retries and tool permissions.
+loop in a MicroVM for regular and private chats. Side questions use the existing
+conversation as read-only context. Zentrale handles model connections, billing
+limits, retries and tool permissions.
 The server uses a single account-scoped API and a live WebSocket. The browser
-uses small JavaScript adapters for the terminal, Office, Monaco and syntax
-highlighting. The application builds without Go, React or a GraphQL server.
+uses small JavaScript adapters for the terminal and Office previews. The application builds without Go, React or a GraphQL server.
 
 **Use a separate test volume.** The Rust application is under development.
 The [reference revision](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)
@@ -83,16 +83,14 @@ can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
 Use `/ssh` to display the active chat's public SSH key. Attach sources with
 `/add-repo`, inspect them with `/repo` and review proposals with `/diff`.
-Use `/machine` to run Goose over SSH on a trusted machine or pool member.
-You can also keep Goose local and offload only Git queries.
-[Install the worker](docs/rust.md#remote-goose) before selecting remote
-execution. Generated text
+Choose a MicroVM machine or pool when starting a chat. Use `/machine` to
+change its placement. [Install the worker](docs/rust.md#remote-goose) on
+remote machines before selecting them. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.
 Select **Kein VPN**, **VPN** or **Tor** next to the model. The same
 control appears in the chat header. Private chats require disabled swap
-and a protected route. Select Tor before opening the private chat to use
-Tor instead of the default WireGuard route. Set `ZENTRALE_VPN_DNS` on
+and a protected route. Select VPN or Tor when opening a private chat. Set `ZENTRALE_VPN_DNS` on
 the server to the numeric address of the DNS resolver inside the tunnel.
 See [network setup](docs/rust.md#temporary-conversations-and-network-routes).
 The local test fixture also accepts a loopback HTTP endpoint. This connection

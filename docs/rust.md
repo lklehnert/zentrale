@@ -313,12 +313,11 @@ attestation over the selected route. Private chats leave web search off.
 
 ## Remote Goose
 
-A regular conversation can run Goose on a trusted Linux SSH host. Use
-`/machine` to choose the host or pool and enable **Goose auf dieser Maschine
-ausführen**. The switch is initially selected for a new remote target.
-Existing Git-only selections stay Git-only until explicitly changed. The
-Zentrale server remains the default. VPN and Tor chats, private chats
-and side questions keep Goose local.
+Chats require a Fedora MicroVM. Select a machine or pool when starting the
+chat. Use `/machine` to change the placement of a regular chat. The server
+offers local placement when `ZENTRALE_VM_DATA` points to a writable VM cache
+and the server has the KVM and QEMU prerequisites. Development instances
+can select a remote machine when local KVM is unavailable.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
 Use a trusted account with SSH, Git and the [KVM and QEMU prerequisites](sandbox-and-editor.md).

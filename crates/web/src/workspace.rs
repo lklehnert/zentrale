@@ -100,10 +100,22 @@ struct Workspace {
 impl Workspace {
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
-            Event::PrivatePlacement(target) => self.open_private(&target),
+            Event::PrivatePlacement(target, network) => self.open_private(&target, network),
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
             Event::HomeModel(model) => self.home_model = model,
+            Event::HomeNetwork(mode) => self.home_network = mode,
+            Event::NewChat(route, variables, draft)
+                if route == location()
+                    && !self.offline
+                    && self.private.is_none()
+                    && self.pending.is_none() =>
+            {
+                self.pending = Some(json!({"firstDraft":draft}));
+                self.error = None;
+                self.web.mutate("createConversation", variables);
+            }
+            Event::NewChat(..) => (),
             Event::Palette => self.directory(),
             Event::Appearance => (),
             Event::QuickAction(key) => self.quick_action(&key),
@@ -383,10 +395,7 @@ impl Workspace {
                 self.choose_home_model();
                 return;
             }
-            // Keep the draft locally until the conversation has an ID.
-            self.pending = Some(json!({"firstDraft":text}));
-            self.error = None;
-            self.web.mutate("createConversation", self.chat_options());
+            self.choose_location(Some(text));
             return;
         }
         if self.replying.is_none()
@@ -498,14 +507,25 @@ impl Workspace {
         });
     }
 
-    fn chat_options(&self) -> Value {
-        json!({"choice":self.home_model,"network":self.home_network})
+    fn choose_location(&self, draft: Option<String>) {
+        let (notify, route) = (self.web.notify.clone().unwrap(), location());
+        let variables = json!({"choice":self.home_model,"network":self.home_network});
+        create::choose_location(
+            "placement",
+            tr("Neue Unterhaltung"),
+            tr("Unterhaltung starten"),
+            move |target| {
+                let mut variables = variables.clone();
+                variables["target"] = target;
+                notify(Event::NewChat(route.clone(), variables, draft.clone()));
+            },
+        );
     }
 
     fn new_chat(&mut self) {
         self.end_private();
         if self.index.start["connected"] != false {
-            self.request("createConversation", self.chat_options());
+            self.choose_location(None);
         } else {
             self.select_chat(&Route::Home.path());
         }
@@ -711,7 +731,7 @@ impl Render for Workspace {
         let reply = chat
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
-        let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
+        let queue = reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let disconnected =
             (home || writable) && private.is_none() && self.index.start["connected"] == false;
         let empty = chat.messages.is_empty()
@@ -720,7 +740,7 @@ impl Render for Workspace {
             && self.live.visible(chat).is_none();
         let intro = (home || writable || private.is_some()) && empty;
         let bottom = if intro && self.command.is_empty() && self.error.is_none() {
-            (f32::from(window.viewport_size().height) * 0.40 - 32.).max(20.)
+            (f32::from(window.viewport_size().height) * 0.32 - 40.).max(20.)
         } else if narrow {
             12.
         } else {
@@ -1051,12 +1071,14 @@ impl Render for Workspace {
             } else {
                 ""
             },
-            wide_sidebar + gutter + if allow_file { 58. } else { 12. },
-            side_width + gutter + if queue { 170. } else { 60. },
+            wide_sidebar + gutter + 12.,
+            side_width + gutter + 12.,
             show_editor,
             private.is_some_and(|p| p.locked()) || (home && self.pending.is_some()),
         );
-        self.web.position_draft(bottom + 39.);
+        let busy = queue || private.is_some_and(|p| p.session.busy);
+        self.web
+            .position_draft(bottom + 79., busy && reply.is_none());
         if show_editor {
             if !self.command.is_empty() && reply.is_none() {
                 area = area.child(self.commands(cx));
@@ -1160,35 +1182,66 @@ impl Render for Workspace {
                         .child(status)
                     })
             };
+            let send = if busy {
+                button(tr("Steuern"), true, cx, |this| this.compose(false))
+                    .tooltip(tr("Anweisung senden"))
+                    .accessibility_label(tr("Anweisung senden"))
+            } else {
+                icon_button(Glyph::ArrowUp, cx, |this| this.compose(false))
+            };
+            let toolbar = div()
+                .h(px(50.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(allow_file, |d| {
+                    d.child(icon_button(Glyph::Paperclip, cx, |this| {
+                        if this.pending.is_none() {
+                            this.web.pick_files()
+                        }
+                    }))
+                })
+                .when(reply.is_none(), |d| {
+                    d.child(
+                        control("commands", cx, Self::conversation_actions)
+                            .ghost()
+                            .w(px(36.))
+                            .h(px(36.))
+                            .label("/")
+                            .tooltip(tr("Befehle"))
+                            .accessibility_label(tr("Befehle")),
+                    )
+                })
+                .when(
+                    home || (writable
+                        && forms::text(&self.chat.conversation_models["main"], "modelId")
+                            .is_empty()),
+                    |d| d.child(self.composer_model(narrow, cx)),
+                )
+                .child(div().flex_1())
+                .when(home && !narrow, |d| d.child(self.network_switch(cx)))
+                .when(queue, |d| {
+                    d.child(action(tr("Einreihen"), Glyph::Plus, cx, |this| {
+                        this.compose(true)
+                    }))
+                })
+                .child(send);
             area = area.child(hint).child(
                 div()
-                    .h(px(78.))
+                    .h(px(110.))
                     .mx(px(gutter))
                     .mb(px(bottom))
                     .flex_shrink_0()
                     .flex()
-                    .items_center()
+                    .flex_col()
+                    .justify_end()
                     .bg(color(SURFACE))
                     .border_1()
-                    .border_color(color((0xd9d9e3, 0x444450)))
-                    .rounded(px(20.))
+                    .border_color(color(LINE))
+                    .rounded(px(18.))
                     .shadow_sm()
-                    .px_3()
-                    .gap_2()
-                    .when(allow_file, |d| {
-                        d.child(icon_button(Glyph::Paperclip, cx, |this| {
-                            if this.pending.is_none() {
-                                this.web.pick_files()
-                            }
-                        }))
-                    })
-                    .child(div().flex_1())
-                    .when(queue, |d| {
-                        d.child(button(tr("Einreihen"), false, cx, |this| {
-                            this.compose(true)
-                        }))
-                    })
-                    .child(icon_button(Glyph::ArrowUp, cx, |this| this.compose(false))),
+                    .child(toolbar),
             );
         }
         div()

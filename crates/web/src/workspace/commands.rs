@@ -19,6 +19,11 @@ impl Workspace {
         let agent = self.chat.agent.as_ref();
         if let Some(session) = private {
             commands.push(Command(
+                "privacy",
+                tr("Datenschutz dieses Chats"),
+                Self::private_details,
+            ));
+            commands.push(Command(
                 "/close",
                 tr("Privaten Chat löschen"),
                 Self::end_private,
@@ -39,6 +44,16 @@ impl Workspace {
                     tr("Modell wählen"),
                     Self::choose_home_model,
                 ));
+                commands.push(Command(
+                    "/vpn",
+                    tr("Verbindung für diese Unterhaltung"),
+                    Self::vpn_policy,
+                ));
+                if self.account["role"] == "admin" {
+                    commands.push(Command("model-server", tr("Modellserver"), |_| {
+                        providers::server()
+                    }));
+                }
             }
             if self.has_status() {
                 commands.push(Command("/status", tr("Aktueller Stand"), Self::status));
@@ -361,6 +376,15 @@ impl Workspace {
 
     fn vpn_policy(&mut self) {
         let Some(agent) = &self.chat.agent else {
+            if self.route == Route::Home && self.private.is_none() {
+                let notify = self.web.notify.clone().unwrap();
+                let form = Form::new(tr("Verbindung"), tr("Speichern"), "", json!({}));
+                ui::network_select(form, self.home_network).show(move |args| {
+                    if let Ok(mode) = serde_json::from_value(args["network"].clone()) {
+                        notify(Event::HomeNetwork(mode));
+                    }
+                });
+            }
             return;
         };
         let form = Form::new(
@@ -369,7 +393,11 @@ impl Workspace {
             "setConversationVPN",
             json!({"id":agent.id}),
         );
-        ui::network_select(form,self.current_network()).note(tr("VPN und Tor schützen die Verbindung zum Modell. Git und entfernte Maschinen stehen dabei nicht zur Verfügung.")).save();
+        ui::network_select(form, self.current_network())
+            .note(tr(
+                "Die Einstellung gilt auch für den Netzwerkverkehr der MicroVM.",
+            ))
+            .save();
     }
 
     fn machine_choice(&mut self) {
@@ -379,8 +407,13 @@ impl Workspace {
         let id = agent.id.clone();
         forms::load("placement", json!({"id":id}), move |data| {
             let current = &data["agent"];
-            let mut options = vec![(tr("Zentrale-Server").into(), json!(""))];
-            options.extend(settings::targets(&data));
+            let options = create::locations(&data);
+            if options.is_empty() {
+                return actions::inspect(
+                    tr("Ausführungsort"),
+                    tr("Für diese Unterhaltung ist keine MicroVM verfügbar."),
+                );
+            }
             let selected = if current["remoteGoose"] == true {
                 &current["preferredTarget"]
             } else {

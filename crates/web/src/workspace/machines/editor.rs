@@ -66,47 +66,15 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
     advanced.set_class_name("machine-vm");
     append(&advanced, "summary", tr("VM-Einstellungen"));
     form.controls = advanced;
-    form = form
-        .note(tr("Automatisch und MicroVM starten Goose in einer eigenen VM. Für NVIDIA die PCI-Liste leer lassen."))
-        .field(
-            "input.workspaceRoot",
-            tr("Arbeitsverzeichnis (optional)"),
-            "blank",
-            text(&v, "workspaceRoot"),
-        )
-        .select(
-            "input.sandbox",
-            "Sandbox",
-            pick(&[
-                (tr("Automatisch"), "auto"),
-                ("MicroVM", "microvm"),
-                ("bwrap + cgroups", "bwrap"),
-                (tr("Ohne Sandbox"), "none"),
-            ]),
-            &v["sandbox"],
-        )
-        .check(
-            "input.singleUser",
-            tr("Nur als alleiniger Benutzer"),
-            v["singleUser"] == true,
-        )
-        .check(
-            "input.containers",
-            tr("Container-Runtime freigeben"),
-            v["containers"] == true,
-        );
+    form = form.note(tr(
+        "Goose läuft in einer MicroVM. Für NVIDIA die PCI-Liste leer lassen.",
+    ));
     form = form
         .list("input.gpuDevices", tr("GPU-PCI-Geräte"), &v["gpuDevices"])
         .list(
             "input.properties",
             tr("Eigenschaften (kommagetrennt)"),
             &other,
-        )
-        .field(
-            "input.microVMCommand",
-            tr("Eigener MicroVM-Runner (optional)"),
-            "blank",
-            text(&v, "microVMCommand"),
         )
         .prepare(prepare);
     form.controls = page;
@@ -116,6 +84,8 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
 fn prepare(args: &mut Value) -> Result<(), String> {
     let detect = args["detectGpu"].take() == true;
     let m = &mut args["input"];
+    m["sandbox"] = "microvm".into();
+    m.as_object_mut().unwrap().remove("microVMCommand");
     if detect && let Some(properties) = m["properties"].as_array_mut() {
         properties.push(json!("GPU"));
     }

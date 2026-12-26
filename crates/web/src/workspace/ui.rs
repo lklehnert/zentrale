@@ -301,11 +301,7 @@ impl Workspace {
             if p.session.busy {
                 row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
             }
-            row = row
-                .child(icon_button(Glyph::Lock, cx, |w| {
-                    actions::inspect(tr("Privater Chat"), &w.private_notice())
-                }))
-                .child(header_action(narrow, Glyph::Trash, cx, Self::end_private));
+            row = row.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
         } else if !home {
             if let Some(a) = agent.filter(|_| writable) {
                 let action = match a.status.as_str() {
@@ -361,7 +357,7 @@ impl Workspace {
         })
     }
 
-    fn network_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
+    pub(super) fn network_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
         let current = self.current_network();
         ButtonGroup::new("network")
             .small()
@@ -412,6 +408,38 @@ impl Workspace {
         format!("{} {search} · {details}", tr("Suche"))
     }
 
+    pub(super) fn private_details(&mut self) {
+        actions::inspect(tr("Privater Chat"), &self.private_notice());
+    }
+
+    pub(super) fn composer_model(&self, narrow: bool, cx: &mut Context<Self>) -> Button {
+        let home = self.route == Route::Home;
+        let model = if home {
+            self.start_model()
+        } else {
+            self.chat_model().1
+        };
+        let title = if model.is_empty() {
+            tr("Modell wählen")
+        } else {
+            model
+        };
+        let short = title.rsplit('/').next().unwrap_or(title);
+        let mut label: String = short.chars().take(if narrow { 22 } else { 42 }).collect();
+        if label.len() < short.len() {
+            label.push('…');
+        }
+        action(label, Glyph::Layers, cx, move |this| {
+            if home {
+                this.choose_home_model();
+            } else {
+                this.model("main");
+            }
+        })
+        .tooltip(title.to_owned())
+        .accessibility_label(format!("{} · {title}", tr("Modell wählen")))
+    }
+
     pub(super) fn welcome(
         &self,
         narrow: bool,
@@ -420,9 +448,10 @@ impl Workspace {
     ) -> impl IntoElement {
         let home = self.route == Route::Home;
         let (_, model) = self.chat_model();
+        let private = self.private.is_some();
         let heading = if disconnected {
             tr("Kein Modell verbunden")
-        } else if self.private.is_some() && model.is_empty() {
+        } else if private && model.is_empty() {
             tr("Verbindung wird aufgebaut …")
         } else {
             tr("Wie kann ich helfen?")
@@ -431,71 +460,31 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_1()
-            .items_center()
             .gap_3()
-            .pb_4()
+            .pb_2()
             .when(disconnected, |d| d.justify_center())
             .when(!disconnected, |d| d.justify_end())
-            .child(mark(if narrow { 38. } else { 50. }))
             .child(
                 div()
-                    .text_size(px(if narrow { 23. } else { 30. }))
+                    .text_size(px(if narrow { 26. } else { 36. }))
                     .font_weight(gpui_kit::FontWeight::BOLD)
                     .child(heading),
             );
-        let note = div()
-            .text_sm()
-            .text_color(color(MUTED))
-            .max_w(px(520.))
-            .text_center();
-        if self.private.is_some() {
-            return view.child(note.child(self.private_notice()));
+        let note = div().text_sm().text_color(color(MUTED)).max_w(px(520.));
+        if private {
+            return view.child(note.child(tr("Dieser Chat wird beim Schließen gelöscht.")));
         }
         if disconnected {
             view = view
                 .child(note.child(tr("Verbinde einen Modellserver, um Nachrichten zu senden.")));
             if self.account["role"] == "admin" {
-                view = view.child(action(tr("Server einrichten"), Glyph::Settings, cx, |_| {
+                view = view.child(div().child(button(tr("Server einrichten"), true, cx, |_| {
                     providers::server()
-                }));
+                })));
             }
             return view;
         }
-        if !home && !model.is_empty() {
-            return view;
-        }
-        let chosen = if home { self.start_model() } else { "" };
-        let title = if chosen.is_empty() {
-            tr("Modell wählen")
-        } else {
-            chosen
-        };
-        let select = action(title.to_owned(), Glyph::Settings, cx, move |this| {
-            if home {
-                this.choose_home_model()
-            } else {
-                this.model("main")
-            }
-        });
-        let options = div()
-            .flex()
-            .flex_wrap()
-            .justify_center()
-            .items_center()
-            .gap_3()
-            .child(select)
-            .when(home, |d| {
-                d.child(self.network_switch(cx)).when(narrow, |d| {
-                    d.child(action(
-                        tr("Privater Chat"),
-                        Glyph::Lock,
-                        cx,
-                        Self::start_private,
-                    ))
-                })
-            });
-        view = view.child(options);
-        if !chosen.is_empty() {
+        if home && !self.start_model().is_empty() {
             let provider = if self.home_model.is_object() {
                 &self.home_model
             } else {
@@ -507,10 +496,26 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .text_xs()
+                    .text_sm()
                     .text_color(color(tone))
-                    .child(icon(Glyph::ShieldAlert, 13., tone))
+                    .child(icon(Glyph::ShieldAlert, 14., tone))
                     .child(label),
+            );
+        }
+        if home && narrow {
+            view = view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(self.network_switch(cx))
+                    .child(action(
+                        tr("Privater Chat"),
+                        Glyph::Lock,
+                        cx,
+                        Self::start_private,
+                    )),
             );
         }
         view

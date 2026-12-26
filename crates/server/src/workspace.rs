@@ -9,14 +9,64 @@ mod transport;
 pub use local::Local;
 use machine::UNAVAILABLE;
 pub(crate) use machine::{Machine, VM_START, probe, validate_machine};
-pub(crate) use private::{Private, PrivateVm, private_targets};
+pub(crate) use private::{Private, PrivateVm};
 use std::collections::BTreeMap;
 pub(crate) use transport::Group;
 use transport::{Host, Scratch, quote, run};
 use zentrale_engine::access::git_path;
 
 pub const TOOL: &str = "repository";
+pub const VM_REQUIRED: &str = "Wähle eine Maschine oder einen Pool für die MicroVM.";
 pub const VPN_REMOTE: &str = "Für VPN oder Tor wird eine Netzverbindung für die MicroVM benötigt.";
+pub fn require_guest(access: Option<Grant>) -> Result<Grant> {
+    access.filter(Grant::guest).ok_or(VM_REQUIRED.into())
+}
+
+pub fn select(db: &Connection, user: &Value, agent: &mut Value, target: &str) -> Result<()> {
+    let current = if agent["preferredTarget"] == target {
+        text(agent, "preferredMember").to_owned()
+    } else {
+        String::new()
+    };
+    targets::select(db, user, agent, target)?;
+    agent["remoteGoose"] = (!target.is_empty()).into();
+    let member = if target.is_empty() {
+        String::new()
+    } else {
+        let peers = private::guest_machines(db, target)?;
+        peers
+            .iter()
+            .find(|machine| machine.member_id() == current)
+            .or_else(|| (!peers.is_empty()).then(|| &peers[slot(text(agent, "id")) % peers.len()]))
+            .ok_or("Diese Maschine kann keine MicroVM für den Chat ausführen.")?
+            .member_id()
+    };
+    agent["preferredMember"] = member.into();
+    Ok(())
+}
+
+fn slot(scope: &str) -> usize {
+    u32::from_str_radix(&accounts::digest(scope)[..8], 16).unwrap() as usize
+}
+
+pub fn placement(db: &Connection, user: &Value) -> Result<Value> {
+    Ok(json!({
+        "targets": private::guest_targets(db, user)?,
+        "local": Local::configured(),
+    }))
+}
+
+pub fn default_target(db: &Connection, user: &Value) -> Result<Option<String>> {
+    if Local::configured() {
+        return Ok(None);
+    }
+    let peers = private::guest_targets(db, user)?;
+    Ok(match peers.as_slice() {
+        [peer] => Some(format!("{}:{}", text(peer, "kind"), text(peer, "id"))),
+        _ => None,
+    })
+}
+
 const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";
@@ -170,9 +220,16 @@ impl Grant {
             targets::validate(db, &user, target, false)?;
             let (kind, key) = target.split_once(':').ok_or(UNAVAILABLE)?;
             let peers = targets::members(db, kind, key)?;
-            let slot = u32::from_str_radix(&accounts::digest(agent)[..8], 16)
-                .map_err(|_| Error::Internal)?;
-            Some(Machine::load(db, &peers[slot as usize % peers.len()])?)
+            let bound = text(a, "preferredMember");
+            Some(if bound.is_empty() {
+                Machine::load(db, &peers[slot(agent) % peers.len()])?
+            } else {
+                peers
+                    .iter()
+                    .filter_map(|row| Machine::load(db, row).ok())
+                    .find(|machine| machine.member_id() == bound)
+                    .ok_or(UNAVAILABLE)?
+            })
         };
         if remote_agent
             && network != Network::Direct
@@ -239,12 +296,8 @@ impl Grant {
         }))
     }
 
-    pub async fn worker(&self, app: &App) -> Result<Option<goose::Remote>> {
-        if self.local.is_some() || self.worker_pins.is_some() {
-            Ok(Some(self.start(app, Task::Chat).await?))
-        } else {
-            Ok(None)
-        }
+    pub async fn worker(&self, app: &App) -> Result<goose::Remote> {
+        self.start(app, Task::Chat).await
     }
 
     pub fn guest(&self) -> bool {

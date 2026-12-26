@@ -140,7 +140,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let data = match query {
         "machines" | "sshKeys" => targets::machines(db, user, args["personal"] == true)?,
         "usageSummary" => usage::summary(db, caller, id)?,
-        "privateTargets" => json!({query:workspace::private_targets(db,user)?}),
+        "privateTargets" => workspace::placement(db, user)?,
         "usageReport" => {
             admin(user)?;
             usage::report(db, args, None)?
@@ -171,7 +171,15 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             }
             models::settings(db, caller, args["personal"] == true)?
         }
-        "releasedModels" => json!({"choices":models::released(db)?}),
+        "releasedModels" => {
+            let mut data = if args["placement"] == true {
+                workspace::placement(db, user)?
+            } else {
+                json!({})
+            };
+            data["choices"] = models::released(db)?.into();
+            data
+        }
         "modelProviders" => json!({query:models::providers(db)?}),
         "models" => {
             admin(user)?;
@@ -190,13 +198,16 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             admin(user)?;
             json!({"targets":targets::choices(db,user,true)?,"grants":targets::grants(db,id)?})
         }
+        "placement" if id.is_empty() => workspace::placement(db, user)?,
         "agentRemovalBusy" | "placement" | "repositories" => {
             access(db, caller, id)?;
             match query {
                 "agentRemovalBusy" => json!({query:lifecycle::busy(db,id)?}),
                 "placement" => {
                     let a = editable(db, caller, id)?;
-                    json!({"agent":project(&a,"preferredTarget remoteGoose requireVpn network"),"targets":targets::choices(db,user,false)?})
+                    let mut data = workspace::placement(db, user)?;
+                    data["agent"] = project(&a, "preferredTarget remoteGoose requireVpn network");
+                    data
                 }
                 _ => json!({"agent":project(&editable(db,caller,id)?,"repositories")}),
             }
@@ -355,7 +366,7 @@ pub fn write(
             )?;
             s.clone()
         }
-        "createConversation" => json!({"id":lifecycle::create(db, caller, &args, runner)?}),
+        "createConversation" => json!({"id":lifecycle::create(db, user, &args, runner)?}),
         "setConversationShare" => {
             let recipient: String = db
                 .query_row(
@@ -382,7 +393,7 @@ pub fn write(
             let a = editable(db, caller, agent)?;
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
-            let ready = runner.allowed(db, user, &a);
+            let ready = runner.admit(db, user, &a);
             let tx = store
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -409,7 +420,7 @@ pub fn write(
             let a = editable(db, caller, agent)?;
             let resume = query == "resumeInputs";
             if resume {
-                runner.allowed(db, user, &a)?
+                runner.admit(db, user, &a)?
             }
             turns::control(db, agent, &query, get("id"))?;
             if query != "cancelInput" {
@@ -435,28 +446,14 @@ pub fn write(
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
                     if query == "setConversationTarget" {
-                        targets::select(
-                            db,
-                            user,
-                            &mut a,
-                            args["target"].as_str().ok_or("Unbekanntes Ziel")?,
-                        )?;
-                        let remote = !get("target").is_empty();
-                        if remote
+                        let target = args["target"].as_str().ok_or("Unbekanntes Ziel")?;
+                        if !target.is_empty()
                             && Network::read(&a, "requireVpn")? == Network::Vpn
                             && runner.routes.vpn.is_none()
                         {
                             return Err(workspace::VPN_REMOTE.into());
                         }
-                        a["remoteGoose"] = remote.into();
-                        if remote
-                            && !workspace::Grant::resolve(db, &a)?
-                                .is_some_and(|grant| grant.guest())
-                        {
-                            return Err(
-                                "Diese Maschine kann keine MicroVM für den Chat ausführen.".into(),
-                            );
-                        }
+                        workspace::select(db, user, &mut a, target)?;
                     } else {
                         if args["remove"] != true {
                             workspace::validate_url(get("url").trim())?;

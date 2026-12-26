@@ -97,7 +97,6 @@ COPY backend/vscode/release.json /opt/zentrale/worker/microvm/editor.json
 COPY backend/remote/scripts/editor.py /opt/zentrale/worker/microvm/editor_install.py
 RUN ln -s /usr/local/bin/zentrale /opt/zentrale/worker/zentrale
 COPY scripts/install-worker /usr/local/share/zentrale/install-worker
-COPY deploy/wireguard/entrypoint.py deploy/wireguard/profile.py /opt/zentrale/wireguard/
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=gpui /out/ ./frontend/app/
@@ -108,5 +107,5 @@ ENV ZENTRALE_ORIGIN=http://127.0.0.1:8080
 VOLUME ["/data"]
 USER 10001:10001
 EXPOSE 8080
-ENTRYPOINT ["/usr/bin/python3", "-I", "/opt/zentrale/wireguard/entrypoint.py"]
+ENTRYPOINT ["/usr/local/bin/zentrale", "-container"]
 CMD ["/usr/local/bin/zentrale", "-addr", "0.0.0.0:8080", "-db", "/data/zentrale.sqlite", "-frontend", "/app/frontend"]

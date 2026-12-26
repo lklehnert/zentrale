@@ -69,6 +69,11 @@ impl Runner {
         }
         models::available(db, agent)
     }
+    pub fn admit(&self, db: &Connection, user: &Value, agent: &Value) -> Result<()> {
+        self.allowed(db, user, agent)?;
+        workspace::require_guest(workspace::Grant::resolve(db, agent)?).map(drop)
+    }
+
     pub fn account_allowed(&self, user: &Value) -> Result<()> {
         if user["disabled"] == true {
             return Err(Error::Session);
@@ -238,6 +243,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     let mut guard = app.store()?;
     let tx = guard.db.transaction()?;
     let a = authorized(app, &tx, agent)?;
+    let workspace = workspace::require_guest(workspace::Grant::resolve(&tx, &a)?)?;
     let active = |db: &Connection| {
         db.query_row("SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=? AND kind='agent_input' AND state='active')",[agent],|r|r.get::<_,bool>(0))
     };
@@ -317,7 +323,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
     body.enable_tools(tools::permitted(&tx, &a)?);
-    body.workspace = workspace::Grant::resolve(&tx, &a)?;
+    body.workspace = Some(workspace);
     if let Some(access) = &body.workspace {
         access.declare(&mut body.body["tools"])
     }
@@ -719,17 +725,32 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     }
 }
 
+/// A side question is a read-only model request. It has no tools or worker.
+pub async fn answer<F: Future<Output = Result<bool>>>(
+    app: &App,
+    mut request: Completion,
+    notify: impl FnMut(Update<'_>) -> Result<()>,
+    mut record: impl FnMut(Record) -> F,
+) -> Result<Option<String>> {
+    match retry(app, &mut request, "chat", notify, &mut record).await? {
+        Some(Step::Text(text)) => Ok(Some(text)),
+        Some(Step::Truncated) => Err("Die Antwort hat die maximale Ausgabelänge erreicht.".into()),
+        _ => Ok(None),
+    }
+}
+
 async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Session> {
     let worker = if let Some((machine, identity)) = &request.private_vm {
-        Some(
-            machine
-                .start(app, request.network, identity.clone())
-                .await?,
-        )
-    } else if let Some(workspace) = &request.workspace {
-        workspace.worker(app).await?
+        machine
+            .start(app, request.network, identity.clone())
+            .await?
     } else {
-        None
+        request
+            .workspace
+            .as_ref()
+            .ok_or(workspace::VM_REQUIRED)?
+            .worker(app)
+            .await?
     };
     let prompt = request.body["messages"]
         .as_array()

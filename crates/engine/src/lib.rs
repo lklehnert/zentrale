@@ -41,7 +41,6 @@ pub mod password;
 pub mod provider;
 pub mod receipt;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod sandbox;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod schedule;
 #[cfg(not(target_arch = "wasm32"))]

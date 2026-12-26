@@ -10,7 +10,7 @@ import {
   readdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -77,6 +77,27 @@ execFileSync("python3", [
 const original = readFileSync(old);
 execFileSync(binary, ["-migrate-from", old, "-db", file]);
 expect(original.equals(readFileSync(old))).toBe(true);
+// Browser tests exercise the VM worker protocol without requiring KVM.
+const transport = join(work, "vm-worker-fixture");
+const shellArg = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+const goose = process.env.ZENTRALE_GOOSE_BINARY;
+if (!goose) throw Error("ZENTRALE_GOOSE_BINARY is required");
+writeFileSync(
+  transport,
+  [
+    "#!/bin/sh",
+    "for command do :; done",
+    'case "$command" in',
+    '  *" sh serve "*)',
+    `    export ZENTRALE_SANDBOX=microvm ZENTRALE_GOOSE_BINARY=${shellArg(resolve(goose))}`,
+    `    exec ${shellArg(resolve(binary))} -goose-worker-v1 ;;`,
+    `  *" sh clear "*|*" sh usage "*) echo '{"bytes":0,"exists":false}' ;;`,
+    "  *) exit 1 ;;",
+    "esac",
+    "",
+  ].join("\n"),
+  { mode: 0o700 },
+);
 const requests = [];
 const routes = [];
 let catalogOffline = false;
@@ -245,6 +266,7 @@ async function start(managed = false) {
         ZENTRALE_NODE: process.execPath,
         ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
         ZENTRALE_GOOSE_BINARY: process.env.ZENTRALE_GOOSE_BINARY,
+        ZENTRALE_SSH: transport,
         ...(!managed && {
           ZENTRALE_API_KEY_FILE: key,
           ZENTRALE_MODEL: "fixture",
@@ -316,6 +338,26 @@ try {
       throw Error(args[0] + " " + res.status() + " " + data.message);
     return data;
   };
+  const installWorker = async () => {
+    const key = (await api("generateSSHKey", { compatibility: true }))
+      .generateSSHKey;
+    await api("trustHostKey", {
+      trust: "trust",
+      publicKey: "127.0.0.1 " + key.publicKey,
+    });
+    await api("saveMachine", {
+      input: {
+        id: "vm-fixture",
+        name: "VM worker fixture",
+        ownerId: "",
+        host: "127.0.0.1",
+        user: "fixture",
+        port: 22,
+        keyId: key.id,
+        sandbox: "microvm",
+      },
+    });
+  };
   expect(
     (await call("setup", {}, { Origin: "https://another.invalid" })).status(),
   ).toBe(403);
@@ -346,6 +388,22 @@ try {
     providerId: "native",
     model: "fixture",
   });
+  // With no selection or usable VM there must be no billable request.
+  expect(await api("placement")).toMatchObject({ local: false });
+  const unplaced = (
+    await api("createConversation", { target: "", network: "direct" })
+  ).createConversation.id;
+  const blocked = await call("submitInput", {
+    agentId: unplaced,
+    id: "no-guest",
+    text: "VM only",
+    mode: "steer",
+  });
+  expect(blocked.status()).toBe(400);
+  expect((await blocked.json()).message).toContain("MicroVM");
+  expect(requests).toHaveLength(0);
+  await api("deleteConversation", { id: unplaced });
+  await installWorker();
   expect((await api("modelServer")).modelServer.locked).toBe(true);
   expect((await call("saveModelServer", { disconnect: true })).ok()).toBe(
     false,
@@ -359,8 +417,14 @@ try {
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
   await draft.fill("");
-  // Select VPN before creating a conversation on the GPUI canvas.
-  await page.mouse.click(759, 313);
+  const setNetwork = async (label) => {
+    await draft.fill("/vpn");
+    await draft.press("Enter");
+    await page.locator('[name="network"]').selectOption({ label });
+    await page.locator("#apply").click();
+    await expect(page.locator("#panel")).toBeHidden();
+  };
+  await setNetwork("VPN");
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -415,28 +479,25 @@ try {
   const network = async () =>
     (await api("conversation", { id })).conversation.agent.network;
   expect(await network()).toBe("vpn");
-  const switchNetwork = async (x, mode) =>
-    expect
-      .poll(async () => {
-        if ((await network()) !== mode) await page.mouse.click(x, 31);
-        return network();
-      })
-      .toBe(mode);
-  await switchNetwork(1052, "tor");
+  const switchNetwork = async (label, mode) => {
+    await setNetwork(label);
+    await expect.poll(network).toBe(mode);
+  };
+  await switchNetwork("Tor", "tor");
   expect((await call("submitInput", protectedInput)).status()).toBe(400);
   expect(requests).toHaveLength(0);
   expect(
     (await call("setConversationVPN", { id, network: "other" })).status(),
   ).toBe(400);
   expect(await network()).toBe("tor");
-  await switchNetwork(945, "direct");
+  await switchNetwork("Kein VPN", "direct");
   expect(await requiresVpn()).toBe(false);
   expect(await network()).toBe("direct");
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
   const placement = async (id) =>
     (await api("placement", { id })).targets.map((t) => t.id);
-  expect(await placement(id)).toEqual(["personal", "shared"]);
+  expect(await placement(id)).toEqual(["vm-fixture"]);
   expect(
     (
       await call("setConversationTarget", { id, target: "machine:personal" })
@@ -445,7 +506,6 @@ try {
   expect(
     (await call("setConversationTarget", { id, target: "machine:jump" })).ok(),
   ).toBe(false);
-  await api("setConversationTarget", { id, target: "" });
   const ssh = "git@example.org:group/code.git",
     https = "https://example.org/other.git";
   const repo = (url, options = {}) =>
@@ -640,11 +700,10 @@ try {
   ).toBe(400);
   await api("setConversationPinned", { id, pinned: true });
   await api("renameAgent", { agentId: id, name: "Testlauf" });
-  await api("setConversationVPN", { id, required: true });
   expect(
-    (await call("submitInput", { ...input, id: "blocked" })).status(),
+    (await call("setConversationVPN", { id, required: true })).status(),
   ).toBe(400);
-  await api("setConversationVPN", { id, required: false });
+  expect(await requiresVpn()).toBe(false);
   expect(requests).toHaveLength(2);
   await api("submitInput", { ...input, id: "long", text: "warten" });
   await expect.poll(() => requests.length).toBe(3);
@@ -782,15 +841,14 @@ try {
     if (route.request().postDataJSON()?.query === "privateTargets")
       return route.fulfill({
         json: {
-          privateTargets: [
-            { kind: "machine", id: "fixture", name: "Testmaschine" },
-          ],
+          local: true,
+          targets: [{ kind: "machine", id: "fixture", name: "Testmaschine" }],
         },
       });
     return route.continue();
   });
   await page.routeWebSocket(
-    /\/private-chat\?network=vpn&target=machine:fixture$/,
+    /\/private-chat\?network=tor&target=machine:fixture$/,
     (ws) => {
       const send = (frame) => ws.send(JSON.stringify(frame));
       ws.onClose(() => {
@@ -864,7 +922,9 @@ try {
   await search.press("Enter");
   await page
     .getByLabel("Maschine oder Pool")
-    .selectOption({ label: "Testmaschine" });
+    .selectOption({ label: "Testmaschine · Maschine" });
+  await page.locator('[name="network"]').selectOption({ label: "Tor" });
+
   await page.getByRole("button", { name: "Öffnen", exact: true }).click();
   await expect(draft).toHaveAttribute("autocomplete", "off");
   await expect(draft).toHaveValue("");
@@ -872,6 +932,7 @@ try {
   await draft.fill("Formuliere den Satz um.");
   await draft.press("Enter");
   await expect.poll(() => frames[0]?.type).toBe("question");
+  await expect(draft).toHaveAttribute("placeholder", "Anweisung schreiben …");
   await draft.fill("Bitte kürzer.");
   await draft.press("Enter");
   await expect.poll(() => frames[1]?.type).toBe("steer");
@@ -1127,6 +1188,7 @@ try {
     "deliver_file",
     "humanize_text",
     "web_search",
+    "run_shell",
   ]);
   expect(calls[1]).toMatchObject({
     model: secondModel.modelId,
@@ -1164,6 +1226,7 @@ try {
   expect(requests.at(-1).tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
     "web_search",
+    "run_shell",
   ]);
   expect(requests.at(-2)).toEqual(requests.at(-1));
   expect(JSON.stringify(requests.slice(countTools + 5))).not.toContain(
@@ -1364,10 +1427,13 @@ try {
   expect(other.saveUser.id).toBeTruthy();
   const grant = (targets) =>
     call("setTargetGrants", { id: other.saveUser.id, targets });
-  expect((await grant(["machine:shared"])).ok()).toBe(true);
+  expect((await grant(["machine:shared", "machine:vm-fixture"])).ok()).toBe(
+    true,
+  );
   expect((await grant(["machine:personal"])).ok()).toBe(false);
   expect((await api("grants", { id: other.saveUser.id })).grants).toEqual([
     "machine:shared",
+    "machine:vm-fixture",
   ]);
   await api("setConversationShare", {
     id: "one",
@@ -1483,7 +1549,7 @@ try {
     defaults: { main: { ...secondModel, reasoningLevel: "low" } },
   });
   const personal = (await api("createConversation")).createConversation.id;
-  expect(await placement(personal)).toEqual(["shared"]);
+  expect(await placement(personal)).toEqual(["vm-fixture"]);
   expect(
     (
       await call("setConversationTarget", {
@@ -1545,21 +1611,19 @@ try {
       password,
       identity: { name: "Test", email: "test@example.test" },
     });
+    await installWorker();
     const setup = await context.newPage();
     setup.on("pageerror", (error) => errors.push(error.message));
     await setup.setViewportSize({ width: 1207, height: 712 });
     await setup.goto("/");
     await expect(setup.locator("canvas")).toBeVisible({ timeout: 30000 });
     const url = setup.locator('[name="url"]');
-    await expect
-      .poll(
-        async () => {
-          if (!(await url.isVisible())) await setup.mouse.click(731, 427);
-          return url.isVisible();
-        },
-        { timeout: 15000 },
-      )
-      .toBe(true);
+    await setup.keyboard.press("Control+k");
+    const settings = setup.locator("#palette-search");
+    await expect(settings).toBeFocused();
+    await settings.fill("Modellserver");
+    await settings.press("Enter");
+    await expect(url).toBeVisible();
     await url.fill(endpoint);
     await setup.locator('[name="model"]').fill("fixture");
     await setup.locator('[name="models"]').fill("gpt-5.3-fixture, other");

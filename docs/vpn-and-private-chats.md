@@ -13,8 +13,8 @@ you can also mount a root-owned, root-readable WireGuard profile at
 `/run/secrets/wg.conf` and set `user: "0:0"` for the entrypoint. The
 Compose capabilities allow it to configure the interface before dropping
 privileges. The profile must declare a numeric endpoint and a tunnel DNS
-server. A profile loaded this way installs routes only for sockets bound
-to `wg0`.
+server. A profile loaded this way gives `wg0` its own routing table.
+Requests bound to the tunnel and replies from its addresses use that table.
 
 Each protected VM has an isolated network adapter connected to its relay.
 Remote machines need SSH stream-local forwarding enabled for the worker
@@ -47,8 +47,7 @@ live only for that browser session. Select a machine or pool when one is
 available. For a remote machine, an SSH lease owns the workspace in
 `/dev/shm`. The worker refuses private sessions when swap is enabled.
 Standalone local workers also use `/dev/shm` when the dedicated mount is
-absent. Developer builds without a configured VM runtime can exercise
-the messaging protocol.
+absent.
 
 The selected model provider receives the inputs needed for inference.
 Provider retention and activity visible at external services are governed

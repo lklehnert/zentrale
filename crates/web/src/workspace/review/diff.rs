@@ -1,42 +1,16 @@
 //! Render unified patches as inert text, with optional line feedback.
-//! The existing highlighter is optional and cannot change the reviewed text.
 use super::*;
 use zentrale_transcript::patch::Coordinates;
-
-#[wasm_bindgen(inline_js = r#"
-export async function colors(lines,path){
-  return (await import('/diff-syntax.js')).highlight(lines,path);
-}
-"#)]
-extern "C" {
-    #[wasm_bindgen(catch)]
-    async fn colors(lines: String, path: &str) -> Result<JsValue, JsValue>;
-}
 
 pub type Comment = Rc<dyn Fn(&Value)>;
 struct Patch {
     lines: Vec<Value>,
-    highlighted: RefCell<Value>,
     comment: Option<Comment>,
-}
-
-fn color(code: &Element, tokens: &Value) {
-    let Some(tokens) = tokens.as_array() else {
-        return;
-    };
-    let joined: String = tokens.iter().map(|t| text(t, "text")).collect();
-    if code.text_content().as_deref() != Some(&joined) {
-        return;
-    }
-    code.set_text_content(None);
-    for token in tokens {
-        append(code, "span", text(token, "text")).set_class_name(text(token, "className"));
-    }
 }
 
 impl Patch {
     fn page(self: &Rc<Self>, body: &Element, start: usize) {
-        for (i, line) in self.lines.iter().enumerate().skip(start).take(80) {
+        for line in self.lines.iter().skip(start).take(80) {
             let row = append(body, "tr", "");
             row.set_class_name(text(line, "kind"));
             for (key, label) in [("oldLine", tr("Alte Zeile")), ("newLine", tr("Neue Zeile"))] {
@@ -68,7 +42,7 @@ impl Patch {
                 },
             );
             let value = text(line, "text");
-            let code = append(
+            append(
                 &append(&row, "td", ""),
                 "code",
                 if text(line, "kind") == "note" && value == "\\ No newline at end of file" {
@@ -77,8 +51,6 @@ impl Patch {
                     value
                 },
             );
-            code.set_class_name("syntax-highlight");
-            color(&code, &self.highlighted.borrow()[i]);
         }
         let next = start + 80;
         if next < self.lines.len() {
@@ -152,29 +124,5 @@ pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
         append(&header, "th", name);
     }
     let body = append(&table, "tbody", "");
-    let patch = Rc::new(Patch {
-        lines,
-        highlighted: RefCell::default(),
-        comment,
-    });
-    patch.page(&body, 0);
-    let path = path.to_string();
-    spawn_local(async move {
-        let lines = serde_json::to_string(&patch.lines).unwrap();
-        if let Ok(result) = colors(lines, &path).await
-            && body.is_connected()
-            && let Some(data) = result
-                .as_string()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        {
-            let nodes = body.query_selector_all("code").unwrap();
-            for index in 0..nodes.length() {
-                color(
-                    &nodes.get(index).unwrap().unchecked_into(),
-                    &data[index as usize],
-                );
-            }
-            patch.highlighted.replace(data);
-        }
-    });
+    Rc::new(Patch { lines, comment }).page(&body, 0);
 }

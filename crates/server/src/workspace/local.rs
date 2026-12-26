@@ -25,12 +25,12 @@ impl Drop for Directory {
 }
 
 impl Local {
-    pub fn private() -> Result<Option<Self>> {
-        let Some(cache) = cache() else {
-            // Developer builds without a configured VM runtime can exercise
-            // the private chat protocol without granting any shell tool.
-            return Ok(None);
-        };
+    pub fn configured() -> bool {
+        guest_cache().is_some()
+    }
+
+    pub fn private() -> Result<Self> {
+        let cache = guest_cache().ok_or(VM_REQUIRED)?;
         let dedicated = PathBuf::from("/zentrale-private");
         let root = if dedicated.is_dir() {
             dedicated
@@ -46,18 +46,18 @@ impl Local {
             .mode(0o700)
             .create(&path)
             .map_err(|_| PRIVATE)?;
-        Ok(Some(Self {
+        Ok(Self {
             scope,
             cache,
             ram: Some(Arc::new(Directory(path))),
             chat: None,
-        }))
+        })
     }
 
     pub fn regular(agent: &str, owner: &str) -> Option<Self> {
         Some(Self {
             scope: accounts::digest(agent),
-            cache: cache()?,
+            cache: guest_cache()?,
             ram: None,
             chat: Some((agent.into(), owner.into())),
         })
@@ -127,6 +127,19 @@ impl Local {
         let answer = transport::run(command, &[], 1024, MISSING).await?;
         serde_json::from_slice(&answer).map_err(|_| MISSING.into())
     }
+}
+
+fn guest_cache() -> Option<PathBuf> {
+    let path = cache()?;
+    if std::env::consts::ARCH != "x86_64" || !std::path::Path::new(SCRIPT).is_file() {
+        return None;
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+        .ok()?;
+    Some(path)
 }
 
 fn cache() -> Option<PathBuf> {

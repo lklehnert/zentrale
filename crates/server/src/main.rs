@@ -2,6 +2,7 @@
 mod accounts;
 mod budget;
 mod chat;
+mod container;
 mod editor;
 mod endpoint;
 mod files;
@@ -527,7 +528,6 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
             | "/app"
             | "/terminal.js"
             | "/office-runtime.js"
-            | "/diff-syntax.js"
     ) && ![
         "/app/",
         "/icons/",
@@ -624,10 +624,11 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
 }
 
 fn main() -> database::Result<()> {
-    if env::args().nth(1).as_deref() == Some("-git-ssh") {
-        return goose::git_ssh();
+    match env::args().nth(1).as_deref() {
+        Some("-git-ssh") => goose::git_ssh(),
+        Some("-container") => container::start(),
+        _ => serve(),
     }
-    serve()
 }
 
 #[tokio::main]

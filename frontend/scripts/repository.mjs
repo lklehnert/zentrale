@@ -36,10 +36,12 @@ try {
   await command("/machine");
   const target = page.locator('[name="target"]');
   await expect(target.locator("option:checked")).toHaveText("Pool · Pool");
-  await target.selectOption({ index: 0 });
+  await target.selectOption({ label: "Worker · Maschine" });
   await page.locator("#apply").click();
   await command("/machine");
-  await expect(target.locator("option:checked")).toHaveText("Zentrale-Server");
+  await expect(target.locator("option:checked")).toHaveText(
+    "Worker · Maschine",
+  );
   await target.selectOption({ label: "Pool · Pool" });
   await page.locator("#apply").click();
   await expect(target).toBeHidden();
@@ -189,6 +191,22 @@ try {
   await expect(page.locator("#heading")).toHaveText("Push abgeschlossen.", {
     timeout: 15000,
   });
+  await page.keyboard.press("Escape");
+  await command("/new");
+  await expect(
+    target.locator("option", { hasText: "Pool · Pool" }),
+  ).toHaveCount(1);
+  await target.selectOption({ label: "Pool · Pool" });
+  await page.getByRole("button", { name: "Unterhaltung starten" }).click();
+  await expect.poll(() => page.url().split("/").at(-1)).not.toBe(chat);
+  const created = page.url().split("/").at(-1);
+  expect((await api("placement", { id: created })).agent.preferredTarget).toBe(
+    "pool:pool",
+  );
+  expect(
+    (await api("setConversationTarget", { id: created, target: "" }))
+      .setConversationTarget,
+  ).toBeTruthy();
   expect(errors).toEqual([]);
 } finally {
   await browser.close();

@@ -1,6 +1,7 @@
 """Loopback integration with disposable OpenSSH identities and a real Git tree."""
 import base64
 import contextlib
+import hashlib
 import http.cookiejar
 import http.server
 import json
@@ -312,7 +313,7 @@ esac
                 self.api("deleteResource",kind="machine",id="gateway")
             self.api("savePool", input=dict(ownerId="initial-admin", id="pool", name="Pool", memberIds=["worker"]))
             self.assertEqual(
-                [(target["kind"], target["id"]) for target in self.api("privateTargets")["privateTargets"]],
+                [(target["kind"], target["id"]) for target in self.api("privateTargets")["targets"]],
                 [("pool", "pool"), ("machine", "worker")],
             )
             checked = self.api("testPool", id="pool")["testPool"]["machines"][0]
@@ -325,6 +326,24 @@ esac
             self.assertTrue(result["remote"])
             self.assertIn("README.md", inspect("search", query="committed")["content"])
             self.assertEqual(inspect("search", query="'; echo injected; #")["content"], "")
+            # Add an unavailable member in the slot a fresh hash would choose.
+            # The existing chat must still read from its original worker.
+            spare = port()
+            self.api("saveMachine", input=dict(machine, id="spare", name="Spare", port=spare))
+            self.api("trustHostKey", personal=True, trust="trust",
+                     publicKey=f"[{HOST}]:{spare} " + (root / "host.pub").read_text().strip())
+            order = ["spare", "worker"]
+            if int(hashlib.sha256(chat.encode()).hexdigest()[:8], 16) % 2:
+                order.reverse()
+            def pool_members(members):
+                return self.api("savePool", input=dict(ownerId="initial-admin", id="pool",
+                                                       name="Pool", memberIds=members))
+            pool_members(order)
+            with self.assertRaises(ValueError):
+                pool_members(["spare"])
+            self.assertTrue(inspect("read", path="README.md")["remote"])
+            pool_members(["worker"])
+            self.api("deleteResource", kind="machine", id="spare")
             self.assertFalse(marker.exists())
             self.api("setConversationTarget", id=chat, target="pool:pool", remoteGoose=True)
             with self.assertRaises(ValueError):

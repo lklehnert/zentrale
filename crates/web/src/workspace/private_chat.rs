@@ -296,43 +296,49 @@ impl Workspace {
             return;
         }
         let notify = self.web.notify.clone().unwrap();
+        let initial = if self.current_network() == Network::Tor {
+            "tor"
+        } else {
+            "vpn"
+        };
         forms::load("privateTargets", json!({}), move |data| {
-            let targets = forms::rows(&data, "privateTargets");
-            if targets.is_empty() {
-                notify(Event::PrivatePlacement(String::new()));
-                return;
+            let places = create::locations(&data);
+            if places.is_empty() {
+                return actions::inspect(tr("Privater Chat"), tr(create::NO_MACHINE));
             }
-            let options = std::iter::once((tr("Zentrale").into(), json!(""))).chain(
-                targets.iter().map(|target| {
-                    let id = format!(
-                        "{}:{}",
-                        forms::text(target, "kind"),
-                        forms::text(target, "id")
-                    );
-                    (forms::text(target, "name").to_owned(), json!(id))
-                }),
-            );
-            Form::new(tr("Privater Chat"), tr("Öffnen"), "", json!({})).choose(
-                tr("Maschine oder Pool"),
-                options,
-                move |target| {
-                    notify(Event::PrivatePlacement(
-                        target.as_str().unwrap_or_default().into(),
-                    ))
-                },
-            );
+            let mut args = json!({});
+            if let [(_, value)] = places.as_slice() {
+                args["target"] = value.clone();
+            }
+            let mut form = Form::new(tr("Privater Chat"), tr("Öffnen"), "", args)
+                .note(tr("Dieser Chat wird beim Schließen gelöscht."))
+                .select(
+                    "network",
+                    tr("Verbindung"),
+                    [("VPN".into(), json!("vpn")), ("Tor".into(), json!("tor"))],
+                    &json!(initial),
+                );
+            if places.len() > 1 {
+                form = form.select("target", tr("Maschine oder Pool"), places, &Value::Null);
+            }
+            form.show(move |args| {
+                let mode = if args["network"] == "tor" {
+                    Network::Tor
+                } else {
+                    Network::Vpn
+                };
+                notify(Event::PrivatePlacement(
+                    forms::text(&args, "target").into(),
+                    mode,
+                ));
+            });
         });
     }
 
-    pub(super) fn open_private(&mut self, target: &str) {
+    pub(super) fn open_private(&mut self, target: &str, network: Network) {
         if self.pending.is_some() || self.private.is_some() {
             return;
         }
-        let network = if self.current_network() == Network::Tor {
-            Network::Tor
-        } else {
-            Network::Vpn
-        };
         match PrivateChat::open(self.web.notify.clone().unwrap(), network, target) {
             Ok(session) => {
                 self.close_side();
@@ -401,6 +407,7 @@ impl Workspace {
                     "swap" => tr("Private Chats benötigen einen Server ohne Auslagerungsspeicher."),
                     "tor" => tr("Tor erfordert einen kompatiblen HTTPS-Modellserver."),
                     "vpn" => tr("Private Chats benötigen eine aktive VPN-Verbindung."),
+                    "vm" => tr("Für diese Unterhaltung ist keine MicroVM verfügbar."),
                     "placement" => {
                         tr("Die gewählte Maschine stellt keinen privaten Arbeitsspeicher bereit.")
                     }

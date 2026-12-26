@@ -24,9 +24,11 @@ pub enum Event {
     Command(String),
     Palette,
     HomeModel(Value),
+    HomeNetwork(zentrale_engine::network::Network),
+    NewChat(String, Value, Option<String>),
     Appearance,
     QuickAction(String),
-    PrivatePlacement(String),
+    PrivatePlacement(String, zentrale_engine::network::Network),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),
@@ -485,11 +487,6 @@ impl Browser {
                 .or_else(|| self.composer.borrow().read())
                 .unwrap_or_default();
             input.set_value(&draft);
-            input.set_placeholder(if owner.starts_with("answer/") {
-                "Eigene Antwort …"
-            } else {
-                label("Nachricht schreiben …")
-            });
             let private = owner.starts_with("private/");
             if crate::conversation::valid_id(owner) {
                 let _ = input.set_attribute("data-conversation", owner);
@@ -512,10 +509,16 @@ impl Browser {
         let _ = style.set_property("width", &format!("calc(100% - {}px)", left + right));
     }
 
-    pub fn position_draft(&self, bottom: f32) {
-        let _ = input()
-            .style()
-            .set_property("bottom", &format!("{bottom}px"));
+    pub fn position_draft(&self, bottom: f32, steering: bool) {
+        let draft = input();
+        let _ = draft.style().set_property("bottom", &format!("{bottom}px"));
+        draft.set_placeholder(if self.active.starts_with("answer/") {
+            label("Eigene Antwort …")
+        } else if steering {
+            label("Anweisung schreiben …")
+        } else {
+            label("Nachricht schreiben …")
+        });
     }
 
     pub fn draft(&self) -> (&str, String) {
