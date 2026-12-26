@@ -87,8 +87,12 @@
 :is(#panel, #terminal) footer {
   display: flex;
   justify-content: flex-end;
+  overflow-wrap: normal;
   gap: 10px;
   margin-top: 22px;
+}
+@media (max-width: 440px) {
+  #panel #fields > footer { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 :is(#panel, #terminal) button:not(:where(.code-editor *)) {
   cursor: pointer;

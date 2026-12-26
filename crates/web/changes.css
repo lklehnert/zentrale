@@ -127,3 +127,7 @@ dialog#panel .review { max-height:none; height:100%; display:flex; flex-directio
 .git-review .metadata { font-weight: 600; }
 .git-review summary { cursor: pointer; margin-bottom: 6px; }
 .git-review .patch { overflow: auto; max-height: 35dvh; white-space: pre; }
+@media (max-width: 440px) {
+  .file-diff td:not(:last-child) { width: auto; padding: 0 .25rem; }
+  .file-diff tr.metadata td:last-child { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 54vw; }
+}

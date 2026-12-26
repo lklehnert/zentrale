@@ -60,6 +60,13 @@ try {
   await expect(review.locator(".removed")).toContainText(
     "only committed contents",
   );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("#dismiss")).toBeVisible();
+  expect(
+    await page
+      .locator("#panel")
+      .evaluate((p) => p.scrollWidth <= p.clientWidth),
+  ).toBe(true);
   await review.locator("summary").click();
   await expect(review.locator("pre.patch")).toContainText("+proposed change");
   await page.locator('[name="message"]').fill("Reviewed");
