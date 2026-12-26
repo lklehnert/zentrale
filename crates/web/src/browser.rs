@@ -25,6 +25,7 @@ pub enum Event {
     DraftChanged,
     Submit(bool),
     Command(String),
+    CancelCommand,
     Palette,
     HomeModel(Value),
     QuickAction(String),
@@ -336,6 +337,9 @@ impl Browser {
             if e.key() == "Enter" && !e.shift_key() {
                 e.prevent_default();
                 keys(Event::Submit(e.ctrl_key() || e.meta_key()));
+            } else if e.key() == "Escape" && slash_prefix(&input().value()).is_some() {
+                e.prevent_default();
+                keys(Event::CancelCommand);
             } else if matches!(e.key().as_str(), "ArrowUp" | "ArrowDown") {
                 keys(Event::DraftArrow(e));
             }

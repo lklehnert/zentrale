@@ -44,6 +44,36 @@
   overscroll-behavior: contain;
   padding: 3px;
 }
+#panel select[data-picker][hidden] { display: none; }
+#panel[data-inline] .command-options {
+  position: relative;
+  max-height: min(190px, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#panel[data-inline] .command-options > [role="option"] {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  text-align: start;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+#panel[data-inline] .command-options > [aria-selected="true"] {
+  background: var(--panel-selected);
+  border-color: var(--panel-accent-edge);
+}
+#panel[data-inline] .command-options > p {
+  margin: 0;
+  padding: 7px 9px;
+  color: var(--muted);
+}
 #panel #controls {
   display: flow-root;
   min-width: 0;

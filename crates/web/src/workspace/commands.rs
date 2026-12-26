@@ -229,10 +229,14 @@ impl Workspace {
                 .note(tr(
                     "Der Suchdienst erhält die Suchbegriffe über die Verbindung des Chats.",
                 ))
-                .check(
+                .select(
                     "enabled",
                     tr("Websuche in diesem Chat erlauben"),
-                    chat.session.search == "on",
+                    [
+                        (tr("Deaktiviert").into(), json!(false)),
+                        (tr("Aktiviert").into(), json!(true)),
+                    ],
+                    &json!(chat.session.search == "on"),
                 )
                 .show(move |args| send(json!({"type":"search","enabled":args["enabled"] == true})));
         }
@@ -370,6 +374,7 @@ impl Workspace {
     }
 
     pub(super) fn quick_action(&mut self, key: &str) {
+        forms::dismiss_command();
         self.actions_open = false;
         if key.starts_with("#/") {
             self.select_chat(key);
@@ -381,7 +386,11 @@ impl Workspace {
             self.menu = false;
             self.settings_open = false;
             self.error = None;
-            run(self)
+            if key.starts_with('/') {
+                forms::command(|| run(self));
+            } else {
+                run(self);
+            }
         }
     }
 
@@ -483,7 +492,7 @@ impl Workspace {
             let owner = owner.to_owned();
             self.web.clear(&owner, &draft);
             self.command.clear();
-            self.open_side(question.to_owned());
+            forms::command(|| self.open_side(question.to_owned()));
             return true;
         }
         if self.command.prefix.is_empty() {
@@ -518,7 +527,7 @@ impl Workspace {
         self.web.clear(&target, &text);
         self.command.clear();
         self.error = None;
-        run(self);
+        forms::command(|| run(self));
     }
 
     fn machine_choice(&mut self) {
@@ -569,7 +578,7 @@ impl Workspace {
 
     fn identity_key(&mut self) {
         if let Some(chat) = &self.private {
-            chat.control()(json!({"type":"ssh"}));
+            (chat.keys())(false);
             return;
         }
         let Some(agent) = &self.chat.agent else {

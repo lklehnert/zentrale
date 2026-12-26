@@ -333,7 +333,10 @@ impl Workspace {
                 d.gap_1()
                     .px_2()
                     .h(px(48.))
-                    .child(icon_button(Glyph::PanelLeft, cx, |w| w.menu = !w.menu))
+                    .child(icon_button(Glyph::PanelLeft, cx, |w| {
+                        forms::dismiss_command();
+                        w.menu = !w.menu;
+                    }))
             })
             .when(!narrow, |d| d.gap_3().px_4().h(px(64.)))
             .child(
@@ -502,11 +505,13 @@ impl Workspace {
             label.push('…');
         }
         action(label, Glyph::Layers, cx, move |this| {
-            if home {
-                this.choose_home_model();
-            } else {
-                this.model("main");
-            }
+            forms::command(|| {
+                if home {
+                    this.choose_home_model();
+                } else {
+                    this.model("main");
+                }
+            })
         })
         .tooltip(title.to_owned())
         .accessibility_label(format!("{} · {title}", tr("Modell wählen")))

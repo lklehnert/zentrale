@@ -513,6 +513,10 @@ try {
   await expect(commandSelection).toBeEmpty();
   await expect(page.locator("#panel")).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
+  await draft.fill("/");
+  await draft.press("Escape");
+  await expect(draft).toHaveValue("");
+  await expect(commandSelection).toBeEmpty();
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -615,22 +619,35 @@ try {
   await page.goto("/#/chats");
   await expect(draft).not.toHaveAttribute("data-conversation", /.+/);
   await command("/side");
-  const sidePicker = page.getByRole("dialog", {
+  const sidePicker = page.getByRole("region", {
     name: "Nebenfrage zum Verlauf",
   });
-  await expect(sidePicker.locator("select option")).toHaveCount(1);
-  await sidePicker.getByRole("button", { name: "Öffnen" }).click();
+  const sideChoice = sidePicker.getByRole("combobox");
+  await expect(sideChoice).toBeFocused();
+  await expect(sidePicker.getByRole("option")).toHaveCount(1);
+  await sideChoice.press("Enter");
   await expect(page).toHaveURL(new RegExp("/" + id + "$"));
   const sideDraft = page.locator("#side-draft");
   await expect(sideDraft).toBeVisible();
   await sideDraft.press("Escape");
   await expect(sideDraft).toBeHidden();
 
-  const effort = page.locator('[name="choice.reasoningLevel"]');
+  const effort = page.getByRole("combobox", { name: "Stufe", exact: true });
   await command("/thinking");
-  await expect(effort).toBeVisible();
-  await effort.selectOption({ label: "high" });
-  await page.locator("#apply").click();
+  await expect(effort).toBeFocused();
+  await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
+  const activeOption = page.locator(
+    '#panel [role="option"][aria-selected="true"]',
+  );
+  await expect(activeOption).toHaveText("Provider-Standard");
+  await effort.fill("high");
+  await expect(activeOption).toHaveText("high");
+  await effort.press("ArrowDown");
+  await expect(activeOption).toHaveText("xhigh");
+  await effort.press("ArrowUp");
+  await expect(activeOption).toHaveText("high");
+  await effort.press("Enter");
+  await expect(draft).toBeFocused();
   const modelSettings = async () =>
     (await api("conversationModels", { id })).conversationModels.main;
   await expect.poll(modelSettings).toMatchObject({
@@ -652,18 +669,28 @@ try {
   ).toBe(400);
   await command("/model");
   await expect(
-    page.getByRole("dialog", { name: "Modelle der Unterhaltung" }),
+    page.getByRole("region", { name: "Modelle der Unterhaltung" }),
   ).toBeVisible();
   await expect(effort).toHaveCount(0);
-  await page.locator("#apply").click();
+  await page
+    .getByRole("combobox", { name: "Modell", exact: true })
+    .press("Enter");
   await expect(page.locator("#panel")).toBeHidden();
   await expect(effort).toHaveCount(0);
   await expect
     .poll(modelSettings)
     .toMatchObject({ modelId: "fixture", reasoningLevel: "high" });
   await command("/thinking");
-  await effort.selectOption({ label: "Provider-Standard" });
-  await page.locator("#apply").click();
+  await effort.fill("kein passender Eintrag");
+  await expect(page.getByRole("listbox")).toContainText("Keine Treffer");
+  await effort.press("Enter");
+  await expect(effort).toBeVisible();
+  await effort.press("Escape");
+  await expect(draft).toBeFocused();
+  expect((await modelSettings()).reasoningLevel).toBe("high");
+  await command("/thinking");
+  await effort.fill("Provider-Standard");
+  await effort.press("Enter");
   await expect.poll(modelSettings).toMatchObject({ reasoningLevel: "default" });
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
@@ -702,6 +729,60 @@ try {
   await repo(https, { remove: true });
   expect(await sources()).toEqual([{ url: ssh, readOnly: false }]);
   await repo(ssh, { remove: true });
+  const gitCatalog = async (route) => {
+    const { query, variables } = route.request().postDataJSON() ?? {};
+    if (query === "gitConnections") {
+      await route.fulfill({
+        json: {
+          gitConnections: [
+            {
+              id: "fixture",
+              kind: "github",
+              userName: "fixture",
+              connected: true,
+            },
+          ],
+        },
+      });
+    } else if (query === "gitRepositories") {
+      await route.fulfill({
+        json: {
+          gitRepositories: {
+            items: ["example/keyboard", "example/other"]
+              .filter((name) => name.includes(variables.search))
+              .map((name) => ({
+                id: name,
+                fullName: name,
+                sshUrl: "git@github.com:" + name + ".git",
+              })),
+          },
+        },
+      });
+    } else {
+      await route.continue();
+    }
+  };
+  await page.route("**/api", gitCatalog);
+  await command("/add-repo");
+  await page.getByRole("button", { name: "Git-Konto durchsuchen" }).click();
+  await page
+    .getByRole("combobox", { name: "Konto", exact: true })
+    .press("Enter");
+  const repositorySearch = page.getByRole("combobox", {
+    name: "Repositories suchen",
+  });
+  await expect(repositorySearch).toBeFocused();
+  await expect(page.getByRole("option")).toHaveCount(2);
+  await repositorySearch.fill("keyboard");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(activeOption).toContainText("example/keyboard");
+  await repositorySearch.press("Enter");
+  await expect(
+    page.getByRole("region", { name: "Git-Quelle hinzufügen" }),
+  ).toContainText("git@github.com:example/keyboard.git");
+  await page.keyboard.press("Escape");
+  await page.unroute("**/api", gitCatalog);
+  expect(await sources()).toEqual([]);
   const primary = await keys(id);
   expect(primary.publicKey).toMatch(/^ssh-mldsa44-ed25519 [A-Za-z0-9+/=]+$/);
   expect(primary.compatiblePublicKey).toBe("");
@@ -1145,6 +1226,14 @@ try {
         send({ type: "placement", error: null });
         return;
       }
+      if (frame.type === "ssh") {
+        send({
+          type: "ssh",
+          accepted: !frame.compatible,
+          key: frame.compatible ? "" : "ssh-ed25519 fixture-public-key",
+        });
+        return;
+      }
       send({ type: "accepted", id: frame.id });
       if (frame.file) {
         send({ type: "done", text: "Anhang empfangen." });
@@ -1211,10 +1300,12 @@ try {
   await draft.fill("/we");
   await expect(commandSelection).toHaveText(/^\/web /);
   await draft.press("Enter");
-  await page
-    .getByRole("checkbox", { name: "Websuche in diesem Chat erlauben" })
-    .check();
-  await page.getByRole("button", { name: "Übernehmen" }).click();
+  const searchChoice = page.getByRole("combobox", {
+    name: "Websuche in diesem Chat erlauben",
+  });
+  await expect(searchChoice).toBeFocused();
+  await searchChoice.press("ArrowDown");
+  await searchChoice.press("Enter");
   await expect.poll(() => frames[2]).toEqual({ type: "search", enabled: true });
   await draft.fill("/activity");
   await draft.press("Enter");
@@ -1227,16 +1318,32 @@ try {
   privateTargetAvailable = true;
   await draft.fill("/machine");
   await draft.press("Enter");
-  await page
-    .getByLabel("Maschine oder Pool")
-    .selectOption({ label: "Testmaschine · Maschine" });
-  await page.getByRole("button", { name: "Speichern" }).click();
+  const privateMachine = page.getByRole("combobox", {
+    name: "Maschine oder Pool",
+  });
+  await privateMachine.fill("Testmaschine");
+  await privateMachine.press("Enter");
   await expect
     .poll(() => frames.at(-1))
     .toEqual({ type: "placement", target: "machine:fixture" });
   await expect(transcript).toContainText(
     "Privates Testmodell. Wir treffen uns morgen.",
   );
+  await draft.fill("/ssh");
+  await draft.press("Enter");
+  const identity = page.getByRole("region", {
+    name: "SSH-Schlüssel dieser Unterhaltung",
+  });
+  await expect(identity.getByRole("textbox")).toHaveValue(
+    "ssh-ed25519 fixture-public-key",
+  );
+  await identity.getByRole("checkbox", { name: /ECDSA/ }).check();
+  await identity.getByRole("button", { name: "Fertig" }).click();
+  await expect(
+    page.getByRole("region", { name: "SSH-Schlüssel", exact: true }),
+  ).toContainText("SSH-Schlüssel nicht verfügbar.");
+  await page.keyboard.press("Escape");
+  await expect(draft).toBeFocused();
   await draft.fill("/terminal");
   await draft.press("Enter");
   const shell = page.locator("#terminal");
@@ -2279,13 +2386,12 @@ try {
     await expect(modelDraft).toHaveAttribute("data-conversation", local);
     await modelDraft.fill("/model");
     await modelDraft.press("Enter");
-    const modelSource = modelPage.locator('select[name="source"]');
-    await modelSource.selectOption({
-      label: await modelSource
-        .locator("option", { hasText: "Second" })
-        .innerText(),
+    const modelSource = modelPage.getByRole("combobox", {
+      name: "Modell",
+      exact: true,
     });
-    await modelPage.locator("#apply").click();
+    await modelSource.fill("Second");
+    await modelSource.press("Enter");
     const confirmModel = modelPage.getByRole("button", {
       name: "Anbieter wechseln",
     });
@@ -2781,12 +2887,12 @@ try {
     await expect(ownerDraft).toBeVisible();
     await ownerDraft.fill("/thinking");
     await ownerDraft.press("Enter");
-    const ownerEffort = conversationPage.locator(
-      '[name="choice.reasoningLevel"]',
-    );
-    await expect(ownerEffort).toBeVisible();
-    await ownerEffort.selectOption({ label: "low" });
-    await conversationPage.locator("#apply").click();
+    const ownerEffort = conversationPage.getByRole("combobox", {
+      name: "Stufe",
+      exact: true,
+    });
+    await ownerEffort.fill("low");
+    await ownerEffort.press("Enter");
     await expect(ownerEffort).toHaveCount(0);
     const ownerDirectory = async () =>
       (await ownerApi("conversationDirectory")).conversationDirectory

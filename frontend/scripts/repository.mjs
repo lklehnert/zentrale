@@ -35,16 +35,17 @@ try {
     await draft.press("Enter");
   };
   await command("/machine");
-  const target = page.locator('[name="target"]');
-  await expect(target.locator("option:checked")).toHaveText("Pool · Pool");
-  await target.selectOption({ label: "Worker · Maschine" });
-  await page.locator("#apply").click();
+  const target = page.getByRole("combobox", { name: "Maschine oder Pool" });
+  const active = page.locator('#panel [role="option"][aria-selected="true"]');
+  await expect(target).toBeFocused();
+  await expect(active).toHaveText("Pool · Pool");
+  await target.fill("Worker");
+  await target.press("Enter");
   await command("/machine");
-  await expect(target.locator("option:checked")).toHaveText(
-    "Worker · Maschine",
-  );
-  await target.selectOption({ label: "Pool · Pool" });
-  await page.locator("#apply").click();
+  await expect(target).toBeFocused();
+  await expect(active).toHaveText("Worker · Maschine");
+  await target.fill("Pool");
+  await target.press("Enter");
   await expect(target).toBeHidden();
   const terminal = "/terminal/chat/" + chat;
   const rejected = await ctx.request.post(terminal, {
@@ -150,11 +151,15 @@ try {
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await command("/new");
-  await expect(
-    target.locator("option", { hasText: "Pool · Pool" }),
-  ).toHaveCount(1);
-  await target.selectOption({ label: "Pool · Pool" });
-  await page.getByRole("button", { name: "Unterhaltung starten" }).click();
+  await expect(target).toBeFocused();
+  await target.fill("Pool");
+  await target.press("Enter");
+  const network = page.getByRole("combobox", { name: "Verbindung" });
+  await expect(network).toBeFocused();
+  await network.press("Enter");
+  const model = page.getByRole("combobox", { name: "Modell", exact: true });
+  await expect(model).toBeFocused();
+  await model.press("Enter");
   await expect.poll(() => page.url().split("/").at(-1)).not.toBe(chat);
   const created = page.url().split("/").at(-1);
   expect((await api("placement", { id: created })).agent.preferredTarget).toBe(

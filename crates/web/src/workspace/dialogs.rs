@@ -26,11 +26,13 @@ pub(super) fn install(window: &Window, cx: &App) {
         if e.key() == "Escape"
             && !e.is_composing()
             && !e.default_prevented()
-            && (root.has_attribute(OPEN) || forms::is_open())
+            && (root.has_attribute(OPEN) || forms::is_open() || forms::inline())
         {
             e.prevent_default();
             if forms::is_open() {
                 forms::cancel();
+            } else if forms::inline() {
+                forms::abandon();
             } else {
                 in_window(|window, cx| window.dispatch_action(Box::new(Cancel), cx));
             }
@@ -86,6 +88,9 @@ pub(super) fn dismiss() {
 }
 
 pub(super) fn notice(title: &str, message: &str) {
+    if forms::inline() {
+        return super::actions::inspect(title, message);
+    }
     let (title, message) = (title.to_owned(), message.to_owned());
     let scope = forms::generation();
     in_window(move |window, cx| {

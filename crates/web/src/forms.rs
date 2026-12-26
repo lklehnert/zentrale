@@ -3,7 +3,10 @@ use crate::browser::{label, post, window};
 pub mod account;
 mod guide;
 mod kit;
+mod picker;
 pub use guide::focus;
+pub(crate) use kit::inline_view;
+pub(crate) use picker::{attach as attach_picker, refresh as refresh_picker};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -37,7 +40,57 @@ pub(crate) fn cancel() {
 
 fn show() {
     panel().set_hidden(false);
-    kit::show();
+    if inline() {
+        let _ = panel().remove_attribute("data-positioned");
+        kit::refresh();
+    } else {
+        kit::show();
+    }
+}
+
+pub(crate) fn inline() -> bool {
+    panel().has_attribute("data-inline")
+}
+
+pub(crate) fn loading() -> bool {
+    panel().has_attribute("data-loading")
+}
+
+pub(crate) fn command(run: impl FnOnce()) {
+    if !inline() && (is_open() || loading()) {
+        abandon();
+    }
+    set_inline(true);
+    run();
+    if !is_open() && !loading() {
+        set_inline(false);
+    }
+}
+
+pub(crate) fn dismiss_command() {
+    if inline() {
+        abandon();
+    }
+}
+
+fn set_inline(inline: bool) {
+    let panel = panel();
+    let _ = panel.toggle_attribute_with_force("data-inline", inline);
+    if inline {
+        let _ = panel.set_attribute("role", "region");
+        let _ = panel.remove_attribute("aria-modal");
+    } else {
+        let _ = panel.set_attribute("role", "dialog");
+        let _ = panel.set_attribute("aria-modal", "true");
+    }
+}
+
+fn follow(inline: bool, run: impl FnOnce()) {
+    if inline {
+        command(run);
+    } else {
+        run();
+    }
 }
 
 pub(crate) fn copy(row: &Element, title: &str, text: &str) {
@@ -96,10 +149,14 @@ pub fn close() {
     crate::watch::close();
     DISMISSED.set(DISMISSED.get().wrapping_add(1));
     let _ = panel().remove_attribute("data-loading");
-    let was_open = is_open();
+    let (was_open, was_inline) = (is_open(), inline());
     panel().set_hidden(true);
+    set_inline(false);
     let _ = panel().remove_attribute("data-positioned");
     kit::hide();
+    if was_inline {
+        kit::return_to_composer();
+    }
     panel().set_oncancel(None);
     for id in ["dismiss", "close-panel", "previous"] {
         element(id)
@@ -137,6 +194,7 @@ pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
     let nested = host.has_attribute("data-parent");
     let trigger = host.owner_document().and_then(|d| d.active_element());
     let saved = host.get_attribute("data-result").unwrap_or_default();
+    let inline = inline();
     parent.remove();
     host.set_attribute("data-parent", "").unwrap();
     mount();
@@ -157,6 +215,7 @@ pub fn child(open: impl FnOnce(), resume: impl Fn(String) + 'static) {
         set_result(if result == "saved" { "saved" } else { &saved });
         host.set_text_content(None);
         host.append_child(&parent).unwrap();
+        set_inline(inline);
         show();
         if let Some(trigger) = &trigger {
             kit::focus_on_layout(trigger.clone().unchecked_into());
@@ -253,8 +312,9 @@ impl Form {
 
     pub fn secondary(self, label: &str, action: impl Fn() + 'static) -> Self {
         Self::button(&self.controls, label, move || {
+            let inline = inline();
             close();
-            action()
+            follow(inline, &action);
         });
         self
     }
@@ -411,6 +471,21 @@ impl Form {
         options: impl IntoIterator<Item = (&'static str, &'static str, Value)>,
         current: &Value,
     ) -> Self {
+        if inline() {
+            return self.select(
+                name,
+                legend,
+                options.into_iter().map(|(caption, detail, value)| {
+                    let caption = if detail.is_empty() {
+                        caption.to_owned()
+                    } else {
+                        format!("{caption} · {detail}")
+                    };
+                    (caption, value)
+                }),
+                current,
+            );
+        }
         let group = append(&self.controls, "fieldset", "");
         group.set_class_name("panel-choices");
         if !legend.is_empty() {
@@ -483,6 +558,9 @@ impl Form {
     // list could otherwise submit a different account with a similar name.
     pub fn searchable(self, name: &str, caption: &str) -> Self {
         use web_sys::{HtmlInputElement, HtmlSelectElement, KeyboardEvent};
+        if inline() {
+            return self;
+        }
         let select: HtmlSelectElement = self.control(name);
         let control = select.parent_node().unwrap();
         let row = append(&self.controls, "label", caption);
@@ -639,6 +717,9 @@ impl Form {
         submit_request: impl Fn(Value, String) -> F + 'static,
         done: impl Fn(Value) + 'static,
     ) {
+        if inline() {
+            picker::prepare(&element("controls"));
+        }
         let login = window()
             .document()
             .unwrap()
@@ -747,8 +828,9 @@ impl Form {
                         if mutation {
                             set_result("saved");
                         }
+                        let inline = inline();
                         close();
-                        done(data)
+                        follow(inline, || done(data));
                     }
                     Err(error) => {
                         element("problem").set_text_content(Some(&error));
@@ -844,7 +926,7 @@ pub fn load_result(
             return;
         }
         let _ = panel().remove_attribute("data-loading");
-        open(result);
+        follow(inline(), || open(result));
     })
 }
 

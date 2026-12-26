@@ -100,6 +100,15 @@ impl Workspace {
             }
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command.set(&prefix),
+            Event::CancelCommand => {
+                let (owner, draft) = self.web.draft();
+                if crate::composer::slash_prefix(&draft).is_some() {
+                    let owner = owner.to_owned();
+                    self.web.clear(&owner, &draft);
+                    self.command.clear();
+                    self.error = None;
+                }
+            }
             Event::DraftChanged => {}
             Event::HomeModel(model) => self.home_model = model,
             Event::Palette => self.directory(),
@@ -388,6 +397,9 @@ impl Workspace {
     }
 
     fn compose(&mut self, queue: bool) {
+        if forms::inline() {
+            return;
+        }
         if self.run_command() {
             return;
         }
@@ -470,6 +482,7 @@ impl Workspace {
     }
 
     fn account(&mut self) {
+        forms::dismiss_command();
         self.end_private();
         let user = self.account["username"].as_str().unwrap_or("").to_owned();
         Form::new(&user, tr("Abmelden"), "logout", json!({}))
@@ -592,6 +605,7 @@ impl Workspace {
     }
 
     fn select_chat(&mut self, path: &str) {
+        forms::dismiss_command();
         self.menu = false;
         self.settings_open = false;
         self.end_private();
@@ -686,6 +700,7 @@ impl Workspace {
             .border_color(color(LINE))
             .child(
                 nav(tr("Einstellungen"), Glyph::Settings, cx, |this| {
+                    forms::dismiss_command();
                     this.menu = false;
                     this.settings_open = !this.settings_open;
                 })
@@ -769,7 +784,8 @@ impl Render for Workspace {
             (home || writable) && private.is_none() && self.index.start["connected"] == false;
         let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
         let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
-        let editor_visible = show_editor && !self.actions_open && !modal_open;
+        let inline = forms::inline();
+        let editor_visible = show_editor && !self.actions_open && !modal_open && !inline;
         let editor_locked = private.is_some_and(|p| p.locked()) || (home && self.pending.is_some());
         let target = reply.map(|q| format!("answer/{}", q.id));
         let editor_owner = if home {
@@ -796,7 +812,7 @@ impl Render for Workspace {
             && !self.outbox.items().iter().any(|item| item.agent_id == id)
             && self.live.visible(chat).is_none();
         let intro = (home || writable || private.is_some()) && empty;
-        let bottom = if intro && commands.is_none() && self.error.is_none() {
+        let bottom = if intro && !inline && commands.is_none() && self.error.is_none() {
             (f32::from(window.viewport_size().height) * 0.32 - 40.).max(20.)
         } else if narrow {
             12.
@@ -1121,7 +1137,14 @@ impl Render for Workspace {
                 && self.pending.is_none()
                 && private.is_none_or(|p| !p.locked()),
         );
-        if show_editor {
+        if inline && !side_only && !(narrow && sidebar) {
+            area = area.child(div().mx(px(gutter)).mb(px(bottom)).flex_shrink_0().child(
+                forms::inline_view(
+                    width - wide_sidebar - side_width - 2. * gutter,
+                    f32::from(window.visual_viewport_bounds().size.height),
+                ),
+            ));
+        } else if show_editor {
             area = area.children(commands);
             let staged = private
                 .map(|p| &p.uploads)

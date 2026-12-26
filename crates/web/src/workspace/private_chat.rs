@@ -8,6 +8,7 @@ use web_sys::{CloseEvent, FileReader, HtmlAnchorElement, MessageEvent, WebSocket
 pub enum Action {
     Frame(Result<Update, serde_json::Error>),
     Send(Value),
+    Keys(u64, bool),
     Closed(String),
     Read,
     Discard,
@@ -28,6 +29,7 @@ pub(super) struct PrivateChat {
     expire: Closure<dyn Fn()>,
     discard: Closure<dyn Fn()>,
     timer: Rc<std::cell::Cell<i32>>,
+    keys_request: Option<u64>,
 }
 
 impl PrivateChat {
@@ -166,6 +168,7 @@ impl PrivateChat {
             session: Session::default(),
             reader: None,
             uploads: vec![],
+            keys_request: None,
         })
     }
 
@@ -187,6 +190,16 @@ impl PrivateChat {
             let post = notify.clone();
             wasm_bindgen_futures::spawn_local(async move { post(Action::Send(value)) });
         })
+    }
+
+    pub(super) fn keys(&self) -> impl Fn(bool) + use<> {
+        let notify = self.notify.clone();
+        move |compatible| {
+            let scope = forms::generation();
+            let _ = forms::panel().set_attribute("data-loading", "");
+            let send = notify.clone();
+            wasm_bindgen_futures::spawn_local(async move { send(Action::Keys(scope, compatible)) });
+        }
     }
 
     fn send(&self, value: Value) -> Result<(), &'static str> {
@@ -311,6 +324,7 @@ impl Workspace {
         if self.pending.is_some() || self.private.is_some() {
             return;
         }
+        forms::dismiss_command();
         let notify = self.web.notify.clone().unwrap();
         let initial = if self.current_network() == Network::Tor {
             "tor"
@@ -421,6 +435,15 @@ impl Workspace {
         };
         match action {
             Action::Send(value) => p.send(value)?,
+            Action::Keys(scope, compatible) => {
+                if scope == forms::generation() {
+                    if let Err(message) = p.send(json!({"type":"ssh","compatible":compatible})) {
+                        forms::abandon();
+                        return Err(message.into());
+                    }
+                    p.keys_request = Some(scope);
+                }
+            }
             Action::Read => self.send_private(true),
             Action::Closed(reason) => {
                 let ready = !p.session.model.is_empty();
@@ -443,13 +466,25 @@ impl Workspace {
             Action::Discard => self.end_private(),
             Action::Frame(frame) => {
                 let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
-                p.session
-                    .receive(frame.map_err(|_| tr("Ungültige private Antwort"))?)?;
-                if let Some((key, compatible)) = p.session.public_key.take() {
-                    let send = p.control();
-                    commands::show_keys(&key, &compatible, true, true, move || {
-                        send(json!({"type":"ssh","compatible":true}))
-                    });
+                let frame = frame.map_err(|_| tr("Ungültige private Antwort"))?;
+                let keys = matches!(frame, Update::Ssh { .. });
+                let result = p.session.receive(frame);
+                if keys {
+                    let public = p.session.public_key.take();
+                    if p.keys_request.take() == Some(forms::generation()) {
+                        let _ = forms::panel().remove_attribute("data-loading");
+                        if let Some((key, compatible)) = public {
+                            let send = p.keys();
+                            commands::show_keys(&key, &compatible, true, true, move || send(true));
+                        } else {
+                            dialogs::notice(
+                                tr("SSH-Schlüssel"),
+                                tr("SSH-Schlüssel nicht verfügbar."),
+                            );
+                        }
+                    }
+                } else {
+                    result?;
                 }
                 if follow {
                     self.scroll.scroll_to_bottom()

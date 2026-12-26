@@ -1,10 +1,10 @@
 //! GPUI Kit owns the dialog, header and actions. The body can mount browser
 //! controls and documents in its layout slot without opening a second modal.
-use super::{element, is_open, panel};
+use super::{element, inline, is_open, loading, panel};
 use crate::browser::window;
 use crate::workspace::dialogs::{in_window, restore_focus};
 use gpui_kit::{
-    App, Bounds, Pixels, SharedString, Window, canvas,
+    App, Bounds, FontWeight, Pixels, SharedString, Window, canvas,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -67,7 +67,7 @@ fn focus_initial() {
         return;
     }
     let inputs = panel()
-        .query_selector_all("#controls :is(input,textarea,select):not([disabled])")
+        .query_selector_all("#controls :is(input,textarea,select):not([disabled],[hidden])")
         .unwrap();
     let first = (0..inputs.length())
         .filter_map(|index| inputs.item(index))
@@ -80,14 +80,30 @@ pub(super) fn focus_on_layout(target: HtmlElement) {
     FOCUS.set(Some(target));
 }
 
+pub(super) fn refresh() {
+    in_window(|window, _| window.refresh());
+}
+
+pub(super) fn return_to_composer() {
+    in_window(|window, _| {
+        window.refresh();
+        restore_focus(
+            window,
+            document()
+                .get_element_by_id("draft")
+                .map(JsCast::unchecked_into),
+        );
+    });
+}
+
 pub(super) fn mount() {
     if OBSERVER.with_borrow(Option::is_some) {
         return;
     }
     let host = panel();
     let redraw = Closure::<dyn Fn()>::new(|| {
-        if is_open() {
-            in_window(|window, _| window.refresh());
+        if is_open() || inline() {
+            refresh();
         }
     });
     let observer = MutationObserver::new(redraw.into_js_value().unchecked_ref()).unwrap();
@@ -102,6 +118,8 @@ pub(super) fn mount() {
             "aria-busy",
             "aria-checked",
             "data-step",
+            "data-loading",
+            "data-inline",
         ]
         .map(wasm_bindgen::JsValue::from),
     ));
@@ -109,7 +127,7 @@ pub(super) fn mount() {
     OBSERVER.set(Some(observer));
 
     let keyboard = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if event.key() != "Tab" || !is_open() || event.is_composing() {
+        if event.key() != "Tab" || !is_open() || inline() || event.is_composing() {
             return;
         }
         let nodes = host
@@ -214,6 +232,109 @@ fn action(id: &'static str) -> impl IntoElement {
     )
 }
 
+pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement {
+    use crate::appearance::{LINE, MUTED, SURFACE};
+    use crate::browser::label;
+    let theme = crate::appearance::current();
+    let color = |tone| gpui_kit::rgb(theme.color(tone));
+    let title = element("heading").text_content().unwrap_or_default();
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .border_1()
+        .border_color(color(LINE))
+        .rounded_lg()
+        .bg(color(SURFACE))
+        .p_3()
+        .gap_2()
+        .when(loading() && !is_open(), |surface| {
+            surface.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .text_color(color(MUTED))
+                    .child(label("Wird geladen …"))
+                    .child(
+                        Button::new("cancel-command")
+                            .ghost()
+                            .small()
+                            .label(label("Abbrechen"))
+                            .on_click(|_, _, _| super::abandon()),
+                    ),
+            )
+        })
+        .when(is_open(), |surface| {
+            surface
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(action("close-panel")),
+                )
+                .child(body(
+                    px((width - 26.).max(40.)),
+                    px((viewport_height * 0.48).max(64.)),
+                ))
+                .when(
+                    !control("previous").hidden() || !control("apply").hidden(),
+                    |surface| {
+                        surface.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!control("previous").hidden(), |row| {
+                                    row.child(action("previous"))
+                                })
+                                .child(div().flex_1())
+                                .when(!control("apply").hidden(), |row| row.child(action("apply"))),
+                        )
+                    },
+                )
+        })
+}
+
+fn body(width: Pixels, room: Pixels) -> impl IntoElement {
+    let content = control("panel-content");
+    let style = content.style();
+    let _ = style.set_property("width", &format!("{}px", f32::from(width)));
+    let _ = style.set_property(
+        "--preview-height",
+        &format!("{}px", f32::from(room - px(6.))),
+    );
+    let fields = control("controls").get_bounding_client_rect().height() as f32;
+    let status = panel()
+        .query_selector(".panel-status")
+        .unwrap()
+        .unwrap()
+        .get_bounding_client_rect()
+        .height() as f32;
+    let height = px(fields + status + if fields > 0. { 6. } else { 0. }).min(room);
+    canvas(
+        move |bounds, _, _| {
+            place(&content, bounds);
+            if !panel().has_attribute("data-positioned") {
+                let _ = panel().set_attribute("data-positioned", "");
+                spawn_local(async { focus_initial() });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .w_full()
+    .h(height)
+}
+
 fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     if !is_open() {
         return dialog;
@@ -248,21 +369,6 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     let apply = !control("apply").hidden();
     let footer = previous || dismiss || apply;
     let room = (viewport.size.height - px(if footer { 148. } else { 100. })).max(px(40.));
-    let content = control("panel-content");
-    let style = content.style();
-    let _ = style.set_property("width", &format!("{}px", f32::from(width - px(34.))));
-    let _ = style.set_property(
-        "--preview-height",
-        &format!("{}px", f32::from(room - px(6.))),
-    );
-    let fields = control("controls").get_bounding_client_rect().height() as f32;
-    let status = host
-        .query_selector(".panel-status")
-        .unwrap()
-        .unwrap()
-        .get_bounding_client_rect()
-        .height() as f32;
-    let height = px(fields + status + if fields > 0. { 6. } else { 0. }).min(room);
     let title = element("heading").text_content().unwrap_or_default();
     let title = div()
         .flex()
@@ -287,20 +393,7 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
             super::cancel();
             false
         })
-        .child(
-            canvas(
-                move |bounds, _, _| {
-                    place(&content, bounds);
-                    if !panel().has_attribute("data-positioned") {
-                        let _ = panel().set_attribute("data-positioned", "");
-                        spawn_local(async { focus_initial() });
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .w_full()
-            .h(height),
-        )
+        .child(body(width - px(34.), room))
         .when(footer, |d| {
             d.footer(
                 DialogFooter::new()

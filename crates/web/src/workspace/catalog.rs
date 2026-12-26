@@ -54,13 +54,17 @@ pub trait Catalog: Sized + 'static {
                 .set_onchange(Some(refresh.unchecked_ref()));
         }
         search.set_oninput(Some(refresh.unchecked_ref()));
-        let down = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-            if event.key() == "ArrowDown" {
-                event.prevent_default();
-                let _ = list.focus();
-            }
-        });
-        search.set_onkeydown(Some(down.into_js_value().unchecked_ref()));
+        if forms::inline() {
+            forms::attach_picker(&list, Some(search));
+        } else {
+            let down = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+                if event.key() == "ArrowDown" {
+                    event.prevent_default();
+                    let _ = list.focus();
+                }
+            });
+            search.set_onkeydown(Some(down.into_js_value().unchecked_ref()));
+        }
         catalog.fetch(false);
 
         form.execute(
@@ -104,6 +108,7 @@ impl<C: Catalog> Picker<C> {
             self.items.borrow_mut().clear();
             self.offset.set(0);
             list.set_text_content(None);
+            forms::refresh_picker(&list);
         }
         let offset = self.offset.get();
         let (query, args) = self.source.query(&search, offset);
@@ -140,6 +145,7 @@ impl<C: Catalog> Picker<C> {
                 }
                 items.push(row.value);
             }
+            forms::refresh_picker(&list);
             if items.is_empty() {
                 element("feedback").set_text_content(Some(crate::appearance::variant(
                     "Keine Treffer",
