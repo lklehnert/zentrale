@@ -42,6 +42,7 @@ impl Catalog for Models {
                     label.push_str(&format!(" · {window} Tokens"));
                 }
 
+                label.push_str(&format!(" · {}", trust(text(source, "kind"), id).0));
                 let selected = entry["id"] == self.current["modelId"]
                     && source["id"] == self.current["providerId"];
                 let mut model = entry.clone();
@@ -78,12 +79,12 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
         form = form.note(&format!(
             "{} · {}",
             text(first, "name"),
-            trust(text(first, "kind")).0
+            trust(text(first, "kind"), "").0
         ));
     } else {
         let options = sources.iter().map(|p| {
             (
-                format!("{} · {}", text(p, "name"), trust(text(p, "kind")).0),
+                format!("{} · {}", text(p, "name"), trust(text(p, "kind"), "").0),
                 p["id"].clone(),
             )
         });

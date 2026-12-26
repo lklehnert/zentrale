@@ -44,7 +44,7 @@ fn describe(choice: &Value) -> String {
     if text(choice, "providerName").is_empty() {
         parts.push(text(choice, "providerId"))
     }
-    parts.push(trust(text(choice, "providerKind")).0);
+    parts.push(trust(text(choice, "providerKind"), text(choice, "modelId")).0);
     parts.join(" · ")
 }
 
@@ -187,7 +187,7 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
     });
     for model in models {
         choices.push((
-            if single_provider.is_some() {
+            if single_provider.is_some() && text(model, "providerKind") != "venice" {
                 text(model, "modelId").to_owned()
             } else {
                 describe(model)
@@ -201,7 +201,7 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
         form.note(&format!(
             "{} · {}",
             text(provider, "providerName"),
-            trust(text(provider, "providerKind")).0
+            trust(text(provider, "providerKind"), "").0
         ))
     } else {
         form
@@ -244,7 +244,7 @@ fn picker(data: Value, target: Value, project: String) {
                 tr("Katalog")
             },
             text(provider, "name"),
-            trust(text(provider, "kind")).0
+            trust(text(provider, "kind"), "").0
         );
         options.push((label, provider.clone()));
     }
@@ -326,13 +326,14 @@ fn search(source: &Value, project: &str, target: Value) {
     catalog::open(vec![source.clone()], project, target)
 }
 
-pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
-    use zentrale_engine::provider::{Transport, profile};
+pub(super) fn trust(kind: &str, model: &str) -> (&'static str, Tone) {
     if kind == "redpill" {
         return (tr("TEE-Modell über Gateway"), (0x74531b, 0xffdb92));
     }
-    if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
+    if zentrale_engine::provider::verified(kind, model).is_some() {
         (tr("TEE-Prüfung erforderlich"), ACCENT)
+    } else if kind == "venice" && model.is_empty() {
+        (tr("Schutz je nach Modell"), MUTED)
     } else {
         (tr("Kein TEE-Nachweis"), (0x9b4424, 0xffac99))
     }

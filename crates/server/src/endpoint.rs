@@ -2,7 +2,7 @@
 //! Otherwise administrators manage the encrypted connection in SQLite.
 //! A turn keeps its original connection across retries and secondary calls.
 use super::*;
-use zentrale_engine::provider::{self, Transport};
+use zentrale_engine::provider;
 use zeroize::Zeroize;
 
 mod legacy;
@@ -101,17 +101,14 @@ impl Endpoint {
             .map_or("Chat Completions", |p| p.name)
     }
     pub fn kind(&self) -> &'static str {
-        match self.url.strip_suffix("/chat/completions") {
-            Some("https://openrouter.ai/api/v1") => "openrouter",
-            Some(base) => provider::PROFILES
-                .iter()
-                .find(|p| p.transport == Transport::Encrypted && p.endpoint == base)
-                .map_or("openai", |p| p.id),
-            None => "openai",
-        }
+        provider::chat_kind(
+            self.url
+                .strip_suffix("/chat/completions")
+                .unwrap_or_default(),
+        )
     }
-    pub fn encrypted(&self) -> bool {
-        matches!(self.kind(), "redpill" | "nearai" | "privatemode")
+    pub fn verified(&self, model: &str) -> Option<&'static str> {
+        provider::verified(self.kind(), model)
     }
     fn valid(&self) -> bool {
         if self.url.is_empty() {
@@ -128,7 +125,7 @@ impl Endpoint {
                 .authority()
                 .is_some_and(|a| !a.as_str().contains(['@', '%']) && !a.host().is_empty())
             && uri.query().is_none()
-            && (self.encrypted() || !uri.host().is_some_and(provider::confidential))
+            && (self.kind() != "openai" || !uri.host().is_some_and(provider::confidential))
             && (uri.scheme_str() == Some("https")
                 || uri.scheme_str() == Some("http")
                     && uri.host().is_some_and(|h| LOOPBACK.contains(&h)))

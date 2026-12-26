@@ -66,8 +66,8 @@ FROM node:26-bookworm-slim AS inference
 WORKDIR /opt/zentrale-inference
 COPY deploy/inference/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY deploy/inference/worker.mjs deploy/inference/route*.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs ./
-RUN node --test && rm clients.test.mjs tinfoil-web.test.mjs route.test.mjs
+COPY deploy/inference/worker.mjs deploy/inference/route*.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs deploy/inference/venice*.mjs ./
+RUN node --test && rm ./*.test.mjs
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 tor libatomic1 libstdc++6 python3 wireguard-tools \

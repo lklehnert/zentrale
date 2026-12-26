@@ -22,7 +22,7 @@ impl Runner {
         if vpn
             .as_ref()
             .is_some_and(|route| route.nameserver().is_none())
-            && endpoint.encrypted()
+            && endpoint.verified(&endpoint.model).is_some()
         {
             return Err(
                 "The verified inference SDK cannot bind to the configured VPN route".into(),

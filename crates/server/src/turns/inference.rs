@@ -31,7 +31,10 @@ pub(super) fn body(
 ) -> Value {
     let mut body = json!({"model":model,"stream":true,"messages":history,
             "stream_options":{"include_usage":true}});
-    if endpoint.encrypted() && endpoint.kind() != "redpill" {
+    if endpoint
+        .verified(model)
+        .is_some_and(|kind| !matches!(kind, "redpill" | "tinfoil"))
+    {
         body["stream"] = false.into();
         body.as_object_mut().unwrap().remove("stream_options");
     }
@@ -52,16 +55,25 @@ pub(super) async fn call(
     use std::io::Error;
     let bad = || Error::other("incomplete model response");
     let body = request.body;
-    if request.endpoint.encrypted() {
+    if let Some(kind) = request.endpoint.verified(crate::text(body, "model")) {
         let mut result = tokio::time::timeout(
             Duration::from_secs(300),
-            verified::run(routes, &request, preview),
+            verified::run(kind, routes, &request, preview),
         )
         .await
         .map_err(|_| bad())??;
         let function = Stream::completed_function(&mut result["choices"][0]);
         return Ok(Reply { result, function });
     }
+    let mut vendor_body;
+    let body = if request.endpoint.kind() == "venice" {
+        vendor_body = body.clone();
+        vendor_body["venice_parameters"] =
+            json!({"include_venice_system_prompt":false,"enable_web_search":"off"});
+        &vendor_body
+    } else {
+        body
+    };
     let mut cmd = request.endpoint.request(request.key)?;
     if request.private && request.network == Network::Direct
         || request.network == Network::Tor && !tor::Tor::supports(request.endpoint)

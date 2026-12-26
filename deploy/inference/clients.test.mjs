@@ -6,8 +6,9 @@ import { PrivatemodeAI } from "privatemode-ai";
 import {
   nearAI,
   privatemode,
-  readRedPillStream,
+  readChatStream,
   redPillExchange,
+  tinfoil,
   verifyRedPillReceipt,
 } from "./clients.mjs";
 
@@ -129,7 +130,7 @@ test("authenticated SSE previews only text while tools and usage await completio
     seen = resolve;
   });
   let finished = false;
-  const result = readRedPillStream(stream, (text) => {
+  const result = readChatStream(stream, (text) => {
     frames.push(text);
     seen();
   }).then((result) => {
@@ -216,7 +217,7 @@ test("truncated, mixed and malformed streams cannot produce a result", async () 
     begin + deltaEvent({ tool_calls: [{ index: 10 }] }, "tool_calls") + done,
     begin + stop + begin + done,
   ]) {
-    await assert.rejects(readRedPillStream(new Response(input).body, () => {}));
+    await assert.rejects(readChatStream(new Response(input).body, () => {}));
   }
 });
 
@@ -317,4 +318,54 @@ test("Privatemode requires attestation and a ready SDK secret, always closes", a
     "send",
     "close",
   ]);
+});
+
+test("Tinfoil streams only through an attested router and fails if creation rejects", async () => {
+  const previews = [];
+  let closed = false;
+  let sent = 0;
+  const request = { ...body, stream: true };
+  const Router = {
+    async create(options) {
+      assert.deepEqual(options, { transport: { kind: "tls" } });
+      return {
+        baseURL: "https://attested-router.example/",
+        async fetch(url, init) {
+          sent++;
+          assert.equal(
+            url.href,
+            "https://attested-router.example/v1/chat/completions",
+          );
+          assert.equal(init.redirect, "error");
+          assert.deepEqual(JSON.parse(init.body), request);
+          return new Response(
+            deltaEvent({ content: "answer" }) +
+              deltaEvent({}, "stop") +
+              "data: [DONE]\n\n",
+          );
+        },
+        async close() {
+          closed = true;
+        },
+      };
+    },
+  };
+  const reply = await tinfoil(
+    "fixture",
+    request,
+    (text) => previews.push(text),
+    Router,
+  );
+  assert.equal(reply.choices[0].message.content, "answer");
+  assert.deepEqual(previews, ["answer"]);
+  assert.equal(closed, true);
+  await assert.rejects(
+    tinfoil("fixture", request, () => {}, {
+      async create() {
+        throw new Error("Unverified router");
+      },
+    }),
+    /Unverified router/,
+  );
+  assert.equal(sent, 1);
 });

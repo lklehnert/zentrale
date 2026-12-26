@@ -58,17 +58,15 @@ export async function redPillExchange(aci, transcript, apiKey, body, preview) {
   if (!response.ok)
     throw Object.assign(new Error(), { status: response.status });
   const result = body.stream
-    ? await readRedPillStream(response.body, preview)
+    ? await readChatStream(response.body, preview)
     : await response.json();
   await verifyRedPillReceipt(await aci.verifyReceipt(), payload);
   return result;
 }
 
-// Only consume the normalized SSE returned by createE2eeFetch. The SDK
-// authenticates each event and decrypts individual fields. Only assistant
-// content can use the transient preview pipe. The caller still verifies
-// the complete wire exchange before returning the assembled result.
-export async function readRedPillStream(stream, preview) {
+// Read SSE only after the SDK authenticates it. Only assistant text is
+// eligible for preview. Keep tool calls and usage until the stream ends.
+export async function readChatStream(stream, preview) {
   const message = { role: "assistant", content: "" };
   const calls = [];
   let pending = "",
@@ -250,5 +248,33 @@ export async function privatemode(apiKey, body, Client) {
     return await client.chat.completions.create(body);
   } finally {
     client.close();
+  }
+}
+
+export async function tinfoil(apiKey, body, preview, Router) {
+  Router ??= (await import("tinfoil")).RouterHTTPClient;
+  const router = await Router.create({ transport: { kind: "tls" } });
+  try {
+    const response = await router.fetch(
+      new URL("/v1/chat/completions", router.baseURL),
+      {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          authorization: "Bearer " + apiKey,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok)
+      throw Object.assign(new Error("Tinfoil request failed"), {
+        status: response.status,
+      });
+    return body.stream
+      ? await readChatStream(response.body, preview)
+      : await response.json();
+  } finally {
+    await router.close();
   }
 }

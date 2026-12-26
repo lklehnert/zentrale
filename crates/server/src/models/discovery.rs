@@ -9,11 +9,7 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 
 async fn fetch(e: &endpoint::Endpoint, route: Option<&vpn::Route>) -> Result<String> {
     let base = e.url.strip_suffix("/chat/completions").ok_or(FAILED)?;
-    let query = if e.kind() == "redpill" {
-        "?zdr=true"
-    } else {
-        ""
-    };
+    let query = zentrale_engine::catalog::chat_models_query(e.kind());
     let mut command = e.request(None).map_err(|_| FAILED)?;
     let _tunnel = route
         .map(|route| route.bind(&mut command))

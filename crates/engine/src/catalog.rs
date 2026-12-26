@@ -23,6 +23,14 @@ fn has(values: &Value, v: &str) -> bool {
     list(values).iter().any(|e| e == v)
 }
 
+pub fn chat_models_query(kind: &str) -> &'static str {
+    match kind {
+        "redpill" => "?zdr=true",
+        "venice" => "?type=text",
+        _ => "",
+    }
+}
+
 fn eligible(kind: &str, device: bool, id: &str, row: &Value) -> bool {
     let output = &row["architecture"]["output_modalities"];
     if id.is_empty()
@@ -39,6 +47,20 @@ fn eligible(kind: &str, device: bool, id: &str, row: &Value) -> bool {
                 && has(&row["supported_endpoints"], "/v1/chat/completions")
                 && has(&row["output_modalities"], "text")
         }
+        "venice" => {
+            let spec = &row["model_spec"];
+            let caps = &spec["capabilities"];
+            let encrypted = crate::provider::venice_encrypted(id);
+            row["type"] == "text"
+                && spec["offline"] != true
+                && if encrypted {
+                    has(&caps["e2eeProtocols"], "near-v4")
+                } else {
+                    caps["supportsE2EE"] != true
+                }
+        }
+        "tinfoil" => has(&row["endpoints"], "/v1/chat/completions"),
+        "chutes" => has(&row["output_modalities"], "text"),
         "nearai" => {
             row["owned_by"] == "nearai"
                 && row["is_ready"] != false
@@ -86,6 +108,7 @@ fn model(kind: &str, device: bool, account: &str, row: &Value) -> Option<Value> 
         }
         "openai" if device => (text(&row["slug"]), &row["display_name"]),
         "lebrel" => (text(&row["id"]), &row["lebrel"]["display_name"]),
+        "venice" => (text(&row["id"]), &row["model_spec"]["name"]),
         _ => (text(&row["id"]), &row["name"]),
     };
     if !eligible(kind, device, id, row) {
@@ -149,15 +172,51 @@ fn model(kind: &str, device: bool, account: &str, row: &Value) -> Option<Value> 
             }
         }
     }
+    let advertised = match kind {
+        "tinfoil" => &row["supported_efforts"],
+        "venice" => &row["model_spec"]["capabilities"]["reasoningEffortOptions"],
+        _ => &Value::Null,
+    };
+    for level in list(advertised).iter().filter_map(Value::as_str) {
+        if LEVELS.contains(&level) && !levels.contains(&level) {
+            levels.push(level);
+        }
+    }
     if !levels.is_empty() {
         result["reasoningLevels"] = json!(levels)
     }
     let rates = &row["pricing"];
-    if let (Some(input), Some(output)) = (price(&rates["prompt"]), price(&rates["completion"])) {
+    let money = |v| number(v).filter(|n| (0.0..=1e9).contains(n));
+    let (input, output, cached) = match kind {
+        "venice" => {
+            let rates = &row["model_spec"]["pricing"];
+            (
+                money(&rates["input"]["usd"]),
+                money(&rates["output"]["usd"]),
+                money(&rates["cache_input"]["usd"]),
+            )
+        }
+        "tinfoil" => (
+            money(&rates["inputTokenPricePer1M"]),
+            money(&rates["outputTokenPricePer1M"]),
+            money(&rates["cachedInputTokenPricePer1M"]),
+        ),
+        "chutes" => (
+            money(&rates["prompt"]),
+            money(&rates["completion"]),
+            money(&rates["input_cache_read"]),
+        ),
+        _ => (
+            price(&rates["prompt"]),
+            price(&rates["completion"]),
+            price(&rates["input_cache_read"]),
+        ),
+    };
+    if let (Some(input), Some(output)) = (input, output) {
         result["pricesKnown"] = Value::Bool(true);
         result["inputPrice"] = json!(input);
         result["outputPrice"] = json!(output);
-        result["cachedPrice"] = json!(price(&rates["input_cache_read"]).unwrap_or(input));
+        result["cachedPrice"] = json!(cached.unwrap_or(input));
     }
     Some(result)
 }
@@ -167,6 +226,7 @@ pub fn page(kind: &str, auth: &str, account: &str, raw: &str, initial: bool) -> 
     if initial {
         let next = match kind {
             "redpill" => "/models?zdr=true",
+            "venice" => "/models?type=text",
             "anthropic" => "/models?limit=1000",
             "featherless" => "/models?per_page=1000&page=1",
             _ if device => "/models?client_version=1.0.0",
@@ -241,6 +301,52 @@ mod tests {
             assert!(model("nearai", false, "account", &bad).is_none());
         }
     }
+    #[test]
+    fn chat_catalogs_use_per_million_prices_and_supported_endpoints() {
+        let venice = json!({
+            "id": "e2ee-venice",
+            "type": "text",
+            "model_spec": {
+                "name": "Venice fixture",
+                "pricing": {"input":{"usd":0.1},"output":{"usd":0.3},"cache_input":{"usd":0.02}},
+                "capabilities": {
+                    "e2eeProtocols": ["near-v4", "v1"],
+                    "supportsE2EE": true,
+                    "reasoningEffortOptions": ["low", "high", "unknown"]
+                }
+            },
+        });
+        let chutes = json!({
+            "id": "chutes",
+            "output_modalities": ["text"],
+            "pricing": {"prompt": 0.1, "completion": 0.3, "input_cache_read": 0.02}
+        });
+        let tinfoil = json!({
+            "id": "tinfoil",
+            "endpoints": ["/v1/chat/completions"],
+            "pricing": {"inputTokenPricePer1M": 0.1, "outputTokenPricePer1M": 0.3, "cachedInputTokenPricePer1M": 0.02}
+        });
+        for (kind, row) in [
+            ("venice", &venice),
+            ("tinfoil", &tinfoil),
+            ("chutes", &chutes),
+        ] {
+            let item = model(kind, false, "owner", row).unwrap();
+            assert_eq!(item["inputPrice"], 0.1);
+            assert_eq!(item["outputPrice"], 0.3);
+            assert_eq!(item["cachedPrice"], 0.02);
+        }
+        let item = model("venice", false, "owner", &venice).unwrap();
+        assert_eq!(item["name"], "Venice fixture");
+        assert_eq!(item["reasoningLevels"], json!(["low", "high"]));
+        let mut legacy = venice;
+        legacy["model_spec"]["capabilities"]["e2eeProtocols"] = json!(["v1"]);
+        assert!(model("venice", false, "owner", &legacy).is_none());
+        let mut audio = tinfoil;
+        audio["endpoints"] = json!(["/v1/audio/transcriptions"]);
+        assert!(model("tinfoil", false, "owner", &audio).is_none());
+    }
+
     #[test]
     fn reject_invalid_or_incomplete_pages() {
         for raw in [

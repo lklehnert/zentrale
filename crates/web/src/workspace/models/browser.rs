@@ -38,7 +38,7 @@ impl Catalog {
         root.set_class_name("model-browser");
         root.set_attribute("aria-label", tr("Sprachmodelle"))
             .unwrap();
-        append(&root, "small", trust(text(provider, "kind")).0);
+        append(&root, "small", trust(text(provider, "kind"), "").0);
         let bar = append(&root, "div", "");
         let input: HtmlInputElement =
             append(&append(&bar, "label", tr("Modelle suchen")), "input", "").unchecked_into();

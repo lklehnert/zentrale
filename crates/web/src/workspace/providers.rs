@@ -140,6 +140,16 @@ fn edit_server(config: &Value) {
     .field("key", tr("API-Schlüssel"), "password?", "");
     let url: web_sys::HtmlInputElement = form.control("url");
     url.set_placeholder("https://…/v1/chat/completions");
+    let addresses = append(&url.parent_element().unwrap(), "datalist", "");
+    addresses.set_id("model-server-addresses");
+    url.set_attribute("list", "model-server-addresses").unwrap();
+    for kind in ["venice", "tinfoil", "chutes"] {
+        let profile = zentrale_engine::provider::profile(kind).unwrap();
+        let option = append(&addresses, "option", profile.name);
+        option
+            .set_attribute("value", &format!("{}/chat/completions", profile.endpoint))
+            .unwrap();
+    }
     form.control::<web_sys::HtmlInputElement>("key")
         .set_autocomplete("off");
     if config["hasKey"] == true {
@@ -149,8 +159,13 @@ fn edit_server(config: &Value) {
             ))
             .check("removeKey", tr("Gespeicherten Schlüssel entfernen"), false);
     }
-    form=form.list("models",tr("Weitere Modell-IDs (kommagetrennt)"),&config["models"])
-            .note(tr("Der Anbieter erhält Nachrichten und Anhänge. Diese Verbindung hat keinen verifizierten TEE-Schutz."));
+    form = form
+        .list(
+            "models",
+            tr("Weitere Modell-IDs (kommagetrennt)"),
+            &config["models"],
+        )
+        .note(tr("Der Modellkatalog zeigt den TEE-Schutz pro Modell."));
     if !text(config, "url").is_empty() {
         form = form.secondary(tr("Modellkatalog"), catalog).secondary(
             tr("Verbindung trennen"),

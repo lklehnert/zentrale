@@ -75,7 +75,8 @@ or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
 Released global connections at the official OpenAI, OpenRouter, RedPill,
-NEAR AI and Privatemode API endpoints become available on first start.
+NEAR AI, Privatemode, Venice, Tinfoil and Chutes API endpoints become
+available on first start.
 The server moves their credentials into encrypted records. OAuth sessions
 and hosted function credentials are kept for reference. Configure a new
 connection for those services where needed.
@@ -132,6 +133,23 @@ Removing a model from the release list interrupts active requests. The queue
 records a blocked instruction so its owner can choose a different released
 model and resume without duplicating the user message. The browser test
 checks this with two models and two accounts.
+
+### Additional inference providers
+
+In **Global providers**, add a connection with the provider's API key, its
+Chat Completions address and a default chat model ID. Refresh its catalog
+and release the models you want users to select.
+
+| Provider | Chat Completions address | Transport |
+| --- | --- | --- |
+| [Venice](https://docs.venice.ai/guides/features/e2ee-migration) | `https://api.venice.ai/api/v1/chat/completions` | HTTPS for regular models. Zentrale verifies gateway and GPU evidence, seals the entire request and requires a model-signed receipt for `e2ee-` models advertising `near-v4`. |
+| [Tinfoil](https://docs.tinfoil.sh/sdk/javascript-sdk) | `https://inference.tinfoil.sh/v1/chat/completions` | The SDK attests the router and pins TLS 1.3 with hybrid post-quantum key exchange. The attested router verifies the model connection. |
+| [Chutes](https://chutes.ai/docs/core-concepts/security-architecture/) | `https://llm.chutes.ai/v1/chat/completions` | HTTPS with **No TEE proof** in Zentrale. The catalog's TEE flag describes the model's hosting and does not verify its transport. |
+
+Standard Venice requests disable Venice's own system prompt and web search.
+Venice models that advertise only legacy E2EE v1 are omitted from discovery.
+Sealed Venice replies are displayed after verification. Tinfoil streams
+assistant text over its attested connection.
 
 ### Verified inference
 

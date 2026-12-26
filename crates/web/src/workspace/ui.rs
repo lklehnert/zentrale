@@ -233,7 +233,7 @@ impl Workspace {
         }
         let (kind, model) = self.chat_model();
         let network = self.current_network();
-        let (security, security_tone) = models::trust(kind);
+        let (security, security_tone) = models::trust(kind, model);
         let show_network = writable && private.is_none() && chat.permission == "owner";
         let mut caption = format!(
             "{}{} · {}",
@@ -490,7 +490,8 @@ impl Workspace {
             } else {
                 &self.index.start
             };
-            let (label, tone) = models::trust(forms::text(provider, "providerKind"));
+            let (label, tone) =
+                models::trust(forms::text(provider, "providerKind"), self.start_model());
             view = view.child(
                 div()
                     .flex()

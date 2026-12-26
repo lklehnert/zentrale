@@ -1,4 +1,4 @@
-//! Single-use vendor SDK process. Only authenticated RedPill text can be
+//! Single-use vendor SDK process. Only authenticated response text can be
 //! previewed. No final result is usable before EOF and a successful exit.
 use super::inference::Request;
 use crate::{Network, routes::Routes, sdk, text};
@@ -12,16 +12,13 @@ fn invalid() -> Error {
 }
 
 pub(super) async fn run(
+    kind: &str,
     routes: &Routes,
     request: &Request<'_>,
     mut preview: impl FnMut(&str) -> crate::Result<()>,
 ) -> Result<Value> {
-    let kind = request.endpoint.kind();
     let key = request.key.unwrap_or(&request.endpoint.key);
-    if request.private && request.network == Network::Direct
-        || key.is_empty()
-        || !request.endpoint.encrypted()
-    {
+    if request.private && request.network == Network::Direct || key.is_empty() {
         return Err(invalid());
     }
     let mut worker = sdk::start(kind, key, request.body, routes, request.network).await?;
@@ -60,7 +57,7 @@ pub(super) async fn run(
             return Ok(result);
         }
         let part = data["preview"].as_str().ok_or_else(invalid)?;
-        if kind != "redpill"
+        if !matches!(kind, "redpill" | "tinfoil")
             || data.as_object().is_none_or(|o| o.len() != 1)
             || part.is_empty()
             || visible.len() + part.len() > 1_000_000

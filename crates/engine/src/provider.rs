@@ -63,6 +63,9 @@ pub const PROFILES: &[Profile] = &[
         "https://inference.compute.cheap/v1",
     )
     .via(Chat),
+    Profile::new("venice", "Venice", "https://api.venice.ai/api/v1").via(Chat),
+    Profile::new("chutes", "Chutes", "https://llm.chutes.ai/v1").via(Chat),
+    Profile::new("tinfoil", "Tinfoil", "https://inference.tinfoil.sh/v1").via(Encrypted),
     Profile::new("nearai", "NEAR AI", "https://cloud-api.near.ai/v1").via(Encrypted),
     Profile::new(
         "privatemode",
@@ -88,6 +91,41 @@ pub fn profile(id: &str) -> Option<&'static Profile> {
     PROFILES.iter().find(|p| p.id == id)
 }
 
+pub const CHAT_PROVIDERS: &[&str] = &[
+    "openai",
+    "openrouter",
+    "redpill",
+    "nearai",
+    "privatemode",
+    "tinfoil",
+    "venice",
+    "chutes",
+];
+
+pub fn chat_kind(base: &str) -> &'static str {
+    PROFILES
+        .iter()
+        .find(|p| CHAT_PROVIDERS.contains(&p.id) && p.endpoint == base)
+        .map_or("openai", |p| p.id)
+}
+
+pub fn venice_encrypted(model: &str) -> bool {
+    model
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("e2ee-"))
+}
+
+pub fn verified(kind: &str, model: &str) -> Option<&'static str> {
+    match kind {
+        "redpill" => Some("redpill"),
+        "nearai" => Some("nearai"),
+        "privatemode" => Some("privatemode"),
+        "tinfoil" => Some("tinfoil"),
+        "venice" if venice_encrypted(model) => Some("venice"),
+        _ => None,
+    }
+}
+
 pub fn hosted(kind: &str) -> bool {
     matches!(kind, "modal" | "replicate" | "fal")
 }
@@ -97,7 +135,7 @@ pub fn confidential(host: &str) -> bool {
     host.eq_ignore_ascii_case("attested.lebrel.ai")
         || PROFILES
             .iter()
-            .filter(|p| p.transport == Encrypted)
+            .filter(|p| p.transport == Encrypted || p.id == "venice")
             .any(|p| {
                 p.endpoint
                     .strip_prefix("https://")

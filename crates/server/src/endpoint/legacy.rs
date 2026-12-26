@@ -1,6 +1,5 @@
 //! Bind imported API connections to supported Chat Completions transports.
 use super::*;
-use zentrale_engine::provider;
 
 pub(super) fn activate(store: &mut Store) -> database::Result<()> {
     let imported = store
@@ -27,10 +26,8 @@ pub(super) fn activate(store: &mut Store) -> database::Result<()> {
         let Some(profile) = provider::profile(kind) else {
             continue;
         };
-        if !(matches!(
-            kind,
-            "openai" | "openrouter" | "redpill" | "nearai" | "privatemode"
-        ) && (auth == "api" || (kind == "openrouter" && auth == "browser"))
+        if !(provider::CHAT_PROVIDERS.contains(&kind)
+            && (auth == "api" || (kind == "openrouter" && auth == "browser"))
             && text(&old, "baseUrl").trim_end_matches('/') == profile.endpoint)
         {
             continue;

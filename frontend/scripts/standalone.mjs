@@ -1659,6 +1659,11 @@ try {
     await settings.fill("Modellserver");
     await settings.press("Enter");
     await expect(url).toBeVisible();
+    await expect(setup.locator("#model-server-addresses option")).toHaveText([
+      "Venice",
+      "Tinfoil",
+      "Chutes",
+    ]);
     await url.fill(endpoint);
     await setup.locator('[name="model"]').fill("fixture");
     await setup.locator('[name="models"]').fill("gpt-5.3-fixture, other");
@@ -2073,6 +2078,26 @@ try {
       disconnect: true,
     });
     expect((await api("sidebar")).start.connected).toBe(false);
+
+    for (const [kind, base, selected] of [
+      ["venice", "https://api.venice.ai/api/v1", "e2ee-fixture"],
+      ["tinfoil", "https://inference.tinfoil.sh/v1", "fixture"],
+      ["chutes", "https://llm.chutes.ai/v1", "fixture-TEE"],
+    ]) {
+      const url = base + "/chat/completions";
+      await api("saveModelServer", {
+        create: true,
+        label: kind,
+        model: selected,
+        models: [],
+        key: "sdk-fixture",
+        url,
+      });
+      const entry = (await api("modelServer")).modelServer.additional.find(
+        (provider) => provider.kind === kind,
+      );
+      expect(entry).toMatchObject({ kind, url, model: selected });
+    }
   }
   expect(errors).toEqual([]);
   console.log(
