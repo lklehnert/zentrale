@@ -2088,7 +2088,9 @@ def stage(cache, execution, configuration, kernel):
         invocation = private_directory(control / "requests" / secrets.token_hex(16))
         request = dict(execution)
         command = request.pop("command")
-        if request.get("terminalProtocol"):
+        # The compact chat runner uses its existing SSH mailbox for the PTY.
+        # It needs no separate guest-to-host network access for the terminal.
+        if request.get("terminalProtocol") and not request.get("protocolIO"):
             proof = json.loads((control / "ready.json").read_text())
             request["terminalStream"] = proof.get("terminalStream") is True
         try:

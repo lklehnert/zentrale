@@ -181,6 +181,21 @@ impl Machine {
         Group::start(cmd, Some(dir), UNAVAILABLE)
     }
 
+    pub(super) fn terminal(&self, store: &mut Store, chat: &str, owner: &str) -> Result<Group> {
+        let Worker::Guest(device) = &self.worker else {
+            return Err(UNAVAILABLE.into());
+        };
+        let scope = accounts::digest(chat);
+        let remote = format!(
+            "exec /bin/sh -c {} sh terminal {scope} {device}",
+            quote(GUEST)
+        );
+        let (scratch, cmd) = self.ssh(store, &remote)?;
+        let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
+        workspaces::track(&store.db, chat, owner, &member, &self.config)?;
+        Group::start(cmd, Some(scratch), UNAVAILABLE)
+    }
+
     pub(crate) async fn storage(&self, app: &App, chat: &str, clear: bool) -> Result<Value> {
         if !config::valid_id(chat) {
             return Err(Error::Internal);

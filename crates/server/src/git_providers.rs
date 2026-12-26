@@ -1,0 +1,552 @@
+//! Forge credentials live on the server. Callers deal with repository IDs and
+//! SSH addresses. Provider URLs and HTTP request details remain in this module.
+use super::*;
+use std::process::Stdio;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use zentrale_engine::forge;
+
+const PREFIX: &str = "native-git-";
+const INVALID: &str = "Ungültiger Git-Anbieter.";
+const FAILED: &str = "Der Git-Anbieter hat die Anfrage abgelehnt oder ist nicht erreichbar.";
+const RECORDS: &str = "FROM integrations WHERE kind='git_account' AND id GLOB 'native-git-*'";
+
+fn credential(id: &str) -> String {
+    format!("native/git/{id}")
+}
+
+pub fn list(db: &Connection, user: &Value, scope: Option<bool>) -> Result<Value> {
+    let owner = text(user, "id");
+    if scope == Some(true) {
+        chat::admin(user)?;
+    }
+    let sql = format!("SELECT json_set(data,'$.connected',json('true')) {RECORDS}
+        AND (?2 IS NULL AND (owner_id=?1 OR owner_id='') OR owner_id=CASE ?2 WHEN 1 THEN '' WHEN 0 THEN ?1 END)
+        ORDER BY owner_id='',data->>'name',id");
+    Ok(chat::rows(db, &sql, params![owner, scope])?.into())
+}
+
+fn config(db: &Connection, user: &Value, id: &str) -> Result<Value> {
+    let sql = format!("SELECT data {RECORDS} AND id=?1 AND owner_id IN ('',?2)");
+    db.query_row(&sql, params![id, text(user, "id")], |row| {
+        row.get::<_, Value>(0)
+    })
+    .optional()?
+    .ok_or(INVALID.into())
+}
+
+fn origin(kind: &str, value: &str) -> Result<String> {
+    let default = match kind {
+        "github" => "https://github.com",
+        "gitlab" => "https://gitlab.com",
+        "gitea" | "forgejo" => "",
+        _ => return Err(INVALID.into()),
+    };
+    let value = if value.is_empty() { default } else { value };
+    if kind == "github" && value.trim_end_matches('/') != default {
+        return Err(INVALID.into());
+    }
+    let uri: Uri = value.parse().map_err(|_| INVALID)?;
+    if uri.scheme_str() != Some("https")
+        || !matches!(uri.path(), "" | "/")
+        || uri.query().is_some()
+        || uri.authority().is_none_or(|a| a.as_str().contains('@'))
+    {
+        return Err("Bitte den HTTPS-Ursprung des Git-Anbieters angeben.".into());
+    }
+    Ok(uri.to_string().trim_end_matches('/').to_owned())
+}
+
+fn allowed(db: &Connection, kind: &str, origin: &str) -> Result<bool> {
+    if matches!(
+        (kind, origin),
+        ("github", "https://github.com") | ("gitlab", "https://gitlab.com")
+    ) {
+        return Ok(true);
+    }
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 {RECORDS} AND owner_id='' AND data->>'kind'=? AND data->>'baseUrl'=?)"
+    );
+    Ok(db.query_row(&sql, [kind, origin], |r| r.get(0))?)
+}
+
+pub fn configure(store: &mut Store, user: &Value, args: &Value) -> Result<Value> {
+    let input = &args["input"];
+    let global = input["global"] == true;
+    if global {
+        chat::admin(user)?;
+    }
+    let owner = if global { "" } else { text(user, "id") };
+    let kind = text(input, "kind");
+    let base = origin(kind, text(input, "baseUrl").trim())?;
+    if !global && !allowed(&store.db, kind, &base)? {
+        return Err("Dieser Git-Anbieter muss zuerst global eingerichtet werden.".into());
+    }
+    let name = config::display_name(text(input, "name")).ok_or(INVALID)?;
+    let id = match text(input, "id") {
+        "" => format!("{PREFIX}{}", crate::id()?),
+        old => {
+            let existing = config(&store.db, user, old)?;
+            if existing["ownerId"] != owner
+                || existing["baseUrl"] != base
+                || existing["kind"] != kind
+            {
+                return Err(INVALID.into());
+            }
+            old.to_owned()
+        }
+    };
+    let raw = text(input, "token").trim();
+    let token = if raw.is_empty() {
+        Zeroizing::new(
+            store
+                .read(&credential(&id))
+                .map_err(|_| Error::Internal)?
+                .ok_or(INVALID)?,
+        )
+    } else {
+        if raw.len() > 2000 || !raw.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err(INVALID.into());
+        }
+        Zeroizing::new(raw.as_bytes().to_vec())
+    };
+    let data = json!({"id":id,"name":name,"ownerId":owner,"baseUrl":base,"kind":kind});
+    store
+        .with_credential(&credential(&id), Some(&token), |db| {
+            db.execute(
+                "INSERT INTO integrations (kind,id,parent_id,data,created_at)
+             VALUES ('git_account',?,'',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
+                params![
+                    id,
+                    data,
+                    timestamp(db).map_err(|_| "timestamp unavailable")?
+                ],
+            )?;
+            Ok(())
+        })
+        .map_err(|_| Error::Internal)?;
+    Ok(data)
+}
+
+struct Account {
+    info: Value,
+    token: Zeroizing<Vec<u8>>,
+}
+
+impl Account {
+    fn load(store: &mut Store, user: &Value, id: &str) -> Result<Self> {
+        let info = config(&store.db, user, id)?;
+        let kind = text(&info, "kind");
+        let base = text(&info, "baseUrl");
+        origin(kind, base)?;
+        if info["ownerId"] != "" && !allowed(&store.db, kind, base)? {
+            return Err(INVALID.into());
+        }
+        let token = Zeroizing::new(
+            store
+                .read(&credential(id))
+                .map_err(|_| Error::Internal)?
+                .ok_or(INVALID)?,
+        );
+        Ok(Self { info, token })
+    }
+
+    async fn call(&self, path: &str, body: Option<&Value>, delete: bool) -> Result<String> {
+        let kind = text(&self.info, "kind");
+        let base = text(&self.info, "baseUrl");
+        let api = match kind {
+            "github" => "https://api.github.com".to_owned(),
+            "gitlab" => format!("{base}/api/v4"),
+            _ => format!("{base}/api/v1"),
+        };
+        let key = std::str::from_utf8(&self.token).map_err(|_| INVALID)?;
+        let authorization = Zeroizing::new(format!(
+            "{} {key}",
+            if kind == "github" { "Bearer" } else { "token" }
+        ));
+        let header = if kind == "gitlab" {
+            ("PRIVATE-TOKEN", key)
+        } else {
+            ("Authorization", authorization.as_str())
+        };
+        let mut cmd = endpoint::curl(Some(header)).map_err(|_| FAILED)?;
+        cmd.args([
+            "--proto",
+            "=https",
+            "--max-time",
+            "20",
+            "--max-filesize",
+            "2097152",
+            "--header",
+            "Accept: application/json",
+            "--user-agent",
+            "Zentrale",
+        ])
+        .arg("--url")
+        .arg(format!("{api}{path}"));
+        if body.is_some() {
+            cmd.args([
+                "--header",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+            ])
+            .stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        if delete {
+            cmd.args(["--request", "DELETE"]);
+        }
+        let mut child = cmd.spawn().map_err(|_| FAILED)?;
+        if let Some(body) = body {
+            let bytes = serde_json::to_vec(body).map_err(|_| Error::Internal)?;
+            child
+                .stdin
+                .take()
+                .ok_or(Error::Internal)?
+                .write_all(&bytes)
+                .await
+                .map_err(|_| FAILED)?;
+        }
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or(Error::Internal)?
+            .take(2_097_153)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| FAILED)?;
+        if bytes.len() > 2_097_152 || !child.wait().await.map_err(|_| FAILED)?.success() {
+            return Err(FAILED.into());
+        }
+        String::from_utf8(bytes).map_err(|_| FAILED.into())
+    }
+}
+
+pub async fn repositories(app: &App, headers: &HeaderMap, input: &Value) -> Result<Value> {
+    let account = {
+        let mut store = app.store()?;
+        let user = app.require(&store.db, headers)?;
+        Account::load(&mut store, &user, text(input, "id"))?
+    };
+    let page: u32 = input["offset"]
+        .as_u64()
+        .unwrap_or_default()
+        .try_into()
+        .map_err(|_| INVALID)?;
+    if page >= 100 {
+        return Err(INVALID.into());
+    }
+    let kind = text(&account.info, "kind");
+    // forge::step owns provider paths and normalization. Offsets count
+    // provider pages so the picker can reuse the same paging interface.
+    let first = forge::step(kind, "", "repos", "", "", 0, "").map_err(|_| INVALID)?;
+    let first = text(&first, "path");
+    let path = first.strip_suffix("page=1").ok_or(Error::Internal)?;
+    let raw = account
+        .call(&format!("{path}page={}", page + 1), None, false)
+        .await?;
+    let result = forge::step(kind, "", "repos", "", "", page + 1, &raw).map_err(|_| FAILED)?;
+    let search = text(input, "search").to_lowercase();
+    let items = result["items"]
+        .as_array()
+        .ok_or(FAILED)?
+        .iter()
+        .filter(|repo| text(repo, "fullName").to_lowercase().contains(&search))
+        .collect::<Vec<_>>();
+    app.require(&app.store()?.db, headers)?;
+    Ok(
+        json!({"gitRepositories":{"items":items,"nextOffset":page+1,"hasMore":result["path"].is_string()}}),
+    )
+}
+
+// Serializing these short mutations prevents duplicate deploy keys when a
+// browser retries. The binding is written before the remote request.
+static MUTATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const BINDINGS: &str =
+    "FROM targets WHERE kind='repository_binding' AND id GLOB 'native-binding/*'";
+
+pub(crate) fn active(db: &Connection, owner: &str, chat: &str) -> Result<Vec<Value>> {
+    chat::rows(
+        db,
+        &format!(
+            "SELECT data {BINDINGS} AND parent_id=? AND owner_id=? AND json_type(data,'$.keyId')='integer' ORDER BY id"
+        ),
+        params![chat, owner],
+    )
+}
+
+pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Value> {
+    let _mutation = MUTATIONS.lock().await;
+    let agent = text(input, "id");
+    let provider = text(input, "provider");
+    let repo = text(input, "repo");
+    let compatible = input["compatible"] == true;
+    let writable = input["writable"] == true;
+    let (account, key, owner) = {
+        let mut store = app.store()?;
+        let user = app.require(&store.db, headers)?;
+        let owner = text(&user, "id");
+        let chat = chat::editable(&store.db, owner, agent)?;
+        if lifecycle::busy(&store.db, agent)?
+            || Network::read(&chat, "requireVpn")? != Network::Direct
+        {
+            return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
+        }
+        let account = Account::load(&mut store, &user, provider)?;
+        let keys = identity::keys(&mut store, owner, agent, compatible)?;
+        let key = text(
+            &keys,
+            if compatible {
+                "compatiblePublicKey"
+            } else {
+                "publicKey"
+            },
+        )
+        .to_owned();
+        (account, key, owner.to_owned())
+    };
+    let kind = text(&account.info, "kind");
+    let request = plan(kind, "repo", repo, "")?;
+    let raw = account.call(text(&request, "path"), None, false).await?;
+    let found = decode(kind, "repo", repo, &raw)?;
+    let url = text(&found, "sshUrl");
+    workspace::validate_url(url)?;
+    if !zentrale_engine::access::Repository::parse(url).is_some_and(|source| source.is_ssh()) {
+        return Err(INVALID.into());
+    }
+    let id = format!(
+        "native-binding/{agent}/{}",
+        accounts::digest(&json!([provider, repo]).to_string())
+    );
+    let mut binding = json!({"id":id,"ownerId":owner,"provider":provider,"repo":repo,
+        "publicKey":key,"url":url,"writable":writable,"compatible":compatible});
+    {
+        let store = app.store()?;
+        app.require(&store.db, headers)?;
+        let a = chat::editable(&store.db, &owner, agent)?;
+        if Network::read(&a, "requireVpn")? != Network::Direct
+            || lifecycle::busy(&store.db, agent)?
+            || a["repositories"]
+                .as_array()
+                .is_some_and(|r| r.len() >= 16 && !r.iter().any(|e| e["url"] == url))
+        {
+            return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
+        }
+        let existing: Option<Value> = store
+            .db
+            .query_row(&format!("SELECT data {BINDINGS} AND id=?"), [&id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if let Some(record) = existing {
+            if record["publicKey"] != key || record["writable"] != writable || record["url"] != url
+            {
+                return Err("Bitte die bestehende Git-Quelle zuerst entfernen.".into());
+            }
+            binding = record;
+        } else {
+            store.db.execute(
+                "INSERT INTO targets(kind,id,parent_id,data,created_at)
+                VALUES('repository_binding',?,?,?,?)",
+                params![id, agent, binding, timestamp(&store.db)?],
+            )?;
+        }
+    }
+
+    if binding["keyId"].is_null() {
+        let title = format!("Zentrale {agent}");
+        let record = account
+            .existing_key(repo, |r| {
+                r["title"] == title && matches_key(text(r, "publicKey"), &key)
+            })
+            .await?;
+        let result = if let Some(record) = record {
+            record
+        } else {
+            let input = json!({"title":title,"key":key,"writable":writable});
+            let request = plan(kind, "add-key", repo, &input.to_string())?;
+            let raw = account
+                .call(text(&request, "path"), Some(&request["body"]), false)
+                .await?;
+            decode(kind, "add-key", repo, &raw)?
+        };
+        if !matches_key(text(&result, "publicKey"), &key) || result["writable"] != writable {
+            return Err(
+                "Der Git-Anbieter hat den Schlüssel oder seine Berechtigung anders bestätigt."
+                    .into(),
+            );
+        }
+        binding["keyId"] = result["id"].clone();
+        app.store()?.db.execute(
+            "UPDATE targets SET data=? WHERE kind='repository_binding' AND id=?",
+            params![binding, id],
+        )?;
+    }
+    let store = app.store()?;
+    app.require(&store.db, headers)?;
+    let mut a = chat::editable(&store.db, &owner, agent)?;
+    if Network::read(&a, "requireVpn")? != Network::Direct || lifecycle::busy(&store.db, agent)? {
+        return Err("Der Schlüssel ist eingerichtet. Die Unterhaltung war beim Verbinden beschäftigt. Bitte erneut versuchen.".into());
+    }
+    change_source(&store.db, &mut a, url, false, writable)?;
+    app.permissions.send_replace(());
+    app.changed.send_replace(());
+    Ok(json!({"attachGitRepository":{"url":url}}))
+}
+
+fn change_source(
+    db: &Connection,
+    a: &mut Value,
+    url: &str,
+    remove: bool,
+    writable: bool,
+) -> Result<()> {
+    let list = zentrale_engine::access::repositories(
+        &a["repositories"].to_string(),
+        url,
+        remove,
+        writable,
+    )
+    .ok_or(INVALID)?;
+    a["repositories"] = serde_json::from_str(&list).map_err(|_| Error::Internal)?;
+    if a["repositories"].as_array().is_some_and(|v| v.len() > 16) {
+        return Err("Maximal 16 Git-Quellen pro Chat.".into());
+    }
+    db.execute(
+        "UPDATE conversations SET data=? WHERE kind='agent' AND id=?",
+        params![&*a, text(a, "id")],
+    )?;
+    Ok(())
+}
+
+pub async fn detach(app: &App, headers: &HeaderMap, input: &Value) -> Result<bool> {
+    if input["remove"] != true {
+        return Ok(false);
+    }
+    let _mutation = MUTATIONS.lock().await;
+    let agent = input["id"]
+        .as_str()
+        .unwrap_or_else(|| text(input, "agentId"));
+    let url = text(input, "url");
+    let (owner, records) = {
+        let store = app.store()?;
+        let user = app.require(&store.db, headers)?;
+        let owner = text(&user, "id");
+        chat::editable(&store.db, owner, agent)?;
+        let rows = chat::rows(
+            &store.db,
+            &format!("SELECT data {BINDINGS} AND parent_id=? AND owner_id=? AND data->>'url'=?"),
+            params![agent, owner, url],
+        )?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        if lifecycle::busy(&store.db, agent)? {
+            return Err("Die Unterhaltung läuft noch.".into());
+        }
+        (owner.to_owned(), rows)
+    };
+    for row in records {
+        revoke(app, &row, agent).await?;
+    }
+    let store = app.store()?;
+    app.require(&store.db, headers)?;
+    let mut a = chat::editable(&store.db, &owner, agent)?;
+    change_source(&store.db, &mut a, url, true, false)?;
+    app.changed.send_replace(());
+    app.permissions.send_replace(());
+    Ok(true)
+}
+
+impl Account {
+    async fn existing_key(
+        &self,
+        repo: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Result<Option<Value>> {
+        let kind = text(&self.info, "kind");
+        let mut path = text(&plan(kind, "keys", repo, "")?, "path").to_owned();
+        for page in 1..=100 {
+            let raw = self.call(&path, None, false).await?;
+            let result = forge::step(kind, "", "keys", repo, "", page, &raw).map_err(|_| FAILED)?;
+            if let Some(record) = result["items"]
+                .as_array()
+                .ok_or(FAILED)?
+                .iter()
+                .find(|r| matches(r))
+            {
+                return Ok(Some(record.clone()));
+            }
+            if !result["path"].is_string() {
+                return Ok(None);
+            }
+            path = text(&result, "path").to_owned();
+        }
+        Err(FAILED.into())
+    }
+}
+
+fn matches_key(a: &str, b: &str) -> bool {
+    !a.is_empty()
+        && !b.is_empty()
+        && a.split_ascii_whitespace()
+            .take(2)
+            .eq(b.split_ascii_whitespace().take(2))
+}
+
+fn plan(kind: &str, action: &str, reference: &str, data: &str) -> Result<Value> {
+    forge::step(kind, "", action, reference, data, 0, "").map_err(|_| INVALID.into())
+}
+
+fn decode(kind: &str, action: &str, reference: &str, raw: &str) -> Result<Value> {
+    Ok(forge::step(kind, "", action, reference, "", 1, raw).map_err(|_| FAILED)?["item"].take())
+}
+
+async fn revoke(app: &App, record: &Value, agent: &str) -> Result<()> {
+    let account = {
+        let mut store = app.store()?;
+        let owner = json!({"id":record["ownerId"]});
+        Account::load(&mut store, &owner, text(record, "provider"))?
+    };
+    let repo = text(record, "repo");
+    let managed = |r: &Value| {
+        if record["keyId"].is_number() {
+            r["id"] == record["keyId"]
+        } else {
+            r["title"] == format!("Zentrale {agent}")
+                && matches_key(text(r, "publicKey"), text(record, "publicKey"))
+        }
+    };
+    if let Some(key) = account.existing_key(repo, managed).await? {
+        let id = key["id"].as_i64().ok_or(FAILED)?;
+        let request = plan(
+            text(&account.info, "kind"),
+            "delete-key",
+            repo,
+            &id.to_string(),
+        )?;
+        account.call(text(&request, "path"), None, true).await?;
+    }
+    app.store()?.db.execute(
+        "DELETE FROM targets WHERE kind='repository_binding' AND id=?",
+        [text(record, "id")],
+    )?;
+    Ok(())
+}
+
+pub async fn clean_retired(app: &App) {
+    let _mutation = MUTATIONS.lock().await;
+    let Ok(items) = app.store().and_then(|store| chat::rows(&store.db,
+        &format!("SELECT json_set(data,'$.chat',parent_id) {BINDINGS}
+            AND NOT EXISTS(SELECT 1 FROM conversations WHERE kind='agent' AND id=targets.parent_id)"), [],
+    )) else {
+        eprintln!("unable to list retired Git bindings");
+        return;
+    };
+    for row in items {
+        // Keep the binding available for a later retry on authorization or network failure.
+        let _ = revoke(app, &row, text(&row, "chat")).await;
+    }
+}

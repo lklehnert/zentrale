@@ -50,6 +50,66 @@ try {
   await expect(page.locator("#controls")).toContainText("aktuelle Nachricht");
   await page.locator("#apply").click();
   await expect(remote).toBeHidden();
+  const terminal = "/terminal/chat/" + chat;
+  const rejected = await ctx.request.post(terminal, {
+    headers: { Origin: "https://invalid.example" },
+  });
+  expect(rejected.status()).toBe(403);
+  const accepted = await ctx.request.post(terminal, {
+    headers: { Origin: baseURL },
+  });
+  expect(await accepted.json()).toEqual({ status: "ok" });
+  const resultFromPty = await page.evaluate(async (path) => {
+    const url = new URL(path + "?cols=95&rows=35", location.href);
+    url.protocol = "ws:";
+    return await new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      let output = "";
+      let ack = 0;
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("PTY timeout"));
+      }, 10000);
+      ws.onerror = reject;
+      ws.onopen = () => ws.send(JSON.stringify({ type: "ping" }));
+      ws.onmessage = ({ data }) => {
+        if (typeof data !== "string") {
+          output += new TextDecoder().decode(data);
+          return;
+        }
+        const frame = JSON.parse(data);
+        if (frame.status === "ready") {
+          ws.send(
+            JSON.stringify({
+              type: "resize",
+              cols: 115,
+              rows: 48,
+              sequence: 1,
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              type: "input",
+              encoding: "base64",
+              data: btoa("stty size; exit 0\n"),
+              sequence: 2,
+            }),
+          );
+        }
+        if (frame.type === "ack") ack = frame.sequence;
+        if (frame.type === "error" || frame.type === "exit") {
+          clearTimeout(timer);
+          ws.close();
+          if (frame.type === "error") reject(new Error(frame.message));
+          else resolve({ output, ack, exit: frame.code });
+        }
+      };
+    });
+  }, terminal);
+  expect(resultFromPty.output).toContain("48 115");
+  expect(resultFromPty.ack).toBe(2);
+  expect(resultFromPty.exit).toBe(0);
   await command("/repo");
   const operation = page.locator('[name="query.operation"]');
   const search = page.locator('[name="query.query"]');

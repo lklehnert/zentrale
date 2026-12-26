@@ -59,7 +59,7 @@ def storage(action, root, chat):
 
 
 def serve(action, chat, selection):
-    if action not in ("setup", "preflight", "check", "serve", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
+    if action not in ("setup", "preflight", "check", "serve", "terminal", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
     root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
@@ -84,8 +84,11 @@ def serve(action, chat, selection):
         os.execl(binary, str(binary), "-check-goose")
     command = "exec /opt/zentrale/worker/zentrale -goose-worker-v1"
     # Zentrale uses this worker only for regular chats on the direct route.
-    config["chatNetwork"] = action == "serve"
-    if action == "check":
+    interactive = action == "terminal"
+    config["chatNetwork"] = action in ("serve", "terminal")
+    if interactive:
+        command = "exec /bin/bash --noprofile --norc -i"
+    elif action == "check":
         command = (
             "set -e\n"
             "for tool in curl rg find git python3; do \"$tool\" --version >/dev/null; done\n"
@@ -105,9 +108,16 @@ def serve(action, chat, selection):
         config["chatLeaseFD"] = lease.fileno()
         os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(runner.process_reference())
         os.environ["ZENTRALE_PRIVATE_BASE_CACHE"] = str(cache)
-        with tempfile.TemporaryDirectory(dir="/tmp", prefix="zentrale-vm-") as directory:
-            os.environ["ZENTRALE_LOCAL_VM_ROOT"] = directory
-            work = workspace(root, chat, create=True) if action == "serve" else (
+        # The worker bootstrap and its signing capability only traverse
+        # mailboxes backed by memory. Leave the regular workspace on disk.
+        if subprocess.check_output(["/usr/bin/stat", "-f", "-c", "%T", "/dev/shm"]).strip() != b"tmpfs":
+            raise RuntimeError("chat VM control requires tmpfs")
+        with (
+            tempfile.TemporaryDirectory(dir="/tmp", prefix="zentrale-vm-") as directory,
+            tempfile.TemporaryDirectory(dir="/dev/shm", prefix="zentrale-control-") as control,
+        ):
+            os.environ["ZENTRALE_LOCAL_VM_ROOT"] = control
+            work = workspace(root, chat, create=True) if config["chatNetwork"] else (
                 runner.private_directory(Path(directory) / "work")
             )
             execution = dict(
@@ -115,6 +125,7 @@ def serve(action, chat, selection):
                 workspace=str(work),
                 temporaryDirectory=str(runner.private_directory(Path(directory) / "tmp")),
                 network=config["chatNetwork"], protocolIO=True, command=command,
+                tty=interactive, terminalProtocol=interactive,
             )
             state = runner.validate_execution(execution)
             scope = runner.scope_directory(state, execution)

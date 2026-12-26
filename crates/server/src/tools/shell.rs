@@ -1,5 +1,5 @@
 //! Commands run as the chat's unprivileged user inside its disposable guest.
-use crate::{Error, Result, workspace::Group};
+use crate::{Error, Result, goose::Signer, workspace::Group};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -27,7 +27,7 @@ impl Shell {
     }
 }
 
-pub async fn execute(request: Shell) -> Result<Value> {
+pub async fn execute(request: Shell, identity: Option<&Signer>) -> Result<Value> {
     if std::env::var("ZENTRALE_SANDBOX").as_deref() != Ok("microvm") {
         return Err(FAILED.into());
     }
@@ -42,6 +42,9 @@ pub async fn execute(request: Shell) -> Result<Value> {
             "shell",
             &request.command,
         ]);
+    if let Some(identity) = identity {
+        identity.for_shell(&mut cmd);
+    }
     let mut process = Group::start(cmd, None, FAILED)?;
     process.0.stdin.take();
     let mut output = process.0.stdout.take().ok_or(Error::Internal)?;

@@ -116,7 +116,8 @@ fn native(db: &Connection, owner: &str, agent: &str) -> Result<Value> {
         AND coalesce(a.data->>'executionTarget','')=''
         AND NOT EXISTS(SELECT 1 FROM placements WHERE (id=?1 OR parent_id=?1)
             AND NOT (kind='chat_workspace' AND id GLOB 'native-workspace/*'))
-        AND NOT EXISTS(SELECT 1 FROM targets WHERE parent_id=?1)
+        AND NOT EXISTS(SELECT 1 FROM targets WHERE parent_id=?1
+            AND NOT (kind='repository_binding' AND id GLOB 'native-binding/*'))
         AND NOT EXISTS(SELECT 1 FROM private_ssh_keys WHERE purpose_id=?1)",
             [agent, owner],
             |r| r.get(0),
@@ -310,6 +311,7 @@ pub async fn maintenance(app: App) {
             cursor = next;
         }
         workspaces::clean_retired(&app).await;
+        git_providers::clean_retired(&app).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
     }
 }

@@ -19,13 +19,64 @@ pub struct Session {
     pending: Option<Invocation>,
 }
 
+pub struct Remote {
+    pub group: Group,
+    pub identity: Option<GuestIdentity>,
+}
+
+#[derive(serde::Serialize)]
+struct Start<'a> {
+    tools: &'a Value,
+    prompt: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity: Option<Identity<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct Identity<'a> {
+    keys: Vec<&'a str>,
+    hosts: &'a str,
+}
+
 impl Session {
-    pub async fn start(worker: Option<Group>, tools: &Value, prompt: &str) -> Result<Self> {
-        let location = if let Some(mut ssh) = worker {
+    pub async fn start(worker: Option<Remote>, tools: &Value, prompt: &str) -> Result<Self> {
+        let location = if let Some(Remote {
+            group: mut ssh,
+            identity,
+        }) = worker
+        {
             // Complete the SSH handshake before sending any chat data.
             exchange(&mut ssh, None).await?;
             ssh.authenticated();
-            exchange(&mut ssh, Some(json!({"tools":tools,"prompt":prompt}))).await?;
+            let identity = identity
+                .as_ref()
+                .map(|auth| -> Result<_> {
+                    let keys = auth
+                        .keys
+                        .iter()
+                        .map(|k| std::str::from_utf8(k))
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                        .map_err(|_| Error::Internal)?;
+                    Ok(Identity {
+                        keys,
+                        hosts: &auth.hosts,
+                    })
+                })
+                .transpose()?;
+            tokio::time::timeout(Duration::from_secs(45), async {
+                write_frame(
+                    &mut ssh,
+                    Start {
+                        tools,
+                        prompt,
+                        identity,
+                    },
+                )
+                .await?;
+                ack(&mut ssh).await
+            })
+            .await
+            .map_err(|_| OFFLINE)??;
             Location::Remote(ssh)
         } else {
             Location::Local(Agent::start(tools, prompt).await?)
@@ -125,9 +176,10 @@ async fn exchange(ssh: &mut Group, frame: Option<Value>) -> Result<()> {
     .map_err(|_| OFFLINE)?
 }
 
-async fn write_frame(ssh: &mut Group, frame: Value) -> Result<()> {
-    let mut line = frame.to_string();
-    line.push('\n');
+async fn write_frame(ssh: &mut Group, frame: impl serde::Serialize) -> Result<()> {
+    let mut line = Zeroizing::new(Vec::new());
+    serde_json::to_writer(&mut *line, &frame).map_err(|_| INVALID)?;
+    line.push(b'\n');
     if line.len() > LIMIT {
         return Err(INVALID.into());
     }
@@ -135,7 +187,7 @@ async fn write_frame(ssh: &mut Group, frame: Value) -> Result<()> {
         .stdin
         .as_mut()
         .ok_or(OFFLINE)?
-        .write_all(line.as_bytes())
+        .write_all(&line)
         .await
         .map_err(|_| OFFLINE.into())
 }
@@ -164,13 +216,22 @@ fn ready() -> Result<()> {
         .map_err(|_| FAILED.into())
 }
 
-async fn receive(input: &mut mpsc::Receiver<Vec<u8>>) -> Result<Value> {
+async fn receive<T: serde::de::DeserializeOwned>(
+    input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
+) -> Result<T> {
     ready()?;
     let line = tokio::time::timeout(Duration::from_secs(3600), input.recv())
         .await
         .map_err(|_| FAILED)?
         .ok_or(FAILED)?;
     serde_json::from_slice(&line).map_err(|_| INVALID.into())
+}
+
+#[derive(serde::Deserialize)]
+struct Bootstrap {
+    tools: Value,
+    prompt: String,
+    identity: Option<guest_ssh::Wire>,
 }
 
 pub async fn serve() -> Result<()> {
@@ -180,7 +241,7 @@ pub async fn serve() -> Result<()> {
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
         loop {
-            let mut line = Vec::new();
+            let mut line = Zeroizing::new(Vec::new());
             if stdin
                 .by_ref()
                 .take(LIMIT as u64)
@@ -193,10 +254,15 @@ pub async fn serve() -> Result<()> {
             }
         }
     });
-    let first = receive(&mut input).await?;
-    let mut agent = Agent::start(&first["tools"], first["prompt"].as_str().ok_or(INVALID)?).await?;
+    let first: Bootstrap = receive(&mut input).await?;
+    let signer = if let Some(identity) = first.identity {
+        Some(Signer::start(identity).await?)
+    } else {
+        None
+    };
+    let mut agent = Agent::start(&first.tools, &first.prompt).await?;
     for index in 0..=zentrale_worker::goose::TOOL_LIMIT {
-        let frame = tokio::select! {
+        let frame: Value = tokio::select! {
             _ = agent.child.wait() => return Err(FAILED.into()),
             frame = receive(&mut input) => frame?,
         };
@@ -210,10 +276,10 @@ pub async fn serve() -> Result<()> {
         let name = frame["name"].as_str().ok_or(INVALID)?;
         let arguments = frame["arguments"].as_str().ok_or(INVALID)?;
         let invocation = agent.dispatch(name, arguments).await?;
-        let mut directive = receive(&mut input).await?;
+        let mut directive: Value = receive(&mut input).await?;
         if name == tools::shell::TOOL && directive == "execute" {
             let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
-            let result = tools::shell::execute(shell)
+            let result = tools::shell::execute(shell, signer.as_ref())
                 .await
                 .unwrap_or_else(|error| json!({"error":error.message()}));
             let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;

@@ -14,7 +14,6 @@ mod git;
 mod goals;
 mod huggingface;
 mod keys;
-mod login;
 mod machines;
 mod menu;
 mod models;

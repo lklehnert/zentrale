@@ -100,6 +100,9 @@ impl Workspace {
                     models::releases::open(false)
                 }),
                 (tr("Globale Anbieter"), Glyph::Link, |_| providers::server()),
+                (tr("Globale Git-Anbieter"), Glyph::GitFork, |_| {
+                    git::providers(true)
+                }),
                 ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
                 (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
                     short_chat_settings()

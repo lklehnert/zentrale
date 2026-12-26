@@ -1,6 +1,6 @@
 //! OAuth client secrets and personal tokens belong only to their own form.
 //! Switching methods replaces the form and drops the unsaved credential.
-use super::{Form, forms, login, tr};
+use super::{Form, forms, tr};
 use forms::{append, element, load, text};
 use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, closure::Closure};
@@ -95,7 +95,7 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
     let configured = account["oauthConfigured"] == true;
     let login = &account["login"];
     let pending = !text(login, "id").is_empty();
-    let redirect = login::callback();
+    let redirect = callback();
     let callback = redirect.clone();
     let start = Form::button(
         &form.controls,
@@ -212,4 +212,15 @@ fn browser(mut form: Form, account: &Value, configure: bool) {
         form
     };
     form.show(|_| open("configure"))
+}
+
+fn callback() -> String {
+    format!(
+        "{}{}",
+        crate::browser::window()
+            .location()
+            .origin()
+            .unwrap_or_default(),
+        crate::browser::local_path("/oauth/callback")
+    )
 }

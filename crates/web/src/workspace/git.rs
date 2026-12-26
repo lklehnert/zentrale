@@ -1,5 +1,4 @@
-//! Git accounts supply a list of addresses. Checkout and push always use
-//! the conversation's own key, never the OAuth account of the person browsing.
+//! Choose a repository and grant access to this chat’s SSH identity.
 use super::*;
 use catalog::{Catalog, Row};
 use forms::{load, rows, text};
@@ -189,9 +188,11 @@ impl Target {
                     repo["url"].clone(),
                 )
             });
-            Form::new(tr("Git-Quelle entfernen"),tr("Entfernen"),query,args)
-                .select("url",tr("Quelle"),options,&Value::Null)
-                .note(tr("Entfernt die Adresse aus diesem Chat. Hinterlegte Schlüssel musst du beim Git-Anbieter löschen."))
+            Form::new(tr("Git-Quelle entfernen"), tr("Entfernen"), query, args)
+                .select("url", tr("Quelle"), options, &Value::Null)
+                .note(tr(
+                    "Entfernt die Adresse und den von Zentrale registrierten Zugriff.",
+                ))
         } else {
             let target = self.clone();
             Form::new(tr("Git-Quelle hinzufügen"),tr("Speichern"),query,args)
@@ -224,7 +225,7 @@ impl Target {
                 json!({}),
             )
             .note(tr(
-                "Du übernimmst nur die Adresse. Der Agent erhält keinen Zugriff auf dein Konto.",
+                "Zentrale hinterlegt den SSH-Schlüssel des Chats beim ausgewählten Repository.",
             ));
             if matches!(self, Self::Chat(_)) {
                 form = form.secondary(tr("Git-Verbindungen verwalten"), settings)
@@ -238,69 +239,35 @@ impl Target {
     }
 
     fn search(self, id: Value) {
-        let mut form = Form::new(
+        let form = Form::new(
             tr("Git-Quelle suchen"),
             crate::appearance::variant("Auswählen", "Select"),
             "",
             json!({}),
         );
-        if !matches!(self, Self::Private(_)) {
-            let target = self.clone();
-            let account = id.clone();
-            form = form.secondary(tr("Repository erstellen"), move || {
-                target.clone().create(account.clone())
-            });
-            let target = self.clone();
-            let account = id.clone();
-            form = form.secondary(tr("Liste aktualisieren"), move || {
-                let (target, id) = (target.clone(), account.clone());
-                load("refreshGitRepositories", json!({"id":id}), move |_| {
-                    target.search(id)
-                })
-            });
-        }
-        let note = tr(
-            "Für die Auswahl genügt Lesezugriff. Für SSH braucht die Unterhaltung einen eigenen freigegebenen Schlüssel.",
-        );
-        Repositories { id }.present(
+        let note = tr("Wähle ein Repository, dessen SSH-Zugriff du verwalten kannst.");
+        Repositories { id: id.clone() }.present(
             form.note(note),
             tr("Repositories suchen"),
             tr("Repositories"),
-            move |repo| self.clone().edit(None, text(&repo, "sshUrl")),
+            move |repo| match &self {
+                Self::Chat(chat) => Form::new(
+                    tr("Git-Quelle hinzufügen"),
+                    tr("Verbinden"),
+                    "attachGitRepository",
+                    json!({"id":chat,"provider":id,"repo":repo["id"]}),
+                )
+                .note(text(&repo, "sshUrl"))
+                .check("writable", tr("Push über SSH erlauben"), false)
+                .check(
+                    "compatible",
+                    tr("Kompatiblen SSH-Schlüssel verwenden"),
+                    false,
+                )
+                .save(),
+                Self::Private(_) => self.clone().edit(None, text(&repo, "sshUrl")),
+            },
         );
-    }
-
-    fn create(self, id: Value) {
-        load("gitNamespaces", json!({"id":id}), move |data| {
-            let names = rows(&data, "gitNamespaces")
-                .iter()
-                .map(|n| (text(n, "name").to_owned(), n["id"].clone()));
-            let title = tr("Repository erstellen");
-            Form::new(
-                title,
-                title,
-                "createGitRepository",
-                json!({"input":{"connectionId":id}}),
-            )
-            .select(
-                "input.namespaceId",
-                tr("Konto oder Organisation"),
-                names,
-                &Value::Null,
-            )
-            .field("input.name", tr("Repository-Name"), "text", "")
-            .field(
-                "input.description",
-                tr("Beschreibung (optional)"),
-                "text?",
-                "",
-            )
-            .check("input.private", tr("Privates Repository"), true)
-            .show(move |d| {
-                self.clone()
-                    .edit(None, text(&d["createGitRepository"], "sshUrl"))
-            });
-        })
     }
 }
 
@@ -318,115 +285,78 @@ pub(super) fn label(account: &Value) -> String {
 }
 
 pub(super) fn settings() {
-    super::settings::overview("git")
+    providers(false);
 }
 
-fn rights(kind: &str) -> &'static str {
-    match kind {
-        "forgejo" => tr(
-            "Die Anmeldung gewährt breiten Account-Zugriff. Forgejo schränkt OAuth-Tokens nicht über Scopes ein. Agenten erhalten nur Repository-Schlüssel.",
-        ),
-        "gitea" => tr(
-            "Ab Gitea 1.23 kann die Zentrale dein Profil lesen und Repositories sowie Organisationen bearbeiten, etwa für Deploy-Keys.",
-        ),
-        "gitlab" => tr(
-            "Aktiviere die Geräteanmeldung und die Berechtigung api in deiner OAuth-App für GitLab.",
-        ),
-        _ => tr(
-            "Aktiviere die Geräteanmeldung in deiner OAuth-App für GitHub. Die Zentrale kann Repositories erstellen und Deploy-Keys verwalten.",
-        ),
-    }
+pub(super) fn providers(global: bool) {
+    load(CONNECTIONS, json!({"global":global}), move |data| {
+        let options = [
+            ("GitHub", "github"),
+            ("GitLab", "gitlab"),
+            ("Gitea", "gitea"),
+            ("Forgejo", "forgejo"),
+        ]
+        .into_iter()
+        .map(|(name, kind)| {
+            (
+                format!("{} · {name}", tr("Hinzufügen")),
+                json!({"name":name,"kind":kind}),
+            )
+        })
+        .chain(rows(&data, CONNECTIONS).iter().map(|provider| {
+            (
+                format!("{} · {}", text(provider, "name"), text(provider, "baseUrl")),
+                provider.clone(),
+            )
+        }));
+        Form::new(tr("Git-Verbindungen"), tr("Weiter"), "", json!({})).choose(
+            tr("Git-Anbieter"),
+            options,
+            move |account| provider_form(account, global),
+        );
+    });
 }
 
-pub(super) fn connect(account: Value, configure: bool) {
-    if !configure && account["configured"] == true {
-        login::git(account["id"].clone());
-        return;
-    }
-    const CONFIGURE: &str = "configureGitConnection";
+pub(super) fn connect(account: Value, _: bool) {
+    provider_form(account, false);
+}
+
+fn provider_form(account: Value, global: bool) {
     let kind = text(&account, "kind");
-    let forge = matches!(kind, "gitea" | "forgejo");
-    let base = text(&account, "baseUrl");
+    let existing = account["id"]
+        .as_str()
+        .filter(|id| id.starts_with("native-git-"));
+    let base = match kind {
+        "github" => "https://github.com",
+        "gitlab" if text(&account, "baseUrl").is_empty() => "https://gitlab.com",
+        _ => text(&account, "baseUrl"),
+    };
     let mut form = Form::new(
         tr("Git-Verbindung einrichten"),
-        if configure {
-            tr("Speichern")
-        } else {
-            tr("Weiter zur Anmeldung")
-        },
-        CONFIGURE,
-        json!({"input":{"kind":kind,"id":text(&account,"id")}}),
+        tr("Speichern"),
+        "configureGitConnection",
+        json!({"input":{"kind":kind,"id":existing,"global":global,"baseUrl":base}}),
     )
-    .note(rights(kind));
-    if forge {
-        form=form.field("input.name","Name","text",text(&account,"name"))
-            .check("input.privateNetwork",tr("Verbindungen ins private Netzwerk erlauben"),account["privateNetwork"]==true)
-            .note(tr("Registriere eine OAuth-App mit PKCE (S256). Erlaube den Zugriff aufs interne Netzwerk nur für vertrauenswürdige Server. Link-Local- und Metadaten-Adressen bleiben gesperrt."))
-            .readonly(tr("OAuth-Callback-Adresse"),&login::callback());
+    .field("input.name", "Name", "text", text(&account, "name"));
+    if kind == "github" || existing.is_some() {
+        form = form.note(base);
     } else {
-        let url = if kind == "github" {
-            "https://github.com/settings/developers".to_owned()
+        form = form.field("input.baseUrl", tr("Instanz-Adresse"), "url", base);
+    }
+    form = form.field(
+        "input.token",
+        tr("Zugriffstoken"),
+        if existing.is_some() {
+            "password?"
         } else {
-            format!(
-                "{}/-/user_settings/applications",
-                base.trim_end_matches('/')
-            )
-        };
-        form = form.link(tr("OAuth-App registrieren ↗"), &url)
-    }
-    if kind != "github" {
-        form = form
-            .field(
-                "input.baseUrl",
-                if forge {
-                    tr("Instanz-Adresse")
-                } else {
-                    tr("GitLab-Adresse")
-                },
-                "url",
-                base,
-            )
-            .field(
-                "input.clientSecret",
-                tr("Client-Secret (optional)"),
-                "password?",
-                "",
-            )
-            .note(tr(
-                "Lass das Feld leer, um ein vorhandenes Secret zu behalten.",
-            ));
-    }
-    let form = form.field(
-        "input.clientId",
-        tr("OAuth-App Client-ID"),
-        "text",
-        text(&account, "clientId"),
-    );
-    if !configure {
-        Form::action(&form.controls, tr("Nur speichern"), "save");
-    }
-    form.execute(
-        move |args, action| async move {
-            let data = crate::browser::post(CONFIGURE, args).await?;
-            let id = data["configureGitConnection"]["id"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .ok_or(tr("Speichern nicht bestätigt."))?;
-            Ok(forms::Submitted::Finish(if configure || action == "save" {
-                Value::Null
-            } else {
-                json!(id)
-            }))
+            "password"
         },
-        |id| {
-            if id.is_null() {
-                actions::inspect(
-                    tr("Gespeichert"),
-                    tr("Wähle die Verbindung und melde dich beim Anbieter an."),
-                )
-            } else {
-                login::git(id)
-            }
-        },
+        "",
     );
+    if global {
+        form = form.note(tr(
+            "Diese Git-Verbindung steht allen Nutzern zur Verfügung.",
+        ));
+    }
+    form.show(move |_| providers(global));
 }

@@ -100,6 +100,8 @@ pub struct Grant {
     writable: Vec<bool>,
     machine: Option<Machine>,
     worker_pins: Option<Vec<String>>,
+    repository_keys: Vec<bool>,
+    hosts: String,
 }
 impl Grant {
     pub fn resolve(db: &Connection, a: &Value) -> Result<Option<Self>> {
@@ -142,8 +144,31 @@ impl Grant {
         } else {
             None
         };
+        let mut repository_keys = Vec::new();
+        let mut hosts = BTreeMap::new();
+        if worker_pins.is_some() && machine.as_ref().is_some_and(Machine::is_guest) {
+            let bindings = git_providers::active(db, owner, agent)?;
+            for binding in bindings {
+                let url = text(&binding, "url");
+                if !sources.iter().any(|source| source["url"] == url) {
+                    continue;
+                }
+                let compatible = binding["compatible"] == true;
+                if !repository_keys.contains(&compatible) {
+                    repository_keys.push(compatible);
+                }
+                if let Some(host) = transport::origin(url, false)? {
+                    let pinned = Scratch::pins(&host, db, owner)
+                        .or_else(|_| Scratch::pins(&host, db, ""))
+                        .unwrap_or_default();
+                    hosts.insert(host.alias(), pinned);
+                }
+            }
+        }
         Ok(Some(Self {
             worker_pins,
+            repository_keys,
+            hosts: hosts.into_values().collect(),
             agent: agent.into(),
             owner: owner.into(),
             machine,
@@ -152,24 +177,62 @@ impl Grant {
         }))
     }
 
-    pub fn worker(&self, app: &App) -> Result<Option<Group>> {
+    pub fn worker(&self, app: &App) -> Result<Option<goose::Remote>> {
         if self.worker_pins.is_none() {
             return Ok(None);
         }
         let mut store = app.store()?;
         self.check(&store.db)?;
+        let identity = if self.repository_keys.is_empty() {
+            None
+        } else {
+            let keys = self
+                .repository_keys
+                .iter()
+                .map(|compatible| {
+                    identity::secret(&mut store, &self.agent, *compatible, false)?
+                        .ok_or(chat::GONE.into())
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Some(goose::GuestIdentity {
+                keys,
+                hosts: self.hosts.clone(),
+            })
+        };
+        let group = self.machine.as_ref().ok_or(UNAVAILABLE)?.start(
+            &mut store,
+            &self.agent,
+            &self.owner,
+        )?;
+        Ok(Some(goose::Remote { group, identity }))
+    }
+
+    pub fn guest(&self) -> bool {
+        self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest)
+    }
+
+    pub fn terminal(&self, app: &App) -> Result<Group> {
+        let mut store = app.store()?;
+        self.check(&store.db)?;
+        if lifecycle::busy(&store.db, &self.agent)? {
+            return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
+        }
         self.machine
             .as_ref()
             .ok_or(UNAVAILABLE)?
-            .start(&mut store, &self.agent, &self.owner)
-            .map(Some)
+            .terminal(&mut store, &self.agent, &self.owner)
     }
 
     pub fn declare(&self, tools: &mut Value) {
         if self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest) {
-            crate::tools::declare_shell(tools);
+            let sources = if self.repository_keys.is_empty() {
+                &[][..]
+            } else {
+                &self.urls
+            };
+            crate::tools::declare_shell(tools, sources);
         }
-        if self.urls.is_empty() {
+        if self.urls.is_empty() || !self.repository_keys.is_empty() {
             return;
         }
         let names: Vec<_> = self

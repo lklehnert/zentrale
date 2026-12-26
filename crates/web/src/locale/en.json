@@ -1,4 +1,6 @@
 {
+  "Globale Git-Anbieter": "Global Git providers",
+  "Diese Git-Verbindung steht allen Nutzern zur Verfügung.": "This Git connection is available to all users.",
   "Arbeitsverzeichnisse": "Workspaces",
   "Keine Arbeitsverzeichnisse vorhanden.": "There are no workspaces.",
   "Das Arbeitsverzeichnis ist leer.": "The workspace is empty.",
@@ -1381,5 +1383,9 @@
   "Gespeicherten Schlüssel entfernen": "Remove saved key",
   "Weitere Modell-IDs (kommagetrennt)": "Additional model IDs (comma-separated)",
   "Der Anbieter erhält Nachrichten und Anhänge. Diese Verbindung hat keinen verifizierten TEE-Schutz.": "The provider receives messages and attachments. This connection has no verified TEE protection.",
-  "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.": "This removes the connection and keeps existing conversations."
+  "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.": "This removes the connection and keeps existing conversations.",
+  "Entfernt die Adresse und den von Zentrale registrierten Zugriff.": "Remove the address and the access Zentrale registered.",
+  "Zentrale hinterlegt den SSH-Schlüssel des Chats beim ausgewählten Repository.": "Zentrale registers the chat’s SSH key at the selected repository.",
+  "Wähle ein Repository, dessen SSH-Zugriff du verwalten kannst.": "Choose a repository whose SSH access you can manage.",
+  "Kompatiblen SSH-Schlüssel verwenden": "Use a compatible SSH key"
 }

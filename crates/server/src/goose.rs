@@ -1,9 +1,11 @@
 //! Goose runs the agent loop. Only Zentrale has provider credentials, raw
 //! history, network policy and tool grants. One process and bridge per turn.
 use super::*;
+mod guest_ssh;
 mod session;
 use axum::{Router, body::Bytes};
-pub use session::{Session, serve};
+pub use guest_ssh::{Access as GuestIdentity, Signer};
+pub use session::{Remote, Session, serve};
 use std::process::Stdio;
 use tokio::{
     net::TcpListener,

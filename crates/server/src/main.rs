@@ -4,6 +4,7 @@ mod budget;
 mod chat;
 mod endpoint;
 mod files;
+mod git_providers;
 mod goose;
 mod identity;
 mod lifecycle;
@@ -19,6 +20,7 @@ mod turns;
 mod usage;
 mod vpn;
 use zentrale_engine::network::Network;
+mod vm_terminal;
 mod workspace;
 mod workspaces;
 
@@ -314,6 +316,22 @@ async fn api(
     if matches!(req.query.as_str(), "workspaceUsage" | "clearWorkspace") {
         return Ok(Json(workspaces::handle(&app, &headers, &req).await?).into_response());
     }
+    if req.query == "attachGitRepository" {
+        return Ok(
+            Json(git_providers::attach(&app, &headers, &req.variables).await?).into_response(),
+        );
+    }
+    if req.query == "setConversationRepository"
+        && git_providers::detach(&app, &headers, &req.variables).await?
+    {
+        return Ok(Json(json!({"setConversationRepository":true})).into_response());
+    }
+    if req.query == "gitRepositories" {
+        return Ok(
+            Json(git_providers::repositories(&app, &headers, &req.variables).await?)
+                .into_response(),
+        );
+    }
     let (data,job)=blocking({
         let app=app.clone();
         move ||{
@@ -333,6 +351,14 @@ async fn api(
                     endpoint::personal::save(&app.turns.config,&mut store,owner,&req.variables)?
                 };
                 return Ok((json!({req.query:data}),None))
+            }
+            if req.query=="gitConnections" {
+                let rows=git_providers::list(&store.db,&user,req.variables["global"].as_bool())?;
+                return Ok((json!({"gitConnections":rows}),None));
+            }
+            if req.query=="configureGitConnection" {
+                let data=git_providers::configure(&mut store,&user,&req.variables)?;
+                return Ok((json!({"configureGitConnection":data}),None));
             }
             if req.query=="agentWorkspaces" {
                 return Ok((json!({"agentWorkspaces":workspaces::list(&store.db,text(&user,"id"))?}),None))
@@ -663,6 +689,10 @@ async fn main() -> database::Result<()> {
         .route("/events", get(events))
         .route("/auth/oidc/start", get(oidc::start))
         .route(oidc::CALLBACK, get(oidc::callback))
+        .route(
+            "/terminal/chat/{id}",
+            get(vm_terminal::connect).post(vm_terminal::diagnose),
+        )
         .route("/private-chat", get(temporary::connect))
         .route("/side/{agent}", get(temporary::connect))
         .fallback(get(assets))

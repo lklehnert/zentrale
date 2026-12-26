@@ -102,7 +102,9 @@ impl Forge {
         } else {
             row["read_only"] == false
         };
-        Ok(json!({"id":id(row)?,"publicKey":text(&row["key"]),"writable":writable}))
+        Ok(
+            json!({"id":id(row)?,"publicKey":text(&row["key"]),"writable":writable,"title":text(&row["title"])}),
+        )
     }
 
     fn create(self, user: &str, data: &Value) -> Result<Value> {
@@ -248,10 +250,16 @@ pub fn step(
                 if !body.is_object() {
                     return Err("invalid deploy key request");
                 }
+                let writable = body
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("writable")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or_default();
                 if forge == Forge::GitLab {
-                    body["can_push"] = json!(true)
+                    body["can_push"] = json!(writable)
                 } else {
-                    body["read_only"] = json!(false)
+                    body["read_only"] = json!(!writable)
                 }
                 Ok(json!({"path":forge.keys(reference)?,"body":body}))
             }

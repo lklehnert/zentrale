@@ -1,4 +1,5 @@
 """Loopback integration with disposable OpenSSH identities and a real Git tree."""
+import base64
 import contextlib
 import http.cookiejar
 import http.server
@@ -169,6 +170,23 @@ LogLevel ERROR
             search = self.api("saveWebSettings", provider="searxng", endpoint="https://search.example.test/search")
             self.assertFalse(search["saveWebSettings"]["keySet"])
             self.api("saveWebSettings", provider="duckduckgo")
+            with self.assertRaises(ValueError):
+                self.api("configureGitConnection", input=dict(
+                    name="Untrusted", kind="gitlab", baseUrl="https://git.example.test",
+                    token="synthetic-git-token",
+                ))
+            for kind, base, global_scope in (("github", "", False),
+                                             ("gitlab", "https://git.example.test", True)):
+                connection = self.api("configureGitConnection", input={
+                    "name": kind, "kind": kind, "baseUrl": base, "global": global_scope,
+                    "token": "synthetic-git-token",
+                })["configureGitConnection"]
+                self.assertEqual(connection["ownerId"], "" if global_scope else "initial-admin")
+                self.assertNotIn("synthetic-git-token", json.dumps(connection))
+            connections = self.api("gitConnections")["gitConnections"]
+            self.assertEqual([x["kind"] for x in connections], ["github", "gitlab"])
+            self.assertNotIn("synthetic-git-token", json.dumps(connections))
+            self.assertEqual(len(self.api("gitConnections", **{"global": True})["gitConnections"]), 1)
             chat = self.api("createConversation", requireVpn=False)["createConversation"]["id"]
             agent = self.api("conversationKeys", id=chat)["conversationKeys"]["publicKey"]
             key = self.api("generateSSHKey", personal=True)["generateSSHKey"]
@@ -210,6 +228,8 @@ esac
             binary = Path(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale")).resolve()
             goose = Path(os.environ.get("ZENTRALE_GOOSE_BINARY", "/opt/zentrale/worker/goose")).resolve()
             marker = root / "worker.pid"
+            terminal = Path("backend/remote/scripts/terminal.py").resolve()
+            launch = base64.b64encode(b"exec /bin/bash --noprofile --norc -i").decode()
             worker.write_text(f"""#!/bin/sh
 export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
@@ -219,6 +239,9 @@ case "$SSH_ORIGINAL_COMMAND" in
   test ! -f {root}/offline || exit 1
   export ZENTRALE_SANDBOX=microvm
   exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
+"exec /bin/sh -c "*" sh terminal "*" gpu")
+  cd {shlex.quote(str(root))}
+  exec /usr/bin/python3 -BsE {shlex.quote(str(terminal))} {launch} --protocol ;;
 "exec /bin/sh -c "*" sh usage "*" cpu")
   test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
   printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
