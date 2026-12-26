@@ -962,6 +962,12 @@ try {
   await draft.fill("Bitte kürzer.");
   await draft.press("Enter");
   await expect.poll(() => frames[1]?.type).toBe("steer");
+  const transcript = page.getByRole("list", { name: "Unterhaltungsverlauf" });
+  await expect(transcript.getByRole("listitem").first()).toHaveText(
+    "Du. Formuliere den Satz um.",
+  );
+  await expect(transcript).toContainText("Zentrale. Wir treffen uns morgen.");
+  await expect(transcript).not.toContainText("Ich überarbeite den Text.");
   await draft.fill("/web");
   await draft.press("Enter");
   await page
@@ -997,6 +1003,9 @@ try {
   await draft.fill("/close");
   await draft.press("Enter");
   await expect.poll(() => ended).toBe(true);
+  await expect(page.locator("#accessible-transcript")).not.toContainText(
+    "Wir treffen uns morgen.",
+  );
   await expect(draft).toHaveValue(regular);
   await page.setViewportSize(desktop);
   await draft.fill("");

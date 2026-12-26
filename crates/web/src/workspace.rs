@@ -834,6 +834,13 @@ impl Render for Workspace {
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
         let reviewer = agent.is_some_and(|a| a.role == "approver");
+        self.web.transcript(
+            if reviewer || self.settings_open || side_only || (narrow && sidebar) {
+                &[]
+            } else {
+                &chat.messages
+            },
+        );
         if reviewer {
             history = history.child(button(
                 tr("Freigabeprüfungen ansehen"),

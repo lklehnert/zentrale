@@ -22,6 +22,14 @@ body {
 a {
   color: #5949cf;
 }
+/* The canvas paints the conversation; this list gives it reading order. */
+#accessible-transcript {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 #draft,
 #side-draft {
   position: fixed;

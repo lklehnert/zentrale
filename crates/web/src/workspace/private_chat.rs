@@ -358,6 +358,7 @@ impl Workspace {
             crate::terminal::close();
             self.command.clear();
             forms::close();
+            self.web.transcript(&[]);
             self.web.editor("", 0., 0., false, false);
             self.error = None;
             self.menu = false;

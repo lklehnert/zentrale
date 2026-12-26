@@ -509,6 +509,43 @@ impl Browser {
         let _ = style.set_property("width", &format!("calc(100% - {}px)", left + right));
     }
 
+    pub fn transcript(&self, messages: &[crate::conversation::Message]) {
+        let doc = window().document().unwrap();
+        let list: web_sys::HtmlElement = doc
+            .get_element_by_id("accessible-transcript")
+            .unwrap()
+            .unchecked_into();
+        let mut next = list.first_element_child();
+        for message in messages.iter().rev() {
+            let author = match message.role.as_str() {
+                "user" => label("Du"),
+                "assistant" if !message.streaming => "Zentrale",
+                _ => continue,
+            };
+            if message.content.is_empty() {
+                continue;
+            }
+            let entry = if let Some(entry) = next {
+                next = entry.next_element_sibling();
+                entry
+            } else {
+                let entry = doc.create_element("li").unwrap();
+                list.append_child(&entry).unwrap();
+                entry
+            };
+            let text = format!("{author}. {}", message.content);
+            if entry.text_content().as_deref() != Some(&text) {
+                entry.set_text_content(Some(&text));
+            }
+        }
+        while let Some(entry) = next {
+            next = entry.next_element_sibling();
+            entry.remove();
+        }
+        let _ = list.set_attribute("aria-label", label("Unterhaltungsverlauf"));
+        list.set_hidden(list.first_element_child().is_none());
+    }
+
     pub fn position_draft(&self, bottom: f32, steering: bool) {
         let draft = input();
         let _ = draft.style().set_property("bottom", &format!("{bottom}px"));
