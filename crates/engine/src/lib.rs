@@ -33,6 +33,7 @@ pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
 pub mod models;
+pub mod network;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod outbound;
 #[cfg(not(target_arch = "wasm32"))]

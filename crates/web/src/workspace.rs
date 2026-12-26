@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zentrale_engine::attachments::{self, Limit};
+use zentrale_engine::network::Network;
 
 const INDEX: &str = "sidebar";
 pub const OLDER: &str = "recentMessages";
@@ -92,7 +93,7 @@ struct Workspace {
     settings_open: bool,
     admin_settings: bool,
     home_model: Value,
-    home_vpn: bool,
+    home_network: Network,
     command: String,
     scroll: ScrollHandle,
 }
@@ -132,7 +133,7 @@ impl Workspace {
                 self.generation += 1;
                 self.route = Route::parse(&location());
                 self.home_model = Value::Null;
-                self.home_vpn = false;
+                self.home_network = Network::Direct;
                 self.chat = Conversation::default();
                 self.visit = None;
                 self.replying = None;
@@ -493,13 +494,20 @@ impl Workspace {
             }
             data["choice"] = choice;
             let form = Form::new(tr("Modell wählen"), tr("Übernehmen"), "", json!({}));
-            models::select_released(form, &data, None)
-                .show(move |mut args| notify(Event::HomeModel(args["choice"].take())));
+            models::select_released(form, &data, None).show(move |mut args| {
+                let mut choice = args["choice"].take();
+                if let Some(selected) = forms::rows(&data, "choices").iter().find(|m| {
+                    m["providerId"] == choice["providerId"] && m["modelId"] == choice["modelId"]
+                }) {
+                    choice["providerKind"] = selected["providerKind"].clone();
+                }
+                notify(Event::HomeModel(choice));
+            });
         });
     }
 
     fn chat_options(&self) -> Value {
-        json!({"choice":self.home_model,"requireVpn":self.home_vpn})
+        json!({"choice":self.home_model,"network":self.home_network})
     }
 
     fn new_chat(&mut self) {

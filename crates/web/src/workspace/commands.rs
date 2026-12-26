@@ -136,7 +136,11 @@ impl Workspace {
                     tr("Maschine oder Pool wählen"),
                     Self::machine_choice,
                 ),
-                Command("/vpn", tr("VPN für diese Unterhaltung"), Self::vpn_policy),
+                Command(
+                    "/vpn",
+                    tr("Verbindung für diese Unterhaltung"),
+                    Self::vpn_policy,
+                ),
                 Command(
                     "/pin",
                     if agent.chat_pinned {
@@ -333,9 +337,13 @@ impl Workspace {
         let Some(agent) = &self.chat.agent else {
             return;
         };
-        Form::new("Verbindung",tr("Speichern"),"setConversationVPN",json!({"id":agent.id}))
-            .check("required",tr("Nur mit VPN antworten"),agent.require_vpn)
-            .note(tr("Ohne aktiven Tunnel wartet die Unterhaltung. Die Netzwerkeinstellungen des Servers und externer Maschinen bleiben unverändert.")).save();
+        let form = Form::new(
+            tr("Verbindung"),
+            tr("Speichern"),
+            "setConversationVPN",
+            json!({"id":agent.id}),
+        );
+        ui::network_select(form,self.current_network()).note(tr("VPN und Tor schützen die Verbindung zum Modell. Git und entfernte Maschinen stehen dabei nicht zur Verfügung.")).save();
     }
 
     fn machine_choice(&mut self) {
@@ -358,7 +366,7 @@ impl Workspace {
             );
             if options.len() == 1 {
                 form = form.note(if vpn {
-                    tr("Mit VPN läuft Goose auf dem Zentrale-Server.")
+                    tr("Mit VPN oder Tor läuft Goose auf dem Zentrale-Server.")
                 } else {
                     tr("Für dein Konto ist keine weitere Maschine verfügbar.")
                 });

@@ -80,6 +80,8 @@ jobs:
           }
           ready
           docker exec native zentrale -check-goose
+          docker exec native zentrale -check-tor
+          docker exec -w /opt/zentrale-inference native node --input-type=module -e 'await Promise.all(["@phala/aci-verifier/node","@nearai/inference-sdk/node","privatemode-ai"].map(name=>import(name)))'
           docker exec native sh -ec 'test -z "$(find /dev/shm -name "zentrale-goose-*" -print -quit)"'
           docker exec native sh -ec 'test "$(id -u)" = 10001 && test ! -f /app/frontend/index.html && test -s /app/frontend/app/zentrale_web_bg.wasm.gz'
           docker exec native curl -fsS http://127.0.0.1:8080/ | grep 'app/start.js'

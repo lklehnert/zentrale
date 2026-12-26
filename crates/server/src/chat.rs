@@ -81,7 +81,7 @@ fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
     let id = text(&a, "id");
     let mut snapshot = json!({"permission":permission,"archived":archived,"workspaceName":workspace,
         "imported":lifecycle::imported(&a),
-        "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn projectId taskSources"),
+        "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn network projectId taskSources"),
         "conversationModels":models::current(db,&a)?,"messages":messages(db,id,"",false)?});
     for (kind, key, fields, filter) in [
         (
@@ -194,7 +194,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
                 "agentRemovalBusy" => json!({query:lifecycle::busy(db,id)?}),
                 "placement" => {
                     let a = editable(db, caller, id)?;
-                    json!({"agent":project(&a,"preferredTarget remoteGoose requireVpn"),"targets":targets::choices(db,user,false)?})
+                    json!({"agent":project(&a,"preferredTarget remoteGoose requireVpn network"),"targets":targets::choices(db,user,false)?})
                 }
                 _ => json!({"agent":project(&editable(db,caller,id)?,"repositories")}),
             }
@@ -470,13 +470,14 @@ pub fn write(
                     if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
                     }
-                    if args["required"] == true && a["remoteGoose"] == true {
+                    if !args["network"].is_string() && !args["required"].is_boolean() {
+                        return Err("Ungültige Verbindung".into());
+                    }
+                    let network = Network::read(&args, "required")?;
+                    if network != Network::Direct && a["remoteGoose"] == true {
                         return Err(workspace::VPN_REMOTE.into());
                     }
-                    a["requireVpn"] = args["required"]
-                        .as_bool()
-                        .ok_or("Ungültige Einstellung")?
-                        .into()
+                    network.apply(&mut a);
                 }
                 "setConversationPinned" => {
                     let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;

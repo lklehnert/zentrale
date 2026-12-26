@@ -207,7 +207,7 @@ pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
                     .unwrap_or(&a["nativeEndpoint"])
                     .clone();
                 models::available(db, &review)?;
-                if a["requireVpn"] == true
+                if Network::read(a, "requireVpn")? == Network::Vpn
                     && [&choice, &review]
                         .iter()
                         .any(|m| m["providerId"] != endpoint::PRIMARY)

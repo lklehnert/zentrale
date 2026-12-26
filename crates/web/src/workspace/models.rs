@@ -91,7 +91,7 @@ pub(super) fn private_settings() {
         "savePrivateChatSettings",
         tr("Private Chats"),
         tr(
-            "Dieses Modell gilt für alle privaten Chats. Ein aktiver VPN-Tunnel ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.",
+            "Dieses Modell gilt für alle privaten Chats. VPN oder Tor ist erforderlich. Es gibt keinen automatischen Anbieterwechsel.",
         ),
     )
 }

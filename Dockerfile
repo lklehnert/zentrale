@@ -66,7 +66,7 @@ COPY deploy/inference/worker.mjs deploy/inference/clients*.mjs ./
 RUN node --test clients.test.mjs && rm clients.test.mjs
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 libatomic1 libstdc++6 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 tor libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
 RUN printf 'zentrale:x:10001:10001:Zentrale:/data:/usr/sbin/nologin\n' >> /etc/passwd
 COPY --from=keygen /ssh-keygen /usr/bin/ssh-keygen

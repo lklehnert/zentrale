@@ -9,7 +9,7 @@ use transport::{Host, Scratch, quote, run};
 use zentrale_engine::access::git_path;
 
 pub const TOOL: &str = "repository";
-pub const VPN_REMOTE: &str = "Für VPN-Chats unter /machine zuerst den Zentrale-Server wählen.";
+pub const VPN_REMOTE: &str = "Für VPN oder Tor unter /machine zuerst den Zentrale-Server wählen.";
 const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";

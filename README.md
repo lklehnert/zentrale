@@ -90,7 +90,10 @@ You can also keep Goose local and offload only Git queries.
 execution. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.
-Private chats also require a working VPN and disabled swap.
+Select **Kein VPN**, **VPN** or **Tor** next to the model. The same
+control appears in the chat header. Private chats require disabled swap
+and a protected route. Select Tor before opening the private chat to use
+Tor instead of the default WireGuard route. See [network setup](docs/rust.md#temporary-conversations-and-network-routes).
 The local test fixture also accepts a loopback HTTP endpoint. This connection
 is ordinary provider inference. It offers no TEE assurance.
 

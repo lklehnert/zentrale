@@ -23,7 +23,11 @@ pub(super) async fn run(
 ) -> Result<Value> {
     let kind = request.endpoint.kind();
     let key = personal.unwrap_or(&request.endpoint.key);
-    if request.vpn || key.is_empty() || !request.endpoint.encrypted() {
+    if request.private
+        || request.network != Network::Direct
+        || key.is_empty()
+        || !request.endpoint.encrypted()
+    {
         return Err(invalid());
     }
     let dir = env::var_os("ZENTRALE_INFERENCE_DIR")

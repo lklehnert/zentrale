@@ -43,15 +43,17 @@ impl Access {
         }
         Ok(Some(a))
     }
-    async fn validate(self: &Arc<Self>, app: &App, vpn: bool, model: &str) -> Result<()> {
+    async fn validate(self: &Arc<Self>, app: &App, network: Network, model: &str) -> Result<()> {
         let (app, a, model) = (app.clone(), self.clone(), model.to_owned());
         blocking(move || {
             let state = app.store()?;
             let chat = a.check(&app, &state.db)?;
             let valid = match chat {
-                Some(agent) => (agent["requireVpn"] == true) == vpn && agent["modelId"] == model,
+                Some(agent) => {
+                    Network::read(&agent, "requireVpn")? == network && agent["modelId"] == model
+                }
                 None => {
-                    app.turns.vpn.is_some()
+                    (network == Network::Tor || network == Network::Vpn && app.turns.vpn.is_some())
                         && models::selected(&state.db, models::PRIVATE)?["modelId"] == model
                 }
             };
@@ -74,6 +76,11 @@ pub async fn connect(
         return Ok(Status::FORBIDDEN.into_response());
     }
     let source = uri.path().strip_prefix("/side/").map(str::to_string);
+    let private_network = match uri.query() {
+        None | Some("network=vpn") => Network::Vpn,
+        Some("network=tor") if source.is_none() => Network::Tor,
+        _ => return Err("Ungültige Verbindung".into()),
+    };
     let (access, mut chat) = blocking({
         let app = app.clone();
         move || {
@@ -117,7 +124,7 @@ pub async fn connect(
                     text(&agent, "modelId"),
                     text(&agent, "reasoningLevel"),
                     history,
-                    agent["requireVpn"] == true,
+                    Network::read(&agent, "requireVpn")?,
                     false,
                 )
             } else {
@@ -127,7 +134,7 @@ pub async fn connect(
                     text(&choice, "modelId"),
                     text(&choice, "reasoningLevel"),
                     vec![],
-                    true,
+                    private_network,
                     true,
                 )
             };
@@ -149,7 +156,11 @@ pub async fn connect(
                 (4403, "unconfigured")
             } else if chat.private && !zentrale_worker::swap_disabled() {
                 (4403, "swap")
-            } else if chat.vpn && (app.turns.vpn.is_none() || !vpn::available(chat.private).await) {
+            } else if chat.network == Network::Tor && !tor::Tor::supports(&access.endpoint) {
+                (4403, "tor")
+            } else if chat.network == Network::Vpn
+                && (app.turns.vpn.is_none() || !vpn::available(chat.private).await)
+            {
                 (4403, "vpn")
             } else {
                 match chat.listen(&app, &access, &mut socket).await {
@@ -172,7 +183,7 @@ struct Session {
     effort: String,
     levels: String,
     history: Vec<Value>,
-    vpn: bool,
+    network: Network,
     private: bool,
     seen: HashSet<String>,
     active: String,
@@ -191,7 +202,7 @@ impl Session {
         model: &str,
         level: &str,
         history: Vec<Value>,
-        vpn: bool,
+        network: Network,
         private: bool,
     ) -> Self {
         Self {
@@ -204,7 +215,7 @@ impl Session {
             .into(),
             effort: effort::resolve("openai", model, declared, level, false).into(),
             history,
-            vpn,
+            network,
             private,
             seen: HashSet::new(),
             active: String::new(),
@@ -213,12 +224,12 @@ impl Session {
             bytes: 0,
         }
     }
-    fn ready(&self) -> Value {
+    fn ready(&self, kind: &str) -> Value {
         if !self.private {
             return json!({"type":"ready","readOnly":true});
         }
         let levels: Vec<_> = self.levels.split_whitespace().collect();
-        json!({"type":"ready","model":self.model,"providerKind":"openai","effort":self.effort,
+        json!({"type":"ready","model":self.model,"providerKind":kind,"effort":self.effort,
             "levels":levels,"search":"off","vm":false,"uploads":true})
     }
     fn accept(&mut self, frame: Value) -> Result<Action> {
@@ -294,7 +305,7 @@ impl Session {
             &self.model,
             &self.effort,
             history,
-            self.vpn,
+            self.network,
             self.private,
         );
         if self.private {
@@ -347,14 +358,14 @@ impl Session {
         type InFlight = Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>>;
         let mut active: Option<InFlight> = None;
         let mut frames = mpsc::unbounded_channel::<Value>().1;
-        send(socket, self.ready().to_string()).await?;
+        send(socket, self.ready(access.endpoint.kind()).to_string()).await?;
         loop {
             tokio::select! {
-                _=changes.changed()=>access.validate(app,self.vpn,&self.model).await?,
+                _=changes.changed()=>access.validate(app,self.network,&self.model).await?,
                 _=check.tick()=>{
                     if activity.elapsed()>=Duration::from_secs(1800){break}
-                    access.validate(app,self.vpn,&self.model).await?;
-                    if self.vpn && !vpn::available(self.private).await{break}
+                    access.validate(app,self.network,&self.model).await?;
+                    if self.network==Network::Vpn && !vpn::available(self.private).await{break}
                     socket.send(Message::Ping(Bytes::new())).await.map_err(|_|Error::Session)?;
                 }
                 event=socket.recv()=>{
@@ -367,8 +378,8 @@ impl Session {
                     activity=Instant::now();
                     let frame:Value=serde_json::from_str(&raw).map_err(|_|Error::Session)?;
                     if self.private&&text(&frame,"type")=="activity"{continue}
-                    access.validate(app,self.vpn,&self.model).await?;
-                    if self.vpn && !vpn::available(self.private).await{break}
+                    access.validate(app,self.network,&self.model).await?;
+                    if self.network==Network::Vpn && !vpn::available(self.private).await{break}
                     if self.private && text(&frame,"type")=="ssh" {
                         let compatible=frame["compatible"]==true;
                         let (kept,answer)=blocking(move ||{
@@ -439,7 +450,7 @@ impl Session {
                 }
                 result=async{active.as_mut().unwrap().await},if active.is_some()=>{
                     active=None;
-                    access.validate(app,self.vpn,&self.model).await?;
+                    access.validate(app,self.network,&self.model).await?;
                     let reply=result?;
                     while let Ok(frame)=frames.try_recv(){send(socket,frame.to_string()).await?;}
                     let end=self.finish(reply.as_deref());
@@ -456,8 +467,8 @@ mod tests {
     use super::*;
     #[test]
     fn private_effort_respects_discovered_levels() {
-        let mut chat = Session::new("low high", "custom", "high", vec![], true, true);
-        assert_eq!(chat.ready()["levels"], json!(["low", "high"]));
+        let mut chat = Session::new("low high", "custom", "high", vec![], Network::Vpn, true);
+        assert_eq!(chat.ready("openai")["levels"], json!(["low", "high"]));
         let Ok(Action::Answer(answer)) = chat.accept(json!({"type":"thinking","text":"medium"}))
         else {
             panic!()
@@ -468,8 +479,8 @@ mod tests {
 
     #[test]
     fn attachments_live_only_until_the_active_inputs_finish() {
-        let mut private = Session::new("", "fixture", "", vec![], true, true);
-        let mut side = Session::new("", "fixture", "", vec![], false, false);
+        let mut private = Session::new("", "fixture", "", vec![], Network::Vpn, true);
+        let mut side = Session::new("", "fixture", "", vec![], Network::Direct, false);
         let mut frame = json!({"type":"question","id":"a","text":"read","file":{"name":"test.txt","data":"YWJj"}});
         assert!(matches!(side.accept(frame.clone()), Ok(Action::Answer(_))));
         assert!(matches!(private.accept(frame.clone()), Ok(Action::Run)));
@@ -484,8 +495,8 @@ mod tests {
     }
     #[test]
     fn private_steering_stays_in_one_socket() {
-        let mut chat = Session::new("", "gpt-5.3", "", vec![], true, true);
-        assert!(chat.ready()["vm"] == false);
+        let mut chat = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);
+        assert!(chat.ready("openai")["vm"] == false);
         for (kind, id) in [("question", "one"), ("steer", "two")] {
             let frame = json!({"type":kind,"id":id,"text":id});
             assert!(matches!(chat.accept(frame.clone()), Ok(Action::Run)));
@@ -503,7 +514,7 @@ mod tests {
             .unwrap();
         chat.finish(None);
         assert_eq!(chat.history.len(), 3);
-        let fresh = Session::new("", "gpt-5.3", "", vec![], true, true);
+        let fresh = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);
         assert!(fresh.history.is_empty() && fresh.seen.is_empty());
     }
 }

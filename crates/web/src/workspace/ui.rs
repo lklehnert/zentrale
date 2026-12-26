@@ -3,11 +3,10 @@ use super::*;
 
 pub(super) use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{
-    Disableable as _, Icon, Theme, ThemeMode,
+    Disableable as _, Icon, Selectable as _, Theme, ThemeMode,
     bubble::{Bubble, BubbleVariant},
-    button::Button,
+    button::{Button, ButtonGroup},
     message::MessageAlignment,
-    switch::Switch,
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
@@ -233,12 +232,16 @@ impl Workspace {
             title = format!("{}  /  {title}", chat.workspace_name);
         }
         let (kind, model) = self.chat_model();
-        let vpn = private.is_some() || agent.is_some_and(|a| a.require_vpn);
+        let network = self.current_network();
         let (security, security_tone) = models::trust(kind);
-        let show_vpn = writable && private.is_none() && chat.permission == "owner";
+        let show_network = writable && private.is_none() && chat.permission == "owner";
         let mut caption = format!(
             "{}{} · {}",
-            if vpn && !show_vpn { "VPN · " } else { "" },
+            match (show_network, network) {
+                (false, Network::Vpn) => "VPN · ",
+                (false, Network::Tor) => "Tor · ",
+                _ => "",
+            },
             security,
             model
         );
@@ -291,7 +294,9 @@ impl Workspace {
                     )
                     .when(!narrow && !model.is_empty(), |d| d.child(security_line())),
             )
-            .when(!narrow && show_vpn, |d| d.child(self.vpn_switch(cx)));
+            .when(!narrow && show_network, |d| {
+                d.child(self.network_switch(cx))
+            });
         if let Some(p) = private {
             if p.session.busy {
                 row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
@@ -325,7 +330,7 @@ impl Workspace {
             .border_b_1()
             .border_color(color(LINE))
             .child(row)
-            .when(narrow && (!model.is_empty() || show_vpn), |d| {
+            .when(narrow && (!model.is_empty() || show_network), |d| {
                 d.child(
                     div()
                         .flex()
@@ -335,30 +340,58 @@ impl Workspace {
                         .px_4()
                         .pb_2()
                         .when(!model.is_empty(), |d| d.child(security_line()))
-                        .when(show_vpn, |d| d.child(self.vpn_switch(cx))),
+                        .when(show_network, |d| d.child(self.network_switch(cx))),
                 )
             })
     }
 
-    pub(super) fn vpn_switch(&self, cx: &mut Context<Self>) -> Switch {
-        let agent = self.chat.agent.as_ref();
-        let label = tr("Nur mit VPN antworten");
-        Switch::new("require-vpn")
+    pub(super) fn current_network(&self) -> Network {
+        if let Some(chat) = self.private.as_ref() {
+            return chat.network;
+        }
+        if self.route == Route::Home {
+            return self.home_network;
+        }
+        self.chat.agent.as_ref().map_or(Network::Direct, |a| {
+            a.network.unwrap_or(if a.require_vpn {
+                Network::Vpn
+            } else {
+                Network::Direct
+            })
+        })
+    }
+
+    fn network_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
+        let current = self.current_network();
+        ButtonGroup::new("network")
             .small()
-            .label("VPN")
-            .accessibility_label(label)
-            .tooltip(label)
-            .checked(agent.map_or(self.home_vpn, |a| a.require_vpn))
             .disabled(
                 self.offline
                     || self.pending.is_some()
-                    || agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting")),
+                    || self
+                        .chat
+                        .agent
+                        .as_ref()
+                        .is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting")),
             )
-            .on_change(cx.listener(|this, required: &bool, _, cx| {
+            .children(Network::ALL.map(|mode| {
+                let label = network_label(mode);
+                Button::new(label)
+                    .label(label)
+                    .accessibility_label(label)
+                    .selected(mode == current)
+            }))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                let Some(&mode) = selected.first().and_then(|i| Network::ALL.get(*i)) else {
+                    return;
+                };
+                if mode == this.current_network() {
+                    return;
+                }
                 if this.route == Route::Home {
-                    this.home_vpn = *required;
+                    this.home_network = mode;
                 } else if let Some(a) = &this.chat.agent {
-                    this.request("setConversationVPN", json!({"id":a.id,"required":required}));
+                    this.request("setConversationVPN", json!({"id":a.id,"network":mode}));
                 }
                 cx.notify();
             }))
@@ -451,7 +484,7 @@ impl Workspace {
             .gap_3()
             .child(select)
             .when(home, |d| {
-                d.child(self.vpn_switch(cx)).when(narrow, |d| {
+                d.child(self.network_switch(cx)).when(narrow, |d| {
                     d.child(action(
                         tr("Privater Chat"),
                         Glyph::Lock,
@@ -462,7 +495,12 @@ impl Workspace {
             });
         view = view.child(options);
         if !chosen.is_empty() {
-            let (label, tone) = models::trust("openai");
+            let provider = if self.home_model.is_object() {
+                &self.home_model
+            } else {
+                &self.index.start
+            };
+            let (label, tone) = models::trust(forms::text(provider, "providerKind"));
             view = view.child(
                 div()
                     .flex()
@@ -476,4 +514,21 @@ impl Workspace {
         }
         view
     }
+}
+
+fn network_label(mode: Network) -> &'static str {
+    match mode {
+        Network::Direct => tr("Kein VPN"),
+        Network::Vpn => "VPN",
+        Network::Tor => "Tor",
+    }
+}
+
+pub(super) fn network_select(form: Form, current: Network) -> Form {
+    form.select(
+        "network",
+        tr("Verbindung"),
+        Network::ALL.map(|mode| (network_label(mode).into(), json!(mode))),
+        &json!(current),
+    )
 }

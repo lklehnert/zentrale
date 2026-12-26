@@ -13,6 +13,7 @@ pub struct Runner {
     slots: Mutex<HashMap<String, watch::Sender<u64>>>,
     pub config: endpoint::ConnectionConfig,
     pub vpn: Option<vpn::Route>,
+    tor: tor::Tor,
 }
 impl Runner {
     pub fn new(store: &mut Store) -> database::Result<Self> {
@@ -30,9 +31,9 @@ impl Runner {
         }
         if private_model.len() > 256
             || private_model.chars().any(char::is_control)
-            || (!private_model.is_empty() && vpn.is_none())
+            || (!private_model.is_empty() && vpn.is_none() && !tor::Tor::supports(&endpoint))
         {
-            return Err("private chats require a valid model and a VPN route".into());
+            return Err("private chats require a valid model and a protected route".into());
         }
         let budget = budget::Budget::configured()?;
         let tx = store.db.transaction()?;
@@ -42,6 +43,7 @@ impl Runner {
             budget,
             slots: Mutex::new(HashMap::new()),
             config,
+            tor: tor::Tor::default(),
             vpn,
         })
     }
@@ -50,7 +52,8 @@ impl Runner {
     }
     pub fn allowed(&self, db: &Connection, user: &Value, agent: &Value) -> Result<()> {
         self.account_allowed(user)?;
-        if agent["requireVpn"] == true
+        let network = Network::read(agent, "requireVpn")?;
+        if network == Network::Vpn
             && (self.vpn.is_none() || agent["providerId"] != endpoint::PRIMARY)
         {
             return Err("Kein bestätigter VPN-Tunnel verfügbar.".into());
@@ -58,8 +61,12 @@ impl Runner {
         if agent["chatOwnerId"] != user["id"] {
             return Err(Error::Session);
         }
-        self.config
+        let endpoint = self
+            .config
             .resolve(text(agent, "providerId"), text(agent, "nativeEndpoint"))?;
+        if network == Network::Tor && !tor::Tor::supports(&endpoint) {
+            return Err("Tor erfordert einen kompatiblen HTTPS-Modellserver.".into());
+        }
         models::available(db, agent)
     }
     pub fn account_allowed(&self, user: &Value) -> Result<()> {
@@ -147,7 +154,7 @@ pub struct Completion {
     body: Value,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
-    vpn: bool,
+    network: Network,
     private: bool,
 }
 impl Completion {
@@ -156,7 +163,7 @@ impl Completion {
         model: &str,
         level: &str,
         history: Vec<Value>,
-        vpn: bool,
+        network: Network,
         private: bool,
     ) -> Self {
         let mut body = json!({"model":model,"stream":true,"messages":history,
@@ -172,7 +179,7 @@ impl Completion {
             endpoint,
             owner: None,
             body,
-            vpn,
+            network,
             private,
             humanizer: None,
             workspace: None,
@@ -294,7 +301,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         text(&a, "modelId"),
         text(&a, "reasoningLevel"),
         history,
-        a["requireVpn"] == true,
+        Network::read(&a, "requireVpn")?,
         false,
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
@@ -553,7 +560,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                         json!({"role":"user","content":content}),
                     ];
                     let mut job =
-                        Completion::new(endpoint, model, level, messages, request.vpn, false);
+                        Completion::new(endpoint, model, level, messages, request.network, false);
                     job.owner = request.owner.clone();
                     job
                 };
@@ -671,7 +678,7 @@ async fn retry<F: Future<Output = Result<bool>>>(
         if !runner.config.active(&request.endpoint) {
             return Err("Die Modellverbindung wurde geändert.".into());
         }
-        if request.vpn
+        if request.network == Network::Vpn
             && (request.endpoint.provider != endpoint::PRIMARY
                 || !vpn::available(request.private).await)
         {
@@ -728,8 +735,11 @@ async fn stream(
         return finish(request, purpose, &result, function);
     }
     let mut cmd = request.endpoint.request(personal)?;
-    if request.vpn {
-        runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd);
+    match request.network {
+        Network::Direct if !request.private => (),
+        Network::Vpn => runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd),
+        Network::Tor if tor::Tor::supports(&request.endpoint) => runner.tor.bind(&mut cmd).await?,
+        _ => return Err(bad()),
     }
     let mut child = cmd
         .args([

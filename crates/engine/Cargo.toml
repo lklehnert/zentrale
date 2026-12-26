@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -16,7 +17,6 @@ base64ct = { version = "1.8", features = ["alloc"] }
 ctutils = "0.4"
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 hmac = "0.13"
-serde = { version = "1", features = ["derive"] }
 sha2 = "0.11"
 regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl", "perf"] }
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled", "serde_json"] }

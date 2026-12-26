@@ -78,7 +78,7 @@ allowlist. Review those releases before using an imported configuration.
 An imported transcript stays on its original conversation. Its owner can
 continue an unarchived chat by choosing a released model and creating a
 separate conversation. Only visible user and assistant text from the last
-100 entries is copied. The VPN requirement follows the copy. Files, tool
+100 entries is copied. A protected route follows the copy. Files, tool
 results, permissions, SSH identities and pending work stay on the original.
 The model receives no history until the owner sends a message in the copy.
 
@@ -142,8 +142,7 @@ RedPill requires the pinned gateway, Phala and zero data retention. It
 streams authenticated text into a transient preview. A failed receipt
 withdraws the preview before retry. Only a successful final response can
 produce messages, usage or Goose tool calls. NEAR AI and Privatemode
-return complete responses. The SDK workers cannot use the WireGuard
-route. No ordinary HTTP adapter is available for Lebrel.
+return complete responses. The SDK workers cannot use WireGuard or Tor. No ordinary HTTP adapter is available for Lebrel.
 
 The image includes Node for these vendor SDKs. To run from source, install
 the locked runtime dependencies with `npm ci --ignore-scripts --omit=dev`
@@ -226,7 +225,7 @@ Only an explicit ALLOW sends the supplied passages to the rewrite model. Its req
 Activities contain a passage count. No model is selected by default.
 This integration does not deploy a GPU or invoke a hosted Modal function.
 
-## Temporary conversations and VPN
+## Temporary conversations and network routes
 
 A side question uses a bounded snapshot of the visible dialogue and runs
 without tools. The socket owns its history. Closing it cancels inference.
@@ -234,17 +233,33 @@ A private chat starts with no history, skips memories and never writes a
 receipt. It supports text, live output, steering, cancellation and thinking
 levels. It closes after 30 minutes without activity.
 
-Select VPN beside the model before sending the first message. Owners can
-change it in the conversation header or with `/vpn`. The switch requires a
-protected route for model requests. It does not configure a tunnel.
-Private conversations always require this route.
+Select **Kein VPN**, **VPN** or **Tor** beside the model or use `/vpn`.
+Owners can change the route while the conversation is idle. Regular
+conversations remember the route across restarts and branches. A private
+chat uses Tor if selected before opening it, otherwise WireGuard. The
+private socket keeps this route until close. Direct mode is unavailable
+for private chats.
 
-Protected requests require a preconfigured WireGuard interface named
-`wg0` in the server network namespace and a provider with an HTTPS hostname.
-Set `ZENTRALE_VPN_IP` to that provider's fixed IP. The service checks the
-device, binds protected transfers to it and supplies the address directly
-to curl. It does not configure routes. For a local development run install
-iproute2. The container already includes it. Select a released model
+- **Kein VPN** uses the server's ordinary network and resolver.
+- **VPN** requires a preconfigured WireGuard interface named `wg0` and
+  an HTTPS hostname. Set `ZENTRALE_VPN_IP` to the provider's fixed IP.
+  The service checks the device and binds protected transfers to it.
+  The pinned IP replaces DNS lookup while TLS still checks the hostname.
+  Catalog refresh also uses this binding when configured. The container
+  includes iproute2. The operator configures the tunnel and its routes.
+- **Tor** starts the packaged Tor client on demand with a private Unix
+  socket in `/dev/shm`. Each connection gets a fresh SOCKS identity.
+  SOCKS5h passes the model hostname to Tor for resolution. The operator
+  can set `ZENTRALE_TOR_BINARY` for installations outside the container.
+  The first connection may take longer while Tor builds its circuits.
+
+Model requests, retries, side questions, reviewer and Humanizer follow
+the selected connection. Neither protected mode falls back to direct.
+Both disable Git and remote Goose. SSO uses the normal server route.
+Neither Tor nor VPN hides the provider account or the submitted content
+from the chosen model provider.
+
+Select a released model
 under Private Chats in Settings. `ZENTRALE_PRIVATE_MODEL` optionally seeds
 the first selection. Removing the release closes existing sessions.
 Disable swap for the service and its children. Each upload stays in memory
@@ -262,8 +277,8 @@ keys. A private socket keeps its own keys in memory until it closes.
 Owners can add and remove sources with `/add-repo` and `/remove-repo`.
 Use `/repo` to list, search and read committed UTF-8 files. A regular
 chat with sources gets one repository tool. The model sees source numbers
-and names. Requested contents reach the model. Git is unavailable when
-VPN is required. Set `ZENTRALE_GIT_HOSTS` to override the comma-separated
+and names. Requested contents reach the model. Git is unavailable with
+VPN or Tor. Set `ZENTRALE_GIT_HOSTS` to override the comma-separated
 list of public HTTPS origins (github.com, gitlab.com, codeberg.org and
 bitbucket.org). HTTPS redirects are disabled.
 
@@ -295,7 +310,7 @@ A regular conversation can run Goose on a trusted Linux SSH host. Use
 `/machine` to choose the host or pool and enable **Goose auf dieser Maschine
 ausführen**. The switch is initially selected for a new remote target.
 Existing Git-only selections stay Git-only until explicitly changed. The
-Zentrale server remains the default. VPN-required chats, private chats
+Zentrale server remains the default. VPN and Tor chats, private chats
 and side questions keep Goose local.
 
 The SSH account needs the same Landlock and tmpfs support as the server,

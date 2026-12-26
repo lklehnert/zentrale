@@ -7,16 +7,18 @@ const FAILED: &str =
     "Der Modellkatalog konnte nicht geladen werden. Die bisherige Liste bleibt erhalten.";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
-async fn fetch(e: &endpoint::Endpoint) -> Result<String> {
+async fn fetch(e: &endpoint::Endpoint, route: Option<&vpn::Route>) -> Result<String> {
     let base = e.url.strip_suffix("/chat/completions").ok_or(FAILED)?;
     let query = if e.kind() == "redpill" {
         "?zdr=true"
     } else {
         ""
     };
-    let mut child = e
-        .request(None)
-        .map_err(|_| FAILED)?
+    let mut command = e.request(None).map_err(|_| FAILED)?;
+    if let Some(route) = route {
+        route.bind(&mut command);
+    }
+    let mut child = command
         .args([
             "--max-time",
             "30",
@@ -54,7 +56,7 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
             .config
             .provider(text(&req.variables, "providerId"))?
     };
-    let raw = fetch(&endpoint).await?;
+    let raw = fetch(&endpoint, app.turns.vpn.as_ref()).await?;
     let app = app.clone();
     blocking(move || {
         let kind = endpoint.kind();

@@ -342,6 +342,7 @@ try {
   });
   expect((await api("sidebar")).start).toEqual({
     connected: true,
+    providerKind: "openai",
     providerId: "native",
     model: "fixture",
   });
@@ -359,7 +360,7 @@ try {
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
   await draft.fill("");
   // Select VPN before creating a conversation on the GPUI canvas.
-  await page.mouse.click(724, 313);
+  await page.mouse.click(759, 313);
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -411,8 +412,20 @@ try {
   expect((await call("submitInput", protectedInput)).status()).toBe(400);
   expect(requests).toHaveLength(0);
   await expect(draft).toBeVisible();
-  await page.mouse.click(1020, 31);
+  const network = async () =>
+    (await api("conversation", { id })).conversation.agent.network;
+  expect(await network()).toBe("vpn");
+  await page.mouse.click(1052, 31);
+  await expect.poll(network).toBe("tor");
+  expect((await call("submitInput", protectedInput)).status()).toBe(400);
+  expect(requests).toHaveLength(0);
+  expect(
+    (await call("setConversationVPN", { id, network: "other" })).status(),
+  ).toBe(400);
+  expect(await network()).toBe("tor");
+  await page.mouse.click(945, 31);
   await expect.poll(requiresVpn).toBe(false);
+  expect(await network()).toBe("direct");
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
   const placement = async (id) =>
@@ -1809,6 +1822,9 @@ try {
         { timeout: 15000 },
       )
       .toBe(true);
+    expect((await stateSdk()).conversationModels.main.providerKind).toBe(
+      "redpill",
+    );
     const liveSdk = () =>
       events
         .filter((e) => e.type === "response")

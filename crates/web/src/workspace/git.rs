@@ -199,7 +199,7 @@ impl Target {
                 .secondary(tr("Git-Konto durchsuchen"),move||target.clone().accounts())
                 .check("writable",tr("Push über SSH erlauben"),false)
                 .note(tr("Mit /diff kannst du Vorschläge prüfen und auf einen neuen Branch pushen."))
-                .note(tr("Der Agent kann eingecheckte Dateien lesen und an das Modell senden. Mit VPN ist der Git-Zugriff gesperrt."))
+                .note(tr("Der Agent kann eingecheckte Dateien lesen und an das Modell senden. Mit VPN oder Tor ist der Git-Zugriff gesperrt."))
         };
         form.show(move|data|if let Self::Private(send)=&self{
             send(json!({"type":"repository","text":data["url"],"remove":data["remove"],"writable":data["writable"]}));

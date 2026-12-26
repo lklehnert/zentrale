@@ -18,6 +18,7 @@ const EVENTS: [&str; 5] = ["pointerdown", "wheel", "keydown", "touchmove", "inpu
 
 pub(super) struct PrivateChat {
     pub owner: String,
+    pub network: Network,
     pub session: Session,
     pub uploads: Vec<Upload>,
     pub reader: Option<FileReader>,
@@ -30,15 +31,20 @@ pub(super) struct PrivateChat {
 }
 
 impl PrivateChat {
-    fn open(sender: Notify) -> Result<Self, String> {
+    fn open(sender: Notify, network: Network) -> Result<Self, String> {
         let id = format!("private/{}", receipt_id()?);
         let owner = id.clone();
         let notify: Rc<dyn Fn(Action)> =
             Rc::new(move |action| sender(Event::Private(id.clone(), action)));
-        Self::connect(owner, "/private-chat", notify)
+        Self::connect(owner, "/private-chat", notify, network)
     }
 
-    fn connect(owner: String, path: &str, notify: Rc<dyn Fn(Action)>) -> Result<Self, String> {
+    fn connect(
+        owner: String,
+        path: &str,
+        notify: Rc<dyn Fn(Action)>,
+        network: Network,
+    ) -> Result<Self, String> {
         let url = web_sys::Url::new_with_base(path, &window().location().origin().unwrap())
             .map_err(|_| tr("Ungültige Adresse"))?;
         if url.origin() != window().location().origin().unwrap()
@@ -47,6 +53,9 @@ impl PrivateChat {
             || !url.hash().is_empty()
         {
             return Err(tr("Ungültige Adresse").into());
+        }
+        if network == Network::Tor {
+            url.set_search("?network=tor");
         }
         url.set_protocol(if url.protocol() == "https:" {
             "wss:"
@@ -122,6 +131,7 @@ impl PrivateChat {
             .call0(&JsValue::NULL);
         Ok(Self {
             owner,
+            network,
             socket,
             notify,
             activity,
@@ -266,7 +276,12 @@ impl Workspace {
         if self.pending.is_some() || self.private.is_some() {
             return;
         }
-        match PrivateChat::open(self.web.notify.clone().unwrap()) {
+        let network = if self.current_network() == Network::Tor {
+            Network::Tor
+        } else {
+            Network::Vpn
+        };
+        match PrivateChat::open(self.web.notify.clone().unwrap(), network) {
             Ok(session) => {
                 self.close_side();
                 self.private = Some(session);
@@ -331,6 +346,7 @@ impl Workspace {
                 return Err(match reason.as_str() {
                     "unconfigured" => tr("Für private Chats ist noch kein Modell eingerichtet."),
                     "swap" => tr("Private Chats benötigen einen Server ohne Auslagerungsspeicher."),
+                    "tor" => tr("Tor erfordert einen kompatiblen HTTPS-Modellserver."),
                     "vpn" => tr("Private Chats benötigen eine aktive VPN-Verbindung."),
                     _ if ready => tr("Verbindung getrennt. Der private Chat wurde gelöscht."),
                     _ => tr("Privater Chat nicht verfügbar."),

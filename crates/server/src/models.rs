@@ -222,12 +222,19 @@ pub fn available(db: &Connection, agent: &Value) -> Result<()> {
 }
 
 pub fn start(db: &Connection, user: &str) -> Result<Value> {
-    if providers(db)?.is_empty() {
+    let providers = providers(db)?;
+    if providers.is_empty() {
         return Ok(json!({"connected":false}));
     }
     let mut agent = json!({});
     defaults(db, user, &mut agent, &Value::Null)?;
-    Ok(json!({"connected":true,"model":agent["modelId"],"providerId":agent["providerId"]}))
+    let kind = providers
+        .iter()
+        .find(|p| p["id"] == agent["providerId"])
+        .map(|p| &p["kind"]);
+    Ok(
+        json!({"connected":true,"model":agent["modelId"],"providerId":agent["providerId"],"providerKind":kind}),
+    )
 }
 
 pub fn released(db: &Connection) -> Result<Vec<Value>> {
@@ -289,8 +296,9 @@ pub fn configure(
 ) -> Result<Value> {
     let mut model = json!({});
     if choice != &json!({}) {
-        if name == PRIVATE && runner.vpn.is_none() {
-            return Err("Für private Chats fehlt die VPN-Konfiguration.".into());
+        if name == PRIVATE && runner.vpn.is_none() && !tor::Tor::supports(&runner.config.current())
+        {
+            return Err("Für private Chats ist VPN oder Tor erforderlich.".into());
         }
         if name == PRIVATE && choice["providerId"] != endpoint::PRIMARY {
             return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
@@ -304,7 +312,7 @@ pub fn configure(
 
 pub fn options(db: &Connection, agent: &Value) -> Result<Value> {
     let mut choices = released(db)?;
-    if agent["requireVpn"] == true {
+    if Network::read(agent, "requireVpn")? == Network::Vpn {
         choices.retain(|m| m["providerId"] == endpoint::PRIMARY);
     }
     let destinations=db.prepare("SELECT id, data->>'nativeEndpoint' FROM model_catalog WHERE kind='provider' AND data->>'nativeEndpoint' IS NOT NULL")?
@@ -389,7 +397,8 @@ pub fn assign(db: &Connection, a: &mut Value, choice: &Value, review: bool) -> R
         return Ok(());
     }
     let (address, model) = binding(db, choice)?;
-    if a["requireVpn"] == true && choice["providerId"] != endpoint::PRIMARY {
+    if Network::read(a, "requireVpn")? == Network::Vpn && choice["providerId"] != endpoint::PRIMARY
+    {
         return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
     }
     let config = policy(db)?;

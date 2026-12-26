@@ -12,9 +12,11 @@ mod oidc;
 mod targets;
 mod temporary;
 mod tools;
+mod tor;
 mod turns;
 mod usage;
 mod vpn;
+use zentrale_engine::network::Network;
 mod workspace;
 
 use axum::{
@@ -265,7 +267,7 @@ async fn api(
             let user = app.require(&store.db, &headers)?;
             let agent = chat::editable(&store.db, text(&user, "id"), text(&req.variables, "id"))?;
             workspace::Grant::resolve(&store.db, &agent)?.ok_or(
-                "Keine Git-Quelle verfügbar. VPN-Chats benötigen eine geschützte Git-Verbindung.",
+                "Keine Git-Quelle verfügbar. Mit VPN oder Tor ist der Git-Zugriff gesperrt.",
             )?
         };
         if req.query == "repositoryChanges" {
@@ -546,6 +548,14 @@ async fn main() -> database::Result<()> {
             _ = terminate.recv() => (),
             _ = hangup.recv() => (),
         }
+        return Ok(());
+    }
+    if env::args().skip(1).eq(["-check-tor"]) {
+        let proxy = tor::Tor::default();
+        proxy
+            .bind(&mut tokio::process::Command::new("curl"))
+            .await?;
+        println!("Tor SOCKS socket ready");
         return Ok(());
     }
     if env::args().skip(1).eq(["-check-goose"]) {
