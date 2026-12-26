@@ -4,7 +4,7 @@ mod ui;
 use gpui_kit::component::{
     Selectable as _, Sizable as _,
     alert::Alert,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     empty::{Empty, EmptyDescription, EmptyHeader},
 };
 use ui::*;
@@ -263,7 +263,7 @@ impl Workspace {
                         return Err(tr("Eine Datei pro privater Nachricht möglich.").into());
                     }
                     &mut p.uploads
-                } else if valid_id(&owner) {
+                } else if owner == HOME_DRAFT || valid_id(&owner) {
                     self.uploads.entry(owner).or_default()
                 } else {
                     return Ok(());
@@ -324,15 +324,18 @@ impl Workspace {
                 let args = self.pending.take().unwrap_or_default();
                 let result = result?;
                 self.error = None;
-                if let Some(id) = result["createConversation"]["id"].as_str() {
-                    if let Some(text) = args["firstDraft"].as_str() {
-                        self.outbox.send(id, text, "steer", Vec::new())?;
-                        self.web.clear(HOME_DRAFT, text);
-                        if self.route != Route::Home || self.private.is_some() {
-                            return Ok(());
-                        }
+                if let (Some(id), Some(text)) = (
+                    result["createConversation"]["id"].as_str(),
+                    args["firstDraft"].as_str(),
+                ) {
+                    if let Some(files) = self.uploads.remove(HOME_DRAFT) {
+                        self.uploads.insert(id.to_owned(), files);
                     }
-                    navigate(&Route::Chat(id.into()).path());
+                    self.web.move_draft(HOME_DRAFT, id, text);
+                    if self.route == Route::Home && self.private.is_none() {
+                        navigate(&Route::Chat(id.into()).path());
+                    }
+                    self.send_draft(id.to_owned(), text.to_owned(), "steer")?;
                 } else if result["answerQuestion"] == true
                     && let Some(id) = args["id"].as_str()
                 {
@@ -376,12 +379,15 @@ impl Workspace {
         if self.pending.is_some() || self.offline || owner.is_empty() {
             return;
         }
-        if owner == HOME_DRAFT && self.route == Route::Home && !text.trim().is_empty() {
+        if owner == HOME_DRAFT && self.route == Route::Home {
+            if text.trim().is_empty() && !self.has_attachments(owner) {
+                return;
+            }
             if self.start_model().is_empty() {
                 self.choose_home_model();
                 return;
             }
-            self.create_chat(Some(text));
+            self.create_chat(text);
             return;
         }
         if self.replying.is_none()
@@ -401,28 +407,36 @@ impl Workspace {
             return;
         }
         let mode = if queue { "queue" } else { "steer" };
-        let files = self.uploads.get(owner).cloned().unwrap_or_default();
-        if text.trim().is_empty() && files.is_empty() {
+        if text.trim().is_empty() && !self.has_attachments(owner) {
             return;
         }
+        if let Err(message) = self.send_draft(owner.to_owned(), text, mode) {
+            self.error = Some(message);
+        }
+    }
+
+    fn has_attachments(&self, owner: &str) -> bool {
+        self.uploads
+            .get(owner)
+            .is_some_and(|files| !files.is_empty())
+    }
+
+    fn send_draft(&mut self, owner: String, text: String, mode: &str) -> Result<(), String> {
         self.error = None;
+        let files = self.uploads.get(&owner).cloned().unwrap_or_default();
         if files.is_empty() {
-            match self.outbox.send(owner, &text, mode, Vec::new()) {
-                Ok(()) => {
-                    let owner = owner.to_owned();
-                    self.web.clear(&owner, &text);
-                    self.scroll.scroll_to_bottom();
-                }
-                Err(message) => self.error = Some(message),
-            }
+            self.outbox.send(&owner, &text, mode, Vec::new())?;
+            self.web.clear(&owner, &text);
+            self.scroll.scroll_to_bottom();
         } else {
             self.pending = Some(json!({"agentId":owner,"text":text,"mode":mode}));
             self.web.prepare(
-                owner.into(),
+                owner,
                 self.account["id"].as_str().unwrap_or_default().into(),
                 files,
             );
         }
+        Ok(())
     }
 
     fn older(&mut self) {
@@ -493,7 +507,7 @@ impl Workspace {
         });
     }
 
-    fn create_chat(&mut self, draft: Option<String>) {
+    fn create_chat(&mut self, draft: String) {
         if self.offline || self.private.is_some() || self.pending.is_some() {
             return;
         }
@@ -504,12 +518,7 @@ impl Workspace {
     }
 
     fn new_chat(&mut self) {
-        self.end_private();
-        if self.index.start["connected"] != false {
-            self.create_chat(None);
-        } else {
-            self.select_chat(&Route::Home.path());
-        }
+        self.select_chat(&Route::Home.path());
     }
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
@@ -733,17 +742,14 @@ impl Render for Workspace {
         let editor_visible = show_editor && !self.actions_open && !modal_open;
         let editor_locked = private.is_some_and(|p| p.locked()) || (home && self.pending.is_some());
         let target = reply.map(|q| format!("answer/{}", q.id));
-        if self.web.editor(
-            if home {
-                HOME_DRAFT
-            } else if editable {
-                target.as_deref().unwrap_or(id)
-            } else {
-                ""
-            },
-            editor_visible,
-            editor_locked,
-        ) {
+        let editor_owner = if home {
+            HOME_DRAFT
+        } else if editable {
+            target.as_deref().unwrap_or(id)
+        } else {
+            ""
+        };
+        if self.web.editor(editor_owner, editor_visible, editor_locked) {
             self.command.clear();
             let (_, draft) = self.web.draft();
             self.command
@@ -1076,12 +1082,11 @@ impl Render for Workspace {
                 Self::continue_import,
             ));
         }
-        let allow_file = !home && reply.is_none() && private.is_none_or(|p| p.session.uploads);
+        let allow_file = reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let busy = queue || private.is_some_and(|p| p.session.busy);
         self.web.draft_placeholder(busy && reply.is_none());
         self.web.show_attachment(
-            show_editor
-                && allow_file
+            allow_file
                 && editor_visible
                 && self.pending.is_none()
                 && private.is_none_or(|p| !p.locked()),
@@ -1090,7 +1095,7 @@ impl Render for Workspace {
             area = area.children(commands);
             if let Some(files) = private
                 .map(|p| &p.uploads)
-                .or_else(|| self.uploads.get(id))
+                .or_else(|| self.uploads.get(editor_owner))
                 .filter(|files| !files.is_empty() && reply.is_none())
             {
                 area = area.child(
@@ -1104,7 +1109,11 @@ impl Render for Workspace {
                         .flex_col()
                         .gap_1()
                         .overflow_y_scroll()
-                        .children(files.iter().map(|file| self.draft_attachment(id, file, cx))),
+                        .children(
+                            files
+                                .iter()
+                                .map(|file| self.draft_attachment(editor_owner, file, cx)),
+                        ),
                 );
             }
             let phase = chat
@@ -1180,22 +1189,6 @@ impl Render for Workspace {
                                     .inset_0()
                                     .child(composer::browser_slot("attach-files")),
                             ),
-                    )
-                })
-                .when(reply.is_none(), |d| {
-                    d.content(
-                        self.action_menu(
-                            Button::new("commands")
-                                .ghost()
-                                .w(px(36.))
-                                .h(px(36.))
-                                .label("/")
-                                .tooltip(tr("Befehle"))
-                                .accessibility_label(tr("Befehle")),
-                            gpui_kit::Anchor::BottomLeft,
-                            cx,
-                            |key| key.starts_with('/'),
-                        ),
                     )
                 })
                 .when(

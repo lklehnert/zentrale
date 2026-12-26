@@ -600,6 +600,13 @@ impl Browser {
         (&self.active, input().value())
     }
 
+    pub fn move_draft(&mut self, from: &str, to: &str, text: &str) {
+        self.clear(from, text);
+        if !text.is_empty() {
+            self.drafts.insert(to.to_owned(), text.to_owned());
+        }
+    }
+
     pub fn clear(&mut self, owner: &str, text: &str) {
         self.composer.borrow().clear_saved(owner, text);
         if self.active == owner && input().value() == text {

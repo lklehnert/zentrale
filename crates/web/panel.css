@@ -174,8 +174,9 @@
   border: 0;
   object-fit: contain;
 }
-#panel :is(iframe, img).preview { max-height: 67dvh; }
-#panel iframe.preview { height: 67dvh; }
+#panel img.preview { max-height: var(--preview-height, 85dvh); }
+#panel iframe.preview { height: var(--preview-height, 85dvh); }
+#panel iframe.preview:has(+ output) { height: calc(var(--preview-height, 85dvh) - 2em); }
 #panel pre.preview, #panel .file-content > pre {
   user-select: text;
   white-space: pre-wrap;
@@ -402,7 +403,7 @@ mark[data-line]:empty { display:inline-block; width:.5em; height:1em; }
 
 .file-content { position:relative; height:100%; min-width:0; }
 #panel .file-content { height:auto; overflow:auto; }
-#panel .file-content:has(> iframe, > img, > .file-loading) { height:65dvh; }
+#panel .file-content:has(> iframe, > img, > .file-loading) { height:var(--preview-height, 85dvh); }
 .file-content > iframe, .file-content > img { display:block; height:100%; width:100%; border:0; object-fit:contain; }
 .file-content > img { box-sizing:border-box; padding:1rem; }
 .file-content > pre { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; margin:0 auto; max-width:64rem; padding:clamp(1rem,4vw,2rem); font:14px/1.5 monospace; }

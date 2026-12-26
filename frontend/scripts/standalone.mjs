@@ -479,8 +479,7 @@ try {
   const draft = page.locator("#draft");
   await expect(draft).toBeVisible();
   await draft.fill("Ungesendeter Entwurf");
-  const draftBox = await draft.boundingBox();
-  await page.mouse.click(draftBox.x + 25, draftBox.y + 83);
+  await page.keyboard.press("Control+k");
   await expect(draft).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(draft).toBeVisible();
@@ -552,9 +551,24 @@ try {
   ]);
   expect(imported.conversation.messages[0].changes[0].path).toBe("draft.txt");
   expect(requests).toHaveLength(0);
+  const directoryIds = async () =>
+    (await api("conversationDirectory")).conversationDirectory
+      .map((chat) => chat.id)
+      .sort();
+  const existingChats = await directoryIds();
   await chooseCommand(page, "Neue Unterhaltung");
-  await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
-  const id = page.url().split("/").at(-1);
+  await expect(page).toHaveURL(/#\/chats$/);
+  expect(await directoryIds()).toEqual(existingChats);
+  const id = (await api("createConversation", { network: "vpn" }))
+    .createConversation.id;
+  await page.goto("/#/chats/" + id);
+  await expect(draft).toHaveAttribute("data-conversation", id);
+  await page.mouse.click(100, 33);
+  await expect(page).toHaveURL(/#\/chats$/);
+  await expect(draft).not.toHaveAttribute("data-conversation", /.+/);
+  expect(await directoryIds()).toEqual([...existingChats, id].sort());
+  await page.goto("/#/chats/" + id);
+  await expect(draft).toHaveAttribute("data-conversation", id);
   const requiresVpn = async () =>
     (await api("conversation", { id })).conversation.agent.requireVpn;
   expect(await requiresVpn()).toBe(true);
@@ -2644,7 +2658,8 @@ try {
       } else {
         if (kind !== "redpill" || apiKey !== "owner-secret-fixture" || body.model !== "owner-model") throw Error();
         const last = body.messages.at(-1);
-        const message = {role:"assistant", content:last.content + " · eigene Verbindung"};
+        const prompt = Array.isArray(last.content) ? last.content[0]?.text : last.content;
+        const message = {role:"assistant", content:prompt + " · eigene Verbindung"};
         const tool = last.content === "Websuche testen" ? ["web_search",{query:"Test"}]
           : last.content === "Führe den Testbefehl aus" ? ["run_shell",{command:"printf vm"}] : null;
         if (last.role === "tool") {
@@ -2671,10 +2686,41 @@ try {
     await openHome(conversationPage);
     const ownerDraft = conversationPage.locator("#draft");
     await expect(ownerDraft).toBeVisible();
+    const ownerDirectory = async () =>
+      (await ownerApi("conversationDirectory")).conversationDirectory
+        .map((chat) => chat.id)
+        .sort();
+    const beforeDraft = await ownerDirectory();
+    const attach = conversationPage.getByRole("button", {
+      name: "Dateien anhängen",
+    });
+    const picker = conversationPage.waitForEvent("filechooser");
+    await attach.click();
+    await (
+      await picker
+    ).setFiles({
+      name: "Start.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Anhang von der Startseite"),
+    });
+    await expect(conversationPage).toHaveURL(/#\/chats$/);
+    expect(await ownerDirectory()).toEqual(beforeDraft);
+    let uploadAttempts = 0;
+    await conversationPage.route("**/attachments/**", async (route) => {
+      if (route.request().method() === "POST" && ++uploadAttempts === 1) {
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
     await ownerDraft.fill("Test");
     await ownerDraft.press("Enter");
     await expect(conversationPage).toHaveURL(/#\/chats\/[a-z0-9]+$/);
     const ownerChat = conversationPage.url().split("/").at(-1);
+    await expect.poll(() => uploadAttempts).toBe(1);
+    await expect(attach).toBeVisible();
+    await expect(ownerDraft).toHaveValue("Test");
+    await ownerDraft.press("Enter");
     const snapshot = async () =>
       (await ownerApi("conversation", { id: ownerChat })).conversation;
     const prompt = (id, text) =>
@@ -2684,6 +2730,12 @@ try {
         .poll(async () => (await snapshot()).messages[0]?.content)
         .toBe(text);
     await answer("Test · eigene Verbindung");
+    expect(uploadAttempts).toBe(2);
+    expect(await ownerDirectory()).toEqual([...beforeDraft, ownerChat].sort());
+    expect(
+      (await snapshot()).messages.find((message) => message.role === "user")
+        ?.attachments,
+    ).toMatchObject([{ name: "Start.txt" }]);
     expect(workerPids()).toEqual([]);
     expect((await ownerApi("agentWorkspaces")).agentWorkspaces).toEqual([]);
 

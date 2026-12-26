@@ -229,7 +229,7 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         .unwrap()
         .is_some()
     {
-        928.
+        1440.
     } else if host
         .query_selector("select[size], fieldset[data-page]")
         .unwrap()
@@ -247,10 +247,14 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     let dismiss = !control("dismiss").hidden();
     let apply = !control("apply").hidden();
     let footer = previous || dismiss || apply;
+    let room = (viewport.size.height - px(if footer { 148. } else { 100. })).max(px(40.));
     let content = control("panel-content");
-    let _ = content
-        .style()
-        .set_property("width", &format!("{}px", f32::from(width - px(34.))));
+    let style = content.style();
+    let _ = style.set_property("width", &format!("{}px", f32::from(width - px(34.))));
+    let _ = style.set_property(
+        "--preview-height",
+        &format!("{}px", f32::from(room - px(6.))),
+    );
     let fields = control("controls").get_bounding_client_rect().height() as f32;
     let status = host
         .query_selector(".panel-status")
@@ -258,7 +262,6 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         .unwrap()
         .get_bounding_client_rect()
         .height() as f32;
-    let room = (viewport.size.height - px(if footer { 148. } else { 100. })).max(px(40.));
     let height = px(fields + status + if fields > 0. { 6. } else { 0. }).min(room);
     let title = element("heading").text_content().unwrap_or_default();
     let title = div()
