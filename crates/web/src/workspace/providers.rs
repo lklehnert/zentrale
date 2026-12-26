@@ -143,7 +143,7 @@ fn edit_server(config: &Value) {
     let addresses = append(&url.parent_element().unwrap(), "datalist", "");
     addresses.set_id("model-server-addresses");
     url.set_attribute("list", "model-server-addresses").unwrap();
-    for kind in ["venice", "tinfoil", "chutes"] {
+    for kind in ["venice", "tinfoil", "chutes", "nearai"] {
         let profile = zentrale_engine::provider::profile(kind).unwrap();
         let option = append(&addresses, "option", profile.name);
         option

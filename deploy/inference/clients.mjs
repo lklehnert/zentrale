@@ -214,24 +214,49 @@ export async function verifyRedPillReceipt(
 }
 
 export async function nearAI(apiKey, body, Client) {
-  Client ??= (await import("@nearai/inference-sdk/node")).InferenceClient;
-  const client = new Client({
-    apiKey,
-    e2ee: true,
-    e2eeVersion: 4,
-    maxRetries: 0,
-    gatewayVerification: { includeSpkiFingerprint: true },
-  });
-  const proof = await client.verify(body.model);
+  const sdk = await import("@nearai/inference-sdk/node");
+  Client ??= sdk.InferenceClient;
+  let signingAlgo = "ml-dsa-65";
+  const connect = () =>
+    new Client({
+      apiKey,
+      e2ee: true,
+      e2eeVersion: 4,
+      signingAlgo,
+      maxRetries: 0,
+      gatewayVerification: { includeSpkiFingerprint: true },
+      modelVerification: { policy: { gpuEvidence: "required" } },
+    });
+  let client = connect();
+  let proof;
+  try {
+    proof = await client.verify(body.model);
+  } catch (error) {
+    const failure = sdk.getSdkError(error)?.failure;
+    if (
+      failure?.code !== "policy.model_attestation_required" &&
+      !(
+        failure?.code === "api.http_status" &&
+        failure.details.resource === "model_attestation" &&
+        failure.details.status === 404
+      )
+    )
+      throw error;
+    // The pinned service had no compatible report. Retry only the preflight
+    // with an attested classical key. Inference and verification run once.
+    signingAlgo = "ed25519";
+    client = connect();
+    proof = await client.verify(body.model);
+  }
   if (!proof.models.length) throw new Error("No model attestation");
   const result = await client.chat.completions.create(body);
   const verified = await client.verifyResponse(result.id);
   if (
     verified.signatureKind !== "provider_tee" ||
+    verified.signature.signer.signingAlgo !== signingAlgo ||
     !verified.attestations.length
-  ) {
+  )
     throw new Error("Missing model signature");
-  }
   return result;
 }
 

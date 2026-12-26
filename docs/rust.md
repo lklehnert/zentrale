@@ -173,8 +173,11 @@ connection to Phala inference. Zentrale requires zero data retention and
 checks the signed receipt for verified upstream serving. It streams
 authenticated text into a transient preview. A failed receipt
 withdraws the preview before retry. Only a successful final response can
-produce messages, usage or Goose tool calls. NEAR AI and Privatemode
-return complete responses. When a protected route is selected, SDK workers
+produce messages, usage or Goose tool calls. NEAR AI requires a verified GPU
+model and a model-signed response. It prefers X-Wing with ML-DSA-65 and uses
+X25519 with Ed25519 when the selected model has no matching post-quantum
+attestation. Both paths use sealed E2EE v4. NEAR AI and Privatemode return
+complete responses. When a protected route is selected, SDK workers
 can open only Unix sockets. Their TLS connections use that route and retain
 the SDK's certificate and attestation checks.
 

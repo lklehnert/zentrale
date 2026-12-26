@@ -330,6 +330,12 @@ pub(super) fn trust(kind: &str, model: &str) -> (&'static str, Tone) {
     if kind == "redpill" {
         return (tr("TEE-Modell über Gateway"), (0x74531b, 0xffdb92));
     }
+    if matches!(
+        zentrale_engine::provider::verified(kind, model),
+        Some("nearai" | "venice")
+    ) {
+        return (tr("E2EE bis zum Modell"), ACCENT);
+    }
     if zentrale_engine::provider::verified(kind, model).is_some() {
         (tr("TEE-Prüfung erforderlich"), ACCENT)
     } else if kind == "venice" && model.is_empty() {

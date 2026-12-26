@@ -386,6 +386,7 @@
   "Du übernimmst nur die Adresse. Der Agent erhält keinen Zugriff auf dein Konto.": "Only the address is copied. The agent has no access to your account.",
   "Dunkel": "Dark",
   "Durch neue Anweisung überholt": "Superseded by new instruction",
+  "E2EE bis zum Modell": "E2EE to the model",
   "E-Mail": "Email",
   "E-Mail für Commits": "Commit email",
   "E-Mails zugelassener Absender starten einen regulären Chat. Der Verlauf wird im zugeordneten Konto gespeichert. Antworten und bereitgestellte Dateien gehen an die Absenderadresse.": "Email from allowed senders starts a regular chat. Its history is saved to the assigned account. Replies and delivered files go to the sender’s address.",

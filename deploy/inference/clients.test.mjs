@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { E2EE_V2_1_X25519, E2eeError, hashBody } from "@phala/aci-verifier";
-import { InferenceClient } from "@nearai/inference-sdk/node";
+import {
+  ApiError,
+  InferenceClient,
+  VerificationError,
+} from "@nearai/inference-sdk/node";
 import { PrivatemodeAI } from "privatemode-ai";
 import {
   nearAI,
@@ -255,15 +259,21 @@ test("receipt binds both directions and verified routing", async () => {
   }
 });
 
-test("NEAR requires a verified model before sending and its signature before returning", async () => {
-  let sends = 0,
-    models = [],
-    signatureKind = "gateway";
-  class Fixture {
+test("NEAR prefers post-quantum E2EE and requires a verified model response", async () => {
+  let sends = 0;
+  let models = [];
+  let signatureKind = "gateway";
+  let signer;
+  let unavailable;
+  const algorithms = [];
+  const Fixture = class {
     constructor(options) {
+      this.signingAlgo = options.signingAlgo;
+      algorithms.push(this.signingAlgo);
       assert.equal(options.e2ee, true);
       assert.equal(options.e2eeVersion, 4);
       assert.equal(options.gatewayVerification.includeSpkiFingerprint, true);
+      assert.equal(options.modelVerification.policy.gpuEvidence, "required");
       assert.equal(options.maxRetries, 0);
       assert.ok(new InferenceClient(options));
     }
@@ -275,19 +285,56 @@ test("NEAR requires a verified model before sending and its signature before ret
         },
       },
     };
-    verify = async () => ({ models });
+    verify = async () => {
+      if (this.signingAlgo === "ml-dsa-65" && unavailable) throw unavailable;
+      return { models };
+    };
     verifyResponse = async (id) => {
       assert.equal(id, "test-result");
-      return { signatureKind, attestations: models };
+      return {
+        signatureKind,
+        signature: { signer: { signingAlgo: signer ?? this.signingAlgo } },
+        attestations: models,
+      };
     };
-  }
-  await assert.rejects(nearAI("fixture", body, Fixture));
+  };
+  await assert.rejects(
+    nearAI("fixture", body, Fixture),
+    /No model attestation/,
+  );
   assert.equal(sends, 0);
   models = [{}];
-  await assert.rejects(nearAI("fixture", body, Fixture));
+  await assert.rejects(
+    nearAI("fixture", body, Fixture),
+    /Missing model signature/,
+  );
   signatureKind = "provider_tee";
+  signer = "ed25519";
+  await assert.rejects(
+    nearAI("fixture", body, Fixture),
+    /Missing model signature/,
+  );
+  signer = undefined;
   assert.equal((await nearAI("fixture", body, Fixture)).id, "test-result");
-  assert.equal(sends, 2);
+  assert.deepEqual(algorithms.splice(0), Array(4).fill("ml-dsa-65"));
+  assert.equal(sends, 3);
+
+  unavailable = new ApiError({
+    code: "api.http_status",
+    details: { resource: "model_attestation", status: 404 },
+    retryable: false,
+  });
+  assert.equal((await nearAI("fixture", body, Fixture)).id, "test-result");
+  assert.deepEqual(algorithms.splice(0), ["ml-dsa-65", "ed25519"]);
+  assert.equal(sends, 4);
+
+  unavailable = new VerificationError({ code: "signature.signer_mismatch" });
+  await assert.rejects(
+    nearAI("fixture", body, Fixture),
+    (error) => error === unavailable,
+  );
+  assert.deepEqual(algorithms, ["ml-dsa-65"]);
+  assert.equal(sends, 4);
 });
 
 test("Privatemode requires attestation and a ready SDK secret, always closes", async () => {

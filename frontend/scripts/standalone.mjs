@@ -1690,6 +1690,7 @@ try {
       "Venice",
       "Tinfoil",
       "Chutes",
+      "NEAR AI",
     ]);
     await url.fill(endpoint);
     await setup.locator('[name="model"]').fill("fixture");
