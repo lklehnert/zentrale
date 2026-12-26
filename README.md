@@ -16,8 +16,8 @@ Production remains on its existing release.
 
 ## Disposable development server
 
-Run `scripts/dev` with rootless Podman on Linux 6.7+ with Landlock ABI 4
-and Python 3.11+ with SQLite. The container includes Goose. Run
+Run `scripts/dev` with rootless Podman on Linux 6.7+ with Landlock ABI 4,
+seccomp user notifications and Python 3.11+ with SQLite. The container includes Goose. Run
 `zentrale -check-goose` inside it for an offline test of the agent and MCP.
 Open [localhost](http://localhost:8080) or [127.0.0.1](http://127.0.0.1:8080)
 and sign in as `john.doe` with password `123456`.

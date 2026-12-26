@@ -1,4 +1,5 @@
 //! Isolated Goose profiles and the direct sharing transport.
+pub mod egress;
 pub mod goose;
 use std::{
     fs::{self, File},

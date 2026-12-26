@@ -2,7 +2,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-const SHELL: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+const SHELL: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 const PDF: &str = "connect-src 'self' blob: data:; frame-ancestors 'self'";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -166,6 +166,16 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
         return (Missing, asset);
     }
     asset.policy = SHELL.into();
+    if !host.is_empty()
+        && host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
+    {
+        asset.policy = SHELL.replace(
+            "connect-src 'self'",
+            &format!("connect-src 'self' wss://{host} ws://{host}"),
+        );
+    }
     asset.cache = "no-cache";
     (Entry, asset)
 }
@@ -187,6 +197,10 @@ mod tests {
         for path in ["/", "/app/", "/index.html"] {
             let (out, entry) = route(&root, path, "localhost", "");
             assert_eq!(out, Body::Entry);
+            assert!(entry
+                .policy
+                .contains("connect-src 'self' wss://localhost ws://localhost;"));
+            assert!(!entry.policy.contains("ws: wss:"));
             assert_eq!(fs::read_to_string(entry.path).unwrap(), "gpui");
         }
         fs::remove_dir_all(&root).unwrap();

@@ -737,7 +737,7 @@ async fn stream(
     let mut cmd = request.endpoint.request(personal)?;
     match request.network {
         Network::Direct if !request.private => (),
-        Network::Vpn => runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd),
+        Network::Vpn => runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd)?,
         Network::Tor if tor::Tor::supports(&request.endpoint) => runner.tor.bind(&mut cmd).await?,
         _ => return Err(bad()),
     }

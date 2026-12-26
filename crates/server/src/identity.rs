@@ -10,7 +10,9 @@ type Secret = Zeroizing<Vec<u8>>;
 fn keygen(args: &[&str], input: &[u8]) -> io::Result<Secret> {
     let program =
         env::var_os("ZENTRALE_SSH_KEYGEN").unwrap_or_else(|| "/usr/bin/ssh-keygen".into());
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    zentrale_worker::egress::Egress::Offline.enforce(&mut command)?;
+    let mut child = command
         .args(args)
         .env_clear()
         .stdin(Stdio::piped())

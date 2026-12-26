@@ -102,6 +102,7 @@ impl Tor {
 }
 
 fn proxy(cmd: &mut Command, socket: &std::path::Path) -> Result<()> {
+    zentrale_worker::egress::Egress::UnixOnly.enforce(cmd.as_std_mut())?;
     let identity = id().map_err(|_| unavailable())?;
     cmd.args([
         "--proxy",

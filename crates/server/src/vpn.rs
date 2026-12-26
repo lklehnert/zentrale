@@ -36,8 +36,9 @@ impl Route {
             uri.port_u16().unwrap_or(443)
         )))
     }
-    pub fn bind(&self, cmd: &mut Command) {
-        cmd.args(["--interface", "if!wg0", "--resolve", &self.0]);
+    pub fn bind(&self, cmd: &mut Command) -> std::io::Result<()> {
+        cmd.args(["--resolve", &self.0]);
+        zentrale_worker::egress::Egress::WireGuard.enforce(cmd.as_std_mut())
     }
 }
 
@@ -54,6 +55,12 @@ pub async fn available(private: bool) -> bool {
         return false;
     }
     let mut command = Command::new("ip");
+    if zentrale_worker::egress::Egress::LinkInfo
+        .enforce(command.as_std_mut())
+        .is_err()
+    {
+        return false;
+    }
     command
         .env_clear()
         .kill_on_drop(true)
@@ -70,13 +77,13 @@ mod tests {
         let mut cmd = Command::new("curl");
         Route::new("https://api.example.test:8443/chat", "2001:db8::1")
             .unwrap()
-            .bind(&mut cmd);
-        assert!(cmd.as_std().get_args().eq([
-            "--interface",
-            "if!wg0",
-            "--resolve",
-            "api.example.test:8443:[2001:db8::1]"
-        ]));
+            .bind(&mut cmd)
+            .unwrap();
+        assert!(
+            cmd.as_std()
+                .get_args()
+                .eq(["--resolve", "api.example.test:8443:[2001:db8::1]"])
+        );
         for url in [
             "http://api.example.test",
             "https://127.0.0.1",

@@ -94,6 +94,7 @@ impl Profile {
                 .arg(format!("{url}/mcp timeout=3600"));
         }
         restrict(&mut cmd, &path, &self.0, port)?;
+        crate::egress::Egress::Bridge.enforce(&mut cmd)?;
         Ok(cmd)
     }
 }

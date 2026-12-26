@@ -180,10 +180,11 @@ Run `zentrale -check-goose` to exercise startup, all eight tool rounds,
 a large result and final completion. This uses synthetic data and requires
 neither an inference provider nor a database.
 
-Use Linux with Landlock ABI 4 or later and a writable tmpfs at `/dev/shm`.
-The process can execute the pinned binary and write only to its temporary
-profile. Landlock limits outbound TCP to the port used by the local bridge.
-Its network rule matches port numbers, not remote IP addresses. Goose has
+Use Linux with Landlock ABI 4 or later, seccomp user notifications with
+atomic descriptor delivery and a writable tmpfs at `/dev/shm`. Goose can
+execute the pinned binary and write only to its temporary profile.
+Landlock limits outbound TCP to the port used by the local bridge. The
+worker hands Goose TCP sockets already bound to loopback. Goose has
 no provider credentials, shell extension, persistent profile or default
 tool bundle. The CLI writes temporary files even in no-session mode.
 Zentrale removes the profile on completion, cancellation, socket close,
@@ -256,6 +257,16 @@ for private chats.
 Model requests, retries, side questions, reviewer and Humanizer follow
 the selected connection. Neither protected mode falls back to direct.
 Both disable Git and remote Goose. SSO uses the normal server route.
+
+Linux enforces each child process policy across fork and exec. The
+WireGuard client gets only TCP sockets already bound to `wg0`. It cannot
+change that binding. The Tor client for HTTPS can open only local Unix
+sockets. The separate Tor daemon establishes the circuits. DNS over
+ordinary UDP is blocked in both clients. Key generation runs offline.
+The interface check uses netlink only. If a restriction cannot be applied,
+startup or the request fails. The application does not grant arbitrary
+shell access. A new helper needs an explicit network policy before launch.
+
 Neither Tor nor VPN hides the provider account or the submitted content
 from the chosen model provider.
 
