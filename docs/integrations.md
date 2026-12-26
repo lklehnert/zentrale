@@ -81,10 +81,11 @@ This correction does not retry transport or verification failures.
 
 * **RedPill** uses attested TLS and [E2EE v2.1](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md)
   to the [gateway TEE](https://docs.redpill.ai/confidential-ai/trust-boundary).
-  The gateway sees plaintext inside the TEE. Zentrale requires verified Phala
-  serving, disables routing fallback and checks the signed receipt, upstream
-  evidence and both body hashes. Before a gateway upgrade, review the
-  [pinned release](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-19)
+  The gateway sees plaintext inside the TEE and forwards it over a separately
+  attested connection to Phala inference. Zentrale disables routing fallback
+  and checks the signed receipt for verified upstream serving and both body
+  hashes. Before a gateway upgrade, review the
+  [pinned release](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-24)
   and its successor independently. Update the accepted compose hash in
   `deploy/inference/clients.mjs` only after verifying the release artifacts.
 * **Lebrel** uses [lebrel-encrypted](https://pypi.org/project/lebrel-encrypted/)

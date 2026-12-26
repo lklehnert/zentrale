@@ -144,8 +144,11 @@ No model text is sent via ordinary Chat Completions if verification fails.
 | NEAR AI | `https://cloud-api.near.ai/v1/chat/completions` |
 | Privatemode | `https://api.privatemode.ai/v1/chat/completions` |
 
-RedPill requires the pinned gateway, Phala and zero data retention. It
-streams authenticated text into a transient preview. A failed receipt
+RedPill uses field encryption to its pinned, attested gateway. The gateway
+decrypts the contents inside its TEE and forwards them over an attested
+connection to Phala inference. Zentrale requires zero data retention and
+checks the signed receipt for verified upstream serving. It streams
+authenticated text into a transient preview. A failed receipt
 withdraws the preview before retry. Only a successful final response can
 produce messages, usage or Goose tool calls. NEAR AI and Privatemode
 return complete responses. When a protected route is selected, SDK workers
