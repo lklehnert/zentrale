@@ -172,11 +172,14 @@ or loaded as a Goose profile.
 
 ## Model tools
 
-Regular and private chats can deliver a generated UTF-8 file with
-`deliver_file`. The model supplies the content inline, with at most 1 MiB
-of encoded arguments. The tool has no host filesystem access. Each completed
-tool has its own activity. A regular download is committed with its activity
-before the next model request. The private socket sends both to the tab.
+Regular and private chats use `deliver_file` for a single UTF-8 file or a
+ZIP containing up to 64 UTF-8 files. The model supplies a filename and
+either `content` or, for a ZIP, a `files` array of relative names and contents.
+The limit is 1 MiB of encoded arguments per call. Zentrale builds the archive
+in memory and rejects ambiguous paths, traversal and duplicate entries.
+The tool cannot read host files. The activity records the download name and
+byte count. Regular chats commit both the activity and the download before
+the next model request. Private chats send both directly to the tab.
 Side questions have no tools.
 
 Administrators can select a released Chat Completions model for the Humanizer

@@ -148,6 +148,15 @@ const provider = createServer(async (req, res) => {
       content: JSON.parse(last.content).texts[0],
     });
   }
+  if (last.content === "Bitte als ZIP.") {
+    return func("deliver_file", {
+      name: "Arbeit.zip",
+      files: [
+        { name: "paper.tex", content: "Übersicht" },
+        { name: "daten/März.csv", content: "x,y\n1,2\n" },
+      ],
+    });
+  }
   if (last.tool_call_id === "call-deliver_file") {
     res.write(delta("Antwort noch nicht fertig"));
     return;
@@ -1040,6 +1049,40 @@ try {
     }),
   ]);
   expect(JSON.stringify(measured)).not.toContain("hidden usage field");
+  await api("submitInput", { ...input, id: "zip", text: "Bitte als ZIP." });
+  const latestFile = async () => (await chat()).messages[0]?.attachments?.[0];
+  await expect.poll(latestFile, { timeout: 13000 }).toMatchObject({
+    name: "Arbeit.zip",
+    mimeType: "application/zip",
+  });
+  const zip = await latestFile();
+  const zipUrl = "/attachments/" + id + "/" + zip.id + "?download=1";
+  const zipDownload = await context.request.get(zipUrl);
+  expect(zipDownload.headers()["content-disposition"]).toContain("Arbeit.zip");
+  const zipBytes = await zipDownload.body();
+  const zipReceipt = (await chat()).messages[0].activities[0];
+  expect(JSON.parse(zipReceipt.arguments)).toEqual({
+    name: zip.name,
+    size: zipBytes.length,
+  });
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import io,sys,zipfile",
+        "z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))",
+        'assert z.namelist()==["paper.tex","daten/März.csv"]',
+        'assert z.read("paper.tex").decode()=="Übersicht"',
+        'assert z.read("daten/März.csv")==b"x,y\\n1,2\\n"',
+      ].join("\n"),
+    ],
+    { input: zipBytes },
+  );
+  await api("stopAgent", { agentId: id });
+  await stop();
+  await start();
+  expect(await (await context.request.get(zipUrl)).body()).toEqual(zipBytes);
   const refusal = (await api("createConversation")).createConversation.id;
   await api("setConversationModel", {
     agentId: refusal,

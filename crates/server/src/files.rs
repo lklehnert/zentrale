@@ -15,7 +15,7 @@ pub fn routes() -> Router<App> {
         )
 }
 
-fn mime(bytes: &[u8]) -> &'static str {
+pub fn mime(name: &str, bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if bytes.starts_with(&[255, 216, 255]) {
@@ -26,6 +26,8 @@ fn mime(bytes: &[u8]) -> &'static str {
         "image/webp"
     } else if bytes.starts_with(b"%PDF-") {
         "application/pdf"
+    } else if name.to_ascii_lowercase().ends_with(".zip") && bytes.starts_with(b"PK\x03\x04") {
+        "application/zip"
     } else if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
         "text/plain"
     } else {
@@ -63,7 +65,7 @@ async fn upload(
 }
 
 pub fn store(db: &Connection, agent: &str, file: &str, name: &str, bytes: &[u8]) -> Result<Value> {
-    let kind = mime(bytes);
+    let kind = mime(name, bytes);
     let meta = json!({"name":name,"id":file,"size":bytes.len(),"mimeType":kind,"agentId":agent,"projectId":""});
     let inserted = db.execute(
         "INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
@@ -108,7 +110,7 @@ async fn download(
         let Some((name, bytes)) = load(db, &agent, &file)? else {
             return Ok(Status::NOT_FOUND.into_response());
         };
-        let mime = mime(&bytes);
+        let mime = mime(&name, &bytes);
         if !save && !mime.starts_with("image/") {
             return Ok(Status::NOT_FOUND.into_response());
         }
@@ -151,7 +153,7 @@ async fn download(
 }
 
 pub fn part(name: &str, bytes: &[u8]) -> Value {
-    let kind = mime(bytes);
+    let kind = mime(name, bytes);
     if kind == "text/plain" {
         json!({"type":"text","text":json!({"filename":name,"content":std::str::from_utf8(bytes).unwrap()}).to_string()})
     } else {
