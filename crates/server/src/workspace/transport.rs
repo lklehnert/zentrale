@@ -182,31 +182,57 @@ impl Scratch {
         }
         Ok(())
     }
-    pub fn ssh(&self, host: &Host, db: &Connection, owner: &str) -> Result<Vec<String>> {
-        let known = Self::pins(host, db, owner)?;
+    pub fn ssh(
+        &self,
+        host: &Host,
+        db: &Connection,
+        owner: &str,
+        hops: &[(Host, u64)],
+    ) -> Result<Vec<String>> {
         let dir = self.0.to_str().ok_or(Error::Internal)?;
+        let mut known = Self::pins(host, db, owner)?;
+        let mut config = format!(
+            r#"Host *
+BatchMode yes
+IdentitiesOnly yes
+IdentityAgent none
+ClearAllForwardings yes
+StrictHostKeyChecking yes
+GlobalKnownHostsFile /dev/null
+ConnectTimeout 8
+UpdateHostKeys no
+UserKnownHostsFile {dir}/known_hosts
+"#
+        );
+        // Every hop has its own identity. OpenSSH propagates -F through -J.
+        // Generate only fixed local aliases and validated host/user fields.
+        let mut jumps = Vec::new();
+        for (i, (peer, _)) in hops.iter().enumerate() {
+            known.push_str(&Self::pins(peer, db, owner)?);
+            jumps.push(format!("hop-{i}"));
+            config.push_str(&format!(
+                "Host hop-{i}\nHostName {}\nPort {}\nUser {}\nIdentityFile {dir}/hop-{i}\n",
+                peer.name, peer.port, peer.user
+            ));
+        }
+        let selector = if hops.is_empty() { "*" } else { "destination" };
+        config.push_str(&format!(
+            "Host {selector}\nHostName {}\nPort {}\nUser {}\nIdentityFile {dir}/identity\n",
+            host.name, host.port, host.user
+        ));
+        if self.0.join("compatible").exists() {
+            config.push_str(&format!("IdentityFile {dir}/compatible\n"));
+        }
         self.write("known_hosts", known.as_bytes())?;
+        self.write("config", config.as_bytes())?;
         let mut args = vec![
             env::var("ZENTRALE_SSH").unwrap_or_else(|_| "/usr/bin/ssh".into()),
             "-F".into(),
-            "/dev/null".into(),
+            format!("{dir}/config"),
             "-T".into(),
-            "-l".into(),
-            host.user.clone(),
-            "-oBatchMode=yes".into(),
-            "-oIdentitiesOnly=yes".into(),
-            "-oIdentityAgent=none".into(),
-            "-oClearAllForwardings=yes".into(),
-            "-oStrictHostKeyChecking=yes".into(),
-            "-oGlobalKnownHostsFile=/dev/null".into(),
-            "-oConnectTimeout=8".into(),
-            "-oUpdateHostKeys=no".into(),
-            format!("-oUserKnownHostsFile={dir}/known_hosts"),
-            "-i".into(),
-            format!("{dir}/identity"),
         ];
-        if self.0.join("compatible").exists() {
-            args.extend(["-i".into(), format!("{dir}/compatible")]);
+        if !jumps.is_empty() {
+            args.extend(["-J".into(), jumps.join(",")]);
         }
         Ok(args)
     }

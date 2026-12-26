@@ -120,7 +120,7 @@ impl Grant {
             let peers = targets::members(db, kind, key)?;
             let slot = u32::from_str_radix(&accounts::digest(agent)[..8], 16)
                 .map_err(|_| Error::Internal)?;
-            Some(machine(&peers[slot as usize % peers.len()])?)
+            Some(machine(db, &peers[slot as usize % peers.len()])?)
         };
         Ok(Some(Self {
             agent: agent.into(),
@@ -166,7 +166,7 @@ impl Grant {
                 let mut store = app.store()?;
                 grant.check(&store.db)?;
                 scratch.keys(&mut store, &grant.agent)?;
-                let ssh = scratch.ssh(&host, &store.db, &grant.owner)?;
+                let ssh = scratch.ssh(&host, &store.db, &grant.owner, &[])?;
                 Ok((scratch, ssh))
             })
             .await?;
@@ -308,16 +308,42 @@ struct Machine {
     host: Host,
     owner: String,
     key: u64,
+    hops: Vec<(Host, u64)>,
 }
 
-pub fn validate_machine(v: &Value) -> Result<()> {
-    machine(v).map(drop)
+pub fn validate_machine(db: &Connection, v: &Value) -> Result<()> {
+    machine(db, v).map(drop)
 }
 
-fn machine(v: &Value) -> Result<Machine> {
-    if v["jumpHostOnly"] == true || v["jumps"].as_array().is_some_and(|j| !j.is_empty()) {
-        return Err("Für Git-Abfragen ist eine direkte SSH-Verbindung erforderlich.".into());
+fn machine(db: &Connection, v: &Value) -> Result<Machine> {
+    let owner = text(v, "ownerId");
+    let (host, key) = peer(v)?;
+    let mut hops = Vec::new();
+    let mut seen = std::collections::HashSet::from([text(v, "id")]);
+    if !v["jumps"].is_null() {
+        for value in v["jumps"].as_array().ok_or(UNAVAILABLE)? {
+            let key = value.as_str().ok_or(UNAVAILABLE)?;
+            if !seen.insert(key) {
+                return Err("Eine SSH-Route darf keine Schleife enthalten.".into());
+            }
+            let hop:Value=db.query_row("SELECT data FROM targets WHERE kind='machine' AND id=? AND coalesce(owner_id,'')=? AND parent_id=''",[key,owner],|r|r.get(0)).optional()?.ok_or(UNAVAILABLE)?;
+            if hop["jumps"].as_array().is_some_and(|v| !v.is_empty()) {
+                return Err(
+                    "Bitte alle Jump-Hosts direkt in der gewünschten Reihenfolge auswählen.".into(),
+                );
+            }
+            hops.push(peer(&hop)?);
+        }
     }
+    Ok(Machine {
+        owner: owner.into(),
+        host,
+        key,
+        hops,
+    })
+}
+
+fn peer(v: &Value) -> Result<(Host, u64)> {
     let port = if v["port"].is_null() {
         22
     } else {
@@ -326,11 +352,10 @@ fn machine(v: &Value) -> Result<Machine> {
             .and_then(|n| n.try_into().ok())
             .ok_or(UNAVAILABLE)?
     };
-    Ok(Machine {
-        host: Host::new(text(v, "host"), port, text(v, "user"))?,
-        owner: text(v, "ownerId").into(),
-        key: v["keyId"].as_u64().ok_or(UNAVAILABLE)?,
-    })
+    Ok((
+        Host::new(text(v, "host"), port, text(v, "user"))?,
+        v["keyId"].as_u64().ok_or(UNAVAILABLE)?,
+    ))
 }
 
 impl Machine {
@@ -342,21 +367,26 @@ impl Machine {
                 "identity",
                 &identity::machine_key(&mut store, &self.owner, self.key)?,
             )?;
-            dir.ssh(&self.host, &store.db, &self.owner)?
+            for (i, (_, key)) in self.hops.iter().enumerate() {
+                dir.write(
+                    &format!("hop-{i}"),
+                    &identity::machine_key(&mut store, &self.owner, *key)?,
+                )?;
+            }
+            dir.ssh(&self.host, &store.db, &self.owner, &self.hops)?
         };
         let mut cmd = dir.command(&ssh[0]);
         cmd.args(&ssh[1..])
-            .arg("-p")
-            .arg(self.host.port.to_string())
             .arg("--")
-            .arg(&self.host.name)
+            .arg("destination")
             .arg(command);
         run(cmd, input, MAX_OUTPUT, UNAVAILABLE).await
     }
 }
 pub async fn probe(app: &App, peer: &Value) -> Value {
     let result = async {
-        machine(peer)?
+        let target = machine(&app.store()?.db, peer)?;
+        target
             .remote(app, "PATH=/usr/bin:/bin git --version", &[])
             .await
     }

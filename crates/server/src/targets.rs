@@ -112,7 +112,9 @@ fn referenced(db: &Connection, kind: &str, key: &str) -> Result<bool> {
         SELECT 1 FROM conversations WHERE kind='agent' AND data->>'preferredTarget'=?1
         UNION ALL SELECT 1 FROM conversation_defaults WHERE target=?1
         UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.memberIds') m
-        WHERE ?2='machine' AND t.kind='pool' AND m.value=?3)",
+        WHERE ?2='machine' AND t.kind='pool' AND m.value=?3
+        UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.jumps') j
+        WHERE ?2='machine' AND t.kind='machine' AND j.value=?3)",
         params![format!("{kind}:{key}"), kind, key],
         |r| r.get(0),
     )?)
@@ -162,7 +164,7 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
         data["ownerId"] = owner.into();
         if kind == "machine" {
             config::machine(input, true).map_err(|_| "Ungültige Maschine.")?;
-            workspace::validate_machine(input)?;
+            workspace::validate_machine(&tx, input)?;
             let ring = identity::keyring(&tx, owner)?;
             if !ring["sshKeys"]
                 .as_array()
@@ -235,6 +237,9 @@ pub fn members(db: &Connection, kind: &str, key: &str) -> Result<Vec<Value>> {
 }
 
 pub fn probes(db: &Connection, user: &Value, kind: &str, key: &str) -> Result<Vec<Value>> {
-    owned(db, kind, key, user)?;
+    let data = owned(db, kind, key, user)?;
+    if kind == "machine" {
+        return Ok(vec![data]);
+    }
     members(db, kind, key)
 }

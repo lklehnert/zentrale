@@ -105,7 +105,10 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 AuthenticationMethods publickey
 StrictModes no
-DisableForwarding yes
+AllowTcpForwarding local
+PermitOpen {HOST}:{endpoint}
+AllowAgentForwarding no
+AllowStreamLocalForwarding no
 AllowUsers {user}
 SshdSessionPath {ssh}/sshd-session
 SshdAuthPath {ssh}/sshd-auth
@@ -171,6 +174,17 @@ esac
             self.api("saveMachine", input=machine)
             self.assertFalse(self.api("testMachine", id="worker")["testMachine"]["connected"])
             (root / "keys").write_text(git_key + "restrict " + key["publicKey"] + "\n")
+            self.assertTrue(self.api("testMachine", id="worker")["testMachine"]["connected"])
+            gateway = self.api("generateSSHKey", personal=True)["generateSSHKey"]
+            self.api("saveMachine",input=dict(machine,id="gateway",jumpHostOnly=True,keyId=gateway["id"]))
+            with self.assertRaises(ValueError):
+                self.api("saveMachine",input=dict(machine,jumps=["worker"]))
+            self.api("saveMachine",input=dict(machine,jumps=["gateway"]))
+            self.assertFalse(self.api("testMachine",id="worker")["testMachine"]["connected"])
+            with (root / "keys").open("a") as keys:
+                keys.write('restrict,port-forwarding,command="/bin/false" '+gateway["publicKey"]+"\n")
+            with self.assertRaises(ValueError):
+                self.api("deleteResource",kind="machine",id="gateway")
             self.api("savePool", input=dict(ownerId="initial-admin", id="pool", name="Pool", memberIds=["worker"]))
             self.assertTrue(self.api("testPool", id="pool")["testPool"]["machines"][0]["connected"])
             self.api("setConversationTarget", id=chat, target="pool:pool")
@@ -213,7 +227,7 @@ esac
             with self.assertRaises(ValueError):
                 self.api("deleteSSHKey", personal=True, id=key["id"])
             self.api("setConversationTarget", id=chat, target="")
-            for kind, name in [("pool","pool"), ("machine","worker")]:
+            for kind, name in [("pool","pool"), ("machine","worker"), ("machine","gateway")]:
                 self.api("deleteResource", kind=kind, id=name)
             self.api("deleteSSHKey", personal=True, id=key["id"])
 

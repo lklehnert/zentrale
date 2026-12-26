@@ -197,7 +197,9 @@ operations. Machines use separate encrypted keys from their owner's keyring.
 
 A turn uses a temporary shallow bare clone per requested source. With
 `/machine`, list, read and search send the committed tree to the selected
-SSH machine or a stable pool member. This requires a trusted account
+SSH machine or a stable pool member. An ordered list of Jump-Hosts can relay
+the connection. Each hop uses its own key and pinned host identity.
+This requires a trusted account
 with Git and a POSIX shell. The temporary bare repository is removed on
 shell exit. A hard machine crash can leave files in its temporary directory.
 Keys stay local. The machine runs fixed Git queries only.
