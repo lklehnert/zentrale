@@ -14,6 +14,7 @@ struct Access {
     token: String,
     account: String,
     source: Option<String>,
+    target: String,
 }
 impl Access {
     fn check(&self, app: &Service, db: &Connection) -> Result<Option<Value>> {
@@ -80,11 +81,22 @@ pub async fn connect(
         return Ok(Status::FORBIDDEN.into_response());
     }
     let source = uri.path().strip_prefix("/side/").map(str::to_string);
-    let private_network = match uri.query() {
-        None | Some("network=vpn") => Network::Vpn,
-        Some("network=tor") if source.is_none() => Network::Tor,
+    let query = uri.query().unwrap_or_default();
+    let (network, target) = query.split_once("&target=").unwrap_or((query, ""));
+    let private_network = match network {
+        "" | "network=vpn" => Network::Vpn,
+        "network=tor" if source.is_none() => Network::Tor,
         _ => return Err("Ungültige Verbindung".into()),
     };
+    if !target.is_empty()
+        && (source.is_some()
+            || !target.split_once(':').is_some_and(|(kind, id)| {
+                matches!(kind, "machine" | "pool") && config::valid_id(id)
+            }))
+    {
+        return Err("Ungültige Fernmaschine.".into());
+    }
+    let target = target.to_owned();
     let (access, mut chat) = blocking({
         let app = app.clone();
         move || {
@@ -114,6 +126,7 @@ pub async fn connect(
                 token: accounts::cookie(&headers),
                 account: text(&user, "id").into(),
                 source,
+                target,
             });
             let agent = access.check(&app, &store.db)?;
             let chat = if let Some(agent) = agent {
@@ -168,10 +181,18 @@ pub async fn connect(
             {
                 (4403, "vpn")
             } else {
-                match chat.listen(&app, &access, &mut socket).await {
-                    Err(Error::Session) => (4401, "expired"),
-                    Err(_) => (4403, "closed"),
-                    Ok(()) => (1000, ""),
+                let machine = if chat.private {
+                    workspace::Private::open(&app, &access.account, &access.target).await
+                } else {
+                    Ok(None)
+                };
+                match machine {
+                    Err(_) => (4403, "placement"),
+                    Ok(machine) => match chat.listen(&app, &access, &mut socket, machine).await {
+                        Err(Error::Session) => (4401, "expired"),
+                        Err(_) => (4403, "closed"),
+                        Ok(()) => (1000, ""),
+                    },
                 }
             };
             let _ = socket
@@ -391,13 +412,9 @@ impl Session {
         app: &App,
         access: &Arc<Access>,
         socket: &mut WebSocket,
+        mut machine: Option<workspace::Private>,
     ) -> Result<()> {
         let mut keys = identity::Temporary::default();
-        let machine = if self.private {
-            workspace::Local::private()?
-        } else {
-            None
-        };
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
@@ -412,10 +429,18 @@ impl Session {
         .await?;
         loop {
             tokio::select! {
-                _=changes.changed()=>access.validate(app,self.network,&self.model).await?,
+                _=changes.changed()=>{
+                    access.validate(app,self.network,&self.model).await?;
+                    if let Some(machine) = &mut machine {
+                        machine.check(&app.store()?.db, &access.account)?;
+                    }
+                },
                 _=check.tick()=>{
                     if activity.elapsed()>=Duration::from_secs(1800){break}
                     access.validate(app,self.network,&self.model).await?;
+                    if let Some(machine) = &mut machine {
+                        machine.check(&app.store()?.db, &access.account)?;
+                    }
                     if self.network==Network::Vpn && !vpn::available(self.private).await{break}
                     socket.send(Message::Ping(Bytes::new())).await.map_err(|_|Error::Session)?;
                 }
@@ -450,6 +475,9 @@ impl Session {
                             send(socket,json!({"type":"done"}).to_string()).await?;
                         }
                         Action::Run=>{
+                            if let Some(machine) = &mut machine {
+                                machine.check(&app.store()?.db, &access.account)?;
+                            }
                             drop(active.take());
                             if !prior.is_empty(){
                                 send(socket,json!({"type":"discard","id":prior}).to_string()).await?;
@@ -473,7 +501,7 @@ impl Session {
                                     }
                                     pins.into_values().collect()
                                 };
-                                request.local(machine.clone(), Some(keys.guest(hosts)?), &sources);
+                                request.private_vm(machine.vm.clone(), Some(keys.guest(hosts)?), &sources);
                             }
                             if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);

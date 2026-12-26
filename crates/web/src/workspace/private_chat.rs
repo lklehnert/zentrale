@@ -31,12 +31,12 @@ pub(super) struct PrivateChat {
 }
 
 impl PrivateChat {
-    fn open(sender: Notify, network: Network) -> Result<Self, String> {
+    fn open(sender: Notify, network: Network, target: &str) -> Result<Self, String> {
         let id = format!("private/{}", receipt_id()?);
         let owner = id.clone();
         let notify: Rc<dyn Fn(Action)> =
             Rc::new(move |action| sender(Event::Private(id.clone(), action)));
-        Self::connect(owner, "/private-chat", notify, network)
+        Self::connect(owner, "/private-chat", notify, network, target)
     }
 
     fn connect(
@@ -44,6 +44,7 @@ impl PrivateChat {
         path: &str,
         notify: Rc<dyn Fn(Action)>,
         network: Network,
+        target: &str,
     ) -> Result<Self, String> {
         let url = web_sys::Url::new_with_base(path, &window().location().origin().unwrap())
             .map_err(|_| tr("Ungültige Adresse"))?;
@@ -54,7 +55,14 @@ impl PrivateChat {
         {
             return Err(tr("Ungültige Adresse").into());
         }
-        if network == Network::Tor {
+        if !target.is_empty() {
+            let route = if network == Network::Tor {
+                "tor"
+            } else {
+                "vpn"
+            };
+            url.set_search(&format!("?network={route}&target={target}"));
+        } else if network == Network::Tor {
             url.set_search("?network=tor");
         }
         url.set_protocol(if url.protocol() == "https:" {
@@ -276,12 +284,45 @@ impl Workspace {
         if self.pending.is_some() || self.private.is_some() {
             return;
         }
+        let notify = self.web.notify.clone().unwrap();
+        forms::load("privateTargets", json!({}), move |data| {
+            let targets = forms::rows(&data, "privateTargets");
+            if targets.is_empty() {
+                notify(Event::PrivatePlacement(String::new()));
+                return;
+            }
+            let options = std::iter::once((tr("Zentrale").into(), json!(""))).chain(
+                targets.iter().map(|target| {
+                    let id = format!(
+                        "{}:{}",
+                        forms::text(target, "kind"),
+                        forms::text(target, "id")
+                    );
+                    (forms::text(target, "name").to_owned(), json!(id))
+                }),
+            );
+            Form::new(tr("Privater Chat"), tr("Öffnen"), "", json!({})).choose(
+                tr("Maschine oder Pool"),
+                options,
+                move |target| {
+                    notify(Event::PrivatePlacement(
+                        target.as_str().unwrap_or_default().into(),
+                    ))
+                },
+            );
+        });
+    }
+
+    pub(super) fn open_private(&mut self, target: &str) {
+        if self.pending.is_some() || self.private.is_some() {
+            return;
+        }
         let network = if self.current_network() == Network::Tor {
             Network::Tor
         } else {
             Network::Vpn
         };
-        match PrivateChat::open(self.web.notify.clone().unwrap(), network) {
+        match PrivateChat::open(self.web.notify.clone().unwrap(), network, target) {
             Ok(session) => {
                 self.close_side();
                 self.private = Some(session);
@@ -348,6 +389,9 @@ impl Workspace {
                     "swap" => tr("Private Chats benötigen einen Server ohne Auslagerungsspeicher."),
                     "tor" => tr("Tor erfordert einen kompatiblen HTTPS-Modellserver."),
                     "vpn" => tr("Private Chats benötigen eine aktive VPN-Verbindung."),
+                    "placement" => {
+                        tr("Die gewählte Maschine stellt keinen privaten Arbeitsspeicher bereit.")
+                    }
                     _ if ready => tr("Verbindung getrennt. Der private Chat wurde gelöscht."),
                     _ => tr("Privater Chat nicht verfügbar."),
                 }

@@ -777,44 +777,58 @@ try {
   // rejection without private configuration is covered separately above.
   const frames = [];
   let ended = false;
-  await page.routeWebSocket("**/private-chat", (ws) => {
-    const send = (frame) => ws.send(JSON.stringify(frame));
-    ws.onClose(() => {
-      ended = true;
-    });
-    ws.onMessage((data) => {
-      const frame = JSON.parse(data);
-      if (frame.type === "activity") return;
-      frames.push(frame);
-      if (frame.type === "search") {
-        send({ type: "search", enabled: frame.enabled });
-        return;
-      }
-      send({ type: "accepted", id: frame.id });
-      if (frame.type === "question") {
-        send({
-          type: "tool",
-          id: "t1",
-          activity: {
-            name: "humanize_text",
-            status: "completed",
-            arguments: { text: "Ein Beispiel." },
-          },
-        });
-        send({ type: "delta", id: "r1", text: "Ich überarbeite den Text." });
-      } else {
-        send({ type: "done", text: "Wir treffen uns morgen." });
-      }
-    });
-    send({
-      type: "ready",
-      model: "fixture",
-      providerKind: "openai",
-      search: "off",
-      vm: false,
-      uploads: true,
-    });
+  await page.route("**/api", (route) => {
+    if (route.request().postDataJSON()?.query === "privateTargets")
+      return route.fulfill({
+        json: {
+          privateTargets: [
+            { kind: "machine", id: "fixture", name: "Testmaschine" },
+          ],
+        },
+      });
+    return route.continue();
   });
+  await page.routeWebSocket(
+    /\/private-chat\?network=vpn&target=machine:fixture$/,
+    (ws) => {
+      const send = (frame) => ws.send(JSON.stringify(frame));
+      ws.onClose(() => {
+        ended = true;
+      });
+      ws.onMessage((data) => {
+        const frame = JSON.parse(data);
+        if (frame.type === "activity") return;
+        frames.push(frame);
+        if (frame.type === "search") {
+          send({ type: "search", enabled: frame.enabled });
+          return;
+        }
+        send({ type: "accepted", id: frame.id });
+        if (frame.type === "question") {
+          send({
+            type: "tool",
+            id: "t1",
+            activity: {
+              name: "humanize_text",
+              status: "completed",
+              arguments: { text: "Ein Beispiel." },
+            },
+          });
+          send({ type: "delta", id: "r1", text: "Ich überarbeite den Text." });
+        } else {
+          send({ type: "done", text: "Wir treffen uns morgen." });
+        }
+      });
+      send({
+        type: "ready",
+        model: "fixture",
+        providerKind: "openai",
+        search: "off",
+        vm: false,
+        uploads: true,
+      });
+    },
+  );
   const desktop = page.viewportSize();
   await page.setViewportSize({ width: 360, height: 640 });
   const regular = "Entwurf im regulären Chat";
@@ -823,6 +837,10 @@ try {
   await expect(search).toBeFocused();
   await search.fill("Privater Chat");
   await search.press("Enter");
+  await page
+    .getByLabel("Maschine oder Pool")
+    .selectOption({ label: "Testmaschine" });
+  await page.getByRole("button", { name: "Öffnen", exact: true }).click();
   await expect(draft).toHaveAttribute("autocomplete", "off");
   await expect(draft).toHaveValue("");
   await expect(draft).toBeVisible();

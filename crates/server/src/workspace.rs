@@ -4,10 +4,12 @@ use super::*;
 mod changes;
 mod local;
 mod machine;
+mod private;
 mod transport;
 pub use local::Local;
 use machine::UNAVAILABLE;
 pub(crate) use machine::{Machine, VM_START, probe, validate_machine};
+pub(crate) use private::{Private, PrivateVm, private_targets};
 use std::collections::BTreeMap;
 pub(crate) use transport::Group;
 use transport::{Host, Scratch, quote, run};
@@ -96,6 +98,7 @@ impl Query {
 
 pub(crate) enum Task<'a> {
     Chat,
+    Private,
     Terminal,
     Editor(&'a crate::editor::Bridge),
 }
@@ -104,6 +107,7 @@ impl Task<'_> {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Chat => "serve",
+            Self::Private => "private-serve",
             Self::Terminal => "terminal",
             Self::Editor(_) => "editor",
         }

@@ -154,7 +154,7 @@ pub struct Completion {
     body: Value,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
-    local: Option<(workspace::Local, Option<goose::GuestIdentity>)>,
+    private_vm: Option<(workspace::PrivateVm, Option<goose::GuestIdentity>)>,
     network: Network,
     private: bool,
 }
@@ -176,17 +176,17 @@ impl Completion {
             private,
             humanizer: None,
             workspace: None,
-            local: None,
+            private_vm: None,
         }
     }
-    pub fn local(
+    pub fn private_vm(
         &mut self,
-        machine: workspace::Local,
+        machine: workspace::PrivateVm,
         identity: Option<goose::GuestIdentity>,
         sources: &[String],
     ) {
         tools::declare_shell(&mut self.body["tools"], sources);
-        self.local = Some((machine, identity));
+        self.private_vm = Some((machine, identity));
     }
 
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
@@ -720,15 +720,10 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
 }
 
 async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Session> {
-    let worker = if let Some((local, identity)) = &request.local {
+    let worker = if let Some((machine, identity)) = &request.private_vm {
         Some(
-            local
-                .start(
-                    app,
-                    request.network,
-                    identity.clone(),
-                    workspace::Task::Chat,
-                )
+            machine
+                .start(app, request.network, identity.clone())
                 .await?,
         )
     } else if let Some(workspace) = &request.workspace {

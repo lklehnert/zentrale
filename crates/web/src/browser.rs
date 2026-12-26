@@ -26,6 +26,7 @@ pub enum Event {
     HomeModel(Value),
     Appearance,
     QuickAction(String),
+    PrivatePlacement(String),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),

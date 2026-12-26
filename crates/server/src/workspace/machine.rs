@@ -192,6 +192,19 @@ impl Machine {
         matches!(self.worker, Worker::Guest(_))
     }
 
+    pub(super) fn private_lease(&self, store: &mut Store, chat: &str) -> Result<Group> {
+        let Worker::Guest(device) = &self.worker else {
+            return Err(UNAVAILABLE.into());
+        };
+        let scope = accounts::digest(chat);
+        let command = format!(
+            "exec /bin/sh -c {} sh private-lease {scope} {device}",
+            quote(GUEST)
+        );
+        let (dir, cmd) = self.ssh(store, &command, &[])?;
+        Group::start(cmd, Some(dir), UNAVAILABLE)
+    }
+
     pub(super) fn start(
         &self,
         store: &mut Store,
@@ -226,7 +239,7 @@ impl Machine {
             forwards.push(("-R", route.forwarding()));
         }
         let (dir, cmd) = self.ssh(store, &command, &forwards)?;
-        if self.is_guest() {
+        if self.is_guest() && !matches!(task, Task::Private) {
             let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
             workspaces::track(&store.db, chat, owner, &member, &self.config)?;
         }

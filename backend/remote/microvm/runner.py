@@ -1541,7 +1541,7 @@ def supervise_invocations(control):
             pass  # A late writer may still be finishing. Try again next pass.
 
 
-def supervise(runtime, kernel, control, leases=()):
+def supervise(runtime, kernel, control, leases=(), private_lease=None):
     """Own QEMU independently of individual SSH tool sessions."""
     os.setsid()
     null = os.open("/dev/null", os.O_RDONLY)
@@ -1602,6 +1602,8 @@ def supervise(runtime, kernel, control, leases=()):
             # disappeared during a cancelled boot or an interrupted stop.
             owner = os.environ.get("ZENTRALE_PRIVATE_OWNER")
             if owner and (not control.is_dir() or not alive(owner)):
+                break
+            if private_lease and (not private_lease[0].is_file() or not alive(private_lease[1])):
                 break
             supervise_invocations(control)
             if (control / "stop").exists():
@@ -2019,7 +2021,10 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
             leases = list(gpu_leases)
             if "chatLeaseFD" in configuration:
                 leases.append(configuration["chatLeaseFD"])
-            supervise(runtime, kernel, control, leases)
+            private_lease = None
+            if configuration.get("privateLeaseOwner"):
+                private_lease = Path(configuration["privateLeaseFile"]), configuration["privateLeaseOwner"]
+            supervise(runtime, kernel, control, leases, private_lease)
         finally:
             for descriptor in gpu_leases:
                 try:

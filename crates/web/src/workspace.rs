@@ -100,6 +100,7 @@ struct Workspace {
 impl Workspace {
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
+            Event::PrivatePlacement(target) => self.open_private(&target),
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command = prefix,
             Event::HomeModel(model) => self.home_model = model,

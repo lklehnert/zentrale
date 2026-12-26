@@ -1,6 +1,7 @@
 """SSH entry point for one leased Goose guest. Only fixed commands cross into Fedora."""
 
 from contextlib import nullcontext, redirect_stdout
+import errno
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import editor_bridge
 import network
@@ -86,7 +88,32 @@ def watch_editor_connection():
         os.kill(os.getpid(), signal.SIGTERM)
 
 
-def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=None):
+def private_lease(chat):
+    if not re.fullmatch("[0-9a-f]{64}", chat) or not swap_disabled() or not memory_storage("/dev/shm"):
+        raise ValueError("private VM requires anonymous memory storage without swap")
+    root = Path("/dev/shm") / f"zentrale-private-{chat}"
+    root.mkdir(mode=0o700)
+    owner = root / "owner"
+    try:
+        owner.write_text(json.dumps(runner.process_reference()))
+        print("ZENTRALE_PRIVATE_READY", flush=True)
+        os.read(0, 1)
+    finally:
+        owner.unlink(missing_ok=True)
+        # Tell the supervisor to stop before removing its writable export.
+        with socket.socket(socket.AF_UNIX) as vm:
+            while True:
+                try:
+                    vm.bind(f"\0zentrale-{os.getuid()}-{chat}")
+                    break
+                except OSError as error:
+                    if error.errno != errno.EADDRINUSE:
+                        raise
+                    time.sleep(0.1)
+            shutil.rmtree(root)
+
+
+def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=None, lease_owner=None):
     if action not in ("setup", "preflight", "check", "serve", "terminal", "editor", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
@@ -155,6 +182,11 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=No
     with socket.socket(socket.AF_UNIX) as lease:
         lease.bind(f"\0zentrale-{os.getuid()}-{chat}")
         config["chatLeaseFD"] = lease.fileno()
+        if lease_owner:
+            if not (ram / "owner").is_file() or not runner.alive(lease_owner):
+                raise ValueError("private guest lease expired")
+            config["privateLeaseOwner"] = lease_owner
+            config["privateLeaseFile"] = str(ram / "owner")
         os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(runner.process_reference())
         os.environ["ZENTRALE_PRIVATE_BASE_CACHE"] = str(cache)
         # The worker bootstrap and its signing capability only traverse
@@ -214,6 +246,18 @@ if __name__ == "__main__":
         _, action, chat, selection, *arguments = sys.argv
         local = False
         ram = "-"
+    lease_owner = None
+    if action == "private-lease" and not local and not arguments:
+        sys.exit(private_lease(chat))
+    if action == "private-serve" and not local:
+        if not re.fullmatch("[0-9a-f]{64}", chat):
+            raise ValueError("invalid private guest scope")
+        ram = Path("/dev/shm") / f"zentrale-private-{chat}"
+        runner.private_directory(ram, create=False)
+        lease_owner = (ram / "owner").read_text()
+        if not runner.alive(lease_owner):
+            raise ValueError("private guest lease expired")
+        action = "serve"
     editor = None
     if action == "editor":
         prefix, *arguments = arguments
@@ -226,7 +270,7 @@ if __name__ == "__main__":
     config = network.gateway(*arguments, local=local) if arguments else None
     try:
         sys.exit(serve(action, chat, selection, config, arguments[0] if config else None,
-                       ram=ram if ram != "-" else None, editor=editor))
+                       ram=ram if ram != "-" else None, editor=editor, lease_owner=lease_owner))
     finally:
         if config and not local:
             Path(arguments[0]).unlink(missing_ok=True)

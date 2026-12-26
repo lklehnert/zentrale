@@ -311,6 +311,10 @@ esac
             with self.assertRaises(ValueError):
                 self.api("deleteResource",kind="machine",id="gateway")
             self.api("savePool", input=dict(ownerId="initial-admin", id="pool", name="Pool", memberIds=["worker"]))
+            self.assertEqual(
+                [(target["kind"], target["id"]) for target in self.api("privateTargets")["privateTargets"]],
+                [("pool", "pool"), ("machine", "worker")],
+            )
             checked = self.api("testPool", id="pool")["testPool"]["machines"][0]
             self.assertTrue(checked["connected"])
             self.assertTrue(checked["goose"] and checked["preflight"])

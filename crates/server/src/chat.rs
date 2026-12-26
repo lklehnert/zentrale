@@ -140,6 +140,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let data = match query {
         "machines" | "sshKeys" => targets::machines(db, user, args["personal"] == true)?,
         "usageSummary" => usage::summary(db, caller, id)?,
+        "privateTargets" => json!({query:workspace::private_targets(db,user)?}),
         "usageReport" => {
             admin(user)?;
             usage::report(db, args, None)?
