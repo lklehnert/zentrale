@@ -494,15 +494,33 @@ try {
   await page.mouse.click(33, 29);
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
-  await draft.fill("");
-  const setNetwork = async (label) => {
-    await draft.fill("/vpn");
-    await draft.press("Enter");
+  const commandSelection = page.locator("#command-selection");
+  const saveNetwork = async (label) => {
     await page.getByRole("radio", { name: label, exact: true }).check();
     await page.locator("#apply").click();
     await expect(page.locator("#panel")).toBeHidden();
   };
-  await setNetwork("VPN");
+  await draft.fill("/");
+  await expect(commandSelection).toHaveText(/^\/appearance /);
+  await draft.press("ArrowDown");
+  await expect(commandSelection).toHaveText(/^\/model /);
+  await draft.press("v");
+  await expect(draft).toHaveValue("/v");
+  await expect(commandSelection).toHaveText(/^\/vpn /);
+  await draft.press("Backspace");
+  await expect(commandSelection).toHaveText(/^\/appearance /);
+  await draft.press("ArrowUp");
+  await expect(commandSelection).toHaveText(/^\/vpn /);
+  await draft.press("Enter");
+  await expect(draft).toHaveValue("");
+  await expect(commandSelection).toBeEmpty();
+  await saveNetwork("VPN");
+  const setNetwork = async (label) => {
+    await draft.fill("/v");
+    await expect(commandSelection).toHaveText(/^\/vpn /);
+    await draft.press("Enter");
+    await saveNetwork(label);
+  };
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -1112,7 +1130,8 @@ try {
     "Privates Testmodell. Wir treffen uns morgen.",
   );
   await expect(transcript).not.toContainText("Ich überarbeite den Text.");
-  await draft.fill("/web");
+  await draft.fill("/we");
+  await expect(commandSelection).toHaveText(/^\/web /);
   await draft.press("Enter");
   await page
     .getByRole("checkbox", { name: "Websuche in diesem Chat erlauben" })

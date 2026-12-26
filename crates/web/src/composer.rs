@@ -10,6 +10,12 @@ pub fn side_question(text: &str) -> Option<&str> {
         .map(str::trim)
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn slash_prefix(text: &str) -> Option<&str> {
+    let tail = text.strip_prefix('/')?;
+    (tail.len() <= 24 && tail.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')).then_some(text)
+}
+
 fn draft_key(account: &str, owner: &str) -> Option<String> {
     (valid_id(account) && valid_id(owner))
         .then(|| format!("zentrale:draft:{account}:prompt:{owner}"))

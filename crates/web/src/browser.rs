@@ -1,5 +1,5 @@
 //! Browser I/O for the GPUI workspace. All state belongs to this page.
-use crate::composer::Composer;
+use crate::composer::{Composer, slash_prefix};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ pub enum Event {
     Disconnected,
     Reconnect,
     Message(String),
-    Recall(KeyboardEvent),
+    DraftArrow(KeyboardEvent),
     Submit(bool),
     Command(String),
     Palette,
@@ -285,6 +285,7 @@ pub struct Browser {
     active: String,
     pub composer: Rc<RefCell<Composer>>,
     drafts: HashMap<String, String>,
+    slash_active: Rc<Cell<bool>>,
 }
 
 impl Browser {
@@ -327,23 +328,24 @@ impl Browser {
             .add_event_listener_with_callback("keydown", shortcut.into_js_value().unchecked_ref());
         let keys = notify.clone();
         let key = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
-            if e.key() == "Enter" && !e.shift_key() && !e.is_composing() {
+            if e.is_composing() || input().read_only() {
+                return;
+            }
+            if e.key() == "Enter" && !e.shift_key() {
                 e.prevent_default();
                 keys(Event::Submit(e.ctrl_key() || e.meta_key()));
             } else if matches!(e.key().as_str(), "ArrowUp" | "ArrowDown") {
-                keys(Event::Recall(e));
+                keys(Event::DraftArrow(e));
             }
         });
         input().set_onkeydown(Some(key.into_js_value().unchecked_ref()));
         let sender = notify.clone();
-        let selecting = Cell::new(false);
+        let selecting = self.slash_active.clone();
         let composer = self.composer.clone();
         let change = Closure::<dyn Fn()>::new(move || {
             let value = input().value();
             composer.borrow().edit(&value);
-            let prefix = value.strip_prefix('/').filter(|v| {
-                v.len() <= 24 && v.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
-            });
+            let prefix = slash_prefix(&value);
             if selecting.replace(prefix.is_some()) || prefix.is_some() {
                 sender(Event::Command(if prefix.is_some() {
                     value
@@ -495,9 +497,10 @@ impl Browser {
         });
     }
 
-    pub fn editor(&mut self, owner: &str, visible: bool, locked: bool) {
+    pub fn editor(&mut self, owner: &str, visible: bool, locked: bool) -> bool {
         let input = input();
-        if self.active != owner {
+        let changed = self.active != owner;
+        if changed {
             let button = attachment_button();
             button.set_onclick(None);
             if let Some(notify) = self.notify.clone().filter(|_| !owner.is_empty()) {
@@ -521,6 +524,7 @@ impl Browser {
                 .remove(owner)
                 .or_else(|| self.composer.borrow().read())
                 .unwrap_or_default();
+            self.slash_active.set(slash_prefix(&draft).is_some());
             input.set_value(&draft);
             let private = owner.starts_with("private/");
             if crate::conversation::valid_id(owner) {
@@ -539,6 +543,7 @@ impl Browser {
         }
         input.set_hidden(!visible || owner.is_empty());
         input.set_read_only(locked);
+        changed
     }
 
     pub fn transcript(&self, messages: &[crate::conversation::Message]) {
@@ -599,6 +604,7 @@ impl Browser {
         self.composer.borrow().clear_saved(owner, text);
         if self.active == owner && input().value() == text {
             self.composer.borrow().reset();
+            self.slash_active.set(false);
             input().set_value("");
         }
         if self.drafts.get(owner).is_some_and(|s| s == text) {

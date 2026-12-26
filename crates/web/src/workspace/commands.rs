@@ -10,6 +10,44 @@ use wasm_bindgen_futures::spawn_local;
 
 struct Command(&'static str, &'static str, fn(&mut Workspace));
 
+#[derive(Default)]
+pub(super) struct SlashMenu {
+    prefix: String,
+    selected: Option<&'static str>,
+    scroll: ScrollHandle,
+}
+
+impl SlashMenu {
+    pub(super) fn set(&mut self, prefix: &str) {
+        if self.prefix != prefix {
+            self.prefix = prefix.into();
+            self.selected = None;
+            self.scroll.scroll_to_item(0);
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.set("");
+    }
+
+    fn index(&self, choices: &[Command]) -> usize {
+        self.selected
+            .and_then(|key| choices.iter().position(|choice| choice.0 == key))
+            .unwrap_or_default()
+    }
+}
+
+pub(super) fn announce_selection(selection: Option<String>) {
+    let element = crate::browser::window()
+        .document()
+        .and_then(|doc| doc.get_element_by_id("command-selection"));
+    if let Some(element) = element
+        && element.text_content().as_deref().unwrap_or("") != selection.as_deref().unwrap_or("")
+    {
+        element.set_text_content(selection.as_deref());
+    }
+}
+
 impl Workspace {
     fn choices(&self) -> Vec<Command> {
         let activity = Command(
@@ -335,44 +373,99 @@ impl Workspace {
         }
     }
 
-    pub(super) fn commands(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut menu = div()
-            .id("commands")
-            .max_h(px(198.))
-            .mx_4()
-            .overflow_y_scroll()
-            .bg(color(SURFACE))
-            .flex_shrink_0()
-            .rounded_md();
-        for Command(key, label, run) in self.choices() {
-            if key.starts_with(&self.command) {
-                menu = menu.child(
-                    control(key, cx, move |this| this.execute(run))
-                        .ghost()
-                        .w_full()
-                        .h(px(38.))
-                        .justify_start()
-                        .accessibility_label(label)
-                        .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(label),
-                        ),
-                );
-            }
+    fn matches(&self) -> Vec<Command> {
+        if self.command.prefix.is_empty() || self.replying.is_some() {
+            return Vec::new();
         }
-        menu
+        self.choices()
+            .into_iter()
+            .filter(|choice| choice.0.starts_with(&self.command.prefix))
+            .collect()
+    }
+
+    pub(super) fn commands(
+        &self,
+        gutter: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let choices = self.matches();
+        let selected = self.command.index(&choices);
+        announce_selection(
+            choices
+                .get(selected)
+                .map(|row| format!("{} · {}", row.0, row.1)),
+        );
+        if choices.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .id("commands")
+                .max_h(px(198.))
+                .mx(px(gutter))
+                .overflow_y_scroll()
+                .track_scroll(&self.command.scroll)
+                .bg(color(SURFACE))
+                .flex_shrink_0()
+                .rounded_md()
+                .border_1()
+                .border_color(color(LINE))
+                .children(choices.into_iter().enumerate().map(
+                    |(index, Command(key, label, _))| {
+                        control(key, cx, move |this| this.execute_command(key))
+                            .ghost()
+                            .selected(index == selected)
+                            .w_full()
+                            .h(px(38.))
+                            .justify_start()
+                            .accessibility_label(format!("{key} · {label}"))
+                            .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
+                    },
+                )),
+        )
+    }
+
+    pub(super) fn move_command(&mut self, event: &web_sys::KeyboardEvent) -> bool {
+        if event.default_prevented()
+            || event.is_composing()
+            || event.shift_key()
+            || event.alt_key()
+            || event.ctrl_key()
+            || event.meta_key()
+        {
+            return false;
+        }
+        let choices = self.matches();
+        if choices.is_empty() {
+            return false;
+        }
+        let position = self.command.index(&choices);
+        let next = if event.key() == "ArrowUp" {
+            (position + choices.len() - 1) % choices.len()
+        } else {
+            (position + 1) % choices.len()
+        };
+        event.prevent_default();
+        self.command.selected = Some(choices[next].0);
+        self.command.scroll.scroll_to_item(next);
+        true
     }
 
     pub(super) fn run_command(&mut self) -> bool {
+        if self.replying.is_some() {
+            return false;
+        }
         let (owner, draft) = self.web.draft();
         if let Some(question) = crate::composer::side_question(&draft)
             && self.private.is_none()
-            && self.replying.is_none()
             && self
                 .chat
                 .agent
@@ -386,25 +479,32 @@ impl Workspace {
             self.open_side(question.to_owned());
             return true;
         }
-        if self.command.is_empty() {
+        if self.command.prefix.is_empty() {
             return false;
         }
-        if self.command != draft {
+        if self.command.prefix != draft {
             self.command.clear();
             return false;
         }
-        let choices = self.choices();
-        let Some(Command(_, _, run)) = choices.iter().find(|c| c.0 == draft) else {
+        let choices = self.matches();
+        let Some(Command(_, _, run)) = choices.get(self.command.index(&choices)) else {
             self.error = Some(tr("Befehl auswählen oder eine Nachricht schreiben.").into());
             return true;
         };
-        self.execute(*run);
+        self.execute_command_action(*run);
         true
     }
 
-    fn execute(&mut self, run: fn(&mut Workspace)) {
+    fn execute_command(&mut self, key: &str) {
+        if let Some(Command(_, _, run)) = self.matches().into_iter().find(|choice| choice.0 == key)
+        {
+            self.execute_command_action(run);
+        }
+    }
+
+    fn execute_command_action(&mut self, run: fn(&mut Workspace)) {
         let (owner, text) = self.web.draft();
-        if text != self.command {
+        if text != self.command.prefix {
             return;
         }
         let target = owner.to_owned();

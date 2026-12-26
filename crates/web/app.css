@@ -23,7 +23,7 @@ a {
   color: var(--primary, #5949cf);
 }
 /* The canvas paints the conversation; this list gives it reading order. */
-#accessible-transcript, #dialog-announcement {
+#accessible-transcript, #dialog-announcement, #command-selection {
   position: absolute;
   width: 1px;
   height: 1px;

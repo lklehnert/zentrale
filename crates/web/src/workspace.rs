@@ -87,7 +87,7 @@ struct Workspace {
     settings_view: Option<Entity<gpui_kit::component::setting::SettingsState>>,
     home_model: Value,
     home_network: Network,
-    command: String,
+    command: commands::SlashMenu,
     scroll: ScrollHandle,
 }
 
@@ -98,7 +98,7 @@ impl Workspace {
                 self.open_private(&target, network, choice)
             }
             Event::Private(owner, action) => self.private_event(owner, action)?,
-            Event::Command(prefix) => self.command = prefix,
+            Event::Command(prefix) => self.command.set(&prefix),
             Event::HomeModel(model) => self.home_model = model,
             Event::HomeNetwork(mode) => self.home_network = mode,
             Event::Palette => self.directory(),
@@ -241,8 +241,8 @@ impl Workspace {
                     self.refresh_status();
                 }
             }
-            Event::Recall(key) => {
-                if self.replying.is_none() && self.command.is_empty() {
+            Event::DraftArrow(key) => {
+                if self.replying.is_none() && !self.move_command(&key) {
                     let chat = self
                         .private
                         .as_ref()
@@ -690,6 +690,7 @@ impl Render for Workspace {
         }
         if self.settings_open {
             self.web.hide_editor();
+            commands::announce_selection(None);
             self.web.transcript(&[]);
             side::draft().set_hidden(true);
             return root.child(self.settings(width, window, cx));
@@ -727,12 +728,39 @@ impl Render for Workspace {
         let queue = reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let disconnected =
             (home || writable) && private.is_none() && self.index.start["connected"] == false;
+        let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
+        let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
+        let editor_visible = show_editor && !self.actions_open && !modal_open;
+        let editor_locked = private.is_some_and(|p| p.locked()) || (home && self.pending.is_some());
+        let target = reply.map(|q| format!("answer/{}", q.id));
+        if self.web.editor(
+            if home {
+                HOME_DRAFT
+            } else if editable {
+                target.as_deref().unwrap_or(id)
+            } else {
+                ""
+            },
+            editor_visible,
+            editor_locked,
+        ) {
+            self.command.clear();
+            let (_, draft) = self.web.draft();
+            self.command
+                .set(crate::composer::slash_prefix(&draft).unwrap_or_default());
+        }
+        let commands = if editor_visible && !editor_locked && reply.is_none() {
+            self.commands(gutter, cx)
+        } else {
+            commands::announce_selection(None);
+            None
+        };
         let empty = chat.messages.is_empty()
             && chat.agent_inputs.is_empty()
             && !self.outbox.items().iter().any(|item| item.agent_id == id)
             && self.live.visible(chat).is_none();
         let intro = (home || writable || private.is_some()) && empty;
-        let bottom = if intro && self.command.is_empty() && self.error.is_none() {
+        let bottom = if intro && commands.is_none() && self.error.is_none() {
             (f32::from(window.viewport_size().height) * 0.32 - 40.).max(20.)
         } else if narrow {
             12.
@@ -1048,35 +1076,18 @@ impl Render for Workspace {
                 Self::continue_import,
             ));
         }
-        let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
-        let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
         let allow_file = !home && reply.is_none() && private.is_none_or(|p| p.session.uploads);
-        let target = reply.map(|q| format!("answer/{}", q.id));
-        self.web.editor(
-            if home {
-                HOME_DRAFT
-            } else if editable {
-                target.as_deref().unwrap_or(id)
-            } else {
-                ""
-            },
-            show_editor && !self.actions_open && !modal_open,
-            private.is_some_and(|p| p.locked()) || (home && self.pending.is_some()),
-        );
         let busy = queue || private.is_some_and(|p| p.session.busy);
         self.web.draft_placeholder(busy && reply.is_none());
         self.web.show_attachment(
             show_editor
                 && allow_file
-                && !self.actions_open
-                && !modal_open
+                && editor_visible
                 && self.pending.is_none()
                 && private.is_none_or(|p| !p.locked()),
         );
         if show_editor {
-            if !self.command.is_empty() && reply.is_none() {
-                area = area.child(self.commands(cx));
-            }
+            area = area.children(commands);
             if let Some(files) = private
                 .map(|p| &p.uploads)
                 .or_else(|| self.uploads.get(id))
