@@ -92,10 +92,11 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=No
     os.umask(0o077)
     if ram:
         ram = Path(ram)
-        if (ram != Path("/zentrale-private", chat) or not gateway
+        if (ram.parent not in (Path("/zentrale-private"), Path("/dev/shm"))
+                or ram.name != f"zentrale-private-{chat}" or not gateway
                 or not swap_disabled() or not memory_storage(ram)):
             raise ValueError("private VM requires anonymous memory storage and a protected route")
-        runner.private_directory(ram, create=False)
+        ram = runner.private_directory(ram, create=False)
     root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
     if action in ("usage", "clear"):
         if not root.exists():
@@ -187,7 +188,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=No
             if editor:
                 execution["editorSocket"] = str(bridge.path / "guest")
                 execution["editorDirectory"] = str(Path(installed).parent.parent)
-            state = runner.validate_execution(execution)
+            state = runner.validate_execution(execution, private_root=ram)
             scope = runner.scope_directory(state, execution)
             try:
                 invocation = runner.stage(state, execution, config, kernel)

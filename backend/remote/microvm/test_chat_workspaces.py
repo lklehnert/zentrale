@@ -79,6 +79,20 @@ class ChatWorkspaces(unittest.TestCase):
             watcher.join(timeout=2)
             stop.assert_called_once_with(os.getpid(), chat.signal.SIGTERM)
 
+    def test_only_the_validated_private_ram_directory_can_be_exported(self):
+        ram = Path("/dev/shm") / f"zentrale-private-{self.scope}"
+        execution = {
+            "workspace": str(ram / "work"),
+            "temporaryDirectory": str(ram / "temporary"),
+        }
+        with patch("chat.runner.cache_directory") as cache:
+            with self.assertRaisesRegex(RuntimeError, "kernel or control filesystems"):
+                chat.runner.validate_execution(execution)
+            self.assertIs(chat.runner.validate_execution(execution, private_root=ram), cache.return_value)
+            execution["workspace"] = str(ram.parent / "another-session")
+            with self.assertRaisesRegex(RuntimeError, "kernel or control filesystems"):
+                chat.runner.validate_execution(execution, private_root=ram)
+
     def storage(self, action):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(chat.serve(action, self.scope, "cpu"), 0)

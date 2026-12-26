@@ -31,12 +31,17 @@ impl Local {
             // the private chat protocol without granting any shell tool.
             return Ok(None);
         };
-        let root = PathBuf::from("/zentrale-private");
+        let dedicated = PathBuf::from("/zentrale-private");
+        let root = if dedicated.is_dir() {
+            dedicated
+        } else {
+            PathBuf::from("/dev/shm")
+        };
         if !zentrale_worker::swap_disabled() || !zentrale_worker::is_tmpfs(&root) {
             return Err(PRIVATE.into());
         }
         let scope = accounts::digest(&id()?);
-        let path = root.join(&scope);
+        let path = root.join(format!("zentrale-private-{scope}"));
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)

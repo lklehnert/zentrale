@@ -2302,7 +2302,7 @@ def run_invocation(invocation, *, read_stdin=True):
         acknowledge_invocation(invocation)
 
 
-def validate_execution(execution):
+def validate_execution(execution, *, private_root=None):
     if not all(
         Path(execution[key]).is_absolute()
         for key in ("workspace", "temporaryDirectory")
@@ -2320,6 +2320,10 @@ def validate_execution(execution):
     # the offloaded storage. Keep the logical path in the scope identity.
     roots.append(resolve_project_scratch(temporary).resolve())
     for root in roots:
+        # chat.py supplies the validated, swap-free directory it owns for
+        # this connection. The rest of /dev/shm remains outside the guest.
+        if private_root is not None and within(private_root, root):
+            continue
         if str(root) == "/" or any(
             within(Path(directory), root)
             for directory in ("/proc", "/sys", "/dev", "/run")

@@ -43,7 +43,8 @@ The standard Compose deployment sets a RAM-only workspace mount at
 `/zentrale-private`. Local guests need an x86-64 Linux host with `/dev/kvm`
 and memory swapping disabled for the service and its children. The clean
 Fedora image is reused across chats, while files in private workspaces
-live only for that browser session. Developer builds without a configured
+live only for that browser session. Standalone workers use `/dev/shm` when
+the dedicated mount is absent. Developer builds without a configured
 VM runtime can exercise the messaging protocol.
 
 The selected model provider receives the inputs needed for inference.
