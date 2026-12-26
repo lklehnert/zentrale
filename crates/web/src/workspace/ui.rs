@@ -474,7 +474,7 @@ impl Workspace {
     }
 
     pub(super) fn private_details(&mut self) {
-        actions::inspect(tr("Privater Chat"), &self.private_notice());
+        dialogs::notice(tr("Privater Chat"), &self.private_notice());
     }
 
     pub(super) fn composer_model(&self, narrow: bool, cx: &mut Context<Self>) -> Button {
@@ -604,11 +604,18 @@ fn network_label(mode: Network) -> &'static str {
     }
 }
 
-pub(super) fn network_select(form: Form, current: Network) -> Form {
-    form.select(
+pub(super) fn network_select(form: Form, legend: &str, current: Network) -> Form {
+    form.choices(
         "network",
-        tr("Verbindung"),
-        Network::ALL.map(|mode| (network_label(mode).into(), json!(mode))),
+        legend,
+        Network::ALL.map(|mode| {
+            let detail = match mode {
+                Network::Direct => tr("Direkte Verbindung."),
+                Network::Vpn => tr("Verkehr über WireGuard."),
+                Network::Tor => tr("Verkehr über Tor."),
+            };
+            (network_label(mode), detail, json!(mode))
+        }),
         &json!(current),
     )
 }

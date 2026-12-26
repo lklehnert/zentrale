@@ -311,7 +311,7 @@ impl Browser {
                 if doc.get_element_by_id("palette-search").is_some() {
                     crate::forms::close()
                 } else if doc
-                    .query_selector("dialog[open],dialog[data-loading]")
+                    .query_selector("dialog[open],dialog[data-loading],html[data-kit-dialog]")
                     .ok()
                     .flatten()
                     .is_none()

@@ -50,7 +50,7 @@ pub(super) fn open(source: Option<String>) {
             form = form.note(tr("Verlauf und Dateien werden übernommen. Offene Eingaben warten auf deine Freigabe. Der neue Chat hat eigene Zugriffsrechte und einen eigenen SSH-Schlüssel."));
             None
         } else {
-            form = ui::network_select(form, Network::Direct);
+            form = ui::network_select(form, tr("Verbindung"), Network::Direct);
             Some((tr("Gesprächsstandard"), Value::Null))
         };
         models::select_released(form, &data, default).show(|result| {

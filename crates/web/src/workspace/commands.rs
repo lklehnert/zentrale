@@ -419,7 +419,7 @@ impl Workspace {
             if self.route == Route::Home && self.private.is_none() {
                 let notify = self.web.notify.clone().unwrap();
                 let form = Form::new(tr("Verbindung"), tr("Speichern"), "", json!({}));
-                ui::network_select(form, self.home_network).show(move |args| {
+                ui::network_select(form, "", self.home_network).show(move |args| {
                     if let Ok(mode) = serde_json::from_value(args["network"].clone()) {
                         notify(Event::HomeNetwork(mode));
                     }
@@ -433,7 +433,7 @@ impl Workspace {
             "setConversationVPN",
             json!({"id":agent.id}),
         );
-        ui::network_select(form, self.current_network())
+        ui::network_select(form, "", self.current_network())
             .note(tr(
                 "Die Einstellung gilt auch für den Netzwerkverkehr der MicroVM.",
             ))
@@ -446,7 +446,7 @@ impl Workspace {
             forms::load("privateTargets", json!({}), move |data| {
                 let options = create::locations(&data);
                 if options.is_empty() {
-                    return actions::inspect(tr("Ausführungsort"), tr(create::NO_MACHINE));
+                    return dialogs::notice(tr("Ausführungsort"), tr(create::NO_MACHINE));
                 }
                 let send = send.clone();
                 Form::new(tr("Ausführungsort"), tr("Speichern"), "", json!({}))
@@ -463,7 +463,7 @@ impl Workspace {
             let current = &data["agent"];
             let options = create::locations(&data);
             if options.is_empty() {
-                return actions::inspect(tr("Ausführungsort"), tr(create::NO_MACHINE));
+                return dialogs::notice(tr("Ausführungsort"), tr(create::NO_MACHINE));
             }
             let mut form = Form::new(
                 tr("Ausführungsort"),

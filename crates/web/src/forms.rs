@@ -75,9 +75,12 @@ pub fn close() {
     let _ = panel().remove_attribute("data-loading");
     panel().close();
     panel().set_oncancel(None);
-    element("dismiss")
-        .unchecked_into::<HtmlButtonElement>()
-        .set_onclick(None);
+    for id in ["dismiss", "close-panel", "previous"] {
+        element(id)
+            .unchecked_into::<HtmlButtonElement>()
+            .set_onclick(None);
+    }
+    let _ = element("fields").remove_attribute("aria-busy");
     element("heading").set_text_content(None);
     let controls = element("controls");
     controls
@@ -160,6 +163,12 @@ impl Form {
         let _ = apply.remove_attribute("aria-checked");
         element("dismiss").set_text_content(Some(label("Abbrechen")));
         element("heading").set_text_content(Some(title));
+        element("panel-body").set_scroll_top(0);
+        let previous: HtmlButtonElement = element("previous").unchecked_into();
+        previous.set_hidden(true);
+        previous.set_disabled(false);
+        previous.set_onclick(None);
+        let _ = element("fields").remove_attribute("aria-busy");
         let controls = element("controls");
         controls.set_text_content(None);
         let _ = controls.remove_attribute("data-editor");
@@ -266,7 +275,9 @@ impl Form {
     }
 
     pub fn note(self, text: &str) -> Self {
-        append(&self.controls, "p", text);
+        if !text.trim().is_empty() {
+            append(&self.controls, "p", text);
+        }
         self
     }
 
@@ -352,6 +363,48 @@ impl Form {
             values.push(value);
         }
         self.fields.push((name, "checks", values));
+        self
+    }
+
+    pub fn choices(
+        mut self,
+        name: &'static str,
+        legend: &str,
+        options: impl IntoIterator<Item = (&'static str, &'static str, Value)>,
+        current: &Value,
+    ) -> Self {
+        let group = append(&self.controls, "fieldset", "");
+        group.set_class_name("panel-choices");
+        if !legend.is_empty() {
+            append(&group, "legend", legend);
+        }
+        let mut values = Vec::new();
+        for (caption, detail, value) in options {
+            let row = append(&group, "label", "");
+            let radio = append(&row, "input", "");
+            for (key, value) in [("type", "radio"), ("name", name), ("required", "")] {
+                radio.set_attribute(key, value).unwrap();
+            }
+            radio
+                .set_attribute("value", &values.len().to_string())
+                .unwrap();
+            if &value == current {
+                radio.set_attribute("checked", "").unwrap();
+            }
+            let text = append(&row, "span", "");
+            let title = append(&text, "strong", caption);
+            title.set_id(&format!("choice-{name}-{}", values.len()));
+            radio.set_attribute("aria-labelledby", &title.id()).unwrap();
+            if !detail.is_empty() {
+                let context = append(&text, "small", detail);
+                context.set_id(&format!("choice-detail-{name}-{}", values.len()));
+                radio
+                    .set_attribute("aria-describedby", &context.id())
+                    .unwrap();
+            }
+            values.push(value);
+        }
+        self.fields.push((name, "select", values));
         self
     }
 
@@ -552,12 +605,20 @@ impl Form {
         let login =
             embedded || window().document().unwrap().body().unwrap().class_name() == "login";
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
-        dismiss.set_hidden(
-            login
-                || (self.query.is_empty()
-                    && self.action == label("Schließen")
-                    && self.dismiss.is_none()),
-        );
+        let view =
+            self.query.is_empty() && self.action == label("Schließen") && self.dismiss.is_none();
+        dismiss.set_hidden(login || view);
+        let close_button: HtmlButtonElement = element("close-panel").unchecked_into();
+        close_button.set_hidden(login);
+        close_button.set_disabled(false);
+        let nested = panel().has_attribute("data-parent");
+        let caption = label(if nested { "Zurück" } else { "Schließen" });
+        close_button.set_title(caption);
+        let _ = close_button.set_attribute("aria-label", caption);
+        close_button
+            .first_element_child()
+            .unwrap()
+            .set_text_content(Some(if nested { "←" } else { "×" }));
         let on_dismiss = self.dismiss.take();
         let cancel = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
@@ -574,12 +635,20 @@ impl Form {
         })
         .into_js_value();
         dismiss.set_onclick(Some(cancel.unchecked_ref()));
+        close_button.set_onclick(Some(cancel.unchecked_ref()));
         panel().set_oncancel(Some(cancel.unchecked_ref()));
         let mutation = !self.query.is_empty();
         let button: HtmlButtonElement = element("apply").unchecked_into();
         button.set_disabled(false);
+        button.set_hidden(view);
         dismiss.set_disabled(false);
         button.set_text_content(Some(self.action));
+        let buttons = [
+            button.clone(),
+            dismiss,
+            close_button,
+            element("previous").unchecked_into::<HtmlButtonElement>(),
+        ];
         let done = Rc::new(done);
         let submit = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
@@ -600,19 +669,23 @@ impl Form {
                 }
             };
             let _ = self.controls.set_attribute("inert", "");
-            button.set_disabled(true);
-            dismiss.set_disabled(true);
+            let _ = element("fields").set_attribute("aria-busy", "true");
+            for button in &buttons {
+                button.set_disabled(true);
+            }
             let scope = DISMISSED.get();
             let request = submit_request(args, action);
-            let (button, dismiss, done) = (button.clone(), dismiss.clone(), done.clone());
+            let (buttons, done) = (buttons.clone(), done.clone());
             spawn_local(async move {
                 let reply = request.await;
                 if scope != DISMISSED.get() {
                     return;
                 }
                 let _ = element("controls").remove_attribute("inert");
-                button.set_disabled(false);
-                dismiss.set_disabled(false);
+                let _ = element("fields").remove_attribute("aria-busy");
+                for button in buttons {
+                    button.set_disabled(false);
+                }
                 match reply {
                     Ok(Submitted::Update(update)) => update(),
                     Ok(Submitted::Status(message)) => {

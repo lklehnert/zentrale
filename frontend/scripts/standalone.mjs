@@ -497,7 +497,7 @@ try {
   const setNetwork = async (label) => {
     await draft.fill("/vpn");
     await draft.press("Enter");
-    await page.locator('[name="network"]').selectOption({ label });
+    await page.getByRole("radio", { name: label, exact: true }).check();
     await page.locator("#apply").click();
     await expect(page.locator("#panel")).toBeHidden();
   };
@@ -1098,6 +1098,16 @@ try {
   await expect(draft).toHaveAttribute("autocomplete", "off");
   await expect(draft).toHaveValue("");
   await expect(draft).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await search.fill("Datenschutz dieses Chats");
+  await search.press("Enter");
+  await expect(page.locator("#dialog-announcement")).toContainText(
+    "30 Minuten",
+  );
+  await expect(draft).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(draft).toBeVisible();
+  await expect(page.locator("#dialog-announcement")).toBeEmpty();
   await draft.fill("Formuliere den Satz um.");
   await draft.press("Enter");
   await expect.poll(() => frames[0]?.type).toBe("question");
@@ -1867,6 +1877,16 @@ try {
     await settings.fill("Modellserver");
     await settings.press("Enter");
     await expect(url).toBeVisible();
+    await setup.setViewportSize({ width: 390, height: 460 });
+    const form = setup.getByRole("dialog", { name: "Modellserver" });
+    await setup.locator("#panel-body").evaluate((body) => {
+      body.scrollTop = body.scrollHeight;
+    });
+    await expect(form.getByRole("heading")).toBeInViewport();
+    await expect(
+      form.getByRole("button", { name: "Speichern" }),
+    ).toBeInViewport();
+    await setup.setViewportSize({ width: 1207, height: 712 });
     await expect(setup.locator("#model-server-addresses option")).toHaveText([
       "Venice",
       "Tinfoil",

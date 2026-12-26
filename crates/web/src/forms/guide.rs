@@ -28,7 +28,7 @@ fn step(index: usize, submit: &str) {
     controls
         .set_attribute("data-page", &index.to_string())
         .unwrap();
-    controls.set_scroll_top(0);
+    element("panel-body").set_scroll_top(0);
     if let Some(first) = controls
         .query_selector("fieldset:not([hidden]) :is(input,select,textarea)")
         .unwrap()
@@ -88,12 +88,14 @@ impl Form {
     pub fn guided(mut self) {
         self.controls = element("controls");
         let caption = self.action;
-        Form::button(&self.controls, label("Zurück"), move || {
+        let previous: HtmlButtonElement = element("previous").unchecked_into();
+        previous.set_text_content(Some(label("Zurück")));
+        let back = Closure::<dyn Fn()>::new(move || {
             if let Some(i) = current() {
                 step(i.saturating_sub(1), caption)
             }
-        })
-        .set_id("previous");
+        });
+        previous.set_onclick(Some(back.into_js_value().unchecked_ref()));
         self.save();
         step(0, caption)
     }

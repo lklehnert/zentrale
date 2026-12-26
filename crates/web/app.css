@@ -23,7 +23,7 @@ a {
   color: var(--primary, #5949cf);
 }
 /* The canvas paints the conversation; this list gives it reading order. */
-#accessible-transcript {
+#accessible-transcript, #dialog-announcement {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -107,6 +107,9 @@ html.dark body #problem { color: #ffafac; }
   height: 100dvh;
   max-height: none;
   padding: 0;
+  color: var(--foreground, #212232);
+  background: var(--surface, #fff);
+  border: 0;
   border-radius: 0;
 }
 #terminal form { display: flex; padding: 8px; align-items: center; gap: 12px; }
@@ -118,8 +121,6 @@ body.login #login-display {display:flex;justify-content:flex-end;padding:12px}
 html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a34}
 
 body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }
-body.login #panel { border-radius: 22px; padding: clamp(24px, 5vw, 38px); }
-body.login #panel h1 { font-size: 25px; letter-spacing: -.7px; font-weight: 650; }
-body.login #apply { width: 100%; padding: 13px; font-weight: 600; border-radius: 10px; }
-body.login #controls input { padding: 12px; border-radius: 10px; }
+body.login #panel { --panel-width: 27rem; }
+body.login #panel #apply { flex: 1; }
 html.dark body.login { background: #17181d; }

@@ -114,7 +114,7 @@ impl Workspace {
         load("jobs", json!({"id":agent.id}), move |data| {
             let entries = rows(&data, "jobs");
             if entries.is_empty() {
-                inspect(tr("Aufträge"), tr("Keine Aufträge vorhanden."));
+                dialogs::notice(tr("Aufträge"), tr("Keine Aufträge vorhanden."));
                 return;
             }
             let opts = entries.iter().map(|j| {

@@ -13,6 +13,7 @@ mod catalog;
 mod commands;
 mod composer;
 mod create;
+mod dialogs;
 mod diff;
 mod export;
 mod files;
@@ -112,6 +113,7 @@ impl Workspace {
             Event::Route => {
                 self.close_side();
                 forms::close();
+                dialogs::dismiss();
                 crate::terminal::close();
                 self.command.clear();
                 self.end_private();
@@ -675,6 +677,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
+        let modal_open = dialogs::sync(window, cx);
         let root = div()
             .size_full()
             .flex()
@@ -691,7 +694,7 @@ impl Render for Workspace {
         let split = self.side.is_some() && width >= 790.;
         let side_only = self.side.is_some() && !split;
         if self.side.is_some() {
-            side::draft().set_hidden(self.actions_open);
+            side::draft().set_hidden(self.actions_open || modal_open);
         }
         let side_width = if split {
             (width * 0.44).min(510.)
@@ -826,12 +829,13 @@ impl Render for Workspace {
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
         let reviewer = agent.is_some_and(|a| a.role == "approver");
-        self.web
-            .transcript(if reviewer || side_only || (narrow && sidebar) {
+        self.web.transcript(
+            if modal_open || reviewer || side_only || (narrow && sidebar) {
                 &[]
             } else {
                 &chat.messages
-            });
+            },
+        );
         if reviewer {
             history = history.child(button(
                 tr("Freigabeprüfungen ansehen"),
@@ -1053,7 +1057,7 @@ impl Render for Workspace {
             } else {
                 ""
             },
-            show_editor && !self.actions_open,
+            show_editor && !self.actions_open && !modal_open,
             private.is_some_and(|p| p.locked()) || (home && self.pending.is_some()),
         );
         let busy = queue || private.is_some_and(|p| p.session.busy);
@@ -1062,6 +1066,7 @@ impl Render for Workspace {
             show_editor
                 && allow_file
                 && !self.actions_open
+                && !modal_open
                 && self.pending.is_none()
                 && private.is_none_or(|p| !p.locked()),
         );
@@ -1230,6 +1235,7 @@ pub async fn start() {
             gpui_kit::init(cx);
             apply_theme(cx);
             gpui_kit::open_window(Default::default(), cx, move |window, cx| {
+                dialogs::install(window, cx);
                 response::install_copy(window, cx);
                 cx.new(|cx| {
                     let entity = cx.weak_entity();
