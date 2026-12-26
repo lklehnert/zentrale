@@ -40,6 +40,11 @@ pub fn create(
     let key = id()?;
     let mut agent = json!({"id":key,"name":"New chat","chatOwnerId":owner,"projectId":"","role":"main",
         "status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
+    let require_vpn = match args.get("requireVpn") {
+        None => false,
+        Some(v) => v.as_bool().ok_or("Ungültige Einstellung")?,
+    };
+    agent["requireVpn"] = require_vpn.into();
     let source = text(args, "fromConversation");
     if !source.is_empty() {
         let (old, permission, archived, _) = chat::header(&tx, owner, source, "")?;
@@ -54,7 +59,7 @@ pub fn create(
         let title = text(&old, "name").chars().take(72).collect::<String>();
         agent["name"] = format!("{title} · Kopie").into();
         agent["chatNamed"] = true.into();
-        agent["requireVpn"] = (old["requireVpn"] == true).into();
+        agent["requireVpn"] = (require_vpn || old["requireVpn"] == true).into();
     }
     models::defaults(&tx, owner, &mut agent, &args["choice"])?;
     insert(&tx, owner, &agent, &timestamp(&tx)?)?;

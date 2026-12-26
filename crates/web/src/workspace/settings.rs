@@ -42,34 +42,15 @@ impl Workspace {
     pub(super) fn settings(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let admin = self.account["role"] == "admin";
         let global = admin && self.admin_settings;
-        let mut tabs = div()
-            .flex()
-            .items_center()
-            .gap_4()
-            .border_b_1()
-            .border_color(color(LINE));
-        for (is_admin, title) in [(false, tr("Persönlich")), (true, "Administration")] {
-            if is_admin && !admin {
-                continue;
-            }
-            let active = global == is_admin;
-            tabs = tabs.child(
-                div()
-                    .id(title)
-                    .py_3()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(color(if active { ACCENT } else { MUTED }))
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(color(ACCENT)))
-                    .when(active, |d| d.border_b_2().border_color(color(ACCENT)))
-                    .child(title)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.admin_settings = is_admin;
-                        cx.notify()
-                    })),
-            );
-        }
+        let tabs = gpui_kit::component::tab::TabBar::new("settings-tabs")
+            .underline()
+            .child(tr("Persönlich"))
+            .child("Administration")
+            .selected_index(usize::from(global))
+            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                this.admin_settings = *index == 1;
+                cx.notify()
+            }));
         let mut page = div()
             .flex()
             .flex_col()
@@ -88,10 +69,10 @@ impl Workspace {
                     .child(
                         div()
                             .text_size(px(if narrow { 23. } else { 28. }))
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .font_weight(gpui_kit::FontWeight::BOLD)
                             .child(tr("Einstellungen")),
                     )
-                    .child(icon_button(CLOSE, cx, |this| this.settings_open = false)),
+                    .child(icon_button(Glyph::X, cx, |this| this.settings_open = false)),
             );
         if admin {
             page = page.child(tabs);
@@ -109,56 +90,71 @@ impl Workspace {
             .overflow_y_scroll()
             .pt_2()
             .pb_6();
-        let rows = if global {
-            rows.child(option(tr("Benutzer"), USER, cx, |_| overview("accounts")))
-                .child(option(tr("Verbrauch"), CHART, cx, |_| report::open()))
-                .child(option(tr("Modellfreigaben"), LAYERS, cx, |_| {
+        type Setting = (&'static str, Glyph, fn(&mut Workspace));
+        let options: &[Setting] = if global {
+            &[
+                (tr("Benutzer"), Glyph::User, |_| overview("accounts")),
+                (tr("Verbrauch"), Glyph::ChartColumn, |_| report::open()),
+                (tr("Modellfreigaben"), Glyph::Layers, |_| {
                     models::releases::open(false)
-                }))
-                .child(option(tr("Globale Anbieter"), LINK, cx, |_| {
+                }),
+                (tr("Globale Anbieter"), Glyph::Link, |_| {
                     providers::list(String::new())
-                }))
-                .child(option("Humanizer", EDIT, cx, |_| models::humanizer()))
-                .child(option(tr("Unterhaltungen"), BUBBLE, cx, |_| {
+                }),
+                ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
+                (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
                     short_chat_settings()
-                }))
-                .child(option(tr("Private Chats"), LOCK, cx, |_| {
+                }),
+                (tr("Private Chats"), Glyph::Lock, |_| {
                     models::private_settings()
-                }))
-                .child(option(tr("Globale Maschinen"), SERVER, cx, |this| {
-                    this.machines(false)
-                }))
-                .child(option(tr("Globale SSH-Schlüssel"), KEY, cx, |_| {
+                }),
+                (tr("Globale Maschinen"), Glyph::Server, |w| {
+                    w.machines(false)
+                }),
+                (tr("Globale SSH-Schlüssel"), Glyph::Key, |_| {
                     keys::open(false, false)
-                }))
-                .child(option("VPN", SHIELD, cx, |_| vpn()))
-                .child(option(tr("Wissen und Dienste"), BOOK, cx, |_| {
+                }),
+                ("VPN", Glyph::ShieldAlert, |_| vpn()),
+                (tr("Wissen und Dienste"), Glyph::BookOpen, |_| {
                     services::open()
-                }))
-                .child(option(tr("Websuche"), SEARCH, cx, |_| web_search()))
-                .child(option(tr("Dateifreigaben"), CLIP, cx, |_| shares()))
+                }),
+                (tr("Websuche"), Glyph::Search, |_| web_search()),
+                (tr("Dateifreigaben"), Glyph::Paperclip, |_| shares()),
+            ]
         } else {
-            rows.child(option(
-                tr("Darstellung und Sprache"),
-                SETTINGS,
-                cx,
-                Self::appearance,
-            ))
-            .child(option(tr("Erinnerungen"), BOOK, cx, |_| memory()))
-            .child(option(tr("Meine Modellstandards"), LAYERS, cx, |_| {
-                models::releases::open(true)
-            }))
-            .child(option(tr("Meine Anbieter"), LINK, cx, |this| {
-                providers::list(text(&this.account, "id").to_owned())
-            }))
-            .child(option(tr("Verbindungen"), FORK, cx, Self::identity))
-            .child(option(tr("Maschinen und Pools"), SERVER, cx, |this| {
-                this.machines(true)
-            }))
-            .child(option(tr("SSH-Schlüssel"), KEY, cx, |_| {
-                keys::open(true, false)
-            }))
+            &[
+                (
+                    tr("Darstellung und Sprache"),
+                    Glyph::Settings,
+                    Self::appearance,
+                ),
+                (tr("Erinnerungen"), Glyph::BookOpen, |_| memory()),
+                (tr("Meine Modellstandards"), Glyph::Layers, |_| {
+                    models::releases::open(true)
+                }),
+                (tr("Meine Anbieter"), Glyph::Link, |w| {
+                    providers::list(text(&w.account, "id").to_owned())
+                }),
+                (tr("Verbindungen"), Glyph::GitFork, Self::identity),
+                (tr("Maschinen und Pools"), Glyph::Server, |w| {
+                    w.machines(true)
+                }),
+                (tr("SSH-Schlüssel"), Glyph::Key, |_| {
+                    keys::open(true, false)
+                }),
+            ]
         };
+        let rows = rows.children(options.iter().map(|&(title, glyph, click)| {
+            control(title, cx, click)
+                .ghost()
+                .w_full()
+                .h(px(53.))
+                .justify_start()
+                .accessibility_label(title)
+                .child(icon(glyph, 19., MUTED))
+                .child(div().flex_1().child(title))
+                .child(icon(Glyph::ChevronRight, 16., MUTED))
+        }));
         div()
             .flex()
             .justify_center()
@@ -167,39 +163,6 @@ impl Workspace {
             .h_full()
             .child(page.child(rows))
     }
-}
-const USER: &str = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21q0-7 8-7t8 7";
-const CHART: &str = "M5 19v-7m7 7V4m7 15V9";
-const LAYERS: &str = "m3 8 9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5";
-const SERVER: &str = "M3 4h18v6H3ZM3 14h18v6H3ZM7 7h1m-1 10h1";
-const KEY: &str = "M21 8a5 5 0 0 1-6.5 4.8L7 20H3v-4l8-7A5 5 0 1 1 21 8ZM16 8h.1";
-const BOOK: &str = "M5 3h14v18H5q-2 0-2-2V5q0-2 2-2ZM3 19q0-2 2-2h14M8 3v14";
-const LINK: &str = "m10 13 4-4M7 10l-2 2a5 5 0 0 0 7 7l2-2M10 7l2-2a5 5 0 0 1 7 7l-2 2";
-
-fn option(
-    title: &'static str,
-    path: &'static str,
-    cx: &mut Context<Workspace>,
-    click: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(title)
-        .flex()
-        .flex_shrink_0()
-        .h(px(57.))
-        .items_center()
-        .gap_3()
-        .px_3()
-        .rounded_lg()
-        .cursor_pointer()
-        .hover(|d| d.bg(color(NAVIGATION)))
-        .child(icon(path, 20., MUTED))
-        .child(div().flex_1().child(title))
-        .child(icon("m9 6 6 6-6 6", 16., MUTED))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this);
-            cx.notify()
-        }))
 }
 
 pub(super) fn memory() {

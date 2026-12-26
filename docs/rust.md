@@ -6,6 +6,13 @@ The active build uses `crates/server`, `crates/engine`, `crates/web`,
 The deployment runs one Rust server as UID 10001. SQLite, its WAL, the
 installation key and imported Codex state live together on the data volume.
 
+The Rust client uses GPUI Kit for navigation, tabs, buttons, switches,
+message bubbles and icons. Both chat types use the same workspace.
+The browser handles text composition, file selection and forms through
+Rust bindings. The application bundles the selected Lucide icons locally.
+The [GPUI Kit](../crates/web/LICENSE-GPUI-KIT.txt) and
+[Lucide](../crates/web/LICENSE-LUCIDE.txt) licenses ship with the web client.
+
 ## Development
 
 Use Rust 1.100.1, the wasm32-unknown-unknown target, wasm-bindgen-cli 0.2.130,
@@ -144,6 +151,11 @@ without tools. The socket owns its history. Closing it cancels inference.
 A private chat starts with no history, skips memories and never writes a
 receipt. It supports text, live output, steering, cancellation and thinking
 levels. It closes after 30 minutes without activity.
+
+Select VPN beside the model before sending the first message. Owners can
+change it in the conversation header or with `/vpn`. The switch requires a
+protected route for model requests. It does not configure a tunnel.
+Private conversations always require this route.
 
 Protected requests require a preconfigured WireGuard interface named
 `wg0` in the server network namespace and a provider with an HTTPS hostname.

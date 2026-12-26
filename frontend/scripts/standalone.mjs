@@ -35,6 +35,7 @@ execFileSync("python3", [
     chatOwnerId: "initial-admin",
     role: "main",
     name: "Historie",
+    requireVpn: true,
     // The historical provider name alone must never enable native writes.
     providerId: "native",
     chatPinned: true,
@@ -286,6 +287,8 @@ try {
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
   await draft.fill("");
+  // Select VPN before creating a conversation on the GPUI canvas.
+  await page.mouse.click(724, 313);
   const imported = await api("conversation", { id: "imported" });
   expect(imported.conversation.imported).toBe(true);
   expect(
@@ -322,6 +325,23 @@ try {
   await search.press("Enter");
   await expect(page).toHaveURL(/#\/chats\/[a-z0-9]+$/);
   const id = page.url().split("/").at(-1);
+  const requiresVpn = async () =>
+    (await api("conversation", { id })).conversation.agent.requireVpn;
+  expect(await requiresVpn()).toBe(true);
+  expect(
+    (await call("createConversation", { requireVpn: "false" })).status(),
+  ).toBe(400);
+  const protectedInput = {
+    id: "no-bypass",
+    agentId: id,
+    text: "Nur mit VPN",
+    mode: "steer",
+  };
+  expect((await call("submitInput", protectedInput)).status()).toBe(400);
+  expect(requests).toHaveLength(0);
+  await expect(draft).toBeVisible();
+  await page.mouse.click(1020, 31);
+  await expect.poll(requiresVpn).toBe(false);
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
   const placement = async (id) =>
@@ -1033,6 +1053,8 @@ try {
     (await api("conversation", { id: resumed })).conversation;
   const copied = await dialogue();
   expect(copied.imported).toBe(false);
+  expect(copied.agent.requireVpn).toBe(true);
+  await api("setConversationVPN", { id: resumed, required: false });
   expect(copied.permission).toBe("owner");
   expect(copied.messages).toHaveLength(1);
   expect(copied.messages[0]).toMatchObject({

@@ -1,6 +1,7 @@
 use crate::browser::label as tr;
 mod actions;
 mod ui;
+use gpui_kit::component::{Selectable as _, Sizable as _, button::ButtonVariants as _};
 use ui::*;
 mod activity;
 mod catalog;
@@ -29,7 +30,7 @@ mod side;
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
-use gpui::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -47,8 +48,8 @@ const STOP: &str = "stopAgent";
 const RESUME: &str = "resumeInputs";
 
 type Tone = (u32, u32);
-fn color(tone: Tone) -> gpui::Rgba {
-    gpui::rgb(if crate::appearance::current().dark {
+fn color(tone: Tone) -> gpui_kit::Rgba {
+    gpui_kit::rgb(if crate::appearance::current().dark {
         tone.1
     } else {
         tone.0
@@ -91,6 +92,7 @@ struct Workspace {
     settings_open: bool,
     admin_settings: bool,
     home_model: Value,
+    home_vpn: bool,
     command: String,
     scroll: ScrollHandle,
 }
@@ -130,6 +132,7 @@ impl Workspace {
                 self.generation += 1;
                 self.route = Route::parse(&location());
                 self.home_model = Value::Null;
+                self.home_vpn = false;
                 self.chat = Conversation::default();
                 self.visit = None;
                 self.replying = None;
@@ -387,10 +390,10 @@ impl Workspace {
                 self.choose_home_model();
                 return;
             }
+            // Keep the draft locally until the conversation has an ID.
             self.pending = Some(json!({"firstDraft":text}));
             self.error = None;
-            self.web
-                .mutate("createConversation", json!({"choice":self.home_model}));
+            self.web.mutate("createConversation", self.chat_options());
             return;
         }
         if self.replying.is_none()
@@ -491,9 +494,17 @@ impl Workspace {
         });
     }
 
+    fn chat_options(&self) -> Value {
+        json!({"choice":self.home_model,"requireVpn":self.home_vpn})
+    }
+
     fn new_chat(&mut self) {
         self.end_private();
-        self.request("createConversation", json!({}));
+        if self.index.start["connected"] != false {
+            self.request("createConversation", self.chat_options());
+        } else {
+            self.select_chat(&Route::Home.path());
+        }
     }
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> impl IntoElement {
@@ -543,53 +554,15 @@ impl Workspace {
         navigate(path);
     }
 
-    fn row(&self, item: &Item, route: Route, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = !self.settings_open && self.private.is_none() && route == self.route;
-        let path = route.path();
-        div()
-            .id(SharedString::from(path.clone()))
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .cursor_pointer()
-            .flex_shrink_0()
-            .text_sm()
-            .when(active, |d| d.bg(color(TINT)).text_color(color(ACCENT)))
-            .hover(|s| s.bg(color(TINT)))
-            .child(icon(
-                if item.chat_pinned { PIN } else { BUBBLE },
-                15.,
-                match item.status.as_str() {
-                    "running" | "waiting" => (0x138661, 0x70d7b3),
-                    "error" => (0xbf4728, 0xffab90),
-                    _ if active => ACCENT,
-                    _ => MUTED,
-                },
-            ))
-            .child(
-                div()
-                    .text_ellipsis()
-                    .overflow_hidden()
-                    .child(item.display_name(tr)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select_chat(&path);
-                cx.notify()
-            }))
-    }
-
     fn sidebar(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div()
-            .id("navigation")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap_1();
+        use gpui_kit::component::{
+            avatar::Avatar,
+            sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem},
+        };
+        let mut sidebar = Sidebar::new("navigation")
+            .collapsible(false)
+            .when(narrow, |s| s.w_full())
+            .when(!narrow, |s| s.w(px(SIDE)));
         for (pinned, label) in [(true, tr("Angeheftet")), (false, tr("Unterhaltungen"))] {
             let mut rows = self
                 .index
@@ -600,174 +573,105 @@ impl Workspace {
             if rows.peek().is_none() {
                 continue;
             }
-            list = list.child(section(label));
-            for item in rows {
+            let menu = SidebarMenu::new().children(rows.map(|item| {
                 let route = Route::Chat(item.id.clone());
-                list = list.child(self.row(item, route, cx));
-            }
+                let active = !self.settings_open && self.private.is_none() && route == self.route;
+                let path = route.path();
+                let tone = match item.status.as_str() {
+                    "running" | "waiting" => (0x138661, 0x70d7b3),
+                    "error" => (0xbf4728, 0xffab90),
+                    _ if active => ACCENT,
+                    _ => MUTED,
+                };
+                SidebarMenuItem::new(item.display_name(tr))
+                    .id(SharedString::from(path.clone()))
+                    .active(active)
+                    .icon(icon(
+                        if pinned {
+                            Glyph::Pin
+                        } else {
+                            Glyph::MessageSquare
+                        },
+                        16.,
+                        tone,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_chat(&path);
+                        cx.notify()
+                    }))
+            }));
+            sidebar = sidebar.child(SidebarGroup::new(label).child(menu));
         }
-        let account = forms::text(&self.account, "username");
-        let initial = account
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string();
-        div()
+        let account = forms::text(&self.account, "username").to_owned();
+        let brand = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .h(px(50.))
+            .mb_2()
+            .child(mark(31.))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .child("Zentrale"),
+            )
+            .when(narrow, |d| {
+                d.child(div().flex_1())
+                    .child(icon_button(Glyph::X, cx, |this| this.menu = false))
+            });
+        let head = div()
+            .w_full()
             .flex()
             .flex_col()
-            .flex_shrink_0()
-            .when(narrow, |d| d.w_full())
-            .when(!narrow, |d| d.w(px(SIDE)))
-            .h_full()
-            .bg(color(NAVIGATION))
-            .p_3()
             .gap_1()
-            .border_r_1()
+            .child(brand)
+            .child(nav(tr("Neuer Chat"), Glyph::Plus, cx, Self::new_chat))
+            .when(self.private.is_none(), |d| {
+                d.child(nav(
+                    tr("Privater Chat"),
+                    Glyph::Lock,
+                    cx,
+                    Self::start_private,
+                ))
+            })
+            .child(nav(tr("Suchen"), Glyph::Search, cx, Self::directory));
+        let foot = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_2()
+            .border_t_1()
             .border_color(color(LINE))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h(px(50.))
-                    .mb_2()
-                    .child(mark(31.))
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("Zentrale"),
-                    )
-                    .when(narrow, |d| {
-                        d.child(div().flex_1())
-                            .child(icon_button(CLOSE, cx, |this| this.menu = false))
-                    }),
-            )
-            .child(nav(tr("Neuer Chat"), PLUS, cx, Self::new_chat))
-            .when(self.private.is_none(), |d| {
-                d.child(nav(tr("Privater Chat"), LOCK, cx, Self::start_private))
-            })
-            .child(nav(tr("Suchen"), SEARCH, cx, Self::directory))
-            .child(list)
-            .child(div().h(px(1.)).bg(color(LINE)).mx_2().my_1())
-            .child(
-                div()
-                    .rounded_lg()
-                    .when(self.settings_open, |d| d.bg(color(TINT)))
-                    .child(nav(tr("Einstellungen"), SETTINGS, cx, |this| {
-                        this.menu = false;
-                        this.settings_open = !this.settings_open;
-                    })),
+                nav(tr("Einstellungen"), Glyph::Settings, cx, |this| {
+                    this.menu = false;
+                    this.settings_open = !this.settings_open;
+                })
+                .selected(self.settings_open),
             )
             .child(
-                div()
-                    .id("account")
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .p_2()
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(color(TINT)))
+                control("account", cx, Self::account)
+                    .ghost()
+                    .w_full()
+                    .h(px(46.))
+                    .justify_start()
+                    .accessibility_label(account.clone())
+                    .child(Avatar::new().name(account.clone()).with_size(px(30.)))
                     .child(
                         div()
-                            .size(px(30.))
-                            .rounded_full()
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .bg(color(TINT))
-                            .text_color(color(ACCENT))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(initial),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
                             .flex_1()
+                            .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_sm()
-                            .child(account.to_owned()),
+                            .child(account),
                     )
-                    .child(div().text_color(color(MUTED)).child("···"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.account();
-                        cx.notify()
-                    })),
-            )
+                    .child(icon(Glyph::Ellipsis, 16., MUTED)),
+            );
+        sidebar.header(head).footer(foot)
     }
-}
-fn section(label: &'static str) -> impl IntoElement {
-    div()
-        .mt_4()
-        .px_3()
-        .py_1()
-        .text_xs()
-        .text_color(color(MUTED))
-        .font_weight(gpui::FontWeight::BOLD)
-        .child(label)
-}
-
-fn button(
-    label: impl Into<SharedString>,
-    primary: bool,
-    cx: &mut Context<Workspace>,
-    click: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    let label = label.into();
-    div()
-        .id(label.clone())
-        .max_w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .cursor_pointer()
-        .px_3()
-        .py_2()
-        .text_sm()
-        .flex_shrink_0()
-        .bg(color(if primary { ACCENT } else { SURFACE }))
-        .text_color(color(if primary { SURFACE } else { INK }))
-        .border_1()
-        .border_color(color(if primary { ACCENT } else { LINE }))
-        .hover(move |style| style.bg(color(if primary { HOVER } else { TINT })))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this);
-            cx.notify()
-        }))
-}
-
-fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_shrink_0()
-        .when(user, |d| d.justify_end())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .rounded(px(18.))
-                .px_4()
-                .py_3()
-                .when(user, |d| d.max_w(gpui::relative(0.9)).bg(color(CODE)))
-                .when(!user, |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(color(ACCENT))
-                            .child(name.to_owned()),
-                    )
-                })
-                .child(div().line_height(px(25.)).child(text.to_owned())),
-        )
 }
 
 impl Render for Workspace {
@@ -838,7 +742,9 @@ impl Render for Workspace {
             .border_b_1()
             .border_color(color(LINE));
         if narrow {
-            header = header.child(icon_button(MENU, cx, |this| this.menu = !this.menu));
+            header = header.child(icon_button(Glyph::PanelLeft, cx, |this| {
+                this.menu = !this.menu
+            }));
         }
         let main = &chat.conversation_models["main"];
         let (kind, model, vpn) = if let Some(p) = private {
@@ -855,9 +761,10 @@ impl Render for Workspace {
             )
         };
         let (security, security_tone) = models::trust(kind);
+        let show_vpn = !narrow && writable && private.is_none() && chat.permission == "owner";
         let caption = format!(
             "{}{} · {}",
-            if vpn { "VPN · " } else { "" },
+            if vpn && !show_vpn { "VPN · " } else { "" },
             security,
             model
         );
@@ -873,7 +780,7 @@ impl Render for Workspace {
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_base()
-                        .font_weight(gpui::FontWeight::BOLD)
+                        .font_weight(gpui_kit::FontWeight::BOLD)
                         .child(if home { "Zentrale".into() } else { title }),
                 )
                 .when(!model.is_empty(), |d| {
@@ -886,11 +793,14 @@ impl Render for Workspace {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(icon(SHIELD, 13., security_tone))
+                            .child(icon(Glyph::ShieldAlert, 13., security_tone))
                             .child(div().overflow_hidden().text_ellipsis().child(caption)),
                     )
                 }),
         );
+        if show_vpn {
+            header = header.child(self.vpn_switch(cx));
+        }
         if let Some(a) = agent {
             let action = match a.status.as_str() {
                 "running" | "waiting" => Some((tr("Stoppen"), STOP)),
@@ -909,7 +819,7 @@ impl Render for Workspace {
                 header = header.child(button(tr("Stoppen"), false, cx, Self::stop_private));
             }
             header = header
-                .child(icon_button(LOCK, cx, |this| {
+                .child(icon_button(Glyph::Lock, cx, |this| {
                     actions::inspect(tr("Privater Chat"), &this.private_notice());
                 }))
                 .child(button(
@@ -923,7 +833,7 @@ impl Render for Workspace {
                     Self::end_private,
                 ));
         } else if !home {
-            header = header.child(icon_button(MORE, cx, Self::conversation_actions));
+            header = header.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
         }
         let mut area = div()
             .flex()
@@ -943,12 +853,12 @@ impl Render for Workspace {
         }
         if let Some(goal) = &chat.goal {
             area = area.child(
-                div()
-                    .id("goal")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, _| this.status()))
+                control("goal", cx, |this| this.status())
+                    .ghost()
+                    .w_full()
+                    .justify_start()
                     .px_5()
-                    .py_3()
+                    .accessibility_label(tr("Ziel"))
                     .bg(color(TINT))
                     .text_sm()
                     .overflow_hidden()
@@ -1125,10 +1035,10 @@ impl Render for Workspace {
                         .when(!narrow, |d| {
                             d.opacity(0.).group_hover("turn", |s| s.opacity(1.))
                         })
-                        .child(action(tr("Abzweigen"), FORK, cx, move |this| {
+                        .child(action(tr("Abzweigen"), Glyph::GitFork, cx, move |this| {
                             this.branch(&fork, false)
                         }))
-                        .child(action(tr("Bearbeiten"), EDIT, cx, move |this| {
+                        .child(action(tr("Bearbeiten"), Glyph::Pencil, cx, move |this| {
                             this.branch(&edit, true)
                         })),
                 );
@@ -1209,9 +1119,12 @@ impl Render for Workspace {
                         item.error.clone()
                     });
                 if item.retryable() {
-                    row = row.child(action(tr("Erneut senden"), SEND, cx, move |this| {
-                        this.outbox.retry(&receipt)
-                    }));
+                    row = row.child(action(
+                        tr("Erneut senden"),
+                        Glyph::ArrowUp,
+                        cx,
+                        move |this| this.outbox.retry(&receipt),
+                    ));
                 }
                 history = history.child(message(tr("Du"), &item.text, true));
                 history = history.child(row);
@@ -1335,7 +1248,17 @@ impl Render for Workspace {
                         this.replying = None
                     }))
             } else {
-                hint.child(status)
+                hint.flex()
+                    .items_center()
+                    .gap_2()
+                    .when(!status.is_empty(), |d| {
+                        d.child(
+                            gpui_kit::component::spinner::Spinner::new()
+                                .small()
+                                .icon(gpui_kit::component::Icon::new(Glyph::LoaderCircle)),
+                        )
+                        .child(status)
+                    })
             };
             area = area.child(hint).child(
                 div()
@@ -1353,7 +1276,7 @@ impl Render for Workspace {
                     .px_3()
                     .gap_2()
                     .when(allow_file, |d| {
-                        d.child(icon_button(CLIP, cx, |this| {
+                        d.child(icon_button(Glyph::Paperclip, cx, |this| {
                             if this.pending.is_none() {
                                 this.web.pick_files()
                             }
@@ -1365,7 +1288,7 @@ impl Render for Workspace {
                             this.compose(true)
                         }))
                     })
-                    .child(icon_button(SEND, cx, |this| this.compose(false))),
+                    .child(icon_button(Glyph::ArrowUp, cx, |this| this.compose(false))),
             );
         }
         div()
@@ -1407,48 +1330,55 @@ pub async fn start() {
     let Some(account) = forms::account().await else {
         return;
     };
-    gpui_platform::web_init();
-    gpui_platform::single_threaded_web().run(move |cx: &mut App| {
-        cx.text_system()
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../Ubuntu-Regular.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../Ubuntu-Bold.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
-            ])
-            .expect("embedded fonts");
-        cx.open_window(Default::default(), move |_, cx| {
-            cx.new(|cx| {
-                let entity = cx.weak_entity();
-                let app = cx.to_async();
-                let mut workspace = Workspace {
-                    account,
-                    ..Default::default()
-                };
-                workspace.web.connect(
-                    workspace.account["id"].as_str().unwrap_or_default(),
-                    Rc::new(move |event| {
-                        let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
-                            if let Err(e) = this.receive(event) {
-                                this.error = Some(e.to_string())
-                            }
-                            cx.notify();
-                        });
-                    }),
-                );
-                let notify = workspace.web.notify.clone().unwrap();
-                workspace.outbox = Outbox::open(
-                    workspace.account["id"].as_str().unwrap_or_default(),
-                    move |event| {
-                        let notify = notify.clone();
-                        wasm_bindgen_futures::spawn_local(
-                            async move { notify(Event::Delivery(event)) },
-                        );
-                    },
-                );
-                workspace
+    gpui_kit::platform::web_init();
+    gpui_kit::platform::single_threaded_web()
+        .with_assets(ChatIcons)
+        .run(move |cx: &mut App| {
+            cx.text_system()
+                .add_fonts(vec![
+                    Cow::Borrowed(include_bytes!("../Ubuntu-Regular.ttf").as_slice()),
+                    Cow::Borrowed(include_bytes!("../Ubuntu-Bold.ttf").as_slice()),
+                    Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
+                ])
+                .expect("embedded fonts");
+            gpui_kit::init(cx);
+            apply_theme(cx);
+            gpui_kit::open_window(Default::default(), cx, move |_, cx| {
+                cx.new(|cx| {
+                    let entity = cx.weak_entity();
+                    let app = cx.to_async();
+                    let mut workspace = Workspace {
+                        account,
+                        ..Default::default()
+                    };
+                    workspace.web.connect(
+                        workspace.account["id"].as_str().unwrap_or_default(),
+                        Rc::new(move |event| {
+                            let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
+                                if matches!(event, Event::Appearance) {
+                                    apply_theme(cx);
+                                }
+                                if let Err(e) = this.receive(event) {
+                                    this.error = Some(e.to_string())
+                                }
+                                cx.notify();
+                            });
+                        }),
+                    );
+                    let notify = workspace.web.notify.clone().unwrap();
+                    workspace.outbox = Outbox::open(
+                        workspace.account["id"].as_str().unwrap_or_default(),
+                        move |event| {
+                            let notify = notify.clone();
+                            wasm_bindgen_futures::spawn_local(async move {
+                                notify(Event::Delivery(event))
+                            });
+                        },
+                    );
+                    workspace
+                })
             })
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }

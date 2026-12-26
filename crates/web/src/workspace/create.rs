@@ -30,6 +30,7 @@ pub(super) fn open(source: Option<String>) {
                 CREATE,
                 json!({}),
             );
+            let form = form.check("requireVpn", tr("Nur mit VPN antworten"), false);
             (form, Some((tr("Gesprächsstandard"), Value::Null)))
         };
         models::select_released(form, &data, default).show(|result| {

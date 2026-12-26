@@ -1,6 +1,6 @@
 use super::*;
 use crate::markdown::Block;
-use gpui::{
+use gpui_kit::{
     FontStyle, FontWeight, HighlightStyle, InteractiveText, StrikethroughStyle, StyledText,
     UnderlineStyle,
 };
@@ -68,13 +68,11 @@ fn inline(block: &Block, confirmed: bool) -> InteractiveText {
 
 fn select(label: &'static str, text: &str) -> impl IntoElement {
     let text = text.to_owned();
-    div()
-        .id(label)
-        .text_xs()
+    gpui_kit::component::button::Button::new(label)
+        .ghost()
+        .xsmall()
         .text_color(color(MUTED))
-        .cursor_pointer()
-        .hover(|s| s.text_color(color(ACCENT)).underline())
-        .child(label)
+        .label(label)
         .on_click(move |_, _, _| {
             Form::new(label, tr("Schließen"), "", json!({}))
                 .readonly(tr("Zum Kopieren auswählen"), &text)

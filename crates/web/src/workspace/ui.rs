@@ -1,142 +1,216 @@
 //! Shared navigation, inline actions and pictograms for the conversation views.
 use super::*;
 
-pub(super) const PLUS: &str = "M12 5v14M5 12h14";
-pub(super) const LOCK: &str =
-    "M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 14v3";
-pub(super) const SEARCH: &str = "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5";
-pub(super) const SETTINGS: &str = "M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z";
-pub(super) const CLOSE: &str = "M6 6l12 12M18 6 6 18";
-pub(super) const MORE: &str = "M5 11.5a.5.5 0 1 1 0 1 .5.5 0 1 1 0-1Zm7 0a.5.5 0 1 1 0 1 .5.5 0 1 1 0-1Zm7 0a.5.5 0 1 1 0 1 .5.5 0 1 1 0-1Z";
-pub(super) const MENU: &str = "M4 6h16M4 12h13M4 18h16";
-pub(super) const SEND: &str = "M12 20V4m-7 7 7-7 7 7";
-pub(super) const BUBBLE: &str = "M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3V6q0-2 1-2Z";
-pub(super) const PIN: &str = "M9 3h6m-5 0-1 7-4 4v1h14v-1l-4-4-1-7m-2 12v6";
-pub(super) const EDIT: &str = "m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1ZM14 6l4 4";
-pub(super) const FORK: &str = "M5 4v12q0 3 3 3h11M5 12l8-8h6m-4 11 4 4-4 4M16 1l3 3-3 3";
-pub(super) const SHIELD: &str = "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM12 8v4m0 4v.1";
-pub(super) const CLIP: &str =
-    "M20 11 11 20A6 6 0 0 1 3 12l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9";
+pub(super) use gpui_kit::assets::IconName as Glyph;
+use gpui_kit::component::{
+    Disableable as _, Icon, Theme, ThemeMode,
+    bubble::{Bubble, BubbleVariant},
+    button::Button,
+    message::MessageAlignment,
+    switch::Switch,
+};
 
-pub(super) fn icon(path: &str, size: f32, tone: Tone) -> impl IntoElement {
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
+    Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
+    Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
+    BookOpen, Link, ChevronRight, LoaderCircle
+]);
+
+pub(super) fn apply_theme(cx: &mut App) {
+    let display = crate::appearance::current();
+    gpui_kit::component::set_locale(display.locale());
+    Theme::change(
+        if display.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
     );
-    gpui::svg()
-        .data(svg.as_bytes())
-        .text_color(color(tone))
-        .size(px(size))
-        .flex_shrink_0()
+    Theme::update(cx, |theme| {
+        theme.font_family = "Ubuntu".into();
+        theme.mono_font_family = "JetBrains Mono".into();
+        theme.radius = px(8.);
+        let c = &mut theme.colors;
+        c.primary = color(ACCENT).into();
+        c.primary_hover = color(HOVER).into();
+        c.primary_active = c.primary_hover;
+        c.primary_foreground = color(SURFACE).into();
+        c.button_primary = c.primary;
+        c.button_primary_foreground = c.primary_foreground;
+        c.button_primary_hover = c.primary_hover;
+        c.button_primary_active = c.primary_active;
+        c.foreground = color(INK).into();
+        c.background = color(BACKGROUND).into();
+        c.accent = color(TINT).into();
+        c.accent_foreground = c.primary;
+        c.border = color(LINE).into();
+        c.ring = c.primary;
+        c.muted = color(CODE).into();
+        c.muted_foreground = color(MUTED).into();
+        c.secondary = c.muted;
+        c.secondary_foreground = c.foreground;
+        c.sidebar = color(NAVIGATION).into();
+        c.sidebar_accent = c.accent;
+        c.sidebar_accent_foreground = c.primary;
+        c.sidebar_foreground = c.foreground;
+        c.sidebar_border = c.border;
+    });
 }
 
-pub(super) fn mark(size: f32) -> impl IntoElement {
-    gpui::svg()
+pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
+    Icon::new(glyph).with_size(px(size)).text_color(color(tone))
+}
+
+pub(super) fn mark(size: f32) -> Icon {
+    Icon::default()
         .data(include_bytes!("../../brand.svg"))
-        .size(px(size))
-        .flex_shrink_0()
+        .with_size(px(size))
         .text_color(color(ACCENT))
+}
+
+pub(super) fn control(
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    Button::new(id).on_click(cx.listener(move |this, _, _, cx| {
+        click(this);
+        cx.notify();
+    }))
+}
+
+pub(super) fn button(
+    label: impl Into<SharedString>,
+    primary: bool,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    let label = label.into();
+    control(label.clone(), cx, click)
+        .label(label)
+        .max_w_full()
+        .when(primary, |b| b.primary())
 }
 
 pub(super) fn action(
     label: impl Into<SharedString>,
-    path: &'static str,
+    glyph: Glyph,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    let label = label.into();
-    div()
-        .id(label.clone())
-        .min_w_0()
-        .max_w_full()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_2()
-        .py_1()
-        .text_xs()
+) -> Button {
+    button(label, false, cx, click)
+        .ghost()
+        .small()
+        .compact()
+        .icon(icon(glyph, 14., MUTED))
         .text_color(color(MUTED))
-        .rounded_md()
-        .cursor_pointer()
-        .hover(|s| s.bg(color(TINT)).text_color(color(ACCENT)))
-        .child(icon(path, 14., MUTED))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(label),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this);
-            cx.notify()
-        }))
 }
 
 pub(super) fn nav(
     label: &'static str,
-    path: &'static str,
+    glyph: Glyph,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    let primary = path == PLUS;
-    div()
-        .id(label)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
+) -> Button {
+    let primary = glyph == Glyph::Plus;
+    control(label, cx, click)
+        .w_full()
         .h(px(42.))
-        .flex_shrink_0()
-        .rounded_lg()
-        .text_sm()
-        .cursor_pointer()
-        .when(primary, |d| d.bg(color(ACCENT)).text_color(color(SURFACE)))
-        .hover(move |d| d.bg(color(if primary { HOVER } else { TINT })))
-        .child(icon(path, 18., if primary { SURFACE } else { INK }))
-        .child(label)
-        .when(path == SEARCH, |d| {
-            d.child(div().flex_1()).child(
-                div()
-                    .border_1()
-                    .border_color(color(LINE))
-                    .rounded_md()
-                    .px_1()
-                    .text_xs()
-                    .text_color(color(MUTED))
-                    .child("Ctrl K"),
-            )
+        .justify_start()
+        .accessibility_label(label)
+        .map(|b| if primary { b.primary() } else { b.ghost() })
+        .child(icon(glyph, 18., if primary { SURFACE } else { INK }))
+        .child(div().flex_1().child(label))
+        .when(glyph == Glyph::Search, |b| {
+            b.child(div().text_xs().text_color(color(MUTED)).child("Ctrl K"))
         })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this);
-            cx.notify()
-        }))
 }
 
 pub(super) fn icon_button(
-    path: &'static str,
+    glyph: Glyph,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    let send = path == SEND;
-    div()
-        .id(path)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(40.))
-        .flex_shrink_0()
-        .rounded_full()
-        .cursor_pointer()
-        .when(send, |d| d.bg(color(ACCENT)).text_color(color(SURFACE)))
-        .hover(move |d| d.bg(color(if send { HOVER } else { TINT })))
-        .child(icon(path, 21., if send { SURFACE } else { INK }))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            click(this);
-            cx.notify()
-        }))
+) -> Button {
+    let label = match glyph {
+        Glyph::ArrowUp => tr("Senden"),
+        Glyph::Paperclip => tr("Dateien anhängen"),
+        Glyph::X => tr("Schließen"),
+        Glyph::Ellipsis => tr("Aktionen"),
+        Glyph::Lock => tr("Privater Chat"),
+        _ => tr("Unterhaltungen"),
+    };
+    control(label, cx, click)
+        .map(|b| {
+            if glyph == Glyph::ArrowUp {
+                b.primary()
+            } else {
+                b.ghost()
+            }
+        })
+        .w(px(40.))
+        .h(px(40.))
+        .p_0()
+        .child(Icon::new(glyph).with_size(px(20.)))
+        .rounded(px(20.))
+        .tooltip(label)
+        .accessibility_label(label)
+}
+
+pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
+    Bubble::new()
+        .alignment(if user {
+            MessageAlignment::End
+        } else {
+            MessageAlignment::Start
+        })
+        .with_variant(if user {
+            BubbleVariant::Secondary
+        } else {
+            BubbleVariant::Ghost
+        })
+        .when(!user, |b| {
+            b.child(
+                div()
+                    .text_xs()
+                    .text_color(color(ACCENT))
+                    .child(name.to_owned()),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(15.))
+                .line_height(px(25.))
+                .child(text.to_owned()),
+        )
 }
 
 impl Workspace {
+    pub(super) fn vpn_switch(&self, cx: &mut Context<Self>) -> Switch {
+        let agent = self.chat.agent.as_ref();
+        let label = tr("Nur mit VPN antworten");
+        Switch::new("require-vpn")
+            .small()
+            .label("VPN")
+            .accessibility_label(label)
+            .tooltip(label)
+            .checked(agent.map_or(self.home_vpn, |a| a.require_vpn))
+            .disabled(
+                self.offline
+                    || self.pending.is_some()
+                    || agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting")),
+            )
+            .on_change(cx.listener(|this, required: &bool, _, cx| {
+                if this.route == Route::Home {
+                    this.home_vpn = *required;
+                } else if let Some(a) = &this.chat.agent {
+                    this.request("setConversationVPN", json!({"id":a.id,"required":required}));
+                }
+                cx.notify();
+            }))
+    }
+
     pub(super) fn private_notice(&self) -> String {
         let Some(chat) = &self.private else {
             return String::new();
@@ -179,7 +253,7 @@ impl Workspace {
             .child(
                 div()
                     .text_size(px(if narrow { 23. } else { 30. }))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(gpui_kit::FontWeight::BOLD)
                     .child(heading),
             );
         let note = div()
@@ -194,9 +268,9 @@ impl Workspace {
             view = view
                 .child(note.child(tr("Verbinde einen Modellserver, um Nachrichten zu senden.")));
             if self.account["role"] == "admin" {
-                view=view.child(action(tr("Server einrichten"),SETTINGS,cx,|_|{
-                    let details=tr("Setze ZENTRALE_CHAT_URL, ZENTRALE_MODEL und bei Bedarf ZENTRALE_API_KEY_FILE vor dem Start des Servers.");
-                    actions::inspect(tr("Server einrichten"),details)
+                view = view.child(action(tr("Server einrichten"), Glyph::Settings, cx, |_| {
+                    let details = tr("Setze ZENTRALE_CHAT_URL, ZENTRALE_MODEL und bei Bedarf ZENTRALE_API_KEY_FILE vor dem Start des Servers.");
+                    actions::inspect(tr("Server einrichten"), details)
                 }));
             }
             return view;
@@ -210,7 +284,7 @@ impl Workspace {
         } else {
             chosen
         };
-        let select = action(title.to_owned(), SETTINGS, cx, move |this| {
+        let select = action(title.to_owned(), Glyph::Settings, cx, move |this| {
             if home {
                 this.choose_home_model()
             } else {
@@ -221,10 +295,18 @@ impl Workspace {
             .flex()
             .flex_wrap()
             .justify_center()
-            .gap_2()
+            .items_center()
+            .gap_3()
             .child(select)
             .when(home, |d| {
-                d.child(action(tr("Privater Chat"), LOCK, cx, Self::start_private))
+                d.child(self.vpn_switch(cx)).when(narrow, |d| {
+                    d.child(action(
+                        tr("Privater Chat"),
+                        Glyph::Lock,
+                        cx,
+                        Self::start_private,
+                    ))
+                })
             });
         view = view.child(options);
         if !chosen.is_empty() {
@@ -236,7 +318,7 @@ impl Workspace {
                     .gap_1()
                     .text_xs()
                     .text_color(color(tone))
-                    .child(icon(SHIELD, 13., tone))
+                    .child(icon(Glyph::ShieldAlert, 13., tone))
                     .child(label),
             );
         }

@@ -255,20 +255,21 @@ impl Workspace {
         for Command(key, label, run) in self.choices() {
             if key.starts_with(&self.command) {
                 menu = menu.child(
-                    div()
-                        .id(key)
-                        .flex()
-                        .gap_3()
-                        .py_2()
-                        .px_3()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(color(TINT)))
+                    control(key, cx, move |this| this.execute(run))
+                        .ghost()
+                        .w_full()
+                        .h(px(38.))
+                        .justify_start()
+                        .accessibility_label(label)
                         .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.execute(run);
-                            cx.notify()
-                        })),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(label),
+                        ),
                 );
             }
         }

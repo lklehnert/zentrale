@@ -1,7 +1,7 @@
 # Zentrale
 
-This development branch runs a Rust service with SQLite and a GPUI browser
-client compiled to WebAssembly. One container serves the whole application.
+This development branch runs a Rust service with SQLite and a [GPUI Kit](https://github.com/longbridge/gpui-kit)
+browser client compiled to WebAssembly. One container serves the whole application.
 The server uses a single account-scoped API and a live WebSocket. The browser
 uses small JavaScript adapters for the terminal, Office, Monaco and syntax
 highlighting. The application builds without Go, React or a GraphQL server.
