@@ -2,7 +2,6 @@
 
 import errno
 import importlib.util
-import json
 import os
 from pathlib import Path
 import resource
@@ -12,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import chat
 from test_runner import runner
 
 
@@ -377,65 +377,40 @@ class GPUDiscoveryTests(unittest.TestCase):
         )
         discover.assert_called_once_with()
 
-    def test_regular_start_resolves_before_preflight(self):
+    def test_chat_preflight_resolves_gpu_before_checking_prerequisites(self):
         addresses = ["0000:01:00.0", "0000:01:00.1"]
-        for action in ("select", "ensure"):
-            with self.subTest(action=action):
-                discover = Mock(return_value=addresses)
-                with (
-                    patch.object(
-                        runner.sys,
-                        "argv",
-                        [
-                            "runner.py",
-                            action,
-                            json.dumps({"gpu": True}),
-                        ],
-                    ),
-                    patch.object(runner, "guard_parent"),
-                    patch.object(
-                        runner,
-                        "vfio_helpers",
-                        return_value={"discover_devices": discover},
-                    ),
-                    patch.object(
-                        runner, "prerequisites", return_value=None
-                    ) as preflight,
-                    patch.object(runner, "ensure_ready") as ready,
-                    patch("builtins.print"),
-                ):
-                    self.assertEqual(runner.main(), 0)
-                discover.assert_called_once_with()
-                configuration = preflight.call_args.args[0]
-                self.assertEqual(configuration["gpuDevices"], addresses)
-                ready.assert_not_called()
+        discover = Mock(return_value=addresses)
+        with (
+            patch.object(chat, "runner", runner),
+            patch.object(chat, "configuration", return_value={"gpu": True}),
+            patch.object(chat.os, "nice", return_value=0) as priority,
+            patch.object(chat.os, "execl", side_effect=SystemExit(0)),
+            patch.object(runner, "vfio_helpers", return_value={"discover_devices": discover}),
+            patch.object(runner, "prerequisites") as preflight,
+            patch.object(runner, "ensure_ready") as ready,
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            chat.serve("preflight", "a" * 64, "gpu")
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual([call.args for call in priority.call_args_list], [(0,), (10,)])
+        discover.assert_called_once_with()
+        self.assertEqual(preflight.call_args.args[0]["gpuDevices"], addresses)
+        ready.assert_not_called()
 
     def test_detection_failure_never_reaches_cpu_start(self):
         with (
+            patch.object(chat, "runner", runner),
+            patch.object(chat, "configuration", return_value={"gpu": True}),
+            patch.object(chat.os, "nice", return_value=10),
             patch.object(
-                runner.sys,
-                "argv",
-                [
-                    "runner.py",
-                    "prepare",
-                    json.dumps({"gpu": True}),
-                ],
-            ),
-            patch.object(runner, "guard_parent"),
-            patch.object(
-                runner,
-                "vfio_helpers",
-                return_value={
-                    "discover_devices": Mock(
-                        side_effect=RuntimeError("no safely prepared GPU")
-                    )
-                },
+                runner, "vfio_helpers",
+                return_value={"discover_devices": Mock(side_effect=RuntimeError("no safely prepared GPU"))},
             ),
             patch.object(runner, "prerequisites") as preflight,
             patch.object(runner, "ensure_ready") as ready,
+            self.assertRaisesRegex(RuntimeError, "no safely prepared GPU"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "no safely prepared GPU"):
-                runner.main()
+            chat.serve("preflight", "a" * 64, "gpu")
         preflight.assert_not_called()
         ready.assert_not_called()
 

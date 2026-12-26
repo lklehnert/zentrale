@@ -43,13 +43,7 @@ from project_scratch import (
 from memory import DEFAULT_RAM, HOTPLUG_BLOCK, HOTPLUG_DEVICE, MIB, MemoryController, memory_budget
 
 
-UNAVAILABLE = 78
-RECOVERY_REQUIRED = 75
-STARTUP_FAILED = 76
-INVOCATION_INTERRUPTED = 77
-STORAGE_FULL = 79
-CPU_LIMIT = 80
-CPU_LIMIT_MESSAGE = "MicroVM stopped before the pool CPU time limit. The project disk was retained. Check the pool policy before starting new work."
+CPU_LIMIT_MESSAGE = "The MicroVM reached its CPU time limit."
 CHAT_IMAGE_LIFETIME = 14 * 24 * 60 * 60
 STARTUP_TIMEOUT = 1080
 KERNEL_BOOT_TIMEOUT = 75
@@ -1364,7 +1358,7 @@ def ensure_ready(cache, configuration, kernel, base_required=True):
     return runtime, base, kernel
 
 
-def scope_directory(cache, execution, allow_rebind=False):
+def scope_directory(cache, execution):
     agent, project = execution.get("agentId", ""), execution.get("projectId", "")
     if not all(
         isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value)
@@ -1407,9 +1401,9 @@ def scope_directory(cache, execution, allow_rebind=False):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if metadata.exists():
             previous = json.loads(metadata.read_text())
-            if previous != identity and not allow_rebind:
+            if previous != identity:
                 raise RuntimeError(
-                    "MicroVM workspace changed; reset the environment before reassigning its directory"
+                    "MicroVM workspace changed while its scope was active"
                 )
         if not metadata.exists():
             atomic_json(metadata, identity)
@@ -2308,196 +2302,3 @@ def validate_execution(execution, *, private_root=None):
                 "MicroVM workspaces cannot use kernel or control filesystems"
             )
     return cache_directory(roots)
-
-
-def main():
-    action = sys.argv[1]
-    configuration = json.loads(sys.argv[2])
-    guard_parent(os.getppid())
-    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE"):
-        os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(process_reference(os.getppid()))
-    if configuration.get("pool") and os.getpriority(os.PRIO_PROCESS, 0) < 10:
-        # Also cover provisioning, standalone runner starts and all future
-        # vCPU threads. Never raise an already lower scheduling priority.
-        os.setpriority(os.PRIO_PROCESS, 0, 10)
-    # Resolve once so preflight, session identity and QEMU use the same devices.
-    # Cleanup/info must remain possible even if the GPU inventory is unavailable.
-    if action in ("select", "ensure", "stage", "prepare"):
-        configuration = resolve_gpu_configuration(configuration)
-    kernel = (
-        prerequisites(configuration)
-        if action in ("select", "ensure", "stage", "prepare")
-        else None
-    )
-
-    if action in ("select", "ensure"):
-        # Machine selection has no project context. Build the runtime only
-        # when a cold project VM can first move its scratch off a full tmpfs.
-        print("microvm", flush=True)
-        return 0
-
-    if action == "warm-local-base":
-        if not os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
-            raise RuntimeError("image preparation requires a local short-chat VM cache")
-        cache = cache_directory()
-        artifact = configuration["release"]["fedora"]
-        if not fedora_base_path(cache, artifact, True).is_file():
-            runtime, _, kernel = ensure_ready(cache, configuration, prerequisites(configuration), base_required=False)
-            with (cache / "local-tools.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                provision_base(cache, configuration, runtime, kernel, prepare_tools=True)
-        return 0
-
-    if action in ("stage", "prepare", "reset", "remove", "stop", "info"):
-        execution = json.load(sys.stdin)["execution"]
-        if action in ("stage", "prepare"):
-            storage_mounts(execution, configuration.get("storage") or [])
-        cache = validate_execution(execution)
-        if action == "prepare":
-            scope = scope_directory(cache, execution)
-            with (scope / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                control = ensure_session(
-                    scope, configuration, kernel, execution
-                )
-                proof = json.loads((control / "ready.json").read_text())
-                print(json.dumps(proof), flush=True)
-            return 0
-
-        if action == "stage":
-            print(
-                stage(cache, execution, configuration, kernel),
-                flush=True,
-            )
-            return 0
-
-        scope = scope_directory(
-            cache, execution, allow_rebind=action in ("reset", "remove", "stop")
-        )
-        with (scope / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            runtime_scope = session_scope(scope)
-            control = runtime_scope / "session"
-            if action == "info":
-                proof = (
-                    json.loads((control / "ready.json").read_text())
-                    if (control / "ready.json").exists()
-                    else {}
-                )
-                print(
-                    json.dumps(
-                        dict(
-                            proof,
-                            persistent=True,
-                            running=(control / "supervisor.pid").exists()
-                            and alive((control / "supervisor.pid").read_text())
-                            and not (control / "stopped").exists(),
-                            agentId=execution["agentId"],
-                            projectId=execution["projectId"],
-                        )
-                    )
-                )
-                return 0
-            if action == "reset":
-                requests = control / "requests"
-                if requests.is_dir() and any(
-                    (job / "started").exists()
-                    and not (job / "status").exists()
-                    and alive((job / "client.pid").read_text())
-                    for job in requests.iterdir()
-                ):
-                    raise RuntimeError("stop running jobs before resetting the MicroVM")
-
-            stop_session(scope)
-            if action in ("reset", "remove"):
-                (scope / "root.qcow2").unlink(missing_ok=True)
-                external = offloaded_disk(scope)
-                if external.parent.exists() or external.parent.is_symlink():
-                    private_directory(external.parent, create=False)
-                    external.unlink(missing_ok=True)
-                    external.with_suffix(".partial").unlink(missing_ok=True)
-            if action == "remove":
-                (scope / "identity.json").unlink(missing_ok=True)
-                if runtime_scope != scope:
-                    (runtime_scope / "identity.json").unlink(missing_ok=True)
-            elif action == "reset":
-                identity = {key: execution[key] for key in (
-                    "agentId", "projectId", "workspace", "temporaryDirectory",
-                )}
-                if execution["agentId"].startswith("project-"):
-                    identity["installationId"] = execution["installationId"]
-                atomic_json(scope / "identity.json", identity)
-                if runtime_scope != scope:
-                    atomic_json(runtime_scope / "identity.json", identity)
-            print(json.dumps({"action": action, "projectFilesPreserved": True}))
-            return 0
-
-    if action == "run":
-        invocation = Path(sys.argv[3])
-        cache = next((root for root in runtime_caches() if invocation.is_relative_to(root)), None)
-        parts = invocation.relative_to(cache).parts if cache else ()
-        if (
-            len(parts) != 5
-            or parts[0] not in ("projects", "agents")
-            or not re.fullmatch(r"[a-f0-9]{64}", parts[1])
-            or parts[2:4] != ("session", "requests")
-            or not re.fullmatch(r"[a-f0-9]{32}", parts[4])
-            or invocation != invocation.resolve()
-        ):
-            raise RuntimeError("invalid MicroVM invocation path")
-        try:
-            private_directory(cache, create=False)
-            private_directory(invocation, create=False)
-        except FileNotFoundError as error:
-            raise InvocationInterrupted("generation_replaced") from error
-        return run_invocation(invocation)
-    raise RuntimeError("unknown managed MicroVM action")
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except CPUTimeLimit as error:
-        print("ZENTRALE_VM_CPU_LIMIT " + str(error), file=sys.stderr, flush=True)
-        sys.exit(CPU_LIMIT)
-    except RecoveryRequired as error:
-        print(
-            "ZENTRALE_VM_RECOVERY_REQUIRED " + json.dumps({"reason": error.reason}),
-            flush=True,
-        )
-        sys.exit(RECOVERY_REQUIRED)
-    except StartupFailure as error:
-        print(str(error), file=sys.stderr)
-        print(
-            "ZENTRALE_VM_STARTUP_FAILED " + json.dumps({"reason": error.reason}),
-            flush=True,
-        )
-        sys.exit(STARTUP_FAILED)
-    except InvocationInterrupted as error:
-        print(str(error), file=sys.stderr)
-        print(
-            "ZENTRALE_VM_INVOCATION_INTERRUPTED "
-            + json.dumps({"reason": error.reason}),
-            file=sys.stderr,
-            flush=True,
-        )
-        sys.exit(INVOCATION_INTERRUPTED)
-    except UnavailableError as error:
-        if len(sys.argv) < 2 or sys.argv[1] != "select":
-            print("MicroVM unavailable: " + str(error), file=sys.stderr)
-        sys.exit(UNAVAILABLE)
-    except OSError as error:
-        if len(sys.argv) >= 2 and sys.argv[1] in ("prepare", "stage") and error.errno in (errno.ENOSPC, errno.EDQUOT):
-            print(
-                "ZENTRALE_VM_STORAGE_FULL " + json.dumps({
-                    "path": error.filename or "",
-                    "quota": error.errno == errno.EDQUOT,
-                }),
-                flush=True,
-            )
-            sys.exit(STORAGE_FULL)
-        print("MicroVM setup failed: " + str(error), file=sys.stderr)
-        sys.exit(1)
-    except Exception as error:
-        print("MicroVM setup failed: " + str(error), file=sys.stderr)
-        sys.exit(1)
