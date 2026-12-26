@@ -6,15 +6,16 @@ use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Theme, ThemeMode,
     bubble::{Bubble, BubbleVariant},
     button::{Button, ButtonGroup},
+    clipboard::Clipboard,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
-    message::{Message as KitMessage, MessageAlignment, MessageContent},
+    message::{Message as KitMessage, MessageAlignment, MessageContent, MessageFooter},
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
     Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
     BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
-    Folder, FileText
+    Folder, FileText, Copy, Check
 ]);
 
 pub(super) fn apply_theme(cx: &mut App) {
@@ -178,7 +179,35 @@ fn header_action(
     icon_control(control(label, cx, click), glyph, label)
 }
 
-pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
+pub(super) fn message_actions(text: &str) -> MessageFooter {
+    MessageFooter::new()
+        .content_inset(false)
+        .when(!text.is_empty(), |footer| {
+            footer.child(
+                Clipboard::new("copy-message")
+                    .small()
+                    .value(text.to_owned())
+                    .tooltip(tr("Kopieren"))
+                    .accessibility_label(tr("Kopieren")),
+            )
+        })
+}
+
+pub(super) fn message_action(
+    label: &'static str,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    control(label, cx, click)
+        .ghost()
+        .small()
+        .icon(glyph)
+        .tooltip(label)
+        .accessibility_label(label)
+}
+
+pub(super) fn message(name: &str, text: &str, user: bool) -> KitMessage {
     let alignment = if user {
         MessageAlignment::End
     } else {
@@ -203,10 +232,12 @@ pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
             div()
                 .text_size(px(15.))
                 .line_height(px(25.))
-                .child(text.to_owned()),
+                .child(response::SelectableRun::plain("message-text", text)),
         );
     KitMessage::new()
+        .id("message")
         .alignment(alignment)
+        .gap_1()
         .content(MessageContent::new().bubble(bubble))
 }
 

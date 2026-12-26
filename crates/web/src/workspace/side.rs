@@ -205,20 +205,22 @@ impl Workspace {
             .px_3()
             .py_2();
         for (i, q) in state.entries.iter().enumerate() {
-            history = history.child(message(tr("Du"), &q.text, true));
+            let mut turn = div()
+                .id(SharedString::from(q.id.clone()))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_shrink_0()
+                .child(message(tr("Du"), &q.text, true).footer(message_actions(&q.text)));
             if !q.answer.is_empty() {
                 let done = i + 1 < state.entries.len() || !state.busy;
-                history = history.child(
-                    div()
-                        .id(SharedString::from(q.id.clone()))
-                        .flex_shrink_0()
-                        .child(response::answer(
-                            q.formatted
-                                .get_or_init(|| crate::markdown::parse(&q.answer)),
-                            done.then_some(&q.answer),
-                        )),
-                );
+                turn = turn.child(response::answer(
+                    q.formatted
+                        .get_or_init(|| crate::markdown::parse(&q.answer)),
+                    done.then_some(q.answer.as_str()),
+                ));
             }
+            history = history.child(turn);
         }
         div()
             .id("side")

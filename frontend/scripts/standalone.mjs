@@ -720,6 +720,30 @@ try {
     reasoning_effort: "high",
   });
   expect(requests[1].stream_options.include_usage).toBe(true);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: baseURL,
+  });
+  await expect(page.locator("#accessible-transcript")).toContainText(
+    "Zentrale. Erster Teil und zweiter Teil",
+  );
+  // Select across the canvas from the answer back into the prompt.
+  await page.mouse.move(420, 207);
+  await page.mouse.down();
+  await page.mouse.move(730, 103, { steps: 20 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+C");
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toMatch(/^meine erste Nachricht\nErster Teil\b/);
+  await page.mouse.click(1010, 140);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("meine erste Nachricht");
+  await page.mouse.click(330, 235);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("Erster Teil und zweiter Teil");
+  await expect(page.locator("#panel")).toBeHidden();
   const usage = async (id) => (await api("usageSummary", { id })).usageSummary;
   const day = (offset) =>
     new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);

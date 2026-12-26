@@ -848,7 +848,6 @@ impl Render for Workspace {
         for m in chat.messages.iter().rev().filter(|_| !reviewer) {
             let mut row = div()
                 .id(SharedString::from(m.id.clone()))
-                .group("turn")
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
@@ -856,7 +855,25 @@ impl Render for Workspace {
                 .min_w_0();
             match m.role.as_str() {
                 "user" => {
-                    row = row.child(message(tr("Du"), &m.content, true));
+                    let prompt = message(tr("Du"), &m.content, true);
+                    row = row.child(prompt.when(branchable || !m.content.is_empty(), |prompt| {
+                        prompt.footer(message_actions(&m.content).when(branchable, |footer| {
+                            let (fork, edit) = (m.id.clone(), m.id.clone());
+                            footer
+                                .child(message_action(
+                                    tr("Abzweigen"),
+                                    Glyph::GitFork,
+                                    cx,
+                                    move |this| this.branch(&fork, false),
+                                ))
+                                .child(message_action(
+                                    tr("Bearbeiten"),
+                                    Glyph::Pencil,
+                                    cx,
+                                    move |this| this.branch(&edit, true),
+                                ))
+                        }))
+                    }));
                     if let Some(delivery) = &m.delivery {
                         if let Some((name, _)) = &delivery.file {
                             row = row.child(format!("{} · {name}", tr("Anhang")));
@@ -917,24 +934,6 @@ impl Render for Workspace {
                     .iter()
                     .map(|file| self.delivered_attachment(id, file, cx)),
             );
-            if branchable && m.role == "user" {
-                let (fork, edit) = (m.id.clone(), m.id.clone());
-                row = row.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .justify_end()
-                        .when(!narrow, |d| {
-                            d.opacity(0.).group_hover("turn", |s| s.opacity(1.))
-                        })
-                        .child(action(tr("Abzweigen"), Glyph::GitFork, cx, move |this| {
-                            this.branch(&fork, false)
-                        }))
-                        .child(action(tr("Bearbeiten"), Glyph::Pencil, cx, move |this| {
-                            this.branch(&edit, true)
-                        })),
-                );
-            }
             history = history.child(row);
         }
         if let Some(frame) = live {
@@ -1022,7 +1021,16 @@ impl Render for Workspace {
                         move |this| this.outbox.retry(&receipt),
                     ));
                 }
-                history = history.child(message(tr("Du"), &item.text, true));
+                history = history.child(
+                    div()
+                        .id(SharedString::from(format!("outgoing/{}", item.id)))
+                        .child(
+                            message(tr("Du"), &item.text, true)
+                                .when(!item.text.is_empty(), |prompt| {
+                                    prompt.footer(message_actions(&item.text))
+                                }),
+                        ),
+                );
                 history = history.child(row);
             }
             for question in chat.open_questions() {
@@ -1226,7 +1234,8 @@ pub async fn start() {
                 .expect("embedded fonts");
             gpui_kit::init(cx);
             apply_theme(cx);
-            gpui_kit::open_window(Default::default(), cx, move |_, cx| {
+            gpui_kit::open_window(Default::default(), cx, move |window, cx| {
+                response::install_copy(window, cx);
                 cx.new(|cx| {
                     let entity = cx.weak_entity();
                     let app = cx.to_async();

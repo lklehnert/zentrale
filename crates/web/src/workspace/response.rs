@@ -1,14 +1,59 @@
 use super::*;
 use crate::markdown::Block;
 use gpui_kit::{
-    FontStyle, FontWeight, HighlightStyle, InteractiveText, StrikethroughStyle, StyledText,
-    UnderlineStyle,
+    Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight, GlobalElementId,
+    HighlightStyle, Hitbox, InspectorElementId, InteractiveText, LayoutId, Pixels,
+    StrikethroughStyle, StyledText, Subscription, TextLayout, UnderlineStyle,
+    base::{
+        TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
+        TouchHandleLayout,
+    },
     component::{
         message::{Message as KitMessage, MessageContent, MessageHeader},
         separator::Separator,
     },
+    fill, point, size,
 };
-use web_sys::{HtmlAnchorElement, Url};
+use web_sys::{ClipboardEvent, HtmlAnchorElement, Url};
+
+pub(super) fn install_copy(window: &Window, cx: &App) {
+    let handle = window.window_handle();
+    let app = cx.to_async();
+    let document = crate::browser::window().document().unwrap();
+    let page = document.clone();
+    let copy = Closure::<dyn Fn(ClipboardEvent)>::new(move |event: ClipboardEvent| {
+        // GPUI focuses its IME mirror when the canvas is active. The browser
+        // still owns copying from the composer's fields and any native dialog.
+        let native_field = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            .and_then(|target| {
+                target
+                    .closest("#draft, #side-draft, input, dialog, [contenteditable]")
+                    .ok()
+                    .flatten()
+            })
+            .is_some();
+        let native_selection = page
+            .get_selection()
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.is_collapsed());
+        if native_field || native_selection {
+            return;
+        }
+        let Some(clipboard) = event.clipboard_data() else {
+            return;
+        };
+        let _ = handle.update(&mut app.clone(), |_, window, cx| {
+            let text = TextSelection::selected_text(window, cx);
+            if !text.is_empty() && clipboard.set_data("text/plain", &text).is_ok() {
+                event.prevent_default();
+            }
+        });
+    });
+    let _ = document.add_event_listener_with_callback("copy", copy.into_js_value().unchecked_ref());
+}
 
 fn open(url: &str) {
     let Ok(url) = Url::new(url) else { return };
@@ -30,7 +75,7 @@ fn open(url: &str) {
     link.click();
 }
 
-fn inline(block: &Block, confirmed: bool) -> InteractiveText {
+fn inline(block: &Block, confirmed: bool) -> SelectableRun {
     let mut links = Vec::new();
     let mut ranges = Vec::new();
     let mut fonts = Vec::new();
@@ -61,40 +106,152 @@ fn inline(block: &Block, confirmed: bool) -> InteractiveText {
             },
         )
     });
-    let text = StyledText::new(block.text.clone())
+    let text: SharedString = block.text.clone().into();
+    let styled = StyledText::new(text.clone())
         .with_highlights(spans)
         .with_font_family_overrides(fonts);
-    InteractiveText::new("text", text).on_click(ranges, move |i, _, _| open(&links[i]))
+    let mut run = SelectableRun::new("text", text, styled);
+    run.element = run.element.on_click(ranges, move |i, window, cx| {
+        if !TextSelection::has_selection(window, cx) {
+            open(&links[i]);
+        }
+    });
+    run
 }
 
-fn select(label: &'static str, text: &str) -> impl IntoElement {
-    let text = text.to_owned();
-    gpui_kit::component::button::Button::new(label)
-        .ghost()
-        .xsmall()
-        .text_color(color(MUTED))
-        .label(label)
-        .on_click(move |_, _, _| {
-            Form::new(label, tr("Schließen"), "", json!({}))
-                .readonly(tr("Zum Kopieren auswählen"), &text)
-                .save();
-            if let Some(field) = crate::browser::window()
-                .document()
-                .unwrap()
-                .query_selector("#controls textarea")
-                .ok()
-                .flatten()
-            {
-                field
-                    .unchecked_into::<web_sys::HtmlTextAreaElement>()
-                    .select()
+// InteractiveText supplies the styled layout and link hit testing. Register that same
+// layout with the kit so drags can span links, paragraphs, code and chat bubbles.
+pub(super) struct SelectableRun {
+    text: SharedString,
+    layout: TextLayout,
+    element: InteractiveText,
+}
+
+impl SelectableRun {
+    fn new(id: &'static str, text: SharedString, styled: StyledText) -> Self {
+        Self {
+            text,
+            layout: styled.layout().clone(),
+            element: InteractiveText::new(id, styled),
+        }
+    }
+
+    pub(super) fn plain(id: &'static str, text: &str) -> Self {
+        let text: SharedString = text.to_owned().into();
+        Self::new(id, text.clone(), StyledText::new(text))
+    }
+}
+
+impl Element for SelectableRun {
+    type RequestLayoutState = TextSelectionHandle;
+    type PrepaintState = (Hitbox, TouchHandleLayout);
+
+    fn id(&self) -> Option<ElementId> {
+        self.element.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, TextSelectionHandle) {
+        let handle = window.with_element_state(
+            id.unwrap(),
+            |state: Option<(TextSelectionHandle, Subscription)>, window| {
+                let state = state.unwrap_or_else(|| {
+                    let handle = TextSelectionHandle::new(self.text.clone(), cx);
+                    let refresh = handle.refresh_window_on_change(window, cx);
+                    (handle, refresh)
+                });
+                (state.0.clone(), state)
+            },
+        );
+        (
+            self.element.request_layout(id, inspector, window, cx).0,
+            handle,
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        handle: &mut TextSelectionHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let hitbox = self
+            .element
+            .prepaint(id, inspector, bounds, &mut (), window, cx);
+        (hitbox, handle.prepaint_touch_handles(window, cx))
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        handle: &mut TextSelectionHandle,
+        (hitbox, handles): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        self.element
+            .paint(id, inspector, bounds, &mut (), hitbox, window, cx);
+        let mut registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_text_bounds(vec![bounds])
+            .with_rendered_element(handle, window, cx)
+            .in_paint_order();
+        let run = TextSelectionRun::new(self.text.clone(), self.layout.clone(), bounds);
+        let projection = handle.update_runs(&[run], cx);
+        if let Some(range) = projection.ranges().first().and_then(Option::as_ref)
+            && let (Some(start), Some(end)) = (
+                self.layout.position_for_index(range.start),
+                self.layout.position_for_index(range.end),
+            )
+        {
+            let height = self.layout.line_height();
+            let selected = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
+            let caret = size(px(1.), height);
+            registration = registration
+                .with_selection_edges(Bounds::new(start, caret), Bounds::new(end, caret));
+            if start.y == end.y {
+                window.paint_quad(fill(
+                    Bounds::from_corners(
+                        point(start.x.min(end.x), start.y),
+                        point(start.x.max(end.x), end.y + height),
+                    ),
+                    selected,
+                ));
+            } else {
+                for (from, to) in [
+                    (start, point(bounds.right(), start.y + height)),
+                    (
+                        point(bounds.left(), start.y + height),
+                        point(bounds.right(), end.y),
+                    ),
+                    (point(bounds.left(), end.y), point(end.x, end.y + height)),
+                ] {
+                    window.paint_quad(fill(Bounds::from_corners(from, to), selected));
+                }
             }
-        })
+        }
+        handle.register(registration, window, cx);
+        handle.paint_touch_handles(handles, color(ACCENT).into(), window, cx);
+    }
 }
 
 pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement {
     let confirmed = source.is_some();
-    let mut header = div()
+    let header = div()
         .w_full()
         .flex()
         .justify_between()
@@ -111,16 +268,13 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 .child(mark(22.))
                 .child("Zentrale"),
         );
-    if let Some(text) = source {
-        header = header.child(select(tr("Text auswählen"), text));
-    }
     let mut body = div()
         .flex()
         .flex_col()
         .w_full()
         .min_w_0()
         .flex_shrink_0()
-        .pb_3()
+        .pb_1()
         .px_1()
         .gap_3();
     for (i, b) in blocks.iter().enumerate() {
@@ -134,7 +288,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
             row = row.child(Separator::horizontal());
         } else if let Some(lang) = &b.code {
             let code = b.text.strip_suffix('\n').unwrap_or(&b.text);
-            let mut title = div()
+            let title = div()
                 .flex()
                 .justify_between()
                 .text_color(color(MUTED))
@@ -144,9 +298,6 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 } else {
                     lang.clone()
                 });
-            if confirmed {
-                title = title.child(select(tr("Code auswählen"), code));
-            }
             row = row
                 .flex()
                 .flex_col()
@@ -162,7 +313,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                         .whitespace_nowrap()
                         .font_family("JetBrains Mono")
                         .text_sm()
-                        .child(code.to_owned()),
+                        .child(SelectableRun::plain("code-text", code)),
                 );
         } else if !b.cells.is_empty() {
             row = row
@@ -201,6 +352,8 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         body = body.child(row);
     }
     KitMessage::new()
+        .id("answer")
+        .gap_1()
         .header(
             MessageHeader::new()
                 .w_full()
@@ -208,4 +361,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
                 .child(header),
         )
         .content(MessageContent::new().child(body))
+        .when_some(source, |message, text| {
+            message.footer(message_actions(text))
+        })
 }
