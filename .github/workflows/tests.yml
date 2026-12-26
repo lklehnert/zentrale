@@ -18,6 +18,8 @@ jobs:
     name: Rust service and GPUI
     runs-on: ubuntu-24.04
     container: rust:1.100.1-bookworm
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /tmp/playwright-browsers
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -49,7 +51,7 @@ jobs:
       - name: Test SSH identities, Git snapshots, pool dispatch and reviewed pushes on loopback
         run: |
           useradd --create-home --shell /bin/sh fixture
-          runuser -u fixture -- env ZENTRALE_GOOSE_BINARY="$ZENTRALE_GOOSE_BINARY" ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
+          runuser -u fixture -- env ZENTRALE_TEST_BROWSER=1 ZENTRALE_GOOSE_BINARY="$ZENTRALE_GOOSE_BINARY" ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
   image:
     name: Single Rust container
     runs-on: ubuntu-24.04

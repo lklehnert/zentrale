@@ -90,13 +90,16 @@ impl Patch {
 
 pub fn show(host: &Element, change: &Value, comment: Option<Comment>) {
     let raw = text(change, "patch");
-    let path = text(change, "path");
+    let path = change["path"]
+        .as_str()
+        .unwrap_or_else(|| text(change, "url"));
     let mut cursor = Coordinates::default();
     let lines = raw
         .split_terminator('\n')
         .filter_map(|s| {
             let line = cursor.parse(s);
-            (line.kind != "metadata").then(
+            // A proposal can span multiple paths and include mode-only changes.
+            (line.kind != "metadata" || s.starts_with("diff --git ") || s.contains(" mode ")).then(
                 || json!({"kind":line.kind,"text":line.text,"oldLine":line.old,"newLine":line.new}),
             )
         })

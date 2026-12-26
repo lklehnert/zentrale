@@ -121,3 +121,9 @@ dialog#panel .review { max-height:none; height:100%; display:flex; flex-directio
 .audit-log strong.negative { color: light-dark(#a13026, #ffc3bf); }
 .audit-log li > p, .audit-log pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .audit-log summary { padding: .6rem 0; cursor: pointer; }
+
+.git-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; user-select: text; }
+.git-review .file-diff { max-height: 43dvh; margin-block: 8px; border: 1px solid #849d963b; border-radius: 6px; }
+.git-review .metadata { font-weight: 600; }
+.git-review summary { cursor: pointer; margin-bottom: 6px; }
+.git-review .patch { overflow: auto; max-height: 35dvh; white-space: pre; }

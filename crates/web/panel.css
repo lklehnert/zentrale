@@ -10,7 +10,7 @@
   border-radius: 14px;
   box-shadow: 0 16px 70px #2621461c;
 }
-:is(#panel, #terminal):has(.preview) {
+:is(#panel, #terminal):has(.preview, .git-review) {
   width: min(940px, calc(100vw - 32px));
   overflow-wrap: anywhere;
 }

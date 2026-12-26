@@ -25,6 +25,8 @@ the matching client. The container includes both programs and Git. For
 the disposable loopback test, pass a second destination directory to the
 build script and set `ZENTRALE_TEST_SSHD` to the resulting sshd path when
 running `python3 -B scripts/test_repository.py` as an ordinary user.
+Set `ZENTRALE_TEST_BROWSER=1` after `make e2e` to exercise the Git reader
+and publish the reviewed branch from Chromium on the same local fixture.
 The web build also downloads the pinned PDF viewer and verifies its
 checksum. The image includes the browser Office assets.
 
@@ -154,7 +156,10 @@ builds the provider request from its own authenticated conversation and
 streams the response to the browser. The agent receives verified model
 calls and dispatches tools through MCP. For each call the server checks a
 one-time identifier, exact arguments and current permissions. Only declared
-tools are accepted. Budget accounting, the Humanizer reviewer and retries
+tools are accepted. Goose acknowledges each result with a single-use receipt.
+The bridge supplies the original result to the next provider request. This
+keeps long results out of Goose's temporary files and excludes internal
+status messages from the conversation. Budget accounting, the Humanizer reviewer and retries
 stay with the same provider client. Side questions have no MCP extension.
 
 Imported Codex state is retained solely for migration. It is never executed

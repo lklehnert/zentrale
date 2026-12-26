@@ -525,7 +525,7 @@ fn proposals(id: String) {
         }
         let review = move |change: Value| {
             let writable = change["writable"] == true;
-            let mut form = if writable {
+            let form = if writable {
                 Form::new(
                     title,
                     tr("Auf neuen Branch pushen"),
@@ -536,12 +536,17 @@ fn proposals(id: String) {
                 Form::new(title, tr("Schließen"), "", json!({}))
                     .note(tr("Diese Quelle ist schreibgeschützt."))
             };
-            form = form
-                .note(text(&change, "url"))
-                .note(text(&change, "branch"))
-                .note(text(&change, "base"));
-            // Retain every header, including mode changes and all affected paths.
-            append(&form.controls, "pre", text(&change, "patch")).set_class_name("patch");
+            let review = append(&form.controls, "section", "");
+            review.set_class_name("git-review");
+            append(&review, "strong", text(&change, "url"));
+            if writable {
+                append(&review, "code", text(&change, "branch"));
+            }
+            diff::show(&review, &change, None);
+            let details = append(&review, "details", "");
+            append(&details, "summary", tr("Technische Details"));
+            append(&details, "code", text(&change, "base"));
+            append(&details, "pre", text(&change, "patch")).set_class_name("patch");
             if writable {
                 form.field("message", tr("Commit-Nachricht"), "text", "")
                     .show(|reply| {

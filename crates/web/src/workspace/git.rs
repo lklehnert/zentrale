@@ -78,7 +78,12 @@ impl Workspace {
                 .iter()
                 .enumerate()
                 .map(|(i, r)| (text(r, "url").to_owned(), json!(i + 1)));
-            Form::new(
+            let actions = [
+                (tr("Dateien auflisten"), "list"),
+                (tr("Datei lesen"), "read"),
+                (tr("Nach Text suchen"), "search"),
+            ];
+            let form = Form::new(
                 title,
                 tr("Öffnen"),
                 "inspectRepository",
@@ -88,11 +93,7 @@ impl Workspace {
             .select(
                 "query.operation",
                 tr("Aktion"),
-                settings::pick(&[
-                    (tr("Dateien auflisten"), "list"),
-                    (tr("Datei lesen"), "read"),
-                    (tr("Nach Text suchen"), "search"),
-                ]),
+                settings::pick(&actions),
                 &json!("list"),
             )
             .field(
@@ -101,18 +102,34 @@ impl Workspace {
                 "blank",
                 "",
             )
-            .field("query.query", tr("Suchtext für die Textsuche"), "blank", "")
-            .show(move |d| {
+            .field("query.query", tr("Suchtext"), "blank", "");
+            let operation: web_sys::HtmlSelectElement = form.control("query.operation");
+            let path: web_sys::HtmlInputElement = form.control("query.path");
+            let search: web_sys::HtmlInputElement = form.control("query.query");
+            let update = move |picker: &web_sys::HtmlSelectElement| {
+                let action = actions[picker.selected_index() as usize].1;
+                path.set_required(action == "read");
+                search.set_required(action == "search");
+                search.set_disabled(action != "search");
+                search
+                    .parent_element()
+                    .unwrap()
+                    .unchecked_into::<web_sys::HtmlElement>()
+                    .set_hidden(action != "search");
+            };
+            update(&operation);
+            let change = Closure::<dyn Fn(web_sys::Event)>::new(move |e: web_sys::Event| {
+                update(&e.target().unwrap().unchecked_into());
+            });
+            operation.set_onchange(Some(change.into_js_value().unchecked_ref()));
+            form.show(move |d| {
                 let content = text(&d["inspectRepository"], "content");
-                let mut form = Form::new(title, tr("Schließen"), "", json!({}));
+                let form = Form::new(title, tr("Schließen"), "", json!({}));
                 if content.is_empty() {
-                    form = form.note(tr("Keine Ergebnisse."))
+                    form.note(tr("Keine Ergebnisse.")).save()
                 } else {
-                    form = form.multiline("content", tr("Inhalt"), content);
-                    let field: web_sys::HtmlTextAreaElement = form.control("content");
-                    field.set_read_only(true);
+                    form.preview("pre").set_text_content(Some(content))
                 }
-                form.save()
             });
         });
     }

@@ -57,7 +57,7 @@
   "share_search": ["Dateifreigabe durchsuchen", "Search file share"],
   "share_read": ["Datei aus Freigabe lesen", "Read shared file"],
   "share_download": ["Originaldatei aus Freigabe herunterladen", "Download original from file share"],
-  "repository": ["Git-Quelle lesen", "Read repository"],
+  "repository": ["Git-Quelle", "Git repository"],
   "humanize_text": ["Text umformulieren", "Rewrite text"],
   "run_hosted_model": ["Gehostetes Modell ausführen", "Run a hosted model"],
   "github": ["GitHub-Anfrage", "GitHub request"],

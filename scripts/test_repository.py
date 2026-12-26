@@ -215,7 +215,12 @@ esac
             with self.assertRaises(ValueError):
                 publish()
             self.api("setConversationRepository",id=chat,url=url,writable=True)
-            branch=publish()["branch"]
+            if os.environ.get("ZENTRALE_TEST_BROWSER"):
+                branch = change["branch"]
+                subprocess.run(["node", "frontend/scripts/repository.mjs", self.base, chat, branch],
+                               check=True, timeout=90)
+            else:
+                branch=publish()["branch"]
             self.assertEqual(branch,change["branch"])
             def show(revision):
                 return subprocess.check_output(["git","show",revision+":README.md"],cwd=repo)

@@ -590,7 +590,12 @@ impl Form {
         let login =
             embedded || window().document().unwrap().body().unwrap().class_name() == "login";
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
-        dismiss.set_hidden(login);
+        dismiss.set_hidden(
+            login
+                || (self.query.is_empty()
+                    && self.action == label("Schließen")
+                    && self.dismiss.is_none()),
+        );
         let on_dismiss = self.dismiss.take();
         let cancel = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
