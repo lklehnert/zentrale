@@ -83,7 +83,10 @@ can select released models and adjust reasoning per conversation. Use
 `ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
 Use `/ssh` to display the active chat's public SSH key. Attach sources with
 `/add-repo`, inspect them with `/repo` and review proposals with `/diff`.
-`/machine` selects a machine or pool for snapshot queries. Generated text
+Use `/machine` to run Goose over SSH on a trusted machine or pool member.
+You can also keep Goose local and offload only Git queries.
+[Install the worker](docs/rust.md#remote-goose) before selecting remote
+execution. Generated text
 files become available for download as soon as the tool completes. Admins
 can select a released model for the Humanizer or private chats in Settings.
 Private chats also require a working VPN and disabled swap.

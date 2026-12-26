@@ -15,9 +15,6 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
         v = json!({"id":id,"port":22,"sandbox":"auto"});
     }
     v["ownerId"] = json!(owner);
-    if text(&v, "workspaceRoot").is_empty() {
-        v["workspaceRoot"] = json!("~/.local/share/zentrale/projects")
-    }
     let title = if new {
         tr("Neue Fernmaschine")
     } else {
@@ -40,24 +37,29 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
         form = form.page(tr("Wie meldet sich die Zentrale an?"))
     }
     keys::selector(&mut form, data, &v, "machine", Some(!owner.is_empty()));
-    form = jumps(form, data, &v);
-    if new {
-        form = form.page(tr("Wie sollen Agenten hier arbeiten?"))
+    let page = form.controls.clone();
+    let route = append(&page, "details", "");
+    append(&route, "summary", tr("SSH-Route"));
+    if v["jumpHostOnly"] == true || !rows(&v, "jumps").is_empty() {
+        route.set_attribute("open", "").unwrap();
     }
+    form.controls = route;
+    form = jumps(form, data, &v);
     form = form.check(
         "input.jumpHostOnly",
         tr("Nur als Jump-Host verwenden"),
         v["jumpHostOnly"] == true,
     );
-    let jump: HtmlInputElement = form.control("input.jumpHostOnly");
-    let environment = append(&form.controls, "div", "");
-    let page = form.controls.clone();
-    form.controls = environment.clone();
+    let advanced = append(&page, "details", "");
+    advanced.set_class_name("machine-vm");
+    append(&advanced, "summary", tr("VM-Einstellungen"));
+    form.controls = advanced;
     form = form
+        .note(tr("Diese Einstellungen bleiben gespeichert. Goose nutzt derzeit ein temporäres Profil auf dem SSH-Ziel und startet keine VM."))
         .field(
             "input.workspaceRoot",
-            tr("Persistentes Projektverzeichnis"),
-            "text",
+            tr("Arbeitsverzeichnis (optional)"),
+            "blank",
             text(&v, "workspaceRoot"),
         )
         .select(
@@ -71,9 +73,6 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
             ]),
             &v["sandbox"],
         )
-        .note(tr(
-            "Automatisch erfordert eine VM. Fehlen die Voraussetzungen, stoppt die Ausführung.",
-        ))
         .check(
             "input.singleUser",
             tr("Nur als alleiniger Benutzer"),
@@ -84,34 +83,19 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
             tr("Container-Runtime freigeben"),
             v["containers"] == true,
         );
-    let root: HtmlInputElement = form.control("input.workspaceRoot");
-    let toggle = move || {
-        let only = element("jump-only")
-            .unchecked_into::<HtmlInputElement>()
-            .checked();
-        root.set_required(!only);
-        environment
-            .toggle_attribute_with_force("hidden", only)
-            .unwrap();
-    };
-    jump.set_id("jump-only");
-    toggle();
-    jump.set_onchange(Some(
-        Closure::<dyn Fn()>::new(toggle)
-            .into_js_value()
-            .unchecked_ref(),
-    ));
-    if new {
-        let advanced = append(&form.controls, "details", "");
-        let summary = append(&advanced, "summary", tr("Erweiterte Einstellungen"));
-        summary.set_attribute("role", "button").unwrap();
-        form.controls = advanced;
-    }
-    form=form.list("input.gpuDevices",tr("GPU-PCI-Geräte"),&v["gpuDevices"])
-        .note(tr("Die Eigenschaft GPU aktiviert die automatische Erkennung. Explizite PCI-Adressen erfordern VFIO und Gasttreiber."))
-        .list("input.properties",tr("Eigenschaften (kommagetrennt)"),&v["properties"])
-        .field("input.microVMCommand",tr("Eigener MicroVM-Runner (optional)"),"blank",text(&v,"microVMCommand"))
-        .note(tr("Leer lassen für den integrierten QEMU/KVM-Runner."))
+    form = form
+        .list("input.gpuDevices", tr("GPU-PCI-Geräte"), &v["gpuDevices"])
+        .list(
+            "input.properties",
+            tr("Eigenschaften (kommagetrennt)"),
+            &v["properties"],
+        )
+        .field(
+            "input.microVMCommand",
+            tr("Eigener MicroVM-Runner (optional)"),
+            "blank",
+            text(&v, "microVMCommand"),
+        )
         .prepare(prepare);
     form.controls = page;
     if new { form.guided() } else { form.save() }
@@ -135,7 +119,7 @@ fn prepare(args: &mut Value) -> Result<(), String> {
 fn jumps(form: Form, data: &Value, machine: &Value) -> Form {
     let choices: Vec<_> = rows(data, "machines")
         .iter()
-        .filter(|m| m["id"] != machine["id"])
+        .filter(|m| m["id"] != machine["id"] && rows(m, "jumps").is_empty())
         .map(|m| (text(m, "id").to_owned(), text(m, "name").to_owned()))
         .collect();
     if choices.is_empty() && rows(machine, "jumps").is_empty() {

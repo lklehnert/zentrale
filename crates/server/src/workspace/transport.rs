@@ -149,7 +149,7 @@ impl Scratch {
     }
     // Require an explicit entry for this host and port before opening a socket.
     // OpenSSH itself checks the signature and negotiated key against this file.
-    fn pins(host: &Host, db: &Connection, owner: &str) -> Result<String> {
+    pub(super) fn pins(host: &Host, db: &Connection, owner: &str) -> Result<String> {
         let alias = host.alias();
         let mut known = String::new();
         if let Some(path) = env::var_os("ZENTRALE_KNOWN_HOSTS") {
@@ -200,6 +200,8 @@ ClearAllForwardings yes
 StrictHostKeyChecking yes
 GlobalKnownHostsFile /dev/null
 ConnectTimeout 8
+ServerAliveInterval 15
+ServerAliveCountMax 2
 UpdateHostKeys no
 UserKnownHostsFile {dir}/known_hosts
 "#
@@ -238,7 +240,23 @@ UserKnownHostsFile {dir}/known_hosts
     }
 }
 
-struct Group(Child);
+pub(crate) struct Group(pub Child, Option<Scratch>);
+impl Group {
+    pub fn start(mut cmd: Command, dir: Option<Scratch>, why: &'static str) -> Result<Self> {
+        let child = cmd
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| why)?;
+        Ok(Self(child, dir))
+    }
+    pub fn authenticated(&mut self) {
+        self.1.take();
+    }
+}
 impl Drop for Group {
     fn drop(&mut self) {
         if let Some(pid) = self.0.id() {
@@ -258,11 +276,6 @@ pub async fn run(
     why: &'static str,
 ) -> Result<Vec<u8>> {
     let work = async {
-        cmd.process_group(0)
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
         // SAFETY: only the async-signal-safe setrlimit syscall runs after fork.
         unsafe {
             cmd.pre_exec(|| {
@@ -276,7 +289,7 @@ pub async fn run(
                 Ok(())
             });
         }
-        let mut child = Group(cmd.spawn().map_err(|_| why)?);
+        let mut child = Group::start(cmd, None, why)?;
         let mut stdin = child.0.stdin.take().ok_or(Error::Internal)?;
         let mut stdout = child
             .0

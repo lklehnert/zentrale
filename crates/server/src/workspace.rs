@@ -4,10 +4,12 @@ use super::*;
 mod changes;
 mod transport;
 use std::collections::BTreeMap;
+pub(crate) use transport::Group;
 use transport::{Host, Scratch, quote, run};
 use zentrale_engine::access::git_path;
 
 pub const TOOL: &str = "repository";
+pub const VPN_REMOTE: &str = "Für VPN-Chats unter /machine zuerst den Zentrale-Server wählen.";
 const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";
@@ -95,12 +97,18 @@ pub struct Grant {
     urls: Vec<String>,
     writable: Vec<bool>,
     machine: Option<Machine>,
+    worker_pins: Option<Vec<String>>,
 }
 impl Grant {
     pub fn resolve(db: &Connection, a: &Value) -> Result<Option<Self>> {
-        let Some(sources) = a["repositories"].as_array().filter(|v| !v.is_empty()) else {
+        let sources = a["repositories"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let remote_agent = a["remoteGoose"] == true;
+        if sources.is_empty() && !remote_agent {
             return Ok(None);
-        };
+        }
         let owner = text(a, "chatOwnerId");
         let agent = text(a, "id");
         if !config::valid_id(agent) || lifecycle::imported(a) {
@@ -108,6 +116,9 @@ impl Grant {
         }
         // The inference tunnel is not a general-purpose Git route.
         if a["requireVpn"] == true {
+            if remote_agent {
+                return Err(VPN_REMOTE.into());
+            }
             return Ok(None);
         }
         let target = text(a, "preferredTarget");
@@ -122,7 +133,23 @@ impl Grant {
                 .map_err(|_| Error::Internal)?;
             Some(machine(db, &peers[slot as usize % peers.len()])?)
         };
+        // Keep the complete route bound to the turn. Removing a trust
+        // entry, including one on a jump host, interrupts the worker.
+        let worker_pins = if remote_agent {
+            let peer = machine.as_ref().ok_or(UNAVAILABLE)?;
+            let pins = peer
+                .hops
+                .iter()
+                .map(|(h, _)| h)
+                .chain([&peer.host])
+                .map(|host| Scratch::pins(host, db, &peer.owner))
+                .collect::<Result<Vec<_>>>()?;
+            Some(pins)
+        } else {
+            None
+        };
         Ok(Some(Self {
+            worker_pins,
             agent: agent.into(),
             owner: owner.into(),
             machine,
@@ -131,7 +158,20 @@ impl Grant {
         }))
     }
 
+    pub fn worker(&self, app: &App) -> Result<Option<Group>> {
+        if self.worker_pins.is_none() {
+            return Ok(None);
+        }
+        let peer = self.machine.as_ref().ok_or(UNAVAILABLE)?;
+        let (dir, mut command) = peer.connect(app, Some(self))?;
+        command.arg("exec /opt/zentrale/worker/zentrale -goose-worker-v1");
+        Group::start(command, Some(dir), UNAVAILABLE).map(Some)
+    }
+
     pub fn declare(&self, tools: &mut Value) {
+        if self.urls.is_empty() {
+            return;
+        }
         let names: Vec<_> = self
             .urls
             .iter()
@@ -359,10 +399,17 @@ fn peer(v: &Value) -> Result<(Host, u64)> {
 }
 
 impl Machine {
-    async fn remote(&self, app: &App, command: &str, input: &[u8]) -> Result<Vec<u8>> {
+    fn connect(
+        &self,
+        app: &App,
+        grant: Option<&Grant>,
+    ) -> Result<(Scratch, tokio::process::Command)> {
         let dir = Scratch::new()?;
         let ssh = {
             let mut store = app.store()?;
+            if let Some(grant) = grant {
+                grant.check(&store.db)?;
+            }
             dir.write(
                 "identity",
                 &identity::machine_key(&mut store, &self.owner, self.key)?,
@@ -376,21 +423,30 @@ impl Machine {
             dir.ssh(&self.host, &store.db, &self.owner, &self.hops)?
         };
         let mut cmd = dir.command(&ssh[0]);
-        cmd.args(&ssh[1..])
-            .arg("--")
-            .arg("destination")
-            .arg(command);
+        cmd.args(&ssh[1..]).args(["--", "destination"]);
+        Ok((dir, cmd))
+    }
+    async fn remote(&self, app: &App, command: &str, input: &[u8]) -> Result<Vec<u8>> {
+        let (_dir, mut cmd) = self.connect(app, None)?;
+        cmd.arg(command);
         run(cmd, input, MAX_OUTPUT, UNAVAILABLE).await
     }
 }
 pub async fn probe(app: &App, peer: &Value) -> Value {
-    let result = async {
-        let target = machine(&app.store()?.db, peer)?;
-        target
+    let target = app.store().and_then(|store| machine(&store.db, peer)).ok();
+    let mut connected = false;
+    let mut goose = false;
+    if let Some(target) = target {
+        connected = target
             .remote(app, "PATH=/usr/bin:/bin git --version", &[])
             .await
+            .is_ok_and(|r| r.starts_with(b"git version "));
+        if connected && peer["jumpHostOnly"] != true {
+            goose = target
+                .remote(app, "exec /opt/zentrale/worker/zentrale -check-goose", &[])
+                .await
+                .is_ok_and(|r| r == b"Goose and MCP ready\n");
+        }
     }
-    .await;
-    let ok = result.is_ok_and(|r| r.starts_with(b"git version "));
-    json!({"connected":ok,"name":peer["name"],"machineId":peer["id"],"error":if ok{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}})
+    json!({"connected":connected,"goose":goose,"jumpHostOnly":peer["jumpHostOnly"],"name":peer["name"],"machineId":peer["id"],"error":if connected{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}})
 }

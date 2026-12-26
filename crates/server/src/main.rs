@@ -525,6 +525,17 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
 
 #[tokio::main]
 async fn main() -> database::Result<()> {
+    if env::args().skip(1).eq(["-goose-worker-v1"]) {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        tokio::select! {
+            result = goose::serve() => result.map_err(|e| e.message())?,
+            _ = terminate.recv() => (),
+            _ = hangup.recv() => (),
+        }
+        return Ok(());
+    }
     if env::args().skip(1).eq(["-check-goose"]) {
         goose::check().await.map_err(|e| e.message())?;
         println!("Goose and MCP ready");

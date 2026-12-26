@@ -478,11 +478,22 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
-    let mut agent = goose::Agent::start(&request.body).await?;
+    let worker = request
+        .workspace
+        .as_ref()
+        .map(|grant| grant.worker(app))
+        .transpose()?
+        .flatten();
+    let mut agent = goose::Session::start(worker, &request.body).await?;
     let mut used = std::collections::HashSet::new();
     let mut trees = std::collections::BTreeMap::new();
     loop {
-        let Some(step) = retry(app, &mut request, "chat", &mut notify, &mut record).await? else {
+        let next = tokio::select! {
+            biased;
+            error = agent.closed() => return Err(error),
+            result = retry(app, &mut request, "chat", &mut notify, &mut record) => result?,
+        };
+        let Some(step) = next else {
             return Ok(None);
         };
         let call = match step {
@@ -499,7 +510,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !used.insert(f.id.clone()) {
             return Err("Das Modell hat eine Werkzeugkennung wiederverwendet.".into());
         }
-        let invocation = agent.dispatch(&f).await?;
+        agent.dispatch(&f).await?;
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
@@ -573,9 +584,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
-        agent
-            .resume(invocation, output, f, &mut request.body)
-            .await?;
+        agent.resume(output, f, &mut request.body).await?;
         // Bound all tool loops, including when a provider repeats a valid call.
         if used.len() == zentrale_worker::goose::TOOL_LIMIT {
             let body = request.body.as_object_mut().unwrap();

@@ -344,8 +344,12 @@ impl Workspace {
         };
         let id = agent.id.clone();
         forms::load("placement", json!({"id":id}), move |data| {
-            let mut options = vec![(tr("Serverstandard").into(), json!(""))];
-            options.extend(settings::targets(&data));
+            let current = &data["agent"];
+            let mut options = vec![(tr("Zentrale-Server").into(), json!(""))];
+            let vpn = current["requireVpn"] == true;
+            if !vpn {
+                options.extend(settings::targets(&data));
+            }
             let mut form = Form::new(
                 tr("Ausführungsort"),
                 tr("Speichern"),
@@ -353,18 +357,56 @@ impl Workspace {
                 json!({"id":id}),
             );
             if options.len() == 1 {
-                form = form.note(tr("Für dein Konto ist keine weitere Maschine verfügbar."));
+                form = form.note(if vpn {
+                    tr("Mit VPN läuft Goose auf dem Zentrale-Server.")
+                } else {
+                    tr("Für dein Konto ist keine weitere Maschine verfügbar.")
+                });
             }
-            form.select(
+            let form = form.select(
                 "target",
-                tr("Bevorzugtes Ziel"),
+                tr("Maschine oder Pool"),
                 options,
-                &data["agent"]["preferredTarget"],
-            )
-            .note(tr(
-                "Bei Git-Abfragen erhält die ausgewählte Maschine eine Kopie des aktuellen Dateistands. Die SSH-Schlüssel bleiben auf dem Server.",
-            ))
-            .save();
+                &current["preferredTarget"],
+            );
+            form.control::<web_sys::HtmlSelectElement>("target")
+                .set_id("agent-target");
+            let form = form.check(
+                "remoteGoose",
+                tr("Goose auf dieser Maschine ausführen"),
+                current["remoteGoose"] == true
+                    || forms::text(current, "preferredTarget").is_empty(),
+            );
+            form.control::<web_sys::HtmlInputElement>("remoteGoose")
+                .set_id("remote-agent");
+            forms::append(&form.controls, "p", "").set_id("agent-target-note");
+            let update = || {
+                let remote = forms::element("agent-target")
+                    .unchecked_into::<web_sys::HtmlSelectElement>()
+                    .selected_index()
+                    > 0;
+                let toggle =
+                    forms::element("remote-agent").unchecked_into::<web_sys::HtmlInputElement>();
+                let note = forms::element("agent-target-note");
+                toggle.set_disabled(!remote);
+                toggle
+                    .parent_element()
+                    .unwrap()
+                    .unchecked_into::<web_sys::HtmlElement>()
+                    .set_hidden(!remote);
+                note.set_text_content(Some(if !remote {""} else if toggle.checked() {
+                    tr("Die Maschine erhält die aktuelle Nachricht, Werkzeugaufrufe und Antworten. Bei Git-Abfragen erhält sie auch den Dateistand. Zugangsschlüssel bleiben auf dem Server.")
+                } else {
+                    tr("Nur Git-Abfragen laufen auf der Maschine. Sie erhält dafür den aktuellen Dateistand.")
+                }));
+            };
+            update();
+            let change = Closure::<dyn Fn()>::new(update).into_js_value();
+            for field in ["target", "remoteGoose"] {
+                form.control::<web_sys::HtmlElement>(field)
+                    .set_onchange(Some(change.unchecked_ref()));
+            }
+            form.save();
         });
     }
 

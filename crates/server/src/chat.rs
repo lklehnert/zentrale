@@ -194,7 +194,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
                 "agentRemovalBusy" => json!({query:lifecycle::busy(db,id)?}),
                 "placement" => {
                     let a = editable(db, caller, id)?;
-                    json!({"agent":project(&a,"preferredTarget"),"targets":targets::choices(db,user,false)?})
+                    json!({"agent":project(&a,"preferredTarget remoteGoose requireVpn"),"targets":targets::choices(db,user,false)?})
                 }
                 _ => json!({"agent":project(&editable(db,caller,id)?,"repositories")}),
             }
@@ -435,6 +435,11 @@ pub fn write(
                             &mut a,
                             args["target"].as_str().ok_or("Unbekanntes Ziel")?,
                         )?;
+                        let remote = !get("target").is_empty() && args["remoteGoose"] == true;
+                        if remote && a["requireVpn"] == true {
+                            return Err(workspace::VPN_REMOTE.into());
+                        }
+                        a["remoteGoose"] = remote.into();
                     } else {
                         if args["remove"] != true {
                             workspace::validate_url(get("url").trim())?;
@@ -460,6 +465,9 @@ pub fn write(
                 "setConversationVPN" => {
                     if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
+                    }
+                    if args["required"] == true && a["remoteGoose"] == true {
+                        return Err(workspace::VPN_REMOTE.into());
                     }
                     a["requireVpn"] = args["required"]
                         .as_bool()

@@ -1,7 +1,9 @@
 //! Goose runs the agent loop. Only Zentrale has provider credentials, raw
 //! history, network policy and tool grants. One process and bridge per turn.
 use super::*;
+mod session;
 use axum::{Router, body::Bytes};
+pub use session::{Session, serve};
 use std::process::Stdio;
 use tokio::{
     net::TcpListener,
@@ -88,7 +90,7 @@ async fn tools(State(b): State<Arc<Bridge>>, headers: HeaderMap, raw: Bytes) -> 
     }
 }
 
-pub struct Agent {
+struct Agent {
     child: Child,
     _profile: Profile,
     server: tokio::task::JoinHandle<()>,
@@ -104,7 +106,7 @@ impl Drop for Agent {
 }
 
 impl Agent {
-    pub async fn start(body: &Value) -> Result<Self> {
+    async fn start(tools_list: &Value, prompt: &str) -> Result<Self> {
         use tokio::io::AsyncWriteExt;
         let token = id()?;
         let profile = Profile::new(&id()?)
@@ -113,7 +115,7 @@ impl Agent {
             .await
             .map_err(|_| FAILED)?;
         let port = listener.local_addr().map_err(|_| FAILED)?.port();
-        let catalog: Vec<_> = body["tools"]
+        let catalog: Vec<_> = tools_list
             .as_array()
             .into_iter()
             .flatten()
@@ -160,14 +162,6 @@ impl Agent {
             model: None,
         };
         // Prefix input so a user slash command can never become a CLI directive.
-        let prompt = body["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .rev()
-            .find(|m| m["role"] == "user")
-            .and_then(|m| m["content"].as_str())
-            .unwrap_or("");
         let mut stdin = agent.child.stdin.take().ok_or(FAILED)?;
         stdin.write_all(b"Zentrale\n").await.map_err(|_| FAILED)?;
         stdin
@@ -247,13 +241,7 @@ impl Agent {
         })
     }
 
-    pub async fn resume(
-        &mut self,
-        invocation: Invocation,
-        output: Value,
-        f: Function,
-        body: &mut Value,
-    ) -> Result<()> {
+    async fn resume(&mut self, invocation: Invocation) -> Result<()> {
         // A receipt keeps the result in Zentrale. Goose can spool large
         // responses to a file or append turn metadata after a tool message.
         let receipt = json!({"completed":invocation.key}).to_string();
@@ -275,18 +263,12 @@ impl Agent {
         if !acknowledged {
             return Err(INVALID.into());
         }
-        let messages = body["messages"].as_array_mut().ok_or(Error::Internal)?;
-        messages.push(
-            json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
-            "function":{"name":f.name,"arguments":f.arguments}}]}),
-        );
-        messages.push(json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}));
         self.model = Some((next, reply));
         Ok(())
     }
 }
 
-pub struct Invocation {
+struct Invocation {
     key: String,
     rpc: String,
     reply: Reply,
@@ -298,14 +280,14 @@ pub async fn check() -> Result<()> {
     use zentrale_worker::goose::TOOL_LIMIT;
     let mut body =
         json!({"tools":tools::declarations(true),"messages":[{"role":"user","content":"Test"}]});
-    let mut agent = Agent::start(&body).await?;
+    let mut agent = Session::start(None, &body).await?;
     for index in 0..TOOL_LIMIT {
         let function = Function {
             id: format!("probe-{index}"),
             name: "humanize_text".into(),
             arguments: json!({"texts":[format!("sample-{index}")],"network":true}).to_string(),
         };
-        let invocation = agent.dispatch(&function).await?;
+        agent.dispatch(&function).await?;
         // Cross Goose's large-result threshold on the last tool round.
         let text = if index + 1 == TOOL_LIMIT {
             "example ".repeat(26000)
@@ -314,9 +296,7 @@ pub async fn check() -> Result<()> {
         };
         let output = json!({"texts":[text]});
         let expected = output.to_string();
-        agent
-            .resume(invocation, output, function, &mut body)
-            .await?;
+        agent.resume(output, function, &mut body).await?;
         if body["messages"][2 * index + 2]["content"] != expected {
             return Err(INVALID.into());
         }

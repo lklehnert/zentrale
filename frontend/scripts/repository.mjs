@@ -29,9 +29,27 @@ try {
   await page.goto("/#/chats/" + chat);
   const draft = page.locator("#draft");
   const command = async (value) => {
+    await expect(page.locator("#panel")).toBeHidden();
     await draft.fill(value);
     await draft.press("Enter");
   };
+  await command("/machine");
+  const target = page.locator('[name="target"]');
+  const remote = page.locator('[name="remoteGoose"]');
+  await expect(target.locator("option:checked")).toHaveText("Pool · Pool");
+  await expect(remote).toBeChecked();
+  await target.selectOption({ index: 0 });
+  await expect(remote).toBeHidden();
+  await target.selectOption({ label: "Pool · Pool" });
+  await remote.uncheck();
+  await expect(page.locator("#controls")).toContainText("Nur Git-Abfragen");
+  await page.locator("#apply").click();
+  await command("/machine");
+  await expect(remote).not.toBeChecked();
+  await remote.check();
+  await expect(page.locator("#controls")).toContainText("aktuelle Nachricht");
+  await page.locator("#apply").click();
+  await expect(remote).toBeHidden();
   await command("/repo");
   const operation = page.locator('[name="query.operation"]');
   const search = page.locator('[name="query.query"]');

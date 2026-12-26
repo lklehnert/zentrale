@@ -171,8 +171,15 @@ fn result(id: String, owner: String, check: &Value) {
     } else {
         tr("Keine SSH-Verbindung")
     };
-    Form::new(title, tr("Schließen"), "", json!({}))
-        .note(text(check, "error"))
+    let mut form = Form::new(title, tr("Schließen"), "", json!({}));
+    if check["connected"] == true && check["jumpHostOnly"] != true {
+        form = form.note(if check["goose"] == true {
+            tr("Goose und Git sind einsatzbereit.")
+        } else {
+            tr("Git ist verfügbar. Für Goose die Worker-Installation und Linux-Isolation prüfen.")
+        });
+    }
+    form.note(text(check, "error"))
         .note(text(sandbox, "mode"))
         .note(text(sandbox, "level"))
         .note(text(sandbox, "error"))

@@ -240,7 +240,7 @@ the connection. Each hop uses its own key and pinned host identity.
 This requires a trusted account
 with Git and a POSIX shell. The temporary bare repository is removed on
 shell exit. A hard machine crash can leave files in its temporary directory.
-Keys stay local. The machine runs fixed Git queries only.
+SSH keys stay local. The Git tool runs only fixed queries.
 
 The model can propose a unified text diff. Zentrale verifies it against
 a temporary Git index and keeps the resulting patch with the activity.
@@ -248,6 +248,49 @@ The owner can use `/diff` to review it. Publishing requires an SSH source
 with write access, an unchanged base commit, and a commit message. Zentrale
 recreates the reviewed tree and pushes to a new `zentrale/` branch with a
 lease requiring that the branch does not exist.
+
+## Remote Goose
+
+A regular conversation can run Goose on a trusted Linux SSH host. Use
+`/machine` to choose the host or pool and enable **Goose auf dieser Maschine
+ausführen**. The switch is initially selected for a new remote target.
+Existing Git-only selections stay Git-only until explicitly changed. The
+Zentrale server remains the default. VPN-required chats, private chats
+and side questions keep Goose local.
+
+The SSH account needs the same Landlock and tmpfs support as the server,
+Git, a POSIX shell and the system CA bundle. Use a dedicated account on a
+trusted host. The remote administrator can see the current text prompt,
+tool schemas, tool arguments and final answer. File attachments, memories,
+raw tool results and previous messages are not forwarded as separate data.
+The model can include information from them in a tool call or answer.
+Provider credentials, access checks and billing stay on the server.
+
+Install the matching Linux binaries for the **target architecture** from
+the same release. The service binary in the image requires compatible glibc.
+For example, to prepare a directory from a running trial container:
+
+```sh
+mkdir -p worker
+container=$(docker compose ps -q zentrale)
+docker cp "$container:/usr/local/bin/zentrale" worker/zentrale
+docker cp "$container:/opt/zentrale/worker/goose" worker/goose
+docker cp "$container:/usr/share/doc/goose/LICENSE" worker/goose.LICENSE
+```
+
+Install these files under `/opt/zentrale/worker/` on each selected host.
+Make the programs executable and keep them read-only for the SSH account.
+Run `/opt/zentrale/worker/zentrale -check-goose` as that account, or use
+**Verbindung testen** in machine settings. The check uses synthetic calls.
+
+SSH starts one `zentrale -goose-worker-v1` per turn. Its standard streams
+carry bounded requests and acknowledgements. It requires no additional
+daemon, listening port on the network, SSH forwarding on the destination
+or copy of the database. If the selected worker cannot start, the input
+is blocked before the provider is called. Restore the worker or select a
+different target and resume. Revoking a grant or SSH host key interrupts
+the active session. When the SSH channel closes, the worker discards its
+temporary profile. This mode does not start a VM or run arbitrary commands.
 
 ## Coverage
 

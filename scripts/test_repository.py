@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shlex
+import signal
 import socket
 import subprocess
 import tempfile
@@ -41,7 +43,14 @@ class Model(http.server.BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(request)
         msg = request["messages"][-1]
-        if msg["role"] == "tool" and msg["tool_call_id"] == "call-1":
+        if msg.get("content") in ("Wait for revocation", "Worker interrupted"):
+            self.server.waiting.set()
+            self.server.release.wait(timeout=20)
+            self.server.ended.set()
+            return
+        if msg.get("content") == "Plain chat":
+            delta, reason = {"content": "Remote answer"}, "stop"
+        elif msg["role"] == "tool" and msg["tool_call_id"] == "call-1":
             query = dict(source=1, operation="propose", patch=(
                 "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
                 "@@ -1 +1 @@\n-only committed contents\n+proposed change\n"))
@@ -117,8 +126,10 @@ LogLevel ERROR
             daemon = stack.enter_context(process(ssh/"sshd", "-D", "-e", "-f", root/"sshd_config"))
             model = stack.enter_context(http.server.HTTPServer((HOST, 0), Model))
             model.requests = []
+            model.waiting, model.release, model.ended = (threading.Event() for _ in range(3))
             threading.Thread(target=model.serve_forever, daemon=True).start()
             stack.callback(model.shutdown)
+            stack.callback(model.release.set)
             address = f"{HOST}:{port()}"
             self.base = "http://" + address
             self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}),
@@ -175,7 +186,24 @@ esac
                            host=HOST, port=endpoint, keyId=key["id"], sandbox="auto", workspaceRoot="~/work")
             self.api("saveMachine", input=machine)
             self.assertFalse(self.api("testMachine", id="worker")["testMachine"]["connected"])
-            (root / "keys").write_text(git_key + "restrict " + key["publicKey"] + "\n")
+            # A forced SSH command stands in for the installed worker path.
+            worker = root / "machine"
+            binary = Path(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale")).resolve()
+            goose = Path(os.environ.get("ZENTRALE_GOOSE_BINARY", "/opt/zentrale/worker/goose")).resolve()
+            marker = root / "worker.pid"
+            worker.write_text(f"""#!/bin/sh
+export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
+case "$SSH_ORIGINAL_COMMAND" in
+"exec /opt/zentrale/worker/zentrale -check-goose") exec {shlex.quote(str(binary))} -check-goose ;;
+"exec /opt/zentrale/worker/zentrale -goose-worker-v1")
+  echo $$ > {marker}
+  test ! -f {root}/offline || exit 1
+  exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
+*) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
+esac
+""")
+            worker.chmod(0o700)
+            (root / "keys").write_text(git_key + f'restrict,command="{worker}" ' + key["publicKey"] + "\n")
             self.assertTrue(self.api("testMachine", id="worker")["testMachine"]["connected"])
             gateway = self.api("generateSSHKey", personal=True)["generateSSHKey"]
             self.api("saveMachine",input=dict(machine,id="gateway",jumpHostOnly=True,keyId=gateway["id"]))
@@ -188,13 +216,19 @@ esac
             with self.assertRaises(ValueError):
                 self.api("deleteResource",kind="machine",id="gateway")
             self.api("savePool", input=dict(ownerId="initial-admin", id="pool", name="Pool", memberIds=["worker"]))
-            self.assertTrue(self.api("testPool", id="pool")["testPool"]["machines"][0]["connected"])
+            checked = self.api("testPool", id="pool")["testPool"]["machines"][0]
+            self.assertTrue(checked["connected"])
+            self.assertTrue(checked["goose"])
             self.api("setConversationTarget", id=chat, target="pool:pool")
             result = inspect("read", path="README.md")
             self.assertEqual(result["content"], "only committed contents\n")
             self.assertTrue(result["remote"])
             self.assertIn("README.md", inspect("search", query="committed")["content"])
             self.assertEqual(inspect("search", query="'; echo injected; #")["content"], "")
+            self.assertFalse(marker.exists())
+            self.api("setConversationTarget", id=chat, target="pool:pool", remoteGoose=True)
+            with self.assertRaises(ValueError):
+                self.api("setConversationVPN", id=chat, required=True)
             self.api("submitInput", id="inspect", agentId=chat, mode="steer", text="Read README")
             for _ in range(120):
                 status = self.api("conversation",id=chat)["conversation"]["agent"]
@@ -203,6 +237,10 @@ esac
                     break
                 time.sleep(.1)
             self.assertEqual(len(model.requests), 3)
+            self.assertTrue(marker.exists())
+            def profiles():
+                return list(Path("/dev/shm").glob("zentrale-goose-" + marker.read_text().strip() + "-*"))
+            self.assertFalse(profiles())
             self.assertNotIn(str(repo), json.dumps(model.requests))
             self.assertIn("repository", [t["function"]["name"] for t in model.requests[0]["tools"]])
             self.assertIn("only committed contents", model.requests[1]["messages"][-1]["content"])
@@ -230,7 +268,59 @@ esac
                             "commit", "-qam", "changed"], cwd=repo, check=True)
             with self.assertRaisesRegex(ValueError,"Quelle hat sich"):
                 publish()
+            # Even without a repository the selected worker must run. A missing
+            # binary must block delivery before a billable model request.
+            plain = self.api("createConversation", requireVpn=True)["createConversation"]["id"]
+            placement = dict(id=plain, target="machine:worker", remoteGoose=True)
+            with self.assertRaises(ValueError):
+                self.api("setConversationTarget", **placement)
+            self.api("setConversationVPN", id=plain, required=False)
+            self.api("setConversationTarget", **placement)
+            self.assertTrue(self.api("placement", id=plain)["agent"]["remoteGoose"])
+            def wait_state(state):
+                for _ in range(150):
+                    agent = self.api("conversation", id=plain)["conversation"]["agent"]
+                    if agent["status"] == state:
+                        return
+                    time.sleep(.1)
+                self.fail((state, agent))
+            (root/"offline").touch()
+            self.api("submitInput", id="plain", agentId=plain, mode="steer", text="Plain chat")
+            wait_state("error")
+            self.assertEqual(len(model.requests), 3)
+            (root/"offline").unlink()
+            self.api("resumeInputs", agentId=plain)
+            wait_state("idle")
+            self.assertEqual(len(model.requests), 4)
+            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file"])
+            # Disconnect the test worker while the provider is deliberately
+            # silent. A pidfd targets only our own live fixture process.
+            self.api("submitInput", id="interrupt", agentId=plain, mode="steer", text="Worker interrupted")
+            self.assertTrue(model.waiting.wait(timeout=12))
+            fd = os.pidfd_open(int(marker.read_text()))
+            try:
+                self.assertEqual(len(profiles()), 1)
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            finally:
+                os.close(fd)
+            wait_state("error")
+            self.assertFalse(profiles())
+            model.release.set()
+            self.assertTrue(model.ended.wait(timeout=5))
+            model.waiting.clear()
+            model.release.clear()
+            self.api("submitInput", id="revoke", agentId=plain, mode="steer", text="Wait for revocation")
+            self.assertTrue(model.waiting.wait(timeout=12))
+            self.assertEqual(len(profiles()), 1)
             self.api("trustHostKey", personal=True, publicKey=line, trust="distrust")
+            wait_state("error")
+            model.release.set()
+            for _ in range(100):
+                if not profiles():
+                    break
+                time.sleep(.05)
+            self.assertFalse(profiles())
+            self.api("deleteConversation", id=plain, stop=True)
             with self.assertRaises(ValueError):
                 inspect("list")
             with self.assertRaises(ValueError):
