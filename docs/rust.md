@@ -127,6 +127,29 @@ records a blocked instruction so its owner can choose a different released
 model and resume without duplicating the user message. The browser test
 checks this with two models and two accounts.
 
+### Verified inference
+
+The exact HTTPS endpoints below select a single-use SDK worker in the image.
+No model text is sent via ordinary Chat Completions if verification fails.
+
+| Provider | Chat Completions address |
+| --- | --- |
+| RedPill | `https://api.redpill.ai/v1/chat/completions` |
+| NEAR AI | `https://cloud-api.near.ai/v1/chat/completions` |
+| Privatemode | `https://api.privatemode.ai/v1/chat/completions` |
+
+RedPill requires the pinned gateway, Phala and zero data retention. It
+streams authenticated text into a transient preview. A failed receipt
+withdraws the preview before retry. Only a successful final response can
+produce messages, usage or Goose tool calls. NEAR AI and Privatemode
+return complete responses. The SDK workers cannot use the WireGuard
+route. No ordinary HTTP adapter is available for Lebrel.
+
+The image includes Node for these vendor SDKs. To run from source, install
+the locked runtime dependencies with `npm ci --ignore-scripts --omit=dev`
+in `deploy/inference`, set `ZENTRALE_INFERENCE_DIR` to its absolute path
+and `ZENTRALE_NODE` to the absolute path of Node 26.
+
 ## Usage
 
 Use `/usage` for conversation totals. Administrators can filter the usage
@@ -330,7 +353,7 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, provider device login and TEE sessions, hosted GPU jobs, remote
+Private VMs, provider device login, Lebrel, hosted GPU jobs, remote
 Goose execution in VMs, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 

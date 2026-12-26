@@ -45,7 +45,7 @@ pub fn install(
         return Err("unbound imported models use the reserved provider ID".into());
     }
     if !runner.url.is_empty() {
-        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":"openai","authMode":"api",
+        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"authMode":"api",
             "defaultModel":runner.model,"nativeEndpoint":runner.destination()});
         tx.execute(
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",

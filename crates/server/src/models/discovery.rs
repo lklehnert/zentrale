@@ -9,6 +9,11 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 
 async fn fetch(e: &endpoint::Endpoint) -> Result<String> {
     let base = e.url.strip_suffix("/chat/completions").ok_or(FAILED)?;
+    let query = if e.kind() == "redpill" {
+        "?zdr=true"
+    } else {
+        ""
+    };
     let mut child = e
         .request(None)
         .map_err(|_| FAILED)?
@@ -18,7 +23,7 @@ async fn fetch(e: &endpoint::Endpoint) -> Result<String> {
             "--write-out",
             "\n%{http_code}",
             "--url",
-            &format!("{base}/models"),
+            &format!("{base}/models{query}"),
         ])
         .spawn()
         .map_err(|_| FAILED)?;
@@ -52,11 +57,7 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
     let raw = fetch(&endpoint).await?;
     let app = app.clone();
     blocking(move || {
-        let kind = if endpoint.url == "https://openrouter.ai/api/v1/chat/completions" {
-            "openrouter"
-        } else {
-            "openai"
-        };
+        let kind = endpoint.kind();
         let page = zentrale_engine::catalog::page(kind, "api", &endpoint.provider, &raw, false)
             .ok_or(FAILED)?;
         let mut page: Value = serde_json::from_str(&page).map_err(|_| FAILED)?;

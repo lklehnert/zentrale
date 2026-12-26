@@ -96,7 +96,7 @@ pub(super) fn server() {
 
 fn edit_server(config: &Value) {
     let title = tr("Modellserver");
-    let source = json!({"id":config["providerId"],"name":config["name"],"kind":"openai"});
+    let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
     let catalog = move || models::browse(&source);
     if config["locked"] == true {
         return Form::new(title, tr("Schließen"), "", json!({}))

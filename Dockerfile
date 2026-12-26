@@ -58,14 +58,23 @@ RUN sh /build-keygen.sh /ssh-keygen
 COPY crates/worker/install-goose.sh /install-goose.sh
 RUN sh /install-goose.sh /goose
 
+FROM node:26-bookworm-slim AS inference
+WORKDIR /opt/zentrale-inference
+COPY deploy/inference/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY deploy/inference/worker.mjs deploy/inference/clients*.mjs ./
+RUN node --test clients.test.mjs && rm clients.test.mjs
+
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git iproute2 libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* && install -d -o 10001 -g 10001 -m 0700 /data
 RUN printf 'zentrale:x:10001:10001:Zentrale:/data:/usr/sbin/nologin\n' >> /etc/passwd
 COPY --from=keygen /ssh-keygen /usr/bin/ssh-keygen
 COPY --from=keygen /ssh-keygen.client /usr/bin/ssh
 COPY --from=keygen /ssh-keygen.LICENCE /usr/share/doc/openssh/LICENCE
 WORKDIR /app
+COPY --from=inference /usr/local/bin/node /usr/local/bin/node
+COPY --from=inference /opt/zentrale-inference/ /opt/zentrale-inference/
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale
 COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer
 COPY --from=keygen /goose /opt/zentrale/worker/goose

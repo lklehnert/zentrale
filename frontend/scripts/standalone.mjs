@@ -241,6 +241,8 @@ async function start(managed = false) {
       stdio: ["ignore", "inherit", "inherit"],
       env: {
         PATH: process.env.PATH,
+        ZENTRALE_INFERENCE_DIR: work,
+        ZENTRALE_NODE: process.execPath,
         ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
         ZENTRALE_GOOSE_BINARY: process.env.ZENTRALE_GOOSE_BINARY,
         ...(!managed && {
@@ -1694,6 +1696,156 @@ try {
       )
       .toBe("assistant");
     expect(routes.at(-1)).toBe("first");
+    // The test SDK speaks the production pipe protocol, never the network.
+    async function fakeSdk() {
+      const fs = await import("node:fs");
+      const chunks = [];
+      for await (const chunk of process.stdin) chunks.push(chunk);
+      const { kind, apiKey, body } = JSON.parse(
+        Buffer.concat(chunks).toString(),
+      );
+      if (
+        apiKey !== "sdk-fixture" ||
+        kind !== "redpill" ||
+        body.stream !== true ||
+        process.argv.includes(apiKey) ||
+        Object.values(process.env).includes(apiKey)
+      )
+        throw Error();
+      const last = body.messages.at(-1);
+      const first = !fs.existsSync(new URL("attempt", import.meta.url));
+      fs.writeFileSync(new URL("attempt", import.meta.url), "1");
+      const content = first
+        ? "Verwerfen"
+        : last.role === "tool"
+          ? "Bestätigt"
+          : "";
+      if (content) {
+        process.stdout.write(JSON.stringify({ preview: content }) + "\n");
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+      const message = { role: "assistant", content };
+      if (last.role !== "tool")
+        message.tool_calls = [
+          {
+            id: "call-verified",
+            type: "function",
+            function: {
+              name: "deliver_file",
+              arguments: JSON.stringify({
+                name: first ? "Ungeprüft.txt" : "Geprüft.txt",
+                content: "Datei",
+              }),
+            },
+          },
+        ];
+      process.stdout.write(
+        JSON.stringify({
+          status: first ? 502 : 200,
+          result: {
+            choices: [
+              {
+                message,
+                finish_reason: message.tool_calls ? "tool_calls" : "stop",
+              },
+            ],
+          },
+        }),
+      );
+    }
+    writeFileSync(
+      join(work, "worker.mjs"),
+      "await (" + fakeSdk.toString() + ")()",
+    );
+    const sdkServer = {
+      create: true,
+      label: "Verified",
+      model: "fixture",
+      models: [],
+      key: "sdk-fixture",
+      url: "https://api.redpill.ai/v1/chat/completions",
+    };
+    for (const host of [
+      "api.redpill.ai.",
+      "API.REDPILL.AI:443",
+      "api.redpill.ai/other",
+      "attested.lebrel.ai",
+    ]) {
+      expect(
+        (
+          await call("saveModelServer", {
+            ...sdkServer,
+            url: sdkServer.url.replace("api.redpill.ai", host),
+          })
+        ).ok(),
+      ).toBe(false);
+    }
+    await api("saveModelServer", sdkServer);
+    const verified = await retrieve();
+    expect(verified.kind).toBe("redpill");
+    const selected = { ...model, providerId: verified.providerId };
+    await api("setModelPresetPolicy", {
+      revision: 2,
+      defaults: { main: model },
+      presets: [model, selected],
+    });
+    const sdkId = (await api("createConversation", { choice: selected }))
+      .createConversation.id;
+    const stateSdk = async () =>
+      (await api("conversation", { id: sdkId })).conversation;
+    const sdkPage = await context.newPage();
+    sdkPage.on("pageerror", (e) => errors.push(e.message));
+    sdkPage.on("websocket", (socket) =>
+      socket.on("framereceived", ({ payload }) =>
+        events.push(JSON.parse(payload)),
+      ),
+    );
+    events.length = 0;
+    await sdkPage.goto("/#/chats/" + sdkId);
+    await expect
+      .poll(
+        () =>
+          events.some((e) => e.result?.data?.conversation?.agent?.id === sdkId),
+        { timeout: 15000 },
+      )
+      .toBe(true);
+    const liveSdk = () =>
+      events
+        .filter((e) => e.type === "response")
+        .map((e) => JSON.parse(e.data))
+        .filter((f) => f.agentId === sdkId);
+    await api("submitInput", { ...send, agentId: sdkId, id: "sdk-check" });
+    await expect
+      .poll(() => liveSdk().some((f) => f.text === "Verwerfen"), {
+        timeout: 15000,
+      })
+      .toBe(true);
+    const rejected = liveSdk().find((f) => f.text === "Verwerfen");
+    await expect
+      .poll(() =>
+        liveSdk().some(
+          (f) =>
+            f.id === rejected.id && f.status === "cancelled" && f.text === "",
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(async () => (await stateSdk()).messages[0]?.content, {
+        timeout: 15000,
+      })
+      .toBe("Bestätigt");
+    const resultSdk = await stateSdk();
+    expect(
+      resultSdk.messages.flatMap((m) => m.attachments ?? []).map((a) => a.name),
+    ).toEqual(["Geprüft.txt"]);
+    expect(JSON.stringify(resultSdk)).not.toMatch(
+      /Verwerfen|Ungeprüft|sdk-fixture/,
+    );
+    expect(
+      liveSdk().some((f) => f.text === "Bestätigt" && f.status === "running"),
+    ).toBe(true);
+    await sdkPage.close();
+    await api("saveModelServer", { ...verified, disconnect: true });
     const moved = { ...profile, url: endpoint.replace("/v1/", "/v2/") };
     expect((await call("saveModelServer", moved)).ok()).toBe(false);
     await api("saveModelServer", { ...moved, removeKey: true });

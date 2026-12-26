@@ -274,7 +274,7 @@ fn search(source: &Value, project: &str, target: Value) {
 pub(super) fn trust(kind: &str) -> (&'static str, Tone) {
     use zentrale_engine::provider::{Transport, profile};
     if kind == "redpill" {
-        return (tr("TEE bis zum Gateway"), (0x74531b, 0xffdb92));
+        return (tr("TEE-Prüfung bis zum Gateway"), (0x74531b, 0xffdb92));
     }
     if profile(kind).is_some_and(|p| p.transport == Transport::Encrypted) {
         (tr("TEE-Prüfung erforderlich"), ACCENT)

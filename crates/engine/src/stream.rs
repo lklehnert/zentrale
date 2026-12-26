@@ -66,6 +66,26 @@ impl Stream {
         })
     }
 
+    /// Completed SDK messages omit the index used by streaming deltas.
+    /// Apply the same limits and single-call checks to both representations.
+    pub fn completed_function(choice: &mut Value) -> Option<Function> {
+        let mut stream = Self {
+            finish: text(&choice["finish_reason"]).to_owned(),
+            ..Default::default()
+        };
+        let message = choice.get_mut("message")?;
+        let [call] = message
+            .get_mut("tool_calls")?
+            .as_array_mut()?
+            .as_mut_slice()
+        else {
+            return None;
+        };
+        call.as_object_mut()?.entry("index").or_insert(0.into());
+        stream.chat_delta(message);
+        stream.take_function()
+    }
+
     fn chat_delta(&mut self, delta: &Value) {
         self.visible.chat(delta);
         self.invalid_function |= !delta["function_call"].is_null();

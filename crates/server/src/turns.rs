@@ -6,6 +6,8 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS, stream::Stream};
 
+mod verified;
+
 pub struct Runner {
     budget: budget::Budget,
     slots: Mutex<HashMap<String, watch::Sender<u64>>>,
@@ -21,6 +23,11 @@ impl Runner {
             .ok()
             .map(|ip| vpn::Route::new(&endpoint.url, &ip))
             .transpose()?;
+        if vpn.is_some() && endpoint.encrypted() {
+            return Err(
+                "The verified inference SDK cannot bind to the configured VPN route".into(),
+            );
+        }
         if private_model.len() > 256
             || private_model.chars().any(char::is_control)
             || (!private_model.is_empty() && vpn.is_none())
@@ -154,6 +161,10 @@ impl Completion {
     ) -> Self {
         let mut body = json!({"model":model,"stream":true,"messages":history,
             "stream_options":{"include_usage":true}});
+        if endpoint.encrypted() && endpoint.kind() != "redpill" {
+            body["stream"] = false.into();
+            body.as_object_mut().unwrap().remove("stream_options");
+        }
         if !matches!(level, "" | "default") {
             body["reasoning_effort"] = level.into();
         }
@@ -706,6 +717,16 @@ async fn stream(
     use std::io::Error;
     let bad = || Error::other("incomplete model response");
     let body = &request.body;
+    if request.endpoint.encrypted() {
+        let mut result = tokio::time::timeout(
+            Duration::from_secs(300),
+            verified::run(request, personal, preview),
+        )
+        .await
+        .map_err(|_| bad())??;
+        let function = Stream::completed_function(&mut result["choices"][0]);
+        return finish(request, purpose, &result, function);
+    }
     let mut cmd = request.endpoint.request(personal)?;
     if request.vpn {
         runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd);
@@ -749,29 +770,39 @@ async fn stream(
             tick = tokio::time::Instant::now();
         }
         if let Some(event) = event {
-            let reply = Protocol::Chat.reply(&event["result"]).map_err(|_| bad())?;
             if line.is_none() && !child.wait().await?.success() {
                 return Err(bad());
             }
-            let counters =
-                usage::counters(&request.endpoint.provider, &body["model"], purpose, &reply);
-            if reply["truncated"] == true {
-                return Ok((Step::Truncated, counters));
-            }
-            if reply["unexpectedToolCall"] == true {
-                let function = stream.take_function().ok_or_else(bad)?;
-                return tools::Call::parse(function, &body["tools"])
-                    .map(|call| (Step::Call(call), counters))
-                    .ok_or_else(bad);
-            }
-            let text = text(&reply, "text");
-            if text.trim().is_empty() {
-                return Err(bad());
-            }
-            return Ok((Step::Text(text.to_owned()), counters));
+            return finish(request, purpose, &event["result"], stream.take_function());
         }
         if line.is_none() {
             return Err(bad());
         }
     }
+}
+
+fn finish(
+    request: &Completion,
+    purpose: &str,
+    result: &Value,
+    function: Option<zentrale_engine::stream::Function>,
+) -> std::io::Result<(Step, Value)> {
+    let bad = || std::io::Error::other("invalid model response");
+    let reply = Protocol::Chat.reply(result).map_err(|_| bad())?;
+    let body = &request.body;
+    let counters = usage::counters(&request.endpoint.provider, &body["model"], purpose, &reply);
+    if reply["truncated"] == true {
+        return Ok((Step::Truncated, counters));
+    }
+    if reply["unexpectedToolCall"] == true {
+        let function = function.ok_or_else(bad)?;
+        return tools::Call::parse(function, &body["tools"])
+            .map(|call| (Step::Call(call), counters))
+            .ok_or_else(bad);
+    }
+    let text = text(&reply, "text");
+    if text.len() > 1_000_000 || text.trim().is_empty() {
+        return Err(bad());
+    }
+    Ok((Step::Text(text.to_owned()), counters))
 }

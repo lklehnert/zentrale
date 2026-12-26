@@ -4,6 +4,13 @@
 !.dockerignore
 !crates/
 !crates/**
+!deploy/
+deploy/**
+!deploy/inference/
+deploy/inference/**
+!deploy/inference/package*.json
+!deploy/inference/clients*.mjs
+!deploy/inference/worker.mjs
 !Cargo.toml
 !Cargo.lock
 !frontend/
