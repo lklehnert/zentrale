@@ -470,7 +470,10 @@ impl Session {
         let mut inputs = files::Inputs::default();
         for (index, file) in &self.files {
             let item = &mut history[*index];
-            let mut parts = vec![json!({"type":"text","text":item["content"]})];
+            let mut parts = Vec::new();
+            if !text(item, "content").trim().is_empty() {
+                parts.push(json!({"type":"text","text":item["content"]}));
+            }
             inputs.append(&mut parts, file.clone());
             item["content"] = parts.into();
         }
@@ -773,6 +776,7 @@ mod tests {
         let mut side = Session::new("", "fixture", "", vec![], Network::Direct, false);
         let mut frame = json!({"type":"question","id":"a","text":"read","file":{"name":"test.txt","data":"YWJj"}});
         assert!(matches!(side.accept(frame.clone()), Ok(Action::Answer(_))));
+        frame["text"] = "".into();
         assert!(matches!(private.accept(frame.clone()), Ok(Action::Run)));
         assert_eq!(private.bytes, 3);
         assert_eq!(private.files[0].1.bytes(), b"abc");

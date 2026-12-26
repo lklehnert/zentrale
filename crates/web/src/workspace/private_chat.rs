@@ -199,7 +199,10 @@ impl PrivateChat {
     }
 
     fn submit(&mut self, text: String, ready: bool) -> Result<bool, String> {
-        if self.session.stopping || self.session.model.is_empty() || text.trim().is_empty() {
+        if self.session.stopping
+            || self.session.model.is_empty()
+            || (text.trim().is_empty() && self.uploads.is_empty())
+        {
             return Ok(false);
         }
         let id = receipt_id()?;

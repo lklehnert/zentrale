@@ -29,7 +29,7 @@ pub fn admit_private(
 ) -> bool {
     queued < 16
         && id.len() <= 80
-        && !text.trim().is_empty()
+        && (size >= 0 || !text.trim().is_empty())
         && text.len() <= 64_000
         && match size {
             -1 => name.is_empty(),
@@ -132,7 +132,8 @@ mod tests {
         assert!(!admit_private("id", "ok", "a.txt", 7, 1, max - 6));
         assert!(!admit_private("id", "ok", "../a", 7, 1, 0));
         assert!(!admit_private("id", "ok", "", -1, 16, 0));
-        assert!(!admit_private("id", "  ", "a", 0, 0, 0));
+        assert!(admit_private("id", "", "a.txt", 7, 0, 0));
+        assert!(!admit_private("id", "  ", "", -1, 0, 0));
     }
 
     #[test]

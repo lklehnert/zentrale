@@ -170,10 +170,19 @@ impl Completion {
         endpoint: Arc<endpoint::Endpoint>,
         model: &str,
         level: &str,
-        history: Vec<Value>,
+        mut history: Vec<Value>,
         network: Network,
         private: bool,
     ) -> Self {
+        for item in &mut history {
+            if item["role"] == "user"
+                && item["content"]
+                    .as_str()
+                    .is_some_and(|text| text.trim().is_empty())
+            {
+                item["content"] = "[Attachment sent]".into();
+            }
+        }
         let body = inference::body(&endpoint, model, level, history);
         Self {
             endpoint,

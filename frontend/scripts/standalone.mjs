@@ -964,7 +964,9 @@ try {
         return;
       }
       send({ type: "accepted", id: frame.id });
-      if (frame.type === "question") {
+      if (frame.file) {
+        send({ type: "done", text: "Anhang empfangen." });
+      } else if (frame.type === "question") {
         send({
           type: "tool",
           id: "t1",
@@ -1061,6 +1063,28 @@ try {
   await shell.getByRole("button", { name: "Schließen" }).click();
   await expect(shell).toBeHidden();
   await expect.poll(() => terminalFrames.at(-1)?.frame.type).toBe("close");
+  const composer = await draft.boundingBox();
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.mouse.click(composer.x + 16, composer.y + composer.height / 2 + 54),
+  ]);
+  await chooser.setFiles({
+    name: "Anhang.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Nur im privaten Chat"),
+  });
+  await draft.press("Enter");
+  await expect
+    .poll(() => frames.at(-1))
+    .toMatchObject({
+      type: "question",
+      text: "",
+      file: {
+        name: "Anhang.txt",
+        data: Buffer.from("Nur im privaten Chat").toString("base64"),
+      },
+    });
+  await expect(transcript).toContainText("Zentrale. Anhang empfangen.");
   await draft.fill("/close");
   await draft.press("Enter");
   await expect.poll(() => ended).toBe(true);
