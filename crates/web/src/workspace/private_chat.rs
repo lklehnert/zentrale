@@ -442,8 +442,8 @@ impl Workspace {
             Action::Discard => self.end_private(),
             Action::Frame(frame) => {
                 let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
-                let frame = frame.map_err(|_| tr("Ungültige private Antwort"))?;
-                p.session.receive(frame)?;
+                p.session
+                    .receive(frame.map_err(|_| tr("Ungültige private Antwort"))?)?;
                 if let Some((key, compatible)) = p.session.public_key.take() {
                     let send = p.control();
                     commands::show_keys(&key, &compatible, true, true, move || {

@@ -28,6 +28,8 @@ execFileSync("python3", [
     'db.executescript(pathlib.Path("crates/server/tests/v1.sql").read_text())',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent","imported","",sys.argv[2]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("message","a","imported",sys.argv[3]))',
+    'db.execute("INSERT INTO attachment_blobs(agent_id,project_id,id,metadata,bytes) VALUES (?,?,?,?,?)",("imported","","from-legacy",__import__("json").dumps(dict(id="from-legacy",agentId="imported",projectId="",name="alt.txt",mimeType="text/plain",size=3)),b"alt"))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent_input","old-queue","imported",__import__("json").dumps(dict(id="old-queue",agentId="imported",userId="initial-admin",status="queued",mode="queue",text="Wartende alte Eingabe"))))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("file_change","diff","imported",sys.argv[4]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("tool_activity","a","imported",sys.argv[5]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("project","shared","",sys.argv[6]))',
@@ -52,6 +54,9 @@ execFileSync("python3", [
     agentId: "imported",
     role: "user",
     content: "vor dem Import",
+    attachments: [
+      { id: "from-legacy", name: "alt.txt", mimeType: "text/plain" },
+    ],
     wire: "hidden",
   }),
   JSON.stringify({
@@ -81,6 +86,7 @@ expect(original.equals(readFileSync(old))).toBe(true);
 // Browser tests exercise the VM worker protocol without requiring KVM.
 const transport = join(work, "vm-worker-fixture");
 const workerLog = join(work, "workers");
+const uncertainMarker = join(work, "incomplete-tool");
 const shellArg = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 writeFileSync(
   transport,
@@ -90,6 +96,7 @@ writeFileSync(
     'case "$command" in',
     '  *" sh serve "*)',
     `    printf '%s\\n' "$$" >> ${shellArg(workerLog)}`,
+    `    cd ${shellArg(work)} || exit 1`,
     "    export ZENTRALE_SANDBOX=microvm",
     `    exec ${shellArg(resolve(binary))} -vm-worker-v2 ;;`,
     `  *" sh clear "*|*" sh usage "*) echo '{"bytes":0,"exists":false}' ;;`,
@@ -102,6 +109,7 @@ writeFileSync(
 const requests = [];
 const routes = [];
 let catalogOffline = false;
+let holdToolReply = true;
 const provider = createServer(async (req, res) => {
   let data = "";
   for await (const part of req) data += part;
@@ -162,9 +170,8 @@ const provider = createServer(async (req, res) => {
     );
     return;
   }
-  const func = (name, args) => {
+  const func = (name, args, id = "call-" + name) => {
     const encoded = JSON.stringify(args);
-    const id = "call-" + name;
     const event = (tool, finish_reason) =>
       "data: " +
       JSON.stringify({
@@ -188,6 +195,35 @@ const provider = createServer(async (req, res) => {
         "data: [DONE]\n\n",
     );
   };
+  if (last.content === "Recover completed tool") {
+    return func("run_shell", { command: "printf private-tool-output" });
+  }
+  const uncertain = {
+    command: `printf 'started\\n' >> ${shellArg(uncertainMarker)} && sleep 45`,
+  };
+  if (last.content === "Recover interrupted tool") {
+    return func("run_shell", uncertain);
+  }
+  if (last.tool_call_id === "call-run_shell") {
+    const output = JSON.parse(last.content);
+    if (output.output === "private-tool-output") {
+      res.write(
+        delta("Restored " + output.output, holdToolReply ? null : "stop"),
+      );
+      if (!holdToolReply) res.end("data: [DONE]\n\n");
+      return;
+    }
+    if (output.error?.includes("before the connection closed")) {
+      return func("run_shell", uncertain, "repeated-uncertain-call");
+    }
+  }
+  if (last.tool_call_id === "repeated-uncertain-call") {
+    res.end(
+      delta(JSON.parse(last.content).error ?? "repeated", "stop") +
+        "data: [DONE]\n\n",
+    );
+    return;
+  }
   if (
     last.content === "Nutze den Humanizer. Gib mir das Ergebnis als Datei." ||
     last.content === "Nutze den Humanizer. Ablehnung testen."
@@ -466,7 +502,9 @@ try {
   ]);
   expect(imported.conversation.messages[0].content).toBe("vor dem Import");
   expect(imported.conversation.messages[0]).not.toHaveProperty("wire");
-  expect(imported.conversation.messages[0]).not.toHaveProperty("attachments");
+  expect(imported.conversation.messages[0].attachments).toMatchObject([
+    { id: "from-legacy" },
+  ]);
   expect(
     (
       await call("submitInput", {
@@ -1063,10 +1101,9 @@ try {
   await shell.getByRole("button", { name: "Schließen" }).click();
   await expect(shell).toBeHidden();
   await expect.poll(() => terminalFrames.at(-1)?.frame.type).toBe("close");
-  const composer = await draft.boundingBox();
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    page.mouse.click(composer.x + 16, composer.y + composer.height / 2 + 54),
+    page.getByRole("button", { name: "Dateien anhängen" }).click(),
   ]);
   await chooser.setFiles({
     name: "Anhang.txt",
@@ -1085,6 +1122,13 @@ try {
       },
     });
   await expect(transcript).toContainText("Zentrale. Anhang empfangen.");
+  const framesBeforeGit = frames.length;
+  for (const command of ["/add-repo", "/remove-repo"]) {
+    await draft.fill(command);
+    await draft.press("Enter");
+    await expect(draft).toHaveValue(command);
+  }
+  expect(frames).toHaveLength(framesBeforeGit);
   await draft.fill("/close");
   await draft.press("Enter");
   await expect.poll(() => ended).toBe(true);
@@ -1523,12 +1567,22 @@ try {
   expect(copied.messages[0]).toMatchObject({
     role: "user",
     content: "vor dem Import",
-    changes: [],
+    activities: [{ name: "exec", content: "test" }],
+    attachments: [{ id: "from-legacy", name: "alt.txt" }],
+    changes: [{ path: "draft.txt", patch: "+some old work" }],
   });
+  expect(copied.agentInputs).toMatchObject([
+    { status: "paused", text: "Wartende alte Eingabe" },
+  ]);
+  expect(
+    await (
+      await context.request.get(
+        `/attachments/${resumed}/from-legacy?download=1`,
+      )
+    ).text(),
+  ).toBe("alt");
   expect(copied.messages[0].id).not.toBe("a");
-  for (const hidden of ["activities", "attachments", "wire"]) {
-    expect(copied.messages[0]).not.toHaveProperty(hidden);
-  }
+  expect(JSON.stringify(copied.messages[0])).not.toContain("wire");
   expect(requests).toHaveLength(previous);
   await draft.fill("Weiter mit der Kopie");
   await draft.press("Enter");
@@ -1537,6 +1591,9 @@ try {
     { role: "user", content: "vor dem Import" },
     { role: "user", content: "Weiter mit der Kopie" },
   ]);
+  await api("resumeInputs", { agentId: resumed });
+  await expect.poll(async () => (await dialogue()).messages.length).toBe(5);
+  expect(requests.at(-1).messages.at(-1).content).toBe("Wartende alte Eingabe");
   expect(await api("conversation", { id: fromConversation })).toEqual(
     originalChat,
   );
@@ -1864,6 +1921,73 @@ try {
       recovered.filter((m) => m.role === "user" && m.content === "warten"),
     ).toHaveLength(1);
     expect(recovered.filter((m) => m.role === "assistant")).toHaveLength(2);
+    const newWorkerChat = async () => {
+      const { id } = (await api("createConversation")).createConversation;
+      await api("setConversationTarget", { id, target: "machine:vm-fixture" });
+      return id;
+    };
+    const view = async (id) => (await api("conversation", { id })).conversation;
+    const toolReceipts = (id) => {
+      const db = new DatabaseSync(configured, { readOnly: true });
+      const records = db
+        .prepare("SELECT ciphertext FROM credential_records WHERE name LIKE ?")
+        .all(`turn/${id}/%`);
+      db.close();
+      return records;
+    };
+    const finishedTool = await newWorkerChat();
+    await api("submitInput", {
+      ...send,
+      agentId: finishedTool,
+      id: "recover-tool",
+      text: "Recover completed tool",
+    });
+    await expect
+      .poll(() => requests.at(-1)?.messages.at(-1).content)
+      .toContain("private-tool-output");
+    expect(toolReceipts(finishedTool)).toHaveLength(1);
+    await stop();
+    holdToolReply = false;
+    const callsBeforeToolRecovery = requests.length;
+    await start(true);
+    await expect.poll(() => requests.length).toBe(callsBeforeToolRecovery + 1);
+    expect(requests.at(-1).messages.at(-1)).toMatchObject({
+      role: "tool",
+      tool_call_id: "call-run_shell",
+      content: expect.stringContaining("private-tool-output"),
+    });
+    expect(JSON.parse(requests.at(-1).messages.at(-1).content)).toMatchObject({
+      output: "private-tool-output",
+      exitCode: 0,
+    });
+    await expect
+      .poll(async () => (await view(finishedTool)).messages[0]?.content)
+      .toBe("Restored private-tool-output");
+    expect(
+      (await view(finishedTool)).messages.filter(
+        (message) => message.role === "tool",
+      ),
+    ).toHaveLength(1);
+    expect(workerPids()).toEqual([]);
+    expect(toolReceipts(finishedTool)).toEqual([]);
+
+    const interruptedTool = await newWorkerChat();
+    await api("submitInput", {
+      ...send,
+      agentId: interruptedTool,
+      id: "interrupted-tool",
+      text: "Recover interrupted tool",
+    });
+    await expect.poll(() => existsSync(uncertainMarker)).toBe(true);
+    expect(toolReceipts(interruptedTool)).toHaveLength(1);
+    await stop();
+    await start(true);
+    await expect
+      .poll(async () => (await view(interruptedTool)).messages[0]?.content)
+      .toContain("before the connection closed");
+    expect(workerPids()).toEqual([]);
+    expect(readFileSync(uncertainMarker, "utf8")).toBe("started\n");
+    expect(toolReceipts(interruptedTool)).toEqual([]);
     // Two providers serve the same model ID with distinct credentials.
     await api("saveModelServer", {
       create: true,

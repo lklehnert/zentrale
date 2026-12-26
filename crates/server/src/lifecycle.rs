@@ -5,6 +5,8 @@ use chat::{GONE, rows};
 use zentrale_engine::conversations;
 use zentrale_engine::storage::inbox;
 
+mod imported;
+
 pub fn imported(a: &Value) -> bool {
     !endpoint::managed(text(a, "providerId"))
         || !a["nativeEndpoint"].is_string()
@@ -43,7 +45,7 @@ pub fn create(
         "status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
     Network::read(args, "requireVpn")?.apply(&mut agent);
     let source = text(args, "fromConversation");
-    if !source.is_empty() {
+    let original = if !source.is_empty() {
         let (old, permission, archived, _) = chat::header(&tx, owner, source, "")?;
         if permission != "owner"
             || archived
@@ -60,7 +62,10 @@ pub fn create(
         if prior != Network::Direct {
             prior.apply(&mut agent);
         }
-    }
+        Some(old)
+    } else {
+        None
+    };
     models::defaults(&tx, owner, &mut agent, &args["choice"])?;
     let target = match args.get("target") {
         Some(target) => Some(target.as_str().ok_or("Unbekanntes Ziel")?.to_owned()),
@@ -70,28 +75,8 @@ pub fn create(
         workspace::select(&tx, user, &mut agent, &target)?;
     }
     insert(&tx, owner, &agent, &timestamp(&tx)?)?;
-    if !source.is_empty() {
-        // Copy only the text the owner can see. Keep all identities, tool
-        // results, files, queues and access grants on the original chat.
-        let page = chat::messages(&tx, source, "", false)?;
-        for (index, item) in page.iter().rev().enumerate() {
-            let role = text(item, "role");
-            let body = text(item, "content");
-            if !matches!(role, "user" | "assistant") || body.is_empty() {
-                continue;
-            }
-            let message = format!("{key}-{index:03}");
-            let clean = json!({"id":message,"agentId":key,"role":role,"content":body,"createdAt":item["createdAt"]});
-            if tx.execute(
-                "INSERT INTO transcript(kind,id,parent_id,data,created_at)
-                SELECT 'message',?1,?2,?3,created_at FROM transcript
-                WHERE kind='message' AND parent_id=?4 AND id=?5 AND role=?6",
-                params![message, key, clean, source, text(item, "id"), role],
-            )? != 1
-            {
-                return Err(GONE.into());
-            }
-        }
+    if let Some(original) = original {
+        imported::copy(&tx, &original, &key, owner)?;
     }
     tx.commit()?;
     Ok(key)
@@ -264,6 +249,7 @@ pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bo
         "DELETE FROM attachments WHERE agent_id=?",
         "DELETE FROM events WHERE agent_id=?",
         "DELETE FROM credential_records WHERE substr(name,1,length(?1)+11)='agent-ssh/'||?1||'/'",
+        "DELETE FROM credential_records WHERE substr(name,1,length(?1)+6)='turn/'||?1||'/'",
         "DELETE FROM conversations WHERE kind='agent' AND id=?",
     ] {
         tx.execute(cmd, [agent])?;

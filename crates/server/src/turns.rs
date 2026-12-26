@@ -5,6 +5,7 @@ use super::*;
 use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS};
 
 mod inference;
+mod recovery;
 mod rewrite;
 mod verified;
 
@@ -159,9 +160,11 @@ pub struct Completion {
     body: Value,
     pub inputs: files::Inputs,
     used_calls: std::collections::HashSet<String>,
+    uncertain: Vec<zentrale_engine::stream::Function>,
+    input: String,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
-    private_vm: Option<(Arc<workspace::PrivateWorkspace>, Vec<String>)>,
+    private_vm: Option<Arc<workspace::PrivateWorkspace>>,
     network: Network,
     private: bool,
 }
@@ -190,6 +193,8 @@ impl Completion {
             body,
             inputs: Default::default(),
             used_calls: Default::default(),
+            uncertain: Vec::new(),
+            input: String::new(),
             network,
             private,
             humanizer: None,
@@ -197,13 +202,9 @@ impl Completion {
             private_vm: None,
         }
     }
-    pub fn private_vm(
-        &mut self,
-        workspace: Arc<workspace::PrivateWorkspace>,
-        sources: Vec<String>,
-    ) {
-        tools::declare_shell(&mut self.body["tools"], &sources);
-        self.private_vm = Some((workspace, sources));
+    pub fn private_vm(&mut self, workspace: Arc<workspace::PrivateWorkspace>) {
+        tools::declare_shell(&mut self.body["tools"], &[]);
+        self.private_vm = Some(workspace);
     }
 
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
@@ -217,6 +218,14 @@ impl Completion {
 
     pub fn enable_search(&mut self) {
         tools::declare_search(&mut self.body["tools"]);
+    }
+
+    fn limit_tools(&mut self) {
+        if self.used_calls.len() >= zentrale_worker::goose::TOOL_LIMIT {
+            let body = self.body.as_object_mut().unwrap();
+            body.remove("tools");
+            body.remove("parallel_tool_calls");
+        }
     }
 }
 fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {
@@ -253,6 +262,7 @@ fn block(app: &Service, agent: &str, reason: &str) -> Result<()> {
 
 fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     let mut guard = app.store()?;
+    let receipts = recovery::active(&mut guard, agent)?;
     let tx = guard.db.transaction()?;
     let a = authorized(app, &tx, agent)?;
     let workspace = match workspace::Grant::resolve(&tx, &a) {
@@ -301,7 +311,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     }
     let mut history = chat::rows(
         &tx,
-        "SELECT json_object('role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT 100",
+        "SELECT json_object('id',id,'role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT 100",
         [agent],
     )?;
     let mut inputs = files::Inputs::default();
@@ -328,6 +338,9 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         history.push(json!({"role":"system","content":prompt}))
     }
     history.reverse();
+    let input = recovery::latest(&tx, agent)?;
+    let humanizer = tools::permitted(&tx, &a)?;
+    let saved = recovery::restore(&a, &input, &mut history, receipts, humanizer.is_some())?;
     let mut body = Completion::new(
         app.turns.config.resolve(
             text(&a, "providerId"),
@@ -342,7 +355,10 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
     body.inputs = inputs;
-    body.enable_tools(tools::permitted(&tx, &a)?);
+    body.input = input;
+    body.used_calls = saved.calls;
+    body.uncertain = saved.uncertain;
+    body.enable_tools(humanizer);
     let sources = a["repositories"]
         .as_array()
         .into_iter()
@@ -350,6 +366,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         .map(|entry| text(entry, "url").to_owned())
         .collect::<Vec<_>>();
     tools::declare_shell(&mut body.body["tools"], &sources);
+    body.limit_tools();
     body.workspace = workspace;
     status(&tx, agent, "running", "")?;
     tx.commit()?;
@@ -377,6 +394,7 @@ async fn run(
     }
     let mut response = id()?;
     let humanizer = body.humanizer.clone();
+    let input = body.input.clone();
     let endpoint = body.endpoint.clone();
     let workspace = body.workspace.clone();
     let in_use = std::sync::atomic::AtomicBool::new(false);
@@ -421,8 +439,13 @@ async fn run(
                 Ok(())
             },
             |entry| {
-                let (app, agent, model) = (app.clone(), agent.to_owned(), humanizer.clone());
-                blocking(move || record(&app, &agent, &id()?, entry, model.as_deref()))
+                let (app, agent, model, input) = (
+                    app.clone(),
+                    agent.to_owned(),
+                    humanizer.clone(),
+                    input.clone(),
+                );
+                blocking(move || record(&app, &agent, &input, &id()?, entry, model.as_deref()))
             },
         );
         tokio::pin!(request);
@@ -456,6 +479,7 @@ async fn run(
         let complete = record(
             &app,
             &agent,
+            &input,
             &response,
             Record::Final(reply),
             humanizer.as_deref(),
@@ -481,36 +505,60 @@ fn access(
     db: &Connection,
     agent: &str,
     humanizer: Option<&tools::Grant>,
-) -> Result<()> {
+) -> Result<Value> {
     let a = authorized(app, db, agent)?;
     if humanizer.is_some() && tools::permitted(db, &a)?.as_deref() != humanizer {
         return Err("Die Humanizer-Freigabe wurde geändert.".into());
     }
-    Ok(())
+    Ok(a)
 }
 
 pub enum Record {
     Usage(Value),
-    Tool(tools::Activity),
+    ToolStarted(zentrale_engine::stream::Function),
+    Tool(tools::Activity, Option<recovery::Output>),
     Final(Option<String>),
 }
 fn record(
     app: &Service,
     agent: &str,
+    input: &str,
     response: &str,
     entry: Record,
     humanizer: Option<&tools::Grant>,
 ) -> Result<bool> {
     let mut store = app.store()?;
-    let tx = store.db.transaction()?;
-    let ready=tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='active')
+    let ready=store.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND id=?2 AND kind='agent_input' AND state='active')
             AND NOT EXISTS(SELECT 1 FROM work_queue WHERE parent_id=?1 AND kind='agent_input' AND state='pending')",
-        [agent],|r|r.get::<_,bool>(0))?;
+        [agent,input],|r|r.get::<_,bool>(0))?;
     if !ready {
         return Ok(false);
     }
-    access(app, &tx, agent, humanizer)?;
+    let chat = access(app, &store.db, agent, humanizer)?;
+    let (entry, journal) = match entry {
+        Record::ToolStarted(function) => {
+            let write = recovery::Write::prepare(
+                &mut store,
+                agent,
+                input,
+                recovery::Change::Start(function, &chat),
+            )?;
+            write.commit(&store.db)?;
+            return Ok(true);
+        }
+        Record::Tool(activity, Some(output)) => {
+            let write = recovery::Write::prepare(
+                &mut store,
+                agent,
+                input,
+                recovery::Change::Finish(output),
+            )?;
+            (Record::Tool(activity, None), Some(write))
+        }
+        entry => (entry, None),
+    };
+    let tx = store.db.transaction()?;
     let at = timestamp(&tx)?;
     let mut message = json!({"id":response,"agentId":agent,"createdAt":iso(&at)});
     match entry {
@@ -520,7 +568,8 @@ fn record(
             app.changed.send_replace(());
             return Ok(true);
         }
-        Record::Tool(activity) => activity.attach(&tx, agent, &mut message)?,
+        Record::Tool(activity, _) => activity.attach(&tx, agent, &mut message)?,
+        Record::ToolStarted(_) => return Err(Error::Internal),
         Record::Final(None) => {
             return Err(
                 "Das Modell hat keine vollständige Antwort geliefert. Bitte erneut versuchen."
@@ -531,6 +580,7 @@ fn record(
             message["role"] = "assistant".into();
             message["content"] = text.into();
             status(&tx, agent, "idle", "")?;
+            recovery::clear_completed(&tx, agent)?;
             tx.execute(
                 "UPDATE work_queue SET data=json_set(data,'$.status','completed')
                 WHERE parent_id=? AND kind='agent_input' AND state='active'",
@@ -542,6 +592,9 @@ fn record(
         "INSERT INTO transcript(kind,id,parent_id,data,created_at) VALUES('message',?,?,?,?)",
         params![response, agent, message, at],
     )?;
+    if let Some(write) = journal {
+        write.commit(&tx)?;
+    }
     tx.commit()?;
     app.changed.send_replace(());
     Ok(true)
@@ -630,8 +683,15 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 .0
             }
         };
-        let mut unavailable = None;
-        if worker.is_none()
+        let replay = request.uncertain.iter().any(|previous| {
+            previous.name == f.name
+                && (previous.arguments == f.arguments
+                    || serde_json::from_str::<Value>(&previous.arguments).ok()
+                        == serde_json::from_str::<Value>(&f.arguments).ok())
+        });
+        let mut unavailable = replay.then_some(Error::ActionRequired(recovery::UNCERTAIN));
+        if unavailable.is_none()
+            && worker.is_none()
             && matches!(
                 call.job,
                 tools::Job::Shell(_) | tools::Job::DeliverWorkspace(_)
@@ -645,6 +705,9 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             }
         }
         notify(Update::Next)?;
+        if !request.private && !record(Record::ToolStarted(f.clone())).await? {
+            return Ok(None);
+        }
         let (output, activity) = if let Some(error) = unavailable {
             tools::Activity::failed(&f.name, json!({}), error.message())
         } else {
@@ -708,7 +771,12 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 }
             }
         };
-        if !record(Record::Tool(activity)).await? {
+        let output = output.to_string();
+        let receipt = (!request.private).then(|| recovery::Output {
+            id: f.id.clone(),
+            content: output.clone(),
+        });
+        if !record(Record::Tool(activity, receipt)).await? {
             return Ok(None);
         }
         if agent.resume(invocation).await.is_ok() {
@@ -717,17 +785,8 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         let messages = request.body["messages"]
             .as_array_mut()
             .ok_or(Error::Internal)?;
-        messages.extend([
-            json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
-                "function":{"name":f.name,"arguments":f.arguments}}]}),
-            json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}),
-        ]);
-        // Bound all tool loops, including when a provider repeats a valid call.
-        if request.used_calls.len() == zentrale_worker::goose::TOOL_LIMIT {
-            let body = request.body.as_object_mut().unwrap();
-            body.remove("tools");
-            body.remove("parallel_tool_calls");
-        }
+        messages.extend(recovery::exchange(&f, output));
+        request.limit_tools();
     }
 }
 
@@ -775,8 +834,8 @@ async fn open_worker(
 }
 
 async fn connect_worker(app: &App, request: &Completion) -> Result<vm_worker::Session> {
-    let worker = if let Some((machine, sources)) = &request.private_vm {
-        machine.start(app, request.network, sources).await?
+    let worker = if let Some(machine) = &request.private_vm {
+        machine.start(app, request.network).await?
     } else {
         request
             .workspace

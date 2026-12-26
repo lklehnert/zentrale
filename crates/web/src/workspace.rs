@@ -1070,6 +1070,14 @@ impl Render for Workspace {
         let busy = queue || private.is_some_and(|p| p.session.busy);
         self.web
             .position_draft(bottom + 79., busy && reply.is_none());
+        self.web.position_attachment(
+            wide_sidebar + gutter + 9.,
+            bottom + 6.,
+            show_editor
+                && allow_file
+                && self.pending.is_none()
+                && private.is_none_or(|p| !p.locked()),
+        );
         if show_editor {
             if !self.command.is_empty() && reply.is_none() {
                 area = area.child(self.commands(cx));
@@ -1189,11 +1197,14 @@ impl Render for Workspace {
                 .items_center()
                 .gap_1()
                 .when(allow_file, |d| {
-                    d.child(icon_button(Glyph::Paperclip, cx, |this| {
-                        if this.pending.is_none() {
-                            this.web.pick_files()
-                        }
-                    }))
+                    d.child(
+                        div()
+                            .flex()
+                            .size(px(40.))
+                            .items_center()
+                            .justify_center()
+                            .child(icon(Glyph::Paperclip, 20., INK)),
+                    )
                 })
                 .when(reply.is_none(), |d| {
                     d.child(

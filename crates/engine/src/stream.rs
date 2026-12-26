@@ -21,7 +21,7 @@ pub struct Stream {
 
 /// Only the native tool dispatcher needs these fields. They never enter
 /// the public text projection or the ordinary provider reply.
-#[derive(Default)]
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct Function {
     pub id: String,
     pub name: String,

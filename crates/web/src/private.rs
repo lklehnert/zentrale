@@ -28,10 +28,6 @@ pub enum Update {
         #[serde(default)]
         uploads: bool,
     },
-    Repository {
-        accepted: bool,
-        sources: Value,
-    },
     Ssh {
         accepted: bool,
         key: String,
@@ -110,7 +106,6 @@ pub struct Session {
     pub chat: Conversation,
     pub model: String,
     pub provider_kind: String,
-    pub repositories: Value,
     pub public_key: Option<(String, String)>,
     pub effort: String,
     pub levels: Value,
@@ -189,14 +184,6 @@ impl Session {
                 self.search = search;
                 self.vm = vm;
                 self.uploads = uploads || vm;
-            }
-            Update::Repository { accepted, sources } => {
-                if !accepted {
-                    return Err(
-                        "Die Git-Quelle konnte nicht geändert werden. Bitte prüfe Adresse und Zugriffsart.".into(),
-                    );
-                }
-                self.repositories = sources;
             }
             Update::Placement { error } => {
                 if let Some(error) = error {

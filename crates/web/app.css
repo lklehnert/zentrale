@@ -60,6 +60,20 @@ a {
 #draft:focus-visible { outline: none; }
 #side-draft:focus-visible { box-shadow: inset 0 -2px #6653e5; }
 
+#attach-files {
+  position: fixed;
+  z-index: 1;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+#attach-files:hover { background: rgb(111 91 199 / 10%); }
+#attach-files:focus-visible { outline: 2px solid #6653e5; }
+
 
 body.login #startup {
   display: none;

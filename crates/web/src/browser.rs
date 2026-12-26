@@ -7,8 +7,9 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    File, HtmlAnchorElement, HtmlInputElement, HtmlTextAreaElement, KeyboardEvent, MessageEvent,
-    Request, RequestInit, RequestRedirect, Response, UrlSearchParams, WebSocket, Window,
+    File, HtmlAnchorElement, HtmlButtonElement, HtmlInputElement, HtmlTextAreaElement,
+    KeyboardEvent, MessageEvent, Request, RequestInit, RequestRedirect, Response, UrlSearchParams,
+    WebSocket, Window,
 };
 
 pub enum Event {
@@ -64,6 +65,15 @@ fn input() -> HtmlTextAreaElement {
         .document()
         .unwrap()
         .get_element_by_id("draft")
+        .unwrap()
+        .unchecked_into()
+}
+
+fn attachment_button() -> HtmlButtonElement {
+    window()
+        .document()
+        .unwrap()
+        .get_element_by_id("attach-files")
         .unwrap()
         .unchecked_into()
 }
@@ -413,9 +423,20 @@ impl Browser {
         }
     }
 
-    pub fn pick_files(&self) {
-        let notify = self.notify.clone().unwrap();
-        let owner = self.active.clone();
+    pub fn position_attachment(&self, left: f32, bottom: f32, visible: bool) {
+        let button = attachment_button();
+        button.set_hidden(!visible);
+        if visible {
+            let label = label("Dateien anhängen");
+            let _ = button.set_attribute("aria-label", label);
+            button.set_title(label);
+            let style = button.style();
+            let _ = style.set_property("left", &format!("{left}px"));
+            let _ = style.set_property("bottom", &format!("{bottom}px"));
+        }
+    }
+
+    fn pick_files(owner: String, notify: Notify) {
         let picker = || {
             window()
                 .document()
@@ -424,6 +445,8 @@ impl Browser {
                 .unwrap()
                 .unchecked_into::<HtmlInputElement>()
         };
+        let input = picker();
+        input.set_multiple(!owner.starts_with("private/"));
         let changed = Closure::<dyn Fn()>::new(move || {
             let input = picker();
             if let Some(list) = input.files() {
@@ -432,8 +455,6 @@ impl Browser {
                 notify(Event::Selected(owner.clone(), selected));
             }
         });
-        let input = picker();
-        input.set_multiple(!self.active.starts_with("private/"));
         input.set_onchange(Some(changed.into_js_value().unchecked_ref()));
         input.click();
     }
@@ -473,6 +494,15 @@ impl Browser {
     pub fn editor(&mut self, owner: &str, left: f32, right: f32, visible: bool, locked: bool) {
         let input = input();
         if self.active != owner {
+            let button = attachment_button();
+            button.set_onclick(None);
+            if let Some(notify) = self.notify.clone().filter(|_| !owner.is_empty()) {
+                let owner = owner.to_owned();
+                let click = Closure::<dyn Fn()>::new(move || {
+                    Self::pick_files(owner.clone(), notify.clone())
+                });
+                button.set_onclick(Some(click.into_js_value().unchecked_ref()));
+            }
             if !self.active.is_empty() && !self.active.starts_with("private/") {
                 let text = input.value();
                 if text.is_empty() {

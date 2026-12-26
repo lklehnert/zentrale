@@ -89,10 +89,7 @@ impl Workspace {
             ),
             activity,
         ]);
-        if private.map_or_else(
-            || agent.is_some_and(|a| a.project_id.is_empty()),
-            |session| session.vm,
-        ) {
+        if private.is_none() && agent.is_some_and(|a| a.project_id.is_empty()) {
             commands.extend([
                 Command(
                     "/add-repo",
@@ -533,7 +530,9 @@ pub(super) fn show_keys(
         primary,
     );
     if private {
-        form=form.note(tr("Die privaten Schlüssel verfallen beim Schließen des Chats. Entferne den Eintrag danach beim Git-Anbieter."))
+        form = form.note(tr(
+            "Die privaten Schlüssel verfallen beim Schließen des Chats.",
+        ))
     }
     if offer {
         form = form.check(

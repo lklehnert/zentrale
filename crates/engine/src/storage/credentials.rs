@@ -230,7 +230,7 @@ impl Store {
         value: Option<&[u8]>,
         update: impl FnOnce(&Connection) -> Result<()>,
     ) -> Result<()> {
-        let encrypted = value.map(|v| seal(self.cipher()?, name, v)).transpose()?;
+        let encrypted = value.map(|v| self.seal_credential(name, v)).transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -242,6 +242,11 @@ impl Store {
         update(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Seal data before borrowing the connection for a larger transaction.
+    pub fn seal_credential(&mut self, name: &str, value: &[u8]) -> Result<Vec<u8>> {
+        seal(self.cipher()?, name, value)
     }
 
     pub fn agent_key(

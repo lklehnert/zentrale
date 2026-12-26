@@ -68,7 +68,7 @@ pub(super) async fn run<F: Future<Output = Result<bool>>>(
     };
     let verdict = retry(app, &mut review, "approver", &mut progress, record).await?;
     let approved = matches!(verdict,Some(Step::Text(ref answer)) if answer.trim()=="ALLOW");
-    if !record(Record::Tool(tools::Activity::review(grant, approved))).await? {
+    if !record(Record::Tool(tools::Activity::review(grant, approved), None)).await? {
         return Ok(None);
     }
     if !approved {

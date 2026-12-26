@@ -47,7 +47,7 @@ pub(super) fn open(source: Option<String>) {
             form = form.select("target", tr("Maschine oder Pool"), options, &json!(""));
         }
         let default = if source.is_some() {
-            form = form.note(tr("Aus den letzten 100 Einträgen werden nur deine Nachrichten und die Antworten als Text kopiert. Wenn du eine Nachricht sendest, erhält das gewählte Modell diesen Verlauf. Das Original bleibt erhalten."));
+            form = form.note(tr("Verlauf und Dateien werden übernommen. Offene Eingaben warten auf deine Freigabe. Der neue Chat hat eigene Zugriffsrechte und einen eigenen SSH-Schlüssel."));
             None
         } else {
             form = ui::network_select(form, Network::Direct);

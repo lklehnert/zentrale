@@ -84,10 +84,12 @@ connection for those services where needed.
 
 An imported transcript stays on its original conversation. Its owner can
 continue an unarchived chat by choosing a released model and creating a
-separate conversation. Only visible user and assistant text from the last
-100 entries is copied. A protected route follows the copy. Files, tool
-results, permissions, SSH identities and pending work stay on the original.
-The model receives no history until the owner sends a message in the copy.
+separate conversation. Its visible transcript, tool activity and stored
+files carry over. The owner's unfinished inputs are copied in the paused
+state. The owner can resume them once the new model and workspace are ready.
+The new conversation has its own access grants and signing identity. Its
+network follows the original protected route. The model receives dialogue
+only after the owner sends or resumes an input.
 
 ## Single sign-on
 
@@ -237,7 +239,11 @@ Zentrale removes the profile on completion, cancellation, socket close,
 SIGTERM and SIGINT. Use a private shared-memory mount for the container.
 A hard kill of a standalone server can leave its profiles in that mount
 until it is discarded. On restart, the server resumes active regular
-inputs. An interrupted provider request can be billed again.
+inputs. Its encrypted tool receipts restore completed results for the same
+model and route. If a tool was dispatched and its result is unknown, the
+agent is told to inspect the workspace. Zentrale suppresses that request
+if the model repeats it before a new user instruction. An interrupted
+provider request can be billed again.
 
 Goose runs on the Zentrale server for regular and private turns and calls
 a per-turn Chat Completions endpoint on loopback. Zentrale
@@ -343,7 +349,8 @@ ECDSA P-521 key for older hosts on request. Only the owner can retrieve
 the public keys. Regular chats keep their encrypted keys across restarts.
 Branches get independent identities. Expiry and deletion remove the stored
 keys. A private socket keeps its own keys in memory until it closes.
-Owners connect repositories with `/add-repo`. Selecting a repository from a
+
+Owners of regular chats connect repositories with `/add-repo`. Selecting a repository from a
 configured personal or global Git provider registers a repo-scoped deployment
 key. Read access is the default. Enable push or request the compatible signing
 key explicitly. GitHub gets a separate compatible deploy key per attached

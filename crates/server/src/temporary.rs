@@ -306,7 +306,6 @@ struct Session {
     network: Network,
     private: bool,
     search: bool,
-    repos: Value,
     seen: HashSet<String>,
     active: String,
     pending: usize,
@@ -340,7 +339,6 @@ impl Session {
             network,
             private,
             search: false,
-            repos: json!([]),
             seen: HashSet::new(),
             active: String::new(),
             pending: 0,
@@ -369,27 +367,6 @@ impl Session {
                 }
                 return Ok(Action::Answer(
                     json!({"type":"search","enabled":self.search}),
-                ));
-            }
-            "repository" if self.private => {
-                let mut accepted = false;
-                let url = body.trim();
-                if !busy
-                    && workspace::validate_url(url).is_ok()
-                    && let Some(raw) = zentrale_engine::access::repositories(
-                        &self.repos.to_string(),
-                        url,
-                        frame["remove"] == true,
-                        frame["writable"] == true,
-                    )
-                    && let Ok(Value::Array(sources)) = serde_json::from_str(&raw)
-                    && sources.len() <= 16
-                {
-                    self.repos = Value::Array(sources);
-                    accepted = true;
-                }
-                return Ok(Action::Answer(
-                    json!({"type":"repository","accepted":accepted,"sources":self.repos}),
                 ));
             }
             "thinking" if self.private => {
@@ -447,6 +424,7 @@ impl Session {
         self.pending += 1;
         Ok(Action::Run)
     }
+
     fn active_instructions(&self) -> impl Iterator<Item = &str> {
         self.history
             .iter()
@@ -636,7 +614,9 @@ impl Session {
                     }
                     let prior=self.active.clone();
                     match self.accept(frame)?{
-                        Action::Answer(reply)=>send(socket,reply.to_string()).await?,
+                        Action::Answer(reply)=>{
+                            send(socket,reply.to_string()).await?;
+                        }
                         Action::Stop=>{
                             active=None;
                             self.finish(None);
@@ -664,9 +644,7 @@ impl Session {
                                 }
                             };
                             if let Some(machine) = &machine {
-                                let sources: Vec<_> = self.repos.as_array().into_iter().flatten()
-                                    .map(|source| text(source, "url").to_owned()).collect();
-                                request.private_vm(machine.clone(), sources);
+                                request.private_vm(machine.clone());
                             }
                             if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
@@ -696,7 +674,7 @@ impl Session {
                                     tx.send(frame).map_err(|_|Error::Session)
                                 };
                                 let record = |entry| std::future::ready(match entry {
-                                    turns::Record::Tool(activity) => activity.private_frames().and_then(|frames|{
+                                    turns::Record::Tool(activity, _) => activity.private_frames().and_then(|frames|{
                                         for frame in frames{tx.send(frame).map_err(|_|Error::Session)?;}
                                         Ok(true)
                                     }),
@@ -831,17 +809,10 @@ mod tests {
     }
 
     #[test]
-    fn private_repository_changes_live_only_in_the_current_socket() {
+    fn private_chat_rejects_repository_management() {
         let mut private = Session::new("", "fixture", "", vec![], Network::Tor, true);
-        let mut request = json!({"type":"repository","text":"https://github.com/test/repo.git"});
-        assert!(matches!(private.accept(request.clone()),
-            Ok(Action::Answer(reply)) if reply["accepted"] == true && reply["sources"][0]["url"] == request["text"]));
-        request["writable"] = true.into();
-        assert!(matches!(private.accept(request.clone()),
-            Ok(Action::Answer(reply)) if reply["accepted"] == false));
-        request["writable"] = false.into();
-        request["remove"] = true.into();
-        assert!(matches!(private.accept(request),
-            Ok(Action::Answer(reply)) if reply["accepted"] == true && reply["sources"] == json!([])));
+        for kind in ["repository", "gitRepositories", "attachGitRepository"] {
+            assert!(private.accept(json!({"type":kind})).is_err());
+        }
     }
 }

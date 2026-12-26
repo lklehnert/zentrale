@@ -121,32 +121,11 @@ impl PrivateWorkspace {
             .keys(compatible)
     }
 
-    pub async fn start(
-        self: &Arc<Self>,
-        app: &App,
-        network: Network,
-        sources: &[String],
-    ) -> Result<vm_worker::Remote> {
+    pub async fn start(self: &Arc<Self>, app: &App, network: Network) -> Result<vm_worker::Remote> {
         let vm = self.vm(app).await?;
-        let identity = blocking({
-            let (app, workspace, sources) = (app.clone(), self.clone(), sources.to_vec());
-            move || {
-                let mut pins = BTreeMap::new();
-                let store = app.store()?;
-                for source in &sources {
-                    if let Some((host, key)) = repository_host(&store.db, &workspace.owner, source)?
-                    {
-                        pins.insert(host, key);
-                    }
-                }
-                workspace
-                    .keys
-                    .lock()
-                    .map_err(|_| Error::Internal)?
-                    .guest(pins.into_values().collect())
-            }
-        })
-        .await?;
+        let workspace = self.clone();
+        let identity =
+            blocking(move || workspace.keys.lock().map_err(|_| Error::Internal)?.guest()).await?;
         vm.start(app, network, Some(identity)).await
     }
 
