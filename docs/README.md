@@ -5,6 +5,8 @@
 For this branch use the [local trial](../README.md#local-trial) and
 [the Rust development and migration guide](rust.md). These cover the
 one-container build, single sign-on, model selection, tools and current limits.
+See [VM host requirements](sandbox-and-editor.md) for KVM and GPU setup and
+[chat networking](vpn-and-private-chats.md) for WireGuard, Tor and private workspaces.
 
 ## Reference release
 
@@ -15,7 +17,6 @@ screenshots and tests, use the [reference tree](https://github.com/lklehnert/zen
 | ---------------------------------------------------- | -------------------------------------------------------------- |
 | [Getting started](getting-started.md)                | Build, first project, authentication, and server configuration |
 | [Machines and pools](machines.md)                    | SSH identities, YAML, shared workspaces, storage, and quota    |
-| [Sandboxes, GPUs, and editor](sandbox-and-editor.md) | Fedora guests, GPU setup, and browser VS Code          |
 | [Web app previews](preview.md)                       | Same-host HTTPS previews, localhost APIs, and hot reload       |
 | [Agents and tools](agents.md)                        | Steering, queues, goals, approvals, jobs, and MCP              |
 | [Model and Git connections](integrations.md)         | Provider accounts, repository access, and commits              |

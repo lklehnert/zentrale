@@ -2207,7 +2207,7 @@ def run_terminal_invocation(invocation, streams):
     raise TimeoutError("MicroVM terminal stream did not connect")
 
 
-def run_invocation(invocation):
+def run_invocation(invocation, *, read_stdin=True):
     control = invocation.parent.parent
     try:
         supervisor = (control / "supervisor.pid").read_text()
@@ -2259,7 +2259,8 @@ def run_invocation(invocation):
         except FileNotFoundError:
             pass  # The VM generation and its mailbox have already been removed.
 
-    threading.Thread(target=copy_input, daemon=True).start()
+    if read_stdin:
+        threading.Thread(target=copy_input, daemon=True).start()
     (invocation / "started").touch()
     streams = {name: MailboxStream(invocation, name) for name in ("stdout", "stderr")}
 

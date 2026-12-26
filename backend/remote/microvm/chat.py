@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 
 import editor_bridge
 import network
@@ -76,6 +77,15 @@ def swap_disabled():
     )
 
 
+def watch_editor_connection():
+    # The editor exchanges data through its Unix socket. SSH stdin is only
+    # the lease, including while its VM or the editor runtime is starting.
+    try:
+        os.read(0, 1)
+    finally:
+        os.kill(os.getpid(), signal.SIGTERM)
+
+
 def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=None):
     if action not in ("setup", "preflight", "check", "serve", "terminal", "editor", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
@@ -100,6 +110,8 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=No
     os.nice(max(0, 10 - os.nice(0)))
     if (action == "editor") != bool(editor):
         raise ValueError("invalid editor request")
+    if editor:
+        threading.Thread(target=watch_editor_connection, daemon=True).start()
     config = runner.resolve_gpu_configuration(configuration(selection))
     kernel = runner.prerequisites(config)
     if action == "preflight":
@@ -179,7 +191,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, editor=No
             scope = runner.scope_directory(state, execution)
             try:
                 invocation = runner.stage(state, execution, config, kernel)
-                return runner.run_invocation(invocation)
+                return runner.run_invocation(invocation, read_stdin=editor is None)
             finally:
                 runner.stop_session(scope)
 
