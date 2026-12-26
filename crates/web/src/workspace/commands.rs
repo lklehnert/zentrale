@@ -98,7 +98,14 @@ impl Workspace {
                 ),
             ]);
         }
-        if private.is_some() {
+        if let Some(session) = private {
+            if session.vm && !session.busy {
+                commands.push(Command(
+                    "/terminal",
+                    tr("VM-Terminal öffnen"),
+                    Self::terminal,
+                ));
+            }
             return commands;
         }
         commands.extend([
@@ -112,6 +119,7 @@ impl Workspace {
             Command("/diff", tr("Git-Änderungen prüfen"), Self::review),
             Command("/export", tr("Verlauf als HTML speichern"), Self::export),
             Command("/terminal", tr("VM-Terminal öffnen"), Self::terminal),
+            Command("/editor", tr("VS Code öffnen"), Self::editor),
             Command(
                 "/file",
                 tr("Datei im Arbeitsverzeichnis öffnen"),
@@ -128,11 +136,8 @@ impl Workspace {
                 report::open(false)
             }));
         }
-        if agent.is_some_and(|a| !a.project_id.is_empty()) {
-            if self.chat.permission == "owner" {
-                commands.push(Command("/share", tr("Freigaben verwalten"), Self::share));
-            }
-            commands.push(Command("/editor", tr("VS Code und Vorschau"), Self::editor));
+        if agent.is_some_and(|a| !a.project_id.is_empty()) && self.chat.permission == "owner" {
+            commands.push(Command("/share", tr("Freigaben verwalten"), Self::share));
         }
         if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
             commands.extend([

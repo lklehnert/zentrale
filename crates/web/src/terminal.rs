@@ -1,9 +1,14 @@
-//! PTY session shared by both browser clients. The server persists input
-//! receipts by session and sequence, so only unconfirmed frames are replayed.
+//! Flow control for input to a guest PTY.
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 #[cfg(target_arch = "wasm32")]
+mod dialog;
+#[cfg(target_arch = "wasm32")]
 mod socket;
+#[cfg(target_arch = "wasm32")]
+pub use dialog::{close, open, open_private, private_frame};
+#[cfg(any(test, target_arch = "wasm32"))]
+mod status;
 
 const WINDOW: usize = 8;
 const MAX_PENDING: usize = 1024 * 1024;
@@ -18,22 +23,12 @@ pub struct Terminal {
     confirmed: u64,
     sent: usize,
     opened: bool,
-    established: bool,
     ready: bool,
-    disconnected: Option<f64>,
-    delay: u32,
     reply: f64,
     checked: f64,
-    offset: u64,
 }
 
 impl Terminal {
-    pub fn begin() -> Self {
-        Self {
-            delay: 500,
-            ..Self::default()
-        }
-    }
     pub fn opened(&mut self, now: f64) {
         self.opened = true;
         self.reply = now;
@@ -46,23 +41,8 @@ impl Terminal {
         self.checked = now;
         now - self.reply < 3. * INTERVAL
     }
-    pub fn reconnect(&mut self, now: f64) -> u32 {
-        self.ready = false;
-        if !self.opened || now - *self.disconnected.get_or_insert(now) >= 840_000. {
-            return 0;
-        }
-        let delay = self.delay;
-        self.delay = (delay * 2).min(5000);
-        delay
-    }
-    pub fn cursor(&self) -> u64 {
-        self.offset
-    }
-    pub fn output(&mut self, bytes: usize) {
-        self.offset = self.offset.saturating_add(bytes as u64)
-    }
     pub fn input(&mut self, data: &str) -> bool {
-        !self.established || self.push(json!({"type":"input","encoding":"base64","data":data}))
+        !self.ready || self.push(json!({"type":"input","encoding":"base64","data":data}))
     }
     pub fn resize(&mut self, cols: u32, rows: u32) -> bool {
         !self.ready
@@ -95,10 +75,6 @@ impl Terminal {
                     return Some(("phase", phase.into()));
                 }
                 self.ready = true;
-                self.established = true;
-                self.disconnected = None;
-                self.delay = 500;
-                self.sent = 0;
                 return Some(("ready", String::new()));
             }
             "error" => {
@@ -161,12 +137,11 @@ mod tests {
     }
     const READY: &str = r#"{"type":"status","status":"ready"}"#;
     #[test]
-    fn large_paste_reconnect_and_cumulative_receipts() {
-        let mut t = Terminal::begin();
+    fn large_paste_and_cumulative_receipts() {
+        let mut t = Terminal::default();
         assert!(t.input("ignored during startup"));
         t.opened(0.);
         assert_eq!(t.receive(READY, 1.), Some(("ready", String::new())));
-        t.output(15);
         for _ in 0..42 {
             assert!(t.input(&"A".repeat(21848)))
         }
@@ -174,31 +149,22 @@ mod tests {
         assert_eq!(drain(&mut t), (1..=8).collect::<Vec<_>>());
         assert!(!t.ack(9));
         assert!(t.ack(6));
-        assert_eq!(t.reconnect(10.), 500);
-        assert!(drain(&mut t).is_empty());
-        assert_eq!(t.reconnect(510.), 1000);
-        t.opened(1510.);
-        assert_eq!(t.cursor(), 15);
-        t.receive(READY, 1511.);
         let mut sent = drain(&mut t);
-        assert_eq!(sent, (7..=14).collect::<Vec<_>>());
-        t.receive(READY, 1512.);
+        assert_eq!(sent, (9..=14).collect::<Vec<_>>());
+        t.receive(READY, 11.);
         assert!(drain(&mut t).is_empty());
         for seq in 7..=42 {
             assert!(t.ack(seq));
             sent.extend(drain(&mut t))
         }
-        assert_eq!(sent, (7..=42).collect::<Vec<_>>());
+        assert_eq!(sent, (9..=42).collect::<Vec<_>>());
         assert_eq!(t.bytes, 0);
         assert!(t.resize(80, 24));
         assert_eq!(drain(&mut t), [43]);
-        assert_eq!(t.reconnect(2000.), 500);
-        assert_eq!(t.reconnect(842000.), 0);
     }
     #[test]
     fn silent_socket_detected_after_three_intervals_except_when_suspended() {
-        let mut t = Terminal::begin();
-        assert_eq!(t.reconnect(0.), 0);
+        let mut t = Terminal::default();
         t.opened(0.);
         for n in 1..=3 {
             assert_eq!(t.probe(n as f64 * INTERVAL, false), n != 3)

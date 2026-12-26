@@ -6,7 +6,7 @@ use crate::{
 use web_sys::{CloseEvent, FileReader, HtmlAnchorElement, MessageEvent, WebSocket, js_sys::Date};
 
 pub enum Action {
-    Frame(String),
+    Frame(Result<Update, serde_json::Error>),
     Send(Value),
     Closed(String),
     Read,
@@ -75,7 +75,12 @@ impl PrivateChat {
         let emit = notify.clone();
         let message = Closure::<dyn Fn(MessageEvent)>::new(move |e: MessageEvent| {
             if let Some(data) = e.data().as_string() {
-                emit(Action::Frame(data))
+                match serde_json::from_str(&data) {
+                    Ok(Update::Terminal { id, frame }) => {
+                        crate::terminal::private_frame(&id, &frame)
+                    }
+                    result => emit(Action::Frame(result)),
+                }
             }
         });
         let emit = notify.clone();
@@ -150,6 +155,12 @@ impl PrivateChat {
             reader: None,
             uploads: vec![],
         })
+    }
+
+    pub fn terminal(&self) {
+        if self.session.vm && !self.session.busy {
+            crate::terminal::open_private(self.socket.clone());
+        }
     }
 
     pub fn locked(&self) -> bool {
@@ -338,6 +349,7 @@ impl Workspace {
 
     pub(super) fn end_private(&mut self) {
         if self.private.take().is_some() {
+            crate::terminal::close();
             self.command.clear();
             forms::close();
             self.web.editor("", 0., 0., false, false);
@@ -398,10 +410,9 @@ impl Workspace {
                 .into());
             }
             Action::Discard => self.end_private(),
-            Action::Frame(raw) => {
+            Action::Frame(frame) => {
                 let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
-                let frame = serde_json::from_str::<Update>(&raw)
-                    .map_err(|_| tr("Ungültige private Antwort"))?;
+                let frame = frame.map_err(|_| tr("Ungültige private Antwort"))?;
                 p.session.receive(frame)?;
                 if let Some((key, compatible)) = p.session.public_key.take() {
                     let send = p.control();

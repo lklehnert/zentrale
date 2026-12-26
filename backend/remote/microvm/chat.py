@@ -249,7 +249,7 @@ if __name__ == "__main__":
     lease_owner = None
     if action == "private-lease" and not local and not arguments:
         sys.exit(private_lease(chat))
-    if action == "private-serve" and not local:
+    if action in ("private-serve", "private-terminal") and not local:
         if not re.fullmatch("[0-9a-f]{64}", chat):
             raise ValueError("invalid private guest scope")
         ram = Path("/dev/shm") / f"zentrale-private-{chat}"
@@ -257,7 +257,7 @@ if __name__ == "__main__":
         lease_owner = (ram / "owner").read_text()
         if not runner.alive(lease_owner):
             raise ValueError("private guest lease expired")
-        action = "serve"
+        action = action.removeprefix("private-")
     editor = None
     if action == "editor":
         prefix, *arguments = arguments

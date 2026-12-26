@@ -266,23 +266,6 @@ impl Pane {
             if let Some(line) = self.document.line {
                 document::plain_text(&pre, &text, line)
             }
-            if !private && (matches!(kind, Preview::Code(_)) || text.starts_with("#!")) {
-                let host = append(&self.host, "div", "");
-                host.set_class_name("code-editor");
-                let hint = if let Preview::Code(language) = kind {
-                    language
-                } else {
-                    ""
-                };
-                if view_code(&host, &pre, name, hint, current().locale(), &self.signal)
-                    .await
-                    .is_ok()
-                {
-                    pre.remove();
-                } else {
-                    host.remove();
-                }
-            }
         }
         if let Ok(Some(mark)) = self.host.query_selector("[data-line]") {
             let options = ScrollIntoViewOptions::new();
@@ -351,22 +334,7 @@ export function pdf_events(frame,signal,update) {
     if(!frame.contentWindow?.PDFViewerApplication) ready();
   },{signal});
 }
-export async function view_code(host,plain,name,hint,locale,signal) {
-  const {mountEditor}=await import("/code-editor.js");
-  await mountEditor(host,{locale,name,text:plain.textContent,line:Number(plain.querySelector("mark")?.dataset.line),
-    language:hint,dark:document.documentElement.classList.contains("dark")},signal);
-  signal.throwIfAborted();
-}
 "#)]
 extern "C" {
     fn pdf_events(frame: &HtmlIFrameElement, signal: &AbortSignal, notify: &Function);
-    #[wasm_bindgen(catch)]
-    async fn view_code(
-        host: &Element,
-        plain: &Element,
-        name: &str,
-        hint: &str,
-        locale: &str,
-        signal: &AbortSignal,
-    ) -> std::result::Result<JsValue, JsValue>;
 }

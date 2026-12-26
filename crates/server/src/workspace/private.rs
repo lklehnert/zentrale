@@ -40,8 +40,22 @@ impl PrivateVm {
         network: Network,
         identity: Option<goose::GuestIdentity>,
     ) -> Result<goose::Remote> {
+        self.launch(app, network, identity, Task::Chat).await
+    }
+
+    pub async fn terminal(&self, app: &App, network: Network) -> Result<Group> {
+        Ok(self.launch(app, network, None, Task::Terminal).await?.group)
+    }
+
+    async fn launch(
+        &self,
+        app: &App,
+        network: Network,
+        identity: Option<goose::GuestIdentity>,
+        task: Task<'_>,
+    ) -> Result<goose::Remote> {
         match self {
-            Self::Local(local) => local.start(app, network, identity, Task::Chat).await,
+            Self::Local(local) => local.start(app, network, identity, task).await,
             Self::Remote { machine, scope } => {
                 let route = app
                     .turns
@@ -51,7 +65,12 @@ impl PrivateVm {
                     .map_err(|_| VPN_REMOTE)?
                     .ok_or(VPN_REMOTE)?;
                 let mut store = app.store()?;
-                let group = machine.start(&mut store, scope, "", Task::Private, Some(route))?;
+                let task = if matches!(task, Task::Terminal) {
+                    Task::PrivateTerminal
+                } else {
+                    Task::PrivateChat
+                };
+                let group = machine.start(&mut store, scope, "", task, Some(route))?;
                 Ok(goose::Remote { group, identity })
             }
         }

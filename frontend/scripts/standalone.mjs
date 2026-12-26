@@ -777,6 +777,7 @@ try {
   // rejection without private configuration is covered separately above.
   const frames = [];
   let ended = false;
+  const terminalFrames = [];
   await page.route("**/api", (route) => {
     if (route.request().postDataJSON()?.query === "privateTargets")
       return route.fulfill({
@@ -798,6 +799,30 @@ try {
       ws.onMessage((data) => {
         const frame = JSON.parse(data);
         if (frame.type === "activity") return;
+        if (frame.type === "terminal") {
+          terminalFrames.push(frame);
+          const reply = (type, payload) =>
+            send({
+              type: "terminal",
+              id: frame.id,
+              frame: { type, ...payload },
+            });
+          switch (frame.frame.type) {
+            case "open":
+              reply("status", { status: "ready" });
+              reply("output", {
+                data: Buffer.from("Only in this shell\r\n").toString("base64"),
+              });
+              break;
+            case "ping":
+              reply("pong", {});
+              break;
+            case "resize":
+            case "input":
+              reply("ack", { sequence: frame.frame.sequence });
+          }
+          return;
+        }
         frames.push(frame);
         if (frame.type === "search") {
           send({ type: "search", enabled: frame.enabled });
@@ -824,7 +849,7 @@ try {
         model: "fixture",
         providerKind: "openai",
         search: "off",
-        vm: false,
+        vm: true,
         uploads: true,
       });
     },
@@ -864,6 +889,24 @@ try {
   );
   await page.keyboard.press("Escape");
   await expect(page.locator(".preview.activity")).toBeHidden();
+  await draft.fill("/terminal");
+  await draft.press("Enter");
+  const shell = page.locator("#terminal");
+  await expect(shell.locator("output")).toHaveText("Verbunden");
+  await expect(shell.locator("textarea")).toBeFocused();
+  await page.keyboard.type("ok");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(() =>
+      terminalFrames
+        .filter(({ frame }) => frame.type === "input")
+        .map(({ frame }) => Buffer.from(frame.data, "base64").toString())
+        .join(""),
+    )
+    .toBe("ok\r");
+  await shell.getByRole("button", { name: "Schließen" }).click();
+  await expect(shell).toBeHidden();
+  await expect.poll(() => terminalFrames.at(-1)?.frame.type).toBe("close");
   await draft.fill("/close");
   await draft.press("Enter");
   await expect.poll(() => ended).toBe(true);

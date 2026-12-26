@@ -239,7 +239,7 @@ impl Machine {
             forwards.push(("-R", route.forwarding()));
         }
         let (dir, cmd) = self.ssh(store, &command, &forwards)?;
-        if self.is_guest() && !matches!(task, Task::Private) {
+        if self.is_guest() && !matches!(task, Task::PrivateChat | Task::PrivateTerminal) {
             let member = accounts::digest(&format!("{}@{}", self.host.user, self.host.alias()));
             workspaces::track(&store.db, chat, owner, &member, &self.config)?;
         }

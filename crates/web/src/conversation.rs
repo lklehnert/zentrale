@@ -505,11 +505,7 @@ mod tests {
         for private in [true, false] {
             assert_eq!(
                 file("text/html; charset=utf-8").preview(private),
-                Some(if private {
-                    Preview::Text
-                } else {
-                    Preview::Code("html")
-                })
+                Some(Preview::Text)
             );
             assert_eq!(file("image/svg+xml").preview(private), Some(Preview::Text));
             assert_eq!(
@@ -524,11 +520,7 @@ mod tests {
             );
             assert_eq!(
                 Attachment::kind("Angebot.x84.html", "text/html", private),
-                Some(if private {
-                    Preview::Text
-                } else {
-                    Preview::Code("xml")
-                })
+                Some(Preview::Text)
             );
         }
         let workbook = Attachment {
@@ -545,10 +537,10 @@ mod tests {
         assert_eq!(file("application/pdf").preview(false), Some(Preview::Pdf));
         for (name, preview) in [
             ("report.PDF", Some(Preview::Pdf)),
-            ("hello.rs", Some(Preview::Code("rust"))),
+            ("hello.rs", Some(Preview::Text)),
             ("plan.x83", Some(Preview::Gaeb)),
             ("year.xlsx", Some(Preview::Office("spreadsheeteditor"))),
-            ("drawing.svg", Some(Preview::Code("xml"))),
+            ("drawing.svg", Some(Preview::Text)),
             ("archive.zip", None),
         ] {
             assert_eq!(Preview::workspace(name), preview);

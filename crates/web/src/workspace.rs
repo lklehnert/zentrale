@@ -117,15 +117,7 @@ impl Workspace {
             Event::Route => {
                 self.close_side();
                 forms::close();
-                if let Some(dialog) = crate::browser::window()
-                    .document()
-                    .unwrap()
-                    .get_element_by_id("terminal")
-                {
-                    dialog
-                        .unchecked_into::<web_sys::HtmlDialogElement>()
-                        .close();
-                }
+                crate::terminal::close();
                 self.command.clear();
                 self.end_private();
                 self.web

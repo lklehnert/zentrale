@@ -98,7 +98,8 @@ impl Query {
 
 pub(crate) enum Task<'a> {
     Chat,
-    Private,
+    PrivateChat,
+    PrivateTerminal,
     Terminal,
     Editor(&'a crate::editor::Bridge),
 }
@@ -107,7 +108,8 @@ impl Task<'_> {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Chat => "serve",
-            Self::Private => "private-serve",
+            Self::PrivateChat => "private-serve",
+            Self::PrivateTerminal => "private-terminal",
             Self::Terminal => "terminal",
             Self::Editor(_) => "editor",
         }

@@ -103,6 +103,29 @@ try {
   expect(resultFromPty.output).toContain("48 115");
   expect(resultFromPty.ack).toBe(2);
   expect(resultFromPty.exit).toBe(0);
+  await command("/terminal");
+  const shell = page.locator("#terminal");
+  await expect(shell.locator("output")).toHaveText("Verbunden", {
+    timeout: 15000,
+  });
+  await expect(shell.locator("textarea")).toBeFocused();
+  await page.keyboard.type("exit 7");
+  await page.keyboard.press("Enter");
+  await expect(shell.locator("output")).toHaveText(
+    "Terminal beendet · Exit-Code 7",
+  );
+  await shell.getByRole("button", { name: "Neue Shell starten" }).click();
+  await expect(shell.locator("output")).toHaveText("Verbunden", {
+    timeout: 15000,
+  });
+  await shell.getByRole("button", { name: "Schließen" }).click();
+  await expect(shell).toBeHidden();
+
+  await command("/editor");
+  await expect(
+    page.getByRole("link", { name: "VS Code in neuem Tab öffnen" }),
+  ).toHaveAttribute("href", "/#/editor/" + chat);
+  await page.keyboard.press("Escape");
   const api = async (query, variables) =>
     (
       await ctx.request.post("/api", {

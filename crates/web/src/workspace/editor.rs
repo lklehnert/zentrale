@@ -7,51 +7,20 @@ const SESSION: &str = "editorSession";
 const START: &str = "startEditor";
 const STOP: &str = "stopEditor";
 
-#[wasm_bindgen(inline_js = "
-export async function connectTerminal(dialog, group, id) {
-    const {openTerminal} = await import('/terminal.js');
-    if(dialog.open) openTerminal(dialog, group, id);
-}
-")]
-extern "C" {
-    #[wasm_bindgen(catch,js_name=connectTerminal)]
-    async fn connect_terminal(
-        dialog: &web_sys::HtmlDialogElement,
-        group: &str,
-        id: &str,
-    ) -> Result<JsValue, JsValue>;
-}
-
 impl Workspace {
     pub(super) fn terminal(&mut self) {
-        let Some(a) = self.chat.agent.as_ref() else {
+        if let Some(chat) = &self.private {
+            chat.terminal();
             return;
-        };
-        if !self.chat.can_write()
-            || self.private.is_some()
-            || !valid_id(&a.id)
-            || (!a.project_id.is_empty() && !valid_id(&a.project_id))
+        }
+        if let Some(agent) = self.chat.agent.as_ref()
+            && self.chat.can_write()
+            && valid_id(&agent.id)
         {
-            return;
+            crate::terminal::open(&agent.id);
         }
-        let (group, id) = (a.project_id.clone(), a.id.clone());
-        let doc = window().document().unwrap();
-        let dialog = doc
-            .get_element_by_id("terminal")
-            .unwrap()
-            .unchecked_into::<web_sys::HtmlDialogElement>();
-        if dialog.show_modal().is_err() {
-            return;
-        }
-        spawn_local(async move {
-            if connect_terminal(&dialog, &group, &id).await.is_err() {
-                dialog.close();
-                Form::new(tr("VM-Terminal"), tr("Schließen"), "", json!({}))
-                    .error(tr("Das Terminal konnte nicht geladen werden."))
-                    .save();
-            }
-        });
     }
+
     pub(super) fn editor(&mut self) {
         let Some(agent) = self.chat.agent.as_ref() else {
             return;

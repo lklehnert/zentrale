@@ -47,15 +47,15 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-:is(#panel, #terminal) label:not(:where(.code-editor *)) {
+:is(#panel, #terminal) label {
   display: block;
   font-size: 14px;
   margin: 14px 0;
 }
-:is(#panel, #terminal) input:not(:where(.code-editor *)),
-:is(#panel, #terminal) select:not(:where(.code-editor *)),
-:is(#panel, #terminal) textarea:not(:where(.code-editor *)),
-:is(#panel, #terminal) button:not(:where(.code-editor *)) {
+:is(#panel, #terminal) input,
+:is(#panel, #terminal) select,
+:is(#panel, #terminal) textarea,
+:is(#panel, #terminal) button {
   font: inherit;
   color: inherit;
   border: 1px solid #d7d7e3;
@@ -63,24 +63,24 @@
   border-radius: 7px;
   padding: 10px 12px;
 }
-:is(#panel, #terminal) input:not([type="checkbox"], [type="radio"]):not(:where(.code-editor *)),
-:is(#panel, #terminal) select:not(:where(.code-editor *)),
-:is(#panel, #terminal) textarea:not(:where(.code-editor *)) {
+:is(#panel, #terminal) input:not([type="checkbox"], [type="radio"]),
+:is(#panel, #terminal) select,
+:is(#panel, #terminal) textarea {
   display: block;
   width: 100%;
   margin-top: 6px;
   font-size: 16px;
 }
-:is(#panel, #terminal) textarea[readonly]:not(:where(.code-editor *)) {
+:is(#panel, #terminal) textarea[readonly] {
   font: 13px/1.5 monospace;
   user-select: all;
   overflow-wrap: anywhere;
 }
-:is(#panel, #terminal) input[type="checkbox"]:not(:where(.code-editor *)) {
+:is(#panel, #terminal) input[type="checkbox"] {
   margin-left: 12px;
   accent-color: #5949cf;
 }
-:is(#panel, #terminal) :focus-visible:not(:where(.code-editor *)) {
+:is(#panel, #terminal) :focus-visible {
   outline: 2px solid #6653e5;
   outline-offset: 2px;
 }
@@ -94,16 +94,16 @@
 @media (max-width: 440px) {
   #panel #fields > footer { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
-:is(#panel, #terminal) button:not(:where(.code-editor *)) {
+:is(#panel, #terminal) button {
   cursor: pointer;
   font-size: 15px;
 }
-:is(#panel, #terminal) button[type="submit"]:not(:where(.code-editor *)) {
+:is(#panel, #terminal) button[type="submit"] {
   background: #5949cf;
   color: white;
   border-color: #5949cf;
 }
-:is(#panel, #terminal) button:disabled:not(:where(.code-editor *)) {
+:is(#panel, #terminal) button:disabled {
   opacity: 0.6;
   cursor: wait;
 }
@@ -121,7 +121,7 @@ html.dark #panel {
   background: #23242c;
   border-color: #32333e;
 }
-html.dark #panel :is(input, select, textarea, button[type="button"]):not(.code-editor *) {
+html.dark #panel :is(input, select, textarea, button[type="button"]) {
   background: #292a34;
   color: #f2f2f7;
   border-color: #474957;
@@ -261,11 +261,9 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel fieldset[data-page] :is(button,input,select) { max-width:100%; overflow-wrap:anywhere; }
 #panel fieldset[data-page] p { font-size:.9rem; }
 
-#panel:has(.code-editor, textarea[name="yaml"]) {width: min(940px,calc(100vw - 32px));}
-#panel :is(.code-editor, textarea[name="yaml"]) {height: min(26rem, 45dvh); min-width: 0; overflow: hidden; border: 1px solid #80968b66; border-radius: 6px;}
+#panel:has(textarea[name="yaml"]) {width: min(940px,calc(100vw - 32px));}
+#panel textarea[name="yaml"] {height: min(26rem, 45dvh); min-width: 0; overflow: hidden; border: 1px solid #80968b66; border-radius: 6px;}
 #panel textarea[name="yaml"] {font:14px/1.5 monospace; overflow: auto;}
-#panel:has(.code-editor) footer {position: sticky; bottom: 0; background-color: inherit;}
-#panel .code-editor:has([aria-invalid=true]) {border-color:#c33436;}
 
 #panel:has(#palette-search) {
   width: min(590px, calc(100vw - 24px));
@@ -381,7 +379,7 @@ mark[data-line]:empty { display:inline-block; width:.5em; height:1em; }
 .file-content { position:relative; height:100%; min-width:0; }
 #panel .file-content { height:auto; overflow:auto; }
 #panel .file-content:has(> iframe, > img, > .file-loading) { height:65dvh; }
-.file-content > iframe, .file-content > img, .file-content > .code-editor { display:block; height:100%; width:100%; border:0; object-fit:contain; }
+.file-content > iframe, .file-content > img { display:block; height:100%; width:100%; border:0; object-fit:contain; }
 .file-content > img { box-sizing:border-box; padding:1rem; }
 .file-content > pre { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; margin:0 auto; max-width:64rem; padding:clamp(1rem,4vw,2rem); font:14px/1.5 monospace; }
 .file-content > p { padding:1rem; font-size:.875rem; }

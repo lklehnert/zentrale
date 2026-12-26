@@ -420,6 +420,7 @@ impl Session {
         let mut activity = Instant::now();
         type InFlight = Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>>;
         let mut active: Option<InFlight> = None;
+        let mut shell: Option<vm_terminal::Private> = None;
         let mut frames = mpsc::unbounded_channel::<Value>().1;
         send(
             socket,
@@ -454,6 +455,44 @@ impl Session {
                     activity=Instant::now();
                     let frame:Value=serde_json::from_str(&raw).map_err(|_|Error::Session)?;
                     if self.private&&text(&frame,"type")=="activity"{continue}
+                    if self.private && frame["type"] == "terminal" {
+                        let id = text(&frame, "id");
+                        if !config::valid_id(id) {
+                            continue;
+                        }
+                        let command = &frame["frame"];
+                        if command["type"] == "open" {
+                            access.validate(app,self.network,&self.model).await?;
+                            let result = if shell.is_some() || active.is_some() {
+                                Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into())
+                            } else if let Some(machine) = &mut machine {
+                                machine.check(&app.store()?.db, &access.account)?;
+                                vm_terminal::Private::open(
+                                    id, command, app.clone(), self.network, machine.vm.clone(),
+                                )
+                            } else {
+                                Err("Keine MicroVM für diesen privaten Chat verfügbar.".into())
+                            };
+                            match result {
+                                Ok(terminal) => shell=Some(terminal),
+                                Err(error) => terminal_frame(socket,id,json!({"type":"error","message":error.message()})).await?,
+                            }
+                        } else if let Some(terminal) = &shell && terminal.id == id {
+                            if command["type"] == "close" {
+                                shell = None;
+                            } else if let Err(error) = terminal.input(command.clone()) {
+                                shell = None;
+                                terminal_frame(socket,id,json!({"type":"error","message":error.message()})).await?;
+                            }
+                        }
+                        continue;
+                    }
+                    if self.private && shell.is_some()
+                        && matches!(text(&frame,"type"),"question"|"steer")
+                    {
+                        send(socket,json!({"type":"rejected","id":frame["id"],"more":false}).to_string()).await?;
+                        continue;
+                    }
                     access.validate(app,self.network,&self.model).await?;
                     if self.network==Network::Vpn && !vpn::available(self.private).await{break}
                     if self.private && text(&frame,"type")=="ssh" {
@@ -539,6 +578,15 @@ impl Session {
                         }
                     }
                 }
+                result=async{shell.as_mut().unwrap().next().await},if shell.is_some()=>{
+                    if let Some(frame) = result {
+                        let done = matches!(text(&frame,"type"),"exit"|"error");
+                        terminal_frame(socket,&shell.as_ref().unwrap().id,frame).await?;
+                        if done { shell=None; }
+                    } else {
+                        shell=None;
+                    }
+                }
                 Some(frame)=frames.recv(),if active.is_some()=>{
                     send(socket,frame.to_string()).await?;
                 }
@@ -560,6 +608,14 @@ impl Session {
         }
         Ok(())
     }
+}
+
+async fn terminal_frame(socket: &mut WebSocket, id: &str, frame: Value) -> Result<()> {
+    send(
+        socket,
+        json!({"type":"terminal","id":id,"frame":frame}).to_string(),
+    )
+    .await
 }
 
 #[cfg(test)]

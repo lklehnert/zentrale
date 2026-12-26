@@ -12,13 +12,7 @@
   },
   "dependencies": {
     "@wterm/dom": "0.6.1",
-    "lowlight": "^3.3.0",
-    "monaco-editor": "0.58.0"
-  },
-  "overrides": {
-    "monaco-editor": {
-      "dompurify": "3.4.17"
-    }
+    "lowlight": "^3.3.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

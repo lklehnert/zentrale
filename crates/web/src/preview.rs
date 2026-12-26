@@ -7,7 +7,6 @@ pub enum Preview {
     Image(&'static str),
     Text,
     Markdown,
-    Code(&'static str),
     Pdf,
     Gaeb,
     Office(&'static str),
@@ -25,51 +24,40 @@ pub fn office_editor(name: &str) -> Option<&'static str> {
 static SYNTAX: LazyLock<HashMap<&str, &str>> =
     LazyLock::new(|| serde_json::from_str(include_str!("syntax.json")).unwrap());
 
-fn source(name: &str, ext: &str, mime: &str) -> Option<&'static str> {
-    if let Some(language) = SYNTAX.get(ext) {
-        return Some(language);
+fn is_source(name: &str, ext: &str, mime: &str) -> bool {
+    if SYNTAX.contains_key(ext)
+        || name.starts_with("dockerfile.")
+        || matches!(name, "dockerfile" | "makefile" | "gnumakefile" | ".env")
+        || name.starts_with(".env.")
+    {
+        return true;
     }
-    if name == "dockerfile" || name.starts_with("dockerfile.") {
-        return Some("dockerfile");
-    }
-    if matches!(name, "makefile" | "gnumakefile") {
-        return Some("makefile");
-    }
-    if name == ".env" || name.starts_with(".env.") {
-        return Some("ini");
-    }
-    if let Some(("text" | "application", ty)) = mime.split_once('/') {
-        let ty = ty.strip_prefix("x-").unwrap_or(ty);
-        if let Some(lang) = [
-            "css",
-            "html",
-            "javascript",
-            "json",
-            "php",
-            "python",
-            "ruby",
-            "sql",
-            "typescript",
-            "xml",
-            "yaml",
-        ]
-        .into_iter()
-        .find(|s| *s == ty)
-        {
-            return Some(lang);
-        }
+    if let Some(("text" | "application", ty)) = mime.split_once('/')
+        && matches!(
+            ty.strip_prefix("x-").unwrap_or(ty),
+            "css"
+                | "html"
+                | "javascript"
+                | "json"
+                | "php"
+                | "python"
+                | "ruby"
+                | "sql"
+                | "typescript"
+                | "xml"
+                | "yaml"
+        )
+    {
+        return true;
     }
     const OTHER_SOURCE: &str = concat!(
         "asm bat bicep clj cljs cmd coffee csx cxx dart dockerfile ex exs fs fsx hbs hcl hh hs hxx jl jsonl m ml ",
         "pas pl pm properties proto ps1 psm1 pug rkt scala sol svelte tcl tex tf tfvars twig vb vue xhtml xsl zig ",
         "gitignore gitconfig gitmodules gitattributes editorconfig"
     );
-    if matches!(name, ".bashrc" | ".zshrc" | "gemfile" | "rakefile")
+    matches!(name, ".bashrc" | ".zshrc" | "gemfile" | "rakefile")
         || OTHER_SOURCE.split_whitespace().any(|e| e == ext)
-    {
-        return Some("");
-    }
-    SYNTAX.values().copied().find(|s| *s == name)
+        || SYNTAX.values().any(|s| *s == name)
 }
 
 impl Preview {
@@ -96,7 +84,7 @@ impl Preview {
             Self::Office(_) => "office",
             Self::Pdf => "pdf",
             Self::Gaeb => "gaeb",
-            Self::Code(_) | Self::Text | Self::Markdown => "text",
+            Self::Text | Self::Markdown => "text",
         }
     }
 }
@@ -127,16 +115,14 @@ impl Attachment {
             _ if ext == "pdf" => Some(Pdf),
             "text/markdown" => Some(Markdown),
             _ if matches!(ext, "md" | "markdown" | "mdown") => Some(Markdown),
-            mime => office_editor(name)
-                .map(Office)
-                .or_else(|| source(&lower, ext, mime).map(Code))
-                .or_else(|| {
-                    (mime.starts_with("text/")
-                        || mime == "image/svg+xml"
-                        || matches!(ext, "txt" | "log" | "csv" | "tsv" | "rst")
-                        || matches!(lower.as_str(), "readme" | "license"))
-                    .then_some(Text)
-                }),
+            mime => office_editor(name).map(Office).or_else(|| {
+                (mime.starts_with("text/")
+                    || is_source(&lower, ext, mime)
+                    || mime == "image/svg+xml"
+                    || matches!(ext, "txt" | "log" | "csv" | "tsv" | "rst")
+                    || matches!(lower.as_str(), "readme" | "license"))
+                .then_some(Text)
+            }),
         }
     }
 }
@@ -200,7 +186,7 @@ mod tests {
         assert!(!gaeb_root(b"<!DOCTYPE GAEB><GAEB>"));
         assert!(matches!(
             Preview::workspace("settings.xml"),
-            Some(Preview::Code("xml"))
+            Some(Preview::Text)
         ));
         assert_eq!(
             Attachment::kind("export.xml", "application/vnd.gaeb+xml", false),
@@ -217,7 +203,7 @@ mod tests {
             ".env.example",
         ] {
             assert!(
-                matches!(Preview::workspace(name), Some(Preview::Code(_))),
+                matches!(Preview::workspace(name), Some(Preview::Text)),
                 "{name}"
             );
         }

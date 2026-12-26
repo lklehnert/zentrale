@@ -8,6 +8,11 @@ use std::collections::HashMap;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Update {
+    #[cfg(target_arch = "wasm32")]
+    Terminal {
+        id: String,
+        frame: Value,
+    },
     Ready {
         model: String,
         #[serde(default, rename = "providerKind")]
@@ -158,6 +163,8 @@ impl Session {
     pub fn receive(&mut self, frame: Update) -> Result<(), &'static str> {
         self.changed = None;
         match frame {
+            #[cfg(target_arch = "wasm32")]
+            Update::Terminal { .. } => (),
             Update::Ready {
                 model,
                 provider_kind,

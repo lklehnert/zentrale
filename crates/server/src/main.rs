@@ -527,7 +527,6 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
             | "/app"
             | "/terminal.js"
             | "/office-runtime.js"
-            | "/code-editor.js"
             | "/diff-syntax.js"
     ) && ![
         "/app/",
