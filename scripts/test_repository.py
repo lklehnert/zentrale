@@ -82,6 +82,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif tool in ("create-archive", "deliver-archive"):
             path = "bundle.zip" if tool == "create-archive" else "link.txt"
             key = "deliver-archive" if tool == "create-archive" else "deliver-link"
+            if tool == "create-archive" and not getattr(self.server, "sent_duplicate", False):
+                self.server.sent_duplicate = True
+                key = tool  # Never execute a different function under an already used receipt.
             fn = dict(name="deliver_file", arguments=json.dumps(dict(name=path, path=path)))
             delta, reason = {"tool_calls":[dict(index=0, type="function", id=key, function=fn)]}, "tool_calls"
         else:
@@ -402,7 +405,7 @@ esac
             self.assertEqual(output, {"output": "workspace-marker", "exitCode": 0, "truncated": False})
             before_archive = len(model.requests)
             self.api("submitInput", id="archive", agentId=plain, mode="steer", text="Deliver workspace archive")
-            wait_state("idle", before_archive + 4)
+            wait_state("idle", before_archive + 5)
             self.assertIn("error", json.loads(model.requests[-1]["messages"][-1]["content"]))
             view = self.api("conversation", id=plain)["conversation"]
             attachment, = [file for message in view["messages"] for file in message.get("attachments", [])]
@@ -457,6 +460,12 @@ esac
             for kind, name in [("pool","pool"), ("machine","worker"), ("machine","gateway")]:
                 self.api("deleteResource", kind=kind, id=name)
             self.api("deleteSSHKey", personal=True, id=key["id"])
+            before_unplaced = len(model.requests)
+            plain = self.api("createConversation", target="")["createConversation"]["id"]
+            self.api("submitInput", id="unplaced", agentId=plain, mode="steer", text="VM shell")
+            wait_state("idle", before_unplaced + 2)
+            result = json.loads(model.requests[-1]["messages"][-1]["content"])
+            self.assertIn("Wähle eine Maschine oder einen Pool", result["error"])
 
 
 if __name__ == "__main__":

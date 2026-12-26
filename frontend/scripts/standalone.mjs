@@ -197,6 +197,10 @@ const provider = createServer(async (req, res) => {
     return func("humanize_text", { texts: ["test passage"], network: true });
   }
   if (last.role === "tool" && last.tool_call_id === "call-humanize_text") {
+    if (JSON.parse(last.content).error) {
+      res.end(delta("Andere Teile erledigt.", "stop") + "data: [DONE]\n\n");
+      return;
+    }
     return func("deliver_file", {
       name: "Brief.txt",
       content: JSON.parse(last.content).texts[0],
@@ -635,6 +639,17 @@ try {
   expect((await chat()).conversationModels.approver.modelId).toBe(
     secondModel.modelId,
   );
+  const submissions = [];
+  const interruptSubmission = async (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.query !== "submitInput") return route.continue();
+    submissions.push(body.variables.id);
+    if (submissions.length === 1)
+      return route.fulfill({ status: 500, json: { message: "Restart" } });
+    if (submissions.length === 2) return route.fulfill({ json: {} });
+    return route.continue();
+  };
+  await page.route("**/api", interruptSubmission);
   await expect(draft).toBeVisible();
   await draft.fill("meine erste Nachricht");
   await draft.press("Enter");
@@ -651,6 +666,9 @@ try {
   await expect
     .poll(async () => (await chat()).messages[0]?.content)
     .toBe("Erster Teil und zweiter Teil");
+  await page.unroute("**/api", interruptSubmission);
+  expect(submissions).toHaveLength(3);
+  expect(new Set(submissions).size).toBe(1);
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   expect(requests[1]).toMatchObject({
@@ -1375,16 +1393,21 @@ try {
       async () =>
         (await api("conversation", { id: refusal })).conversation.agent.status,
     )
-    .toBe("error");
-  expect(requests.length).toBe(beforeReview + 2);
-  expect(requests.at(-1)).toMatchObject({
+    .toBe("idle");
+  expect(requests.length).toBe(beforeReview + 3);
+  expect(requests[beforeReview + 1]).toMatchObject({
     model: secondModel.modelId,
     reasoning_effort: "medium",
   });
-  expect(
-    (await api("conversation", { id: refusal })).conversation.messages[0]
-      .activities[0].content,
-  ).toBe("denied");
+  const refusalMessages = (await api("conversation", { id: refusal }))
+    .conversation.messages;
+  expect(refusalMessages[0].content).toBe("Andere Teile erledigt.");
+  expect(refusalMessages.flatMap((m) => m.activities ?? [])).toContainEqual(
+    expect.objectContaining({ name: "review", content: "denied" }),
+  );
+  expect(JSON.parse(requests.at(-1).messages.at(-1).content).error).toContain(
+    "Humanizer nicht freigegeben",
+  );
   await api("setHumanizer", { choice: {} });
   // This request exceeds curl's config line length limit.
   const length = 11 * 1024 * 1024;
@@ -2373,9 +2396,9 @@ try {
           : last.content === "Führe den Testbefehl aus" ? ["run_shell",{command:"printf vm"}] : null;
         if (last.role === "tool") {
           const output = JSON.parse(last.content);
-          message.content = last.tool_call_id === "web_search"
+          message.content = output.error ?? (last.tool_call_id === "web_search"
             ? output.results[0].snippet
-            : "Befehl abgeschlossen: " + output.exitCode;
+            : "Befehl abgeschlossen: " + output.exitCode);
         }
         if (tool) message.tool_calls = [{id:tool[0],type:"function",function:{name:tool[0],arguments:JSON.stringify(tool[1])}}];
         send({choices:[{message,finish_reason:tool?"tool_calls":"stop"}],usage:{prompt_tokens:2,completion_tokens:3}});
@@ -2417,8 +2440,9 @@ try {
 
     await prompt("vm", "Führe den Testbefehl aus");
     await expect
-      .poll(async () => (await snapshot()).agent.error)
+      .poll(async () => (await snapshot()).messages[0]?.content)
       .toContain("Maschine oder einen Pool");
+    expect((await snapshot()).agent.status).toBe("idle");
     expect(workerPids()).toEqual([]);
     expect((await ownerApi("agentWorkspaces")).agentWorkspaces).toEqual([]);
 
@@ -2430,7 +2454,7 @@ try {
       id: ownerChat,
       target: "machine:vm-fixture",
     });
-    await ownerApi("resumeInputs", { agentId: ownerChat });
+    await prompt("vm-selected", "Führe den Testbefehl aus");
     await answer("Befehl abgeschlossen: 0");
     expect(workerPids()).not.toEqual([]);
     expect((await ownerApi("agentWorkspaces")).agentWorkspaces.length).toBe(1);

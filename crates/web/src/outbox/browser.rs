@@ -187,13 +187,10 @@ impl Outbox {
                 Ok(data) if item.confirmed(&data["submitInput"]) => {
                     (Status::Accepted, Update::Accepted)
                 }
-                Err(Failure::Interrupted) => (Status::Unconfirmed, Update::Offline),
+                Ok(_) | Err(Failure::Interrupted) => (Status::Unconfirmed, Update::Offline),
                 Err(Failure::Session) => (Status::Unconfirmed, Update::SignIn),
-                other => {
-                    item.error = match other {
-                        Err(Failure::Rejected(message)) => message,
-                        _ => "Server did not confirm the message receipt".into(),
-                    };
+                Err(Failure::Rejected(message)) => {
+                    item.error = message;
                     (Status::Failed, Update::Changed)
                 }
             };

@@ -30,7 +30,7 @@ impl Local {
     }
 
     pub fn private() -> Result<Self> {
-        let cache = guest_cache().ok_or(VM_REQUIRED)?;
+        let cache = guest_cache().ok_or(Error::ActionRequired(VM_REQUIRED))?;
         let dedicated = PathBuf::from("/zentrale-private");
         let root = if dedicated.is_dir() {
             dedicated

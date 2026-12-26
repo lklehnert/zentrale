@@ -170,14 +170,20 @@ async fn request(
     if status == 401 {
         return Err(Session);
     }
-    if path == "/api" && matches!(status, 404 | 502..=504) {
+    if path == "/api" && (status >= 500 || matches!(status, 404 | 408 | 429)) {
         return Err(Interrupted);
     }
     let text = JsFuture::from(response.text().map_err(|_| Interrupted)?)
         .await
         .map_err(|_| Interrupted)?;
-    let result: Value = serde_json::from_str(&text.as_string().unwrap_or_default())
-        .map_err(|_| Rejected(format!("HTTP {status}")))?;
+    let result: Value =
+        serde_json::from_str(&text.as_string().unwrap_or_default()).map_err(|_| {
+            if response.ok() {
+                Interrupted
+            } else {
+                Rejected(format!("HTTP {status}"))
+            }
+        })?;
     if !response.ok() {
         return Err(Rejected(
             result["message"]

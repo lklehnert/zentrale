@@ -51,7 +51,7 @@ impl PrivateWorkspace {
                     let user = account(&store.db, &self.owner)?;
                     target = super::default_target(&store.db, &user)?.unwrap_or_default();
                     if target.is_empty() && !Local::configured() {
-                        return Err(VM_REQUIRED.into());
+                        return Err(Error::ActionRequired(VM_REQUIRED));
                     }
                 }
                 Private::open(app, &self.owner, &target)

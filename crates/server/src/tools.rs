@@ -170,8 +170,11 @@ impl Activity {
         )
     }
     pub fn delivery_error(name: &str, error: &str) -> (Value, Self) {
-        let summary =
-            json!({"name":DELIVER,"arguments":json!({"name":name}).to_string(),"content":error});
+        Self::failed(DELIVER, json!({"name":name}), error)
+    }
+
+    pub fn failed(tool: &str, arguments: Value, error: &str) -> (Value, Self) {
+        let summary = json!({"name":tool,"arguments":arguments.to_string(),"content":error});
         (
             json!({"error":error}),
             Self {

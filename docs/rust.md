@@ -254,6 +254,13 @@ a command, the model receives an unknown outcome and can inspect the
 workspace. Budget accounting, the Humanizer reviewer and retries use the
 same provider client. Side questions have no MCP extension.
 
+Regular and private chats, side questions, VM starts and Smaug calls use the
+same recovery schedule. Repeatable work retries after 1, 5, 10, 30, 90 and
+300 seconds. A required user action or revoked access ends the attempt
+immediately. A failed tool can report its error to the model so the rest
+of the chat can continue. Retrying a model response never executes an
+already accepted tool receipt again.
+
 Imported Codex state is retained solely for migration. It is never executed
 or loaded as a Goose profile.
 

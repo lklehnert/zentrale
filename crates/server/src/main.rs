@@ -62,6 +62,7 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 enum Error {
     Invalid(&'static str),
+    ActionRequired(&'static str),
     Session,
     Internal,
 }
@@ -79,7 +80,7 @@ impl From<rusqlite::Error> for Error {
 impl Error {
     fn message(&self) -> &'static str {
         match self {
-            Self::Invalid(s) => s,
+            Self::Invalid(s) | Self::ActionRequired(s) => s,
             Self::Session => "Anmeldung erforderlich",
             Self::Internal => "Interner Fehler",
         }
@@ -89,7 +90,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
             Self::Session => Status::UNAUTHORIZED,
-            Self::Invalid(_) => Status::BAD_REQUEST,
+            Self::Invalid(_) | Self::ActionRequired(_) => Status::BAD_REQUEST,
             Self::Internal => Status::INTERNAL_SERVER_ERROR,
         };
         (code, Json(json!({"message":self.message()}))).into_response()
