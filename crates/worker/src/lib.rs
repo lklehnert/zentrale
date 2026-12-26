@@ -1,4 +1,5 @@
-//! Shared transport for the two isolated, statically linked processes.
+//! Isolated Goose profiles and the direct sharing transport.
+pub mod goose;
 use std::{
     fs::{self, File},
     io::{self, Read, Write},

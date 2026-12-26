@@ -1,5 +1,5 @@
 //! Responses ↔ Chat Completions. A complete, verified generation must
-//! validate as a unit before the first event can be returned to Codex.
+//! validate as a unit before the first event can be returned to the agent.
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fmt::Write;

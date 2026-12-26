@@ -100,7 +100,7 @@ pub fn message(raw: &str, agent: &str, id: &str, done: bool) -> Option<Value> {
                 result = json!({"output":clip(text(&item["aggregatedOutput"]),ARGS),"status":status,"exitCode":item["exitCode"]});
             }
             if status == "declined" {
-                failure = "auto-approval denied: Codex declined this command".into()
+                failure = "auto-approval denied: the agent declined this command".into()
             }
             "exec"
         }
@@ -186,7 +186,7 @@ pub fn message(raw: &str, agent: &str, id: &str, done: bool) -> Option<Value> {
     }
     if failure.is_empty() {
         failure = match status {
-            "declined" => "auto-approval denied: Codex declined this action",
+            "declined" => "auto-approval denied: the agent declined this action",
             "failed" if kind != "commandExecution" => "failed",
             _ => "",
         }

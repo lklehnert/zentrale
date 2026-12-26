@@ -123,31 +123,10 @@ entries or use the `docker run` example above.
 
 ## Build and run
 
-Install Go 1.27.3 or newer with CGO and a C/C++ toolchain, Node.js 22.12 or newer,
-Make and the [Rust and WebAssembly build tools](rust.md#local-build). For native development, run the worker in Docker and bind just
-the state directory at the same absolute path. Use a short checkout path
-to stay within the Linux Unix socket path limit. Run from the repository root.
-
-```sh
-state="$PWD/zentrale.sqlite.codex"
-mkdir -p -m 0700 "$state"
-export ZENTRALE_CODEX_SOCKET="$state/.worker.sock"
-docker build -t zentrale:local .
-docker run -d --name zentrale-codex-dev --init --network none --read-only \
-  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
-  -v "$state:$state" -e ZENTRALE_CODEX_SOCKET \
-  --tmpfs /worker-bin:rw,nosuid,nodev,exec,mode=1777,size=512m \
-  --entrypoint /bin/sh zentrale:local -ec '
-    for name in codex codex-code-mode-host; do
-      gzip -dc "/opt/zentrale/$name.gz" > "/worker-bin/$name"
-      chmod 0500 "/worker-bin/$name"
-    done
-    PATH=/worker-bin exec /opt/zentrale/worker/codex-worker'
-
-npm ci --prefix frontend
-make run
-```
+For the Rust branch, run `scripts/dev`. The [Rust development guide](rust.md#development)
+covers native builds and the [Goose runtime](rust.md#goose). The old
+[worker setup](https://github.com/lklehnert/zentrale/blob/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c/docs/getting-started.md#build-and-run)
+applies only to the reference release.
 
 Open [localhost:8080](http://localhost:8080). The first visit sets up your login
 password and default Git commit name and email.

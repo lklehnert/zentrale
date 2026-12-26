@@ -126,6 +126,8 @@ LogLevel ERROR
             env = dict(PATH=os.environ["PATH"], ZENTRALE_SSH_KEYGEN=str(ssh/"ssh-keygen"),
                        ZENTRALE_SSH=str(ssh/"ssh"), ZENTRALE_MODEL="fixture",
                        ZENTRALE_CHAT_URL=f"http://{HOST}:{model.server_port}/v1/chat/completions")
+            if "ZENTRALE_GOOSE_BINARY" in os.environ:
+                env["ZENTRALE_GOOSE_BINARY"] = os.environ["ZENTRALE_GOOSE_BINARY"]
             stack.enter_context(process(os.environ.get("ZENTRALE_BINARY", "target/debug/zentrale"),
                 "-addr", address, "-db", root / "test.db", "-frontend", "frontend/dist", env=env))
             for _ in range(100):
@@ -195,6 +197,8 @@ esac
             self.assertEqual(inspect("search", query="'; echo injected; #")["content"], "")
             self.api("submitInput", id="inspect", agentId=chat, mode="steer", text="Read README")
             for _ in range(120):
+                status = self.api("conversation",id=chat)["conversation"]["agent"]
+                if status.get("error"): self.fail(status["error"])
                 if len(model.requests) >= 3 and self.api("conversation",id=chat)["conversation"]["agent"]["status"]=="idle":
                     break
                 time.sleep(.1)

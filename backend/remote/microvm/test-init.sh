@@ -21,7 +21,6 @@ mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts
 chmod 1777 /tmp
 ip link set lo up
-export ZENTRALE_CODEX_INTEGRATION=1
 failed=0
 for package in remote agent; do
     setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs \

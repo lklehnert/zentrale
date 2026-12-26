@@ -132,6 +132,34 @@ requires known rates. Missing monthly usage blocks further limited requests.
 Private and side sessions remain unavailable to accounts with monthly limits
 because these sessions have no persistent usage ledger.
 
+## Goose
+
+The [pinned Goose CLI](https://github.com/aaif-goose/goose/releases/tag/v1.64.0)
+runs once per turn. Docker and Make use the same SHA-256 verified static
+Linux build for x86-64 or ARM64. For a standalone binary set
+`ZENTRALE_GOOSE_BINARY` to the absolute path of that executable.
+Run `zentrale -check-goose` to check startup, a synthetic tool call and
+completion without contacting an inference provider or opening a database.
+
+Use Linux with Landlock ABI 4 or later and a writable tmpfs at `/dev/shm`.
+The process can execute the pinned binary and write only to its temporary
+profile. Landlock limits outbound TCP to the port used by the local bridge.
+Its network rule matches port numbers, not remote IP addresses. Goose has
+no provider credentials, shell extension, persistent profile or default
+tool bundle. The CLI writes temporary files even in no-session mode.
+Zentrale removes the profile on completion, cancellation and socket close.
+
+Goose calls a per-turn Chat Completions endpoint on loopback. Zentrale
+builds the provider request from its own authenticated conversation and
+streams the response to the browser. The agent receives verified model
+calls and dispatches tools through MCP. For each call the server checks a
+one-time identifier, exact arguments and current permissions. Only declared
+tools are accepted. Budget accounting, the Humanizer reviewer and retries
+stay with the same provider client. Side questions have no MCP extension.
+
+Imported Codex state is retained solely for migration. It is never executed
+or loaded as a Goose profile.
+
 ## Model tools
 
 Regular and private chats can deliver a generated UTF-8 file with
@@ -233,7 +261,7 @@ confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
 Private VMs, managed providers and TEE sessions, hosted GPU jobs, remote
-Codex sessions, external services and provider billing still need
+Goose execution in VMs, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

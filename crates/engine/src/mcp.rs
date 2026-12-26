@@ -1,4 +1,4 @@
-//! The session socket serves one pinned Codex client. Each authenticated
+//! Each session serves one pinned Goose client. Each authenticated
 //! endpoint has a fixed catalog, JSON responses and no session or event feed.
 use crate::chat::{list, text};
 use serde_json::{json, Value};

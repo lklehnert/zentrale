@@ -1,22 +1,16 @@
 """Start the single-container runtime. Only the routing helper keeps NET_ADMIN."""
 
 import ctypes
-import gzip
 import os
 from pathlib import Path
-import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import time
 
 
-WORKER_ROOT = Path('/opt/zentrale/worker')
 DIRECT_ROOT = Path('/opt/zentrale/direct')
-STATE = Path('/data/zentrale.sqlite.codex')
-ARCHIVES = Path('/opt/zentrale')
 BACKUP = Path('/run/zentrale-resolv.original')
 CLEAN = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'}
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -42,37 +36,6 @@ def jail(root, uid, program, env):
     os.execve(program[0], program, env)
 
 
-def worker():
-    checked(LIBC.unshare(0x00020000 | 0x40000000))  # CLONE_NEWNS | CLONE_NEWNET
-    root = WORKER_ROOT
-
-    def mount(*args):
-        subprocess.run(['mount', '-n', *args], check=True)
-
-    mount('--make-rprivate', '/')
-    subprocess.run(['ip', 'link', 'set', 'lo', 'up'], check=True)
-    mount('-t', 'proc', '-o', 'ro,nosuid,nodev,noexec', 'proc', root / 'proc')
-    mount('-t', 'tmpfs', '-o', 'nosuid,nodev,noexec,mode=1777,size=1g', 'tmpfs', root / 'tmp')
-    # On amd64 the exact same archive also goes to guest VMs. The executable
-    # copies exist only in this namespace and cannot be changed by the worker.
-    binaries = root / 'usr/local/bin'
-    mount('-t', 'tmpfs', '-o', 'nosuid,nodev,mode=0755,size=512m', 'tmpfs', binaries)
-    for name in ('codex', 'codex-code-mode-host'):
-        with gzip.open(ARCHIVES / (name + '.gz')) as archive, (binaries / name).open('xb') as binary:
-            shutil.copyfileobj(archive, binary, 1024 * 1024)
-        (binaries / name).chmod(0o555)
-    mount('-o', 'remount,bind,ro,nosuid,nodev', binaries)
-    for path in (str(STATE), '/private-ipc', '/dev/null', '/dev/zero', '/dev/urandom', '/dev/random'):
-        mount('--bind', path, root / path[1:])
-    swap = Path('/sys/fs/cgroup/memory.swap.max')
-    if swap.is_file():
-        target = root / str(swap)[1:]
-        mount('--bind', swap, target)
-        mount('-o', 'remount,bind,ro', target)
-    jail(root, 10001, ['/tini', '--', '/codex-worker'], {
-        'PATH': '/usr/local/bin', 'ZENTRALE_CODEX_SOCKET': str(STATE / '.worker.sock')})
-
-
 def direct():
     # A private copy keeps LAN DNS independent of live VPN DNS changes.
     for name in ('hosts', 'resolv.conf'):
@@ -95,27 +58,12 @@ def wait_ready(child, path):
 
 
 def launch():
-    # Create state as the service account, never follow a volume symlink as root.
-    if not stat.S_ISDIR(STATE.parent.lstat().st_mode):
-        sys.exit('Invalid data volume')
     drop = ['setpriv', '--reuid=10001', '--regid=10001', '--bounding-set=-all', '--no-new-privs']
-    subprocess.run([*drop, '--clear-groups', 'mkdir', '-p', '-m', '0700', STATE], env=CLEAN, check=True)
-    if not stat.S_ISDIR(STATE.lstat().st_mode) or STATE.stat().st_uid != 10001:
-        sys.exit('Invalid Codex state directory')
     script = ['/usr/bin/python3', '-I', __file__]
-    # Create a nested PID namespace for the worker and its private procfs.
-    # The parent stays in Docker's PID namespace, including for later children.
-    original = os.open('/proc/self/ns/pid', os.O_RDONLY)
-    checked(LIBC.unshare(0x20000000))  # CLONE_NEWPID
-    codex = subprocess.Popen([*script, 'worker'], env=CLEAN)
-    checked(LIBC.setns(original, 0))
-    os.close(original)
-    worker_socket = str(STATE / '.worker.sock')
-    wait_ready(codex, worker_socket)
     dialer = subprocess.Popen([*script, 'direct'], env=CLEAN)
     share_socket = str(DIRECT_ROOT / 'run/share-dialer/direct.sock')
     wait_ready(dialer, share_socket)
-    env = dict(os.environ, HOME='/data', ZENTRALE_CODEX_SOCKET=worker_socket, ZENTRALE_SHARE_SOCKET=share_socket)
+    env = dict(os.environ, HOME='/data', ZENTRALE_SHARE_SOCKET=share_socket)
     env.pop('ZENTRALE_VPN_LEGACY', None)
     env.pop('ZENTRALE_VPN_FD', None)
     web, helper = socket.socketpair()
@@ -132,10 +80,10 @@ def launch():
     # Re-exec with no secrets or privileges. This process is PID 1 and reaps
     # orphaned descendants. Exiting tears down the entire container namespace.
     os.execvpe('setpriv', [*drop, '--clear-groups', *script, 'monitor',
-                           *map(str, (server.pid, codex.pid, dialer.pid, routing.pid))], CLEAN)
+                           *map(str, (server.pid, dialer.pid, routing.pid))], CLEAN)
 
 
-def monitor(server, codex, dialer, routing):
+def monitor(server, dialer, routing):
     def stop(*_):
         try:
             os.kill(server, signal.SIGTERM)
@@ -149,7 +97,7 @@ def monitor(server, codex, dialer, routing):
         pid, status = os.wait()
         if pid == server:
             sys.exit(1 if failed else os.waitstatus_to_exitcode(status))
-        if pid in (codex, dialer, routing):
+        if pid in (dialer, routing):
             # The control socket is normally closed just before the server exits.
             if pid == routing and status == 0:
                 continue
@@ -159,9 +107,7 @@ def monitor(server, codex, dialer, routing):
 
 if __name__ == '__main__':
     os.umask(0o077)
-    if sys.argv[1:] == ['worker']:
-        worker()
-    elif sys.argv[1:] == ['direct']:
+    if sys.argv[1:] == ['direct']:
         direct()
     elif sys.argv[1:2] == ['monitor']:
         monitor(*map(int, sys.argv[2:]))

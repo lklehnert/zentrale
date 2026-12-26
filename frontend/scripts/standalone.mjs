@@ -194,6 +194,7 @@ async function start(managed = false) {
       env: {
         PATH: process.env.PATH,
         ZENTRALE_SSH_KEYGEN: process.env.ZENTRALE_SSH_KEYGEN,
+        ZENTRALE_GOOSE_BINARY: process.env.ZENTRALE_GOOSE_BINARY,
         ...(!managed && {
           ZENTRALE_API_KEY_FILE: key,
           ZENTRALE_MODEL: "fixture",
@@ -1382,7 +1383,7 @@ try {
   }
   expect(errors).toEqual([]);
   console.log(
-    "native migration, GPUI, sessions, streaming, retry, steering, restart and access checks passed",
+    "native migration, GPUI, Goose, MCP, sessions, streaming, retry, steering, restart and access checks passed",
   );
 } finally {
   await browser?.close();

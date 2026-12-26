@@ -4,6 +4,7 @@ mod budget;
 mod chat;
 mod endpoint;
 mod files;
+mod goose;
 mod identity;
 mod lifecycle;
 mod models;
@@ -524,6 +525,11 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
 
 #[tokio::main]
 async fn main() -> database::Result<()> {
+    if env::args().skip(1).eq(["-check-goose"]) {
+        goose::check().await.map_err(|e| e.message())?;
+        println!("Goose and MCP ready");
+        return Ok(());
+    }
     let mut db = "zentrale.sqlite".to_owned();
     let mut root = "frontend/dist".to_owned();
     let mut addr = "127.0.0.1:8080".to_owned();

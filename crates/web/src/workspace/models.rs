@@ -235,7 +235,7 @@ fn picker(data: Value, target: Value, project: String) {
         let (button, next) = if review {
             (tr("Gesprächsmodell"), "main")
         } else {
-            (tr("Codex-Prüfmodell"), "approver")
+            (tr("Prüfmodell"), "approver")
         };
         let id = text(&target, "agentId").to_owned();
         let group = project.clone();

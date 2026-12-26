@@ -478,6 +478,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut record: impl FnMut(Record) -> F,
 ) -> Result<Option<String>> {
+    let mut agent = goose::Agent::start(&request.body).await?;
     let mut used = std::collections::HashSet::new();
     let mut trees = std::collections::BTreeMap::new();
     loop {
@@ -488,13 +489,17 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             Step::Truncated => {
                 return Err("Die Antwort hat die maximale Ausgabelänge erreicht.".into());
             }
-            Step::Text(text) => return Ok(Some(text)),
+            Step::Text(text) => {
+                agent.finish(&text).await?;
+                return Ok(Some(text));
+            }
             Step::Call(call) => call,
         };
         let f = call.function;
         if !used.insert(f.id.clone()) {
             return Err("Das Modell hat eine Werkzeugkennung wiederverwendet.".into());
         }
+        let invocation = agent.dispatch(&f).await?;
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
@@ -568,14 +573,9 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
-        let messages = request.body["messages"]
-            .as_array_mut()
-            .ok_or(Error::Internal)?;
-        messages.push(
-            json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
-            "function":{"name":f.name,"arguments":f.arguments}}]}),
-        );
-        messages.push(json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}));
+        agent
+            .resume(invocation, output, f, &mut request.body)
+            .await?;
         // Bound all tool loops, including when a provider repeats a valid call.
         if used.len() == 8 {
             let body = request.body.as_object_mut().unwrap();

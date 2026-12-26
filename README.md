@@ -2,6 +2,9 @@
 
 This development branch runs a Rust service with SQLite and a [GPUI Kit](https://github.com/longbridge/gpui-kit)
 browser client compiled to WebAssembly. One container serves the whole application.
+[Goose](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) runs the agent
+loop for regular chats, private chats and side questions. Zentrale handles
+model connections, billing limits, retries and tool permissions.
 The server uses a single account-scoped API and a live WebSocket. The browser
 uses small JavaScript adapters for the terminal, Office, Monaco and syntax
 highlighting. The application builds without Go, React or a GraphQL server.
@@ -13,7 +16,9 @@ Production remains on its existing release.
 
 ## Disposable development server
 
-Run `scripts/dev` with rootless Podman on Linux and Python 3.11+ with SQLite.
+Run `scripts/dev` with rootless Podman on Linux 6.7+ with Landlock ABI 4
+and Python 3.11+ with SQLite. The container includes Goose. Run
+`zentrale -check-goose` inside it for an offline test of the agent and MCP.
 Open [localhost](http://localhost:8080) or [127.0.0.1](http://127.0.0.1:8080)
 and sign in as `john.doe` with password `123456`.
 The default database contains only this test administrator and no provider
