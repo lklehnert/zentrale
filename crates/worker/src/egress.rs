@@ -174,11 +174,11 @@ fn transfer(sock: &UnixStream, send: Option<RawFd>) -> io::Result<Option<OwnedFd
         };
         let mut msg: libc::msghdr = std::mem::zeroed();
         msg.msg_control = control.as_mut_ptr().cast();
-        msg.msg_controllen = size_of_val(&control);
+        msg.msg_controllen = size_of_val(&control) as _;
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
         let header = libc::CMSG_FIRSTHDR(&msg);
-        let size = libc::CMSG_LEN(size_of::<RawFd>() as u32) as usize;
+        let size = libc::CMSG_LEN(size_of::<RawFd>() as u32) as _;
         let data = libc::CMSG_DATA(header).cast::<RawFd>();
         if let Some(fd) = send {
             (*header).cmsg_len = size;
