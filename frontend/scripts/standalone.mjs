@@ -415,16 +415,22 @@ try {
   const network = async () =>
     (await api("conversation", { id })).conversation.agent.network;
   expect(await network()).toBe("vpn");
-  await page.mouse.click(1052, 31);
-  await expect.poll(network).toBe("tor");
+  const switchNetwork = async (x, mode) =>
+    expect
+      .poll(async () => {
+        if ((await network()) !== mode) await page.mouse.click(x, 31);
+        return network();
+      })
+      .toBe(mode);
+  await switchNetwork(1052, "tor");
   expect((await call("submitInput", protectedInput)).status()).toBe(400);
   expect(requests).toHaveLength(0);
   expect(
     (await call("setConversationVPN", { id, network: "other" })).status(),
   ).toBe(400);
   expect(await network()).toBe("tor");
-  await page.mouse.click(945, 31);
-  await expect.poll(requiresVpn).toBe(false);
+  await switchNetwork(945, "direct");
+  expect(await requiresVpn()).toBe(false);
   expect(await network()).toBe("direct");
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;

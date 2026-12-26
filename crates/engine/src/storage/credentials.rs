@@ -247,10 +247,9 @@ impl Store {
     pub fn agent_key(
         &mut self,
         agent: &str,
-        compatible: bool,
+        kind: &str,
         proposed: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        let kind = if compatible { "compatible" } else { "hybrid" };
         let name = format!("agent-ssh/{agent}/{kind}");
         if !proposed.is_empty() {
             let data = seal(self.cipher()?, &name, proposed)?;

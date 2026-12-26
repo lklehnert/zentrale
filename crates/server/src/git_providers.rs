@@ -307,7 +307,7 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
     let repo = text(input, "repo");
     let compatible = input["compatible"] == true;
     let writable = input["writable"] == true;
-    let (account, key, owner, network) = {
+    let (account, owner, network) = {
         let mut store = app.store()?;
         let user = app.require(&store.db, headers)?;
         let owner = text(&user, "id");
@@ -316,19 +316,8 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
             return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
         }
         let account = Account::load(&mut store, &user, provider)?;
-        let keys = identity::keys(&mut store, owner, agent, compatible)?;
-        let key = text(
-            &keys,
-            if compatible {
-                "compatiblePublicKey"
-            } else {
-                "publicKey"
-            },
-        )
-        .to_owned();
         (
             account,
-            key,
             owner.to_owned(),
             Network::read(&chat, "requireVpn")?,
         )
@@ -345,14 +334,10 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
     if !zentrale_engine::access::Repository::parse(url).is_some_and(|source| source.is_ssh()) {
         return Err(INVALID.into());
     }
-    let id = format!(
-        "native-binding/{agent}/{}",
-        accounts::digest(&json!([provider, repo]).to_string())
-    );
-    let mut binding = json!({"id":id,"ownerId":owner,"provider":provider,"repo":repo,
-        "publicKey":key,"url":url,"writable":writable,"compatible":compatible,"network":network});
-    {
-        let store = app.store()?;
+    let scope = accounts::digest(&json!([provider, repo]).to_string());
+    let id = format!("native-binding/{agent}/{scope}");
+    let mut binding = {
+        let mut store = app.store()?;
         app.require(&store.db, headers)?;
         let a = chat::editable(&store.db, &owner, agent)?;
         if Network::read(&a, "requireVpn")? != network
@@ -370,25 +355,56 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
             })
             .optional()?;
         if let Some(record) = existing {
-            if record["publicKey"] != key || record["writable"] != writable || record["url"] != url
+            if record["writable"] != writable
+                || record["url"] != url
+                || (record["scope"].is_null() && record["compatible"] != compatible)
             {
                 return Err("Bitte die bestehende Git-Quelle zuerst entfernen.".into());
             }
-            binding = record;
+            record
         } else {
+            let (key, scoped) = if kind == "github" {
+                if !url.starts_with("git@github.com:")
+                    || store.db.query_row(
+                        &format!(
+                            "SELECT EXISTS(SELECT 1 {BINDINGS} AND parent_id=? AND data->>'url'=?)"
+                        ),
+                        params![agent, url],
+                        |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Err("Diese GitHub-Quelle ist bereits verbunden oder hat eine ungültige SSH-Adresse.".into());
+                }
+                let secret =
+                    identity::repository(&mut store, agent, &scope, true)?.ok_or(chat::GONE)?;
+                (identity::repository_public(&secret)?, Some(&scope))
+            } else {
+                let keys = identity::keys(&mut store, &owner, agent, compatible)?;
+                let field = if compatible {
+                    "compatiblePublicKey"
+                } else {
+                    "publicKey"
+                };
+                (text(&keys, field).to_owned(), None)
+            };
+            let binding = json!({"id":id,"ownerId":owner,"provider":provider,"repo":repo,
+                "publicKey":key,"url":url,"writable":writable,"compatible":compatible,
+                "scope":scoped,"network":network});
             store.db.execute(
                 "INSERT INTO targets(kind,id,parent_id,data,created_at)
                 VALUES('repository_binding',?,?,?,?)",
                 params![id, agent, binding, timestamp(&store.db)?],
             )?;
+            binding
         }
-    }
+    };
 
     if binding["keyId"].is_null() {
+        let key = text(&binding, "publicKey");
         let title = format!("Zentrale {agent}");
         let record = account
             .existing_key(routes, network, repo, |r| {
-                r["title"] == title && matches_key(text(r, "publicKey"), &key)
+                r["title"] == title && matches_key(text(r, "publicKey"), key)
             })
             .await?;
         let result = if let Some(record) = record {
@@ -407,7 +423,7 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
                 .await?;
             decode(kind, "add-key", repo, &raw)?
         };
-        if !matches_key(text(&result, "publicKey"), &key) || result["writable"] != writable {
+        if !matches_key(text(&result, "publicKey"), key) || result["writable"] != writable {
             return Err(
                 "Der Git-Anbieter hat den Schlüssel oder seine Berechtigung anders bestätigt."
                     .into(),
@@ -569,10 +585,19 @@ async fn revoke(app: &App, record: &Value, agent: &str, network: Network) -> Res
             .call(routes, network, text(&request, "path"), None, true)
             .await?;
     }
-    app.store()?.db.execute(
+    let mut store = app.store()?;
+    let tx = store.db.transaction()?;
+    tx.execute(
         "DELETE FROM targets WHERE kind='repository_binding' AND id=?",
         [text(record, "id")],
     )?;
+    if let Some(scope) = record["scope"].as_str() {
+        tx.execute(
+            "DELETE FROM credential_records WHERE name=?",
+            [format!("agent-ssh/{agent}/repo/{scope}")],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 

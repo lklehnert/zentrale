@@ -121,9 +121,20 @@ pub fn secret(
     compatible: bool,
     create: bool,
 ) -> Result<Option<Secret>> {
+    let kind = if compatible { "compatible" } else { "hybrid" };
+    key(store, agent, kind, compatible, create)
+}
+
+fn key(
+    store: &mut Store,
+    agent: &str,
+    kind: &str,
+    compatible: bool,
+    create: bool,
+) -> Result<Option<Secret>> {
     let get = |store: &mut Store, bytes: &[u8]| {
         store
-            .agent_key(agent, compatible, bytes)
+            .agent_key(agent, kind, bytes)
             .map(|v| v.map(Zeroizing::new))
             .map_err(|_| Error::Internal)
     };
@@ -131,6 +142,22 @@ pub fn secret(
         None if create => get(store, &generate(compatible)?),
         other => Ok(other),
     }
+}
+
+pub fn repository(
+    store: &mut Store,
+    agent: &str,
+    scope: &str,
+    create: bool,
+) -> Result<Option<Secret>> {
+    if scope.len() != 64 || !scope.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Error::Internal);
+    }
+    key(store, agent, &format!("repo/{scope}"), true, create)
+}
+
+pub fn repository_public(secret: &[u8]) -> Result<String> {
+    public(secret, true)
 }
 
 #[derive(Default)]
@@ -152,6 +179,7 @@ impl Temporary {
                 .map(|key| Zeroizing::new(key.to_vec()))
                 .collect(),
             hosts: String::new(),
+            repositories: Vec::new(),
         })
     }
 

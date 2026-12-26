@@ -624,8 +624,15 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
     res
 }
 
+fn main() -> database::Result<()> {
+    if env::args().nth(1).as_deref() == Some("-git-ssh") {
+        return goose::git_ssh();
+    }
+    serve()
+}
+
 #[tokio::main]
-async fn main() -> database::Result<()> {
+async fn serve() -> database::Result<()> {
     if env::args().skip(1).eq(["-goose-worker-v1"]) {
         use tokio::signal::unix::{SignalKind, signal};
         let mut terminate = signal(SignalKind::terminate())?;

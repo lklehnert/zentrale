@@ -4,7 +4,7 @@ use super::*;
 mod guest_ssh;
 mod session;
 use axum::{Router, body::Bytes};
-pub use guest_ssh::{Access as GuestIdentity, Signer};
+pub use guest_ssh::{Access as GuestIdentity, GithubRepository, Signer, git_ssh};
 pub use session::{Remote, Session, serve};
 use std::process::Stdio;
 use tokio::{

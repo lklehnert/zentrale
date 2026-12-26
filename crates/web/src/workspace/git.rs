@@ -261,20 +261,25 @@ impl Target {
             tr("Repositories suchen"),
             tr("Repositories"),
             move |repo| match &self {
-                Self::Chat(chat) => Form::new(
-                    tr("Git-Quelle hinzufügen"),
-                    tr("Verbinden"),
-                    "attachGitRepository",
-                    json!({"id":chat,"provider":id,"repo":repo["id"]}),
-                )
-                .note(text(&repo, "sshUrl"))
-                .check("writable", tr("Push über SSH erlauben"), false)
-                .check(
-                    "compatible",
-                    tr("Kompatiblen SSH-Schlüssel verwenden"),
-                    false,
-                )
-                .save(),
+                Self::Chat(chat) => {
+                    let url = text(&repo, "sshUrl");
+                    let mut form = Form::new(
+                        tr("Git-Quelle hinzufügen"),
+                        tr("Verbinden"),
+                        "attachGitRepository",
+                        json!({"id":chat,"provider":id,"repo":repo["id"]}),
+                    )
+                    .note(url)
+                    .check("writable", tr("Push über SSH erlauben"), false);
+                    if !url.starts_with("git@github.com:") {
+                        form = form.check(
+                            "compatible",
+                            tr("Kompatiblen SSH-Schlüssel verwenden"),
+                            false,
+                        );
+                    }
+                    form.save()
+                }
                 Self::Private(_) => self.clone().edit(None, text(&repo, "sshUrl")),
             },
         );

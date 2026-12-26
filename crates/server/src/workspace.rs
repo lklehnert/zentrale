@@ -126,6 +126,7 @@ pub struct Grant {
     machine: Option<Machine>,
     worker_pins: Option<Vec<String>>,
     repository_keys: Vec<bool>,
+    github_keys: Vec<(Option<String>, goose::GithubRepository)>,
     hosts: String,
     network: Network,
     local: Option<Local>,
@@ -180,6 +181,7 @@ impl Grant {
             None
         };
         let mut repository_keys = Vec::new();
+        let mut github_keys = Vec::new();
         let mut hosts = BTreeMap::new();
         if local.is_some()
             || worker_pins.is_some() && machine.as_ref().is_some_and(Machine::is_guest)
@@ -191,13 +193,30 @@ impl Grant {
                     continue;
                 }
                 let compatible = binding["compatible"] == true;
-                if !repository_keys.contains(&compatible) {
+                let scope = binding["scope"].as_str();
+                if let Some(name) = url.strip_prefix("git@github.com:") {
+                    github_keys.push((
+                        scope.map(str::to_owned),
+                        goose::GithubRepository {
+                            name: name.into(),
+                            public_key: text(&binding, "publicKey").into(),
+                        },
+                    ));
+                }
+                if scope.is_none() && !repository_keys.contains(&compatible) {
                     repository_keys.push(compatible);
                 }
                 if let Some(host) = transport::origin(url, false)? {
                     let pinned = Scratch::pins(&host, db, owner)
                         .or_else(|_| Scratch::pins(&host, db, ""))
-                        .unwrap_or_default();
+                        .unwrap_or_else(|_| {
+                            // https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+                            if host.name == "github.com" && host.port == 22 {
+                                "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n".into()
+                            } else {
+                                String::new()
+                            }
+                        });
                     hosts.insert(host.alias(), pinned);
                 }
             }
@@ -207,6 +226,7 @@ impl Grant {
             network,
             local,
             repository_keys,
+            github_keys,
             hosts: hosts.into_values().collect(),
             agent: agent.into(),
             owner: owner.into(),
@@ -236,10 +256,12 @@ impl Grant {
             if !matches!(task, Task::Chat) && lifecycle::busy(&store.db, &self.agent)? {
                 return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
             }
-            if !matches!(task, Task::Chat) || self.repository_keys.is_empty() {
+            if !matches!(task, Task::Chat)
+                || self.repository_keys.is_empty() && self.github_keys.is_empty()
+            {
                 None
             } else {
-                let keys = self
+                let mut keys = self
                     .repository_keys
                     .iter()
                     .map(|compatible| {
@@ -247,9 +269,24 @@ impl Grant {
                             .ok_or(chat::GONE.into())
                     })
                     .collect::<Result<Vec<_>>>()?;
+                for scope in self
+                    .github_keys
+                    .iter()
+                    .filter_map(|(scope, _)| scope.as_deref())
+                {
+                    keys.push(
+                        identity::repository(&mut store, &self.agent, scope, false)?
+                            .ok_or(chat::GONE)?,
+                    );
+                }
                 Some(goose::GuestIdentity {
                     keys,
                     hosts: self.hosts.clone(),
+                    repositories: self
+                        .github_keys
+                        .iter()
+                        .map(|(_, key)| key.clone())
+                        .collect(),
                 })
             }
         };

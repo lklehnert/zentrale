@@ -1,5 +1,4 @@
 """Exercise scripts/dev with synthetic, offline fixtures."""
-import json
 import os
 import runpy
 from unittest.mock import patch
@@ -47,38 +46,18 @@ class DevDatabase(unittest.TestCase):
         self.assertEqual(seed(self.db), ("seed.sqlite", b"x" * 32 + original))
         self.assertEqual(self.db.read_bytes(), original)
         self.assertEqual(set(self.db.parent.iterdir()), {self.db, self.key})
-
-
     @patch.dict(os.environ, {}, clear=True)
-    def test_only_released_openrouter_models_are_bound_in_memory(self):
-        with closing(sqlite3.connect(":memory:")) as db:
-            db.deserialize(seed(None)[1][32:])
-            provider = {"id": "public", "kind": "openrouter", "authMode": "browser",
-                        "baseUrl": "https://openrouter.ai/api/v1", "credential": "sk-test-fixture"}
-            allowed = {"providerId": "public", "modelId": "org/enabled"}
-            secure = {"providerId": "other", "modelId": "org/secure"}
-            policy = {"configured": True, "presets": [secure, allowed], "defaults": {"main": secure}}
-            db.execute("INSERT INTO settings VALUES('model_presets:chat',?)", (json.dumps(policy),))
-            db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES('provider','public','',?)",
-                       (json.dumps(provider),))
-            db.commit()
-            config = dev["model_config"]
-            original = b'x'*32 + db.serialize()
-            endpoint, model, extra, key, payload = config("seed.sqlite", original)
-            self.assertEqual(endpoint, "https://openrouter.ai/api/v1/chat/completions")
-            self.assertEqual((model, extra, key), ("org/enabled", "", b"sk-test-fixture"))
-            self.assertEqual(original[32:], db.serialize())
-            with closing(sqlite3.connect(":memory:")) as copy:
-                copy.deserialize(payload[32:])
-                updated = json.loads(copy.execute("SELECT value FROM settings WHERE name='model_presets:chat'").fetchone()[0])
-                self.assertEqual(updated["defaults"]["main"], secure)
-                self.assertEqual(updated["presets"], [secure, dict(allowed, providerId="native")])
-            for override in ({"baseUrl": "https://example.test"}, {"ownerId": "someone"},
-                             {"kind": "redpill"}, {"authMode": "device"}):
-                db.execute("UPDATE resources SET data=?", (json.dumps(provider | override),))
-                db.commit()
-                test_payload = b'x'*32 + db.serialize()
-                self.assertEqual(config("seed.sqlite", test_payload), ("", "", "", b"", test_payload))
+    def test_model_override_is_explicit(self):
+        config = dev["model_config"]
+        self.assertEqual(config(), ("", "", "", b""))
+        url = "https://example.test/v1/chat/completions"
+        os.environ["ZENTRALE_CHAT_URL"] = url
+        with self.assertRaisesRegex(ValueError, "ZENTRALE_MODEL"):
+            config()
+        self.key.write_bytes(b"synthetic-token")
+        os.environ.update(ZENTRALE_MODEL="main", ZENTRALE_MODELS="another",
+                          ZENTRALE_API_KEY_FILE=str(self.key))
+        self.assertEqual(config(), (url, "main", "another", b"synthetic-token"))
 
     def test_versioned_db_skips_legacy_import(self):
         with closing(sqlite3.connect(self.db)) as db:

@@ -36,6 +36,7 @@ struct Start<'a> {
 struct Identity<'a> {
     keys: Vec<&'a str>,
     hosts: &'a str,
+    repositories: &'a [GithubRepository],
 }
 
 impl Session {
@@ -60,6 +61,7 @@ impl Session {
                     Ok(Identity {
                         keys,
                         hosts: &auth.hosts,
+                        repositories: &auth.repositories,
                     })
                 })
                 .transpose()?;

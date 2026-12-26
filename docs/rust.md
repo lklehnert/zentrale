@@ -286,7 +286,9 @@ keys. A private socket keeps its own keys in memory until it closes.
 Owners connect repositories with `/add-repo`. Selecting a repository from a
 configured personal or global Git provider registers a repo-scoped deployment
 key. Read access is the default. Enable push or request the compatible signing
-key explicitly. `/remove-repo` revokes the deployment key. The agent clones
+key explicitly. GitHub gets a separate compatible deploy key per attached
+repository. Git selects it for the ordinary GitHub SSH URL.
+`/remove-repo` revokes the deployment key. The agent clones
 repositories and configures remotes in its own workspace when needed.
 
 Add verified OpenSSH host keys in the corresponding personal or global
