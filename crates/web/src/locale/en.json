@@ -1374,6 +1374,7 @@
   "Die MicroVM konnte nicht verbunden werden. SSH und Worker-Installation prüfen.": "Could not connect to the MicroVM. Check SSH and the worker installation.",
   "Die MicroVM hat eine ungültige Werkzeugnachricht gesendet.": "The MicroVM sent an invalid tool message.",
   "Der MicroVM-Worker wurde unterbrochen.": "The MicroVM worker was interrupted.",
+  "Das temporäre Arbeitsverzeichnis ist nach einem Verbindungsabbruch nicht mehr verfügbar. Das nächste VM-Werkzeug startet mit einem neuen Verzeichnis.": "The temporary workspace was lost when the connection closed. The next VM tool starts with a new workspace.",
   "Die Zugriffsrechte für diese Adresse werden beim Git-Anbieter vergeben.": "Access to this address is configured at the Git provider.",
   "Dateien auflisten": "List files",
   "Datei lesen": "Read file",

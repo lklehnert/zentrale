@@ -3,6 +3,7 @@ use super::*;
 use tokio::io::AsyncReadExt;
 
 const OFFLINE: &str = "Die Fernmaschine stellt keinen privaten Arbeitsspeicher bereit.";
+const LOST: &str = "Das temporäre Arbeitsverzeichnis ist nach einem Verbindungsabbruch nicht mehr verfügbar. Das nächste VM-Werkzeug startet mit einem neuen Verzeichnis.";
 const READY: &[u8] = b"ZENTRALE_PRIVATE_READY\n";
 
 pub(super) fn guest_machines(db: &Connection, target: &str) -> Result<Vec<Machine>> {
@@ -26,56 +27,72 @@ pub(super) fn guest_targets(db: &Connection, user: &Value) -> Result<Vec<Value>>
 
 pub(crate) struct PrivateWorkspace {
     owner: String,
-    target: Mutex<String>,
-    lease: tokio::sync::OnceCell<Mutex<Private>>,
+    selection: tokio::sync::Mutex<Selection>,
     keys: Mutex<identity::Temporary>,
+}
+
+struct Selection {
+    target: String,
+    lease: Option<Private>,
 }
 
 impl PrivateWorkspace {
     pub fn new(owner: &str, target: &str) -> Self {
         Self {
             owner: owner.to_owned(),
-            target: Mutex::new(target.to_owned()),
-            lease: tokio::sync::OnceCell::new(),
+            selection: tokio::sync::Mutex::new(Selection {
+                target: target.into(),
+                lease: None,
+            }),
             keys: Mutex::default(),
         }
     }
 
     async fn vm(&self, app: &App) -> Result<PrivateVm> {
-        let lease = self
-            .lease
-            .get_or_try_init(|| async {
-                let mut target = self.target.lock().map_err(|_| Error::Internal)?.clone();
-                if target.is_empty() {
-                    let store = app.store()?;
-                    let user = account(&store.db, &self.owner)?;
-                    target = super::default_target(&store.db, &user)?.unwrap_or_default();
-                    if target.is_empty() && !Local::configured() {
-                        return Err(Error::ActionRequired(VM_REQUIRED));
-                    }
-                }
-                Private::open(app, &self.owner, &target)
-                    .await
-                    .map(Mutex::new)
-            })
-            .await?;
-        let mut private = lease.lock().map_err(|_| Error::Internal)?;
-        private.check(&app.store()?.db, &self.owner)?;
-        Ok(private.vm.clone())
+        let mut selection = self.selection.lock().await;
+        if let Some(private) = &mut selection.lease {
+            private.authorize(&app.store()?.db, &self.owner)?;
+            if private.connected()? {
+                return Ok(private.vm.clone());
+            }
+            selection.lease = None;
+            // A new workspace cannot satisfy a command that expects files
+            // from the previous lease. Give the model that information first.
+            return Err(Error::ActionRequired(LOST));
+        }
+        let mut target = selection.target.clone();
+        if target.is_empty() {
+            let store = app.store()?;
+            let user = account(&store.db, &self.owner)?;
+            target = super::default_target(&store.db, &user)?.unwrap_or_default();
+            if target.is_empty() && !Local::configured() {
+                return Err(Error::ActionRequired(VM_REQUIRED));
+            }
+        }
+        let private = Private::open(app, &self.owner, &target).await?;
+        private.authorize(&app.store()?.db, &self.owner)?;
+        let vm = private.vm.clone();
+        selection.lease = Some(private);
+        Ok(vm)
     }
 
     pub fn check(&self, app: &App) -> Result<()> {
-        if let Some(lease) = self.lease.get() {
-            lease
-                .lock()
-                .map_err(|_| Error::Internal)?
-                .check(&app.store()?.db, &self.owner)?;
+        if let Ok(selection) = self.selection.try_lock()
+            && let Some(private) = &selection.lease
+        {
+            private.authorize(&app.store()?.db, &self.owner)?;
         }
         Ok(())
     }
 
     pub fn select(&self, app: &App, target: &str) -> Result<()> {
-        if self.lease.get().is_some() {
+        let mut selection = self
+            .selection
+            .try_lock()
+            .map_err(|_| "Warte, bis die laufende Arbeit beendet ist.")?;
+        if let Some(private) = &mut selection.lease
+            && private.connected()?
+        {
             return Err(
                 "Diese Unterhaltung hat bereits ein Arbeitsverzeichnis auf einer Maschine.".into(),
             );
@@ -92,7 +109,8 @@ impl PrivateWorkspace {
                 return Err(OFFLINE.into());
             }
         }
-        *self.target.lock().map_err(|_| Error::Internal)? = target.to_owned();
+        selection.lease = None;
+        selection.target = target.into();
         Ok(())
     }
 
@@ -243,20 +261,19 @@ impl Private {
         })
     }
 
-    pub fn check(&mut self, db: &Connection, owner: &str) -> Result<()> {
+    fn connected(&mut self) -> Result<bool> {
+        match &mut self.lease {
+            Some(lease) => Ok(lease.0.try_wait().map_err(|_| OFFLINE)?.is_none()),
+            None => Ok(true),
+        }
+    }
+
+    fn authorize(&self, db: &Connection, owner: &str) -> Result<()> {
         let PrivateVm::Remote { machine, .. } = &self.vm else {
             return Ok(());
         };
         let user = account(db, owner)?;
-        if self
-            .lease
-            .as_mut()
-            .ok_or(Error::Session)?
-            .0
-            .try_wait()
-            .map_err(|_| OFFLINE)?
-            .is_some()
-            || targets::validate(db, &user, &self.target, false).is_err()
+        if targets::validate(db, &user, &self.target, false).is_err()
             || !guest_machines(db, &self.target)?.contains(machine)
             || machine.pins(db)? != self.pins
         {

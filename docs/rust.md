@@ -378,7 +378,9 @@ Shell commands, file delivery and a VM terminal start one on demand. Use `/machi
 needed. The server offers local placement when `ZENTRALE_VM_DATA` points
 to a writable VM cache and the server has the KVM and QEMU prerequisites.
 A private workspace is allocated in RAM on its first VM operation and
-released when the session closes.
+released when the session closes. If the machine connection that holds
+the workspace ends, the chat can continue. The first subsequent VM tool
+reports the lost workspace. A later tool can start a fresh workspace.
 
 The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
 Use a trusted account with SSH and the [KVM and QEMU prerequisites](vm-hosts.md).
