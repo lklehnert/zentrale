@@ -295,8 +295,7 @@ async fn run_chat(
             &access.target,
         ))
     });
-    chat.listen(app, access, socket, machine).await?;
-    Ok((1000, ""))
+    chat.listen(app, access, socket, machine).await
 }
 
 struct Session {
@@ -526,7 +525,7 @@ impl Session {
         access: &Arc<Access>,
         socket: &mut WebSocket,
         machine: Option<Arc<workspace::PrivateWorkspace>>,
-    ) -> Result<()> {
+    ) -> Result<(u16, &'static str)> {
         let mut changes = app.changed.subscribe();
         let mut check = tokio::time::interval(Duration::from_secs(15));
         let mut activity = Instant::now();
@@ -554,7 +553,9 @@ impl Session {
                     if let Some(machine) = &machine {
                         machine.check(app)?;
                     }
-                    if self.network==Network::Vpn && !vpn::available(self.private).await{break}
+                    if self.network==Network::Vpn && !vpn::available(self.private).await{
+                        return Ok((4403, "vpn"));
+                    }
                     socket.send(Message::Ping(Bytes::new())).await.map_err(|_|Error::Session)?;
                 }
                 event=socket.recv()=>{
@@ -605,7 +606,9 @@ impl Session {
                         continue;
                     }
                     access.validate(app,self.network,&self.model).await?;
-                    if self.network==Network::Vpn && !vpn::available(self.private).await{break}
+                    if self.network==Network::Vpn && !vpn::available(self.private).await{
+                        return Ok((4403, "vpn"));
+                    }
                     if let Some(machine) = &machine && frame["type"] == "placement" {
                         let error = if active.is_some() || shell.is_some() {
                             Some("Warte, bis die laufende Arbeit beendet ist.")
@@ -730,7 +733,7 @@ impl Session {
                 }
             }
         }
-        Ok(())
+        Ok((1000, ""))
     }
 }
 

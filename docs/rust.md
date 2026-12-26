@@ -297,7 +297,8 @@ Owners can change the route while the conversation is idle. Regular
 conversations remember the route across restarts and branches. A private
 chat uses Tor if selected before opening it, otherwise WireGuard. The
 private socket keeps this route until close. Direct mode is unavailable
-for private chats.
+for private chats. If WireGuard goes down, the temporary session closes
+and reports the unavailable tunnel.
 
 - **Kein VPN** uses the execution machine's ordinary network and resolver.
 - **VPN** uses the Zentrale server's WireGuard device `wg0`. Set
