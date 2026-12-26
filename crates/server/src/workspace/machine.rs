@@ -205,9 +205,7 @@ impl Machine {
         // Storage operations do not require a VM or a functioning GPU.
         let action = if clear { "clear" } else { "usage" };
         let scope = accounts::digest(chat);
-        let remote = format!("exec /bin/sh -c {} sh {action} {scope} cpu", quote(GUEST));
-        let answer = self.run(app, &remote, 1024, COMMAND_TIMEOUT).await?;
-        let value: Value = serde_json::from_slice(&answer).map_err(|_| UNAVAILABLE)?;
+        let value = self.storage_request(app, action, &scope, 1024).await?;
         if value["bytes"].as_u64().is_none()
             || !value["exists"].is_boolean()
             || clear && value["exists"] != false
@@ -215,6 +213,23 @@ impl Machine {
             return Err(UNAVAILABLE.into());
         }
         Ok(value)
+    }
+
+    pub(crate) async fn storage_request(
+        &self,
+        app: &App,
+        action: &str,
+        scopes: &str,
+        limit: usize,
+    ) -> Result<Value> {
+        let remote = format!(
+            "exec /bin/sh -c {} sh {} {} cpu",
+            quote(GUEST),
+            quote(action),
+            quote(scopes)
+        );
+        let answer = self.run(app, &remote, limit, COMMAND_TIMEOUT).await?;
+        serde_json::from_slice(&answer).map_err(|_| UNAVAILABLE.into())
     }
 
     pub(super) async fn run(

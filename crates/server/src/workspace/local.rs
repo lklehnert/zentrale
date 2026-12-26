@@ -114,14 +114,19 @@ impl Local {
         Ok(goose::Remote { group, identity })
     }
     pub async fn storage(agent: &str, clear: bool) -> Result<Value> {
-        let cache = cache().ok_or(MISSING)?;
-        let mut command = Self::command(&cache);
-        command.args([
+        Self::storage_request(
             if clear { "clear" } else { "usage" },
             &accounts::digest(agent),
-            "cpu",
-        ]);
-        let answer = transport::run(command, 1024, MISSING).await?;
+            1024,
+        )
+        .await
+    }
+
+    pub(crate) async fn storage_request(action: &str, scopes: &str, limit: usize) -> Result<Value> {
+        let cache = cache().ok_or(MISSING)?;
+        let mut command = Self::command(&cache);
+        command.args([action, scopes, "cpu"]);
+        let answer = transport::run(command, limit, MISSING).await?;
         serde_json::from_slice(&answer).map_err(|_| MISSING.into())
     }
 }

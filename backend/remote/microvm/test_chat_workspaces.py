@@ -79,6 +79,18 @@ class ChatWorkspaces(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "kernel or control filesystems"):
                 chat.runner.validate_execution(execution, private_root=ram)
 
+    def test_measurement_distinguishes_empty_and_unavailable_workspaces(self):
+        blank, unavailable = "b" * 64, "c" * 64
+        path = chat.workspace(self.root, self.scope, create=True)
+        (path / "file").write_bytes(b"fixture")
+        (path.parent / unavailable).mkdir(mode=0o755)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(chat.sizes(",".join((self.scope, blank, unavailable))), 0)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {self.scope: self.storage("usage")["bytes"], blank: 0, unavailable: None},
+        )
+
     def storage(self, action):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(chat.serve(action, self.scope, "cpu"), 0)

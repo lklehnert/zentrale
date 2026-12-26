@@ -1,12 +1,17 @@
 //! One guest worker connection. The server owns the model conversation,
 //! authorizes calls and accepts only acknowledgements from the worker.
 use super::*;
+use base64ct::{Base64, Encoding};
 use std::io::{BufRead, Write};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use workspace::Group;
+use zentrale_engine::attachments;
 
 const OFFLINE: &str = "Goose konnte auf der Fernmaschine nicht ausgeführt werden. SSH und Worker-Installation prüfen.";
 const LIMIT: usize = 8 * 1024 * 1024;
+const FILE_CHUNK: usize = 256 * 1024;
 const NO_FILE: u32 = u32::MAX;
 const READY: &[u8] = b"zentrale-goose-v1\n";
 
@@ -25,6 +30,8 @@ struct Start<'a> {
     prompt: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     identity: Option<Identity<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<&'a files::Entry>,
 }
 
 #[derive(serde::Serialize)]
@@ -42,6 +49,7 @@ impl Session {
         }: Remote,
         tools: &Value,
         prompt: &str,
+        inputs: &files::Inputs,
     ) -> Result<Self> {
         exchange(&mut worker, None).await?;
         worker.authenticated();
@@ -61,16 +69,25 @@ impl Session {
                 })
             })
             .transpose()?;
-        tokio::time::timeout(Duration::from_secs(45), async {
+        let files: Vec<_> = inputs.iter().map(|(entry, _)| entry).collect();
+        let timeout = Duration::from_secs(if files.is_empty() { 45 } else { 180 });
+        tokio::time::timeout(timeout, async {
             write_frame(
                 &mut worker,
                 Start {
                     tools,
                     prompt,
                     identity,
+                    files,
                 },
             )
             .await?;
+            for (_, file) in inputs.iter() {
+                for bytes in file.bytes().chunks(FILE_CHUNK) {
+                    let chunk = Zeroizing::new(Base64::encode_string(bytes));
+                    write_frame(&mut worker, chunk.as_str()).await?;
+                }
+            }
             ack(&mut worker).await
         })
         .await
@@ -203,6 +220,12 @@ async fn receive<T: serde::de::DeserializeOwned>(
     input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
 ) -> Result<T> {
     ready()?;
+    read_frame(input).await
+}
+
+async fn read_frame<T: serde::de::DeserializeOwned>(
+    input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
+) -> Result<T> {
     let line = tokio::time::timeout(Duration::from_secs(3600), input.recv())
         .await
         .map_err(|_| FAILED)?
@@ -215,6 +238,66 @@ struct Bootstrap {
     tools: Value,
     prompt: String,
     identity: Option<guest_ssh::Wire>,
+    #[serde(default)]
+    files: Vec<files::Entry>,
+}
+
+// Each worker has its own RAM directory. Numbered entries distinguish
+// attachments with the same name and keep paths out of the host filesystem.
+struct StagedFiles(PathBuf);
+
+impl Drop for StagedFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl StagedFiles {
+    async fn receive(
+        entries: &[files::Entry],
+        input: &mut mpsc::Receiver<Zeroizing<Vec<u8>>>,
+    ) -> Result<Option<Self>> {
+        if entries.is_empty() {
+            return Ok(None);
+        }
+        if !entries.iter().all(files::Entry::valid)
+            || attachments::check(entries.iter().map(|entry| entry.size as i64))
+                != attachments::Limit::Allowed
+        {
+            return Err(INVALID.into());
+        }
+        let root = PathBuf::from(format!("/dev/shm/zentrale-inputs-{}", id()?));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .map_err(|_| FAILED)?;
+        let staged = Self(root);
+        for (index, entry) in entries.iter().enumerate() {
+            let directory = staged.0.join((index + 1).to_string());
+            tokio::fs::create_dir(&directory)
+                .await
+                .map_err(|_| FAILED)?;
+            let mut file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o400)
+                .open(directory.join(&entry.name))
+                .await
+                .map_err(|_| FAILED)?;
+            let mut remaining = entry.size;
+            while remaining != 0 {
+                let chunk = Zeroizing::new(read_frame::<String>(input).await?);
+                let bytes = Zeroizing::new(Base64::decode_vec(&chunk).map_err(|_| INVALID)?);
+                if bytes.len() != remaining.min(FILE_CHUNK) {
+                    return Err(INVALID.into());
+                }
+                file.write_all(&bytes).await.map_err(|_| FAILED)?;
+                remaining -= bytes.len();
+            }
+            file.flush().await.map_err(|_| FAILED)?;
+        }
+        Ok(Some(staged))
+    }
 }
 
 pub async fn serve() -> Result<()> {
@@ -241,6 +324,7 @@ pub async fn serve() -> Result<()> {
         }
     });
     let first: Bootstrap = receive(&mut input).await?;
+    let files = StagedFiles::receive(&first.files, &mut input).await?;
     let signer = if let Some(identity) = first.identity {
         Some(Signer::start(identity).await?)
     } else {
@@ -267,9 +351,13 @@ pub async fn serve() -> Result<()> {
             let bytes = match name {
                 tools::shell::TOOL => {
                     let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
-                    let result = tools::shell::execute(shell, signer.as_ref())
-                        .await
-                        .unwrap_or_else(|error| json!({"error":error.message()}));
+                    let result = tools::shell::execute(
+                        shell,
+                        signer.as_ref(),
+                        files.as_ref().map(|files| files.0.as_path()),
+                    )
+                    .await
+                    .unwrap_or_else(|error| json!({"error":error.message()}));
                     let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
                     if bytes.len() > tools::shell::FRAME_LIMIT {
                         return Err(INVALID.into());

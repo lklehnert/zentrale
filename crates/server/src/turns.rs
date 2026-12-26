@@ -157,6 +157,7 @@ pub struct Completion {
     endpoint: Arc<endpoint::Endpoint>,
     pub owner: Option<String>,
     body: Value,
+    pub inputs: files::Inputs,
     used_calls: std::collections::HashSet<String>,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
@@ -178,6 +179,7 @@ impl Completion {
             endpoint,
             owner: None,
             body,
+            inputs: Default::default(),
             used_calls: Default::default(),
             network,
             private,
@@ -293,8 +295,9 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         "SELECT json_object('role',role,'content',data->>'content','attachments', CASE WHEN EXISTS(SELECT 1 FROM work_queue i WHERE i.kind='agent_input' AND i.id=transcript.id AND i.parent_id=transcript.parent_id AND i.state='active') THEN data->'attachments' END) FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT 100",
         [agent],
     )?;
+    let mut inputs = files::Inputs::default();
     for message in &mut history {
-        message["content"] = files::content(&tx, agent, message)?;
+        message["content"] = files::content(&tx, agent, message, &mut inputs)?;
         message.as_object_mut().unwrap().remove("attachments");
     }
     let prompt = tx
@@ -329,6 +332,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
         false,
     );
     body.owner = Some(text(&a, "chatOwnerId").into());
+    body.inputs = inputs;
     body.enable_tools(tools::permitted(&tx, &a)?);
     let sources = a["repositories"]
         .as_array()
@@ -757,7 +761,7 @@ async fn connect_worker(app: &App, request: &Completion) -> Result<goose::Sessio
         .rev()
         .find(|m| m["role"] == "user")
         .map_or("", |m| text(m, "content"));
-    goose::Session::start(worker, &request.body["tools"], prompt).await
+    goose::Session::start(worker, &request.body["tools"], prompt, &request.inputs).await
 }
 
 async fn retry_operation<T, F: Future<Output = Result<T>>>(

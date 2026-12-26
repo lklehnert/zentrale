@@ -266,6 +266,14 @@ or loaded as a Goose profile.
 
 ## Model tools
 
+Uploads are available to `run_shell` under `$ZENTRALE_INPUTS`. Each
+attachment has its own numbered directory, and the model receives the
+exact path with the message. A VM starts when a tool needs it. The worker
+copies the files from the active input into its temporary memory, where
+they last for the turn. Use the persistent working directory for edits
+and copies you want to keep. Text, images and PDFs can also enter the model
+request directly. Other binary uploads enter the request as file references.
+
 Regular and private chats use `deliver_file` to send a download. Supply
 a filename and a relative `path` to a regular file in the VM workspace.
 The worker accepts up to 25 MiB and rejects symlinks. Use the same release
@@ -322,7 +330,7 @@ under Private Chats in Settings. `ZENTRALE_PRIVATE_MODEL` optionally seeds
 the first selection. Removing the release closes existing sessions.
 Disable swap for the service and its children. Each upload stays in memory
 for the active request and its steering inputs, with a combined 25 MiB limit.
-The model provider receives the text and files and applies its retention policy.
+The model provider applies its retention policy to any content sent to it.
 
 ## SSH identities
 
@@ -423,8 +431,8 @@ target separately from worker startup.
 Each SSH worker lease gets a fresh guest and a private writable layer in RAM.
 Regular chats reuse their working directory on that machine. It is the only
 chat data the worker retains between VM launches. **Arbeitsverzeichnisse**
-lists the tracked locations and can measure the allocated disk space and
-clear an individual directory while its chat is idle. After chat deletion or
+groups directories by machine and measures their allocated disk space on
+demand. Select a directory to clear it while its chat is idle. After chat deletion or
 expiry the server retries remote cleanup until the machine confirms removal.
 A concurrent lease for the same conversation on that host is rejected.
 Once the lease ends, the runner stops the guest and removes its mailbox.

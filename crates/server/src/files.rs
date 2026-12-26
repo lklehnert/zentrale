@@ -4,6 +4,9 @@ use axum::extract::{Path, Query};
 use base64ct::{Base64, Encoding};
 use zentrale_engine::attachments::{self, Transfer};
 
+mod input;
+pub use input::{Entry, Input, Inputs};
+
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/transcript-export/{agent}", get(export))
@@ -152,21 +155,12 @@ async fn download(
     .await
 }
 
-pub fn part(name: &str, bytes: &[u8]) -> Value {
-    let kind = mime(name, bytes);
-    if kind == "text/plain" {
-        json!({"type":"text","text":json!({"filename":name,"content":std::str::from_utf8(bytes).unwrap()}).to_string()})
-    } else {
-        let data = format!("data:{kind};base64,{}", Base64::encode_string(bytes));
-        if kind.starts_with("image/") {
-            json!({"type":"image_url","image_url":{"url":data}})
-        } else {
-            json!({"type":"file","file":{"filename":name,"file_data":data}})
-        }
-    }
-}
-
-pub fn content(db: &Connection, agent: &str, message: &Value) -> Result<Value> {
+pub fn content(
+    db: &Connection,
+    agent: &str,
+    message: &Value,
+    inputs: &mut Inputs,
+) -> Result<Value> {
     let Some(files) = message["attachments"].as_array().filter(|v| !v.is_empty()) else {
         return Ok(message["content"].clone());
     };
@@ -175,9 +169,12 @@ pub fn content(db: &Connection, agent: &str, message: &Value) -> Result<Value> {
         parts.push(json!({"type":"text","text":content}))
     }
     for file in files {
-        let (name, bytes) = load(db, agent, text(file, "id"))?.ok_or("Anhang nicht verfügbar.")?;
-        let part = part(&name, &bytes);
-        parts.push(part)
+        if let Some((name, bytes)) = load(db, agent, text(file, "id"))? {
+            inputs.append(&mut parts, Input::new(name, bytes));
+        } else {
+            let unavailable = json!({"filename":file["name"],"error":"Attachment unavailable."});
+            parts.push(json!({"type":"text","text":unavailable.to_string()}));
+        }
     }
     Ok(parts.into())
 }

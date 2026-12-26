@@ -44,20 +44,53 @@ def workspace(root, chat, *, create=False):
     return runner.private_directory(base / chat, create=create)
 
 
+def storage_root():
+    return Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
+
+
+def workspace_size(root, chat, timeout=30):
+    try:
+        path = workspace(root, chat)
+    except FileNotFoundError:
+        return {"bytes": 0, "exists": False}
+    size = subprocess.check_output(
+        ["/usr/bin/du", "-sx", "--block-size=1", "--", path], timeout=timeout
+    ).split(None, 1)[0]
+    return {"bytes": int(size), "exists": True}
+
+
+def sizes(scopes):
+    chats = scopes.split(",")
+    if not 1 <= len(chats) <= 64 or any(not re.fullmatch(r"[0-9a-f]{64}", chat) for chat in chats):
+        raise ValueError("invalid workspace scopes")
+    root = storage_root()
+    if root.exists():
+        runner.private_directory(root, create=False)
+    result = {}
+    deadline = time.monotonic() + 30
+    for chat in chats:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            result[chat] = workspace_size(root, chat, remaining)["bytes"]
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            result[chat] = None
+    print(json.dumps(result))
+    return 0
+
+
 def storage(action, root, chat):
+    if action == "usage":
+        print(json.dumps(workspace_size(root, chat)))
+        return 0
     try:
         path = workspace(root, chat)
     except FileNotFoundError:
         print(json.dumps({"bytes": 0, "exists": False}))
         return 0
-    if action == "clear":
-        shutil.rmtree(path)
-        print(json.dumps({"bytes": 0, "exists": False}))
-    else:
-        size = subprocess.check_output(
-            ["/usr/bin/du", "-sx", "--block-size=1", "--", path], timeout=30
-        ).split(None, 1)[0]
-        print(json.dumps({"bytes": int(size), "exists": True}))
+    shutil.rmtree(path)
+    print(json.dumps({"bytes": 0, "exists": False}))
     return 0
 
 
@@ -110,7 +143,7 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_own
                 or not swap_disabled() or not memory_storage(ram)):
             raise ValueError("private VM requires anonymous memory storage and a protected route")
         ram = runner.private_directory(ram, create=False)
-    root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
+    root = storage_root()
     if action in ("usage", "clear"):
         if not root.exists():
             print(json.dumps({"bytes": 0, "exists": False}))
@@ -213,6 +246,8 @@ if __name__ == "__main__":
         local = False
         ram = "-"
     lease_owner = None
+    if action == "sizes" and not local and selection == "cpu" and not arguments:
+        sys.exit(sizes(chat))
     if action == "private-lease" and not local and not arguments:
         sys.exit(private_lease(chat))
     if action in ("private-serve", "private-terminal") and not local:

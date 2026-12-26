@@ -1,22 +1,102 @@
 use super::*;
+use std::collections::BTreeMap;
+
+const TITLE: &str = "Arbeitsverzeichnisse";
 
 pub(super) fn open() {
     load("agentWorkspaces", json!({}), |data| {
         let entries = forms::rows(&data, "agentWorkspaces");
-        let mut form = Form::new(tr("Arbeitsverzeichnisse"), tr("Schließen"), "", json!({}));
         if entries.is_empty() {
-            form = form.note(tr("Keine Arbeitsverzeichnisse vorhanden."));
-            form.save();
+            Form::new(tr(TITLE), tr("Schließen"), "", json!({}))
+                .note(tr("Keine Arbeitsverzeichnisse vorhanden."))
+                .save();
             return;
         }
-        let options = entries.iter().map(|row| {
-            let machine = forms::text(row, "machine");
-            let host = forms::text(row, "host");
-            let name = forms::text(row, "name");
-            (format!("{machine} ({host}) · {name}"), row.clone())
-        });
-        form.choose(tr("Arbeitsverzeichnisse"), options, details);
+        let mut groups = BTreeMap::<_, Vec<Value>>::new();
+        for row in entries {
+            groups
+                .entry(forms::text(row, "member"))
+                .or_default()
+                .push(row.clone());
+        }
+        if groups.len() == 1 {
+            machine(groups.into_values().next().unwrap(), false);
+            return;
+        }
+        let mut options = groups
+            .into_values()
+            .map(|rows| (machine_name(&rows[0]), Value::Array(rows)))
+            .collect::<Vec<_>>();
+        options.sort_by(|a, b| a.0.cmp(&b.0));
+        Form::new(tr(TITLE), tr("Öffnen"), "", json!({})).choose(
+            tr("Maschine"),
+            options,
+            |group| {
+                if let Value::Array(rows) = group {
+                    machine(rows, true);
+                }
+            },
+        );
     });
+}
+
+fn machine_name(row: &Value) -> String {
+    let name = forms::text(row, "machine");
+    let host = forms::text(row, "host");
+    if host.is_empty() {
+        return name.into();
+    }
+    format!("{name} ({host})")
+}
+
+fn machine(mut rows: Vec<Value>, back: bool) {
+    let Some(first) = rows.first() else { return };
+    let heading = machine_name(first);
+    load(
+        "workspaceSizes",
+        json!({"member":first["member"]}),
+        move |data| {
+            let sizes = &data["workspaceSizes"];
+            let measure = |row: &Value| sizes[forms::text(row, "id")].as_u64();
+            rows.sort_by_key(|row| std::cmp::Reverse(measure(row)));
+            let mut form = Form::new(&heading, tr("Schließen"), "", json!({}));
+            let list = forms::append(&form.controls, "div", "");
+            list.set_class_name("settings-overview");
+            for row in rows {
+                let size = measure(&row)
+                    .map(display_bytes)
+                    .unwrap_or_else(|| tr("Größe nicht verfügbar").into());
+                let detail = if row["retired"] == true {
+                    format!("{size} · {}", tr("Löschung ausstehend"))
+                } else {
+                    size
+                };
+                let name = forms::text(&row, "name").to_owned();
+                let entry = forms::append(&list, "div", "");
+                entry.set_class_name("settings-row");
+                let button = Form::button(&entry, &name, move || {
+                    forms::close();
+                    details(row.clone());
+                });
+                forms::append(&button, "small", &detail);
+            }
+            if back {
+                form = form.secondary(tr("Maschinen anzeigen"), open);
+            }
+            form.save();
+        },
+    );
+}
+
+fn display_bytes(bytes: u64) -> String {
+    let mut size = bytes as f64;
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
+        if size < 1024. || unit == "TiB" {
+            return format!("{size:.1} {unit}");
+        }
+        size /= 1024.;
+    }
+    unreachable!()
 }
 
 fn details(row: Value) {
@@ -27,11 +107,7 @@ fn details(row: Value) {
             Form::new(name, tr("Schließen"), "", json!({})).note(forms::text(&row, "host"));
         if usage["exists"] == true {
             let size = usage["bytes"].as_u64().unwrap_or_default();
-            let label = if size < 1024 * 1024 {
-                format!("{:.1} KiB", size as f64 / 1024.)
-            } else {
-                format!("{:.1} MiB", size as f64 / (1024. * 1024.))
-            };
+            let label = display_bytes(size);
             form = form.note(&label).secondary(tr("Arbeitsverzeichnis leeren"), move || {
                 Form::new(
                     tr("Arbeitsverzeichnis leeren"),

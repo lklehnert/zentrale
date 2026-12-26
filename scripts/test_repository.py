@@ -18,6 +18,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -79,6 +80,15 @@ class Model(http.server.BaseHTTPRequestHandler):
             command = "python3 -c " + shlex.quote(archive) + " && ln -s ../outside.txt link.txt"
             fn = dict(name="run_shell", arguments=json.dumps(dict(command=command)))
             delta, reason = {"tool_calls":[dict(index=0, type="function", id="create-archive", function=fn)]}, "tool_calls"
+        elif isinstance(prompt, list) and prompt[0].get("text") == "Read binary uploads":
+            assert all(part["type"] == "text" for part in prompt)
+            first, second = [json.loads(part["text"]) for part in prompt[1:]]
+            assert first["filename"] == second["filename"] == "Prüfdatei #1.bin"
+            assert first["vm_path"] == "$ZENTRALE_INPUTS/1/Pr_fdatei__1.bin"
+            assert second["vm_path"] == "$ZENTRALE_INPUTS/2/Pr_fdatei__1.bin"
+            command = 'sha256sum < "' + first["vm_path"] + '"; sha256sum < "' + second["vm_path"] + '"'
+            fn = dict(name="run_shell", arguments=json.dumps(dict(command=command)))
+            delta, reason = {"tool_calls":[dict(index=0, type="function", id="hash-uploads", function=fn)]}, "tool_calls"
         elif tool in ("create-archive", "deliver-archive"):
             path = "bundle.zip" if tool == "create-archive" else "link.txt"
             key = "deliver-archive" if tool == "create-archive" else "deliver-link"
@@ -282,12 +292,14 @@ case "$SSH_ORIGINAL_COMMAND" in
 "exec /bin/sh -c "*" sh terminal "*" gpu")
   cd {shlex.quote(str(root))}
   exec /usr/bin/python3 -BsE {shlex.quote(str(terminal))} {launch} --protocol ;;
-"exec /bin/sh -c "*" sh usage "*" cpu")
+"exec /bin/sh -c "*" sh 'usage' "*" cpu")
   test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
   printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
-"exec /bin/sh -c "*" sh clear "*" cpu")
+"exec /bin/sh -c "*" sh 'clear' "*" cpu")
   : > {root}/cleared
   printf '%s\n' '{{"bytes":0,"exists":false}}' ;;
+"exec /bin/sh -c "*" sh 'sizes' "*" cpu")
+  exec /usr/bin/python3 -BsE -c 'import json,shlex,sys; print(json.dumps(dict.fromkeys(shlex.split(sys.argv[1])[-2].split(","), 65536)))' "$SSH_ORIGINAL_COMMAND" ;;
 *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
 esac
 """)
@@ -414,8 +426,33 @@ esac
             with self.http.open(self.base + f"/attachments/{plain}/{attachment['id']}?download=1", timeout=5) as response:
                 with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
                     self.assertEqual(archive.read("bytes.bin"), bytes(range(256)))
+            payloads = [bytes(range(256)) * 1024 + b"\x00last", b"\x00other"]
+            for index, content in enumerate(payloads):
+                name = urllib.parse.quote("Prüfdatei #1.bin")
+                request = urllib.request.Request(
+                    self.base + f"/attachments/{plain}/binary-{index}?name={name}",
+                    content,
+                    {"Origin": self.base, "Content-Type": "application/octet-stream"},
+                )
+                with self.http.open(request, timeout=5) as response:
+                    self.assertEqual(json.load(response)["size"], len(content))
+            before_uploads = len(model.requests)
+            staging = set(Path("/dev/shm").glob("zentrale-inputs-*"))
+            self.api("submitInput", id="uploaded-binary", agentId=plain, mode="steer",
+                     text="Read binary uploads", attachmentIds=["binary-0", "binary-1"])
+            wait_state("idle", before_uploads + 2)
+            output = json.loads(model.requests[-1]["messages"][-1]["content"])
+            self.assertEqual(output["exitCode"], 0, output)
+            self.assertEqual(
+                output["output"].split(),
+                [item for content in payloads for item in (hashlib.sha256(content).hexdigest(), "-")],
+            )
+            self.assertFalse(set(Path("/dev/shm").glob("zentrale-inputs-*")) - staging)
             tracked, = workspaces()
             self.assertEqual(tracked["machine"], "Worker")
+            measured = self.api("workspaceSizes", member=tracked["member"])["workspaceSizes"]
+            self.assertEqual(len(measured), 2)
+            self.assertEqual(measured[tracked["id"]], 65536)
             self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
             self.assertFalse(self.api("clearWorkspace", id=tracked["id"])["clearWorkspace"]["exists"])
             self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 0)

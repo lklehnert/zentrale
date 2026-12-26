@@ -6,6 +6,7 @@ const QUERY: &str = "SELECT json_set(w.data,'$.id',w.id,'$.chat',w.parent_id,
     '$.name',coalesce(c.title,w.data->>'chatName'),'$.retired',c.id IS NULL)
     FROM placements w LEFT JOIN conversations c ON c.kind='agent' AND c.id=w.parent_id
     WHERE w.kind='chat_workspace' AND w.id GLOB 'native-workspace/*'";
+const MEASUREMENT_BATCH: usize = 64;
 
 pub fn track(
     db: &Connection,
@@ -40,12 +41,48 @@ pub fn list(db: &Connection, owner: &str) -> Result<Value> {
         .map(|row| {
             json!({
                 "id":row["id"], "chat":row["chat"], "name":row["name"],
+                "member":row["memberId"],
                 "machine":row["machine"]["name"], "host":row["machine"]["host"],
                 "retired":row["retired"]==1,
             })
         })
         .collect::<Vec<_>>()
         .into())
+}
+
+pub async fn sizes(app: &App, headers: &HeaderMap, args: &Value) -> Result<Value> {
+    let rows = {
+        let store = app.store()?;
+        let owner = app.require(&store.db, headers)?;
+        chat::rows(
+            &store.db,
+            &format!("{QUERY} AND w.account_id=? AND w.member_id=? ORDER BY w.id"),
+            [text(&owner, "id"), text(args, "member")],
+        )?
+    };
+    let mut measurements = serde_json::Map::new();
+    for batch in rows.chunks(MEASUREMENT_BATCH) {
+        let scopes = batch
+            .iter()
+            .map(|row| accounts::digest(text(row, "chat")))
+            .collect::<Vec<_>>();
+        let sizes = measure(app, &batch[0]["machine"], &scopes.join(","))
+            .await
+            .unwrap_or_default();
+        for (row, scope) in batch.iter().zip(scopes) {
+            measurements.insert(text(row, "id").into(), json!(sizes[&scope].as_u64()));
+        }
+    }
+    Ok(json!({"workspaceSizes":measurements}))
+}
+
+async fn measure(app: &App, config: &Value, scope: &str) -> Result<Value> {
+    const LIMIT: usize = 8 * 1024;
+    if config["local"] == true {
+        return workspace::Local::storage_request("sizes", scope, LIMIT).await;
+    }
+    let machine = workspace::Machine::load(&app.store()?.db, config)?;
+    machine.storage_request(app, "sizes", scope, LIMIT).await
 }
 
 pub async fn handle(app: &App, headers: &HeaderMap, request: &Request) -> Result<Value> {

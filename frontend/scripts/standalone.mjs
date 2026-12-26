@@ -816,7 +816,11 @@ try {
   await expect.poll(async () => (await chat()).messages.length).toBe(9);
   expect(
     JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text),
-  ).toEqual({ filename: "résumé.txt", content: payload });
+  ).toEqual({
+    filename: "résumé.txt",
+    content: payload,
+    vm_path: "$ZENTRALE_INPUTS/1/r_sum_.txt",
+  });
   const archive = "/transcript-export/" + id;
   const snapshot = await (await context.request.get(archive)).json();
   expect(snapshot.threads[0].messages).toHaveLength(9);

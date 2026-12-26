@@ -18,6 +18,10 @@ pub(super) fn pick(items: &[(&str, &str)]) -> Vec<(String, Value)> {
 }
 
 impl Workspace {
+    pub(super) fn workspace_storage(&mut self) {
+        storage::open();
+    }
+
     pub(super) fn appearance(&mut self) {
         let notify = self.web.notify.clone().unwrap();
         let form = Form::new(
@@ -137,9 +141,11 @@ impl Workspace {
                 (tr("Maschinen und Pools"), Glyph::Server, |w| {
                     w.machines(true)
                 }),
-                (tr("Arbeitsverzeichnisse"), Glyph::Folder, |_| {
-                    storage::open()
-                }),
+                (
+                    tr("Arbeitsverzeichnisse"),
+                    Glyph::Folder,
+                    Self::workspace_storage,
+                ),
                 (tr("SSH-Schlüssel"), Glyph::Key, |_| {
                     keys::open(true, false)
                 }),

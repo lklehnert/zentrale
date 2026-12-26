@@ -2,6 +2,7 @@
 use crate::{Error, Result, goose::Signer, workspace::Group};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::time::Duration;
 use tokio::{io::AsyncReadExt, process::Command};
 
@@ -27,7 +28,11 @@ impl Shell {
     }
 }
 
-pub async fn execute(request: Shell, identity: Option<&Signer>) -> Result<Value> {
+pub async fn execute(
+    request: Shell,
+    identity: Option<&Signer>,
+    inputs: Option<&Path>,
+) -> Result<Value> {
     if std::env::var("ZENTRALE_SANDBOX").as_deref() != Ok("microvm") {
         return Err(FAILED.into());
     }
@@ -44,6 +49,9 @@ pub async fn execute(request: Shell, identity: Option<&Signer>) -> Result<Value>
         ]);
     if let Some(identity) = identity {
         identity.for_shell(&mut cmd);
+    }
+    if let Some(inputs) = inputs {
+        cmd.env("ZENTRALE_INPUTS", inputs);
     }
     let mut process = Group::start(cmd, None, FAILED)?;
     process.0.stdin.take();

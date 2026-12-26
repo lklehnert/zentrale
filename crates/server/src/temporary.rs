@@ -310,7 +310,7 @@ struct Session {
     seen: HashSet<String>,
     active: String,
     pending: usize,
-    files: Vec<(usize, Value)>,
+    files: Vec<(usize, files::Input)>,
     bytes: i64,
 }
 enum Action {
@@ -440,7 +440,7 @@ impl Session {
         if let Some(bytes) = upload {
             self.bytes += size;
             self.files
-                .push((self.history.len(), files::part(name, &bytes)));
+                .push((self.history.len(), files::Input::new(name.into(), bytes)));
         }
         self.history.push(json!({"role":"user","content":body}));
         self.active = id.into();
@@ -467,9 +467,12 @@ impl Session {
             None
         };
         let mut history = self.history.clone();
-        for (index, part) in &self.files {
+        let mut inputs = files::Inputs::default();
+        for (index, file) in &self.files {
             let item = &mut history[*index];
-            item["content"] = json!([{"type":"text","text":item["content"]},part]);
+            let mut parts = vec![json!({"type":"text","text":item["content"]})];
+            inputs.append(&mut parts, file.clone());
+            item["content"] = parts.into();
         }
         let mut request = Completion::new(
             endpoint,
@@ -480,6 +483,7 @@ impl Session {
             self.private,
         );
         if self.private {
+            request.inputs = inputs;
             request.enable_tools(humanizer);
             if self.search {
                 request.enable_search();
@@ -771,7 +775,7 @@ mod tests {
         assert!(matches!(side.accept(frame.clone()), Ok(Action::Answer(_))));
         assert!(matches!(private.accept(frame.clone()), Ok(Action::Run)));
         assert_eq!(private.bytes, 3);
-        assert!(private.files[0].1.to_string().contains("abc"));
+        assert_eq!(private.files[0].1.bytes(), b"abc");
         assert!(!private.history[0].to_string().contains("abc"));
         frame["id"] = "b".into();
         frame["file"]["data"] = "invalid base64".into();

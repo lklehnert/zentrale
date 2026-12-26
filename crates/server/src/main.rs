@@ -293,6 +293,9 @@ async fn api(
     if matches!(req.query.as_str(), "workspaceUsage" | "clearWorkspace") {
         return Ok(Json(workspaces::handle(&app, &headers, &req).await?).into_response());
     }
+    if req.query == "workspaceSizes" {
+        return Ok(Json(workspaces::sizes(&app, &headers, &req.variables).await?).into_response());
+    }
     if req.query == "attachGitRepository" {
         return Ok(
             Json(git_providers::attach(&app, &headers, &req.variables).await?).into_response(),

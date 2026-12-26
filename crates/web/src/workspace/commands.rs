@@ -203,6 +203,11 @@ impl Workspace {
             options.push(Command("my-providers", tr("Meine Anbieter"), |_| {
                 providers::personal()
             }));
+            options.push(Command(
+                "workspaces",
+                tr("Arbeitsverzeichnisse"),
+                Self::workspace_storage,
+            ));
         }
         if let Some(a) = self.chat.agent.as_ref().filter(|_| self.private.is_none()) {
             options.push(Command("branches", tr("Zweige"), Self::branches));
