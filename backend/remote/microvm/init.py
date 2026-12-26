@@ -1009,7 +1009,7 @@ def serve_jobs(request):
         nvidia = runpy.run_path(CONTROL + "/nvidia.py", run_name="zentrale_nvidia")
         nvidia["initialize_guest"](Path(FEDORA), request, load_module, mount, BIND)
     socket.sethostname("zentrale-microvm")
-    configure_network(not request.get("chatImage"))
+    configure_network(not request.get("chatImage") or request.get("network", False))
     if request.get("buildImage"):
         destination = Path(FEDORA, "opt/worker")
         destination.mkdir(parents=True, exist_ok=True)

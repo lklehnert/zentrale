@@ -11,6 +11,7 @@ deploy/inference/**
 !deploy/inference/package*.json
 !deploy/inference/clients*.mjs
 !deploy/inference/worker.mjs
+!deploy/inference/tinfoil-web*.mjs
 !backend/
 backend/**
 !backend/remote/

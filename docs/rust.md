@@ -320,6 +320,21 @@ with write access, an unchanged base commit, and a commit message. Zentrale
 recreates the reviewed tree and pushes to a new `zentrale/` branch with a
 lease requiring that the branch does not exist.
 
+## Web search
+
+Regular chats can use `web_search`. The administrator selects a service in
+**Websuche**. DuckDuckGo's HTML search is the default. Brave, Parallel
+and Tinfoil require an API key. SearXNG requires the HTTPS search URL and
+JSON enabled on the instance. Switching providers replaces the active key.
+
+Goose sends one query and receives up to eight titles, links and snippets.
+Zentrale uses Parallel's EU endpoint. The Tinfoil adapter verifies the web
+search enclave and requires the provider's PII and prompt-injection checks.
+Tinfoil sends filtered search terms to its search provider.
+The curl-backed services use the chat's VPN or Tor route when selected.
+The Tinfoil SDK adapter currently requires a direct route and returns an
+error for VPN or Tor. Private chats currently leave web search off.
+
 ## Remote Goose
 
 A regular conversation can run Goose on a trusted Linux SSH host. Use
@@ -381,10 +396,16 @@ before starting a new guest. The live image test checks the 100 MiB
 target separately from worker startup.
 
 Each SSH worker lease gets a fresh guest and a private writable layer in RAM.
+Regular chats reuse their working directory on that machine. It is the only
+chat data the worker retains between VM launches. **Arbeitsverzeichnisse**
+lists the tracked locations and can measure the allocated disk space and
+clear an individual directory while its chat is idle. After chat deletion or
+expiry the server retries remote cleanup until the machine confirms removal.
 A concurrent lease for the same conversation on that host is rejected.
 Once the lease ends, the runner stops the guest and removes its mailbox.
-The guest has loopback for Goose and MCP. A chat network gateway is still
-needed for remote VPN or Tor and for direct network access from guests.
+Goose and MCP use loopback. A regular remote chat on the direct route may
+run shell commands as its guest user and use the VM's network. Remote
+VPN and Tor still need an isolated network gateway.
 The worker uses a bounded protocol over standard streams, with no SSH
 port forwarding or remote model credentials. Sandbox setting `none`
 runs the existing Landlock-confined worker on the host.
@@ -407,7 +428,7 @@ files, tool activities and changes in the authenticated offline export.
 The service checks for expired local conversations on startup and hourly.
 The default is 45 days since the most recent user input, with half the
 retention period as a grace period after unpinning. Pending work, pinned
-chats, imported conversations and remote placements are excluded. Explicit
+chats and imported conversations are excluded. Explicit
 deletion of busy local conversations requires confirmation.
 
 A newly configured endpoint cannot automatically receive

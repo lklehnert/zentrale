@@ -1,0 +1,49 @@
+//! A one-shot SDK process receives secrets over stdin.
+use serde_json::Value;
+use std::{
+    env,
+    io::{Error, Result},
+    process::Stdio,
+};
+use tokio::{io::AsyncWriteExt, process::Command};
+use zeroize::Zeroizing;
+
+fn invalid() -> Error {
+    Error::other("unable to start provider SDK")
+}
+
+#[derive(serde::Serialize)]
+struct Payload<'a> {
+    kind: &'a str,
+    #[serde(rename = "apiKey")]
+    key: &'a str,
+    body: &'a Value,
+}
+
+pub async fn start(kind: &str, key: &str, body: &Value) -> Result<tokio::process::Child> {
+    let dir = env::var_os("ZENTRALE_INFERENCE_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "/opt/zentrale-inference".into());
+    if !dir.is_absolute() {
+        return Err(invalid());
+    }
+    let mut child =
+        Command::new(env::var_os("ZENTRALE_NODE").unwrap_or_else(|| "/usr/local/bin/node".into()))
+            .arg(dir.join("worker.mjs"))
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+    let bytes = Zeroizing::new(serde_json::to_vec(&Payload { kind, key, body })?);
+    child
+        .stdin
+        .take()
+        .ok_or_else(invalid)?
+        .write_all(&bytes)
+        .await?;
+    drop(bytes);
+
+    Ok(child)
+}

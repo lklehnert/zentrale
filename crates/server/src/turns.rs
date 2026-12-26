@@ -2,18 +2,16 @@
 //! steering and retry. A generation change cancels an outstanding request.
 use super::*;
 
-use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS, stream::Stream};
+use zentrale_engine::{inference::Protocol, receipt::RETRY_SECONDS};
 
+mod inference;
 mod verified;
 
 pub struct Runner {
     budget: budget::Budget,
     slots: Mutex<HashMap<String, watch::Sender<u64>>>,
     pub config: endpoint::ConnectionConfig,
-    pub vpn: Option<vpn::Route>,
-    tor: tor::Tor,
+    pub routes: routes::Routes,
 }
 impl Runner {
     pub fn new(store: &mut Store) -> database::Result<Self> {
@@ -40,8 +38,7 @@ impl Runner {
             budget,
             slots: Mutex::new(HashMap::new()),
             config,
-            tor: tor::Tor::default(),
-            vpn,
+            routes: routes::Routes::new(vpn),
         })
     }
     pub fn destination(&self) -> String {
@@ -51,7 +48,7 @@ impl Runner {
         self.account_allowed(user)?;
         let network = Network::read(agent, "requireVpn")?;
         if network == Network::Vpn
-            && (self.vpn.is_none() || agent["providerId"] != endpoint::PRIMARY)
+            && (self.routes.vpn.is_none() || agent["providerId"] != endpoint::PRIMARY)
         {
             return Err("Kein bestätigter VPN-Tunnel verfügbar.".into());
         }
@@ -163,15 +160,7 @@ impl Completion {
         network: Network,
         private: bool,
     ) -> Self {
-        let mut body = json!({"model":model,"stream":true,"messages":history,
-            "stream_options":{"include_usage":true}});
-        if endpoint.encrypted() && endpoint.kind() != "redpill" {
-            body["stream"] = false.into();
-            body.as_object_mut().unwrap().remove("stream_options");
-        }
-        if !matches!(level, "" | "default") {
-            body["reasoning_effort"] = level.into();
-        }
+        let body = inference::body(&endpoint, model, level, history);
         Self {
             endpoint,
             owner: None,
@@ -184,6 +173,9 @@ impl Completion {
     }
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
         self.body["tools"] = tools::declarations(humanizer.is_some());
+        if !self.private {
+            tools::declare_search(&mut self.body["tools"]);
+        }
         self.body["parallel_tool_calls"] = false.into();
         self.humanizer = humanizer;
     }
@@ -506,7 +498,14 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         .map(|grant| grant.worker(app))
         .transpose()?
         .flatten();
-    let mut agent = goose::Session::start(worker, &request.body).await?;
+    let prompt = request.body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|m| m["role"] == "user")
+        .map_or("", |m| text(m, "content"));
+    let mut agent = goose::Session::start(worker, &request.body["tools"], prompt).await?;
     let mut used = std::collections::HashSet::new();
     let mut trees = std::collections::BTreeMap::new();
     loop {
@@ -532,10 +531,18 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !used.insert(f.id.clone()) {
             return Err("Das Modell hat eine Werkzeugkennung wiederverwendet.".into());
         }
-        agent.dispatch(&f).await?;
+        agent.dispatch(&f.name, &f.arguments).await?;
         notify(Update::Next)?;
         let (output, activity) = match call.job {
             tools::Job::Deliver(file) => tools::Activity::deliver(file),
+            tools::Job::Shell(command) => {
+                let output = agent.execute().await?;
+                tools::Activity::shell(&command, output)
+            }
+            tools::Job::Search(query) => {
+                let found = tools::search::execute(app, request.network, &query).await;
+                tools::Activity::searched(&query, found)
+            }
             tools::Job::Repository(q) => {
                 let grant = request.workspace.as_ref().ok_or(Error::Internal)?;
                 let result = grant.inspect(app, &mut trees, &q).await;
@@ -610,7 +617,15 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         if !record(Record::Tool(activity)).await? {
             return Ok(None);
         }
-        agent.resume(output, f, &mut request.body).await?;
+        agent.resume().await?;
+        let messages = request.body["messages"]
+            .as_array_mut()
+            .ok_or(Error::Internal)?;
+        messages.extend([
+            json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
+                "function":{"name":f.name,"arguments":f.arguments}}]}),
+            json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}),
+        ]);
         // Bound all tool loops, including when a provider repeats a valid call.
         if used.len() == zentrale_worker::goose::TOOL_LIMIT {
             let body = request.body.as_object_mut().unwrap();
@@ -684,14 +699,20 @@ async fn retry<F: Future<Output = Result<bool>>>(
         if attempt > 0 {
             notify(Update::Resuming)?
         }
-        if let Ok((step, mut counters)) = stream(
-            runner,
-            request,
-            personal.as_ref().map(|s| s.as_str()),
-            purpose,
+        let result = inference::call(
+            &runner.routes,
+            inference::Request {
+                endpoint: &request.endpoint,
+                body: &request.body,
+                key: personal.as_ref().map(|s| s.as_str()),
+                network: request.network,
+                private: request.private,
+            },
             |body| notify(Update::Preview(body)),
         )
-        .await
+        .await;
+        if let Ok((step, mut counters)) =
+            result.and_then(|wire| finish(request, purpose, &wire.result, wire.function))
         {
             budget::Budget::price(rates, &mut counters);
             counters["durationMillis"] = (started.elapsed().as_millis() as u64).into();
@@ -706,90 +727,6 @@ async fn retry<F: Future<Output = Result<bool>>>(
         tokio::time::sleep(Duration::from_secs(*delay as u64)).await;
     }
     Ok(None)
-}
-
-// Keep secrets out of argv and the environment. The body goes over stdin,
-// avoiding curl's config line length limit for large files. In silent mode
-// fd 2 can carry a separate, read-only anonymous pipe for the auth header.
-async fn stream(
-    runner: &Runner,
-    request: &Completion,
-    personal: Option<&str>,
-    purpose: &str,
-    mut preview: impl FnMut(&str) -> Result<()>,
-) -> std::io::Result<(Step, Value)> {
-    use std::io::Error;
-    let bad = || Error::other("incomplete model response");
-    let body = &request.body;
-    if request.endpoint.encrypted() {
-        let mut result = tokio::time::timeout(
-            Duration::from_secs(300),
-            verified::run(request, personal, preview),
-        )
-        .await
-        .map_err(|_| bad())??;
-        let function = Stream::completed_function(&mut result["choices"][0]);
-        return finish(request, purpose, &result, function);
-    }
-    let mut cmd = request.endpoint.request(personal)?;
-    let _tunnel = match request.network {
-        Network::Direct if !request.private => None,
-        Network::Vpn => Some(runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd)?),
-        Network::Tor if tor::Tor::supports(&request.endpoint) => {
-            cmd.args(["--connect-timeout", "120"]);
-            runner.tor.bind(&mut cmd).await?;
-            None
-        }
-        _ => return Err(bad()),
-    };
-    let mut child = cmd
-        .args([
-            "--no-buffer",
-            "--max-time",
-            "300",
-            "--header",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-            "--url",
-            &request.endpoint.url,
-        ])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    let bytes = Zeroizing::new(serde_json::to_vec(body).map_err(Error::other)?);
-    child.stdin.take().unwrap().write_all(&bytes).await?;
-    drop(bytes);
-    let mut lines = BufReader::new(child.stdout.take().unwrap().take(16 * 1024 * 1024 + 1)).lines();
-    let mut bytes = 0;
-    let mut stream = Stream::default();
-    let mut last = 0;
-    let mut tick = tokio::time::Instant::now();
-    loop {
-        let line = lines.next_line().await?;
-        bytes += line.as_ref().map_or(0, |s| s.len() + 1);
-        if bytes > 16 * 1024 * 1024 {
-            return Err(bad());
-        }
-        let event = stream.line(Protocol::Chat, line.as_deref());
-        let visible = stream.visible_text();
-        if visible.len() > 1_000_000 {
-            return Err(bad());
-        }
-        if visible.len() > last && (last == 0 || tick.elapsed() >= Duration::from_millis(60)) {
-            preview(visible).map_err(|_| bad())?;
-            last = visible.len();
-            tick = tokio::time::Instant::now();
-        }
-        if let Some(event) = event {
-            if line.is_none() && !child.wait().await?.success() {
-                return Err(bad());
-            }
-            return finish(request, purpose, &event["result"], stream.take_function());
-        }
-        if line.is_none() {
-            return Err(bad());
-        }
-    }
 }
 
 fn finish(

@@ -2,7 +2,10 @@
 //! and turn. No worktree, submodules, client hooks or agent-selected remotes.
 use super::*;
 mod changes;
+mod machine;
 mod transport;
+use machine::UNAVAILABLE;
+pub(crate) use machine::{Machine, VM_START, probe, validate_machine};
 use std::collections::BTreeMap;
 pub(crate) use transport::Group;
 use transport::{Host, Scratch, quote, run};
@@ -13,10 +16,6 @@ pub const VPN_REMOTE: &str = "Für VPN oder Tor unter /machine zuerst den Zentra
 const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";
-const UNAVAILABLE: &str = "Die ausgewählte Fernmaschine ist nicht verfügbar.";
-// A cold cache requires downloading and provisioning the guest before it
-// receives any prompt. Keep short protocol deadlines after the first ACK.
-pub const VM_START: Duration = Duration::from_secs(10 * 60);
 const MAX_OUTPUT: usize = 96000;
 const LOOKUP: &str = r#"
 git_safe() { git -c core.pager=cat -c core.quotePath=false "$@"; }
@@ -117,8 +116,8 @@ impl Grant {
         if !config::valid_id(agent) || lifecycle::imported(a) {
             return Err(chat::GONE.into());
         }
-        // The inference tunnel is not a general-purpose Git route.
-        if a["requireVpn"] == true {
+        // Remote placement currently supports only the direct network.
+        if Network::read(a, "requireVpn")? != Network::Direct {
             if remote_agent {
                 return Err(VPN_REMOTE.into());
             }
@@ -134,20 +133,12 @@ impl Grant {
             let peers = targets::members(db, kind, key)?;
             let slot = u32::from_str_radix(&accounts::digest(agent)[..8], 16)
                 .map_err(|_| Error::Internal)?;
-            Some(machine(db, &peers[slot as usize % peers.len()])?)
+            Some(Machine::load(db, &peers[slot as usize % peers.len()])?)
         };
         // Keep the complete route bound to the turn. Removing a trust
         // entry, including one on a jump host, interrupts the worker.
         let worker_pins = if remote_agent {
-            let peer = machine.as_ref().ok_or(UNAVAILABLE)?;
-            let pins = peer
-                .hops
-                .iter()
-                .map(|(h, _)| h)
-                .chain([&peer.host])
-                .map(|host| Scratch::pins(host, db, &peer.owner))
-                .collect::<Result<Vec<_>>>()?;
-            Some(pins)
+            Some(machine.as_ref().ok_or(UNAVAILABLE)?.pins(db)?)
         } else {
             None
         };
@@ -165,13 +156,19 @@ impl Grant {
         if self.worker_pins.is_none() {
             return Ok(None);
         }
-        let peer = self.machine.as_ref().ok_or(UNAVAILABLE)?;
-        let (dir, mut command) = peer.connect(app, Some(self))?;
-        command.arg(peer.worker.command(Some(&self.agent), false)?);
-        Group::start(command, Some(dir), UNAVAILABLE).map(Some)
+        let mut store = app.store()?;
+        self.check(&store.db)?;
+        self.machine
+            .as_ref()
+            .ok_or(UNAVAILABLE)?
+            .start(&mut store, &self.agent, &self.owner)
+            .map(Some)
     }
 
     pub fn declare(&self, tools: &mut Value) {
+        if self.worker_pins.is_some() && self.machine.as_ref().is_some_and(Machine::is_guest) {
+            crate::tools::declare_shell(tools);
+        }
         if self.urls.is_empty() {
             return;
         }
@@ -258,7 +255,14 @@ impl Grant {
             )
             .await?;
             self.check(&app.store()?.db)?;
-            peer.remote(app, &command, &bytes).await?
+            peer.run(
+                app,
+                &command,
+                &bytes,
+                MAX_OUTPUT,
+                transport::COMMAND_TIMEOUT,
+            )
+            .await?
         } else {
             let mut cmd = tree.dir.command("/bin/sh");
             cmd.current_dir(tree.dir.0.join("tree"))
@@ -344,216 +348,4 @@ pub fn valid_alias(alias: &str) -> bool {
         None => (alias, 22),
     };
     Host::new(host, port, "git").is_ok_and(|h| h.alias() == alias)
-}
-
-// A managed host can install the bundle centrally. A shared Linux account
-// can use its own installation on the machine-local disk instead.
-const GUEST: &str = r#"
-worker=/opt/zentrale/worker
-if [ ! -r "$worker/microvm/chat.py" ]; then
-    uid=$(/usr/bin/id -u) || exit 1
-    root=/var/tmp/zentrale-worker-$uid
-    [ "$(LC_ALL=C /usr/bin/stat -c "%u:%a:%F" -- "$root" 2>/dev/null)" = "$uid:700:directory" ] || exit 1
-    worker=$root/install
-fi
-exec /usr/bin/python3 -BsE "$worker/microvm/chat.py" "$@"
-"#;
-
-#[derive(Clone, PartialEq)]
-enum Worker {
-    Host,
-    Guest(String),
-    Unsupported,
-}
-
-impl Worker {
-    fn from_machine(v: &Value) -> Result<Self> {
-        // Imported pool members also pass through this boundary. Only validated
-        // PCI addresses may ever become part of a remote command.
-        if config::sandbox(v).is_err() || !text(v, "microVMCommand").is_empty() {
-            return Ok(Self::Unsupported);
-        }
-        match text(v, "sandbox") {
-            "none" => Ok(Self::Host),
-            "auto" | "microvm" => {
-                let devices = v["gpuDevices"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>();
-                let selection = if !devices.is_empty() {
-                    devices.join(",")
-                } else if config::wants_gpu(v).map_err(|_| UNAVAILABLE)? {
-                    "gpu".into()
-                } else {
-                    "cpu".into()
-                };
-                Ok(Self::Guest(selection))
-            }
-            _ => Ok(Self::Unsupported),
-        }
-    }
-
-    fn command(&self, agent: Option<&str>, pool_probe: bool) -> Result<String> {
-        Ok(match self {
-            Self::Host => format!(
-                "exec /opt/zentrale/worker/zentrale {}",
-                if agent.is_some() {
-                    "-goose-worker-v1"
-                } else {
-                    "-check-goose"
-                }
-            ),
-            Self::Guest(device) => {
-                let (action, scope) = match agent {
-                    Some(agent) => ("serve", accounts::digest(agent)),
-                    None => (
-                        if pool_probe { "preflight" } else { "check" },
-                        accounts::digest(&id()?),
-                    ),
-                };
-                format!(
-                    "exec /bin/sh -c {} sh {action} {scope} {device}",
-                    quote(GUEST)
-                )
-            }
-            Self::Unsupported => return Err(UNAVAILABLE.into()),
-        })
-    }
-}
-
-#[derive(Clone, PartialEq)]
-struct Machine {
-    worker: Worker,
-    host: Host,
-    owner: String,
-    key: u64,
-    hops: Vec<(Host, u64)>,
-}
-
-pub fn validate_machine(db: &Connection, v: &Value) -> Result<()> {
-    machine(db, v).map(drop)
-}
-
-fn machine(db: &Connection, v: &Value) -> Result<Machine> {
-    let owner = text(v, "ownerId");
-    let (host, key) = peer(v)?;
-    let mut hops = Vec::new();
-    let mut seen = std::collections::HashSet::from([text(v, "id")]);
-    if !v["jumps"].is_null() {
-        for value in v["jumps"].as_array().ok_or(UNAVAILABLE)? {
-            let key = value.as_str().ok_or(UNAVAILABLE)?;
-            if !seen.insert(key) {
-                return Err("Eine SSH-Route darf keine Schleife enthalten.".into());
-            }
-            let hop:Value=db.query_row("SELECT data FROM targets WHERE kind='machine' AND id=? AND coalesce(owner_id,'')=? AND parent_id=''",[key,owner],|r|r.get(0)).optional()?.ok_or(UNAVAILABLE)?;
-            if hop["jumps"].as_array().is_some_and(|v| !v.is_empty()) {
-                return Err(
-                    "Bitte alle Jump-Hosts direkt in der gewünschten Reihenfolge auswählen.".into(),
-                );
-            }
-            hops.push(peer(&hop)?);
-        }
-    }
-    Ok(Machine {
-        worker: if v["jumpHostOnly"] == true {
-            Worker::Unsupported
-        } else {
-            Worker::from_machine(v)?
-        },
-        owner: owner.into(),
-        host,
-        key,
-        hops,
-    })
-}
-
-fn peer(v: &Value) -> Result<(Host, u64)> {
-    let port = if v["port"].is_null() {
-        22
-    } else {
-        v["port"]
-            .as_u64()
-            .and_then(|n| n.try_into().ok())
-            .ok_or(UNAVAILABLE)?
-    };
-    Ok((
-        Host::new(text(v, "host"), port, text(v, "user"))?,
-        v["keyId"].as_u64().ok_or(UNAVAILABLE)?,
-    ))
-}
-
-impl Machine {
-    fn connect(
-        &self,
-        app: &App,
-        grant: Option<&Grant>,
-    ) -> Result<(Scratch, tokio::process::Command)> {
-        let dir = Scratch::new()?;
-        let ssh = {
-            let mut store = app.store()?;
-            if let Some(grant) = grant {
-                grant.check(&store.db)?;
-            }
-            dir.write(
-                "identity",
-                &identity::machine_key(&mut store, &self.owner, self.key)?,
-            )?;
-            for (i, (_, key)) in self.hops.iter().enumerate() {
-                dir.write(
-                    &format!("hop-{i}"),
-                    &identity::machine_key(&mut store, &self.owner, *key)?,
-                )?;
-            }
-            dir.ssh(&self.host, &store.db, &self.owner, &self.hops)?
-        };
-        let mut cmd = dir.command(&ssh[0]);
-        cmd.args(&ssh[1..]).args(["--", "destination"]);
-        Ok((dir, cmd))
-    }
-    async fn remote(&self, app: &App, command: &str, input: &[u8]) -> Result<Vec<u8>> {
-        let (_dir, mut cmd) = self.connect(app, None)?;
-        cmd.arg(command);
-        run(cmd, input, MAX_OUTPUT, UNAVAILABLE).await
-    }
-}
-pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
-    let target = app.store().and_then(|store| machine(&store.db, peer)).ok();
-    let mut connected = false;
-    let mut goose = false;
-    if let Some(ref target) = target {
-        connected = target
-            .remote(app, "PATH=/usr/bin:/bin git --version", &[])
-            .await
-            .is_ok_and(|r| r.starts_with(b"git version "));
-        if connected
-            && peer["jumpHostOnly"] != true
-            && let Ok(command) = target.worker.command(None, pool)
-            && let Ok((_dir, mut cmd)) = target.connect(app, None)
-        {
-            cmd.arg(command);
-            goose = transport::run_with_timeout(
-                cmd,
-                &[],
-                MAX_OUTPUT,
-                UNAVAILABLE,
-                if pool {
-                    Duration::from_secs(60)
-                } else {
-                    VM_START
-                },
-            )
-            .await
-            .is_ok_and(|r| r == b"Goose and MCP ready\n");
-        }
-    }
-    let guest = matches!(target.as_ref().map(|t| &t.worker), Some(Worker::Guest(_)));
-    let verified = guest && goose && !pool;
-    json!({
-        "connected":connected, "goose":goose, "preflight":guest && goose && pool,
-        "vmVerified":verified, "gpuVerified":verified && config::wants_gpu(peer).unwrap_or(false),
-        "jumpHostOnly":peer["jumpHostOnly"], "name":peer["name"], "machineId":peer["id"],
-        "error":if connected{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}
-    })
 }

@@ -1,8 +1,7 @@
-# Zentrale
+# Zentrale's Philosophy
 
-- One conversation, one agent, one SSH identity. Attach repositories and compute directly.
-- Share components and behavior across regular and private chats. Keep advanced controls out of the way.
-- Keep prompts short and grant only necessary tools and access.
-- Show what protection is verified. Private chats require a VPN and keep history in memory. Expiry clears local and remote data.
-- Preserve capabilities as you simplify. Solve recurring problems once. Retry with increasing delays. Let users steer or stop anytime.
-- Use Rust throughout, GPUI for the interface and an embedded database. Ship one container. Minimize dependencies.
+A chat is the unit of work. Its agent has its own SSH identity and runs in a short-lived VM. Regular chats keep their workspace between runs. Private chats keep their data in memory for the session.
+
+Keep interfaces small and provider-independent. The harness and tools use the same contract with every provider. Adapters handle the differences. Share behavior and interface components across chats, keep dependencies few, and make failures easy to trace.
+
+Users can steer and stop their agents. Give each agent only the access it needs. Honor the chat's network choice, show what protection was verified, and remove chat data when its lifetime ends.

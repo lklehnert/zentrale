@@ -1047,6 +1047,7 @@ try {
   expect(calls[0].tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
     "humanize_text",
+    "web_search",
   ]);
   expect(calls[1]).toMatchObject({
     model: secondModel.modelId,
@@ -1083,6 +1084,7 @@ try {
   expect(requests.length).toBe(countTools + 7);
   expect(requests.at(-1).tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
+    "web_search",
   ]);
   expect(requests.at(-2)).toEqual(requests.at(-1));
   expect(JSON.stringify(requests.slice(countTools + 5))).not.toContain(

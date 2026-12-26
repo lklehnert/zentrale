@@ -38,35 +38,44 @@ impl Drop for Endpoint {
     }
 }
 
+// Keep credentials off argv and ignore curlrc, ambient proxies and redirects.
+pub fn curl(header: Option<(&str, &str)>) -> std::io::Result<tokio::process::Command> {
+    use std::{io::Write, process::Stdio};
+    let mut cmd = tokio::process::Command::new("curl");
+    cmd.arg("-q").stderr(Stdio::null());
+    if let Some((name, value)) = header {
+        // Keep the entire header within PIPE_BUF before the child starts.
+        if name.len() + value.len() + 3 > 4096 || value.chars().any(char::is_control) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let (reader, mut writer) = std::io::pipe()?;
+        writeln!(writer, "{name}: {value}")?;
+        cmd.stderr(Stdio::from(reader))
+            .args(["--header", "@/proc/self/fd/2"]);
+    }
+    cmd.env_clear()
+        .args([
+            "--silent",
+            "--fail",
+            "--globoff",
+            "--proto",
+            "=https,http",
+            "--connect-timeout",
+            "15",
+        ])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true);
+    Ok(cmd)
+}
+
 impl Endpoint {
-    /// Keep credentials off the command line, never follow redirects and
-    /// ignore ambient proxy settings for both generation and discovery.
     pub fn request(&self, personal: Option<&str>) -> std::io::Result<tokio::process::Command> {
         let key = personal.unwrap_or(&self.key);
-        use std::process::Stdio;
-        let mut cmd = tokio::process::Command::new("curl");
-        cmd.arg("-q").stderr(Stdio::null());
-        if !key.is_empty() {
-            use std::io::Write;
-            let (reader, mut writer) = std::io::pipe()?;
-            // Bound the complete header to one PIPE_BUF, even before spawn.
-            writeln!(writer, "Authorization: Bearer {}", key)?;
-            cmd.stderr(Stdio::from(reader))
-                .args(["--header", "@/proc/self/fd/2"]);
+        if key.is_empty() {
+            return curl(None);
         }
-        cmd.env_clear()
-            .args([
-                "--silent",
-                "--fail",
-                "--globoff",
-                "--proto",
-                "=https,http",
-                "--connect-timeout",
-                "15",
-            ])
-            .stdout(Stdio::piped())
-            .kill_on_drop(true);
-        Ok(cmd)
+        let value = Zeroizing::new(format!("Bearer {key}"));
+        curl(Some(("Authorization", &value)))
     }
     pub fn destination(&self) -> String {
         accounts::digest(&self.url)

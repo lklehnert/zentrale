@@ -20,16 +20,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub async fn start(worker: Option<Group>, body: &Value) -> Result<Self> {
-        let prompt = body["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .rev()
-            .find(|m| m["role"] == "user")
-            .and_then(|m| m["content"].as_str())
-            .unwrap_or("");
-        let tools = &body["tools"];
+    pub async fn start(worker: Option<Group>, tools: &Value, prompt: &str) -> Result<Self> {
         let location = if let Some(mut ssh) = worker {
             // Complete the SSH handshake before sending any chat data.
             exchange(&mut ssh, None).await?;
@@ -62,27 +53,44 @@ impl Session {
         }
     }
 
-    pub async fn dispatch(&mut self, f: &Function) -> Result<()> {
+    pub async fn dispatch(&mut self, name: &str, arguments: &str) -> Result<()> {
         match &mut self.location {
-            Location::Local(agent) => self.pending = Some(agent.dispatch(f).await?),
+            Location::Local(agent) => self.pending = Some(agent.dispatch(name, arguments).await?),
             Location::Remote(ssh) => {
-                exchange(ssh, Some(json!({"name":f.name,"arguments":f.arguments}))).await?
+                exchange(ssh, Some(json!({"name":name,"arguments":arguments}))).await?
             }
         }
         Ok(())
     }
 
-    pub async fn resume(&mut self, output: Value, f: Function, body: &mut Value) -> Result<()> {
+    pub async fn execute(&mut self) -> Result<Value> {
+        let Location::Remote(ssh) = &mut self.location else {
+            return Err(INVALID.into());
+        };
+        let report = async {
+            write_frame(ssh, json!("execute")).await?;
+            let stdout = ssh.0.stdout.as_mut().ok_or(OFFLINE)?;
+            let len = stdout.read_u32().await.map_err(|_| OFFLINE)? as usize;
+            if len > tools::shell::FRAME_LIMIT {
+                return Err(INVALID.into());
+            }
+            let mut bytes = vec![0; len];
+            stdout.read_exact(&mut bytes).await.map_err(|_| OFFLINE)?;
+            // Read the next READY before the normal resume handshake.
+            ack(ssh).await?;
+            serde_json::from_slice(&bytes).map_err(|_| INVALID.into())
+        };
+        tokio::time::timeout(Duration::from_secs(125), report)
+            .await
+            .map_err(|_| OFFLINE)?
+    }
+
+    pub async fn resume(&mut self) -> Result<()> {
         match &mut self.location {
             Location::Local(agent) => agent.resume(self.pending.take().ok_or(INVALID)?).await?,
             Location::Remote(ssh) => exchange(ssh, Some(json!("resume"))).await?,
         }
-        let messages = body["messages"].as_array_mut().ok_or(Error::Internal)?;
-        messages.push(
-            json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
-            "function":{"name":f.name,"arguments":f.arguments}}]}),
-        );
-        messages.push(json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}));
+
         Ok(())
     }
 
@@ -107,37 +115,43 @@ async fn exchange(ssh: &mut Group, frame: Option<Value>) -> Result<()> {
     } else {
         Duration::from_secs(45)
     };
-    let transfer = async {
+    tokio::time::timeout(timeout, async {
         if let Some(frame) = frame {
-            let mut line = frame.to_string();
-            line.push('\n');
-            if line.len() > LIMIT {
-                return Err(INVALID);
-            }
-            ssh.0
-                .stdin
-                .as_mut()
-                .ok_or(OFFLINE)?
-                .write_all(line.as_bytes())
-                .await
-                .map_err(|_| OFFLINE)?;
+            write_frame(ssh, frame).await?;
         }
-        let mut ack = [0; READY.len()];
-        ssh.0
-            .stdout
-            .as_mut()
-            .ok_or(OFFLINE)?
-            .read_exact(&mut ack)
-            .await
-            .map_err(|_| OFFLINE)?;
-        if ack != READY {
-            return Err(OFFLINE);
-        }
-        Ok(())
-    };
-    tokio::time::timeout(timeout, transfer)
+        ack(ssh).await
+    })
+    .await
+    .map_err(|_| OFFLINE)?
+}
+
+async fn write_frame(ssh: &mut Group, frame: Value) -> Result<()> {
+    let mut line = frame.to_string();
+    line.push('\n');
+    if line.len() > LIMIT {
+        return Err(INVALID.into());
+    }
+    ssh.0
+        .stdin
+        .as_mut()
+        .ok_or(OFFLINE)?
+        .write_all(line.as_bytes())
         .await
-        .map_err(|_| OFFLINE)??;
+        .map_err(|_| OFFLINE.into())
+}
+
+async fn ack(ssh: &mut Group) -> Result<()> {
+    let mut ack = [0; READY.len()];
+    ssh.0
+        .stdout
+        .as_mut()
+        .ok_or(OFFLINE)?
+        .read_exact(&mut ack)
+        .await
+        .map_err(|_| OFFLINE)?;
+    if ack != READY {
+        return Err(OFFLINE.into());
+    }
     Ok(())
 }
 
@@ -193,13 +207,30 @@ pub async fn serve() -> Result<()> {
         if index == zentrale_worker::goose::TOOL_LIMIT {
             break;
         }
-        let function = Function {
-            name: frame["name"].as_str().ok_or(INVALID)?.into(),
-            arguments: frame["arguments"].as_str().ok_or(INVALID)?.into(),
-            ..Default::default()
-        };
-        let invocation = agent.dispatch(&function).await?;
-        if receive(&mut input).await? != "resume" {
+        let name = frame["name"].as_str().ok_or(INVALID)?;
+        let arguments = frame["arguments"].as_str().ok_or(INVALID)?;
+        let invocation = agent.dispatch(name, arguments).await?;
+        let mut directive = receive(&mut input).await?;
+        if name == tools::shell::TOOL && directive == "execute" {
+            let shell = tools::shell::Shell::parse(arguments).ok_or(INVALID)?;
+            let result = tools::shell::execute(shell)
+                .await
+                .unwrap_or_else(|error| json!({"error":error.message()}));
+            let bytes = serde_json::to_vec(&result).map_err(|_| INVALID)?;
+            if bytes.len() > tools::shell::FRAME_LIMIT {
+                return Err(INVALID.into());
+            }
+            {
+                let mut stdout = std::io::stdout().lock();
+                stdout
+                    .write_all(&(bytes.len() as u32).to_be_bytes())
+                    .and_then(|_| stdout.write_all(&bytes))
+                    .and_then(|_| stdout.flush())
+                    .map_err(|_| FAILED)?;
+            }
+            directive = receive(&mut input).await?;
+        }
+        if directive != "resume" {
             return Err(INVALID.into());
         }
         agent.resume(invocation).await?;

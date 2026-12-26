@@ -1,28 +1,22 @@
 //! Single-use vendor SDK process. Only authenticated RedPill text can be
 //! previewed. No final result is usable before EOF and a successful exit.
-use super::*;
+use super::inference::Request;
+use crate::{Network, sdk, text};
+use serde_json::Value;
 use std::io::{Error, Result};
-use tokio::process::Command;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 fn invalid() -> Error {
     Error::other("verified inference failed")
 }
 
-#[derive(serde::Serialize)]
-struct Payload<'a> {
-    kind: &'a str,
-    #[serde(rename = "apiKey")]
-    key: &'a str,
-    body: &'a Value,
-}
-
 pub(super) async fn run(
-    request: &Completion,
-    personal: Option<&str>,
-    mut preview: impl FnMut(&str) -> super::Result<()>,
+    request: &Request<'_>,
+    mut preview: impl FnMut(&str) -> crate::Result<()>,
 ) -> Result<Value> {
     let kind = request.endpoint.kind();
-    let key = personal.unwrap_or(&request.endpoint.key);
+    let key = request.key.unwrap_or(&request.endpoint.key);
     if request.private
         || request.network != Network::Direct
         || key.is_empty()
@@ -30,33 +24,7 @@ pub(super) async fn run(
     {
         return Err(invalid());
     }
-    let dir = env::var_os("ZENTRALE_INFERENCE_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| "/opt/zentrale-inference".into());
-    if !dir.is_absolute() {
-        return Err(invalid());
-    }
-    let mut child =
-        Command::new(env::var_os("ZENTRALE_NODE").unwrap_or_else(|| "/usr/local/bin/node".into()))
-            .arg(dir.join("worker.mjs"))
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-    let bytes = Zeroizing::new(serde_json::to_vec(&Payload {
-        kind,
-        key,
-        body: &request.body,
-    })?);
-    child
-        .stdin
-        .take()
-        .ok_or_else(invalid)?
-        .write_all(&bytes)
-        .await?;
-    drop(bytes);
+    let mut child = sdk::start(kind, key, request.body).await?;
 
     const LIMIT: u64 = 32 * 1024 * 1024;
     let mut out = BufReader::new(child.stdout.take().ok_or_else(invalid)?.take(LIMIT + 1));

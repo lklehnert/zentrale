@@ -105,16 +105,17 @@ pub fn branches(db: &Connection, owner: &str, agent: &str) -> Result<Vec<Value>>
     )
 }
 
-fn local(db: &Connection, owner: &str, agent: &str) -> Result<Value> {
-    // Remote data needs an acknowledged cleanup on the assigned machine.
-    // Never discard its location, even when the original server is offline.
+fn native(db: &Connection, owner: &str, agent: &str) -> Result<Value> {
+    // Historic placements have no verified cleanup route. Native workspace
+    // entries survive deletion until the worker confirms cleanup.
     Ok(db
         .query_row(
             "SELECT a.data FROM active_conversations a WHERE a.id=?1 AND a.parent_id=''
         AND a.owner_id=?2 AND (a.data->>'providerId'='native' OR a.data->>'providerId' GLOB 'native-*')
         AND length(a.data->>'nativeEndpoint')=64
         AND coalesce(a.data->>'executionTarget','')=''
-        AND NOT EXISTS(SELECT 1 FROM placements WHERE id=?1 OR parent_id=?1)
+        AND NOT EXISTS(SELECT 1 FROM placements WHERE (id=?1 OR parent_id=?1)
+            AND NOT (kind='chat_workspace' AND id GLOB 'native-workspace/*'))
         AND NOT EXISTS(SELECT 1 FROM targets WHERE parent_id=?1)
         AND NOT EXISTS(SELECT 1 FROM private_ssh_keys WHERE purpose_id=?1)",
             [agent, owner],
@@ -133,7 +134,7 @@ pub fn branch(
     let tx = db.unchecked_transaction()?;
     let owner = text(user, "id");
     let source = text(args, "id");
-    let agent = local(&tx, owner, source)?;
+    let agent = native(&tx, owner, source)?;
     let cut = text(args, "message");
     let edit = args["text"].as_str();
     if edit.is_some() {
@@ -241,7 +242,7 @@ pub fn busy(db: &Connection, agent: &str) -> Result<bool> {
 }
 
 pub fn remove(tx: &rusqlite::Transaction<'_>, owner: &str, agent: &str, stop: bool) -> Result<()> {
-    local(tx, owner, agent)?;
+    native(tx, owner, agent)?;
     if !stop && busy(tx, agent)? {
         return Err("Die Unterhaltung läuft noch.".into());
     }
@@ -308,6 +309,7 @@ pub async fn maintenance(app: App) {
             }
             cursor = next;
         }
+        workspaces::clean_retired(&app).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
     }
 }

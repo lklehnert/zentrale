@@ -9,6 +9,8 @@ mod identity;
 mod lifecycle;
 mod models;
 mod oidc;
+mod routes;
+mod sdk;
 mod targets;
 mod temporary;
 mod tools;
@@ -18,6 +20,7 @@ mod usage;
 mod vpn;
 use zentrale_engine::network::Network;
 mod workspace;
+mod workspaces;
 
 use axum::{
     Json, Router,
@@ -308,6 +311,9 @@ async fn api(
         app.require(&store.db, &headers)?;
         return Ok(Json(json!({"inspectRepository":result})).into_response());
     }
+    if matches!(req.query.as_str(), "workspaceUsage" | "clearWorkspace") {
+        return Ok(Json(workspaces::handle(&app, &headers, &req).await?).into_response());
+    }
     let (data,job)=blocking({
         let app=app.clone();
         move ||{
@@ -326,6 +332,16 @@ async fn api(
                 }else{
                     endpoint::personal::save(&app.turns.config,&mut store,owner,&req.variables)?
                 };
+                return Ok((json!({req.query:data}),None))
+            }
+            if req.query=="agentWorkspaces" {
+                return Ok((json!({"agentWorkspaces":workspaces::list(&store.db,text(&user,"id"))?}),None))
+            }
+            if matches!(req.query.as_str(),"webSettings"|"saveWebSettings") {
+                chat::admin(&user)?;
+                let data=if req.query=="webSettings"{
+                    tools::search::display(&store.db)?
+                }else{tools::search::save(&mut store,&req.variables)?};
                 return Ok((json!({req.query:data}),None))
             }
             if matches!(req.query.as_str(),"modelServer"|"saveModelServer"){

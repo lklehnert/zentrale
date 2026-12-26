@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 
@@ -34,10 +36,43 @@ def configuration(selection):
     )
 
 
+def workspace(root, chat, *, create=False):
+    base = runner.private_directory(root / "workspaces", create=create)
+    return runner.private_directory(base / chat, create=create)
+
+
+def storage(action, root, chat):
+    try:
+        path = workspace(root, chat)
+    except FileNotFoundError:
+        print(json.dumps({"bytes": 0, "exists": False}))
+        return 0
+    if action == "clear":
+        shutil.rmtree(path)
+        print(json.dumps({"bytes": 0, "exists": False}))
+    else:
+        size = subprocess.check_output(
+            ["/usr/bin/du", "-sx", "--block-size=1", "--", path], timeout=30
+        ).split(None, 1)[0]
+        print(json.dumps({"bytes": int(size), "exists": True}))
+    return 0
+
+
 def serve(action, chat, selection):
-    if action not in ("setup", "preflight", "check", "serve") or not re.fullmatch("[0-9a-f]{64}", chat):
+    if action not in ("setup", "preflight", "check", "serve", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
+    root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
+    if action in ("usage", "clear"):
+        if not root.exists():
+            print(json.dumps({"bytes": 0, "exists": False}))
+            return 0
+        runner.private_directory(root, create=False)
+        if action == "usage":
+            return storage(action, root, chat)
+        with socket.socket(socket.AF_UNIX) as lease:
+            lease.bind(f"\0zentrale-{os.getuid()}-{chat}")
+            return storage(action, root, chat)
     os.nice(max(0, 10 - os.nice(0)))
     config = runner.resolve_gpu_configuration(configuration(selection))
     kernel = runner.prerequisites(config)
@@ -48,6 +83,8 @@ def serve(action, chat, selection):
         os.environ["ZENTRALE_GOOSE_BINARY"] = str(HERE.parent / "goose")
         os.execl(binary, str(binary), "-check-goose")
     command = "exec /opt/zentrale/worker/zentrale -goose-worker-v1"
+    # Zentrale uses this worker only for regular chats on the direct route.
+    config["chatNetwork"] = action == "serve"
     if action == "check":
         command = (
             "set -e\n"
@@ -57,9 +94,7 @@ def serve(action, chat, selection):
         if config.get("gpuBackend") == "nvidia":
             test = (HERE / "check_cuda.py").read_text()
             command = f"set -e\npython3 -I - <<'CUDA'\n{test}\nCUDA\n{command}"
-    # Bootstrap uses the network, before the chat or its worker is attached.
-    # Only verified runtime assets and the clean base image outlive this lease.
-    root = Path(os.environ.get("ZENTRALE_LOCAL_VM_ROOT", f"/var/tmp/zentrale-worker-{os.getuid()}"))
+    # Provision shared image assets before exposing any chat directory.
     cache = runner.private_directory(runner.private_directory(root) / "runtime")
     if action == "setup":
         _, image, _ = runner.ensure_ready(cache, config, kernel)
@@ -67,15 +102,19 @@ def serve(action, chat, selection):
         return 0
     with socket.socket(socket.AF_UNIX) as lease:
         lease.bind(f"\0zentrale-{os.getuid()}-{chat}")
+        config["chatLeaseFD"] = lease.fileno()
         os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(runner.process_reference())
         os.environ["ZENTRALE_PRIVATE_BASE_CACHE"] = str(cache)
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="zentrale-vm-") as directory:
             os.environ["ZENTRALE_LOCAL_VM_ROOT"] = directory
+            work = workspace(root, chat, create=True) if action == "serve" else (
+                runner.private_directory(Path(directory) / "work")
+            )
             execution = dict(
                 agentId=chat, projectId="chat",
-                workspace=str(runner.private_directory(Path(directory) / "work")),
+                workspace=str(work),
                 temporaryDirectory=str(runner.private_directory(Path(directory) / "tmp")),
-                network=False, protocolIO=True, command=command,
+                network=config["chatNetwork"], protocolIO=True, command=command,
             )
             state = runner.validate_execution(execution)
             scope = runner.scope_directory(state, execution)

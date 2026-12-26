@@ -296,7 +296,9 @@ pub fn configure(
 ) -> Result<Value> {
     let mut model = json!({});
     if choice != &json!({}) {
-        if name == PRIVATE && runner.vpn.is_none() && !tor::Tor::supports(&runner.config.current())
+        if name == PRIVATE
+            && runner.routes.vpn.is_none()
+            && !tor::Tor::supports(&runner.config.current())
         {
             return Err("Für private Chats ist VPN oder Tor erforderlich.".into());
         }

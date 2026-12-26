@@ -1,4 +1,9 @@
 {
+  "Arbeitsverzeichnisse": "Workspaces",
+  "Keine Arbeitsverzeichnisse vorhanden.": "There are no workspaces.",
+  "Das Arbeitsverzeichnis ist leer.": "The workspace is empty.",
+  "Arbeitsverzeichnis leeren": "Clear workspace",
+  "Alle Arbeitsdateien dieser Unterhaltung auf der ausgewählten Maschine werden gelöscht. Der Chat bleibt erhalten.": "All working files for this chat on the selected machine will be deleted. The conversation remains available.",
   "Dein Schlüssel gilt für reguläre Chats, Nebenfragen und Modellwerkzeuge dieses Anbieters. Private Chats verwenden den globalen Zugang.": "Your key applies to regular chats, side questions and model tools on this provider. Private chats use the shared connection.",
   "Globalen Zugang verwenden?": "Use the shared connection?",
   "Eigener Schlüssel": "Personal key",
@@ -992,6 +997,7 @@
   "Stufe": "Effort",
   "Subagent": "Subagent",
   "Subagenten von {name}": "Subagents of {name}",
+  "Suchbegriffe gehen an den ausgewählten Anbieter.": "Search terms go to the selected provider.",
   "Suchanbieter": "Search provider",
   "Suche": "Search",
   "Suche …": "Searching …",

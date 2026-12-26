@@ -6,6 +6,7 @@ use tokio::process::Command;
 
 mod dns;
 mod proxy;
+pub use proxy::Tunnel;
 
 #[derive(Clone)]
 pub struct Route {

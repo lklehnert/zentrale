@@ -10,7 +10,7 @@ use tokio::{
     process::Child,
     sync::{mpsc, oneshot},
 };
-use zentrale_engine::{mcp, stream::Function};
+use zentrale_engine::mcp;
 use zentrale_worker::goose::Profile;
 
 const FAILED: &str = "Goose hat den Agentenlauf unerwartet beendet.";
@@ -209,27 +209,27 @@ impl Agent {
         }
     }
 
-    pub async fn dispatch(&mut self, f: &Function) -> Result<Invocation> {
+    pub async fn dispatch(&mut self, tool: &str, arguments: &str) -> Result<Invocation> {
         let (body, reply) = self.model.take().ok_or(FAILED)?;
         let name = body["tools"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|t| t["function"]["name"].as_str())
-            .find(|name| name.ends_with(&format!("__{}", f.name)))
+            .find(|name| name.ends_with(&format!("__{tool}")))
             .ok_or(INVALID)?;
         let key = id()?;
         *self.bridge.pending.lock().unwrap() = Some(key.clone());
         Self::respond(
             reply,
             json!({"role":"assistant","tool_calls":[{"id":key,"type":"function","index":0,
-            "function":{"name":name,"arguments":f.arguments}}]}),
+            "function":{"name":name,"arguments":arguments}}]}),
             "tool_calls",
         )?;
         let (call, reply) = self.next().await?;
-        let expected: Value = serde_json::from_str(&f.arguments).map_err(|_| INVALID)?;
+        let expected: Value = serde_json::from_str(arguments).map_err(|_| INVALID)?;
         if call["method"] != "tools/call"
-            || call["params"]["name"] != f.name
+            || call["params"]["name"] != tool
             || call["params"]["arguments"] != expected
         {
             return Err(INVALID.into());
@@ -278,28 +278,11 @@ struct Invocation {
 /// Goose bridge without opening the installation database or a provider.
 pub async fn check() -> Result<()> {
     use zentrale_worker::goose::TOOL_LIMIT;
-    let mut body =
-        json!({"tools":tools::declarations(true),"messages":[{"role":"user","content":"Test"}]});
-    let mut agent = Session::start(None, &body).await?;
+    let mut agent = Session::start(None, &tools::declarations(true), "Test").await?;
     for index in 0..TOOL_LIMIT {
-        let function = Function {
-            id: format!("probe-{index}"),
-            name: "humanize_text".into(),
-            arguments: json!({"texts":[format!("sample-{index}")],"network":true}).to_string(),
-        };
-        agent.dispatch(&function).await?;
-        // Cross Goose's large-result threshold on the last tool round.
-        let text = if index + 1 == TOOL_LIMIT {
-            "example ".repeat(26000)
-        } else {
-            format!("result-{index}")
-        };
-        let output = json!({"texts":[text]});
-        let expected = output.to_string();
-        agent.resume(output, function, &mut body).await?;
-        if body["messages"][2 * index + 2]["content"] != expected {
-            return Err(INVALID.into());
-        }
+        let arguments = json!({"texts":[format!("sample-{index}")],"network":true}).to_string();
+        agent.dispatch("humanize_text", &arguments).await?;
+        agent.resume().await?;
     }
     agent.finish("ok").await
 }

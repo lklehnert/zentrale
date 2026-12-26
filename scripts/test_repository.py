@@ -48,7 +48,12 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.server.release.wait(timeout=20)
             self.server.ended.set()
             return
-        if msg.get("content") == "Plain chat":
+        if msg.get("content") == "VM shell":
+            fn = dict(name="run_shell", arguments=json.dumps(dict(command="printf %s workspace-marker")))
+            delta, reason = {"tool_calls":[dict(index=0, type="function", id="shell-probe", function=fn)]}, "tool_calls"
+        elif msg.get("tool_call_id") == "shell-probe":
+            delta, reason = {"content": "Shell completed"}, "stop"
+        elif msg.get("content") == "Plain chat":
             delta, reason = {"content": "Remote answer"}, "stop"
         elif msg["role"] == "tool" and msg["tool_call_id"] == "call-1":
             query = dict(source=1, operation="propose", patch=(
@@ -150,6 +155,20 @@ LogLevel ERROR
             self.assertIsNone(daemon.poll())
             self.api("setup", username="admin", password="ci-only-test-password",
                      identity=dict(name="Fixture", email="test@example.test"))
+            self.assertEqual(self.api("webSettings")["webSettings"], {"provider": "duckduckgo", "keySet": False})
+            for provider in ("brave", "parallel", "tinfoil"):
+                with self.assertRaises(ValueError):
+                    self.api("saveWebSettings", provider=provider)
+                self.assertEqual(
+                    self.api("saveWebSettings", provider=provider, key="only-a-fixture")["saveWebSettings"],
+                    {"provider": provider, "keySet": True},
+                )
+                self.assertTrue(self.api("saveWebSettings", provider=provider)["saveWebSettings"]["keySet"])
+            with self.assertRaises(ValueError):
+                self.api("saveWebSettings", provider="searxng", endpoint="http://localhost")
+            search = self.api("saveWebSettings", provider="searxng", endpoint="https://search.example.test/search")
+            self.assertFalse(search["saveWebSettings"]["keySet"])
+            self.api("saveWebSettings", provider="duckduckgo")
             chat = self.api("createConversation", requireVpn=False)["createConversation"]["id"]
             agent = self.api("conversationKeys", id=chat)["conversationKeys"]["publicKey"]
             key = self.api("generateSSHKey", personal=True)["generateSSHKey"]
@@ -198,7 +217,14 @@ case "$SSH_ORIGINAL_COMMAND" in
 "exec /bin/sh -c "*" sh serve "*" gpu")
   echo $$ > {marker}
   test ! -f {root}/offline || exit 1
+  export ZENTRALE_SANDBOX=microvm
   exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
+"exec /bin/sh -c "*" sh usage "*" cpu")
+  test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
+  printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
+"exec /bin/sh -c "*" sh clear "*" cpu")
+  : > {root}/cleared
+  printf '%s\n' '{{"bytes":0,"exists":false}}' ;;
 *) exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
 esac
 """)
@@ -239,6 +265,12 @@ esac
                     break
                 time.sleep(.1)
             self.assertEqual(len(model.requests), 3)
+            tracked, = self.api("agentWorkspaces")["agentWorkspaces"]
+            self.assertEqual(tracked["chat"], chat)
+            self.assertEqual(tracked["machine"], "Worker")
+            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
+            self.assertFalse(self.api("clearWorkspace", id=tracked["id"])["clearWorkspace"]["exists"])
+            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 0)
             self.assertTrue(marker.exists())
             def profiles():
                 return list(Path("/dev/shm").glob("zentrale-goose-" + marker.read_text().strip() + "-*"))
@@ -294,7 +326,11 @@ esac
             self.api("resumeInputs", agentId=plain)
             wait_state("idle")
             self.assertEqual(len(model.requests), 4)
-            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file"])
+            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
+            self.api("submitInput", id="shell", agentId=plain, mode="steer", text="VM shell")
+            wait_state("idle")
+            output = json.loads(model.requests[-1]["messages"][-1]["content"])
+            self.assertEqual(output, {"output": "workspace-marker", "exitCode": 0, "truncated": False})
             # Disconnect the test worker while the provider is deliberately
             # silent. A pidfd targets only our own live fixture process.
             self.api("submitInput", id="interrupt", agentId=plain, mode="steer", text="Worker interrupted")

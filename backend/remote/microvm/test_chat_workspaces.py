@@ -1,0 +1,71 @@
+"""Check workspace ownership, persistence across leases and idle cleanup."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import chat
+
+
+class ChatWorkspaces(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.scope = "a" * 64
+        environment = patch.dict(os.environ, {"ZENTRALE_LOCAL_VM_ROOT": str(self.root)})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_workspace_lease_drops_vm_scratch_and_retains_files(self):
+        workspaces, scratch = [], []
+
+        def stage(_state, execution, _configuration, _kernel):
+            work = Path(execution["workspace"])
+            temporary = Path(execution["temporaryDirectory"])
+            workspaces.append(work)
+            scratch.append(temporary)
+            self.assertFalse((temporary / "scratch").exists())
+            (temporary / "scratch").touch()
+            if len(workspaces) == 1:
+                (work / "notes.txt").write_text("survives")
+            else:
+                self.assertEqual((work / "notes.txt").read_text(), "survives")
+            return work
+
+        mocks = (
+            patch("chat.os.nice", return_value=10),
+            patch("chat.configuration", return_value={}),
+            patch("chat.runner.prerequisites"),
+            patch("chat.runner.resolve_gpu_configuration", side_effect=lambda config: config),
+            patch("chat.runner.stage", side_effect=stage),
+            patch("chat.runner.run_invocation", return_value=0),
+            patch("chat.runner.stop_session"),
+        )
+        with contextlib.ExitStack() as stack:
+            for mock in mocks:
+                stack.enter_context(mock)
+            for _ in range(2):
+                with patch.dict(os.environ):
+                    self.assertEqual(chat.serve("serve", self.scope, "cpu"), 0)
+        self.assertEqual(workspaces[0], workspaces[1])
+        self.assertNotEqual(scratch[0], scratch[1])
+        self.assertTrue(all(not path.exists() for path in scratch))
+        self.assertGreater(self.storage("usage")["bytes"], 0)
+        with socket.socket(socket.AF_UNIX) as lease:
+            lease.bind(f"\0zentrale-{os.getuid()}-{self.scope}")
+            with self.assertRaises(OSError):
+                self.storage("clear")
+            self.assertTrue(workspaces[0].is_dir())
+        self.assertEqual(self.storage("clear"), {"bytes": 0, "exists": False})
+        self.assertFalse(workspaces[0].exists())
+
+    def storage(self, action):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(chat.serve(action, self.scope, "cpu"), 0)
+        return json.loads(output.getvalue())

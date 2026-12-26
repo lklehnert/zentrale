@@ -53,7 +53,8 @@ impl Access {
                     Network::read(&agent, "requireVpn")? == network && agent["modelId"] == model
                 }
                 None => {
-                    (network == Network::Tor || network == Network::Vpn && app.turns.vpn.is_some())
+                    (network == Network::Tor
+                        || network == Network::Vpn && app.turns.routes.vpn.is_some())
                         && models::selected(&state.db, models::PRIVATE)?["modelId"] == model
                 }
             };
@@ -159,7 +160,7 @@ pub async fn connect(
             } else if chat.network == Network::Tor && !tor::Tor::supports(&access.endpoint) {
                 (4403, "tor")
             } else if chat.network == Network::Vpn
-                && (app.turns.vpn.is_none() || !vpn::available(chat.private).await)
+                && (app.turns.routes.vpn.is_none() || !vpn::available(chat.private).await)
             {
                 (4403, "vpn")
             } else {

@@ -57,7 +57,7 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
             .config
             .provider(text(&req.variables, "providerId"))?
     };
-    let raw = fetch(&endpoint, app.turns.vpn.as_ref()).await?;
+    let raw = fetch(&endpoint, app.turns.routes.vpn.as_ref()).await?;
     let app = app.clone();
     blocking(move || {
         let kind = endpoint.kind();

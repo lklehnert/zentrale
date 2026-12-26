@@ -18,6 +18,7 @@ const TRUST: &str =
     "SSH-Hostschlüssel fehlt. Bitte unter SSH-Schlüssel den Host prüfen und hinzufügen.";
 const LIMIT: &str = "Das Repository ist zu groß.";
 pub const MAX_PACK: usize = 64 * 1024 * 1024;
+pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Host {
@@ -270,7 +271,7 @@ impl Drop for Group {
 }
 
 pub async fn run(cmd: Command, input: &[u8], limit: usize, why: &'static str) -> Result<Vec<u8>> {
-    run_with_timeout(cmd, input, limit, why, Duration::from_secs(60)).await
+    run_with_timeout(cmd, input, limit, why, COMMAND_TIMEOUT).await
 }
 
 pub(super) async fn run_with_timeout(

@@ -1,5 +1,6 @@
 mod overview;
 mod search;
+mod storage;
 pub(super) use overview::open as overview;
 mod shares;
 pub(super) use shares::shares;
@@ -134,6 +135,9 @@ impl Workspace {
                 (tr("Verbindungen"), Glyph::GitFork, Self::identity),
                 (tr("Maschinen und Pools"), Glyph::Server, |w| {
                     w.machines(true)
+                }),
+                (tr("Arbeitsverzeichnisse"), Glyph::Folder, |_| {
+                    storage::open()
                 }),
                 (tr("SSH-Schlüssel"), Glyph::Key, |_| {
                     keys::open(true, false)
@@ -408,7 +412,7 @@ pub(super) fn web_search() {
             "saveWebSettings",
             json!({}),
         )
-        .search_service(&data["webSettings"], false)
+        .search_service(&data["webSettings"])
         .save()
     })
 }

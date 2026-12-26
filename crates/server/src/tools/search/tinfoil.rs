@@ -1,0 +1,30 @@
+//! Tinfoil web search uses the attested SDK transport and structured MCP output.
+use crate::sdk;
+use serde_json::{Value, json};
+use std::io::{Error, Result};
+use tokio::io::AsyncReadExt;
+
+fn invalid() -> Error {
+    Error::other("verified search failed")
+}
+
+pub(super) async fn call(key: &str, query: &str) -> Result<Value> {
+    let request = json!({"name":"search","arguments":{"query":query,"max_results":8,"max_content_chars":600}});
+    let mut child = sdk::start("tinfoil-web", key, &request).await?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or_else(invalid)?
+        .take(1_048_577)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() > 1_048_576 || !child.wait().await?.success() {
+        return Err(invalid());
+    }
+    let mut reply: Value = serde_json::from_slice(&bytes)?;
+    if reply["status"] != 200 {
+        return Err(invalid());
+    }
+    Ok(reply["result"].take())
+}

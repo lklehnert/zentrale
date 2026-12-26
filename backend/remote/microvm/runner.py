@@ -904,7 +904,10 @@ def virtme_arguments(runtime, kernel, invocation, request):
         )
     if request.get("buildImage"):
         arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
-    if not request.get("chatImage") and (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
+    if request.get("chatImage"):
+        if request.get("network"):
+            arguments.extend(["--net", "user"])
+    elif (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
         arguments.extend(["--net", "user"])
     # Order 2 covers 16 KiB blocks, including fragmented free memory that
     # Linux's default 2 MiB reporting granularity can leave resident in QEMU.
@@ -927,9 +930,9 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("chatImage"):
+    if request.get("chatImage") and not request.get("network"):
         arguments.extend(["-nic", "none"])
-    elif request.get("editorPort"):
+    elif not request.get("chatImage") and request.get("editorPort"):
         # Only loopback is reachable on the SSH host. The guest relay also
         # authenticates every stream before exposing its private VS Code socket.
         arguments.extend(
@@ -1513,7 +1516,7 @@ def supervise_invocations(control):
             pass  # A late writer may still be finishing. Try again next pass.
 
 
-def supervise(runtime, kernel, control, gpu_leases=()):
+def supervise(runtime, kernel, control, leases=()):
     """Own QEMU independently of individual SSH tool sessions."""
     os.setsid()
     null = os.open("/dev/null", os.O_RDONLY)
@@ -1527,7 +1530,7 @@ def supervise(runtime, kernel, control, gpu_leases=()):
     # parent's flock. Otherwise the next action would wait on our own lock.
     for entry in Path("/proc/self/fd").iterdir():
         descriptor = int(entry.name)
-        if descriptor > 2 and descriptor not in gpu_leases:
+        if descriptor > 2 and descriptor not in leases:
             try:
                 os.close(descriptor)
             except OSError:
@@ -1600,7 +1603,7 @@ def supervise(runtime, kernel, control, gpu_leases=()):
             terminate_vm(child, control)
         if memory is not None:
             memory.close()
-        for descriptor in gpu_leases:
+        for descriptor in leases:
             os.close(descriptor)
         (control / "stopped").touch()
 
@@ -1932,7 +1935,7 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         uid=os.getuid(),
         gid=os.getgid(),
         chatImage=bool(configuration.get("buildImage")),
-        network=not configuration.get("buildImage"),
+        network=not configuration.get("buildImage") or configuration.get("chatNetwork", False),
         editorPort=None if configuration.get("buildImage") else editor_port,
         controlProtocol=CONTROL_PROTOCOL,
         vcpus=vcpus,
@@ -1986,7 +1989,12 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         # No parent-death guard here: this owner spans multiple SSH sessions.
         # Its own QEMU children are guarded against supervisor death.
         try:
-            supervise(runtime, kernel, control, gpu_leases)
+            # Keep the chat lock while QEMU can still touch its workspace,
+            # even if the SSH process has already ended.
+            leases = list(gpu_leases)
+            if "chatLeaseFD" in configuration:
+                leases.append(configuration["chatLeaseFD"])
+            supervise(runtime, kernel, control, leases)
         finally:
             for descriptor in gpu_leases:
                 try:
