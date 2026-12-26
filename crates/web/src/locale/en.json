@@ -1387,5 +1387,10 @@
   "Entfernt die Adresse und den von Zentrale registrierten Zugriff.": "Remove the address and the access Zentrale registered.",
   "Zentrale hinterlegt den SSH-Schlüssel des Chats beim ausgewählten Repository.": "Zentrale registers the chat’s SSH key at the selected repository.",
   "Wähle ein Repository, dessen SSH-Zugriff du verwalten kannst.": "Choose a repository whose SSH access you can manage.",
-  "Kompatiblen SSH-Schlüssel verwenden": "Use a compatible SSH key"
+  "Kompatiblen SSH-Schlüssel verwenden": "Use a compatible SSH key",
+  "Der Humanizer sendet freigegebene Textstellen an den gewählten Anbieter.": "The humanizer sends approved passages to the selected provider.",
+  "Smaug-Endpunkt": "Smaug endpoint",
+  "HTTPS-Adresse des Smaug-Endpunkts": "HTTPS address of the Smaug endpoint",
+  "Eine leere Adresse schaltet den Smaug-Endpunkt aus.": "Clear the address to disable the Smaug endpoint.",
+  "Das Arbeitsverzeichnis bleibt auf der jeweiligen Maschine.": "Each machine retains its own copy of the workspace."
 }

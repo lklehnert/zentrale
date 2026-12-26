@@ -41,10 +41,9 @@ Use a private machine for snapshots with real credentials.
 Administrators can use **Server einrichten** on the empty chat screen.
 To supply the connection from the environment, set `ZENTRALE_CHAT_URL`, `ZENTRALE_MODEL`, and optionally
 `ZENTRALE_MODELS` and `ZENTRALE_API_KEY_FILE` before running the script.
-With no explicit endpoint, a legacy snapshot can supply one global OpenRouter
-connection at the official endpoint. Only its released chat models are
-mapped in the disposable copy. If the default belongs to another provider,
-choose a model before sending. A real request can incur costs. Connection changes in the development container are discarded on exit.
+With no explicit endpoint, the server reconnects supported legacy API
+providers using the releases in the snapshot. Real model requests can incur
+costs. Connection changes in the development container are discarded on exit.
 
 Press **Ctrl+C** to discard all changes. The script removes its container,
 images and private build storage on normal exit, errors, INT, TERM and HUP.

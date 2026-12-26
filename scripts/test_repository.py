@@ -201,6 +201,15 @@ LogLevel ERROR
             self.assertFalse(search["saveWebSettings"]["keySet"])
             self.api("saveWebSettings", provider="duckduckgo")
             with self.assertRaises(ValueError):
+                self.api("saveSmaugSettings", url="http://fixture.invalid/rewrite", auth="none")
+            with self.assertRaises(ValueError):
+                self.api("saveSmaugSettings", url="https://fixture.invalid/rewrite", auth="modal", key="fake-id")
+            self.assertTrue(self.api("saveSmaugSettings", url="https://fixture.invalid",
+                                    auth="modal", key="synthetic-smaug-key", secret="synthetic-smaug-secret")
+                            ["saveSmaugSettings"]["active"])
+            self.assertNotIn("synthetic-smaug", json.dumps(self.api("smaugSettings")))
+            self.assertFalse(self.api("saveSmaugSettings", url="")["saveSmaugSettings"]["active"])
+            with self.assertRaises(ValueError):
                 self.api("configureGitConnection", input=dict(
                     name="Untrusted", kind="gitlab", baseUrl="https://git.example.test",
                     token="synthetic-git-token",

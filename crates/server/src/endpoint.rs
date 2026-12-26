@@ -5,6 +5,7 @@ use super::*;
 use zentrale_engine::provider::{self, Transport};
 use zeroize::Zeroize;
 
+mod legacy;
 pub mod personal;
 
 const NAME: &str = "native/active-endpoint/v1";
@@ -14,10 +15,7 @@ fn primary() -> String {
     PRIMARY.into()
 }
 pub fn managed(provider: &str) -> bool {
-    provider == PRIMARY
-        || provider
-            .strip_prefix("native-")
-            .is_some_and(|s| s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+    config::valid_id(provider)
 }
 const INVALID: &str = "Bitte Chat-Completions-Adresse, Modell-ID und Zugangsdaten prüfen.";
 
@@ -40,16 +38,30 @@ impl Drop for Endpoint {
 
 // Keep credentials off argv and ignore curlrc, ambient proxies and redirects.
 pub fn curl(header: Option<(&str, &str)>) -> std::io::Result<tokio::process::Command> {
+    curl_headers(header.as_slice())
+}
+
+pub fn curl_headers(headers: &[(&str, &str)]) -> std::io::Result<tokio::process::Command> {
     use std::{io::Write, process::Stdio};
     let mut cmd = tokio::process::Command::new("curl");
     cmd.arg("-q").stderr(Stdio::null());
-    if let Some((name, value)) = header {
-        // Keep the entire header within PIPE_BUF before the child starts.
-        if name.len() + value.len() + 3 > 4096 || value.chars().any(char::is_control) {
+    if !headers.is_empty() {
+        // Keep all headers within PIPE_BUF before the child starts.
+        if headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 3)
+            .sum::<usize>()
+            > 4096
+            || headers
+                .iter()
+                .any(|(_, value)| value.chars().any(char::is_control))
+        {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
         let (reader, mut writer) = std::io::pipe()?;
-        writeln!(writer, "{name}: {value}")?;
+        for (name, value) in headers {
+            writeln!(writer, "{name}: {value}")?;
+        }
         cmd.stderr(Stdio::from(reader))
             .args(["--header", "@/proc/self/fd/2"]);
     }
@@ -163,6 +175,9 @@ impl ConnectionConfig {
             if endpoint.provider != PRIMARY || !endpoint.valid() {
                 return Err("invalid saved model endpoint".into());
             }
+        }
+        if !locked {
+            legacy::activate(store)?;
         }
         let mut endpoints = std::collections::BTreeMap::new();
         endpoints.insert(primary(), Arc::new(endpoint));

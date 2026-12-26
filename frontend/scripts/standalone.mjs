@@ -431,10 +431,11 @@ try {
   const placement = async (id) =>
     (await api("placement", { id })).targets.map((t) => t.id);
   expect(await placement(id)).toEqual(["personal", "shared"]);
-  await api("setConversationTarget", { id, target: "machine:personal" });
-  expect((await api("placement", { id })).agent.preferredTarget).toBe(
-    "machine:personal",
-  );
+  expect(
+    (
+      await call("setConversationTarget", { id, target: "machine:personal" })
+    ).ok(),
+  ).toBe(false); // The imported placeholder has neither SSH access nor a VM worker.
   expect(
     (await call("setConversationTarget", { id, target: "machine:jump" })).ok(),
   ).toBe(false);

@@ -439,7 +439,7 @@ pub fn write(
                             &mut a,
                             args["target"].as_str().ok_or("Unbekanntes Ziel")?,
                         )?;
-                        let remote = !get("target").is_empty() && args["remoteGoose"] == true;
+                        let remote = !get("target").is_empty();
                         if remote
                             && Network::read(&a, "requireVpn")? == Network::Vpn
                             && runner.routes.vpn.is_none()
@@ -447,8 +447,13 @@ pub fn write(
                             return Err(workspace::VPN_REMOTE.into());
                         }
                         a["remoteGoose"] = remote.into();
-                        if remote {
-                            workspace::Grant::resolve(db, &a)?;
+                        if remote
+                            && !workspace::Grant::resolve(db, &a)?
+                                .is_some_and(|grant| grant.guest())
+                        {
+                            return Err(
+                                "Diese Maschine kann keine MicroVM für den Chat ausführen.".into(),
+                            );
                         }
                     } else {
                         if args["remove"] != true {

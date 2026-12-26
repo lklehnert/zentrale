@@ -48,7 +48,8 @@ pub fn install(
         let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"authMode":"api",
             "defaultModel":runner.model,"nativeEndpoint":runner.destination()});
         tx.execute(
-            "INSERT INTO model_catalog(kind,id,data) VALUES('provider',?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",
+            "INSERT INTO model_catalog(kind,id,data) VALUES('provider',?,?)
+             ON CONFLICT(kind,id) DO UPDATE SET data=json_patch(json_remove(model_catalog.data,'$.inactive'),excluded.data)",
             params![provider_id, provider],
         )?;
         publish_catalog(tx, runner, None)?;
@@ -92,8 +93,8 @@ pub use discovery::{metadata, refresh};
 
 pub fn providers(db: &Connection) -> Result<Vec<Value>> {
     rows(db,"SELECT json_object('id',id,'kind',data->>'kind','name',data->>'name','personal',json('false'))
-        FROM model_catalog WHERE kind='provider' AND (id='native' OR id GLOB 'native-*')
-         AND data->>'nativeEndpoint' IS NOT NULL AND data->>'inactive' IS NOT 1 ORDER BY id!='native',data->>'name',id",[])
+        FROM model_catalog WHERE kind='provider' AND data->>'nativeEndpoint' IS NOT NULL
+         AND data->>'inactive' IS NOT 1 ORDER BY id!='native',data->>'name',id",[])
 }
 
 pub fn catalog(db: &Connection, args: &Value) -> Result<Vec<Value>> {
@@ -392,10 +393,6 @@ pub fn assign(db: &Connection, a: &mut Value, choice: &Value, review: bool) -> R
         return Ok(());
     }
     let (address, model) = binding(db, choice)?;
-    if Network::read(a, "requireVpn")? == Network::Vpn && choice["providerId"] != endpoint::PRIMARY
-    {
-        return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
-    }
     let config = policy(db)?;
     let initial = config["presets"]
         .as_array()
@@ -448,6 +445,12 @@ pub fn defaults(db: &Connection, user: &str, agent: &mut Value, explicit: &Value
                     Err(other) => return Err(other),
                 }
             }
+        }
+        if role == "main"
+            && text(agent, "modelId").is_empty()
+            && let Some(model) = released(db)?.first()
+        {
+            assign(db, agent, model, false)?;
         }
     }
     Ok(())

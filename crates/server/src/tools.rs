@@ -7,6 +7,7 @@ use zentrale_engine::{
     stream::Function,
 };
 
+pub mod batch_rewrite;
 mod delivery;
 pub mod search;
 pub mod shell;
@@ -233,6 +234,7 @@ impl Activity {
 
 #[derive(PartialEq)]
 pub struct Grant {
+    pub batch: Option<batch_rewrite::Target>,
     pub provider: String,
     pub destination: String,
     pub review_provider: String,
@@ -258,8 +260,9 @@ impl Activity {
 /// A chat transcript, tool result, imported goal or queued input cannot
 /// authorize a new transfer. Read the owner's active receipts newest first.
 pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
+    let batch = batch_rewrite::target(db)?;
     let choice = models::selected(db, models::HUMANIZER)?;
-    if !choice["modelId"].is_string() {
+    if batch.is_none() && !choice["modelId"].is_string() {
         return Ok(None);
     }
     let mut q = db.prepare(
@@ -279,14 +282,8 @@ pub fn permitted(db: &Connection, a: &Value) -> Result<Option<Arc<Grant>>> {
                     .unwrap_or(&a["nativeEndpoint"])
                     .clone();
                 models::available(db, &review)?;
-                if Network::read(a, "requireVpn")? == Network::Vpn
-                    && [&choice, &review]
-                        .iter()
-                        .any(|m| m["providerId"] != endpoint::PRIMARY)
-                {
-                    return Err("Dieser Anbieter hat keine konfigurierte VPN-Route.".into());
-                }
                 return Ok(Some(Arc::new(Grant {
+                    batch,
                     provider: text(&choice, "providerId").into(),
                     destination: text(&choice, "nativeEndpoint").into(),
                     review_provider: text(&review, "providerId").into(),

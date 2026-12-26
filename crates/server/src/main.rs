@@ -360,6 +360,17 @@ async fn api(
                 };
                 return Ok((json!({req.query:data}),None))
             }
+            if matches!(req.query.as_str(),"smaugSettings"|"saveSmaugSettings") {
+                chat::admin(&user)?;
+                let answer = if req.query=="saveSmaugSettings" {
+                    let answer = tools::batch_rewrite::configure(&mut store, &req.variables)?;
+                    app.permissions.send_replace(());
+                    answer
+                } else {
+                    tools::batch_rewrite::display(&store.db)?
+                };
+                return Ok((json!({req.query:answer}),None));
+            }
             if req.query=="gitConnections" {
                 let rows=git_providers::list(&store.db,&user,req.variables["global"].as_bool())?;
                 return Ok((json!({"gitConnections":rows}),None));

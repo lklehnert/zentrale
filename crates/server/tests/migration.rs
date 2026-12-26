@@ -1,6 +1,8 @@
 //! Exercise the offline CLI against the frozen schema, without a running server.
 use rusqlite::Connection;
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::Command};
+use std::{
+    fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::Command, thread, time::Duration,
+};
 
 struct Trial(PathBuf);
 
@@ -108,4 +110,57 @@ fn refuse_unmapped_tables_and_missing_credentials_before_publication() {
             assert!(!trial.0.join(path).exists());
         }
     }
+}
+
+#[test]
+fn first_start_activates_released_legacy_api_connections() {
+    let trial = Trial::new();
+    let db = trial.source();
+    db.execute_batch(
+        r#"INSERT INTO resources(kind,id,data) VALUES
+         ('provider','released',json_object('id','released','name','Fixture','kind','redpill',
+             'authMode','api','catalogStatus','ready','baseUrl','https://api.redpill.ai/v1',
+             'connected',json('false'),'credential','fixture-key')),
+         ('provider','revoked',json_object('id','revoked','name','Disabled','kind','openrouter',
+             'authMode','browser','catalogStatus','disconnected','baseUrl','https://openrouter.ai/api/v1',
+             'credential','revoked-key'));
+         INSERT INTO settings VALUES ('model_presets:chat','{
+           "configured":true,"presets":[
+             {"providerId":"released","modelId":"fixture-model"},
+             {"providerId":"revoked","modelId":"fixture-model"}
+           ],"defaults":{"main":{"providerId":"released","modelId":"fixture-model"}}
+         }');"#,
+    )
+    .unwrap();
+    drop(db);
+    trial.run(true);
+    fs::create_dir_all(trial.0.join("frontend/dist/app")).unwrap();
+    fs::write(trial.0.join("frontend/dist/app/index.html"), "").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_zentrale"))
+        .env_clear()
+        .current_dir(&trial.0)
+        .args(["-db", "new.sqlite", "-addr", "127.0.0.1:0"])
+        .spawn()
+        .unwrap();
+    let copied = Connection::open(trial.0.join("new.sqlite")).unwrap();
+    let read = || -> rusqlite::Result<(i64, bool, bool)> {
+        copied.query_row(
+            "SELECT (SELECT count(*) FROM credential_records WHERE name GLOB 'native/additional/*'),
+                    EXISTS(SELECT 1 FROM model_catalog WHERE id='released'
+                       AND data->>'nativeEndpoint' IS NOT NULL AND data->>'credential' IS NULL),
+                    EXISTS(SELECT 1 FROM model_catalog WHERE id='revoked'
+                       AND data->>'nativeEndpoint' IS NULL)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    };
+    for _ in 0..100 {
+        if matches!(read(), Ok((1, true, true))) || child.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert_eq!(read().unwrap(), (1, true, true));
 }

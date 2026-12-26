@@ -74,6 +74,11 @@ Project membership is converted to conversation grants on import. Disabled
 or obsolete settings remain in an inactive import archive. Where old model
 policies differ and shared directories exist, migration keeps their common
 allowlist. Review those releases before using an imported configuration.
+Released global connections at the official OpenAI, OpenRouter, RedPill,
+NEAR AI and Privatemode API endpoints become available on first start.
+The server moves their credentials into encrypted records. OAuth sessions
+and hosted function credentials are kept for reference. Configure a new
+connection for those services where needed.
 
 An imported transcript stays on its original conversation. Its owner can
 continue an unarchived chat by choosing a released model and creating a
@@ -108,9 +113,10 @@ saved. Administrators can add servers under **Globale Anbieter**. Each
 server has a separate catalog, even when model IDs match. Refresh reads
 the provider's models endpoint with the server credential. Manual model
 entries remain available. Administrators can edit context limits and prices.
-Setting `ZENTRALE_CHAT_URL`, `ZENTRALE_VPN_DNS` or `ZENTRALE_VPN_IP`
-locks the configuration to the primary server. Additional catalogs stay on
-disk. VPN requests require that primary endpoint.
+Setting `ZENTRALE_CHAT_URL` locks model configuration to the primary server.
+Additional catalogs stay on disk. A configured `ZENTRALE_VPN_DNS` allows
+VPN requests to each enabled endpoint. The older single-address VPN setting
+applies to the primary server.
 
 A personal key takes precedence for regular calls, side questions and
 reviews for that account and destination. Private sessions and catalog
@@ -155,7 +161,7 @@ and `ZENTRALE_NODE` to the absolute path of Node 26.
 
 Use `/usage` for conversation totals. Administrators can filter the usage
 report by account and date in UTC. The server counts completed regular model
-requests, including successful tool calls and each Humanizer passage. It
+requests, including successful tool calls and Humanizer requests. It
 keeps counters, elapsed time including retries, reasoning level and attribution.
 It records no request or reply text in the ledger.
 Deleting a conversation removes its link to these totals. Private and side
@@ -170,7 +176,8 @@ such as `{"model-id":{"input":1.0,"output":2.0,"cached":0.5}}` in USD per
 million tokens. The cached price defaults to the input price. A cost limit
 requires known rates. Missing monthly usage blocks further limited requests.
 Private and side sessions remain unavailable to accounts with monthly limits
-because these sessions have no persistent usage ledger.
+because these sessions have no persistent usage ledger. Smaug batch endpoints
+require an account without monthly limits because their replies lack usage counters.
 
 ## Goose
 
@@ -221,12 +228,13 @@ byte count. Regular chats commit both the activity and the download before
 the next model request. Private chats send both directly to the tab.
 Side questions have no tools.
 
-Administrators can select a released Chat Completions model for the Humanizer
-in Settings. Only an explicit instruction in the owner's active input enables
-`humanize_text` in a regular chat. The reviewer checks the active instruction and passage counts and sizes.
-Only an explicit ALLOW sends the supplied passages to the rewrite model. Its requests inherit the conversation's network route.
-Activities contain a passage count. No model is selected by default.
-This integration does not deploy a GPU or invoke a hosted Modal function.
+Administrators can connect a [Smaug HTTP service](../deploy/humanizer/README.md)
+under **Model providers → Smaug endpoint** or select a released Chat Completions
+model as the fallback. An explicit instruction in the owner's active input
+enables `humanize_text` in a regular chat. The reviewer sees the instruction
+and passage counts and sizes. An ALLOW sends the supplied passages to the
+selected endpoint through the conversation's network route. The activity
+records a passage count.
 
 ## Temporary conversations and network routes
 

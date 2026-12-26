@@ -6,7 +6,8 @@ use zentrale_engine::usage::{REPORT, SUMMARY};
 pub fn counters(provider: &str, model: &Value, purpose: &str, reply: &Value) -> Value {
     let mut entry = chat::project(
         reply,
-        "inputTokens outputTokens cachedTokens cacheReadKnown cacheWriteKnown cacheWriteTokens cacheWriteLongTokens",
+        "inputTokens outputTokens cachedTokens cacheReadKnown cacheWriteKnown cacheWriteTokens
+         cacheWriteLongTokens durationMillis attemptCount",
     );
     entry["tokensKnown"] = reply["usageKnown"].clone();
     entry["providerId"] = provider.into();

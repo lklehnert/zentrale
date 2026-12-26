@@ -97,14 +97,69 @@ pub(super) fn private_settings() {
 }
 
 pub(super) fn humanizer() {
-    service_model(
-        "humanizerSettings",
-        "setHumanizer",
-        "Humanizer",
-        tr(
-            "Der Humanizer sendet ausdrücklich freigegebene Textstellen an den gewählten Anbieter. Dabei können Kosten entstehen.",
-        ),
-    )
+    load("humanizerSettings", json!({}), move |data| {
+        let form = Form::new("Humanizer", tr("Speichern"), "setHumanizer", json!({}))
+            .note(tr(
+                "Der Humanizer sendet freigegebene Textstellen an den gewählten Anbieter.",
+            ))
+            .secondary(tr("Smaug-Endpunkt"), smaug);
+        select_released(form, &data, Some((tr("Ausgeschaltet"), json!({})))).save();
+    });
+}
+
+fn smaug() {
+    load("smaugSettings", json!({}), |data| {
+        let saved = &data["smaugSettings"];
+        let form = Form::new("Smaug", tr("Speichern"), "saveSmaugSettings", json!({}))
+            .field(
+                "url",
+                tr("HTTPS-Adresse des Smaug-Endpunkts"),
+                "blank",
+                text(saved, "url"),
+            )
+            .select(
+                "auth",
+                tr("Anmeldung"),
+                settings::pick(&[
+                    (tr("Ohne Anmeldung"), "none"),
+                    ("Bearer", "bearer"),
+                    ("Modal Proxy Token", "modal"),
+                ]),
+                if saved["active"] == true {
+                    &saved["auth"]
+                } else {
+                    &Value::Null
+                },
+            )
+            .field("key", "Token", "password?", "")
+            .field("secret", "Modal Proxy Secret", "password?", "")
+            .note(tr("Eine leere Adresse schaltet den Smaug-Endpunkt aus."));
+        let mode: web_sys::HtmlSelectElement = form.control("auth");
+        let key: web_sys::HtmlInputElement = form.control("key");
+        let secret: web_sys::HtmlInputElement = form.control("secret");
+        let toggle = move |mode: &web_sys::HtmlSelectElement| {
+            for (field, show) in [
+                (&key, mode.selected_index() != 0),
+                (&secret, mode.selected_index() == 2),
+            ] {
+                field
+                    .parent_element()
+                    .unwrap()
+                    .dyn_into::<web_sys::HtmlElement>()
+                    .unwrap()
+                    .set_hidden(!show);
+                if !show {
+                    field.set_value("");
+                }
+            }
+        };
+        toggle(&mode);
+        let change = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
+            toggle(&event.target().unwrap().unchecked_into());
+        });
+        mode.set_onchange(Some(change.into_js_value().unchecked_ref()));
+        form.save();
+    });
 }
 
 fn service_model(

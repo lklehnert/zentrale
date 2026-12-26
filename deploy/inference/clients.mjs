@@ -1,7 +1,7 @@
-// Reviewed gateway-stable-2026-12-19. Never obtain a replacement pin from
-// the same server as the attestation at runtime.
+// Signed Stable release pin:
+// https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-24
 const acceptedComposeHashes = [
-  "13af36ec0cfa0862bed46d765e7a0a9e2a77e18e91f084922677b250cb146641",
+  "9eb88e1681f6e177beb1fb61835f5d1bc4511970f5450798902df42082e057c6",
 ];
 
 export async function redPill(apiKey, body, preview) {

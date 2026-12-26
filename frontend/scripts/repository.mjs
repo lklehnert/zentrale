@@ -35,21 +35,14 @@ try {
   };
   await command("/machine");
   const target = page.locator('[name="target"]');
-  const remote = page.locator('[name="remoteGoose"]');
   await expect(target.locator("option:checked")).toHaveText("Pool · Pool");
-  await expect(remote).toBeChecked();
   await target.selectOption({ index: 0 });
-  await expect(remote).toBeHidden();
-  await target.selectOption({ label: "Pool · Pool" });
-  await remote.uncheck();
-  await expect(page.locator("#controls")).toContainText("Nur Git-Abfragen");
   await page.locator("#apply").click();
   await command("/machine");
-  await expect(remote).not.toBeChecked();
-  await remote.check();
-  await expect(page.locator("#controls")).toContainText("aktuelle Nachricht");
+  await expect(target.locator("option:checked")).toHaveText("Zentrale-Server");
+  await target.selectOption({ label: "Pool · Pool" });
   await page.locator("#apply").click();
-  await expect(remote).toBeHidden();
+  await expect(target).toBeHidden();
   const terminal = "/terminal/chat/" + chat;
   const rejected = await ctx.request.post(terminal, {
     headers: { Origin: "https://invalid.example" },

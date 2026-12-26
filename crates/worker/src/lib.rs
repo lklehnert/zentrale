@@ -31,7 +31,7 @@ pub fn is_tmpfs(path: &Path) -> bool {
     // SAFETY: the live descriptor and writable buffer have the required types.
     unsafe {
         libc::fstatfs(file.as_raw_fd(), buffer.as_mut_ptr()) == 0
-            && buffer.assume_init().f_type == libc::TMPFS_MAGIC
+            && i128::from(buffer.assume_init().f_type) == i128::from(libc::TMPFS_MAGIC)
     }
 }
 

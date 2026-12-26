@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build a disposable local Zentrale from an optional local SQLite snapshot."""
 import argparse
-import json
 import os
 import re
 import resource
@@ -54,58 +53,16 @@ def seed(path):
         return ("zentrale.sqlite" if native else "seed.sqlite"), key + db.serialize()
 
 
-def model_config(filename, payload):
-    """Bind the disposable copy to one released, global Chat Completions provider."""
+def model_config():
+    """Optionally override the model backend for a disposable run."""
     endpoint = os.environ.get("ZENTRALE_CHAT_URL")
     if endpoint:
         model = os.environ.get("ZENTRALE_MODEL")
         if not model:
             raise ValueError("set ZENTRALE_MODEL alongside ZENTRALE_CHAT_URL")
         key = os.environ.get("ZENTRALE_API_KEY_FILE")
-        return endpoint, model, os.environ.get("ZENTRALE_MODELS", ""), Path(key).read_bytes() if key else b"", payload
-    offline = ("", "", "", b"", payload)
-    if filename != "seed.sqlite":
-        return offline
-    with closing(sqlite3.connect(":memory:")) as db:
-        db.deserialize(payload[32:])
-        row = db.execute("SELECT value FROM settings WHERE name='model_presets:chat'").fetchone()
-        if not row:
-            return offline
-        policy = json.loads(row[0])
-        if policy.get("configured") is not True:
-            return offline
-        choices = policy.get("presets") or []
-        allowed = {m["providerId"] for m in choices if m and m.get("modelId")}
-        providers = []
-        for pid, raw in db.execute("SELECT id,data FROM resources WHERE kind='provider'"):
-            data = json.loads(raw)
-            if (pid in allowed and not data.get("ownerId") and data.get("kind") == "openrouter"
-                    and data.get("baseUrl", "").rstrip("/") == "https://openrouter.ai/api/v1"
-                    and data.get("authMode") in ("api", "browser") and data.get("credential")):
-                providers.append((pid, data["credential"]))
-        if len(providers) != 1 or "native" in allowed:
-            return offline
-        pid, key = providers[0]
-        if not isinstance(key, str) or not re.fullmatch(r"sk-[a-zA-Z0-9._-]{8,500}", key):
-            return offline
-        models = []
-        for item in choices:
-            if item and item.get("providerId") == pid:
-                model = item["modelId"]
-                if not re.fullmatch(r"[a-zA-Z0-9._:/-]{1,256}", model):
-                    return offline
-                models.append(model)
-                item["providerId"] = "native"
-        models = list(dict.fromkeys(models))
-        # Never substitute a different provider for an unavailable default.
-        for item in (policy.get("defaults") or {}).values():
-            if item and item.get("providerId") == pid and item.get("modelId") in models:
-                item["providerId"] = "native"
-        db.execute("UPDATE settings SET value=? WHERE name='model_presets:chat'", (json.dumps(policy),))
-        db.commit()
-        return ("https://openrouter.ai/api/v1/chat/completions", models[0],
-                ",".join(models[1:]),
-                key.encode(), payload[:32] + db.serialize())
+        return endpoint, model, os.environ.get("ZENTRALE_MODELS", ""), Path(key).read_bytes() if key else b""
+    return "", "", "", b""
 
 
 def execute(cmd, data=None):
@@ -147,7 +104,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:
         filename, data = seed(args.db)
-        endpoint, model, extra, key, data = model_config(filename, data)
+        endpoint, model, extra, key = model_config()
         if len(key) > 4000:
             raise ValueError("invalid API key file size")
         options = []
@@ -173,7 +130,7 @@ def main():
         file = work / "Containerfile"
         file.write_text(recipe)
         execute(pod + ["build", "--no-cache", "--layers=false", "--force-rm",
-                       "--jobs=3", "-t", IMAGE, "-f", str(file), "."])
+                       "-t", IMAGE, "-f", str(file), "."])
         print(f"Zentrale · http://{address} · Ctrl+C to discard", flush=True)
         execute(pod + [
             "run", "--rm", "-i", "--init", "--stop-timeout=2", "--name", name, "--pull=never", "--image-volume=ignore",
