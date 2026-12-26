@@ -708,15 +708,6 @@ impl Render for Workspace {
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
         let queue = !narrow && reply.is_none() && agent.is_some_and(|a| a.status == "running");
-        let mut title = agent
-            .map(|item| item.display_name(tr))
-            .unwrap_or_else(|| tr("Unterhaltungen").into());
-        if private.is_some() {
-            title = tr("Privater Chat").into();
-        }
-        if !chat.workspace_name.is_empty() {
-            title = format!("{}  /  {title}", chat.workspace_name);
-        }
         let disconnected =
             (home || writable) && private.is_none() && self.index.start["connected"] == false;
         let empty = chat.messages.is_empty()
@@ -731,117 +722,15 @@ impl Render for Workspace {
         } else {
             24.
         };
-        let mut header = div()
-            .flex()
-            .items_center()
-            .h(px(64.))
-            .flex_shrink_0()
-            .gap_3()
-            .px_4()
-            .bg(color(SURFACE))
-            .border_b_1()
-            .border_color(color(LINE));
-        if narrow {
-            header = header.child(icon_button(Glyph::PanelLeft, cx, |this| {
-                this.menu = !this.menu
-            }));
-        }
-        let main = &chat.conversation_models["main"];
-        let (kind, model, vpn) = if let Some(p) = private {
-            (
-                p.session.provider_kind.as_str(),
-                p.session.model.as_str(),
-                true,
-            )
-        } else {
-            (
-                forms::text(main, "providerKind"),
-                forms::text(main, "modelId"),
-                agent.is_some_and(|a| a.require_vpn),
-            )
-        };
-        let (security, security_tone) = models::trust(kind);
-        let show_vpn = !narrow && writable && private.is_none() && chat.permission == "owner";
-        let caption = format!(
-            "{}{} · {}",
-            if vpn && !show_vpn { "VPN · " } else { "" },
-            security,
-            model
-        );
-        header = header.child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_base()
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .child(if home { "Zentrale".into() } else { title }),
-                )
-                .when(!model.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_xs()
-                            .text_color(color(security_tone))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(icon(Glyph::ShieldAlert, 13., security_tone))
-                            .child(div().overflow_hidden().text_ellipsis().child(caption)),
-                    )
-                }),
-        );
-        if show_vpn {
-            header = header.child(self.vpn_switch(cx));
-        }
-        if let Some(a) = agent {
-            let action = match a.status.as_str() {
-                "running" | "waiting" => Some((tr("Stoppen"), STOP)),
-                "stopped" | "error" | "interrupted" => Some((tr("Fortsetzen"), RESUME)),
-                _ => None,
-            };
-            if let Some((label, query)) = action.filter(|_| writable) {
-                let args = json!({"agentId":id});
-                header = header.child(button(label, false, cx, move |this| {
-                    this.request(query, args.clone())
-                }));
-            }
-        }
-        if let Some(p) = private {
-            if p.session.busy {
-                header = header.child(button(tr("Stoppen"), false, cx, Self::stop_private));
-            }
-            header = header
-                .child(icon_button(Glyph::Lock, cx, |this| {
-                    actions::inspect(tr("Privater Chat"), &this.private_notice());
-                }))
-                .child(button(
-                    if narrow {
-                        tr("Löschen")
-                    } else {
-                        tr("Jetzt löschen")
-                    },
-                    false,
-                    cx,
-                    Self::end_private,
-                ));
-        } else if !home {
-            header = header.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
-        }
         let mut area = div()
             .flex()
             .flex_col()
             .flex_1()
             .h_full()
             .min_w_0()
-            .when(!home || narrow, |d| d.child(header));
+            .when(!home || narrow, |d| {
+                d.child(self.chat_header(chat, narrow, writable, cx))
+            });
         if (private.is_none() && self.offline) || self.error.is_some() {
             area = area.child(div().bg(color((0xffeed9, 0x583f25))).px_5().py_3().child(
                 if self.offline && private.is_none() {
@@ -885,7 +774,7 @@ impl Render for Workspace {
         let live = self.live.visible(chat);
         if empty {
             if intro {
-                history = history.child(self.welcome(narrow, disconnected, model, cx));
+                history = history.child(self.welcome(narrow, disconnected, cx));
             } else {
                 let info = if archived {
                     tr("Diese Unterhaltung ist archiviert.")

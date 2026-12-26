@@ -721,6 +721,8 @@ try {
       uploads: true,
     });
   });
+  const desktop = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 640 });
   const regular = "Entwurf im regulären Chat";
   await draft.fill(regular);
   await page.keyboard.press("Control+k");
@@ -747,6 +749,7 @@ try {
   await draft.press("Enter");
   await expect.poll(() => ended).toBe(true);
   await expect(draft).toHaveValue(regular);
+  await page.setViewportSize(desktop);
   await draft.fill("");
   expect((await chat()).messages).toHaveLength(9);
   expect(

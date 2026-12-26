@@ -13,7 +13,7 @@ use gpui_kit::component::{
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
     Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
-    BookOpen, Link, ChevronRight, LoaderCircle
+    BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash
 ]);
 
 pub(super) fn apply_theme(cx: &mut App) {
@@ -133,14 +133,29 @@ pub(super) fn icon_button(
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
 ) -> Button {
+    header_action(true, glyph, cx, click)
+}
+
+fn header_action(
+    compact: bool,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
     let label = match glyph {
         Glyph::ArrowUp => tr("Senden"),
         Glyph::Paperclip => tr("Dateien anhängen"),
         Glyph::X => tr("Schließen"),
         Glyph::Ellipsis => tr("Aktionen"),
         Glyph::Lock => tr("Privater Chat"),
+        Glyph::Square => tr("Stoppen"),
+        Glyph::Play => tr("Fortsetzen"),
+        Glyph::Trash => tr("Jetzt löschen"),
         _ => tr("Unterhaltungen"),
     };
+    if !compact {
+        return button(label, false, cx, click);
+    }
     control(label, cx, click)
         .map(|b| {
             if glyph == Glyph::ArrowUp {
@@ -187,6 +202,139 @@ pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
 }
 
 impl Workspace {
+    fn chat_model(&self) -> (&str, &str) {
+        if let Some(p) = &self.private {
+            return (&p.session.provider_kind, &p.session.model);
+        }
+        let main = &self.chat.conversation_models["main"];
+        (
+            forms::text(main, "providerKind"),
+            forms::text(main, "modelId"),
+        )
+    }
+
+    pub(super) fn chat_header(
+        &self,
+        chat: &Conversation,
+        narrow: bool,
+        writable: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let private = self.private.as_ref();
+        let agent = chat.agent.as_ref();
+        let home = self.route == Route::Home && private.is_none();
+        let mut title = agent
+            .map(|item| item.display_name(tr))
+            .unwrap_or_else(|| tr("Unterhaltungen").into());
+        if private.is_some() {
+            title = tr("Privater Chat").into();
+        }
+        if !chat.workspace_name.is_empty() {
+            title = format!("{}  /  {title}", chat.workspace_name);
+        }
+        let (kind, model) = self.chat_model();
+        let vpn = private.is_some() || agent.is_some_and(|a| a.require_vpn);
+        let (security, security_tone) = models::trust(kind);
+        let show_vpn = writable && private.is_none() && chat.permission == "owner";
+        let caption = format!(
+            "{}{} · {}",
+            if vpn && !show_vpn { "VPN · " } else { "" },
+            security,
+            model
+        );
+        let security_line = || {
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_1()
+                .text_xs()
+                .text_color(color(security_tone))
+                .child(icon(Glyph::ShieldAlert, 13., security_tone))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(caption.clone()),
+                )
+        };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .when(narrow, |d| {
+                d.gap_1()
+                    .px_2()
+                    .h(px(48.))
+                    .child(icon_button(Glyph::PanelLeft, cx, |w| w.menu = !w.menu))
+            })
+            .when(!narrow, |d| d.gap_3().px_4().h(px(64.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .child(if home { "Zentrale".into() } else { title }),
+                    )
+                    .when(!narrow && !model.is_empty(), |d| d.child(security_line())),
+            )
+            .when(!narrow && show_vpn, |d| d.child(self.vpn_switch(cx)));
+        if let Some(p) = private {
+            if p.session.busy {
+                row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
+            }
+            row = row
+                .child(icon_button(Glyph::Lock, cx, |w| {
+                    actions::inspect(tr("Privater Chat"), &w.private_notice())
+                }))
+                .child(header_action(narrow, Glyph::Trash, cx, Self::end_private));
+        } else if !home {
+            if let Some(a) = agent.filter(|_| writable) {
+                let action = match a.status.as_str() {
+                    "running" | "waiting" => Some((Glyph::Square, STOP)),
+                    "stopped" | "error" | "interrupted" => Some((Glyph::Play, RESUME)),
+                    _ => None,
+                };
+                if let Some((glyph, query)) = action {
+                    let args = json!({"agentId":a.id});
+                    row = row.child(header_action(narrow, glyph, cx, move |w| {
+                        w.request(query, args.clone())
+                    }));
+                }
+            }
+            row = row.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(color(SURFACE))
+            .border_b_1()
+            .border_color(color(LINE))
+            .child(row)
+            .when(narrow && (!model.is_empty() || show_vpn), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_4()
+                        .pb_2()
+                        .when(!model.is_empty(), |d| d.child(security_line()))
+                        .when(show_vpn, |d| d.child(self.vpn_switch(cx))),
+                )
+            })
+    }
+
     pub(super) fn vpn_switch(&self, cx: &mut Context<Self>) -> Switch {
         let agent = self.chat.agent.as_ref();
         let label = tr("Nur mit VPN antworten");
@@ -229,10 +377,10 @@ impl Workspace {
         &self,
         narrow: bool,
         disconnected: bool,
-        model: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let home = self.route == Route::Home;
+        let (_, model) = self.chat_model();
         let heading = if disconnected {
             tr("Kein Modell verbunden")
         } else if self.private.is_some() && model.is_empty() {
