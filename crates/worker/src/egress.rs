@@ -13,7 +13,6 @@ use std::{
 #[derive(Clone, Copy)]
 pub enum Egress {
     Bridge,
-    WireGuard,
     UnixOnly,
     Offline,
     LinkInfo,
@@ -21,7 +20,7 @@ pub enum Egress {
 
 impl Egress {
     pub fn enforce(self, cmd: &mut Command) -> io::Result<()> {
-        let local = !matches!(self, Self::Bridge | Self::WireGuard);
+        let local = !matches!(self, Self::Bridge);
         let sender = if local {
             None
         } else {
@@ -126,7 +125,6 @@ impl Egress {
         }
         let device = match self {
             Self::Bridge => c"lo",
-            Self::WireGuard => c"wg0",
             _ => return false,
         };
         // SAFETY: only successful socket calls create an owned fd. ADDFD
@@ -295,14 +293,6 @@ for family in (s.AF_INET,s.AF_INET6):
         with s.socket(family,s.SOCK_STREAM) as conn:
             assert conn.getsockopt(s.SOL_SOCKET,s.SO_BINDTODEVICE,16)==b'lo\0'
             blocked(lambda:conn.setsockopt(s.SOL_SOCKET,s.SO_BINDTODEVICE,b''))
-    elif mode=='wg':
-        try:
-            conn=s.socket(family,s.SOCK_STREAM)
-        except PermissionError:
-            continue
-        with conn:
-            assert conn.getsockopt(s.SOL_SOCKET,s.SO_BINDTODEVICE,16)==b'wg0\0'
-            blocked(lambda:conn.setsockopt(s.SOL_SOCKET,s.SO_BINDTODEVICE,b'lo\0'))
     else:
         blocked(lambda:s.socket(family,s.SOCK_STREAM))
 if mode=='tor':
@@ -312,7 +302,6 @@ else:
 "#;
         for (policy, mode) in [
             (Egress::Bridge, "bridge"),
-            (Egress::WireGuard, "wg"),
             (Egress::UnixOnly, "tor"),
             (Egress::Offline, "offline"),
             (Egress::LinkInfo, "link"),

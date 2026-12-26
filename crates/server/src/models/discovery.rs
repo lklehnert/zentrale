@@ -15,9 +15,10 @@ async fn fetch(e: &endpoint::Endpoint, route: Option<&vpn::Route>) -> Result<Str
         ""
     };
     let mut command = e.request(None).map_err(|_| FAILED)?;
-    if let Some(route) = route {
-        route.bind(&mut command).map_err(|_| FAILED)?;
-    }
+    let _tunnel = route
+        .map(|route| route.bind(&mut command))
+        .transpose()
+        .map_err(|_| FAILED)?;
     let mut child = command
         .args([
             "--max-time",

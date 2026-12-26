@@ -162,7 +162,9 @@ impl ConnectionConfig {
             .prepare("SELECT name FROM credential_records WHERE name GLOB 'native/additional/*'")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
-        let locked = locked || env::var_os("ZENTRALE_VPN_IP").is_some();
+        let locked = locked
+            || env::var_os("ZENTRALE_VPN_IP").is_some()
+            || env::var_os("ZENTRALE_VPN_DNS").is_some();
         for name in names {
             let provider = &name[EXTRA.len()..];
             if !managed(provider) || provider == PRIMARY {

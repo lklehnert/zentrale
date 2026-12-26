@@ -93,7 +93,9 @@ can select a released model for the Humanizer or private chats in Settings.
 Select **Kein VPN**, **VPN** or **Tor** next to the model. The same
 control appears in the chat header. Private chats require disabled swap
 and a protected route. Select Tor before opening the private chat to use
-Tor instead of the default WireGuard route. See [network setup](docs/rust.md#temporary-conversations-and-network-routes).
+Tor instead of the default WireGuard route. Set `ZENTRALE_VPN_DNS` on
+the server to the numeric address of the DNS resolver inside the tunnel.
+See [network setup](docs/rust.md#temporary-conversations-and-network-routes).
 The local test fixture also accepts a loopback HTTP endpoint. This connection
 is ordinary provider inference. It offers no TEE assurance.
 

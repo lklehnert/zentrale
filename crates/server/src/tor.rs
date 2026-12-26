@@ -102,19 +102,8 @@ impl Tor {
 }
 
 fn proxy(cmd: &mut Command, socket: &std::path::Path) -> Result<()> {
-    zentrale_worker::egress::Egress::UnixOnly.enforce(cmd.as_std_mut())?;
     let identity = id().map_err(|_| unavailable())?;
-    cmd.args([
-        "--proxy",
-        &format!("socks5h://localhost{}", socket.display()),
-        "--proxy-user",
-        &format!("{identity}:tor"),
-        "--noproxy",
-        "",
-        "--connect-timeout",
-        "120",
-    ]);
-    Ok(())
+    crate::local_proxy(cmd, socket, &format!("{identity}:tor@"))
 }
 
 #[cfg(test)]
@@ -129,13 +118,15 @@ mod tests {
     async fn curl_passes_the_unresolved_hostname_to_the_isolated_socket() {
         let socket = PathBuf::from(format!("/tmp/zentrale-socks-{}", id().unwrap()));
         let listener = UnixListener::bind(&socket).unwrap();
-        let mut cmd = Command::new("curl");
-        cmd.env_clear().kill_on_drop(true).arg("-q").arg("--silent");
+        let mut cmd = Command::new("sh");
+        cmd.env_clear()
+            .env("NO_PROXY", "*")
+            .env("http_proxy", "http://127.0.0.1:1")
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .args(["-c", "curl -qs --max-time 5 http://model.invalid:8443/path"]);
         proxy(&mut cmd, &socket).unwrap();
-        let mut child = cmd
-            .arg("https://model.invalid:8443/chat/completions")
-            .spawn()
-            .unwrap();
+        let child = cmd.spawn().unwrap();
         let result = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
         std::fs::remove_file(socket).unwrap();
         let (mut client, _) = result.unwrap().unwrap();
@@ -156,7 +147,18 @@ mod tests {
         client.read_exact(&mut buf[..13]).await.unwrap();
         assert_eq!(&buf[..13], b"model.invalid");
         assert_eq!(client.read_u16().await.unwrap(), 8443);
-        drop(client);
-        assert!(!child.wait().await.unwrap().success());
+        client
+            .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+            .await
+            .unwrap();
+        let n = client.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET /path "));
+        client
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+        let result = child.wait_with_output().await.unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"ok");
     }
 }

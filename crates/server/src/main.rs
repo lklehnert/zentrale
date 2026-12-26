@@ -92,6 +92,31 @@ impl IntoResponse for Error {
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }
+// A command and all descendants can use the assigned local proxy, even
+// when a child invokes curl without any special command-line options.
+fn local_proxy(
+    cmd: &mut tokio::process::Command,
+    socket: &std::path::Path,
+    auth: &str,
+) -> std::io::Result<()> {
+    zentrale_worker::egress::Egress::UnixOnly.enforce(cmd.as_std_mut())?;
+    let url = format!("socks5h://{auth}localhost{}", socket.display());
+    for name in [
+        "no_proxy",
+        "NO_PROXY",
+        "http_proxy",
+        "HTTP_PROXY",
+        "https_proxy",
+        "HTTPS_PROXY",
+        "ftp_proxy",
+        "FTP_PROXY",
+    ] {
+        cmd.env_remove(name);
+    }
+    cmd.env("ALL_PROXY", &url).env("all_proxy", url);
+    Ok(())
+}
+
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut data = [0; N];
     getrandom::fill(&mut data).map_err(|_| Error::Internal)?;

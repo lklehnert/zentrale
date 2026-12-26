@@ -1,12 +1,45 @@
-//! Only explicitly protected requests use this route. The operator supplies
-//! a WireGuard device and the provider address. No resolver or direct fallback.
+//! WireGuard is scoped to the requesting chat. DNS, TCP and retries have
+//! no system resolver or direct-network fallback.
 use super::*;
 use std::net::IpAddr;
 use tokio::process::Command;
 
-pub struct Route(String);
+mod dns;
+mod proxy;
+
+#[derive(Clone)]
+pub struct Route {
+    device: &'static [u8],
+    pin: Option<(String, IpAddr)>,
+    dns: Option<SocketAddr>,
+}
+
+fn invalid() -> std::io::Error {
+    std::io::Error::other("VPN connection unavailable")
+}
+
+fn valid_ip(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast()
+}
+
 impl Route {
-    pub fn new(url: &str, address: &str) -> database::Result<Self> {
+    pub fn configured(url: &str) -> database::Result<Option<Self>> {
+        let setting = |key| match env::var(key) {
+            Ok(value) => Ok(Some(value)),
+            Err(env::VarError::NotPresent) => Ok(None),
+            Err(error) => Err(error),
+        };
+        Self::new(
+            url,
+            setting("ZENTRALE_VPN_IP")?.as_deref(),
+            setting("ZENTRALE_VPN_DNS")?.as_deref(),
+        )
+    }
+    fn new(url: &str, pin: Option<&str>, dns: Option<&str>) -> database::Result<Option<Self>> {
+        if pin.is_none() && dns.is_none() {
+            return Ok(None);
+        }
         let uri = url.parse::<Uri>()?;
         let host = uri.host().ok_or("missing VPN provider")?;
         if uri.scheme_str() != Some("https")
@@ -24,21 +57,23 @@ impl Route {
         {
             return Err("VPN requires an HTTPS provider hostname".into());
         }
-        let ip = match address.parse::<IpAddr>()? {
-            ip if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() => {
-                return Err("invalid VPN destination".into());
-            }
-            IpAddr::V6(v) => format!("[{v}]"),
-            IpAddr::V4(v) => v.to_string(),
+        let address = |s: &str| {
+            s.parse::<IpAddr>()
+                .ok()
+                .filter(|ip| valid_ip(*ip))
+                .ok_or("invalid VPN address")
         };
-        Ok(Self(format!(
-            "{host}:{}:{ip}",
-            uri.port_u16().unwrap_or(443)
-        )))
-    }
-    pub fn bind(&self, cmd: &mut Command) -> std::io::Result<()> {
-        cmd.args(["--resolve", &self.0]);
-        zentrale_worker::egress::Egress::WireGuard.enforce(cmd.as_std_mut())
+        Ok(Some(Self {
+            device: b"wg0",
+            pin: pin
+                .map(address)
+                .transpose()?
+                .map(|ip| (host.to_owned(), ip)),
+            dns: dns
+                .map(address)
+                .transpose()?
+                .map(|ip| SocketAddr::new(ip, 53)),
+        }))
     }
 }
 
@@ -74,16 +109,13 @@ mod tests {
     use super::*;
     #[test]
     fn protected_route_is_pinned_to_a_live_wireguard_device() {
-        let mut cmd = Command::new("curl");
-        Route::new("https://api.example.test:8443/chat", "2001:db8::1")
+        let url = "https://api.example.test:8443/chat";
+        let route = Route::new(url, Some("2001:db8::1"), Some("10.0.0.53"))
             .unwrap()
-            .bind(&mut cmd)
             .unwrap();
-        assert!(
-            cmd.as_std()
-                .get_args()
-                .eq(["--resolve", "api.example.test:8443:[2001:db8::1]"])
-        );
+        assert_eq!(route.device, b"wg0");
+        assert_eq!(route.dns.unwrap(), "10.0.0.53:53".parse().unwrap());
+        assert_eq!(route.pin.unwrap().0, "api.example.test");
         for url in [
             "http://api.example.test",
             "https://127.0.0.1",
@@ -91,10 +123,11 @@ mod tests {
             "https://api.example.test:65536",
             "https://[::1]",
         ] {
-            assert!(Route::new(url, "192.0.2.1").is_err())
+            assert!(Route::new(url, Some("192.0.2.1"), None).is_err())
         }
         for ip in ["127.0.0.1", "::1", "0.0.0.0", "--proxy", "bad.example"] {
-            assert!(Route::new("https://api.example.test", ip).is_err())
+            assert!(Route::new(url, Some(ip), None).is_err());
+            assert!(Route::new(url, None, Some(ip)).is_err())
         }
         let link = r#"[{"ifname":"wg0","flags":["UP"],"linkinfo":{"info_kind":"wireguard"}}]"#;
         assert!(wireguard(link.as_bytes()));

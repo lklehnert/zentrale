@@ -20,10 +20,7 @@ impl Runner {
         let config = endpoint::ConnectionConfig::load(store)?;
         let endpoint = config.current();
         let private_model = env::var("ZENTRALE_PRIVATE_MODEL").unwrap_or_default();
-        let vpn = env::var("ZENTRALE_VPN_IP")
-            .ok()
-            .map(|ip| vpn::Route::new(&endpoint.url, &ip))
-            .transpose()?;
+        let vpn = vpn::Route::configured(&endpoint.url)?;
         if vpn.is_some() && endpoint.encrypted() {
             return Err(
                 "The verified inference SDK cannot bind to the configured VPN route".into(),
@@ -735,12 +732,16 @@ async fn stream(
         return finish(request, purpose, &result, function);
     }
     let mut cmd = request.endpoint.request(personal)?;
-    match request.network {
-        Network::Direct if !request.private => (),
-        Network::Vpn => runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd)?,
-        Network::Tor if tor::Tor::supports(&request.endpoint) => runner.tor.bind(&mut cmd).await?,
+    let _tunnel = match request.network {
+        Network::Direct if !request.private => None,
+        Network::Vpn => Some(runner.vpn.as_ref().ok_or_else(bad)?.bind(&mut cmd)?),
+        Network::Tor if tor::Tor::supports(&request.endpoint) => {
+            cmd.args(["--connect-timeout", "120"]);
+            runner.tor.bind(&mut cmd).await?;
+            None
+        }
         _ => return Err(bad()),
-    }
+    };
     let mut child = cmd
         .args([
             "--no-buffer",

@@ -108,7 +108,7 @@ saved. Administrators can add servers under **Globale Anbieter**. Each
 server has a separate catalog, even when model IDs match. Refresh reads
 the provider's models endpoint with the server credential. Manual model
 entries remain available. Administrators can edit context limits and prices.
-Setting `ZENTRALE_CHAT_URL` or pinning a VPN destination with `ZENTRALE_VPN_IP`
+Setting `ZENTRALE_CHAT_URL`, `ZENTRALE_VPN_DNS` or `ZENTRALE_VPN_IP`
 locks the configuration to the primary server. Additional catalogs stay on
 disk. VPN requests require that primary endpoint.
 
@@ -243,14 +243,18 @@ for private chats.
 
 - **Kein VPN** uses the server's ordinary network and resolver.
 - **VPN** requires a preconfigured WireGuard interface named `wg0` and
-  an HTTPS hostname. Set `ZENTRALE_VPN_IP` to the provider's fixed IP.
-  The service checks the device and binds protected transfers to it.
-  The pinned IP replaces DNS lookup while TLS still checks the hostname.
-  Catalog refresh also uses this binding when configured. The container
-  includes iproute2. The operator configures the tunnel and its routes.
+  an HTTPS model endpoint. Set `ZENTRALE_VPN_DNS` to the numeric address
+  of the DNS server reachable through the tunnel. The local proxy binds
+  all DNS and TCP sockets to `wg0` before connecting. It queries A and
+  AAAA records over UDP port 53 and retries truncated replies over TCP
+  through the same device. The container includes iproute2. The operator
+  configures the tunnel and its routes. Catalog refresh uses this binding
+  when configured.
+  An optional `ZENTRALE_VPN_IP` pins only the model hostname and skips the
+  DNS query for it. With only this legacy pin, other hostnames fail closed.
 - **Tor** starts the packaged Tor client on demand with a private Unix
-  socket in `/dev/shm`. Each connection gets a fresh SOCKS identity.
-  SOCKS5h passes the model hostname to Tor for resolution. The operator
+  socket in `/dev/shm`. Each command gets a fresh SOCKS identity.
+  SOCKS5h passes destination hostnames to Tor for resolution. The operator
   can set `ZENTRALE_TOR_BINARY` for installations outside the container.
   The first connection may take longer while Tor builds its circuits.
 
@@ -258,11 +262,12 @@ Model requests, retries, side questions, reviewer and Humanizer follow
 the selected connection. Neither protected mode falls back to direct.
 Both disable Git and remote Goose. SSO uses the normal server route.
 
-Linux enforces each child process policy across fork and exec. The
-WireGuard client gets only TCP sockets already bound to `wg0`. It cannot
-change that binding. The Tor client for HTTPS can open only local Unix
-sockets. The separate Tor daemon establishes the circuits. DNS over
-ordinary UDP is blocked in both clients. Key generation runs offline.
+Both modes set `ALL_PROXY` and `all_proxy` to a local SOCKS5h Unix
+socket. A child process such as curl inherits the route for any hostname.
+Linux restricts these processes to Unix sockets across fork and exec.
+Clients that ignore the proxy cannot open direct internet or DNS sockets.
+The WireGuard proxy runs for the lifetime of the operation. The Tor
+daemon establishes its own circuits. Key generation runs offline.
 The interface check uses netlink only. If a restriction cannot be applied,
 startup or the request fails. The application does not grant arbitrary
 shell access. A new helper needs an explicit network policy before launch.
