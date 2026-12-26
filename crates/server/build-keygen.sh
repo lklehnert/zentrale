@@ -19,7 +19,7 @@ install -s -m 0755 ssh-keygen "$dest"
 install -m 0644 LICENCE "$dest.LICENCE"
 
 if [ -n "$test_dir" ]; then
-    make -j4 sshd sshd-auth sshd-session
+    make -j4 sshd sshd-auth sshd-session ssh-agent ssh-add
     install -d -m 0755 "$test_dir"
-    install -s -m 0755 ssh ssh-keygen sshd sshd-session sshd-auth "$test_dir/"
+    install -s -m 0755 ssh ssh-keygen sshd sshd-session sshd-auth ssh-agent ssh-add "$test_dir/"
 fi

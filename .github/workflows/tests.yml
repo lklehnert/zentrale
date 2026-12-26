@@ -50,6 +50,7 @@ jobs:
         run: ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen make e2e
       - name: Test SSH identities, Git snapshots, pool dispatch and reviewed pushes on loopback
         run: |
+          install -m 0755 /tmp/test-ssh/ssh-agent /tmp/test-ssh/ssh-add /usr/bin/
           useradd --create-home --shell /bin/sh fixture
           runuser -u fixture -- env ZENTRALE_TEST_BROWSER=1 ZENTRALE_GOOSE_BINARY="$ZENTRALE_GOOSE_BINARY" ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
   image:
