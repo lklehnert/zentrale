@@ -261,7 +261,7 @@ class StreamingTests(unittest.TestCase):
                     output.write(block)
                 output.close()
                 streams.MailboxStream(self.job, "stderr").close()
-                (self.job / "status").write_text("0")
+                guest.save_status(self.job, 0)
             except BaseException as error:
                 errors.append(error)
 
