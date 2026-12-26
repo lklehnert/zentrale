@@ -119,17 +119,6 @@ html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a
 
 body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }
 body.login #panel { border-radius: 22px; padding: clamp(24px, 5vw, 38px); }
-body.login #panel::before {
-  content: "Zentrale";
-  display: block;
-  background: url(./brand.svg) left center / 32px no-repeat;
-  padding-left: 40px;
-  margin-bottom: 30px;
-  line-height: 34px;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -.5px;
-}
 body.login #panel h1 { font-size: 25px; letter-spacing: -.7px; font-weight: 650; }
 body.login #apply { width: 100%; padding: 13px; font-weight: 600; border-radius: 10px; }
 body.login #controls input { padding: 12px; border-radius: 10px; }

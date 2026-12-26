@@ -606,31 +606,26 @@ impl Workspace {
             sidebar = sidebar.child(SidebarGroup::new(label).child(menu));
         }
         let account = forms::text(&self.account, "username").to_owned();
-        let brand = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .h(px(50.))
-            .mb_2()
-            .child(mark(31.))
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(gpui_kit::FontWeight::BOLD)
-                    .child("Zentrale"),
-            )
-            .when(narrow, |d| {
-                d.child(div().flex_1())
-                    .child(icon_button(Glyph::X, cx, |this| this.menu = false))
-            });
         let head = div()
             .w_full()
             .flex()
             .flex_col()
             .gap_1()
-            .child(brand)
-            .child(nav(tr("Neuer Chat"), Glyph::Plus, cx, Self::new_chat))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(nav(
+                        tr("Neuer Chat"),
+                        Glyph::Plus,
+                        cx,
+                        Self::new_chat,
+                    )))
+                    .when(narrow, |d| {
+                        d.child(icon_button(Glyph::X, cx, |this| this.menu = false))
+                    }),
+            )
             .when(self.private.is_none(), |d| {
                 d.child(nav(
                     tr("Privater Chat"),
@@ -892,6 +887,7 @@ impl Render for Workspace {
                         .formatted
                         .get_or_init(|| crate::markdown::parse(&m.content));
                     row = row.child(response::answer(
+                        &m.model_name,
                         blocks,
                         (!m.streaming).then_some(m.content.as_str()),
                     ))
@@ -937,12 +933,11 @@ impl Render for Workspace {
             history = history.child(row);
         }
         if let Some(frame) = live {
-            history = history.child(
-                div()
-                    .id("stream")
-                    .flex_shrink_0()
-                    .child(response::answer(&crate::markdown::parse(&frame.text), None)),
-            );
+            history = history.child(div().id("stream").flex_shrink_0().child(response::answer(
+                &frame.model_name,
+                &crate::markdown::parse(&frame.text),
+                None,
+            )));
         }
         let starting_vm = agent.is_some_and(|a| {
             a.status == "running" && a.error.as_deref() == Some("MicroVM wird gestartet …")
@@ -1106,7 +1101,7 @@ impl Render for Workspace {
                 _ if private.is_some_and(|p| p.session.busy)
                     || agent.is_some_and(|a| a.status == "running") =>
                 {
-                    tr("Zentrale arbeitet …")
+                    tr("Arbeitet …")
                 }
                 _ => "",
             };

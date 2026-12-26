@@ -7,7 +7,7 @@ use gpui_kit::component::{
     bubble::{Bubble, BubbleVariant},
     button::{Button, ButtonGroup},
     clipboard::Clipboard,
-    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     message::{Message as KitMessage, MessageAlignment, MessageContent, MessageFooter},
 };
 
@@ -63,13 +63,6 @@ pub(super) fn apply_theme(cx: &mut App) {
 
 pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
     Icon::new(glyph).with_size(px(size)).text_color(color(tone))
-}
-
-pub(super) fn mark(size: f32) -> Icon {
-    Icon::default()
-        .data(include_bytes!("../../brand.svg"))
-        .with_size(px(size))
-        .text_color(color(ACCENT))
 }
 
 pub(super) fn control(
@@ -362,7 +355,7 @@ impl Workspace {
                             .text_ellipsis()
                             .text_base()
                             .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child(if home { "Zentrale".into() } else { title }),
+                            .child(if home { tr("Neuer Chat").into() } else { title }),
                     )
                     .when(!narrow && !model.is_empty(), |d| d.child(security_line())),
             )
@@ -535,7 +528,6 @@ impl Workspace {
             .when(!disconnected, |d| d.justify_end())
             .header(
                 EmptyHeader::new()
-                    .media(EmptyMedia::new().child(mark(32.)))
                     .title(
                         EmptyTitle::new()
                             .text_size(px(if narrow { 26. } else { 34. }))

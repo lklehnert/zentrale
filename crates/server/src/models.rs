@@ -198,6 +198,19 @@ pub fn supported(model: &Value) -> String {
         .join(" ")
 }
 
+pub fn response_name(db: &Connection, provider: &str, model: &str) -> Result<String> {
+    Ok(db
+        .query_row(
+            "SELECT name FROM discovered_models WHERE provider_id=? AND model_id=?",
+            [provider, model],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| model.to_owned()))
+}
+
 pub fn current(db: &Connection, a: &Value) -> Result<Value> {
     let choices = json!([
         chat::project(a,"providerId modelId"),

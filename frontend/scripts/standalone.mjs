@@ -700,10 +700,14 @@ try {
   await expect
     .poll(
       () =>
-        events.some(
-          (e) =>
-            e.type === "response" && JSON.parse(e.data).text === "Erster Teil",
-        ),
+        events.some((e) => {
+          if (e.type !== "response") return false;
+          const frame = JSON.parse(e.data);
+          return (
+            frame.text === "Erster Teil" &&
+            frame.modelName === secondModel.modelId
+          );
+        }),
       { timeout: 15000 },
     )
     .toBe(true);
@@ -724,7 +728,7 @@ try {
     origin: baseURL,
   });
   await expect(page.locator("#accessible-transcript")).toContainText(
-    "Zentrale. Erster Teil und zweiter Teil",
+    `${secondModel.modelId}. Erster Teil und zweiter Teil`,
   );
   // Select across the canvas from the answer back into the prompt.
   await page.mouse.move(420, 207);
@@ -744,6 +748,17 @@ try {
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toBe("Erster Teil und zweiter Teil");
   await expect(page.locator("#panel")).toBeHidden();
+  await api("setConversationModel", choose(model));
+  const updatedChat = await chat();
+  expect(updatedChat.conversationModels.main.modelId).toBe(model.modelId);
+  expect(updatedChat.messages[0]).toMatchObject({
+    content: "Erster Teil und zweiter Teil",
+    modelName: secondModel.modelId,
+  });
+  await api(
+    "setConversationModel",
+    choose({ ...secondModel, reasoningLevel: "high" }),
+  );
   const usage = async (id) => (await api("usageSummary", { id })).usageSummary;
   const day = (offset) =>
     new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
@@ -937,6 +952,7 @@ try {
     "delta",
     "done",
   ]);
+  expect(side.data[0].modelName).toBe(secondModel.modelId);
   expect(side.data[2]).toMatchObject({ text: "Erster Teil", id: "q1" });
   expect(side.data[3]).toMatchObject({ text: " und zweiter Teil", id: "q1" });
   expect(side.data[4]).toMatchObject({
@@ -998,6 +1014,7 @@ try {
         send({
           type: "ready",
           model: frame.choice.modelId,
+          modelName: "Privates Testmodell",
           providerKind: frame.choice.providerId,
           search: "off",
           vm: true,
@@ -1092,7 +1109,9 @@ try {
   await expect(transcript.getByRole("listitem").first()).toHaveText(
     "Du. Formuliere den Satz um.",
   );
-  await expect(transcript).toContainText("Zentrale. Wir treffen uns morgen.");
+  await expect(transcript).toContainText(
+    "Privates Testmodell. Wir treffen uns morgen.",
+  );
   await expect(transcript).not.toContainText("Ich überarbeite den Text.");
   await draft.fill("/web");
   await draft.press("Enter");
@@ -1119,7 +1138,9 @@ try {
   await expect
     .poll(() => frames.at(-1))
     .toEqual({ type: "placement", target: "machine:fixture" });
-  await expect(transcript).toContainText("Zentrale. Wir treffen uns morgen.");
+  await expect(transcript).toContainText(
+    "Privates Testmodell. Wir treffen uns morgen.",
+  );
   await draft.fill("/terminal");
   await draft.press("Enter");
   const shell = page.locator("#terminal");
@@ -1158,7 +1179,9 @@ try {
         data: Buffer.from("Nur im privaten Chat").toString("base64"),
       },
     });
-  await expect(transcript).toContainText("Zentrale. Anhang empfangen.");
+  await expect(transcript).toContainText(
+    "Privates Testmodell. Anhang empfangen.",
+  );
   const framesBeforeGit = frames.length;
   for (const command of ["/add-repo", "/remove-repo"]) {
     await draft.fill(command);

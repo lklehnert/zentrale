@@ -189,7 +189,7 @@ impl Workspace {
         } else if !state.ready {
             tr("Verbindung wird aufgebaut …")
         } else if state.busy {
-            tr("Zentrale arbeitet …")
+            tr("Arbeitet …")
         } else {
             tr("Nur lesend · temporär")
         };
@@ -215,6 +215,7 @@ impl Workspace {
             if !q.answer.is_empty() {
                 let done = i + 1 < state.entries.len() || !state.busy;
                 turn = turn.child(response::answer(
+                    &q.model_name,
                     q.formatted
                         .get_or_init(|| crate::markdown::parse(&q.answer)),
                     done.then_some(q.answer.as_str()),

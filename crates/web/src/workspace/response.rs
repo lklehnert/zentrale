@@ -249,25 +249,8 @@ impl Element for SelectableRun {
     }
 }
 
-pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement {
+pub(super) fn answer(model_name: &str, blocks: &[Block], source: Option<&str>) -> impl IntoElement {
     let confirmed = source.is_some();
-    let header = div()
-        .w_full()
-        .flex()
-        .justify_between()
-        .items_center()
-        .text_xs()
-        .text_color(color(INK))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(mark(22.))
-                .child("Zentrale"),
-        );
     let mut body = div()
         .flex()
         .flex_col()
@@ -354,12 +337,20 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
     KitMessage::new()
         .id("answer")
         .gap_1()
-        .header(
-            MessageHeader::new()
-                .w_full()
-                .content_inset(false)
-                .child(header),
-        )
+        .when(!model_name.is_empty(), |message| {
+            message.header(
+                MessageHeader::new().w_full().content_inset(false).child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(MUTED))
+                        .child(model_name.to_owned()),
+                ),
+            )
+        })
         .content(MessageContent::new().child(body))
         .when_some(source, |message, text| {
             message.footer(message_actions(text))

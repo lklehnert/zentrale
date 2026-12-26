@@ -217,7 +217,7 @@ impl Start {
                 target,
             });
             let agent = access.check(&app, &store.db)?;
-            let chat = if let Some(agent) = agent {
+            let mut chat = if let Some(agent) = agent {
                 let raw: String = store.db.query_row(
                     zentrale_engine::conversations::SEED,
                     [text(&agent, "id"), ""],
@@ -244,6 +244,8 @@ impl Start {
                     true,
                 )
             };
+            chat.model_name =
+                models::response_name(&store.db, &access.endpoint.provider, &chat.model)?;
             Ok((access, chat))
         })
         .await
@@ -300,6 +302,7 @@ async fn run_chat(
 
 struct Session {
     model: String,
+    model_name: String,
     effort: String,
     levels: String,
     history: Vec<Value>,
@@ -328,6 +331,7 @@ impl Session {
     ) -> Self {
         Self {
             model: model.into(),
+            model_name: String::new(),
             levels: if declared.is_empty() {
                 effort::inferred("openai", model)
             } else {
@@ -348,10 +352,10 @@ impl Session {
     }
     fn ready(&self, kind: &str, vm: bool) -> Value {
         if !self.private {
-            return json!({"type":"ready","readOnly":true});
+            return json!({"type":"ready","readOnly":true,"modelName":self.model_name});
         }
         let levels: Vec<_> = self.levels.split_whitespace().collect();
-        json!({"type":"ready","model":self.model,"providerKind":kind,"effort":self.effort,
+        json!({"type":"ready","model":self.model,"modelName":self.model_name,"providerKind":kind,"effort":self.effort,
             "levels":levels,"search":"off","vm":vm,"uploads":true})
     }
     fn accept(&mut self, frame: Value) -> Result<Action> {

@@ -16,4 +16,4 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" \
 gzip -n -9 -f "$out/zentrale_web_bg.wasm"
 cp crates/web/index.html "$out/index.html"
 cp crates/web/LICENSE-LUCIDE.txt crates/web/LICENSE-GPUI-KIT.txt "$out/"
-cp crates/web/brand.svg crates/web/changes.css crates/web/panel.css crates/web/app.css crates/transcript/patch.css crates/web/start.js crates/web/callback.html crates/web/callback.js "$out/"
+cp crates/web/changes.css crates/web/panel.css crates/web/app.css crates/transcript/patch.css crates/web/start.js crates/web/callback.html crates/web/callback.js "$out/"

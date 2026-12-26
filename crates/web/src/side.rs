@@ -6,6 +6,7 @@ pub struct Question {
     pub id: String,
     pub text: String,
     pub answer: String,
+    pub model_name: String,
     pub formatted: std::cell::OnceCell<Vec<crate::markdown::Block>>,
 }
 #[derive(Default)]
@@ -15,6 +16,7 @@ pub struct History {
     pub closed: bool,
     pub busy: bool,
     pub error: String,
+    model_name: String,
 }
 
 impl History {
@@ -34,6 +36,7 @@ impl History {
         self.entries.push(Question {
             id,
             text: text.into(),
+            model_name: self.model_name.clone(),
             ..Default::default()
         });
         self.error.clear();
@@ -48,6 +51,7 @@ impl History {
         let kind = frame["type"].as_str().unwrap_or_default();
         if kind == "ready" {
             if frame["readOnly"] == true {
+                self.model_name = frame["modelName"].as_str().unwrap_or_default().into();
                 self.ready = true;
             } else {
                 self.invalid();
@@ -128,7 +132,7 @@ mod tests {
     fn only_a_matching_final_answer_survives() {
         let mut h = History::default();
         assert!(!h.ask("early", |_| panic!()));
-        h.receive(json!({"type":"ready","readOnly":true}));
+        h.receive(json!({"type":"ready","readOnly":true,"modelName":"Side model"}));
         assert!(!h.ask(&"🪴".repeat(4001), |_| panic!()));
         assert!(h.ask("question", |_| true));
         assert_eq!(h.entries[0].text, "question");
@@ -150,6 +154,7 @@ mod tests {
         h.receive(json!({"type":"ready","readOnly":true}));
         assert!(!h.ask("replay", |_| panic!()));
         assert_eq!(h.entries[0].answer, "confirmed");
+        assert_eq!(h.entries[0].model_name, "Side model");
         assert!(h.entries[1].answer.is_empty());
     }
 }

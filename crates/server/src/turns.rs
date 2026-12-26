@@ -260,7 +260,7 @@ fn block(app: &Service, agent: &str, reason: &str) -> Result<()> {
     Ok(())
 }
 
-fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
+fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
     let mut guard = app.store()?;
     let receipts = recovery::active(&mut guard, agent)?;
     let tx = guard.db.transaction()?;
@@ -368,10 +368,11 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<Completion>> {
     tools::declare_shell(&mut body.body["tools"], &sources);
     body.limit_tools();
     body.workspace = workspace;
+    let model_name = models::response_name(&tx, text(&a, "providerId"), text(&a, "modelId"))?;
     status(&tx, agent, "running", "")?;
     tx.commit()?;
     app.changed.send_replace(());
-    Ok(Some(body))
+    Ok(Some((body, model_name)))
 }
 
 async fn run(
@@ -381,7 +382,7 @@ async fn run(
     signals: &mut watch::Receiver<u64>,
 ) -> Result<bool> {
     let mut permissions = app.permissions.subscribe();
-    let Some(body) = blocking({
+    let Some((body, model_name)) = blocking({
         let (app, agent) = (app.clone(), agent.to_owned());
         move || prepare(&app, &agent)
     })
@@ -405,9 +406,11 @@ async fn run(
             &in_use,
             |update| {
                 match update {
-                    Update::Preview(visible) => publish(app, agent, &response, visible, "running"),
+                    Update::Preview(visible) => {
+                        publish(app, agent, &response, &model_name, visible, "running")
+                    }
                     Update::Retry => {
-                        publish(app, agent, &response, "", "cancelled");
+                        publish(app, agent, &response, &model_name, "", "cancelled");
                         status(
                             &app.store()?.db,
                             agent,
@@ -432,7 +435,7 @@ async fn run(
                     }
                     Update::Next => {
                         status(&app.store()?.db, agent, "running", "")?;
-                        publish(app, agent, &response, "", "cancelled");
+                        publish(app, agent, &response, &model_name, "", "cancelled");
                         response = id()?;
                     }
                 }
@@ -471,7 +474,7 @@ async fn run(
         }
     };
     let Ok(Some(reply)) = result else {
-        publish(app, agent, &response, "", "cancelled");
+        publish(app, agent, &response, &model_name, "", "cancelled");
         return result.map(|_| true);
     };
     let (app, agent) = (app.clone(), agent.to_string());
@@ -481,13 +484,17 @@ async fn run(
             &agent,
             &input,
             &response,
-            Record::Final(reply),
+            Record::Final {
+                text: reply,
+                model_name: model_name.clone(),
+            },
             humanizer.as_deref(),
         );
         publish(
             &app,
             &agent,
             &response,
+            &model_name,
             "",
             if matches!(complete, Ok(true)) {
                 "done"
@@ -517,7 +524,10 @@ pub enum Record {
     Usage(Value),
     ToolStarted(zentrale_engine::stream::Function),
     Tool(tools::Activity, Option<recovery::Output>),
-    Final(Option<String>),
+    Final {
+        text: Option<String>,
+        model_name: String,
+    },
 }
 fn record(
     app: &Service,
@@ -570,15 +580,19 @@ fn record(
         }
         Record::Tool(activity, _) => activity.attach(&tx, agent, &mut message)?,
         Record::ToolStarted(_) => return Err(Error::Internal),
-        Record::Final(None) => {
+        Record::Final { text: None, .. } => {
             return Err(
                 "Das Modell hat keine vollständige Antwort geliefert. Bitte erneut versuchen."
                     .into(),
             );
         }
-        Record::Final(Some(text)) => {
+        Record::Final {
+            text: Some(text),
+            model_name,
+        } => {
             message["role"] = "assistant".into();
             message["content"] = text.into();
+            message["modelName"] = model_name.into();
             status(&tx, agent, "idle", "")?;
             recovery::clear_completed(&tx, agent)?;
             tx.execute(
@@ -599,8 +613,8 @@ fn record(
     app.changed.send_replace(());
     Ok(true)
 }
-fn publish(app: &Service, agent: &str, id: &str, body: &str, state: &str) {
-    let frame = json!({"id":id,"agentId":agent,"text":body,"revision":body.len(),"snapshot":true,"status":state});
+fn publish(app: &Service, agent: &str, id: &str, model_name: &str, body: &str, state: &str) {
+    let frame = json!({"id":id,"agentId":agent,"modelName":model_name,"text":body,"revision":body.len(),"snapshot":true,"status":state});
     let _ = app.live.send((
         agent.to_owned(),
         json!({"type":"response","data":frame.to_string()}).to_string(),

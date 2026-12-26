@@ -548,7 +548,10 @@ impl Browser {
         for message in messages.iter().rev() {
             let author = match message.role.as_str() {
                 "user" => label("Du"),
-                "assistant" if !message.streaming => "Zentrale",
+                "assistant" if !message.streaming && message.model_name.is_empty() => {
+                    label("Antwort")
+                }
+                "assistant" if !message.streaming => &message.model_name,
                 _ => continue,
             };
             if message.content.is_empty() {

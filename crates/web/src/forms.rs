@@ -662,9 +662,14 @@ pub async fn account() -> Option<Value> {
         .set_class_name("login");
     let status = match result {
         Err(err) => {
-            Form::new("Zentrale", "Erneut versuchen", "", json!({}))
-                .note(&err)
-                .show(reload);
+            Form::new(
+                label("Verbindung unterbrochen"),
+                label("Erneut versuchen"),
+                "",
+                json!({}),
+            )
+            .note(&err)
+            .show(reload);
             return None;
         }
         Ok(data) => data["status"].clone(),

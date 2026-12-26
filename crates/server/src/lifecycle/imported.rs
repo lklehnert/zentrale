@@ -26,7 +26,7 @@ pub(super) fn copy(db: &Connection, original: &Value, agent: &str, owner: &str) 
             sequence -= 1;
             let mut clean = project(
                 item,
-                "role content createdAt attachments toolName activities",
+                "role content modelName createdAt attachments toolName activities",
             );
             clean["id"] = json!(key);
             clean["agentId"] = json!(agent);

@@ -172,6 +172,7 @@ pub struct Message {
     pub id: String,
     pub role: String,
     pub content: String,
+    pub model_name: String,
     pub created_at: String,
     pub call_id: String,
     pub tool_name: Option<String>,
@@ -187,6 +188,7 @@ pub struct Message {
 pub struct Frame {
     pub id: String,
     pub agent_id: String,
+    pub model_name: String,
     pub revision: u64,
     pub snapshot: bool,
     pub status: String,

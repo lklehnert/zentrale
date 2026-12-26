@@ -11,7 +11,6 @@ const offlinePage = `<!doctype html>
   a { color: #8ceada; }
 </style>
 <main>
-  <p>Zentrale</p>
   <h1>Keine Verbindung zum Server</h1>
   <p>Prüfe deine Verbindung und versuche es erneut.</p>
   <a href="/">Erneut versuchen</a>

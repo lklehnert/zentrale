@@ -17,6 +17,8 @@ pub enum Update {
     VmStarting,
     Ready {
         model: String,
+        #[serde(default, rename = "modelName")]
+        model_name: String,
         #[serde(default, rename = "providerKind")]
         provider_kind: String,
         #[serde(default)]
@@ -105,6 +107,7 @@ pub struct Delivery {
 pub struct Session {
     pub chat: Conversation,
     pub model: String,
+    model_name: String,
     pub provider_kind: String,
     pub public_key: Option<(String, String)>,
     pub effort: String,
@@ -140,6 +143,7 @@ impl Session {
 
     fn item(&mut self, role: &str, key: &str) -> &mut Message {
         let id = format!("{role}/{}/{key}", self.turn);
+        let model_name = &self.model_name;
         let messages = &mut self.chat.messages;
         let index = messages.iter().position(|m| m.id == id).unwrap_or_else(|| {
             messages.insert(
@@ -147,6 +151,11 @@ impl Session {
                 Message {
                     id,
                     role: role.to_owned(),
+                    model_name: if matches!(role, "assistant" | "preview") {
+                        model_name.clone()
+                    } else {
+                        String::new()
+                    },
                     ..Default::default()
                 },
             );
@@ -170,6 +179,7 @@ impl Session {
             Update::Terminal { .. } => (),
             Update::Ready {
                 model,
+                model_name,
                 provider_kind,
                 effort,
                 levels,
@@ -180,6 +190,11 @@ impl Session {
                 self.provider_kind = provider_kind;
                 self.effort = effort;
                 self.levels = levels;
+                self.model_name = if model_name.is_empty() {
+                    model.clone()
+                } else {
+                    model_name
+                };
                 self.model = model;
                 self.search = search;
                 self.vm = vm;
@@ -303,6 +318,7 @@ impl Session {
                                 Message {
                                     id: format!("done/{}", self.chat.messages.len()),
                                     role: "assistant".into(),
+                                    model_name: self.model_name.clone(),
                                     content: text,
                                     ..Default::default()
                                 },

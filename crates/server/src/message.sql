@@ -2,6 +2,8 @@
 -- already been bounded by indexed cursor seeks in transcript.sql.
 json_object(
     'id', r.id, 'role', r.role, 'content', data->>'content',
+    'modelName', CASE WHEN r.role='assistant' AND json_type(data,'$.modelName')='text'
+                     THEN data->>'modelName' END,
     'createdAt', coalesce(data->>'createdAt', r.created_at),
     'callId', data->>'callId', 'toolName', data->>'toolName',
     'toolCommand', @command@, 'attachments', data->'attachments',
