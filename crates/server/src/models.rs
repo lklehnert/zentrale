@@ -280,6 +280,20 @@ pub fn selected(db: &Connection, name: &str) -> Result<Value> {
     Ok(json!({}))
 }
 
+pub fn private_choice(db: &Connection, requested: Option<&Value>) -> Result<Value> {
+    let default = selected(db, PRIVATE)?;
+    let Some(choice) = requested else {
+        return Ok(default);
+    };
+    if text(&default, "modelId").is_empty() {
+        return Err(UNAVAILABLE.into());
+    }
+    let mut result = json!({});
+    assign(db, &mut result, choice, false)?;
+    result["reasoningLevels"] = binding(db, choice)?.1["reasoningLevels"].clone();
+    Ok(result)
+}
+
 pub fn service_options(db: &Connection, name: &str) -> Result<Value> {
     let current = selected(db, name)?;
     let choices = released(db)?;

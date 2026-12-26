@@ -151,6 +151,11 @@ Venice models that advertise only legacy E2EE v1 are omitted from discovery.
 Sealed Venice replies are displayed after verification. Tinfoil streams
 assistant text over its attested connection.
 
+When private chats are enabled, the configured private model is the default.
+The start dialog also offers other released models. The selection is sent in
+the private WebSocket and stays in memory with the conversation. Disabling
+private chats or withdrawing the selected model's release closes the session.
+
 ### Verified inference
 
 The exact HTTPS endpoints below select a single-use SDK worker in the image.

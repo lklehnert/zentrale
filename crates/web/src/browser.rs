@@ -28,7 +28,7 @@ pub enum Event {
     NewChat(String, Value, Option<String>),
     Appearance,
     QuickAction(String),
-    PrivatePlacement(String, zentrale_engine::network::Network),
+    PrivatePlacement(String, zentrale_engine::network::Network, Value),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     Page(u64, String, Result<Value, String>),

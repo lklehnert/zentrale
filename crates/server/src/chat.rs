@@ -140,7 +140,13 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let data = match query {
         "machines" | "sshKeys" => targets::machines(db, user, args["personal"] == true)?,
         "usageSummary" => usage::summary(db, caller, id)?,
-        "privateTargets" => workspace::placement(db, user)?,
+        "privateTargets" => {
+            let mut limits = workspace::placement(db, user)?;
+            let settings = models::service_options(db, models::PRIVATE)?;
+            limits["choice"] = settings["choice"].clone();
+            limits["choices"] = settings["choices"].clone();
+            limits
+        }
         "usageReport" => {
             admin(user)?;
             usage::report(db, args, None)?

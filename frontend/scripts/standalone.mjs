@@ -862,6 +862,7 @@ try {
   // rejection without private configuration is covered separately above.
   const frames = [];
   let ended = false;
+  let chosen;
   const terminalFrames = [];
   await page.route("**/api", (route) => {
     if (route.request().postDataJSON()?.query === "privateTargets")
@@ -869,12 +870,25 @@ try {
         json: {
           local: true,
           targets: [{ kind: "machine", id: "fixture", name: "Testmaschine" }],
+          choice: { providerId: "native", modelId: "fixture" },
+          choices: [
+            {
+              providerId: "native",
+              providerKind: "openai",
+              modelId: "fixture",
+            },
+            {
+              providerId: "tinfoil",
+              providerKind: "tinfoil",
+              modelId: "private-fixture",
+            },
+          ],
         },
       });
     return route.continue();
   });
   await page.routeWebSocket(
-    /\/private-chat\?network=tor&target=machine:fixture$/,
+    /\/private-chat\?network=tor&target=machine:fixture&choice=1$/,
     (ws) => {
       const send = (frame) => ws.send(JSON.stringify(frame));
       ws.onClose(() => {
@@ -883,6 +897,18 @@ try {
       ws.onMessage((data) => {
         const frame = JSON.parse(data);
         if (frame.type === "activity") return;
+        if (frame.type === "model") {
+          chosen = frame.choice;
+          send({
+            type: "ready",
+            model: frame.choice.modelId,
+            providerKind: frame.choice.providerId,
+            search: "off",
+            vm: true,
+            uploads: true,
+          });
+          return;
+        }
         if (frame.type === "terminal") {
           terminalFrames.push(frame);
           const reply = (type, payload) =>
@@ -928,14 +954,6 @@ try {
           send({ type: "done", text: "Wir treffen uns morgen." });
         }
       });
-      send({
-        type: "ready",
-        model: "fixture",
-        providerKind: "openai",
-        search: "off",
-        vm: true,
-        uploads: true,
-      });
     },
   );
   const desktop = page.viewportSize();
@@ -950,8 +968,17 @@ try {
     .getByLabel("Maschine oder Pool")
     .selectOption({ label: "Testmaschine · Maschine" });
   await page.locator('[name="network"]').selectOption({ label: "Tor" });
+  const modelChoice = page.locator('[name="choice"]');
+  const secureChoice = modelChoice.locator("option").filter({
+    hasText: /private-fixture.*TEE-Prüfung erforderlich/,
+  });
+  await expect(secureChoice).toHaveCount(1);
+  await modelChoice.selectOption(await secureChoice.getAttribute("value"));
 
   await page.getByRole("button", { name: "Öffnen", exact: true }).click();
+  await expect
+    .poll(() => chosen)
+    .toEqual({ providerId: "tinfoil", modelId: "private-fixture" });
   await expect(draft).toHaveAttribute("autocomplete", "off");
   await expect(draft).toHaveValue("");
   await expect(draft).toBeVisible();
@@ -2098,6 +2125,55 @@ try {
       );
       expect(entry).toMatchObject({ kind, url, model: selected });
     }
+    const additional = (await api("modelServer")).modelServer.additional;
+    const defaults = additional.find((p) => p.kind === "tinfoil");
+    const option = additional.find((p) => p.kind === "venice");
+    const primaryChoice = {
+      providerId: defaults.providerId,
+      modelId: defaults.model,
+    };
+    const alternateChoice = {
+      providerId: option.providerId,
+      modelId: option.model,
+    };
+    const release = (await api("modelPresetPolicy")).modelPresetPolicy;
+    await api("setModelPresetPolicy", {
+      revision: release.revision,
+      defaults: { main: primaryChoice },
+      presets: [primaryChoice, alternateChoice],
+    });
+    await api("savePrivateChatSettings", { choice: primaryChoice });
+    const placement = await api("privateTargets");
+    expect(placement.choice).toEqual(primaryChoice);
+    expect(placement.choices).toEqual(
+      expect.arrayContaining([expect.objectContaining(alternateChoice)]),
+    );
+    const inspect = await context.newPage();
+    await inspect.goto("/");
+    const privateChoice = (choice) =>
+      inspect.evaluate(
+        (choice) =>
+          new Promise((resolve, reject) => {
+            const s = new WebSocket("/private-chat?network=vpn&choice=1");
+            const timer = setTimeout(() => {
+              s.close();
+              reject(new Error("No close from private session"));
+            }, 10000);
+            s.onopen = () => s.send(JSON.stringify({ type: "model", choice }));
+            s.onclose = ({ reason }) => {
+              clearTimeout(timer);
+              resolve(reason);
+            };
+          }),
+        choice,
+      );
+    expect(["vpn", "swap"]).toContain(await privateChoice(alternateChoice));
+    expect(
+      await privateChoice({ ...alternateChoice, modelId: "unreleased" }),
+    ).toBe("model");
+    await api("savePrivateChatSettings", { choice: {} });
+    expect(await privateChoice(alternateChoice)).toBe("model");
+    await inspect.close();
   }
   expect(errors).toEqual([]);
   console.log(

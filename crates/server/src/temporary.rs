@@ -54,12 +54,19 @@ impl Access {
                     Network::read(&agent, "requireVpn")? == network && agent["modelId"] == model
                 }
                 None => {
-                    let choice = models::selected(&state.db, models::PRIVATE)?;
-                    (network == Network::Tor
-                        || network == Network::Vpn && app.turns.routes.vpn.is_some())
-                        && choice["modelId"] == model
-                        && choice["providerId"] == a.endpoint.provider
-                        && choice["nativeEndpoint"] == a.endpoint.destination()
+                    let default = models::selected(&state.db, models::PRIVATE)?;
+                    !text(&default, "modelId").is_empty()
+                        && (network == Network::Tor
+                            || network == Network::Vpn && app.turns.routes.vpn.is_some())
+                        && models::available(
+                            &state.db,
+                            &json!({
+                                "modelId":model,
+                                "providerId":a.endpoint.provider,
+                                "nativeEndpoint":a.endpoint.destination()
+                            }),
+                        )
+                        .is_ok()
                 }
             };
             if !valid {
@@ -82,6 +89,10 @@ pub async fn connect(
     }
     let source = uri.path().strip_prefix("/side/").map(str::to_string);
     let query = uri.query().unwrap_or_default();
+    let (query, choose) = match query.strip_suffix("&choice=1") {
+        Some(query) if source.is_none() => (query, true),
+        _ => (query, false),
+    };
     let (network, target) = query.split_once("&target=").unwrap_or((query, ""));
     let private_network = match network {
         "" | "network=vpn" => Network::Vpn,
@@ -97,13 +108,80 @@ pub async fn connect(
         return Err("Ungültige Fernmaschine.".into());
     }
     let target = target.to_owned();
-    let (access, mut chat) = blocking({
+    let private = source.is_none();
+    let start = Start {
+        headers,
+        source,
+        target,
+        network: private_network,
+    };
+    let prepared = if choose {
+        let store = app.store()?;
+        app.require(&store.db, &start.headers)?;
+        None
+    } else {
+        Some(start.clone().prepare(&app, None).await?)
+    };
+    let frame_limit = 400_000
+        + if private {
+            (attachments::MAX_FILE as usize).div_ceil(3) * 4
+        } else {
+            0
+        };
+    Ok(ws
+        .max_message_size(frame_limit)
+        .max_frame_size(frame_limit)
+        .on_upgrade(move |mut socket| async move {
+            let prepared = match prepared {
+                Some(ready) => Ok(ready),
+                None => match pick_model(&mut socket).await {
+                    Ok(choice) => start.prepare(&app, Some(choice)).await,
+                    Err(error) => Err(error),
+                },
+            };
+            let (code, reason) = match prepared {
+                Ok((access, mut chat)) => {
+                    let result = run_chat(&app, &access, &mut chat, &mut socket).await;
+                    match result {
+                        Err(Error::Session) => (4401, "expired"),
+                        Err(_) => (4403, "closed"),
+                        Ok(done) => done,
+                    }
+                }
+                Err(Error::Session) => (4401, "expired"),
+                Err(_) => (4403, "model"),
+            };
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code,
+                    reason: reason.into(),
+                })))
+                .await;
+        }))
+}
+
+#[derive(Clone)]
+struct Start {
+    headers: HeaderMap,
+    source: Option<String>,
+    target: String,
+    network: Network,
+}
+
+impl Start {
+    async fn prepare(self, app: &App, requested: Option<Value>) -> Result<(Arc<Access>, Session)> {
         let app = app.clone();
-        move || {
+        let Self {
+            headers,
+            source,
+            target,
+            network,
+        } = self;
+        blocking(move || {
             let store = app.store()?;
             let user = app.require(&store.db, &headers)?;
             let private_choice = if source.is_none() {
-                Some(models::selected(&store.db, models::PRIVATE)?)
+                Some(models::private_choice(&store.db, requested.as_ref())?)
             } else {
                 None
             };
@@ -152,58 +230,65 @@ pub async fn connect(
                     text(&choice, "modelId"),
                     text(&choice, "reasoningLevel"),
                     vec![],
-                    private_network,
+                    network,
                     true,
                 )
             };
             Ok((access, chat))
+        })
+        .await
+    }
+}
+
+async fn pick_model(socket: &mut WebSocket) -> Result<Value> {
+    const MODEL_REQUIRED: &str = "Für den privaten Chat ein freigegebenes Modell auswählen.";
+    let frame = tokio::time::timeout(Duration::from_secs(8), socket.recv())
+        .await
+        .ok()
+        .flatten();
+    let Some(Ok(Message::Text(data))) = frame else {
+        return Err(MODEL_REQUIRED.into());
+    };
+    if data.len() > 4096 {
+        return Err(MODEL_REQUIRED.into());
+    }
+    let mut data: Value = serde_json::from_str(&data).map_err(|_| MODEL_REQUIRED)?;
+    if data["type"] != "model" || !data["choice"].is_object() {
+        return Err(MODEL_REQUIRED.into());
+    }
+    Ok(data["choice"].take())
+}
+
+async fn run_chat(
+    app: &App,
+    access: &Arc<Access>,
+    chat: &mut Session,
+    socket: &mut WebSocket,
+) -> Result<(u16, &'static str)> {
+    if chat.model.is_empty() {
+        return Ok((4403, "unconfigured"));
+    }
+    if chat.private && !zentrale_worker::swap_disabled() {
+        return Ok((4403, "swap"));
+    }
+    if chat.network == Network::Tor && !tor::Tor::supports(&access.endpoint) {
+        return Ok((4403, "tor"));
+    }
+    if chat.network == Network::Vpn
+        && (app.turns.routes.vpn.is_none() || !vpn::available(chat.private).await)
+    {
+        return Ok((4403, "vpn"));
+    }
+    let machine = if chat.private {
+        match workspace::Private::open(app, &access.account, &access.target).await {
+            Ok(placement) => Some(placement),
+            Err(_) => return Ok((4403, "placement")),
         }
-    })
-    .await?;
-    let frame_limit = 400_000
-        + if chat.private {
-            (attachments::MAX_FILE as usize).div_ceil(3) * 4
-        } else {
-            0
-        };
-    Ok(ws
-        .max_message_size(frame_limit)
-        .max_frame_size(frame_limit)
-        .on_upgrade(move |mut socket| async move {
-            let (code, reason) = if chat.model.is_empty() {
-                (4403, "unconfigured")
-            } else if chat.private && !zentrale_worker::swap_disabled() {
-                (4403, "swap")
-            } else if chat.network == Network::Tor && !tor::Tor::supports(&access.endpoint) {
-                (4403, "tor")
-            } else if chat.network == Network::Vpn
-                && (app.turns.routes.vpn.is_none() || !vpn::available(chat.private).await)
-            {
-                (4403, "vpn")
-            } else {
-                let machine = if chat.private {
-                    workspace::Private::open(&app, &access.account, &access.target)
-                        .await
-                        .map(Some)
-                } else {
-                    Ok(None)
-                };
-                match machine {
-                    Err(_) => (4403, "placement"),
-                    Ok(machine) => match chat.listen(&app, &access, &mut socket, machine).await {
-                        Err(Error::Session) => (4401, "expired"),
-                        Err(_) => (4403, "closed"),
-                        Ok(()) => (1000, ""),
-                    },
-                }
-            };
-            let _ = socket
-                .send(Message::Close(Some(CloseFrame {
-                    code,
-                    reason: reason.into(),
-                })))
-                .await;
-        }))
+    } else {
+        None
+    };
+    chat.listen(app, access, socket, machine).await?;
+    Ok((1000, ""))
 }
 
 struct Session {

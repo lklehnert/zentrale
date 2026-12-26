@@ -490,6 +490,7 @@
   "Für diesen Zeitraum gibt es keine Nutzung.": "No usage in this period.",
   "Für dieses Modell ist keine Kontextgröße bekannt.": "The context window size is unknown for this model.",
   "Für entfernte Provider eine HTTPS-Adresse verwenden.": "Use HTTPS for a remote provider.",
+  "Für den privaten Chat ein freigegebenes Modell auswählen.": "Select an approved model for the private chat.",
   "Für private Chats ist noch kein Modell eingerichtet.": "No model has been configured for private chats yet.",
   "Für private Chats muss die Administration zuerst ein Standardmodell auswählen.": "An administrator must select a default model for private chats first.",
   "Für Änderungen an GitHub-Actions-Workflows bitte die GitHub-Verbindung erneut autorisieren.": "Authorize the GitHub connection again to allow changes to GitHub Actions workflows.",
