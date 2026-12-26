@@ -49,6 +49,7 @@ INVOCATION_INTERRUPTED = 77
 STORAGE_FULL = 79
 CPU_LIMIT = 80
 CPU_LIMIT_MESSAGE = "MicroVM stopped before the pool CPU time limit. The project disk was retained. Check the pool policy before starting new work."
+CHAT_IMAGE_LIFETIME = 14 * 24 * 60 * 60
 STARTUP_TIMEOUT = 1080
 KERNEL_BOOT_TIMEOUT = 75
 RETRY_BOOT_CPUS = 2
@@ -901,7 +902,9 @@ def virtme_arguments(runtime, kernel, invocation, request):
                 + str(invocation / ("storage-" + str(index))),
             ]
         )
-    if (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
+    if request.get("buildImage"):
+        arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
+    if not request.get("chatImage") and (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
         arguments.extend(["--net", "user"])
     # Order 2 covers 16 KiB blocks, including fragmented free memory that
     # Linux's default 2 MiB reporting granularity can leave resident in QEMU.
@@ -919,12 +922,14 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "file="
             + str(invocation / "root.qcow2")
             + ",if=none,id=fedora,format="
-            + request.get("diskFormat", "qcow2"),
+            + ("raw,readonly=on" if request.get("chatImage") else request.get("diskFormat", "qcow2")),
             "-device",
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("editorPort"):
+    if request.get("chatImage"):
+        arguments.extend(["-nic", "none"])
+    elif request.get("editorPort"):
         # Only loopback is reachable on the SSH host. The guest relay also
         # authenticates every stream before exposing its private VS Code socket.
         arguments.extend(
@@ -1168,14 +1173,32 @@ def fedora_base_path(cache, artifact, prepare_tools=False):
     return cache / ("fedora-" + artifact["sha256"] + profile + ".raw")
 
 
+def chat_image_path(cache, artifact, config):
+    digest = hashlib.sha256(artifact["sha256"].encode())
+    digest.update(config["buildImage"].encode())
+    for name in ("zentrale", "goose"):
+        with (Path(config["workerDirectory"]) / name).open("rb") as binary:
+            content = hashlib.sha256()
+            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+                content.update(chunk)
+            digest.update(content.digest())
+    return cache / ("agent-" + digest.hexdigest() + ".squashfs")
+
+
 def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
     artifact = configuration["release"]["fedora"]
-    base = fedora_base_path(cache, artifact, prepare_tools)
-    if base.is_file():
-        return base
+    image = configuration.get("buildImage")
+    base = chat_image_path(cache, artifact, configuration) if image else fedora_base_path(cache, artifact, prepare_tools)
+    # setup.lock serializes lookup, build and atomic replacement. A running
+    # QEMU holds the previous inode open, so a refresh cannot change its disk.
+    if base.is_file() and not base.is_symlink():
+        if not image or 0 <= time.time() - base.stat().st_mtime < CHAT_IMAGE_LIFETIME:
+            return base
     archive = install_fedora(cache, artifact)
 
     prefix = "fedora-tools-build-" if prepare_tools else "fedora-build-"
+    if image:
+        prefix = "agent-build-"
     if prepare_tools:
         # The caller holds the build lock. Reclaim partial disks if the
         # server lost power or was stopped while warming the template.
@@ -1200,6 +1223,8 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                 standardTools=configuration["release"].get("tools", {}),
                 csvkitRequirements=configuration["release"].get("csvkitRequirements", []),
             )
+        if image:
+            request.update(buildImage=image, workerDirectory=configuration["workerDirectory"])
         prepare_control(control, configuration, runtime, request)
         # The guest resolves symlinks in its own filesystem. Put the archive
         # inside the 9p export without copying it on the host's tmpfs.
@@ -1251,7 +1276,13 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                                 "Fedora initialization failed",
                                 os.waitstatus_to_exitcode(status),
                             )
-                        os.rename(disk, base)
+                        if image:
+                            disk = scratch / "agent.squashfs"
+                            if disk.is_symlink() or not disk.is_file():
+                                raise RuntimeError("Missing chat image")
+                            disk.chmod(0o400)
+                            os.utime(disk, None)
+                        os.replace(disk, base)
                         (cache / "fedora-bootstrap-failure.json").unlink(
                             missing_ok=True
                         )
@@ -1318,7 +1349,9 @@ def ensure_ready(cache, configuration, kernel, base_required=True):
                 # Refresh the complete snapshot so kernel and headers stay paired.
         base = None
         if base_required:
-            if os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
+            if configuration.get("buildImage"):
+                base = provision_base(cache, configuration, runtime, kernel, prepare_tools=True)
+            elif os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
                 prepared = fedora_base_path(cache, configuration["release"]["fedora"], True)
                 if prepared.is_file():
                     base = prepared
@@ -1653,6 +1686,7 @@ def compatible_session(control, configuration, execution):
             previous.get("controlProtocol", 1) == CONTROL_PROTOCOL
             and (previous.get("gpuDevices") or []) == devices
             and bool(previous.get("gpu")) == bool(configuration.get("gpu"))
+            and bool(previous.get("chatImage")) == bool(configuration.get("buildImage"))
             and previous.get("gpuBackend") == configuration.get("gpuBackend")
             and previous.get("gpuInventory") == configuration.get("gpuInventory")
             and (previous.get("storage") or []) == (execution.get("storage") or [])
@@ -1819,7 +1853,7 @@ def ensure_session(scope, configuration, kernel, execution):
     base_cache = os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE")
     installer = private_directory(Path(base_cache)) if base_cache else runtime_cache
     runtime, base, kernel = ensure_ready(installer, configuration, kernel)
-    disk = prepare_scope_disk(scope, base)
+    disk = base if configuration.get("buildImage") else prepare_scope_disk(scope, base)
     boot_profile = hashlib.sha256(
         json.dumps([configuration["runnerHash"], str(kernel), vcpus]).encode()
     ).hexdigest()
@@ -1897,8 +1931,9 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         execution,
         uid=os.getuid(),
         gid=os.getgid(),
-        network=True,
-        editorPort=editor_port,
+        chatImage=bool(configuration.get("buildImage")),
+        network=not configuration.get("buildImage"),
+        editorPort=None if configuration.get("buildImage") else editor_port,
         controlProtocol=CONTROL_PROTOCOL,
         vcpus=vcpus,
         standardTools=configuration.get("release", {}).get("tools", {}),
@@ -1937,7 +1972,7 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         devices = vfio["inspect_devices"](addresses)
         # Existing supervisors still hold these locks in the legacy cache.
         gpu_leases = vfio["reserve_groups"](
-            private_directory(runtime_caches()[0]),
+            private_directory(Path(os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") or runtime_caches()[0])),
             devices,
             {"agentId": execution["agentId"], "projectId": execution["projectId"]},
         )

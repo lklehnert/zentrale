@@ -102,6 +102,11 @@ impl Session {
 }
 
 async fn exchange(ssh: &mut Group, frame: Option<Value>) -> Result<()> {
+    let timeout = if frame.is_none() {
+        workspace::VM_START
+    } else {
+        Duration::from_secs(45)
+    };
     let transfer = async {
         if let Some(frame) = frame {
             let mut line = frame.to_string();
@@ -130,7 +135,7 @@ async fn exchange(ssh: &mut Group, frame: Option<Value>) -> Result<()> {
         }
         Ok(())
     };
-    tokio::time::timeout(Duration::from_secs(45), transfer)
+    tokio::time::timeout(timeout, transfer)
         .await
         .map_err(|_| OFFLINE)??;
     Ok(())

@@ -14,6 +14,9 @@ const FAILED: &str =
     "Git-Quelle nicht erreichbar. Adresse, Leserecht und SSH-Hostschlüssel prüfen.";
 const INVALID: &str = "Ungültige Git-Anfrage.";
 const UNAVAILABLE: &str = "Die ausgewählte Fernmaschine ist nicht verfügbar.";
+// A cold cache requires downloading and provisioning the guest before it
+// receives any prompt. Keep short protocol deadlines after the first ACK.
+pub const VM_START: Duration = Duration::from_secs(10 * 60);
 const MAX_OUTPUT: usize = 96000;
 const LOOKUP: &str = r#"
 git_safe() { git -c core.pager=cat -c core.quotePath=false "$@"; }
@@ -164,7 +167,7 @@ impl Grant {
         }
         let peer = self.machine.as_ref().ok_or(UNAVAILABLE)?;
         let (dir, mut command) = peer.connect(app, Some(self))?;
-        command.arg("exec /opt/zentrale/worker/zentrale -goose-worker-v1");
+        command.arg(peer.worker.command(Some(&self.agent), false)?);
         Group::start(command, Some(dir), UNAVAILABLE).map(Some)
     }
 
@@ -344,7 +347,71 @@ pub fn valid_alias(alias: &str) -> bool {
 }
 
 #[derive(Clone, PartialEq)]
+enum Worker {
+    Host,
+    Guest(String),
+    Unsupported,
+}
+
+impl Worker {
+    fn from_machine(v: &Value) -> Result<Self> {
+        // Imported pool members also pass through this boundary. Only validated
+        // PCI addresses may ever become part of a remote command.
+        if config::sandbox(v).is_err() || !text(v, "microVMCommand").is_empty() {
+            return Ok(Self::Unsupported);
+        }
+        match text(v, "sandbox") {
+            "none" => Ok(Self::Host),
+            "auto" | "microvm" => {
+                let devices = v["gpuDevices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                let selection = if !devices.is_empty() {
+                    devices.join(",")
+                } else if config::wants_gpu(v).map_err(|_| UNAVAILABLE)? {
+                    "gpu".into()
+                } else {
+                    "cpu".into()
+                };
+                Ok(Self::Guest(selection))
+            }
+            _ => Ok(Self::Unsupported),
+        }
+    }
+
+    fn command(&self, agent: Option<&str>, pool_probe: bool) -> Result<String> {
+        Ok(match self {
+            Self::Host => format!(
+                "exec /opt/zentrale/worker/zentrale {}",
+                if agent.is_some() {
+                    "-goose-worker-v1"
+                } else {
+                    "-check-goose"
+                }
+            ),
+            Self::Guest(device) => {
+                let (action, scope) = match agent {
+                    Some(agent) => ("serve", accounts::digest(agent)),
+                    None => (
+                        if pool_probe { "preflight" } else { "check" },
+                        accounts::digest(&id()?),
+                    ),
+                };
+                format!(
+                    "exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py {action} {scope} {device}"
+                )
+            }
+            Self::Unsupported => return Err(UNAVAILABLE.into()),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq)]
 struct Machine {
+    worker: Worker,
     host: Host,
     owner: String,
     key: u64,
@@ -376,6 +443,11 @@ fn machine(db: &Connection, v: &Value) -> Result<Machine> {
         }
     }
     Ok(Machine {
+        worker: if v["jumpHostOnly"] == true {
+            Worker::Unsupported
+        } else {
+            Worker::from_machine(v)?
+        },
         owner: owner.into(),
         host,
         key,
@@ -432,21 +504,42 @@ impl Machine {
         run(cmd, input, MAX_OUTPUT, UNAVAILABLE).await
     }
 }
-pub async fn probe(app: &App, peer: &Value) -> Value {
+pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
     let target = app.store().and_then(|store| machine(&store.db, peer)).ok();
     let mut connected = false;
     let mut goose = false;
-    if let Some(target) = target {
+    if let Some(ref target) = target {
         connected = target
             .remote(app, "PATH=/usr/bin:/bin git --version", &[])
             .await
             .is_ok_and(|r| r.starts_with(b"git version "));
-        if connected && peer["jumpHostOnly"] != true {
-            goose = target
-                .remote(app, "exec /opt/zentrale/worker/zentrale -check-goose", &[])
-                .await
-                .is_ok_and(|r| r == b"Goose and MCP ready\n");
+        if connected
+            && peer["jumpHostOnly"] != true
+            && let Ok(command) = target.worker.command(None, pool)
+            && let Ok((_dir, mut cmd)) = target.connect(app, None)
+        {
+            cmd.arg(command);
+            goose = transport::run_with_timeout(
+                cmd,
+                &[],
+                MAX_OUTPUT,
+                UNAVAILABLE,
+                if pool {
+                    Duration::from_secs(60)
+                } else {
+                    VM_START
+                },
+            )
+            .await
+            .is_ok_and(|r| r == b"Goose and MCP ready\n");
         }
     }
-    json!({"connected":connected,"goose":goose,"jumpHostOnly":peer["jumpHostOnly"],"name":peer["name"],"machineId":peer["id"],"error":if connected{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}})
+    let guest = matches!(target.as_ref().map(|t| &t.worker), Some(Worker::Guest(_)));
+    let verified = guest && goose && !pool;
+    json!({
+        "connected":connected, "goose":goose, "preflight":guest && goose && pool,
+        "vmVerified":verified, "gpuVerified":verified && config::wants_gpu(peer).unwrap_or(false),
+        "jumpHostOnly":peer["jumpHostOnly"], "name":peer["name"], "machineId":peer["id"],
+        "error":if connected{""}else{"SSH-Zugang, Hostschlüssel und Git-Installation prüfen."}
+    })
 }

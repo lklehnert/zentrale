@@ -55,11 +55,11 @@ def initialize_filesystems():
     exports = []
     for part in Path("/proc/cmdline").read_text().split():
         match = re.fullmatch(
-            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|storage-[0-7]))",
+            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker|storage-[0-7]))",
             part,
         )
         if match:
-            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia")))
+            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia", "worker")))
     if not {"/run/zentrale-workspace", "/run/zentrale-temporary", CONTROL}.issubset(
         {entry[1] for entry in exports}
     ):
@@ -258,7 +258,11 @@ def project_exports():
 
 def prepare_fedora(request):
     load_module("virtio_blk")
-    load_module("ext4")
+    if request.get("chatImage"):
+        load_module("squashfs")
+        load_module("overlay")
+    else:
+        load_module("ext4")
     deadline = time.monotonic() + 10
     while not Path("/dev/vda").exists():
         if time.monotonic() >= deadline:
@@ -267,7 +271,14 @@ def prepare_fedora(request):
     if request.get("provision"):
         subprocess.run(["/usr/sbin/mkfs.ext4", "-q", "-F", "/dev/vda"], check=True)
     os.makedirs(FEDORA, exist_ok=True)
-    mount("/dev/vda", FEDORA, "ext4", NOSUID | NODEV)
+    if request.get("chatImage"):
+        for name in ("base", "upper", "work"):
+            Path("/run", name).mkdir()
+        mount("/dev/vda", "/run/base", "squashfs", READONLY | NOSUID | NODEV)
+        mount("overlay", FEDORA, "overlay", NOSUID | NODEV,
+              "lowerdir=/run/base,upperdir=/run/upper,workdir=/run/work")
+    else:
+        mount("/dev/vda", FEDORA, "ext4", NOSUID | NODEV)
     if request.get("provision"):
         # The verified OCI archive is expanded only inside the VM. The host
         # never mounts a guest disk or executes an image's binaries.
@@ -998,19 +1009,30 @@ def serve_jobs(request):
         nvidia = runpy.run_path(CONTROL + "/nvidia.py", run_name="zentrale_nvidia")
         nvidia["initialize_guest"](Path(FEDORA), request, load_module, mount, BIND)
     socket.sethostname("zentrale-microvm")
-    configure_network(True)
-    report_startup_phase("vm_installing_packages")
-    prepare_standard_packages(Path(FEDORA))
-    report_startup_phase("vm_preparing_tools")
-    prepare_user_shell(Path(FEDORA))
-    prepare_standard_binaries(Path(FEDORA), request.get("standardTools", {}))
-    prepare_csvkit(Path(FEDORA), request.get("csvkitRequirements", []))
-    if request.get("prepareTools"):
+    configure_network(not request.get("chatImage"))
+    if request.get("buildImage"):
+        destination = Path(FEDORA, "opt/worker")
+        destination.mkdir(parents=True, exist_ok=True)
+        mount("/run/zentrale-worker", str(destination), flags=BIND)
+        run_package_manager(["/bin/sh", "-ec", request["buildImage"]], Path(FEDORA))
         os.sync()
         (Path(CONTROL) / "provisioned").touch()
         return
-    prepare_guest_administration(Path(FEDORA), request)
-    prepare_tooling(request)
+    if request.get("chatImage"):
+        prepare_container_cgroups(request["uid"], request["gid"])
+    else:
+        report_startup_phase("vm_installing_packages")
+        prepare_standard_packages(Path(FEDORA))
+        report_startup_phase("vm_preparing_tools")
+        prepare_user_shell(Path(FEDORA))
+        prepare_standard_binaries(Path(FEDORA), request.get("standardTools", {}))
+        prepare_csvkit(Path(FEDORA), request.get("csvkitRequirements", []))
+        if request.get("prepareTools"):
+            os.sync()
+            (Path(CONTROL) / "provisioned").touch()
+            return
+        prepare_guest_administration(Path(FEDORA), request)
+        prepare_tooling(request)
     proof = {
         "os": "fedora",
         "version": "45",

@@ -78,6 +78,13 @@ COPY --from=inference /opt/zentrale-inference/ /opt/zentrale-inference/
 COPY --from=engine /out/zentrale /usr/local/bin/zentrale
 COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer
 COPY --from=keygen /goose /opt/zentrale/worker/goose
+COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
+     backend/remote/microvm/image.sh backend/remote/microvm/init.py \
+     backend/remote/microvm/guest.py backend/remote/microvm/memory.py \
+     backend/remote/microvm/project_scratch.py backend/remote/microvm/nvidia.py \
+     backend/remote/microvm/vfio.py backend/remote/microvm/streams.py \
+     backend/remote/microvm/runner.py backend/remote/microvm/release.json \
+     backend/remote/scripts/terminal.py /opt/zentrale/worker/microvm/
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=gpui /out/ ./frontend/app/

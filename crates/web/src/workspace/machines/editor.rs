@@ -50,12 +50,24 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
         tr("Nur als Jump-Host verwenden"),
         v["jumpHostOnly"] == true,
     );
+    let gpu = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
+    };
+    let properties = rows(&v, "properties");
+    let other = Value::Array(properties.iter().filter(|v| !gpu(v)).cloned().collect());
+    form.controls = page.clone();
+    form = form.check(
+        "detectGpu",
+        tr("GPU in der MicroVM verwenden"),
+        properties.iter().any(gpu),
+    );
     let advanced = append(&page, "details", "");
     advanced.set_class_name("machine-vm");
     append(&advanced, "summary", tr("VM-Einstellungen"));
     form.controls = advanced;
     form = form
-        .note(tr("Diese Einstellungen bleiben gespeichert. Goose nutzt derzeit ein temporäres Profil auf dem SSH-Ziel und startet keine VM."))
+        .note(tr("Automatisch und MicroVM starten Goose in einer eigenen VM. Für NVIDIA die PCI-Liste leer lassen."))
         .field(
             "input.workspaceRoot",
             tr("Arbeitsverzeichnis (optional)"),
@@ -69,7 +81,7 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
                 (tr("Automatisch"), "auto"),
                 ("MicroVM", "microvm"),
                 ("bwrap + cgroups", "bwrap"),
-                (tr("Nur Auto-Approval"), "none"),
+                (tr("Ohne Sandbox"), "none"),
             ]),
             &v["sandbox"],
         )
@@ -88,7 +100,7 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
         .list(
             "input.properties",
             tr("Eigenschaften (kommagetrennt)"),
-            &v["properties"],
+            &other,
         )
         .field(
             "input.microVMCommand",
@@ -102,7 +114,11 @@ pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
 }
 
 fn prepare(args: &mut Value) -> Result<(), String> {
+    let detect = args["detectGpu"].take() == true;
     let m = &mut args["input"];
+    if detect && let Some(properties) = m["properties"].as_array_mut() {
+        properties.push(json!("GPU"));
+    }
     if let Some(devices) = m["gpuDevices"].as_array_mut() {
         for d in devices {
             if let Value::String(pci) = d {

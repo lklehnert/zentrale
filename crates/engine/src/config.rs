@@ -189,6 +189,16 @@ fn mode(s: &str) -> bool {
 // Keep the affected input separate from the human-readable explanation.
 type FieldCheck = Result<(), (&'static str, String)>;
 
+pub fn wants_gpu(v: &Value) -> Result<bool, (&'static str, String)> {
+    let devices = list(v, "gpuDevices").map_err(|why| ("gpuDevices", why))?;
+    let properties = list(v, "properties").map_err(|why| ("properties", why))?;
+    Ok(!devices.is_empty()
+        || properties.iter().any(|s| {
+            s.as_str()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
+        }))
+}
+
 pub fn sandbox(v: &Value) -> FieldCheck {
     storage(v).map_err(|why| ("storage", why))?;
     let runner = text(v, "microVMCommand");
@@ -227,14 +237,7 @@ pub fn sandbox(v: &Value) -> FieldCheck {
             ));
         }
     }
-    let gpu = !devices.is_empty()
-        || list(v, "properties")
-            .map_err(|why| ("properties", why))?
-            .iter()
-            .any(|s| {
-                s.as_str()
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
-            });
+    let gpu = wants_gpu(v)?;
     if gpu && !managed {
         return Err((
             "sandbox",

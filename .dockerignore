@@ -11,6 +11,16 @@ deploy/inference/**
 !deploy/inference/package*.json
 !deploy/inference/clients*.mjs
 !deploy/inference/worker.mjs
+!backend/
+backend/**
+!backend/remote/
+!backend/remote/microvm/
+!backend/remote/microvm/*.py
+backend/remote/microvm/test_*.py
+!backend/remote/microvm/image.sh
+!backend/remote/microvm/release.json
+!backend/remote/scripts/
+!backend/remote/scripts/terminal.py
 !Cargo.toml
 !Cargo.lock
 !frontend/

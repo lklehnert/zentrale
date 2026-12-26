@@ -273,7 +273,7 @@ async fn api(
         };
         let mut results = Vec::new();
         for peer in peers {
-            results.push(workspace::probe(&app, &peer).await);
+            results.push(workspace::probe(&app, &peer, pool).await);
         }
         app.require(&app.store()?.db, &headers)?;
         return Ok(Json(if pool {

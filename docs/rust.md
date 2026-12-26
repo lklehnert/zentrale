@@ -329,39 +329,59 @@ Existing Git-only selections stay Git-only until explicitly changed. The
 Zentrale server remains the default. VPN and Tor chats, private chats
 and side questions keep Goose local.
 
-The SSH account needs the same Landlock and tmpfs support as the server,
-Git, a POSIX shell and the system CA bundle. Use a dedicated account on a
-trusted host. The remote administrator can see the current text prompt,
-tool schemas, tool arguments and final answer. File attachments, memories,
-raw tool results and previous messages are not forwarded as separate data.
-The model can include information from them in a tool call or answer.
-Provider credentials, access checks and billing stay on the server.
+The host runs a Fedora MicroVM for sandbox settings `auto` and `microvm`.
+Use a trusted account with SSH, Git and the [KVM and QEMU prerequisites](sandbox-and-editor.md).
+The remote administrator can see the current prompt, tool schemas, tool
+arguments and final answer. Provider credentials and the conversation
+database stay on the server.
 
-Install the matching Linux binaries for the **target architecture** from
-the same release. The service binary in the image requires compatible glibc.
-For example, to prepare a directory from a running trial container:
+Install the x86-64 worker from the same release. The service binary in the
+image requires compatible glibc. For example, extract the worker from an
+amd64 development container:
 
 ```sh
 mkdir -p worker
 container=$(docker compose ps -q zentrale)
+docker cp "$container:/opt/zentrale/worker/." worker/
 docker cp "$container:/usr/local/bin/zentrale" worker/zentrale
-docker cp "$container:/opt/zentrale/worker/goose" worker/goose
 docker cp "$container:/usr/share/doc/goose/LICENSE" worker/goose.LICENSE
 ```
 
-Install these files under `/opt/zentrale/worker/` on each selected host.
-Make the programs executable and keep them read-only for the SSH account.
-Run `/opt/zentrale/worker/zentrale -check-goose` as that account, or use
-**Verbindung testen** in machine settings. The check uses synthetic calls.
+Install the contents of `worker` under `/opt/zentrale/worker/` on each
+selected host. Keep them read-only for the SSH account. Under **VM-Einstellungen**,
+use **GPU in der MicroVM verwenden** for NVIDIA detection. Hosts prepared for
+VFIO can instead specify their PCI devices. NVIDIA forwarding uses the host
+driver and is intended for trusted workloads.
 
-SSH starts one `zentrale -goose-worker-v1` per turn. Its standard streams
-carry bounded requests and acknowledgements. It requires no additional
-daemon, listening port on the network, SSH forwarding on the destination
-or copy of the database. If the selected worker cannot start, the input
-is blocked before the provider is called. Restore the worker or select a
-different target and resume. Revoking a grant or SSH host key interrupts
-the active session. When the SSH channel closes, the worker discards its
-temporary profile. This mode does not start a VM or run arbitrary commands.
+The first use builds a compressed, read-only Fedora image. It includes
+Goose, the Rust worker, curl, ripgrep, find, Git and Python. To prepare a
+worker ahead of time, run this command as the SSH account on that host.
+Use `gpu` for NVIDIA detection or a comma-separated PCI list for VFIO.
+
+```sh
+/usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py setup cpu
+```
+
+Run it on each desired pool member to warm the pool. The cache defaults
+to `/var/tmp/zentrale-worker-<uid>/runtime` on each machine. The Fedora
+base, build recipe and worker binaries identify the cached image.
+After 14 days the next startup rebuilds it with current Fedora packages
+before starting a new guest. The live image test checks the 100 MiB
+target separately from worker startup.
+
+Each SSH worker lease gets a fresh guest and a private writable layer in RAM.
+A concurrent lease for the same conversation on that host is rejected.
+Once the lease ends, the runner stops the guest and removes its mailbox.
+The guest has loopback for Goose and MCP. A chat network gateway is still
+needed for remote VPN or Tor and for direct network access from guests.
+The worker uses a bounded protocol over standard streams, with no SSH
+port forwarding or remote model credentials. Sandbox setting `none`
+runs the existing Landlock-confined worker on the host.
+
+**Verbindung testen** boots the guest and checks its tools. For NVIDIA
+it also runs a CUDA kernel and checks the result. The pool test checks
+each member's prerequisites without building the guest image on each
+machine.
 
 ## Coverage
 
@@ -384,8 +404,8 @@ imported conversations. VPN-required requests fail closed without a
 confirmed tunnel. OIDC installations cannot fall back to password setup.
 
 The GPUI controls cover more operations than the service currently handles.
-Private VMs, provider device login, Lebrel, hosted GPU jobs, remote
-Goose execution in VMs, external services and provider billing still need
+Private VMs, provider device login, Lebrel, hosted GPU jobs, chat network
+gateways, external services and provider billing still need
 end-to-end integration. Do not deploy this branch as a production upgrade.
 
 The [reference tree](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)

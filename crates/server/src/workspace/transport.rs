@@ -269,11 +269,16 @@ impl Drop for Group {
     }
 }
 
-pub async fn run(
+pub async fn run(cmd: Command, input: &[u8], limit: usize, why: &'static str) -> Result<Vec<u8>> {
+    run_with_timeout(cmd, input, limit, why, Duration::from_secs(60)).await
+}
+
+pub(super) async fn run_with_timeout(
     mut cmd: Command,
     input: &[u8],
     limit: usize,
     why: &'static str,
+    timeout: Duration,
 ) -> Result<Vec<u8>> {
     let work = async {
         // SAFETY: only the async-signal-safe setrlimit syscall runs after fork.
@@ -312,7 +317,7 @@ pub async fn run(
         }
         Ok(bytes)
     };
-    tokio::time::timeout(Duration::from_secs(60), work)
+    tokio::time::timeout(timeout, work)
         .await
         .map_err(|_| "Zeitlimit für die Git-Anfrage erreicht.")?
 }

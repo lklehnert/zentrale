@@ -183,7 +183,7 @@ esac
             with self.assertRaises(ValueError):
                 inspect("read", path="../keys")
             machine = dict(ownerId="initial-admin", id="worker", user=user, name="Worker",
-                           host=HOST, port=endpoint, keyId=key["id"], sandbox="auto", workspaceRoot="~/work")
+                           host=HOST, port=endpoint, keyId=key["id"], sandbox="auto", properties=["GPU"], workspaceRoot="~/work")
             self.api("saveMachine", input=machine)
             self.assertFalse(self.api("testMachine", id="worker")["testMachine"]["connected"])
             # A forced SSH command stands in for the installed worker path.
@@ -194,8 +194,8 @@ esac
             worker.write_text(f"""#!/bin/sh
 export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
-"exec /opt/zentrale/worker/zentrale -check-goose") exec {shlex.quote(str(binary))} -check-goose ;;
-"exec /opt/zentrale/worker/zentrale -goose-worker-v1")
+"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py check "*" gpu"|"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py preflight "*" gpu") exec {shlex.quote(str(binary))} -check-goose ;;
+"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py serve "*" gpu")
   echo $$ > {marker}
   test ! -f {root}/offline || exit 1
   exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
@@ -204,7 +204,8 @@ esac
 """)
             worker.chmod(0o700)
             (root / "keys").write_text(git_key + f'restrict,command="{worker}" ' + key["publicKey"] + "\n")
-            self.assertTrue(self.api("testMachine", id="worker")["testMachine"]["connected"])
+            checked = self.api("testMachine", id="worker")["testMachine"]
+            self.assertTrue(checked["connected"] and checked["gpuVerified"])
             gateway = self.api("generateSSHKey", personal=True)["generateSSHKey"]
             self.api("saveMachine",input=dict(machine,id="gateway",jumpHostOnly=True,keyId=gateway["id"]))
             with self.assertRaises(ValueError):
@@ -218,7 +219,8 @@ esac
             self.api("savePool", input=dict(ownerId="initial-admin", id="pool", name="Pool", memberIds=["worker"]))
             checked = self.api("testPool", id="pool")["testPool"]["machines"][0]
             self.assertTrue(checked["connected"])
-            self.assertTrue(checked["goose"])
+            self.assertTrue(checked["goose"] and checked["preflight"])
+            self.assertFalse(checked["gpuVerified"])
             self.api("setConversationTarget", id=chat, target="pool:pool")
             result = inspect("read", path="README.md")
             self.assertEqual(result["content"], "only committed contents\n")
