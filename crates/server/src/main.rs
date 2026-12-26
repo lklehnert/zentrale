@@ -595,15 +595,24 @@ async fn main() -> database::Result<()> {
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .merge(files::routes())
         .with_state(app.clone());
+    // Returning from main drops the runtime, including outstanding
+    // WebSockets, per-turn children and their private tmpfs profiles.
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("Zentrale listening on {}", listener.local_addr()?);
     turns::recover(app.clone())?;
     tokio::spawn(lifecycle::maintenance(app));
-    axum::serve(
+    let server = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    );
+    tokio::select! {
+        result = server => result?,
+        _ = terminate.recv() => (),
+        _ = interrupt.recv() => (),
+    }
     Ok(())
 }
 

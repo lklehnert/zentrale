@@ -2,7 +2,13 @@ import { chromium, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -214,10 +220,16 @@ async function start(managed = false) {
     })
     .toBe(204);
 }
+const profiles = () =>
+  readdirSync("/dev/shm").filter((name) =>
+    name.startsWith("zentrale-goose-" + server.pid + "-"),
+  );
 async function stop() {
   if (server?.exitCode === null && server.signalCode === null) {
     server.kill();
-    await once(server, "exit");
+    const [exit] = await once(server, "exit");
+    expect(exit).toBe(0);
+    expect(profiles()).toEqual([]);
   }
 }
 let browser;
@@ -1367,6 +1379,28 @@ try {
             ?.role,
       )
       .toBe("assistant");
+    // Stop with Goose still waiting on the provider. The process must
+    // remove its own profile, then recover the same input on restart.
+    await api("submitInput", { ...send, id: "shutdown", text: "warten" });
+    await expect
+      .poll(() => requests.at(-1).messages.at(-1).content)
+      .toBe("warten");
+    expect(profiles()).toHaveLength(1);
+    await stop();
+    await start(true);
+    await expect
+      .poll(
+        async () =>
+          (await api("conversation", { id: local })).conversation.agent.status,
+        { timeout: 15000 },
+      )
+      .toBe("idle");
+    const recovered = (await api("conversation", { id: local })).conversation
+      .messages;
+    expect(
+      recovered.filter((m) => m.role === "user" && m.content === "warten"),
+    ).toHaveLength(1);
+    expect(recovered.filter((m) => m.role === "assistant")).toHaveLength(2);
     const moved = { ...profile, url: endpoint.replace("/v1/", "/v2/") };
     expect((await call("saveModelServer", moved)).ok()).toBe(false);
     await api("saveModelServer", { ...moved, removeKey: true });

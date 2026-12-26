@@ -29,7 +29,10 @@ impl Profile {
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let dir = PathBuf::from(format!("/dev/shm/zentrale-goose-{id}"));
+        let dir = PathBuf::from(format!(
+            "/dev/shm/zentrale-goose-{}-{id}",
+            std::process::id()
+        ));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
         let profile = Self(dir);
         let mut info = std::mem::MaybeUninit::uninit();

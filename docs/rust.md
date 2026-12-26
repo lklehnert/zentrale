@@ -140,8 +140,9 @@ The [pinned Goose CLI](https://github.com/aaif-goose/goose/releases/tag/v1.64.0)
 runs once per turn. Docker and Make use the same SHA-256 verified static
 Linux build for x86-64 or ARM64. For a standalone binary set
 `ZENTRALE_GOOSE_BINARY` to the absolute path of that executable.
-Run `zentrale -check-goose` to check startup, a synthetic tool call and
-completion without contacting an inference provider or opening a database.
+Run `zentrale -check-goose` to exercise startup, all eight tool rounds,
+a large result and final completion. This uses synthetic data and requires
+neither an inference provider nor a database.
 
 Use Linux with Landlock ABI 4 or later and a writable tmpfs at `/dev/shm`.
 The process can execute the pinned binary and write only to its temporary
@@ -149,7 +150,11 @@ profile. Landlock limits outbound TCP to the port used by the local bridge.
 Its network rule matches port numbers, not remote IP addresses. Goose has
 no provider credentials, shell extension, persistent profile or default
 tool bundle. The CLI writes temporary files even in no-session mode.
-Zentrale removes the profile on completion, cancellation and socket close.
+Zentrale removes the profile on completion, cancellation, socket close,
+SIGTERM and SIGINT. Use a private shared-memory mount for the container.
+A hard kill of a standalone server can leave its profiles in that mount
+until it is discarded. On restart, the server resumes active regular
+inputs. An interrupted provider request can be billed again.
 
 Goose calls a per-turn Chat Completions endpoint on loopback. Zentrale
 builds the provider request from its own authenticated conversation and
