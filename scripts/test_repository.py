@@ -296,6 +296,8 @@ case "$SSH_ORIGINAL_COMMAND" in
   test -f {root}/cleared && printf '%s\n' '{{"bytes":0,"exists":false}}' && exit 0
   printf '%s\n' '{{"bytes":65536,"exists":true}}' ;;
 "exec /bin/sh -c "*" sh 'clear' "*" cpu")
+  : > {root}/cleanup-attempt
+  test ! -f {root}/cleanup-offline || exit 1
   : > {root}/cleared
   printf '%s\n' '{{"bytes":0,"exists":false}}' ;;
 "exec /bin/sh -c "*" sh 'sizes' "*" cpu")
@@ -490,7 +492,25 @@ esac
                     break
                 time.sleep(.05)
             self.assertFalse(profiles())
+            self.api("trustHostKey", personal=True, publicKey=line, trust="trust")
+            (root/"cleanup-attempt").unlink()
+            (root/"cleared").unlink()
+            (root/"cleanup-offline").touch()
             self.api("deleteConversation", id=plain, stop=True)
+            for _ in range(100):
+                if (root/"cleanup-attempt").exists():
+                    break
+                time.sleep(.05)
+            self.assertTrue((root/"cleanup-attempt").exists())
+            self.assertFalse((root/"cleared").exists())
+            self.assertTrue(workspaces()[0]["retired"])
+            (root/"cleanup-offline").unlink()
+            for _ in range(200):
+                if not workspaces():
+                    break
+                time.sleep(.05)
+            self.assertFalse(workspaces())
+            self.assertTrue((root/"cleared").exists())
             with self.assertRaises(ValueError):
                 self.api("deleteSSHKey", personal=True, id=key["id"])
             self.api("setConversationTarget", id=chat, target="")

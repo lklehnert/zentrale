@@ -1762,23 +1762,27 @@ try {
     old
       .prepare(
         `UPDATE conversations
-      SET created_at='2000-01-01',data=json_set(data,'$.nativeEndpoint',?)
+      SET created_at='2000-01-01'
       WHERE kind='agent' AND id IN (?,?)`,
       )
-      .run("0".repeat(64), expired, pinned);
+      .run(expired, pinned);
     old
       .prepare(
         `INSERT INTO work_queue(kind,id,parent_id,data,created_at)
-      VALUES('agent_input','old-input',?,'{"status":"queued"}','2000-01-01')`,
+      VALUES('agent_input','old-input',?,json_object(
+        'id','old-input','status','queued','text','Expired work must stay deleted'
+      ),'2000-01-01')`,
       )
       .run(expired);
     old.close();
     expect(readFileSync(configured).includes("fixture-token")).toBe(false);
     expect(readFileSync(configured).includes("own-fixture-key")).toBe(false);
+    const callsBeforeExpiry = requests.length;
     await start(true);
     await expect
       .poll(async () => (await call("conversation", { id: expired })).status())
       .toBe(400);
+    expect(requests).toHaveLength(callsBeforeExpiry);
     expect(
       (await api("conversation", { id: pinned })).conversation.agent.chatPinned,
     ).toBe(true);

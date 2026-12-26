@@ -432,8 +432,10 @@ Each SSH worker lease gets a fresh guest and a private writable layer in RAM.
 Regular chats reuse their working directory on that machine. It is the only
 chat data the worker retains between VM launches. **Arbeitsverzeichnisse**
 groups directories by machine and measures their allocated disk space on
-demand. Select a directory to clear it while its chat is idle. After chat deletion or
-expiry the server retries remote cleanup until the machine confirms removal.
+demand. Select a directory to clear it while its chat is idle. Chat deletion
+or expiry starts background cleanup of workspaces and repository keys. On
+failure Zentrale retries at increasing intervals, capped at five minutes.
+The cleanup record survives restarts until removal is confirmed.
 A concurrent lease for the same conversation on that host is rejected.
 Once the lease ends, the runner stops the guest and removes its mailbox.
 Goose and MCP use loopback. Shell commands run as the guest user.
@@ -457,7 +459,8 @@ and submits the change atomically. Uploaded files belong to the conversation.
 The service sends attachments with the active input and includes referenced
 files, tool activities and changes in the authenticated offline export.
 
-The service checks for expired local conversations on startup and hourly.
+The service expires local conversations before resuming work on startup,
+and checks again hourly.
 The default is 45 days since the most recent user input, with half the
 retention period as a grace period after unpinning. Pinned chats and
 imported conversations are excluded. Expiry also clears queued work.

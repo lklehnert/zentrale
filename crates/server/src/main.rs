@@ -167,6 +167,7 @@ struct Service {
     origins: Origins,
     changed: watch::Sender<()>,
     permissions: watch::Sender<()>,
+    cleanup: tokio::sync::Notify,
     live: broadcast::Sender<(String, String)>,
     turns: turns::Runner,
 }
@@ -381,9 +382,11 @@ async fn api(
                 return Ok((json!({req.query:data}),None))
             }
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
-            let permissions=matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
+            let deleted=req.query=="deleteConversation";
+            let permissions=deleted||matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
             let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
             if permissions{app.permissions.send_replace(());}
+            if deleted{app.cleanup.notify_one();}
             app.changed.send_replace(());
             Ok(result)
         }
@@ -687,6 +690,7 @@ async fn serve() -> database::Result<()> {
         origins,
         changed: watch::channel(()).0,
         permissions: watch::channel(()).0,
+        cleanup: Default::default(),
         live: broadcast::channel(128).0,
         turns,
     });
@@ -710,10 +714,12 @@ async fn serve() -> database::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
+    lifecycle::expire(&app).await.map_err(|e| e.message())?;
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("Zentrale listening on {}", listener.local_addr()?);
     turns::recover(app.clone())?;
-    tokio::spawn(lifecycle::maintenance(app));
+    tokio::spawn(lifecycle::maintenance(app.clone()));
+    tokio::spawn(lifecycle::cleanup_deleted(app));
     let server = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<SocketAddr>(),

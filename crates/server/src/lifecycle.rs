@@ -301,27 +301,51 @@ fn prune(db: &Connection, after: &str) -> Result<(String, bool)> {
     Ok((next, changed))
 }
 
+pub async fn expire(app: &App) -> Result<()> {
+    let mut cursor = String::new();
+    loop {
+        let state = app.clone();
+        let (next, changed) = blocking(move || prune(&state.store()?.db, &cursor)).await?;
+        if changed {
+            app.permissions.send_replace(());
+            app.changed.send_replace(());
+            app.cleanup.notify_one();
+        }
+        if next.is_empty() {
+            return Ok(());
+        }
+        cursor = next;
+    }
+}
+
 pub async fn maintenance(app: App) {
     loop {
-        let mut cursor = String::new();
-        loop {
-            let state = app.clone();
-            let Ok((next, changed)) = blocking(move || prune(&state.store()?.db, &cursor)).await
-            else {
-                eprintln!("unable to check conversation expiry");
-                break;
-            };
-            if changed {
-                app.permissions.send_replace(());
-                app.changed.send_replace(());
-            }
-            if next.is_empty() {
-                break;
-            }
-            cursor = next;
-        }
-        workspaces::clean_retired(&app).await;
-        git_providers::clean_retired(&app).await;
         tokio::time::sleep(Duration::from_secs(3600)).await;
+        if expire(&app).await.is_err() {
+            eprintln!("unable to check conversation expiry");
+        }
+    }
+}
+
+pub async fn cleanup_deleted(app: App) {
+    use zentrale_engine::receipt::RETRY_SECONDS;
+    let mut attempt = 0;
+    loop {
+        let (directories, keys) = tokio::join!(
+            workspaces::clean_retired(&app),
+            git_providers::clean_retired(&app),
+        );
+        if directories || keys {
+            let delay = Duration::from_secs(u64::from(RETRY_SECONDS[attempt]));
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {
+                    attempt = (attempt + 1).min(RETRY_SECONDS.len() - 1);
+                }
+                _ = app.cleanup.notified() => attempt = 0,
+            }
+        } else {
+            app.cleanup.notified().await;
+            attempt = 0;
+        }
     }
 }

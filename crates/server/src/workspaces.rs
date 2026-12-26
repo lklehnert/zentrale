@@ -128,7 +128,7 @@ fn forget(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn clean_retired(app: &App) {
+pub async fn clean_retired(app: &App) -> bool {
     // The inventory is the cleanup queue. Keep entries on failed or
     // disconnected hosts so cleanup can retry and the owner can still see them.
     let Ok(rows) = app.store().and_then(|store| {
@@ -139,13 +139,21 @@ pub async fn clean_retired(app: &App) {
         )
     }) else {
         eprintln!("unable to list retired workspaces");
-        return;
+        return true;
     };
+    let mut pending = false;
     for row in rows {
-        if remote(app, &row, true).await.is_ok()
-            && let Ok(store) = app.store()
+        let cleared = remote(app, &row, true)
+            .await
+            .is_ok_and(|status| status["exists"] == false && status["bytes"] == 0);
+        if !cleared
+            || app
+                .store()
+                .and_then(|store| forget(&store.db, text(&row, "id")))
+                .is_err()
         {
-            let _ = forget(&store.db, text(&row, "id"));
+            pending = true;
         }
     }
+    pending
 }

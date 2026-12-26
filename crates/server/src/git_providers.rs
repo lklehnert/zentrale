@@ -648,19 +648,27 @@ pub fn retire(db: &Connection, agent: &str, network: Network) -> Result<()> {
     Ok(())
 }
 
-pub async fn clean_retired(app: &App) {
-    let _mutation = MUTATIONS.lock().await;
+pub async fn clean_retired(app: &App) -> bool {
+    let Ok(_mutation) = MUTATIONS.try_lock() else {
+        return true;
+    };
     let Ok(items) = app.store().and_then(|store| chat::rows(&store.db,
         &format!("SELECT json_set(data,'$.chat',parent_id) {BINDINGS}
             AND NOT EXISTS(SELECT 1 FROM conversations WHERE kind='agent' AND id=targets.parent_id)"), [],
     )) else {
         eprintln!("unable to list retired Git bindings");
-        return;
+        return true;
     };
+    let mut pending = false;
     for row in items {
         // Keep the binding available for a later retry on authorization or network failure.
-        if let Ok(network) = Network::read(&row, "requireVpn") {
-            let _ = revoke(app, &row, text(&row, "chat"), network).await;
-        }
+        let Ok(network) = Network::read(&row, "requireVpn") else {
+            pending = true;
+            continue;
+        };
+        pending |= revoke(app, &row, text(&row, "chat"), network)
+            .await
+            .is_err();
     }
+    pending
 }
