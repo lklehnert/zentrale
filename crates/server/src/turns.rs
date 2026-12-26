@@ -577,7 +577,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             .resume(invocation, output, f, &mut request.body)
             .await?;
         // Bound all tool loops, including when a provider repeats a valid call.
-        if used.len() == 8 {
+        if used.len() == zentrale_worker::goose::TOOL_LIMIT {
             let body = request.body.as_object_mut().unwrap();
             body.remove("tools");
             body.remove("parallel_tool_calls");

@@ -254,23 +254,25 @@ impl Agent {
         f: Function,
         body: &mut Value,
     ) -> Result<()> {
-        let raw = output.to_string();
+        // A receipt keeps the result in Zentrale. Goose can spool large
+        // responses to a file or append turn metadata after a tool message.
+        let receipt = json!({"completed":invocation.key}).to_string();
         invocation
             .reply
             .send(json_response(
                 200,
-                mcp::result(&invocation.rpc, &raw, false),
+                mcp::result(&invocation.rpc, &receipt, false),
             ))
             .map_err(|_| FAILED)?;
-        let (mut next, reply) = self.next().await?;
-        // Import only the authenticated exchange. Internal skills, system
-        // text, host paths and Goose session metadata never reach providers.
-        let history = next["messages"].as_array_mut().ok_or(INVALID)?;
-        let mut result = history.pop().ok_or(INVALID)?;
-        if result["role"] != "tool"
-            || result["tool_call_id"] != invocation.key
-            || result["content"] != raw
-        {
+        let (next, reply) = self.next().await?;
+        let acknowledged = next["messages"].as_array().is_some_and(|messages| {
+            messages.iter().rev().any(|msg| {
+                msg["role"] == "tool"
+                    && msg["tool_call_id"] == invocation.key
+                    && msg["content"] == receipt
+            })
+        });
+        if !acknowledged {
             return Err(INVALID.into());
         }
         let messages = body["messages"].as_array_mut().ok_or(Error::Internal)?;
@@ -278,8 +280,7 @@ impl Agent {
             json!({"role":"assistant","content":null,"tool_calls":[{"id":f.id,"type":"function",
             "function":{"name":f.name,"arguments":f.arguments}}]}),
         );
-        result["tool_call_id"] = f.id.into();
-        messages.push(chat::project(&result, "role tool_call_id content"));
+        messages.push(json!({"role":"tool","tool_call_id":f.id,"content":output.to_string()}));
         self.model = Some((next, reply));
         Ok(())
     }
@@ -294,23 +295,32 @@ pub struct Invocation {
 /// Offline container readiness check. Exercise both directions of the
 /// Goose bridge without opening the installation database or a provider.
 pub async fn check() -> Result<()> {
+    use zentrale_worker::goose::TOOL_LIMIT;
     let mut body =
-        json!({"tools":tools::declarations(false),"messages":[{"role":"user","content":"Test"}]});
+        json!({"tools":tools::declarations(true),"messages":[{"role":"user","content":"Test"}]});
     let mut agent = Agent::start(&body).await?;
-    let function = Function {
-        id: "probe".into(),
-        name: "deliver_file".into(),
-        arguments: json!({"name":"test.txt","content":"ok"}).to_string(),
-    };
-    let invocation = agent.dispatch(&function).await?;
-    agent
-        .resume(
-            invocation,
-            json!({"name":"test.txt","size":2}),
-            function,
-            &mut body,
-        )
-        .await?;
+    for index in 0..TOOL_LIMIT {
+        let function = Function {
+            id: format!("probe-{index}"),
+            name: "humanize_text".into(),
+            arguments: json!({"texts":[format!("sample-{index}")],"network":true}).to_string(),
+        };
+        let invocation = agent.dispatch(&function).await?;
+        // Cross Goose's large-result threshold on the last tool round.
+        let text = if index + 1 == TOOL_LIMIT {
+            "example ".repeat(26000)
+        } else {
+            format!("result-{index}")
+        };
+        let output = json!({"texts":[text]});
+        let expected = output.to_string();
+        agent
+            .resume(invocation, output, function, &mut body)
+            .await?;
+        if body["messages"][2 * index + 2]["content"] != expected {
+            return Err(INVALID.into());
+        }
+    }
     agent.finish("ok").await
 }
 

@@ -13,6 +13,8 @@ use std::{
     process::Command,
 };
 
+pub const TOOL_LIMIT: usize = 8;
+
 pub struct Profile(PathBuf);
 impl Drop for Profile {
     fn drop(&mut self) {
@@ -66,6 +68,9 @@ impl Profile {
             .env("OPENAI_API_KEY", token)
             .env("OPENAI_TIMEOUT", "3600")
             .env("GOOSE_MODE", "auto")
+            // The bridge owns model context. Internal summaries must never
+            // turn into extra model requests during a tool round.
+            .env("GOOSE_AUTO_COMPACT_THRESHOLD", "0.0")
             .env("GOOSE_SYSTEM_PROMPT_FILE_PATH", self.0.join("prompt"))
             .env("GOOSE_DISABLE_KEYRING", "true")
             .env("GOOSE_TELEMETRY_OFF", "true")
@@ -77,7 +82,7 @@ impl Profile {
                 "--no-profile",
                 "--no-session",
                 "--max-turns",
-                "9",
+                &(TOOL_LIMIT + 1).to_string(),
                 "--instructions",
                 "-",
             ]);
