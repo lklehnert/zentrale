@@ -85,6 +85,7 @@ COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
      backend/remote/microvm/vfio.py backend/remote/microvm/streams.py \
      backend/remote/microvm/runner.py backend/remote/microvm/release.json \
      backend/remote/scripts/terminal.py /opt/zentrale/worker/microvm/
+COPY scripts/install-worker /usr/local/share/zentrale/install-worker
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
 COPY --from=gpui /out/ ./frontend/app/

@@ -345,13 +345,24 @@ container=$(docker compose ps -q zentrale)
 docker cp "$container:/opt/zentrale/worker/." worker/
 docker cp "$container:/usr/local/bin/zentrale" worker/zentrale
 docker cp "$container:/usr/share/doc/goose/LICENSE" worker/goose.LICENSE
+docker cp "$container:/usr/local/share/zentrale/install-worker" ./install-worker
 ```
 
-Install the contents of `worker` under `/opt/zentrale/worker/` on each
-selected host. Keep them read-only for the SSH account. Under **VM-Einstellungen**,
-use **GPU in der MicroVM verwenden** for NVIDIA detection. Hosts prepared for
-VFIO can instead specify their PCI devices. NVIDIA forwarding uses the host
-driver and is intended for trusted workloads.
+A host administrator can install the bundle under `/opt/zentrale/worker/`.
+On shared machines, copy the extracted bundle and `scripts/install-worker`
+to the host and run the installer as the SSH account:
+
+```sh
+./install-worker worker --prepare gpu
+```
+
+Omit `--prepare` to build on first use. The installer uses a private
+directory on the host's local disk and activates the new bundle atomically.
+A centrally installed worker takes precedence.
+
+Under **VM-Einstellungen**, use **GPU in der MicroVM verwenden** for NVIDIA
+detection. Hosts prepared for VFIO can instead specify their PCI devices.
+NVIDIA forwarding uses the host driver and is intended for trusted workloads.
 
 The first use builds a compressed, read-only Fedora image. It includes
 Goose, the Rust worker, curl, ripgrep, find, Git and Python. To prepare a

@@ -21,6 +21,9 @@ backend/remote/microvm/test_*.py
 !backend/remote/microvm/release.json
 !backend/remote/scripts/
 !backend/remote/scripts/terminal.py
+!scripts/
+scripts/**
+!scripts/install-worker
 !Cargo.toml
 !Cargo.lock
 !frontend/

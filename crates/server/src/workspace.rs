@@ -346,6 +346,19 @@ pub fn valid_alias(alias: &str) -> bool {
     Host::new(host, port, "git").is_ok_and(|h| h.alias() == alias)
 }
 
+// A managed host can install the bundle centrally. A shared Linux account
+// can use its own installation on the machine-local disk instead.
+const GUEST: &str = r#"
+worker=/opt/zentrale/worker
+if [ ! -r "$worker/microvm/chat.py" ]; then
+    uid=$(/usr/bin/id -u) || exit 1
+    root=/var/tmp/zentrale-worker-$uid
+    [ "$(LC_ALL=C /usr/bin/stat -c "%u:%a:%F" -- "$root" 2>/dev/null)" = "$uid:700:directory" ] || exit 1
+    worker=$root/install
+fi
+exec /usr/bin/python3 -BsE "$worker/microvm/chat.py" "$@"
+"#;
+
 #[derive(Clone, PartialEq)]
 enum Worker {
     Host,
@@ -401,7 +414,8 @@ impl Worker {
                     ),
                 };
                 format!(
-                    "exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py {action} {scope} {device}"
+                    "exec /bin/sh -c {} sh {action} {scope} {device}",
+                    quote(GUEST)
                 )
             }
             Self::Unsupported => return Err(UNAVAILABLE.into()),

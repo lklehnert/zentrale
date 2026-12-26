@@ -194,8 +194,8 @@ esac
             worker.write_text(f"""#!/bin/sh
 export ZENTRALE_GOOSE_BINARY={shlex.quote(str(goose))}
 case "$SSH_ORIGINAL_COMMAND" in
-"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py check "*" gpu"|"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py preflight "*" gpu") exec {shlex.quote(str(binary))} -check-goose ;;
-"exec /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py serve "*" gpu")
+"exec /bin/sh -c "*" sh check "*" gpu"|"exec /bin/sh -c "*" sh preflight "*" gpu") exec {shlex.quote(str(binary))} -check-goose ;;
+"exec /bin/sh -c "*" sh serve "*" gpu")
   echo $$ > {marker}
   test ! -f {root}/offline || exit 1
   exec {shlex.quote(str(binary))} -goose-worker-v1 ;;
