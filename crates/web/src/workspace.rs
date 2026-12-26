@@ -1,11 +1,17 @@
 use crate::browser::label as tr;
 mod actions;
 mod ui;
-use gpui_kit::component::{Selectable as _, Sizable as _, button::ButtonVariants as _};
+use gpui_kit::component::{
+    Selectable as _, Sizable as _,
+    alert::Alert,
+    button::{Button, ButtonVariants as _},
+    empty::{Empty, EmptyDescription, EmptyHeader},
+};
 use ui::*;
 mod activity;
 mod catalog;
 mod commands;
+mod composer;
 mod create;
 mod diff;
 mod export;
@@ -24,10 +30,13 @@ mod response;
 mod settings;
 mod sharing;
 mod side;
+use crate::appearance::{
+    ACCENT, BACKGROUND, CODE, HOVER, INK, LINE, MUTED, NAVIGATION, SURFACE, TINT, Tone,
+};
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
-use gpui_kit::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -45,24 +54,9 @@ use crate::outbox::{Outbox, Status, Update};
 const STOP: &str = "stopAgent";
 const RESUME: &str = "resumeInputs";
 
-type Tone = (u32, u32);
 fn color(tone: Tone) -> gpui_kit::Rgba {
-    gpui_kit::rgb(if crate::appearance::current().dark {
-        tone.1
-    } else {
-        tone.0
-    })
+    gpui_kit::rgb(crate::appearance::current().color(tone))
 }
-const BACKGROUND: Tone = (0xffffff, 0x17181d);
-const INK: Tone = (0x212232, 0xf2f2f7);
-const MUTED: Tone = (0x686b7d, 0xadafc2);
-const LINE: Tone = (0xe6e6ee, 0x32333e);
-const ACCENT: Tone = (0x5949cf, 0xb7adff);
-const HOVER: Tone = (0x4637b5, 0xd4ccff);
-const TINT: Tone = (0xece9fc, 0x35314e);
-const SURFACE: Tone = (0xffffff, 0x23242c);
-const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
-const CODE: Tone = (0xf4f4f8, 0x292a34);
 const SIDE: f32 = 256.;
 const HOME_DRAFT: &str = "draft/home";
 
@@ -86,9 +80,10 @@ struct Workspace {
     web: Browser,
     generation: u64,
     menu: bool,
+    actions_open: bool,
     loading_page: bool,
     settings_open: bool,
-    admin_settings: bool,
+    settings_view: Option<Entity<gpui_kit::component::setting::SettingsState>>,
     home_model: Value,
     home_network: Network,
     command: String,
@@ -106,7 +101,6 @@ impl Workspace {
             Event::HomeModel(model) => self.home_model = model,
             Event::HomeNetwork(mode) => self.home_network = mode,
             Event::Palette => self.directory(),
-            Event::Appearance => (),
             Event::QuickAction(key) => self.quick_action(&key),
             Event::Side => {
                 if self.side_scroll.max_offset().y + self.side_scroll.offset().y < px(40.) {
@@ -132,6 +126,7 @@ impl Workspace {
                 self.replying = None;
                 self.error = None;
                 self.menu = false;
+                self.actions_open = false;
                 self.settings_open = false;
                 self.loading_page = false;
                 self.scroll = ScrollHandle::default();
@@ -685,10 +680,23 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
-        let split = !self.settings_open && self.side.is_some() && width >= 790.;
-        let side_only = !self.settings_open && self.side.is_some() && !split;
+        let root = div()
+            .size_full()
+            .flex()
+            .font_family("Ubuntu")
+            .text_size(px(15.))
+            .text_color(color(INK))
+            .bg(color(BACKGROUND));
+        if self.settings_open {
+            self.web.hide_editor();
+            self.web.transcript(&[]);
+            side::draft().set_hidden(true);
+            return root.child(self.settings(width, window, cx));
+        }
+        let split = self.side.is_some() && width >= 790.;
+        let side_only = self.side.is_some() && !split;
         if self.side.is_some() {
-            side::draft().set_hidden(self.settings_open);
+            side::draft().set_hidden(self.actions_open);
         }
         let side_width = if split {
             (width * 0.44).min(510.)
@@ -740,13 +748,15 @@ impl Render for Workspace {
                 d.child(self.chat_header(chat, narrow, writable, cx))
             });
         if (private.is_none() && self.offline) || self.error.is_some() {
-            area = area.child(div().bg(color((0xffeed9, 0x583f25))).px_5().py_3().child(
-                if self.offline && private.is_none() {
-                    tr("Verbindung unterbrochen. Neuer Versuch läuft …").into()
-                } else {
-                    self.error.clone().unwrap_or_default()
-                },
-            ));
+            let alert = if self.offline && private.is_none() {
+                Alert::warning(
+                    "connection",
+                    tr("Verbindung unterbrochen. Neuer Versuch läuft …"),
+                )
+            } else {
+                Alert::error("chat-error", self.error.clone().unwrap_or_default())
+            };
+            area = area.child(alert.banner());
         }
         if let Some(goal) = &chat.goal {
             area = area.child(
@@ -791,7 +801,10 @@ impl Render for Workspace {
                 } else {
                     tr("Unterhaltung wird geladen …")
                 };
-                history = history.child(div().py_4().text_color(color(MUTED)).child(info));
+                history =
+                    history.child(Empty::new().flex_1().header(
+                        EmptyHeader::new().description(EmptyDescription::new().child(info)),
+                    ));
             }
         }
         if let Some(a) = agent.filter(|a| !a.task_sources.is_empty()) {
@@ -818,13 +831,12 @@ impl Render for Workspace {
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
         let reviewer = agent.is_some_and(|a| a.role == "approver");
-        self.web.transcript(
-            if reviewer || self.settings_open || side_only || (narrow && sidebar) {
+        self.web
+            .transcript(if reviewer || side_only || (narrow && sidebar) {
                 &[]
             } else {
                 &chat.messages
-            },
-        );
+            });
         if reviewer {
             history = history.child(button(
                 tr("Freigabeprüfungen ansehen"),
@@ -900,34 +912,11 @@ impl Render for Workspace {
                     move |this| this.details(Some(&key)),
                 )));
             }
-            for file in &m.attachments {
-                let (owner, key, name) = (id.to_owned(), file.id.clone(), file.name.clone());
-                let mut actions = div()
-                    .id(SharedString::from(key.clone()))
-                    .flex()
-                    .flex_wrap()
-                    .gap_2();
-                if let Some(kind) = file.preview(private.is_some()) {
-                    let (owner, key, name) = (owner.clone(), key.clone(), name.clone());
-                    actions = actions.child(button(tr("Ansehen"), false, cx, move |this| {
-                        this.preview_file(&owner, &key, &name, kind)
-                    }));
-                }
-                row = row.child(actions.child(button(
-                    format!("Download · {}", file.name),
-                    false,
-                    cx,
-                    move |this| {
-                        if let Some(p) = &this.private {
-                            if p.owner == owner {
-                                p.save(&key, &name)
-                            }
-                        } else {
-                            download(&owner, &key)
-                        }
-                    },
-                )));
-            }
+            row = row.children(
+                m.attachments
+                    .iter()
+                    .map(|file| self.delivered_attachment(id, file, cx)),
+            );
             if branchable && m.role == "user" {
                 let (fork, edit) = (m.id.clone(), m.id.clone());
                 row = row.child(
@@ -1050,8 +1039,7 @@ impl Render for Workspace {
             ));
         }
         let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
-        let show_editor =
-            editable && !disconnected && !self.settings_open && !side_only && !(narrow && sidebar);
+        let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
         let allow_file = !home && reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let target = reply.map(|q| format!("answer/{}", q.id));
         self.web.editor(
@@ -1062,19 +1050,15 @@ impl Render for Workspace {
             } else {
                 ""
             },
-            wide_sidebar + gutter + 12.,
-            side_width + gutter + 12.,
-            show_editor,
+            show_editor && !self.actions_open,
             private.is_some_and(|p| p.locked()) || (home && self.pending.is_some()),
         );
         let busy = queue || private.is_some_and(|p| p.session.busy);
-        self.web
-            .position_draft(bottom + 79., busy && reply.is_none());
-        self.web.position_attachment(
-            wide_sidebar + gutter + 9.,
-            bottom + 6.,
+        self.web.draft_placeholder(busy && reply.is_none());
+        self.web.show_attachment(
             show_editor
                 && allow_file
+                && !self.actions_open
                 && self.pending.is_none()
                 && private.is_none_or(|p| !p.locked()),
         );
@@ -1087,51 +1071,19 @@ impl Render for Workspace {
                 .or_else(|| self.uploads.get(id))
                 .filter(|files| !files.is_empty() && reply.is_none())
             {
-                let mut tray = div()
-                    .id("files")
-                    .max_h(px(134.))
-                    .flex_shrink_0()
-                    .mx_4()
-                    .overflow_y_scroll();
-                for file in files {
-                    let (owner, file_id) = (id.to_owned(), file.id.clone());
-                    tray = tray.child(
-                        div()
-                            .id(SharedString::from(file_id.clone()))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .py_1()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(file.file.name()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(color(MUTED))
-                                    .child(file.size_label()),
-                            )
-                            .children(self.draft_preview(file, cx))
-                            .child(button(tr("Entfernen"), false, cx, move |this| {
-                                if let Some(p) = &mut this.private {
-                                    if owner == p.owner && !p.locked() {
-                                        p.uploads.retain(|file| file.id != file_id);
-                                    }
-                                } else if this.pending.is_none()
-                                    && let Some(files) = this.uploads.get_mut(&owner)
-                                {
-                                    files.retain(|file| file.id != file_id);
-                                    this.error = None;
-                                }
-                            })),
-                    );
-                }
-                area = area.child(tray);
+                area = area.child(
+                    div()
+                        .id("files")
+                        .max_h(px(134.))
+                        .flex_shrink_0()
+                        .mx(px(gutter))
+                        .mb_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .overflow_y_scroll()
+                        .children(files.iter().map(|file| self.draft_attachment(id, file, cx))),
+                );
             }
             let phase = chat
                 .agent_run_state
@@ -1190,31 +1142,38 @@ impl Render for Workspace {
             } else {
                 icon_button(Glyph::ArrowUp, cx, |this| this.compose(false))
             };
-            let toolbar = div()
-                .h(px(50.))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_1()
+            let toolbar = composer::toolbar("chat-toolbar")
                 .when(allow_file, |d| {
-                    d.child(
+                    d.content(
                         div()
+                            .relative()
                             .flex()
-                            .size(px(40.))
+                            .size(px(36.))
                             .items_center()
                             .justify_center()
-                            .child(icon(Glyph::Paperclip, 20., INK)),
+                            .child(icon(Glyph::Paperclip, 18., MUTED))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .child(composer::browser_slot("attach-files")),
+                            ),
                     )
                 })
                 .when(reply.is_none(), |d| {
-                    d.child(
-                        control("commands", cx, Self::conversation_actions)
-                            .ghost()
-                            .w(px(36.))
-                            .h(px(36.))
-                            .label("/")
-                            .tooltip(tr("Befehle"))
-                            .accessibility_label(tr("Befehle")),
+                    d.content(
+                        self.action_menu(
+                            Button::new("commands")
+                                .ghost()
+                                .w(px(36.))
+                                .h(px(36.))
+                                .label("/")
+                                .tooltip(tr("Befehle"))
+                                .accessibility_label(tr("Befehle")),
+                            gpui_kit::Anchor::BottomLeft,
+                            cx,
+                            |key| key.starts_with('/'),
+                        ),
                     )
                 })
                 .when(
@@ -1223,47 +1182,25 @@ impl Render for Workspace {
                             .is_empty()),
                     |d| d.child(self.composer_model(narrow, cx)),
                 )
-                .child(div().flex_1())
-                .when(home && !narrow, |d| d.child(self.network_switch(cx)))
+                .content(div().flex_1())
+                .when(home && !narrow, |d| d.content(self.network_switch(cx)))
                 .when(queue, |d| {
                     d.child(action(tr("Einreihen"), Glyph::Plus, cx, |this| {
                         this.compose(true)
                     }))
                 })
-                .child(send);
+                .content(send);
             area = area.child(hint).child(
                 div()
-                    .h(px(110.))
                     .mx(px(gutter))
                     .mb(px(bottom))
                     .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .bg(color(SURFACE))
-                    .border_1()
-                    .border_color(color(LINE))
-                    .rounded(px(18.))
-                    .shadow_sm()
-                    .child(toolbar),
+                    .child(composer::surface("chat-composer", "draft", toolbar)),
             );
         }
-        div()
-            .size_full()
-            .flex()
-            .font_family("Ubuntu")
-            .text_size(px(15.))
-            .text_color(color(INK))
-            .bg(color(BACKGROUND))
-            .when(sidebar, |root| root.child(self.sidebar(narrow, cx)))
-            .when(!(side_only || narrow && self.menu), |root| {
-                if self.settings_open {
-                    root.child(self.settings(narrow, cx))
-                } else {
-                    root.child(area)
-                }
-            })
-            .when(!self.settings_open && self.side.is_some(), |root| {
+        root.when(sidebar, |root| root.child(self.sidebar(narrow, cx)))
+            .when(!(side_only || narrow && self.menu), |root| root.child(area))
+            .when(self.side.is_some(), |root| {
                 root.child(self.side_panel(side_width, cx))
             })
     }
@@ -1301,9 +1238,6 @@ pub async fn start() {
                         workspace.account["id"].as_str().unwrap_or_default(),
                         Rc::new(move |event| {
                             let _ = entity.update(&mut app.clone(), |this: &mut Workspace, cx| {
-                                if matches!(event, Event::Appearance) {
-                                    apply_theme(cx);
-                                }
                                 if let Err(e) = this.receive(event) {
                                     this.error = Some(e.to_string())
                                 }

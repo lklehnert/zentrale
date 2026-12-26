@@ -6,13 +6,15 @@ use gpui_kit::component::{
     Disableable as _, Icon, Selectable as _, Theme, ThemeMode,
     bubble::{Bubble, BubbleVariant},
     button::{Button, ButtonGroup},
-    message::MessageAlignment,
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle},
+    message::{Message as KitMessage, MessageAlignment, MessageContent},
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
     Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
-    BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash
+    BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
+    Folder, FileText
 ]);
 
 pub(super) fn apply_theme(cx: &mut App) {
@@ -135,6 +137,24 @@ pub(super) fn icon_button(
     header_action(true, glyph, cx, click)
 }
 
+fn icon_control(button: Button, glyph: Glyph, label: &'static str) -> Button {
+    button
+        .map(|b| {
+            if glyph == Glyph::ArrowUp {
+                b.primary()
+            } else {
+                b.ghost()
+            }
+        })
+        .w(px(40.))
+        .h(px(40.))
+        .p_0()
+        .icon(Icon::new(glyph).with_size(px(19.)))
+        .rounded_lg()
+        .tooltip(label)
+        .accessibility_label(label)
+}
+
 fn header_action(
     compact: bool,
     glyph: Glyph,
@@ -155,30 +175,17 @@ fn header_action(
     if !compact {
         return button(label, false, cx, click);
     }
-    control(label, cx, click)
-        .map(|b| {
-            if glyph == Glyph::ArrowUp {
-                b.primary()
-            } else {
-                b.ghost()
-            }
-        })
-        .w(px(40.))
-        .h(px(40.))
-        .p_0()
-        .child(Icon::new(glyph).with_size(px(20.)))
-        .rounded(px(20.))
-        .tooltip(label)
-        .accessibility_label(label)
+    icon_control(control(label, cx, click), glyph, label)
 }
 
 pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
-    Bubble::new()
-        .alignment(if user {
-            MessageAlignment::End
-        } else {
-            MessageAlignment::Start
-        })
+    let alignment = if user {
+        MessageAlignment::End
+    } else {
+        MessageAlignment::Start
+    };
+    let bubble = Bubble::new()
+        .alignment(alignment)
         .with_variant(if user {
             BubbleVariant::Secondary
         } else {
@@ -197,10 +204,44 @@ pub(super) fn message(name: &str, text: &str, user: bool) -> impl IntoElement {
                 .text_size(px(15.))
                 .line_height(px(25.))
                 .child(text.to_owned()),
-        )
+        );
+    KitMessage::new()
+        .alignment(alignment)
+        .content(MessageContent::new().bubble(bubble))
 }
 
 impl Workspace {
+    fn header_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        self.action_menu(
+            icon_control(Button::new("chat-actions"), Glyph::Ellipsis, tr("Aktionen")),
+            gpui_kit::Anchor::TopRight,
+            cx,
+            |key| {
+                matches!(
+                    key,
+                    "/model"
+                        | "/side"
+                        | "/terminal"
+                        | "/rename"
+                        | "/pin"
+                        | "privacy"
+                        | "/close"
+                        | "continue-import"
+                        | "/export"
+                        | "export"
+                        | "branches"
+                        | "/share"
+                        | "jobs"
+                        | "usage"
+                        | "review"
+                        | "parent"
+                        | "archive"
+                        | "delete"
+                )
+            },
+        )
+    }
+
     fn chat_model(&self) -> (&str, &str) {
         if let Some(p) = &self.private {
             return (&p.session.provider_kind, &p.session.model);
@@ -301,7 +342,7 @@ impl Workspace {
             if p.session.busy {
                 row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
             }
-            row = row.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
+            row = row.child(self.header_menu(cx));
         } else if !home {
             if let Some(a) = agent.filter(|_| writable) {
                 let action = match a.status.as_str() {
@@ -316,7 +357,7 @@ impl Workspace {
                     }));
                 }
             }
-            row = row.child(icon_button(Glyph::Ellipsis, cx, Self::conversation_actions));
+            row = row.child(self.header_menu(cx));
         }
         div()
             .flex()
@@ -456,27 +497,35 @@ impl Workspace {
         } else {
             tr("Wie kann ich helfen?")
         };
-        let mut view = div()
-            .flex()
-            .flex_col()
+        let mut view = Empty::new()
             .flex_1()
-            .gap_3()
-            .pb_2()
-            .when(disconnected, |d| d.justify_center())
+            .px_0()
+            .pb_3()
             .when(!disconnected, |d| d.justify_end())
-            .child(
-                div()
-                    .text_size(px(if narrow { 26. } else { 36. }))
-                    .font_weight(gpui_kit::FontWeight::BOLD)
-                    .child(heading),
+            .header(
+                EmptyHeader::new()
+                    .media(EmptyMedia::new().child(mark(32.)))
+                    .title(
+                        EmptyTitle::new()
+                            .text_size(px(if narrow { 26. } else { 34. }))
+                            .line_height(px(if narrow { 31. } else { 41. }))
+                            .child(heading),
+                    )
+                    .when_some(
+                        if disconnected {
+                            Some(tr("Verbinde einen Modellserver, um Nachrichten zu senden."))
+                        } else if private {
+                            Some(tr("Dieser Chat wird beim Schließen gelöscht."))
+                        } else {
+                            None
+                        },
+                        |header, note| header.description(EmptyDescription::new().child(note)),
+                    ),
             );
-        let note = div().text_sm().text_color(color(MUTED)).max_w(px(520.));
         if private {
-            return view.child(note.child(tr("Dieser Chat wird beim Schließen gelöscht.")));
+            return view;
         }
         if disconnected {
-            view = view
-                .child(note.child(tr("Verbinde einen Modellserver, um Nachrichten zu senden.")));
             if self.account["role"] == "admin" {
                 view = view.child(div().child(button(tr("Server einrichten"), true, cx, |_| {
                     providers::server()
@@ -509,6 +558,7 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .items_center()
+                    .justify_center()
                     .gap_2()
                     .child(self.network_switch(cx))
                     .child(action(

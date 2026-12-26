@@ -1,12 +1,12 @@
 :is(#panel, #terminal) {
   margin: auto;
   color-scheme: light;
-  color: #212232;
+  color: var(--foreground, #212232);
   width: min(430px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   padding: clamp(18px, 5vw, 32px);
-  background: white;
-  border: 1px solid #e6e6ee;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e6e6ee);
   border-radius: 14px;
   box-shadow: 0 16px 70px #2621461c;
 }
@@ -58,8 +58,8 @@
 :is(#panel, #terminal) button {
   font: inherit;
   color: inherit;
-  border: 1px solid #d7d7e3;
-  background: white;
+  border: 1px solid var(--border, #e6e6ee);
+  background: var(--field, #fff);
   border-radius: 7px;
   padding: 10px 12px;
 }
@@ -78,10 +78,10 @@
 }
 :is(#panel, #terminal) input[type="checkbox"] {
   margin-left: 12px;
-  accent-color: #5949cf;
+  accent-color: var(--primary, #5949cf);
 }
 :is(#panel, #terminal) :focus-visible {
-  outline: 2px solid #6653e5;
+  outline: 2px solid var(--primary, #5949cf);
   outline-offset: 2px;
 }
 :is(#panel, #terminal) footer {
@@ -99,9 +99,9 @@
   font-size: 15px;
 }
 :is(#panel, #terminal) button[type="submit"] {
-  background: #5949cf;
-  color: white;
-  border-color: #5949cf;
+  background: var(--primary, #5949cf);
+  color: var(--primary-foreground, #fff);
+  border-color: var(--primary, #5949cf);
 }
 :is(#panel, #terminal) button:disabled {
   opacity: 0.6;
@@ -115,17 +115,6 @@
   display: none;
 }
 
-html.dark #panel {
-  color-scheme: dark;
-  color: #f2f2f7;
-  background: #23242c;
-  border-color: #32333e;
-}
-html.dark #panel :is(input, select, textarea, button[type="button"]) {
-  background: #292a34;
-  color: #f2f2f7;
-  border-color: #474957;
-}
 html.dark #panel #problem { color: #ffafac; }
 
 #panel [hidden] { display: none; }
@@ -170,7 +159,7 @@ html.dark #panel #feedback { color: #88dbbd; }
 #panel [data-editor="provider"] label:not(fieldset label) { margin-block: 20px; }
 #panel [data-editor="provider"] fieldset { display:flex; flex-wrap:wrap; gap:.8rem; border:0; padding:0; margin:1rem 0; }
 #panel [data-editor="provider"] fieldset label { display:flex; align-items:center; min-height:44px; gap:.5rem; cursor:pointer; margin:0; }
-#panel input[type="radio"] { order:-1; accent-color:#5949cf; }
+#panel input[type="radio"] { order:-1; accent-color:var(--primary, #5949cf); }
 #panel label:has(input[name="input.restricted"]:not(:checked)) + label:has(textarea[name="input.models"]) { display:none; }
 #panel #advanced { min-height:44px; }
 #panel #advanced::after { content:" +"; }

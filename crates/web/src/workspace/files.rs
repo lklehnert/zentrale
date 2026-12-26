@@ -1,6 +1,10 @@
 use super::*;
 mod pane;
 use crate::document::Widget;
+use gpui_kit::component::attachment::{
+    Attachment as KitAttachment, AttachmentActions, AttachmentContent, AttachmentDescription,
+    AttachmentMedia, AttachmentTitle,
+};
 use web_sys::{File, Url};
 
 const ERROR: &str = "Die Vorschau ist nicht verfügbar. Du kannst die Datei herunterladen.";
@@ -114,7 +118,89 @@ fn document_control(target: &web_sys::Element, widget: Widget) {
     }
 }
 
+fn file_card(
+    id: String,
+    name: String,
+    size: Option<String>,
+    actions: AttachmentActions,
+) -> KitAttachment {
+    KitAttachment::new()
+        .id(SharedString::from(id))
+        .small()
+        .w(px(360.))
+        .max_w_full()
+        .tooltip(name.clone())
+        .media(AttachmentMedia::new().child(icon(Glyph::FileText, 18., MUTED)))
+        .content(
+            AttachmentContent::new()
+                .title(AttachmentTitle::new(name))
+                .when_some(size, |content, size| {
+                    content.description(AttachmentDescription::new(size))
+                }),
+        )
+        .actions(actions)
+}
+
 impl Workspace {
+    pub(super) fn delivered_attachment(
+        &self,
+        owner: &str,
+        file: &Attachment,
+        cx: &mut Context<Self>,
+    ) -> KitAttachment {
+        let (owner, key, name) = (owner.to_owned(), file.id.clone(), file.name.clone());
+        let mut actions = AttachmentActions::new();
+        if let Some(kind) = file.preview(self.private.is_some()) {
+            let (owner, key, name) = (owner.clone(), key.clone(), name.clone());
+            actions = actions.child(action(tr("Ansehen"), Glyph::Eye, cx, move |workspace| {
+                workspace.preview_file(&owner, &key, &name, kind)
+            }));
+        }
+        let download_file = action(tr("Herunterladen"), Glyph::Download, cx, {
+            let (key, name) = (key.clone(), name.clone());
+            move |workspace| {
+                if let Some(private) = &workspace.private {
+                    if private.owner == owner {
+                        private.save(&key, &name);
+                    }
+                } else {
+                    download(&owner, &key);
+                }
+            }
+        })
+        .accessibility_label(format!("{} · {name}", tr("Herunterladen")));
+        file_card(key, name, None, actions.child(download_file))
+    }
+
+    pub(super) fn draft_attachment(
+        &self,
+        owner: &str,
+        file: &Upload,
+        cx: &mut Context<Self>,
+    ) -> KitAttachment {
+        let (owner, id) = (owner.to_owned(), file.id.clone());
+        let actions = AttachmentActions::new()
+            .children(self.draft_preview(file, cx))
+            .child(action(tr("Entfernen"), Glyph::X, cx, move |workspace| {
+                if let Some(private) = &mut workspace.private {
+                    if private.owner == owner && !private.locked() {
+                        private.uploads.retain(|file| file.id != id);
+                    }
+                } else if workspace.pending.is_none()
+                    && let Some(files) = workspace.uploads.get_mut(&owner)
+                {
+                    files.retain(|file| file.id != id);
+                    workspace.error = None;
+                }
+            }));
+        file_card(
+            file.id.clone(),
+            file.file.name(),
+            Some(file.size_label()),
+            actions,
+        )
+    }
+
     pub(super) fn preview_file(&self, owner: &str, id: &str, name: &str, kind: Preview) {
         let source = match &self.private {
             Some(chat) if chat.owner == owner => {
@@ -135,15 +221,11 @@ impl Workspace {
         };
         source.show(name, kind);
     }
-    pub(super) fn draft_preview(
-        &self,
-        upload: &Upload,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn draft_preview(&self, upload: &Upload, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let file = upload.file.clone();
         let kind = Attachment::kind(&file.name(), &file.type_(), self.private.is_some())?;
         let owner = self.private.as_ref().map(|chat| chat.owner.clone());
-        Some(button(tr("Ansehen"), false, cx, move |w| {
+        Some(action(tr("Ansehen"), Glyph::Eye, cx, move |w| {
             if w.private.as_ref().map(|chat| &chat.owner) == owner.as_ref() {
                 Source::Draft(file.clone(), owner.is_some()).show(&file.name(), kind)
             }

@@ -5,6 +5,16 @@ pub(super) use overview::open as overview;
 mod vpn;
 use super::*;
 use forms::{load, rows, text};
+use gpui_kit::component::{
+    button::Button,
+    group_box::GroupBoxVariant,
+    label::Label,
+    setting::{
+        SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
+    },
+    tab::TabBar,
+    toolbar::Toolbar,
+};
 pub(super) use vpn::vpn;
 
 const MEMORY: &str = "updateShortChatMemory";
@@ -17,162 +27,301 @@ pub(super) fn pick(items: &[(&str, &str)]) -> Vec<(String, Value)> {
         .collect()
 }
 
+type SettingLink = (&'static str, Glyph, fn(&mut Workspace));
+
+fn setting_group(
+    title: &'static str,
+    links: &[SettingLink],
+    cx: &Context<Workspace>,
+) -> SettingGroup {
+    let owner = cx.weak_entity();
+    SettingGroup::new()
+        .title(title)
+        .items(links.iter().map(|&(label, glyph, action)| {
+            let owner = owner.clone();
+            SettingItem::render(move |_, _, _| {
+                let owner = owner.clone();
+                Button::new(label)
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .accessibility_label(label)
+                    .child(icon(glyph, 17., MUTED))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                    .child(icon(Glyph::ChevronRight, 14., MUTED))
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |workspace, cx| {
+                            action(workspace);
+                            cx.notify();
+                        });
+                    })
+            })
+            .keywords([label])
+        }))
+}
+
 impl Workspace {
     pub(super) fn workspace_storage(&mut self) {
         storage::open();
     }
 
     pub(super) fn appearance(&mut self) {
-        let notify = self.web.notify.clone().unwrap();
-        let form = Form::new(
-            tr("Darstellung und Sprache"),
-            tr("Schließen"),
-            "",
-            json!({}),
-        );
-        crate::appearance::controls(&form.controls, true, move |_| {
-            forms::element("heading").set_text_content(Some(tr("Darstellung und Sprache")));
-            forms::element("apply").set_text_content(Some(tr("Schließen")));
-            notify(Event::Appearance);
-        });
-        form.save();
-        forms::element("dismiss")
-            .unchecked_into::<web_sys::HtmlButtonElement>()
-            .set_hidden(true);
+        self.menu = false;
+        self.settings_view = None;
+        self.settings_open = true;
     }
 
-    pub(super) fn settings(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn settings(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let compact = width < 620.;
         let admin = self.account["role"] == "admin";
-        let global = admin && self.admin_settings;
-        let tabs = gpui_kit::component::tab::TabBar::new("settings-tabs")
-            .underline()
-            .child(tr("Persönlich"))
-            .child("Administration")
-            .selected_index(usize::from(global))
-            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                this.admin_settings = *index == 1;
-                cx.notify()
-            }));
-        let mut page = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .max_w(px(720.))
-            .min_w_0()
-            .h_full()
-            .px(px(if narrow { 16. } else { 36. }))
-            .pt(px(if narrow { 12. } else { 40. }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pb_3()
-                    .child(
-                        div()
-                            .text_size(px(if narrow { 23. } else { 28. }))
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child(tr("Einstellungen")),
-                    )
-                    .child(icon_button(Glyph::X, cx, |this| this.settings_open = false)),
-            );
-        if admin {
-            page = page.child(tabs);
-        }
-        let rows = div()
-            .id(if global {
-                "admin-options"
-            } else {
-                "personal-options"
-            })
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .pt_2()
-            .pb_6();
-        type Setting = (&'static str, Glyph, fn(&mut Workspace));
-        let options: &[Setting] = if global {
-            &[
-                (tr("Benutzer"), Glyph::User, |_| overview("accounts")),
-                (tr("Verbrauch aller Konten"), Glyph::ChartColumn, |_| {
-                    report::open(false)
-                }),
-                (tr("Modellfreigaben"), Glyph::Layers, |_| {
-                    models::releases::open(false)
-                }),
-                (tr("Globale Anbieter"), Glyph::Link, |_| providers::server()),
-                (tr("Globale Git-Anbieter"), Glyph::GitFork, |_| {
-                    git::providers(true)
-                }),
-                ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
-                (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
-                    short_chat_settings()
-                }),
-                (tr("Private Chats"), Glyph::Lock, |_| {
-                    models::private_settings()
-                }),
-                (tr("Globale Maschinen"), Glyph::Server, |w| {
-                    w.machines(false)
-                }),
-                (tr("Globale SSH-Schlüssel"), Glyph::Key, |_| {
-                    keys::open(false, false)
-                }),
-                ("VPN", Glyph::ShieldAlert, |_| vpn()),
-                (tr("Systemanweisungen"), Glyph::BookOpen, |_| {
-                    system_prompt()
-                }),
-                (tr("Websuche"), Glyph::Search, |_| web_search()),
-            ]
-        } else {
-            &[
-                (
-                    tr("Darstellung und Sprache"),
-                    Glyph::Settings,
-                    Self::appearance,
-                ),
-                (tr("Erinnerungen"), Glyph::BookOpen, |_| memory()),
-                (tr("Meine Modellstandards"), Glyph::Layers, |_| {
-                    models::releases::open(true)
-                }),
-                (tr("Meine Anbieter"), Glyph::Link, |_| providers::personal()),
-                (tr("Verbindungen"), Glyph::GitFork, Self::identity),
-                (tr("Maschinen und Pools"), Glyph::Server, |w| {
-                    w.machines(true)
-                }),
-                (
-                    tr("Arbeitsverzeichnisse"),
-                    Glyph::Folder,
-                    Self::workspace_storage,
-                ),
-                (tr("SSH-Schlüssel"), Glyph::Key, |_| {
-                    keys::open(true, false)
-                }),
-                (tr("Mein Verbrauch"), Glyph::ChartColumn, |_| {
+        let page_heading = div()
+            .when(compact, |heading| heading.hidden().h_0().p_0().border_0())
+            .style()
+            .clone();
+        let personal = SettingPage::new(tr("Persönlich"))
+            .header_style(&page_heading)
+            .icon(Glyph::User)
+            .group(display_settings(cx))
+            .group(setting_group(
+                tr("Modelle"),
+                &[
+                    (tr("Meine Modellstandards"), Glyph::Layers, |_| {
+                        models::releases::open(true)
+                    }),
+                    (tr("Meine Anbieter"), Glyph::Link, |_| providers::personal()),
+                    (tr("Erinnerungen"), Glyph::BookOpen, |_| memory()),
+                ],
+                cx,
+            ))
+            .group(setting_group(
+                tr("Zugriff"),
+                &[
+                    (tr("Verbindungen"), Glyph::GitFork, Self::identity),
+                    (tr("Maschinen und Pools"), Glyph::Server, |w| {
+                        w.machines(true)
+                    }),
+                    (tr("SSH-Schlüssel"), Glyph::Key, |_| {
+                        keys::open(true, false)
+                    }),
+                    (
+                        tr("Arbeitsverzeichnisse"),
+                        Glyph::Folder,
+                        Self::workspace_storage,
+                    ),
+                ],
+                cx,
+            ))
+            .group(setting_group(
+                tr("Konto"),
+                &[(tr("Mein Verbrauch"), Glyph::ChartColumn, |_| {
                     report::open(true)
-                }),
-            ]
-        };
-        let rows = rows.children(options.iter().map(|&(title, glyph, click)| {
-            control(title, cx, click)
-                .ghost()
-                .w_full()
-                .h(px(53.))
-                .justify_start()
-                .accessibility_label(title)
-                .child(icon(glyph, 19., MUTED))
-                .child(div().flex_1().child(title))
-                .child(icon(Glyph::ChevronRight, 16., MUTED))
-        }));
+                })],
+                cx,
+            ));
+
+        let state = self
+            .settings_view
+            .get_or_insert_with(|| cx.new(|cx| SettingsState::new(window, cx)))
+            .clone();
+        let settings = Settings::new(if compact {
+            "compact-settings"
+        } else {
+            "workspace-settings"
+        })
+        .state(&state)
+        .sidebar_width(px(if compact { 0. } else { 216. }))
+        .sidebar_size_range(if compact {
+            px(0.)..px(0.)
+        } else {
+            px(180.)..px(280.)
+        })
+        .sidebar_style(div().when(compact, |d| d.hidden()).style())
+        .searchable(false)
+        .with_group_variant(GroupBoxVariant::Outline)
+        .page(personal)
+        .when(admin, |settings| {
+            settings.page(
+                SettingPage::new("Administration")
+                    .header_style(&page_heading)
+                    .icon(Glyph::Settings)
+                    .group(setting_group(
+                        tr("Modelle"),
+                        &[
+                            (tr("Modellfreigaben"), Glyph::Layers, |_| {
+                                models::releases::open(false)
+                            }),
+                            (tr("Globale Anbieter"), Glyph::Link, |_| providers::server()),
+                            ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
+                            (tr("Websuche"), Glyph::Search, |_| web_search()),
+                        ],
+                        cx,
+                    ))
+                    .group(setting_group(
+                        tr("Unterhaltungen"),
+                        &[
+                            (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
+                                short_chat_settings()
+                            }),
+                            (tr("Private Chats"), Glyph::Lock, |_| {
+                                models::private_settings()
+                            }),
+                            (tr("Systemanweisungen"), Glyph::BookOpen, |_| {
+                                system_prompt()
+                            }),
+                        ],
+                        cx,
+                    ))
+                    .group(setting_group(
+                        tr("Zugriff"),
+                        &[
+                            (tr("Globale Git-Anbieter"), Glyph::GitFork, |_| {
+                                git::providers(true)
+                            }),
+                            (tr("Globale Maschinen"), Glyph::Server, |w| {
+                                w.machines(false)
+                            }),
+                            (tr("Globale SSH-Schlüssel"), Glyph::Key, |_| {
+                                keys::open(false, false)
+                            }),
+                            ("VPN", Glyph::ShieldAlert, |_| vpn()),
+                        ],
+                        cx,
+                    ))
+                    .group(setting_group(
+                        tr("Konto"),
+                        &[
+                            (tr("Benutzer"), Glyph::User, |_| overview("accounts")),
+                            (tr("Verbrauch aller Konten"), Glyph::ChartColumn, |_| {
+                                report::open(false)
+                            }),
+                        ],
+                        cx,
+                    )),
+            )
+        });
+
         div()
+            .id("settings")
             .flex()
-            .justify_center()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(page.child(rows))
+            .flex_col()
+            .size_full()
+            .child(
+                Toolbar::new("settings-header")
+                    .min_h(px(58.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(color(LINE))
+                    .child(
+                        control("close-settings", cx, |workspace| {
+                            workspace.settings_open = false
+                        })
+                        .ghost()
+                        .icon(Glyph::ArrowLeft)
+                        .tooltip(tr("Zurück zu Unterhaltungen"))
+                        .accessibility_label(tr("Zurück zu Unterhaltungen")),
+                    )
+                    .content(Label::new(tr("Einstellungen")).text_lg()),
+            )
+            .when(compact && admin, |view| {
+                let page = state.read(cx).selected_index().page_ix;
+                view.child(
+                    TabBar::new("settings-scope")
+                        .underline()
+                        .px_4()
+                        .child(tr("Persönlich"))
+                        .child("Administration")
+                        .selected_index(page)
+                        .on_click(cx.listener(move |_, page: &usize, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.set_selected_index(
+                                    SelectIndex {
+                                        page_ix: *page,
+                                        group_ix: None,
+                                    },
+                                    cx,
+                                )
+                            });
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(settings))
     }
+}
+
+fn display_settings(cx: &Context<Workspace>) -> SettingGroup {
+    let owner = cx.weak_entity();
+    let update =
+        move |change: fn(&mut crate::appearance::Display, bool), value: bool, cx: &mut App| {
+            let mut display = crate::appearance::current();
+            change(&mut display, value);
+            display.save();
+            apply_theme(cx);
+            let _ = owner.update(cx, |_, cx| cx.notify());
+        };
+    SettingGroup::new()
+        .title(tr("Darstellung und Sprache"))
+        .item(SettingItem::new(
+            tr("Sprache"),
+            SettingField::dropdown(
+                vec![
+                    ("de".into(), "Deutsch".into()),
+                    ("en".into(), "English".into()),
+                ],
+                |_| crate::appearance::current().locale().into(),
+                {
+                    let update = update.clone();
+                    move |value, cx| {
+                        update(
+                            |display, english| display.english = english,
+                            value == "en",
+                            cx,
+                        )
+                    }
+                },
+            ),
+        ))
+        .item(SettingItem::new(
+            tr("Design"),
+            SettingField::dropdown(
+                vec![
+                    ("light".into(), tr("Hell").into()),
+                    ("dark".into(), tr("Dunkel").into()),
+                ],
+                |_| crate::appearance::current().theme().into(),
+                {
+                    let update = update.clone();
+                    move |value, cx| {
+                        update(|display, dark| display.dark = dark, value == "dark", cx)
+                    }
+                },
+            ),
+        ))
+        .item(SettingItem::new(
+            tr("Diagnosedetails im Verlauf"),
+            SettingField::switch(
+                |_| crate::appearance::current().diagnostics,
+                move |value, cx| {
+                    update(
+                        |display, diagnostics| display.diagnostics = diagnostics,
+                        value,
+                        cx,
+                    )
+                },
+            ),
+        ))
 }
 
 pub(super) fn memory() {

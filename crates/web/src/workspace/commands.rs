@@ -1,4 +1,11 @@
 use super::*;
+use gpui_kit::{
+    Anchor,
+    component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
+};
 use wasm_bindgen_futures::spawn_local;
 
 struct Command(&'static str, &'static str, fn(&mut Workspace));
@@ -259,33 +266,61 @@ impl Workspace {
     }
 
     pub(super) fn directory(&mut self) {
-        self.palette(true);
-    }
-
-    pub(super) fn conversation_actions(&mut self) {
-        self.palette(false);
-    }
-
-    fn palette(&self, include_chats: bool) {
         let actions: Vec<_> = self
             .quick_actions()
             .into_iter()
-            .filter(|command| {
-                include_chats
-                    || !matches!(
-                        command.0,
-                        "private" | "new-chat" | "/appearance" | "/new" | "/report"
-                    )
-            })
             .map(|Command(id, label, _)| json!({"id":id,"label":label}))
             .collect();
         let notify = self.web.notify.clone().unwrap();
-        palette::open(json!({"commands":actions}), include_chats, move |key| {
+        palette::open(json!({"commands":actions}), true, move |key| {
             notify(Event::QuickAction(key))
         });
     }
 
+    pub(super) fn action_menu(
+        &self,
+        trigger: Button,
+        anchor: Anchor,
+        cx: &Context<Self>,
+        include: impl Fn(&str) -> bool,
+    ) -> impl IntoElement {
+        let actions: Vec<_> = self
+            .quick_actions()
+            .into_iter()
+            .filter(|command| include(command.0))
+            .collect();
+        let owner = cx.weak_entity();
+        trigger
+            .dropdown_menu_with_anchor(anchor, {
+                let owner = owner.clone();
+                move |mut menu, _, _| {
+                    menu = menu.min_w(px(210.)).max_h(px(320.)).scrollable(true);
+                    for &Command(key, label, _) in &actions {
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .when(matches!(key, "delete" | "/close"), PopupMenuItem::danger)
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |workspace, cx| {
+                                        workspace.quick_action(key);
+                                        cx.notify();
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }
+            })
+            .on_open_change(move |open, _, cx| {
+                let _ = owner.update(cx, |workspace, cx| {
+                    workspace.actions_open = *open;
+                    cx.notify();
+                });
+            })
+    }
+
     pub(super) fn quick_action(&mut self, key: &str) {
+        self.actions_open = false;
         if key.starts_with("#/") {
             self.select_chat(key);
             return;

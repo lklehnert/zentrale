@@ -183,9 +183,6 @@ impl Workspace {
         let side = self.side.as_ref().unwrap();
         let state = side.state.borrow();
         let input = draft();
-        let _ = input
-            .style()
-            .set_property("width", &format!("{}px", (width - 137.).max(60.)));
         input.set_disabled(state.closed);
         let status = if state.closed {
             tr("Nebenunterhaltung beendet")
@@ -258,21 +255,15 @@ impl Workspace {
                     }),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .h(px(74.))
-                    .mx_4()
-                    .mb_4()
-                    .items_center()
-                    .justify_end()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(color(LINE))
-                    .px_3()
-                    .when(!state.closed, |d| {
-                        d.child(button(tr("Fragen"), true, cx, Self::send_side))
-                    }),
+                div().flex_shrink_0().mx_4().mb_4().child(composer::surface(
+                    "side-composer",
+                    "side-draft",
+                    composer::toolbar("side-toolbar")
+                        .content(div().flex_1())
+                        .when(!state.closed, |d| {
+                            d.child(button(tr("Fragen"), true, cx, Self::send_side))
+                        }),
+                )),
             )
     }
 }

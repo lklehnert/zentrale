@@ -4,11 +4,23 @@ use crate::browser::window;
 use crate::forms::append;
 use std::cell::Cell;
 use wasm_bindgen::prelude::*;
-use web_sys::{Element, HtmlElement, HtmlInputElement, HtmlSelectElement};
+use web_sys::{Element, HtmlElement, HtmlSelectElement};
 
 const LOCALE: &str = "zentrale-locale";
 const THEME: &str = "zentrale-theme";
 const DETAILS: &str = "zentrale-log-diagnostics";
+
+pub(crate) type Tone = (u32, u32);
+pub(crate) const BACKGROUND: Tone = (0xffffff, 0x17181d);
+pub(crate) const INK: Tone = (0x212232, 0xf2f2f7);
+pub(crate) const MUTED: Tone = (0x686b7d, 0xadafc2);
+pub(crate) const LINE: Tone = (0xe6e6ee, 0x32333e);
+pub(crate) const ACCENT: Tone = (0x5949cf, 0xb7adff);
+pub(crate) const HOVER: Tone = (0x4637b5, 0xd4ccff);
+pub(crate) const TINT: Tone = (0xece9fc, 0x35314e);
+pub(crate) const SURFACE: Tone = (0xffffff, 0x23242c);
+pub(crate) const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
+pub(crate) const CODE: Tone = (0xf4f4f8, 0x292a34);
 
 #[derive(Clone, Copy)]
 pub struct Display {
@@ -62,6 +74,10 @@ impl Display {
     pub fn theme(self) -> &'static str {
         if self.dark { "dark" } else { "light" }
     }
+    pub fn color(self, tone: Tone) -> u32 {
+        if self.dark { tone.1 } else { tone.0 }
+    }
+
     pub fn apply(self) {
         ACTIVE.set(self);
         let doc = window().document().unwrap();
@@ -70,6 +86,19 @@ impl Display {
         root.set_attribute("data-theme", self.theme()).unwrap();
         root.class_list().remove_2("light", "dark").unwrap();
         root.class_list().add_1(self.theme()).unwrap();
+        let style = root.unchecked_ref::<HtmlElement>().style();
+        for (name, tone) in [
+            ("--foreground", INK),
+            ("--background", BACKGROUND),
+            ("--surface", SURFACE),
+            ("--border", LINE),
+            ("--muted", MUTED),
+            ("--primary", ACCENT),
+            ("--primary-foreground", SURFACE),
+            ("--field", (BACKGROUND.0, CODE.1)),
+        ] {
+            let _ = style.set_property(name, &format!("#{:06x}", self.color(tone)));
+        }
         if let Some(input) = doc.get_element_by_id("draft") {
             let _ = input.set_attribute("aria-label", label("Nachricht"));
             let _ = input.set_attribute("placeholder", label("Nachricht schreiben …"));
@@ -80,7 +109,7 @@ impl Display {
         }
     }
 
-    fn save(self) {
+    pub(crate) fn save(self) {
         self.apply();
         if let Ok(Some(store)) = window().local_storage() {
             let _ = store.set_item(LOCALE, self.locale());
@@ -102,25 +131,14 @@ fn choice(host: &Element, name: &str, options: [&str; 2], second: bool) -> HtmlS
     select
 }
 
-pub fn controls(host: &Element, details: bool, changed: impl Fn(Display) + 'static) {
+pub fn controls(host: &Element, changed: impl Fn(Display) + 'static) {
     host.set_text_content(None);
     let group = append(host, "div", "");
     group.set_class_name("display-settings");
     let display = current();
     let locale = choice(&group, "language", ["Deutsch", "English"], display.english);
     let theme = choice(&group, "theme", ["", ""], display.dark);
-    let diagnostics = details.then(|| {
-        let row = append(&group, "label", "");
-        let toggle: HtmlInputElement = append(&row, "input", "").unchecked_into();
-        toggle.set_type("checkbox");
-        toggle.set_attribute("role", "switch").unwrap();
-        toggle.set_checked(display.diagnostics);
-        append(&row, "span", "");
-        toggle
-    });
-    let captions = |locale: &HtmlSelectElement,
-                    theme: &HtmlSelectElement,
-                    diagnostics: &Option<HtmlInputElement>| {
+    let captions = |locale: &HtmlSelectElement, theme: &HtmlSelectElement| {
         let caption = |element: &Element, text: &str| {
             element
                 .parent_element()
@@ -137,26 +155,20 @@ pub fn controls(host: &Element, details: bool, changed: impl Fn(Display) + 'stat
             .item(1)
             .unwrap()
             .set_text_content(Some(label("Dunkel")));
-        if let Some(toggle) = diagnostics {
-            caption(toggle, label("Diagnosedetails im Verlauf"))
-        }
     };
-    captions(&locale, &theme, &diagnostics);
+    captions(&locale, &theme);
     let update = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
         let group: Element = event.current_target().unwrap().unchecked_into();
         let find = |selector| group.query_selector(selector).unwrap();
         let locale: HtmlSelectElement = find("[name=language]").unwrap().unchecked_into();
         let theme: HtmlSelectElement = find("[name=theme]").unwrap().unchecked_into();
-        let diagnostics = find("input").map(JsCast::unchecked_into::<HtmlInputElement>);
         let prefs = Display {
             english: locale.selected_index() == 1,
             dark: theme.selected_index() == 1,
-            diagnostics: diagnostics
-                .as_ref()
-                .map_or_else(|| current().diagnostics, HtmlInputElement::checked),
+            ..current()
         };
         prefs.save();
-        captions(&locale, &theme, &diagnostics);
+        captions(&locale, &theme);
         changed(prefs);
     });
     group

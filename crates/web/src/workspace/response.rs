@@ -3,6 +3,10 @@ use crate::markdown::Block;
 use gpui_kit::{
     FontStyle, FontWeight, HighlightStyle, InteractiveText, StrikethroughStyle, StyledText,
     UnderlineStyle,
+    component::{
+        message::{Message as KitMessage, MessageContent, MessageHeader},
+        separator::Separator,
+    },
 };
 use web_sys::{HtmlAnchorElement, Url};
 
@@ -91,6 +95,7 @@ fn select(label: &'static str, text: &str) -> impl IntoElement {
 pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement {
     let confirmed = source.is_some();
     let mut header = div()
+        .w_full()
         .flex()
         .justify_between()
         .items_center()
@@ -115,10 +120,9 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         .w_full()
         .min_w_0()
         .flex_shrink_0()
-        .py_3()
+        .pb_3()
         .px_1()
-        .gap_3()
-        .child(header);
+        .gap_3();
     for (i, b) in blocks.iter().enumerate() {
         let mut row = div()
             .id(i)
@@ -127,7 +131,7 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
             .line_height(px(24.))
             .ml(px(b.indent as f32 * 16.));
         if b.rule {
-            row = row.h(px(1.)).bg(color(LINE));
+            row = row.child(Separator::horizontal());
         } else if let Some(lang) = &b.code {
             let code = b.text.strip_suffix('\n').unwrap_or(&b.text);
             let mut title = div()
@@ -196,5 +200,12 @@ pub(super) fn answer(blocks: &[Block], source: Option<&str>) -> impl IntoElement
         }
         body = body.child(row);
     }
-    body
+    KitMessage::new()
+        .header(
+            MessageHeader::new()
+                .w_full()
+                .content_inset(false)
+                .child(header),
+        )
+        .content(MessageContent::new().child(body))
 }

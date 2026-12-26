@@ -8,8 +8,8 @@ body {
   margin: 0;
   height: 100dvh;
   overflow: hidden;
-  background: #fff;
-  color: #212232;
+  background: var(--background, #fff);
+  color: var(--foreground, #212232);
   font:
     16px system-ui,
     sans-serif;
@@ -20,7 +20,7 @@ body {
   text-align: center;
 }
 a {
-  color: #5949cf;
+  color: var(--primary, #5949cf);
 }
 /* The canvas paints the conversation; this list gives it reading order. */
 #accessible-transcript {
@@ -34,37 +34,25 @@ a {
 #side-draft {
   position: fixed;
   z-index: 1;
-  bottom: 24px;
-  height: 58px;
   resize: none;
   font: inherit;
   line-height: 23px;
-  padding: 6px 8px;
+  padding: 11px 14px 6px;
   outline: 0;
   border: 0;
   color: inherit;
   background: transparent;
 }
-#side-draft {
-  right: 112px;
+#draft, #side-draft { caret-color: var(--primary, #5949cf); }
+:is(#draft, #side-draft)::placeholder { color: var(--muted, #686b7d); }
+:is(#draft, #side-draft):focus-visible {
+  border-radius: 17px 17px 0 0;
+  box-shadow: inset 0 2px var(--primary, #5949cf);
 }
-#draft, #side-draft { caret-color: #7966ef; }
-#draft {
-  field-sizing: content;
-  height: auto;
-  min-height: 35px;
-  max-height: 58px;
-  transform: translateY(50%);
-}
-#draft::placeholder { color: #777989; }
-#draft:focus-visible { outline: none; }
-#side-draft:focus-visible { box-shadow: inset 0 -2px #6653e5; }
 
 #attach-files {
   position: fixed;
   z-index: 1;
-  width: 40px;
-  height: 40px;
   padding: 0;
   border: 0;
   border-radius: 20px;
@@ -72,7 +60,7 @@ a {
   cursor: pointer;
 }
 #attach-files:hover { background: rgb(111 91 199 / 10%); }
-#attach-files:focus-visible { outline: 2px solid #6653e5; }
+#attach-files:focus-visible { outline: 2px solid var(--primary, #5949cf); }
 
 
 body.login #startup {
@@ -108,8 +96,7 @@ body.login #panel::backdrop {
 .activity dd { text-align: right; font-variant-numeric: tabular-nums; }
 .activity h2 { font-size: 14px; margin: 20px 0 8px; }
 
-html.dark body, html.dark body dialog { color-scheme: dark; background: #23242c; color: #f2f2f7; }
-html.dark body a { color: #b7adff; }
+html.dark body, html.dark body dialog { color-scheme: dark; }
 html.dark body #problem { color: #ffafac; }
 
 #terminal[open] {
@@ -129,8 +116,6 @@ html.dark body #problem { color: #ffafac; }
 #login-display {display:none}
 body.login #login-display {display:flex;justify-content:flex-end;padding:12px}
 html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a34}
-html.dark #panel a {color:#b7adff}
-html.dark :is(#draft,#side-draft)::placeholder {color:#adafc2}
 
 body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }
 body.login #panel { border-radius: 22px; padding: clamp(24px, 5vw, 38px); }

@@ -380,7 +380,7 @@ impl Workspace {
             self.command.clear();
             forms::close();
             self.web.transcript(&[]);
-            self.web.editor("", 0., 0., false, false);
+            self.web.editor("", false, false);
             self.error = None;
             self.menu = false;
             self.scroll = ScrollHandle::default();

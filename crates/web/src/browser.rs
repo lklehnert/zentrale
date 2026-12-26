@@ -26,7 +26,6 @@ pub enum Event {
     Palette,
     HomeModel(Value),
     HomeNetwork(zentrale_engine::network::Network),
-    Appearance,
     QuickAction(String),
     PrivatePlacement(String, zentrale_engine::network::Network, Value),
     Private(String, crate::workspace::private_chat::Action),
@@ -423,17 +422,19 @@ impl Browser {
         }
     }
 
-    pub fn position_attachment(&self, left: f32, bottom: f32, visible: bool) {
+    pub fn show_attachment(&self, visible: bool) {
         let button = attachment_button();
         button.set_hidden(!visible);
         if visible {
             let label = label("Dateien anhängen");
             let _ = button.set_attribute("aria-label", label);
             button.set_title(label);
-            let style = button.style();
-            let _ = style.set_property("left", &format!("{left}px"));
-            let _ = style.set_property("bottom", &format!("{bottom}px"));
         }
+    }
+
+    pub fn hide_editor(&self) {
+        input().set_hidden(true);
+        self.show_attachment(false);
     }
 
     fn pick_files(owner: String, notify: Notify) {
@@ -491,7 +492,7 @@ impl Browser {
         });
     }
 
-    pub fn editor(&mut self, owner: &str, left: f32, right: f32, visible: bool, locked: bool) {
+    pub fn editor(&mut self, owner: &str, visible: bool, locked: bool) {
         let input = input();
         if self.active != owner {
             let button = attachment_button();
@@ -535,9 +536,6 @@ impl Browser {
         }
         input.set_hidden(!visible || owner.is_empty());
         input.set_read_only(locked);
-        let style = input.style();
-        let _ = style.set_property("left", &format!("{left}px"));
-        let _ = style.set_property("width", &format!("calc(100% - {}px)", left + right));
     }
 
     pub fn transcript(&self, messages: &[crate::conversation::Message]) {
@@ -577,10 +575,8 @@ impl Browser {
         list.set_hidden(list.first_element_child().is_none());
     }
 
-    pub fn position_draft(&self, bottom: f32, steering: bool) {
-        let draft = input();
-        let _ = draft.style().set_property("bottom", &format!("{bottom}px"));
-        draft.set_placeholder(if self.active.starts_with("answer/") {
+    pub fn draft_placeholder(&self, steering: bool) {
+        input().set_placeholder(if self.active.starts_with("answer/") {
             label("Eigene Antwort …")
         } else if steering {
             label("Anweisung schreiben …")

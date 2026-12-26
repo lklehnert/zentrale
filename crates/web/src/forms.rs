@@ -680,7 +680,7 @@ pub async fn account() -> Option<Value> {
         .get_element_by_id("login-display")
     {
         let language = std::cell::Cell::new(crate::appearance::current().english);
-        crate::appearance::controls(&host, false, move |prefs| {
+        crate::appearance::controls(&host, move |prefs| {
             if language.replace(prefs.english) != prefs.english {
                 account::authenticate(setup, reload);
             }
