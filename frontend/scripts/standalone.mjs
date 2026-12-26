@@ -786,6 +786,10 @@ try {
       const frame = JSON.parse(data);
       if (frame.type === "activity") return;
       frames.push(frame);
+      if (frame.type === "search") {
+        send({ type: "search", enabled: frame.enabled });
+        return;
+      }
       send({ type: "accepted", id: frame.id });
       if (frame.type === "question") {
         send({
@@ -828,6 +832,13 @@ try {
   await draft.fill("Bitte kürzer.");
   await draft.press("Enter");
   await expect.poll(() => frames[1]?.type).toBe("steer");
+  await draft.fill("/web");
+  await draft.press("Enter");
+  await page
+    .getByRole("checkbox", { name: "Websuche in diesem Chat erlauben" })
+    .check();
+  await page.getByRole("button", { name: "Übernehmen" }).click();
+  await expect.poll(() => frames[2]).toEqual({ type: "search", enabled: true });
   await draft.fill("/activity");
   await draft.press("Enter");
   await expect(page.locator(".preview.activity")).toContainText(
@@ -1452,6 +1463,18 @@ try {
   expect(requests.length).toBe(countBefore + 1);
   expect((await limited()).agent.error).toContain("Tokenlimit");
   expect(routes.at(-1)).toBe("first");
+  const ownUsage = await api("myUsageReport", {
+    ...range,
+    userId: "initial-admin",
+  });
+  expect(ownUsage.users.map((user) => user.username)).toEqual(["bob"]);
+  expect(ownUsage.usageReport).toEqual([
+    expect.objectContaining({
+      userId: other.saveUser.id,
+      modelId: secondModel.modelId,
+      requestCount: 1,
+    }),
+  ]);
   await page.close();
   await stop();
   {

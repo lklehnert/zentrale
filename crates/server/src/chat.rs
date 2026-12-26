@@ -142,8 +142,9 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
         "usageSummary" => usage::summary(db, caller, id)?,
         "usageReport" => {
             admin(user)?;
-            usage::report(db, args)?
+            usage::report(db, args, None)?
         }
+        "myUsageReport" => usage::report(db, args, Some(caller))?,
         "shortChatMemory" => json!({query:accounts::memory(db,caller)?}),
         "conversationBranches" => json!({query:lifecycle::branches(db,caller,id)?}),
         "sidebar" => {

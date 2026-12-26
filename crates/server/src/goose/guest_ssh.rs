@@ -120,7 +120,7 @@ impl Signer {
 
     pub fn for_shell(&self, command: &mut tokio::process::Command) {
         let binary =
-            std::env::current_exe().unwrap_or_else(|_| "/run/zentrale-worker/zentrale".into());
+            std::env::current_exe().unwrap_or_else(|_| "/opt/zentrale/worker/zentrale".into());
         command
             .env("SSH_AUTH_SOCK", self.directory.join("agent.sock"))
             .env("GIT_SSH_VARIANT", "ssh")
@@ -208,8 +208,6 @@ pub fn git_ssh() -> database::Result<()> {
         let key = github.join(name);
         if key.is_file() {
             ssh.args(["-o", "IdentitiesOnly=yes", "-i"]).arg(key);
-        } else if github.is_dir() {
-            ssh.args(["-o", "IdentityAgent=none"]);
         }
     }
     Err(ssh.args(args).exec().into())

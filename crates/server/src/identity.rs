@@ -167,7 +167,7 @@ pub struct Temporary {
 }
 
 impl Temporary {
-    pub fn guest(&mut self) -> Result<goose::GuestIdentity> {
+    pub fn guest(&mut self, hosts: String) -> Result<goose::GuestIdentity> {
         if self.main.is_none() {
             self.main = Some(generate(false)?);
         }
@@ -178,7 +178,7 @@ impl Temporary {
                 .chain(self.compatible.iter())
                 .map(|key| Zeroizing::new(key.to_vec()))
                 .collect(),
-            hosts: String::new(),
+            hosts,
             repositories: Vec::new(),
         })
     }

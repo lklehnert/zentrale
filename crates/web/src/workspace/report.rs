@@ -1,4 +1,4 @@
-//! Admin report. A change of time window or owner requests a new snapshot.
+//! Usage report. A change of time window or owner requests a new snapshot.
 //! Metric, breakdown, keyboard navigation and paging operate on local data.
 mod chart;
 use super::*;
@@ -10,9 +10,8 @@ use web_sys::{
     js_sys::{Array, Date, Function, Intl, JSON},
 };
 
-const QUERY: &str = "usageReport";
 const DAY: f64 = 86_400_000.;
-const KEYS: [&str; 5] = ["userId", "projectId", "modelId", "providerId", "purpose"];
+const KEYS: [&str; 4] = ["userId", "modelId", "providerId", "purpose"];
 
 fn attr(e: &Element, k: &str, v: &str) {
     e.set_attribute(k, v).unwrap()
@@ -56,8 +55,6 @@ fn options(input: &str) -> web_sys::js_sys::Object {
 }
 fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
     let key = match group {
-        "projectId" if id.is_empty() => return tr("Ohne Projekt"),
-        "projectId" => "projects",
         "userId" => "users",
         "providerId" => "modelProviders",
         _ => return id,
@@ -74,10 +71,10 @@ fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
 }
 
 struct Report {
+    personal: bool,
     from: HtmlInputElement,
     to: HtmlInputElement,
-    user: HtmlSelectElement,
-    project: HtmlSelectElement,
+    user: Option<HtmlSelectElement>,
     content: Element,
     days: RefCell<Vec<String>>,
     data: RefCell<Value>,
@@ -87,36 +84,34 @@ struct Report {
     usd: Function,
 }
 
-pub(super) fn open() {
-    let root = Form::new(tr("Verbrauch"), tr("Schließen"), "", json!({})).preview("div");
-    Report::mount(&root);
+pub(super) fn open(personal: bool) {
+    let title = if personal {
+        tr("Mein Verbrauch")
+    } else {
+        tr("Verbrauch aller Konten")
+    };
+    let root = Form::new(title, tr("Schließen"), "", json!({})).preview("div");
+    Report::mount(&root, personal);
 }
 
 impl Report {
-    fn mount(host: &Element) -> Rc<Self> {
+    fn mount(host: &Element, personal: bool) -> Rc<Self> {
         host.set_text_content(None);
         let root = append(host, "div", "");
         root.set_class_name("usage-report");
-        append(
-            &root,
-            "p",
-            tr(
-                "Nutzung gemeinsamer Anbieter nach Konto, Modell und Zweck. Für ältere Arbeitsbereiche zählt das Konto des Besitzers.",
-            ),
-        );
         let filters = append(&root, "div", "");
         filters.set_class_name("filters");
         let now = Date::now();
         let view = Rc::new(Self {
+            personal,
             from: date(&filters, tr("Von (UTC)"), &day(now - 29. * DAY)),
             to: date(&filters, tr("Bis (exklusiv)"), &day(now + DAY)),
-            user: field(&filters, tr("Benutzer"), "select").unchecked_into(),
-            project: field(&filters, tr("Projekt"), "select").unchecked_into(),
+            user: (!personal).then(|| field(&filters, tr("Benutzer"), "select").unchecked_into()),
             content: append(&root, "div", ""),
             days: RefCell::default(),
             data: RefCell::default(),
             cost: Cell::new(false),
-            group: Cell::new(0),
+            group: Cell::new(usize::from(personal)),
             number: formatter("{}"),
             usd: formatter(r#"{"style":"currency","currency":"USD","maximumFractionDigits":6}"#),
         });
@@ -152,11 +147,16 @@ impl Report {
                 .map(|i| day(start + i as f64 * DAY))
                 .collect(),
         );
-        let filter = |s: &HtmlSelectElement| Some(s.value()).filter(|v| !v.is_empty());
         append(&self.content, "p", tr("Wird geladen …"));
-        let args = json!({"from":self.from.value(),"to":self.to.value(),"userId":filter(&self.user),"projectId":filter(&self.project)});
+        let args = json!({"from":self.from.value(),"to":self.to.value(),
+            "userId":self.user.as_ref().map(HtmlSelectElement::value)});
         let view = self.clone();
-        crate::watch::live(QUERY, args, move |data, error| view.update(data, error));
+        let query = if self.personal {
+            "myUsageReport"
+        } else {
+            "usageReport"
+        };
+        crate::watch::live(query, args, move |data, error| view.update(data, error));
     }
 
     fn update(self: &Rc<Self>, data: Value, error: &str) {
@@ -194,18 +194,15 @@ impl Report {
             retry.set_onclick(Some(click.into_js_value().unchecked_ref()));
             return;
         }
-        for (select, key, field) in [
-            (&self.user, "users", "userId"),
-            (&self.project, "projects", "projectId"),
-        ] {
+        if let Some(select) = &self.user {
             let current = select.value();
             select.set_text_content(None);
             option(select, "", tr("Alle"));
-            for r in rows(&data, key) {
+            for r in rows(&data, "users") {
                 let id = text(r, "id");
-                option(select, id, name(&data, field, id))
+                option(select, id, name(&data, "userId", id))
             }
-            if !current.is_empty() && !rows(&data, key).iter().any(|r| r["id"] == current) {
+            if !current.is_empty() && !rows(&data, "users").iter().any(|r| r["id"] == current) {
                 option(select, &current, &current)
             }
             select.set_value(&current)
@@ -297,7 +294,7 @@ impl Report {
         let head = append(&append(&table, "thead", ""), "tr", "");
         for column in [
             tr("Modell / Zweck"),
-            tr("Benutzer / Projekt"),
+            tr("Benutzer"),
             "Input",
             tr("Cache gelesen"),
             tr("Cache geschrieben"),
@@ -307,39 +304,36 @@ impl Report {
             attr(&append(&head, "th", column), "scope", "col")
         }
         let body = append(&table, "tbody", "");
-        let details =
-            groups
-                .into_iter()
-                .map(|([user, project, model, provider, purpose], entries, _)| {
-                    let n = |key| format(&self.number, sum(&entries, key));
-                    let amount = if sum(&entries, "unknownPrices") == sum(&entries, "requestCount")
-                    {
-                        "—".into()
-                    } else {
-                        format(&self.usd, sum(&entries, "realCost"))
-                    };
-                    [
-                        model.into(),
-                        format!("{provider} · {purpose}"),
-                        name(&data, "userId", user).into(),
-                        name(&data, "projectId", project).into(),
-                        n("uncachedTokens"),
-                        n("cachedTokens"),
-                        n("cacheWriteTokens"),
-                        n("outputTokens"),
-                        amount,
-                    ]
-                });
+        let details = groups
+            .into_iter()
+            .map(|([user, model, provider, purpose], entries, _)| {
+                let n = |key| format(&self.number, sum(&entries, key));
+                let amount = if sum(&entries, "unknownPrices") == sum(&entries, "requestCount") {
+                    "—".into()
+                } else {
+                    format(&self.usd, sum(&entries, "realCost"))
+                };
+                [
+                    model.into(),
+                    format!("{provider} · {purpose}"),
+                    name(&data, "userId", user).into(),
+                    n("uncachedTokens"),
+                    n("cachedTokens"),
+                    n("cacheWriteTokens"),
+                    n("outputTokens"),
+                    amount,
+                ]
+            });
         page(&body, details.collect::<Vec<_>>().into_iter());
     }
 }
 
-fn page(body: &Element, mut entries: std::vec::IntoIter<[String; 9]>) {
+fn page(body: &Element, mut entries: std::vec::IntoIter<[String; 8]>) {
     for values in entries.by_ref().take(12) {
         let row = append(body, "tr", "");
-        for i in [0, 2, 4, 5, 6, 7, 8] {
+        for i in [0, 2, 3, 4, 5, 6, 7] {
             let cell = append(&row, "td", &values[i]);
-            if i < 4 {
+            if i == 0 {
                 append(&cell, "small", &values[i + 1]);
             }
         }

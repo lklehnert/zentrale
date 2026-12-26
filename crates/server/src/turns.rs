@@ -179,18 +179,27 @@ impl Completion {
             local: None,
         }
     }
-    pub fn local(&mut self, machine: workspace::Local, identity: Option<goose::GuestIdentity>) {
-        tools::declare_shell(&mut self.body["tools"], &[]);
+    pub fn local(
+        &mut self,
+        machine: workspace::Local,
+        identity: Option<goose::GuestIdentity>,
+        sources: &[String],
+    ) {
+        tools::declare_shell(&mut self.body["tools"], sources);
         self.local = Some((machine, identity));
     }
 
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
         self.body["tools"] = tools::declarations(humanizer.is_some());
         if !self.private {
-            tools::declare_search(&mut self.body["tools"]);
+            self.enable_search();
         }
         self.body["parallel_tool_calls"] = false.into();
         self.humanizer = humanizer;
+    }
+
+    pub fn enable_search(&mut self) {
+        tools::declare_search(&mut self.body["tools"]);
     }
 }
 fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {

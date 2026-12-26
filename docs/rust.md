@@ -159,7 +159,8 @@ and `ZENTRALE_NODE` to the absolute path of Node 26.
 
 ## Usage
 
-Use `/usage` for conversation totals. Administrators can filter the usage
+Use `/usage` for conversation totals or **My usage** in personal settings
+for totals across your chats. Administrators can filter the global usage
 report by account and date in UTC. The server counts completed regular model
 requests, including successful tool calls and Humanizer requests. It
 keeps counters, elapsed time including retries, reasoning level and attribution.

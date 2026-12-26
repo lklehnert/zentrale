@@ -122,17 +122,7 @@ pub async fn connect(
                     [text(&agent, "id"), ""],
                     |r| r.get(0),
                 )?;
-                let context = seed::side("", "", &raw, 24 * 1024).ok_or(Error::Internal)?;
-                let mut history = vec![
-                    json!({"role":"system","content":context["params"]["developerInstructions"]}),
-                ];
-                history.extend(
-                    context["items"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|m| json!({"role":m["role"],"content":m["content"][0]["text"]})),
-                );
+                let history = seed::side(&raw, 24 * 1024).ok_or(Error::Internal)?;
                 let details = models::current(&store.db, &agent)?;
                 Session::new(
                     &models::supported(&details["main"]),
@@ -200,6 +190,8 @@ struct Session {
     history: Vec<Value>,
     network: Network,
     private: bool,
+    search: bool,
+    repos: Value,
     seen: HashSet<String>,
     active: String,
     pending: usize,
@@ -232,6 +224,8 @@ impl Session {
             history,
             network,
             private,
+            search: false,
+            repos: json!([]),
             seen: HashSet::new(),
             active: String::new(),
             pending: 0,
@@ -254,6 +248,35 @@ impl Session {
         let busy = !self.active.is_empty();
         match kind {
             "cancel" if self.private => return Ok(Action::Stop),
+            "search" if self.private => {
+                if !busy && let Some(enabled) = frame["enabled"].as_bool() {
+                    self.search = enabled;
+                }
+                return Ok(Action::Answer(
+                    json!({"type":"search","enabled":self.search}),
+                ));
+            }
+            "repository" if self.private => {
+                let mut accepted = false;
+                let url = body.trim();
+                if !busy
+                    && workspace::validate_url(url).is_ok()
+                    && let Some(raw) = zentrale_engine::access::repositories(
+                        &self.repos.to_string(),
+                        url,
+                        frame["remove"] == true,
+                        frame["writable"] == true,
+                    )
+                    && let Ok(Value::Array(sources)) = serde_json::from_str(&raw)
+                    && sources.len() <= 16
+                {
+                    self.repos = Value::Array(sources);
+                    accepted = true;
+                }
+                return Ok(Action::Answer(
+                    json!({"type":"repository","accepted":accepted,"sources":self.repos}),
+                ));
+            }
             "thinking" if self.private => {
                 let level = effort::select(
                     "openai",
@@ -325,6 +348,9 @@ impl Session {
         );
         if self.private {
             request.enable_tools(None);
+            if self.search {
+                request.enable_search();
+            }
         }
         request
     }
@@ -435,7 +461,19 @@ impl Session {
                             frames=rx;
                             let mut request=self.completion(access.endpoint.clone());
                             if let Some(machine) = &machine {
-                                request.local(machine.clone(), Some(keys.guest()?));
+                                let sources: Vec<_> = self.repos.as_array().into_iter().flatten()
+                                    .map(|source| text(source, "url").to_owned()).collect();
+                                let hosts = {
+                                    let store = app.store()?;
+                                    let mut pins = std::collections::BTreeMap::new();
+                                    for source in &sources {
+                                        if let Some((host, key)) = workspace::repository_host(&store.db, &access.account, source)? {
+                                            pins.insert(host, key);
+                                        }
+                                    }
+                                    pins.into_values().collect()
+                                };
+                                request.local(machine.clone(), Some(keys.guest(hosts)?), &sources);
                             }
                             if !self.private {request.owner=Some(access.account.clone());}
                             let (app,id,private)=(app.clone(),self.active.clone(),self.private);
@@ -553,5 +591,33 @@ mod tests {
         assert_eq!(chat.history.len(), 3);
         let fresh = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);
         assert!(fresh.history.is_empty() && fresh.seen.is_empty());
+    }
+
+    #[test]
+    fn private_search_is_opt_in_for_each_socket() {
+        let frame = json!({"type":"search","enabled":true});
+        let mut private = Session::new("", "fixture", "", vec![], Network::Tor, true);
+        assert!(!private.search);
+        assert!(matches!(private.accept(frame.clone()),
+            Ok(Action::Answer(reply)) if reply["enabled"] == true));
+        let fresh = Session::new("", "fixture", "", vec![], Network::Tor, true);
+        assert!(!fresh.search);
+        let mut side = Session::new("", "fixture", "", vec![], Network::Tor, false);
+        assert!(side.accept(frame).is_err());
+    }
+
+    #[test]
+    fn private_repository_changes_live_only_in_the_current_socket() {
+        let mut private = Session::new("", "fixture", "", vec![], Network::Tor, true);
+        let mut request = json!({"type":"repository","text":"https://github.com/test/repo.git"});
+        assert!(matches!(private.accept(request.clone()),
+            Ok(Action::Answer(reply)) if reply["accepted"] == true && reply["sources"][0]["url"] == request["text"]));
+        request["writable"] = true.into();
+        assert!(matches!(private.accept(request.clone()),
+            Ok(Action::Answer(reply)) if reply["accepted"] == false));
+        request["writable"] = false.into();
+        request["remove"] = true.into();
+        assert!(matches!(private.accept(request),
+            Ok(Action::Answer(reply)) if reply["accepted"] == true && reply["sources"] == json!([])));
     }
 }

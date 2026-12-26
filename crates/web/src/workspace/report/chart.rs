@@ -40,13 +40,14 @@ impl Report {
         }
         let group: HtmlSelectElement =
             field(&controls, tr("Aufschlüsselung"), "select").unchecked_into();
-        for (key, label) in
-            KEYS.iter()
-                .zip([tr("Benutzer"), tr("Projekt"), tr("Modell"), "Provider"])
+        for (key, label) in KEYS
+            .iter()
+            .zip([tr("Benutzer"), tr("Modell"), "Provider"])
+            .skip(usize::from(self.personal))
         {
             option(&group, key, label)
         }
-        group.set_selected_index(self.group.get() as i32);
+        group.set_selected_index((self.group.get() - usize::from(self.personal)) as i32);
         let weak = Rc::downgrade(self);
         let change = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             if let Some(view) = weak.upgrade() {

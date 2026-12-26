@@ -126,6 +126,7 @@ pub struct Grant {
     machine: Option<Machine>,
     worker_pins: Option<Vec<String>>,
     repository_keys: Vec<bool>,
+    manual_ssh: bool,
     github_keys: Vec<(Option<String>, goose::GithubRepository)>,
     hosts: String,
     network: Network,
@@ -181,14 +182,15 @@ impl Grant {
             None
         };
         let mut repository_keys = Vec::new();
+        let mut manual_ssh = false;
         let mut github_keys = Vec::new();
         let mut hosts = BTreeMap::new();
         if local.is_some()
             || worker_pins.is_some() && machine.as_ref().is_some_and(Machine::is_guest)
         {
             let bindings = git_providers::active(db, owner, agent)?;
-            for binding in bindings {
-                let url = text(&binding, "url");
+            for binding in &bindings {
+                let url = text(binding, "url");
                 if !sources.iter().any(|source| source["url"] == url) {
                     continue;
                 }
@@ -199,25 +201,19 @@ impl Grant {
                         scope.map(str::to_owned),
                         goose::GithubRepository {
                             name: name.into(),
-                            public_key: text(&binding, "publicKey").into(),
+                            public_key: text(binding, "publicKey").into(),
                         },
                     ));
                 }
                 if scope.is_none() && !repository_keys.contains(&compatible) {
                     repository_keys.push(compatible);
                 }
-                if let Some(host) = transport::origin(url, false)? {
-                    let pinned = Scratch::pins(&host, db, owner)
-                        .or_else(|_| Scratch::pins(&host, db, ""))
-                        .unwrap_or_else(|_| {
-                            // https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
-                            if host.name == "github.com" && host.port == 22 {
-                                "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n".into()
-                            } else {
-                                String::new()
-                            }
-                        });
-                    hosts.insert(host.alias(), pinned);
+            }
+            for source in sources {
+                let url = text(source, "url");
+                if let Some((host, pinned)) = repository_host(db, owner, url)? {
+                    hosts.insert(host, pinned);
+                    manual_ssh |= !bindings.iter().any(|binding| binding["url"] == url);
                 }
             }
         }
@@ -226,6 +222,7 @@ impl Grant {
             network,
             local,
             repository_keys,
+            manual_ssh,
             github_keys,
             hosts: hosts.into_values().collect(),
             agent: agent.into(),
@@ -257,7 +254,9 @@ impl Grant {
                 return Err("Diese Unterhaltung hat bereits eine laufende MicroVM.".into());
             }
             if !matches!(task, Task::Chat)
-                || self.repository_keys.is_empty() && self.github_keys.is_empty()
+                || !self.manual_ssh
+                    && self.repository_keys.is_empty()
+                    && self.github_keys.is_empty()
             {
                 None
             } else {
@@ -269,6 +268,19 @@ impl Grant {
                             .ok_or(chat::GONE.into())
                     })
                     .collect::<Result<Vec<_>>>()?;
+                if self.manual_ssh {
+                    if !self.repository_keys.contains(&false) {
+                        keys.push(
+                            identity::secret(&mut store, &self.agent, false, true)?
+                                .ok_or(chat::GONE)?,
+                        );
+                    }
+                    if !self.repository_keys.contains(&true)
+                        && let Some(key) = identity::secret(&mut store, &self.agent, true, false)?
+                    {
+                        keys.push(key);
+                    }
+                }
                 for scope in self
                     .github_keys
                     .iter()
@@ -511,6 +523,27 @@ impl Tree {
 
 pub fn validate_url(url: &str) -> Result<()> {
     transport::origin(url, false).map(drop)
+}
+
+pub fn repository_host(
+    db: &Connection,
+    owner: &str,
+    url: &str,
+) -> Result<Option<(String, String)>> {
+    let Some(host) = transport::origin(url, false)? else {
+        return Ok(None);
+    };
+    let pinned = Scratch::pins(&host, db, owner)
+        .or_else(|_| Scratch::pins(&host, db, ""))
+        .unwrap_or_else(|_| {
+            // https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+            if host.name == "github.com" && host.port == 22 {
+                "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n".into()
+            } else {
+                String::new()
+            }
+        });
+    Ok(Some((host.alias(), pinned)))
 }
 
 pub fn valid_alias(alias: &str) -> bool {

@@ -27,6 +27,11 @@ impl Workspace {
                 commands.push(activity);
                 return commands;
             }
+            commands.push(Command(
+                "/web",
+                tr("Websuche einstellen"),
+                Self::private_search,
+            ));
         } else {
             if self.route == Route::Home {
                 commands.push(Command(
@@ -120,7 +125,7 @@ impl Workspace {
         ]);
         if self.account["role"] == "admin" {
             commands.push(Command("/report", tr("Verbrauch aller Konten"), |_| {
-                report::open()
+                report::open(false)
             }));
         }
         if agent.is_some_and(|a| !a.project_id.is_empty()) {
@@ -153,6 +158,22 @@ impl Workspace {
             ]);
         }
         commands
+    }
+
+    fn private_search(&mut self) {
+        if let Some(chat) = &self.private {
+            let send = chat.control();
+            Form::new(tr("Websuche"), tr("Übernehmen"), "", json!({}))
+                .note(tr(
+                    "Der Suchdienst erhält die Suchbegriffe über die Verbindung des Chats.",
+                ))
+                .check(
+                    "enabled",
+                    tr("Websuche in diesem Chat erlauben"),
+                    chat.session.search == "on",
+                )
+                .show(move |args| send(json!({"type":"search","enabled":args["enabled"] == true})));
+        }
     }
 
     fn quick_actions(&self) -> Vec<Command> {

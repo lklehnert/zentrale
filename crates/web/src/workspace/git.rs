@@ -162,6 +162,7 @@ impl Workspace {
 
 impl Target {
     fn edit(self, sources: Option<&[Value]>, url: &str) {
+        let private = matches!(self, Self::Private(_));
         let mut args = json!({"remove":sources.is_some(),"writable":false});
         let query = match &self {
             Self::Chat(id) => {
@@ -191,17 +192,28 @@ impl Target {
             });
             Form::new(tr("Git-Quelle entfernen"), tr("Entfernen"), query, args)
                 .select("url", tr("Quelle"), options, &Value::Null)
-                .note(tr(
-                    "Entfernt die Adresse und den von Zentrale registrierten Zugriff.",
-                ))
+                .note(if private {
+                    tr("Entfernt die Adresse aus diesem Chat.")
+                } else {
+                    tr("Entfernt die Adresse und den von Zentrale registrierten Zugriff.")
+                })
         } else {
             let target = self.clone();
-            Form::new(tr("Git-Quelle hinzufügen"),tr("Speichern"),query,args)
-                .field("url",tr("SSH-Adresse oder öffentliche HTTPS-Adresse"),"text",url)
-                .secondary(tr("Git-Konto durchsuchen"),move||target.clone().accounts())
-                .check("writable",tr("Push über SSH erlauben"),false)
-                .note(tr("Mit /diff kannst du Vorschläge prüfen und auf einen neuen Branch pushen."))
-                .note(tr("Der Agent kann eingecheckte Dateien lesen und an das Modell senden. Mit VPN oder Tor ist der Git-Zugriff gesperrt."))
+            let form = Form::new(tr("Git-Quelle hinzufügen"), tr("Speichern"), query, args)
+                .field(
+                    "url",
+                    tr("SSH-Adresse oder öffentliche HTTPS-Adresse"),
+                    "text",
+                    url,
+                )
+                .check("writable", tr("Push über SSH erlauben"), false);
+            if private {
+                form.note(tr("Diese Adresse gilt für die Sitzung. Für SSH kannst du den Schlüssel aus /ssh beim Git-Anbieter hinterlegen."))
+            } else {
+                form.secondary(tr("Git-Konto durchsuchen"), move || {
+                    target.clone().accounts()
+                })
+            }
         };
         form.show(move|data|if let Self::Private(send)=&self{
             send(json!({"type":"repository","text":data["url"],"remove":data["remove"],"writable":data["writable"]}));

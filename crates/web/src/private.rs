@@ -35,6 +35,9 @@ pub enum Update {
         effort: String,
         accepted: bool,
     },
+    Search {
+        enabled: bool,
+    },
     Accepted {
         id: String,
     },
@@ -179,6 +182,9 @@ impl Session {
                     );
                 }
                 self.repositories = sources;
+            }
+            Update::Search { enabled } => {
+                self.search = if enabled { "on" } else { "off" }.into();
             }
             Update::Ssh {
                 accepted,

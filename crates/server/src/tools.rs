@@ -49,9 +49,8 @@ pub fn declare_shell(list: &mut Value, sources: &[String]) {
     let mut description =
         "Run a POSIX shell command in this chat’s VM workspace. Keep work files here.".to_owned();
     if !sources.is_empty() {
-        description.push_str(
-            " Git access was granted for these SSH URLs. Clone them yourself when needed: ",
-        );
+        description
+            .push_str(" The user selected these Git sources. Clone them yourself when needed: ");
         description.push_str(&json!(sources).to_string());
     }
     list.as_array_mut().unwrap().push(json!({"type":"function","function":{

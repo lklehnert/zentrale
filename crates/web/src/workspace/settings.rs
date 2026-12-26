@@ -95,7 +95,9 @@ impl Workspace {
         let options: &[Setting] = if global {
             &[
                 (tr("Benutzer"), Glyph::User, |_| overview("accounts")),
-                (tr("Verbrauch"), Glyph::ChartColumn, |_| report::open()),
+                (tr("Verbrauch aller Konten"), Glyph::ChartColumn, |_| {
+                    report::open(false)
+                }),
                 (tr("Modellfreigaben"), Glyph::Layers, |_| {
                     models::releases::open(false)
                 }),
@@ -144,6 +146,9 @@ impl Workspace {
                 }),
                 (tr("SSH-Schlüssel"), Glyph::Key, |_| {
                     keys::open(true, false)
+                }),
+                (tr("Mein Verbrauch"), Glyph::ChartColumn, |_| {
+                    report::open(true)
                 }),
             ]
         };

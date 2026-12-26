@@ -115,6 +115,24 @@ pub async fn available(private: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires a WireGuard test peer serving DNS and HTTP"]
+    async fn curl_resolves_a_hostname_through_wireguard() {
+        let url = env::var("ZENTRALE_TEST_VPN_URL").unwrap();
+        let route = Route::configured("").unwrap().unwrap();
+        assert!(available(false).await);
+        let mut curl = endpoint::curl(None).unwrap();
+        let _tunnel = route.bind(&mut curl).unwrap();
+        let response = curl
+            .args(["--max-time", "5", "--url", &url])
+            .output()
+            .await
+            .unwrap();
+        assert!(response.status.success());
+        assert_eq!(response.stdout, b"WireGuard fixture\n");
+    }
+
     #[test]
     fn protected_route_is_pinned_to_a_live_wireguard_device() {
         let url = "https://api.example.test:8443/chat";

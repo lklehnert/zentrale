@@ -34,6 +34,10 @@ VPN or Tor. The browser connection owns its transcript, tool activity,
 SSH identity and workspace. Closing the chat or reaching 30 minutes
 without input discards them. Steering and cancellation apply immediately
 to the active request.
+Use `/web` to enable the same configured web search for this session. Its
+queries use the selected route. A new private session starts with search off.
+Use `/add-repo` to give the agent a Git URL for the session. For an SSH
+repository, manage access using the temporary public key shown by `/ssh`.
 
 The standard Compose deployment sets a RAM-only workspace mount at
 `/zentrale-private`. Local guests need an x86-64 Linux host with `/dev/kvm`

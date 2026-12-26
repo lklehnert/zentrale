@@ -73,7 +73,7 @@ fn diagnostic(row: &Value) -> Value {
     trace
 }
 
-pub fn report(db: &Connection, args: &Value) -> Result<Value> {
+pub fn report(db: &Connection, args: &Value, owner: Option<&str>) -> Result<Value> {
     let (from, to) = (text(args, "from"), text(args, "to"));
     let ok: bool = db.query_row(
         "SELECT coalesce(date(?1)=?1 AND date(?2)=?2 AND julianday(?2)-julianday(?1) BETWEEN 1 AND 366,0)",
@@ -87,20 +87,15 @@ pub fn report(db: &Connection, args: &Value) -> Result<Value> {
         REPORT,
         named_params! {
             ":from_day":from,":to_day":to,":initial_user":"initial-admin",
-            ":user_filter":text(args,"userId"),":project_filter":text(args,"projectId")
+            ":user_filter":owner.unwrap_or_else(|| text(args,"userId")),
+            ":project_filter":if owner.is_some() { "" } else { text(args,"projectId") }
         },
     )?;
     let users = chat::rows(
         db,
-        "SELECT json_object('id',id,'name',name,'username',username) FROM users ORDER BY username",
-        [],
+        "SELECT json_object('id',id,'name',name,'username',username)
+         FROM users WHERE ?1 IS NULL OR id=?1 ORDER BY username",
+        [owner],
     )?;
-    let projects = chat::rows(
-        db,
-        "SELECT json_object('id',id,'name',data->>'name') FROM shared_workspaces WHERE kind='project' ORDER BY data->>'name'",
-        [],
-    )?;
-    Ok(
-        json!({"usageReport":data,"users":users,"projects":projects,"modelProviders":models::providers(db)?}),
-    )
+    Ok(json!({"usageReport":data,"users":users,"modelProviders":models::providers(db)?}))
 }

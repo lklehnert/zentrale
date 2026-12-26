@@ -403,6 +403,7 @@ impl Workspace {
         };
         let search = match chat.session.search.as_str() {
             "off" | "" => tr("aus"),
+            "on" => tr("an"),
             name => name,
         };
         let details = tr(
