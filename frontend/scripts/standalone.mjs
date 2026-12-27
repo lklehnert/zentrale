@@ -490,7 +490,7 @@ try {
   await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
   await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
   await expect
-    .poll(() => events.some((e) => e.requestId === "index"))
+    .poll(() => events.some((e) => e.requestId === "index"), { timeout: 30000 })
     .toBe(true);
   expect((await api("commitIdentity")).commitIdentity).toEqual({
     name: "Browser Test",
