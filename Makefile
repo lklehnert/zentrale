@@ -1,40 +1,46 @@
-.PHONY: build test test-editor run dev generate format check race e2e
+.DEFAULT_GOAL := build
+.PHONY: build run dev web test format check e2e goose
 
-build:
+ifeq ($(strip $(ZENTRALE_GOOSE_BINARY)),)
+export ZENTRALE_GOOSE_BINARY := $(abspath target/tools/goose)
+goose: target/tools/goose
+target/tools/goose: crates/worker/install-goose.sh
+	sh $< "$@"
+else
+goose:
+	test -x "$(ZENTRALE_GOOSE_BINARY)"
+endif
+
+build: web
+	cargo build --locked --release -p zentrale -p zentrale-worker
+
+web:
 	cd frontend && npm run build
-	cd backend && go build -o zentrale .
+	sh crates/web/build.sh
 
-run: build
-	./backend/zentrale -frontend frontend/dist
+run: build goose
+	./target/release/zentrale
 
-dev:
-	cd backend && go run . -frontend ../frontend/dist
+dev: web goose
+	cargo run --locked -p zentrale
 
 test:
-	python3 -m unittest discover -s deploy/wireguard -p 'test_*.py'
-	cd backend && go test ./...
-	cd backend && python3 -m unittest discover -s agent/scripts -p 'test_*.py'
-	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_*.py'
-	cd backend && python3 -m unittest discover -s remote/microvm -p 'test_*.py'
-	cd frontend && npm run typecheck
-
-test-editor:
-	cd backend && python3 -m unittest discover -s remote/scripts -p 'test_editor.py'
-
-generate:
-	cd backend && go run ./cmd/schema > ../frontend/schema.json
-	cd frontend && npm run generate
+	cargo test --locked
+	python3 -B -m unittest discover -s scripts
+	python3 -m unittest discover -s backend/remote/scripts -p 'test_*.py'
+	python3 -m unittest discover -s backend/remote/microvm -p 'test_*.py'
 
 format:
-	cd backend && gofmt -w .
+	cargo fmt --all
 	cd frontend && npm run format
 
 check:
-	cd backend && go vet ./...
-	cd frontend && npm run format:check
+	cargo fmt --all -- --check
+	cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript --features zentrale-transcript/offline -- -D warnings
+	cd frontend && npm run format:check && npm run typecheck
 
-race:
-	cd backend && go test -race ./...
-
-e2e:
-	cd frontend && npm run test:e2e
+e2e: web goose
+	cargo build --locked -p zentrale
+	node frontend/scripts/standalone.mjs "$${CARGO_TARGET_DIR:-target}/debug/zentrale" frontend/dist
+	node frontend/scripts/oidc.mjs "$${CARGO_TARGET_DIR:-target}/debug/zentrale" frontend/dist

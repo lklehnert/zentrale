@@ -107,6 +107,9 @@ def execute(request, session, command):
     mount("proc", root.rstrip("/") + "/proc", "proc", 2 | 4 | 8)
     if not request["network"]:
         mount("sysfs", root.rstrip("/") + "/sys", "sysfs", 1 | 2 | 4 | 8)
+        packages = root + "/run/zentrale-packages"
+        if Path(packages).is_dir():
+            mount("tmpfs", packages, "tmpfs", 1 | 2 | 4 | 8)
     if not tooling:
         cgroups = root + "/sys/fs/cgroup"
         mount("/sys/fs/cgroup", cgroups, flags=4096)
@@ -130,6 +133,9 @@ def execute(request, session, command):
         "XDG_RUNTIME_DIR": "/run/user/" + str(session["uid"]),
         "ZENTRALE_SANDBOX": "microvm",
     }
+    if session.get("chatImage"):
+        environment["VIRTUAL_ENV"] = "/opt/zentrale/venv"
+        environment["PATH"] = environment["VIRTUAL_ENV"] + "/bin:" + environment["PATH"]
     if request.get("tty"):
         environment["TERM"] = "xterm-256color"
     if request.get("shortChatScript"):

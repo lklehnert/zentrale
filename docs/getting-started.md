@@ -1,6 +1,6 @@
 # Getting started
 
-[← Documentation](README.md)
+> This guide describes the [reference release](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c). For this checkout use the [Rust guide](rust.md).
 
 ## Docker
 
@@ -52,8 +52,24 @@ Run **one Zentrale server per data volume**: agents, jobs and event delivery hav
 one application owner. SQLite itself supports concurrent connections; Zentrale
 uses a normal pool with WAL so reads can run alongside writes. Stop the old
 server before starting its replacement. In Coolify, select **Consistent name
-(no rolling updates)**. Keep the data volume on local storage. Existing DuckDB
-installations must run the [one-time import](#import-an-existing-duckdb) first.
+(no rolling updates)**. Keep the data volume on local storage. Before upgrading, import the
+[original SQLite format](#migrate-an-existing-sqlite-installation) or
+[DuckDB](#import-an-existing-duckdb) once. A fresh installation starts directly
+on schema 13. Databases created by schemas 2 through 12 on the rewrite branch upgrade
+automatically in one transaction. Existing conversation grants remain in effect.
+Invitations without an associated chat are archived. To share again, open a
+conversation and use `/share`. The new defaults store one execution target,
+the retention period and the VM lifetime. Import retains the original settings
+for comparison and rejects conflicting execution targets.
+
+**Check model releases after import.** Regular conversations share one list.
+Installations without shared workspaces retain their chat releases. If old
+workspaces exist and either list was configured, the importer keeps the
+intersection. An unconfigured list contributes the installation defaults.
+A previously blocked model stays blocked. In **Modellfreigaben und Standards**,
+review the resulting list and select a default if the old one was excluded.
+Saved conversations keep their model IDs. The server checks authorization
+before the next request.
 
 Agent commands and VMs still run on your configured SSH machines. The Zentrale
 container needs neither privileged mode nor the Docker socket. Additional server
@@ -107,31 +123,10 @@ entries or use the `docker run` example above.
 
 ## Build and run
 
-Install Go 1.27.3 or newer with CGO and a C/C++ toolchain, Node.js 22.12 or newer,
-and Make. For native development, run the worker in Docker and bind just
-the state directory at the same absolute path. Use a short checkout path
-to stay within the Linux Unix socket path limit. Run from the repository root.
-
-```sh
-state="$PWD/zentrale.sqlite.codex"
-mkdir -p -m 0700 "$state"
-export ZENTRALE_CODEX_SOCKET="$state/.worker.sock"
-docker build -t zentrale:local .
-docker run -d --name zentrale-codex-dev --init --network none --read-only \
-  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777 \
-  -v "$state:$state" -e ZENTRALE_CODEX_SOCKET \
-  --tmpfs /worker-bin:rw,nosuid,nodev,exec,mode=1777,size=512m \
-  --entrypoint /bin/sh zentrale:local -ec '
-    for name in codex codex-code-mode-host; do
-      gzip -dc "/opt/zentrale/$name.gz" > "/worker-bin/$name"
-      chmod 0500 "/worker-bin/$name"
-    done
-    PATH=/worker-bin exec /opt/zentrale/worker/codex-worker'
-
-npm ci --prefix frontend
-make run
-```
+For the Rust branch, run `scripts/dev`. The [Rust development guide](rust.md#development)
+covers native builds and the [Goose runtime](rust.md#goose). The old
+[worker setup](https://github.com/lklehnert/zentrale/blob/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c/docs/getting-started.md#build-and-run)
+applies only to the reference release.
 
 Open [localhost:8080](http://localhost:8080). The first visit sets up your login
 password and default Git commit name and email.
@@ -151,18 +146,18 @@ does not cache chats, attachments, workspace files or other private data.
 
 ## Your first task
 
-1. **Connect a provider** in Settings and choose defaults for the main agent and
-   its independent auto-approver.
-2. **Add a machine.** Create an SSH key, configure the host and SSH user, and
-   install the public key on that host. Use **Check connection** and verify an
-   unfamiliar host's fingerprint before trusting it.
-3. **Create a project** and assign the machine. Zentrale prepares a persistent
-   project directory when you first connect.
-4. **Start a conversation.** Give the agent a task, follow its work, and add
-   instructions when needed. You can open the browser editor yourself at any time.
+1. **Connect a provider** in Settings and release a model. Choose its default
+   thinking level. The auto-approver uses the same model with low effort unless
+   you configure another choice.
+2. **Start a conversation.** Send a task and add instructions while it runs.
+   Use `/model` and `/thinking` to change the model and effort.
+3. **For remote work**, configure an SSH host or pool, install its setup key
+   and verify the host fingerprint. Use `/machine` in the conversation to select it.
+4. **For repository access**, use `/ssh` to get the conversation's public key and
+   `/attach-repo` to attach repositories. Grant only the access this task requires.
 
 The SSH host needs a POSIX shell and Python 3; Git is needed for repositories.
-Managed Fedora VMs have additional [host requirements](sandbox-and-editor.md).
+Managed Fedora VMs have additional [host requirements](vm-hosts.md).
 Connection and sandbox preparation are shown before inference starts.
 
 ## Run behind HTTPS
@@ -191,19 +186,64 @@ Reconnecting reloads their state. Agent input receipt IDs prevent duplicate
 delivery when a response is lost and the same submission is retried. Failed
 ordinary configuration writes are not automatically replayed.
 
+## Migrate an existing SQLite installation
+
+Stop the old server and its workers. Back up the entire data volume. Keep the
+original `zentrale.sqlite`, its WAL and any rollback journal, the adjacent
+`.credentials.key` and the `.codex` directory together. Leave the old volume
+offline until verification is complete. A running source can change between
+file copies.
+
+Mount the old volume read-only. Prepare a separate local destination writable
+by UID 10001, with space for the new database, WAL and session files. A pending
+WAL or rollback journal also requires room for a temporary source copy.
+
+```sh
+docker run --rm --network none --user 10001:10001 \
+  -v "$PWD/old:/old:ro" -v "$PWD/new:/data" \
+  --entrypoint /usr/local/bin/zentrale zentrale:local \
+  -migrate-from /old/zentrale.sqlite -db /data/zentrale.sqlite
+```
+
+With a local build the equivalent command is
+
+```sh
+./backend/zentrale -migrate-from old/zentrale.sqlite -db new/zentrale.sqlite
+```
+
+The command runs offline and exits. It refuses to overwrite a database, key
+or session directory. It compares all imported SQLite rows and their IDs,
+rebuilds the document search index, verifies foreign keys, checks database
+integrity and authenticates each encrypted credential with the original key.
+It copies native session files separately, omitting Unix sockets and temporary
+Codex command aliases. Unexpected links or devices stop the import.
+Unknown record types are preserved
+in `extensions`. Unknown tables or columns stop the import for review.
+
+Check the exit status and reported counts. If the import is interrupted, keep
+the source intact and retry in a fresh directory. Copy any other persistent
+volume contents separately, preserving paths and permissions. Mount the new
+volume at `/data` and keep the same database filename so absolute worker paths
+remain valid. Check logins, conversations, files and remote targets before
+accepting writes. For rollback, stop the new instance and restore the old image
+with its original volume. Later writes and remote changes do not flow back.
+
 ## Import an existing DuckDB
 
 Stop the old Zentrale server and back up the database and its adjacent
 `.credentials.key` file. Keep the original key alongside the source database;
 encrypted credentials cannot be recovered without it. The importer never
-changes the source or overwrites an existing destination.
+changes the source or overwrites an existing destination. It refuses to drop
+unrecognized tables, views or columns. Use a DuckDB path without `?` or `#`,
+since the driver treats those characters as connection option delimiters.
 
 From a checkout, with CGO and the C/C++ toolchain installed:
 
 ```sh
-cd backend
-go run -tags duckdb_import ./cmd/import-duckdb \
-  -source ../zentrale.duckdb -target ../zentrale.sqlite
+sh crates/engine/build.sh
+cd backend/cmd/import-duckdb
+go run -tags duckdb_import . \
+  -source ../../../zentrale.duckdb -target ../../../zentrale.sqlite
 ```
 
 For Docker, build the new image, stop the old container, then run its included

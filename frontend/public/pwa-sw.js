@@ -3,7 +3,7 @@ const offlinePage = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#101014">
-<title>Zentrale – offline</title>
+<title>Zentrale (offline)</title>
 <style>
   body { background: #101014; color: #f4f4f8; font: 1rem/1.6 system-ui, sans-serif; margin: 0; }
   main { margin: 12vh auto; max-width: 32rem; padding: 0 1.5rem; }
@@ -11,7 +11,6 @@ const offlinePage = `<!doctype html>
   a { color: #8ceada; }
 </style>
 <main>
-  <p>Zentrale</p>
   <h1>Keine Verbindung zum Server</h1>
   <p>Prüfe deine Verbindung und versuche es erneut.</p>
   <a href="/">Erneut versuchen</a>

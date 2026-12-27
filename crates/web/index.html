@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#101014" />
+    <link rel="icon" href="/icons/zentrale.svg?v=4" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=4" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Zentrale</title>
+    <link rel="stylesheet" href="/app/app.css" />
+    <script type="module" src="/app/start.js"></script>
+  </head>
+  <body>
+    <div id="login-display"></div>
+    <section id="panel" role="dialog" aria-modal="true" aria-labelledby="heading" hidden></section>
+    <dialog id="terminal" aria-labelledby="terminal-title">
+      <form method="dialog">
+        <strong id="terminal-title">VM-Terminal</strong>
+        <output></output>
+        <button type="button" hidden>Neue Shell starten</button>
+        <button>Schließen</button>
+      </form>
+      <section role="group" aria-label="Terminal-Ein- und Ausgabe"></section>
+    </dialog>
+    <main id="startup">
+      Wird geladen …
+    </main>
+    <button id="attach-files" type="button" aria-label="Dateien anhängen" hidden></button>
+    <input
+      id="files"
+      type="file"
+      multiple
+      hidden
+      aria-label="Dateien anhängen"
+    />
+    <ol id="accessible-transcript" aria-label="Unterhaltungsverlauf" hidden></ol>
+    <div id="response-status" role="status" aria-atomic="true"></div>
+    <div id="dialog-announcement" role="status" aria-atomic="true"></div>
+    <div id="command-selection" role="status" aria-atomic="true"></div>
+    <textarea
+      id="draft"
+      hidden
+      rows="2"
+      aria-label="Nachricht"
+      placeholder="Nachricht schreiben …"
+    ></textarea>
+    <textarea
+      id="side-draft"
+      hidden
+      rows="2"
+      autocomplete="off"
+      spellcheck="false"
+      aria-label="Frage zum Hauptthread"
+      placeholder="Nebenfrage stellen …"
+    ></textarea>
+  </body>
+</html>

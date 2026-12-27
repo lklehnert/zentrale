@@ -57,7 +57,7 @@ message and instruction records, preserving the metadata across queue/restart.
 
 ## Storage, sandbox and cleanup
 
-Zentrale retains the binary bytes and metadata in `attachment_blobs`, outside
+Zentrale retains the binary bytes and metadata in `attachments`, outside
 generic resources, events and snapshots. A stopped or unreachable VM does not
 prevent upload, raster previews or normal queue submission. Unreferenced uploads
 remain on Zentrale and do not wake an environment.

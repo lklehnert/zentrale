@@ -19,6 +19,7 @@ import re
 import resource
 import runpy
 import secrets
+import shlex
 import shutil
 import signal
 import stat
@@ -42,13 +43,8 @@ from project_scratch import (
 from memory import DEFAULT_RAM, HOTPLUG_BLOCK, HOTPLUG_DEVICE, MIB, MemoryController, memory_budget
 
 
-UNAVAILABLE = 78
-RECOVERY_REQUIRED = 75
-STARTUP_FAILED = 76
-INVOCATION_INTERRUPTED = 77
-STORAGE_FULL = 79
-CPU_LIMIT = 80
-CPU_LIMIT_MESSAGE = "MicroVM stopped before the pool CPU time limit. The project disk was retained. Check the pool policy before starting new work."
+CPU_LIMIT_MESSAGE = "The MicroVM reached its CPU time limit."
+CHAT_IMAGE_LIFETIME = 14 * 24 * 60 * 60
 STARTUP_TIMEOUT = 1080
 KERNEL_BOOT_TIMEOUT = 75
 RETRY_BOOT_CPUS = 2
@@ -188,38 +184,6 @@ def resolve_gpu_configuration(configuration):
                 ) from error
             return dict(configuration, gpuBackend="nvidia", gpuInventory=inventory)
     return configuration
-
-
-def storage_mounts(execution, configured=None):
-    mounts = execution.get("storage") or []
-    if not isinstance(mounts, list) or len(mounts) > 8:
-        raise RuntimeError("invalid project storage mounts")
-
-    ids = set()
-    for entry in mounts:
-        identifier = entry.get("id", "")
-        source = Path(entry.get("hostPath", ""))
-        if (
-            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", identifier)
-            or identifier in ids
-        ):
-            raise RuntimeError("invalid project storage id")
-        ids.add(identifier)
-        if entry.get("guestPath") != "/mnt/zentrale-storage/" + identifier:
-            raise RuntimeError("invalid project storage guest path")
-        if (
-            not source.is_absolute()
-            or source.is_symlink()
-            or source.name != "project-" + execution["projectId"]
-            or not source.is_dir()
-        ):
-            raise RuntimeError(
-                "project storage must be an existing managed project directory"
-            )
-
-    if configured is not None and ids != {entry["id"] for entry in configured}:
-        raise RuntimeError("configured project storage has not been prepared")
-    return mounts
 
 
 def prerequisites(configuration=None):
@@ -891,18 +855,15 @@ def virtme_arguments(runtime, kernel, invocation, request):
                 "/run/zentrale-nvidia=" + str(Path(request["gpuRuntime"]) / "guest"),
             ]
         )
-    for index, entry in enumerate(request.get("storage") or []):
-        arguments.extend(
-            [
-                "--rwdir",
-                "/run/zentrale-storage-"
-                + str(index)
-                + "="
-                + str(invocation / ("storage-" + str(index))),
-            ]
-        )
-    if (not request.get("provision") or request.get("prepareTools")) and not request.get("editorPort"):
-        arguments.extend(["--net", "user"])
+    if request.get("buildImage"):
+        arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
+    if not request.get("gateway"):
+        if request.get("chatImage"):
+            direct_network = request.get("network")
+        else:
+            direct_network = not request.get("provision") or request.get("prepareTools")
+        if direct_network:
+            arguments.extend(["--net", "user"])
     # Order 2 covers 16 KiB blocks, including fragmented free memory that
     # Linux's default 2 MiB reporting granularity can leave resident in QEMU.
     free_page_reporting = (
@@ -919,24 +880,22 @@ def virtme_arguments(runtime, kernel, invocation, request):
             "file="
             + str(invocation / "root.qcow2")
             + ",if=none,id=fedora,format="
-            + request.get("diskFormat", "qcow2"),
+            + ("raw,readonly=on" if request.get("chatImage") else request.get("diskFormat", "qcow2")),
             "-device",
             "virtio-blk-" + transport + ",drive=fedora",
         ]
     )
-    if request.get("editorPort"):
-        # Only loopback is reachable on the SSH host. The guest relay also
-        # authenticates every stream before exposing its private VS Code socket.
-        arguments.extend(
-            [
-                "-netdev",
-                "user,id=zentrale,hostfwd=tcp:127.0.0.1:"
-                + str(request["editorPort"])
-                + "-:9842",
-                "-device",
-                "virtio-net-" + transport + ",netdev=zentrale",
-            ]
-        )
+    if request.get("gateway"):
+        relay = shlex.join([
+            "/usr/bin/python3", "-BsE", request["gatewayRelay"], request["gatewayProxy"],
+        ]).replace(",", ",,")
+        arguments.extend([
+            "-netdev", "user,id=zentrale,restrict=on,ipv6=off,"
+            "guestfwd=tcp:10.0.2.100:1080-cmd:" + relay,
+            "-device", "virtio-net-" + transport + ",netdev=zentrale",
+        ])
+    elif request.get("chatImage") and not request.get("network"):
+        arguments.extend(["-nic", "none"])
     if hotplug:
         arguments.extend([
             "-machine", "q35,accel=kvm", "-nodefaults", "-no-user-config",
@@ -1095,8 +1054,9 @@ def prepare_control(directory, configuration, runtime, request):
     (directory / "guest.py").write_text(configuration["guest"], encoding="utf-8")
     (directory / "streams.py").write_text(configuration["streams"], encoding="utf-8")
     (directory / "terminal.py").write_text(configuration["terminal"], encoding="utf-8")
-    if "nvidia" in configuration:
-        (directory / "nvidia.py").write_text(configuration["nvidia"], encoding="utf-8")
+    for name in ("network", "nvidia", "packages"):
+        if name in configuration:
+            (directory / (name + ".py")).write_text(configuration[name], encoding="utf-8")
     entry = directory / "virtme-init"
     entry.write_text(configuration["init"], encoding="utf-8")
     entry.chmod(0o700)
@@ -1110,11 +1070,6 @@ def prepare_control(directory, configuration, runtime, request):
         ("temporary", request["temporaryDirectory"]),
     ]:
         (directory / name).symlink_to(source, target_is_directory=True)
-    for index, entry in enumerate(request.get("storage") or []):
-        (directory / ("storage-" + str(index))).symlink_to(
-            entry["hostPath"], target_is_directory=True
-        )
-
     private_directory(directory / "requests")
     private_directory(directory / "retired")
 
@@ -1168,14 +1123,31 @@ def fedora_base_path(cache, artifact, prepare_tools=False):
     return cache / ("fedora-" + artifact["sha256"] + profile + ".raw")
 
 
+def chat_image_path(cache, artifact, config):
+    digest = hashlib.sha256(artifact["sha256"].encode())
+    digest.update(config["buildImage"].encode())
+    with (Path(config["workerDirectory"]) / "zentrale").open("rb") as binary:
+        content = hashlib.sha256()
+        for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+            content.update(chunk)
+        digest.update(content.digest())
+    return cache / ("agent-" + digest.hexdigest() + ".squashfs")
+
+
 def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
     artifact = configuration["release"]["fedora"]
-    base = fedora_base_path(cache, artifact, prepare_tools)
-    if base.is_file():
-        return base
+    image = configuration.get("buildImage")
+    base = chat_image_path(cache, artifact, configuration) if image else fedora_base_path(cache, artifact, prepare_tools)
+    # setup.lock serializes lookup, build and atomic replacement. A running
+    # QEMU holds the previous inode open, so a refresh cannot change its disk.
+    if base.is_file() and not base.is_symlink():
+        if not image or 0 <= time.time() - base.stat().st_mtime < CHAT_IMAGE_LIFETIME:
+            return base
     archive = install_fedora(cache, artifact)
 
     prefix = "fedora-tools-build-" if prepare_tools else "fedora-build-"
+    if image:
+        prefix = "agent-build-"
     if prepare_tools:
         # The caller holds the build lock. Reclaim partial disks if the
         # server lost power or was stopped while warming the template.
@@ -1200,6 +1172,8 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                 standardTools=configuration["release"].get("tools", {}),
                 csvkitRequirements=configuration["release"].get("csvkitRequirements", []),
             )
+        if image:
+            request.update(buildImage=image, workerDirectory=configuration["workerDirectory"])
         prepare_control(control, configuration, runtime, request)
         # The guest resolves symlinks in its own filesystem. Put the archive
         # inside the 9p export without copying it on the host's tmpfs.
@@ -1251,7 +1225,13 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                                 "Fedora initialization failed",
                                 os.waitstatus_to_exitcode(status),
                             )
-                        os.rename(disk, base)
+                        if image:
+                            disk = scratch / "agent.squashfs"
+                            if disk.is_symlink() or not disk.is_file():
+                                raise RuntimeError("Missing chat image")
+                            disk.chmod(0o400)
+                            os.utime(disk, None)
+                        os.replace(disk, base)
                         (cache / "fedora-bootstrap-failure.json").unlink(
                             missing_ok=True
                         )
@@ -1318,7 +1298,9 @@ def ensure_ready(cache, configuration, kernel, base_required=True):
                 # Refresh the complete snapshot so kernel and headers stay paired.
         base = None
         if base_required:
-            if os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
+            if configuration.get("buildImage"):
+                base = provision_base(cache, configuration, runtime, kernel, prepare_tools=True)
+            elif os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
                 prepared = fedora_base_path(cache, configuration["release"]["fedora"], True)
                 if prepared.is_file():
                     base = prepared
@@ -1327,7 +1309,7 @@ def ensure_ready(cache, configuration, kernel, base_required=True):
     return runtime, base, kernel
 
 
-def scope_directory(cache, execution, allow_rebind=False):
+def scope_directory(cache, execution):
     agent, project = execution.get("agentId", ""), execution.get("projectId", "")
     if not all(
         isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", value)
@@ -1370,9 +1352,9 @@ def scope_directory(cache, execution, allow_rebind=False):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if metadata.exists():
             previous = json.loads(metadata.read_text())
-            if previous != identity and not allow_rebind:
+            if previous != identity:
                 raise RuntimeError(
-                    "MicroVM workspace changed; reset the environment before reassigning its directory"
+                    "MicroVM workspace changed while its scope was active"
                 )
         if not metadata.exists():
             atomic_json(metadata, identity)
@@ -1480,7 +1462,7 @@ def supervise_invocations(control):
             pass  # A late writer may still be finishing. Try again next pass.
 
 
-def supervise(runtime, kernel, control, gpu_leases=()):
+def supervise(runtime, kernel, control, leases=(), private_lease=None):
     """Own QEMU independently of individual SSH tool sessions."""
     os.setsid()
     null = os.open("/dev/null", os.O_RDONLY)
@@ -1494,7 +1476,7 @@ def supervise(runtime, kernel, control, gpu_leases=()):
     # parent's flock. Otherwise the next action would wait on our own lock.
     for entry in Path("/proc/self/fd").iterdir():
         descriptor = int(entry.name)
-        if descriptor > 2 and descriptor not in gpu_leases:
+        if descriptor > 2 and descriptor not in leases:
             try:
                 os.close(descriptor)
             except OSError:
@@ -1542,6 +1524,8 @@ def supervise(runtime, kernel, control, gpu_leases=()):
             owner = os.environ.get("ZENTRALE_PRIVATE_OWNER")
             if owner and (not control.is_dir() or not alive(owner)):
                 break
+            if private_lease and (not private_lease[0].is_file() or not alive(private_lease[1])):
+                break
             supervise_invocations(control)
             if (control / "stop").exists():
                 return
@@ -1567,7 +1551,7 @@ def supervise(runtime, kernel, control, gpu_leases=()):
             terminate_vm(child, control)
         if memory is not None:
             memory.close()
-        for descriptor in gpu_leases:
+        for descriptor in leases:
             os.close(descriptor)
         (control / "stopped").touch()
 
@@ -1587,7 +1571,7 @@ def boot_timeout(control, elapsed, memory=None):
     return None
 
 
-def session_identity(configuration, execution, vcpus):
+def session_identity(configuration, vcpus):
     addresses = gpu_devices(configuration)
     return hashlib.sha256(
         json.dumps(
@@ -1597,7 +1581,6 @@ def session_identity(configuration, execution, vcpus):
                 "gpuDevices": addresses,
                 "gpu": bool(configuration.get("gpu")),
                 "gpuInventory": configuration.get("gpuInventory"),
-                "storage": execution.get("storage") or [],
             },
             sort_keys=True,
         ).encode()
@@ -1645,7 +1628,7 @@ def guest_responding(control, timeout=5, check_workspace=False):
     return False
 
 
-def compatible_session(control, configuration, execution):
+def compatible_session(control, configuration):
     try:
         previous = json.loads((control / "request.json").read_text())
         devices = gpu_devices(configuration)
@@ -1653,9 +1636,9 @@ def compatible_session(control, configuration, execution):
             previous.get("controlProtocol", 1) == CONTROL_PROTOCOL
             and (previous.get("gpuDevices") or []) == devices
             and bool(previous.get("gpu")) == bool(configuration.get("gpu"))
+            and bool(previous.get("chatImage")) == bool(configuration.get("buildImage"))
             and previous.get("gpuBackend") == configuration.get("gpuBackend")
             and previous.get("gpuInventory") == configuration.get("gpuInventory")
-            and (previous.get("storage") or []) == (execution.get("storage") or [])
         )
     except (FileNotFoundError, ValueError):
         return False
@@ -1767,10 +1750,10 @@ def ensure_session(scope, configuration, kernel, execution):
     control = session_scope(scope) / "session"
     addresses = gpu_devices(configuration)
     vcpus = available_vcpus()
-    identity = session_identity(configuration, execution, vcpus)
+    identity = session_identity(configuration, vcpus)
     if control.is_dir():
         check_cpu_stop(control)
-        compatible = compatible_session(control, configuration, execution)
+        compatible = compatible_session(control, configuration)
         check_workspace = execution.get("checkWorkspace") is True
         try:
             responsive = supervisor_running(control) and guest_responding(
@@ -1784,7 +1767,7 @@ def ensure_session(scope, configuration, kernel, execution):
             if (error.errno in (errno.ENOSPC, errno.EDQUOT) and len(caches) == 2
                     and control.is_relative_to(caches[0]) and not active_invocations(control)
                     and offload_available(caches[0].parent, caches[1].parent)):
-                # Let the harness check editors, terminals and jobs before
+                # Let the harness check terminals and jobs before
                 # stopping the old guest. Its next session can use the disk.
                 raise RecoveryRequired("storage_full") from error
             raise
@@ -1801,7 +1784,7 @@ def ensure_session(scope, configuration, kernel, execution):
                 return control
         if alive_supervisor and not responsive:
             # Missing heartbeats cannot authorize killing an active guest.
-            # Ask Zentrale to check its own job, terminal and editor state
+            # Ask Zentrale to check its own job and terminal state
             # even when no host mailbox is currently visible.
             raise RecoveryRequired("guest_busy" if active else "unresponsive")
         if active:
@@ -1819,7 +1802,7 @@ def ensure_session(scope, configuration, kernel, execution):
     base_cache = os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE")
     installer = private_directory(Path(base_cache)) if base_cache else runtime_cache
     runtime, base, kernel = ensure_ready(installer, configuration, kernel)
-    disk = prepare_scope_disk(scope, base)
+    disk = base if configuration.get("buildImage") else prepare_scope_disk(scope, base)
     boot_profile = hashlib.sha256(
         json.dumps([configuration["runnerHash"], str(kernel), vcpus]).encode()
     ).hexdigest()
@@ -1890,15 +1873,12 @@ def boot_session(scope, configuration, runtime, kernel, disk, execution, identit
 def launch_session(scope, configuration, runtime, kernel, disk, execution, identity, vcpus, mode="", capacity=DEFAULT_RAM):
     control = scope / "session"
     addresses = gpu_devices(configuration)
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        editor_port = reservation.getsockname()[1]
     request = dict(
         execution,
         uid=os.getuid(),
         gid=os.getgid(),
-        network=True,
-        editorPort=editor_port,
+        chatImage=bool(configuration.get("buildImage")),
+        network=not configuration.get("buildImage") or configuration.get("chatNetwork", False),
         controlProtocol=CONTROL_PROTOCOL,
         vcpus=vcpus,
         standardTools=configuration.get("release", {}).get("tools", {}),
@@ -1937,7 +1917,7 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         devices = vfio["inspect_devices"](addresses)
         # Existing supervisors still hold these locks in the legacy cache.
         gpu_leases = vfio["reserve_groups"](
-            private_directory(runtime_caches()[0]),
+            private_directory(Path(os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") or runtime_caches()[0])),
             devices,
             {"agentId": execution["agentId"], "projectId": execution["projectId"]},
         )
@@ -1951,7 +1931,15 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         # No parent-death guard here: this owner spans multiple SSH sessions.
         # Its own QEMU children are guarded against supervisor death.
         try:
-            supervise(runtime, kernel, control, gpu_leases)
+            # Keep the chat lock while QEMU can still touch its workspace,
+            # even if the SSH process has already ended.
+            leases = list(gpu_leases)
+            if "chatLeaseFD" in configuration:
+                leases.append(configuration["chatLeaseFD"])
+            private_lease = None
+            if configuration.get("privateLeaseOwner"):
+                private_lease = Path(configuration["privateLeaseFile"]), configuration["privateLeaseOwner"]
+            supervise(runtime, kernel, control, leases, private_lease)
         finally:
             for descriptor in gpu_leases:
                 try:
@@ -2045,7 +2033,9 @@ def stage(cache, execution, configuration, kernel):
         invocation = private_directory(control / "requests" / secrets.token_hex(16))
         request = dict(execution)
         command = request.pop("command")
-        if request.get("terminalProtocol"):
+        # The compact chat runner uses its existing SSH mailbox for the PTY.
+        # It needs no separate guest-to-host network access for the terminal.
+        if request.get("terminalProtocol") and not request.get("protocolIO"):
             proof = json.loads((control / "ready.json").read_text())
             request["terminalStream"] = proof.get("terminalStream") is True
         try:
@@ -2231,7 +2221,7 @@ def run_invocation(invocation):
         acknowledge_invocation(invocation)
 
 
-def validate_execution(execution):
+def validate_execution(execution, *, private_root=None):
     if not all(
         Path(execution[key]).is_absolute()
         for key in ("workspace", "temporaryDirectory")
@@ -2239,9 +2229,6 @@ def validate_execution(execution):
         raise RuntimeError("MicroVM workspace paths must be absolute")
     temporary = Path(execution["temporaryDirectory"])
     roots = [Path(execution["workspace"]).resolve()]
-    roots.extend(
-        Path(entry["hostPath"]).resolve() for entry in storage_mounts(execution)
-    )
     scratch_root = scratch_backing(temporary).parent.resolve()
     if any(within(root, scratch_root) or within(scratch_root, root) for root in roots):
         raise RuntimeError("MicroVM workspaces cannot expose protected project scratch storage")
@@ -2249,6 +2236,10 @@ def validate_execution(execution):
     # the offloaded storage. Keep the logical path in the scope identity.
     roots.append(resolve_project_scratch(temporary).resolve())
     for root in roots:
+        # chat.py supplies the validated, swap-free directory it owns for
+        # this connection. The rest of /dev/shm remains outside the guest.
+        if private_root is not None and within(private_root, root):
+            continue
         if str(root) == "/" or any(
             within(Path(directory), root)
             for directory in ("/proc", "/sys", "/dev", "/run")
@@ -2257,199 +2248,3 @@ def validate_execution(execution):
                 "MicroVM workspaces cannot use kernel or control filesystems"
             )
     return cache_directory(roots)
-
-
-def main():
-    action = sys.argv[1]
-    configuration = json.loads(sys.argv[2])
-    guard_parent(os.getppid())
-    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE"):
-        os.environ["ZENTRALE_PRIVATE_OWNER"] = json.dumps(process_reference(os.getppid()))
-    if configuration.get("pool") and os.getpriority(os.PRIO_PROCESS, 0) < 10:
-        # Also cover provisioning, standalone runner starts and all future
-        # vCPU threads. Never raise an already lower scheduling priority.
-        os.setpriority(os.PRIO_PROCESS, 0, 10)
-    # Resolve once so preflight, session identity and QEMU use the same devices.
-    # Cleanup/info must remain possible even if the GPU inventory is unavailable.
-    if action in ("select", "ensure", "stage", "prepare"):
-        configuration = resolve_gpu_configuration(configuration)
-    kernel = (
-        prerequisites(configuration)
-        if action in ("select", "ensure", "stage", "prepare")
-        else None
-    )
-
-    if action in ("select", "ensure"):
-        # Machine selection has no project context. Build the runtime only
-        # when a cold project VM can first move its scratch off a full tmpfs.
-        print("microvm", flush=True)
-        return 0
-
-    if action == "warm-local-base":
-        if not os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
-            raise RuntimeError("image preparation requires a local short-chat VM cache")
-        cache = cache_directory()
-        artifact = configuration["release"]["fedora"]
-        if not fedora_base_path(cache, artifact, True).is_file():
-            runtime, _, kernel = ensure_ready(cache, configuration, prerequisites(configuration), base_required=False)
-            with (cache / "local-tools.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                provision_base(cache, configuration, runtime, kernel, prepare_tools=True)
-        return 0
-
-    if action in ("stage", "prepare", "reset", "remove", "stop", "info"):
-        execution = json.load(sys.stdin)["execution"]
-        if action in ("stage", "prepare"):
-            storage_mounts(execution, configuration.get("storage") or [])
-        cache = validate_execution(execution)
-        if action == "prepare":
-            scope = scope_directory(cache, execution)
-            with (scope / "lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                control = ensure_session(
-                    scope, configuration, kernel, execution
-                )
-                proof = json.loads((control / "ready.json").read_text())
-                proof["editorPort"] = json.loads(
-                    (control / "request.json").read_text()
-                )["editorPort"]
-                print(json.dumps(proof), flush=True)
-            return 0
-
-        if action == "stage":
-            print(
-                stage(cache, execution, configuration, kernel),
-                flush=True,
-            )
-            return 0
-
-        scope = scope_directory(
-            cache, execution, allow_rebind=action in ("reset", "remove", "stop")
-        )
-        with (scope / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            runtime_scope = session_scope(scope)
-            control = runtime_scope / "session"
-            if action == "info":
-                proof = (
-                    json.loads((control / "ready.json").read_text())
-                    if (control / "ready.json").exists()
-                    else {}
-                )
-                print(
-                    json.dumps(
-                        dict(
-                            proof,
-                            persistent=True,
-                            running=(control / "supervisor.pid").exists()
-                            and alive((control / "supervisor.pid").read_text())
-                            and not (control / "stopped").exists(),
-                            agentId=execution["agentId"],
-                            projectId=execution["projectId"],
-                        )
-                    )
-                )
-                return 0
-            if action == "reset":
-                requests = control / "requests"
-                if requests.is_dir() and any(
-                    (job / "started").exists()
-                    and not (job / "status").exists()
-                    and alive((job / "client.pid").read_text())
-                    for job in requests.iterdir()
-                ):
-                    raise RuntimeError("stop running jobs before resetting the MicroVM")
-
-            stop_session(scope)
-            if action in ("reset", "remove"):
-                (scope / "root.qcow2").unlink(missing_ok=True)
-                external = offloaded_disk(scope)
-                if external.parent.exists() or external.parent.is_symlink():
-                    private_directory(external.parent, create=False)
-                    external.unlink(missing_ok=True)
-                    external.with_suffix(".partial").unlink(missing_ok=True)
-            if action == "remove":
-                (scope / "identity.json").unlink(missing_ok=True)
-                if runtime_scope != scope:
-                    (runtime_scope / "identity.json").unlink(missing_ok=True)
-            elif action == "reset":
-                identity = {key: execution[key] for key in (
-                    "agentId", "projectId", "workspace", "temporaryDirectory",
-                )}
-                if execution["agentId"].startswith("project-"):
-                    identity["installationId"] = execution["installationId"]
-                atomic_json(scope / "identity.json", identity)
-                if runtime_scope != scope:
-                    atomic_json(runtime_scope / "identity.json", identity)
-            print(json.dumps({"action": action, "projectFilesPreserved": True}))
-            return 0
-
-    if action == "run":
-        invocation = Path(sys.argv[3])
-        cache = next((root for root in runtime_caches() if invocation.is_relative_to(root)), None)
-        parts = invocation.relative_to(cache).parts if cache else ()
-        if (
-            len(parts) != 5
-            or parts[0] not in ("projects", "agents")
-            or not re.fullmatch(r"[a-f0-9]{64}", parts[1])
-            or parts[2:4] != ("session", "requests")
-            or not re.fullmatch(r"[a-f0-9]{32}", parts[4])
-            or invocation != invocation.resolve()
-        ):
-            raise RuntimeError("invalid MicroVM invocation path")
-        try:
-            private_directory(cache, create=False)
-            private_directory(invocation, create=False)
-        except FileNotFoundError as error:
-            raise InvocationInterrupted("generation_replaced") from error
-        return run_invocation(invocation)
-    raise RuntimeError("unknown managed MicroVM action")
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except CPUTimeLimit as error:
-        print("ZENTRALE_VM_CPU_LIMIT " + str(error), file=sys.stderr, flush=True)
-        sys.exit(CPU_LIMIT)
-    except RecoveryRequired as error:
-        print(
-            "ZENTRALE_VM_RECOVERY_REQUIRED " + json.dumps({"reason": error.reason}),
-            flush=True,
-        )
-        sys.exit(RECOVERY_REQUIRED)
-    except StartupFailure as error:
-        print(str(error), file=sys.stderr)
-        print(
-            "ZENTRALE_VM_STARTUP_FAILED " + json.dumps({"reason": error.reason}),
-            flush=True,
-        )
-        sys.exit(STARTUP_FAILED)
-    except InvocationInterrupted as error:
-        print(str(error), file=sys.stderr)
-        print(
-            "ZENTRALE_VM_INVOCATION_INTERRUPTED "
-            + json.dumps({"reason": error.reason}),
-            file=sys.stderr,
-            flush=True,
-        )
-        sys.exit(INVOCATION_INTERRUPTED)
-    except UnavailableError as error:
-        if len(sys.argv) < 2 or sys.argv[1] != "select":
-            print("MicroVM unavailable: " + str(error), file=sys.stderr)
-        sys.exit(UNAVAILABLE)
-    except OSError as error:
-        if len(sys.argv) >= 2 and sys.argv[1] in ("prepare", "stage") and error.errno in (errno.ENOSPC, errno.EDQUOT):
-            print(
-                "ZENTRALE_VM_STORAGE_FULL " + json.dumps({
-                    "path": error.filename or "",
-                    "quota": error.errno == errno.EDQUOT,
-                }),
-                flush=True,
-            )
-            sys.exit(STORAGE_FULL)
-        print("MicroVM setup failed: " + str(error), file=sys.stderr)
-        sys.exit(1)
-    except Exception as error:
-        print("MicroVM setup failed: " + str(error), file=sys.stderr)
-        sys.exit(1)

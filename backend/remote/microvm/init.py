@@ -55,11 +55,11 @@ def initialize_filesystems():
     exports = []
     for part in Path("/proc/cmdline").read_text().split():
         match = re.fullmatch(
-            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|storage-[0-7]))",
+            r"virtme_initmount([0-9]+)=(/run/zentrale-(workspace|temporary|control|kernel|nvidia|worker))",
             part,
         )
         if match:
-            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia")))
+            exports.append((int(match[1]), match[2], match[3] in ("kernel", "nvidia", "worker")))
     if not {"/run/zentrale-workspace", "/run/zentrale-temporary", CONTROL}.issubset(
         {entry[1] for entry in exports}
     ):
@@ -164,7 +164,7 @@ def enable_memory_hotplug(devices=Path("/sys/bus/virtio/devices")):
         return False
 
 
-def configure_network(enabled):
+def configure_network(enabled, gateway=None):
     busybox = CONTROL + "/busybox"
     subprocess.run([busybox, "ip", "link", "set", "lo", "up"], check=True)
     if not enabled:
@@ -179,13 +179,19 @@ def configure_network(enabled):
     commands = [
         ["link", "set", "eth0", "up"],
         ["addr", "add", "10.0.2.15/24", "dev", "eth0"],
-        ["route", "add", "default", "via", "10.0.2.2"],
     ]
     for arguments in commands:
         subprocess.run([busybox, "ip"] + arguments, check=True)
 
+    if gateway:
+        networking = runpy.run_path(CONTROL + "/network.py", run_name="zentrale_guest_network")
+        networking["connect_tunnel"](gateway, FEDORA, busybox, load_module)
+        dns = gateway["dns"]
+    else:
+        subprocess.run([busybox, "ip", "route", "add", "default", "via", "10.0.2.2"], check=True)
+        dns = "10.0.2.3"
     resolver = Path("/run/zentrale-resolv.conf")
-    resolver.write_text("nameserver 10.0.2.3\n", encoding="ascii")
+    resolver.write_text(f"nameserver {dns}\n", encoding="ascii")
     resolver.chmod(0o644)
     target = Path("/etc/resolv.conf").resolve()
     if not target.exists():
@@ -249,16 +255,19 @@ STANDARD_PACKAGES = {
 }
 
 
-def project_exports():
-    return [
-        ("workspace", "/home/zentrale/project"),
-        ("temporary", "/tmp/zentrale"),
-    ]
+WORKSPACE_EXPORTS = (
+    ("workspace", "/home/zentrale/project"),
+    ("temporary", "/tmp/zentrale"),
+)
 
 
 def prepare_fedora(request):
     load_module("virtio_blk")
-    load_module("ext4")
+    if request.get("chatImage"):
+        load_module("squashfs")
+        load_module("overlay")
+    else:
+        load_module("ext4")
     deadline = time.monotonic() + 10
     while not Path("/dev/vda").exists():
         if time.monotonic() >= deadline:
@@ -267,7 +276,14 @@ def prepare_fedora(request):
     if request.get("provision"):
         subprocess.run(["/usr/sbin/mkfs.ext4", "-q", "-F", "/dev/vda"], check=True)
     os.makedirs(FEDORA, exist_ok=True)
-    mount("/dev/vda", FEDORA, "ext4", NOSUID | NODEV)
+    if request.get("chatImage"):
+        for name in ("base", "upper", "work"):
+            Path("/run", name).mkdir()
+        mount("/dev/vda", "/run/base", "squashfs", READONLY | NOSUID | NODEV)
+        mount("overlay", FEDORA, "overlay", NOSUID | NODEV,
+              "lowerdir=/run/base,upperdir=/run/upper,workdir=/run/work")
+    else:
+        mount("/dev/vda", FEDORA, "ext4", NOSUID | NODEV)
     if request.get("provision"):
         # The verified OCI archive is expanded only inside the VM. The host
         # never mounts a guest disk or executes an image's binaries.
@@ -322,10 +338,7 @@ def prepare_fedora(request):
     # CUDA and other startup probes need /proc even when no package install
     # runs. Individual jobs later mount their own PID namespace's procfs.
     mount("proc", str(root / "proc"), "proc", NOSUID | NODEV | NOEXEC)
-    for source, destination in project_exports() + [
-        ("storage-" + str(index), entry["guestPath"])
-        for index, entry in enumerate(request.get("storage") or [])
-    ]:
+    for source, destination in WORKSPACE_EXPORTS:
         target = root / destination.lstrip("/")
         target.mkdir(parents=True, exist_ok=True)
         mount("/run/zentrale-" + source, str(target), flags=BIND)
@@ -347,7 +360,8 @@ def prepare_fedora(request):
 
     resolver = root / "etc/resolv.conf"
     resolver.unlink(missing_ok=True)
-    resolver.write_text("nameserver 10.0.2.3\n")
+    nameserver = (request.get("gateway") or {}).get("dns", "10.0.2.3")
+    resolver.write_text(f"nameserver {nameserver}\n", encoding="ascii")
     LIBC.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE: task roots cannot inspect PID 1.
 
 
@@ -789,10 +803,7 @@ def prepare_tooling(request):
     (root / "dev/fd").symlink_to("/proc/self/fd")
     for number, name in enumerate(("stdin", "stdout", "stderr")):
         (root / "dev" / name).symlink_to("/proc/self/fd/" + str(number))
-    for source, destination in project_exports() + [
-        ("storage-" + str(index), entry["guestPath"])
-        for index, entry in enumerate(request.get("storage") or [])
-    ]:
+    for source, destination in WORKSPACE_EXPORTS:
         target = root / destination.lstrip("/")
         target.mkdir(parents=True, exist_ok=True)
         mount("/run/zentrale-" + source, str(target), flags=BIND)
@@ -998,19 +1009,36 @@ def serve_jobs(request):
         nvidia = runpy.run_path(CONTROL + "/nvidia.py", run_name="zentrale_nvidia")
         nvidia["initialize_guest"](Path(FEDORA), request, load_module, mount, BIND)
     socket.sethostname("zentrale-microvm")
-    configure_network(True)
-    report_startup_phase("vm_installing_packages")
-    prepare_standard_packages(Path(FEDORA))
-    report_startup_phase("vm_preparing_tools")
-    prepare_user_shell(Path(FEDORA))
-    prepare_standard_binaries(Path(FEDORA), request.get("standardTools", {}))
-    prepare_csvkit(Path(FEDORA), request.get("csvkitRequirements", []))
-    if request.get("prepareTools"):
+    configure_network(
+        not request.get("chatImage") or request.get("network", False),
+        request.get("gateway"),
+    )
+    if request.get("buildImage"):
+        destination = Path(FEDORA, "opt/worker")
+        destination.mkdir(parents=True, exist_ok=True)
+        mount("/run/zentrale-worker", str(destination), flags=BIND)
+        run_package_manager(["/bin/sh", "-ec", request["buildImage"]], Path(FEDORA))
         os.sync()
         (Path(CONTROL) / "provisioned").touch()
         return
-    prepare_guest_administration(Path(FEDORA), request)
-    prepare_tooling(request)
+    if request.get("chatImage"):
+        prepare_container_cgroups(request["uid"], request["gid"])
+        if request.get("network"):
+            packages = runpy.run_path(CONTROL + "/packages.py")
+            packages["start"](Path(FEDORA), CONTROL + "/busybox", request["uid"], request["gid"])
+    else:
+        report_startup_phase("vm_installing_packages")
+        prepare_standard_packages(Path(FEDORA))
+        report_startup_phase("vm_preparing_tools")
+        prepare_user_shell(Path(FEDORA))
+        prepare_standard_binaries(Path(FEDORA), request.get("standardTools", {}))
+        prepare_csvkit(Path(FEDORA), request.get("csvkitRequirements", []))
+        if request.get("prepareTools"):
+            os.sync()
+            (Path(CONTROL) / "provisioned").touch()
+            return
+        prepare_guest_administration(Path(FEDORA), request)
+        prepare_tooling(request)
     proof = {
         "os": "fedora",
         "version": "45",
@@ -1022,10 +1050,6 @@ def serve_jobs(request):
         "memoryMaxMiB": request.get("memoryMiB", 4096),
         "managedMemory": bool(request.get("memorySocket")),
         "gpuDevices": request.get("gpuDevices", []),
-        "storage": [
-            {"id": entry["id"], "path": entry["guestPath"]}
-            for entry in request.get("storage") or []
-        ],
     }
     if proof["gpuDevices"]:
         proof["guestGPUs"] = guest_gpus()

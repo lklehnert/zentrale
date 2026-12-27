@@ -1,0 +1,431 @@
+//! GPUI Kit owns the dialog, header and actions. The body can mount browser
+//! controls and documents in its layout slot without opening a second modal.
+use super::{element, inline, is_open, loading, panel};
+use crate::browser::window;
+use crate::workspace::dialogs::{in_window, restore_focus};
+use gpui_kit::{
+    App, Bounds, FontWeight, Pixels, SharedString, Window,
+    assets::IconName,
+    canvas,
+    component::{
+        ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        dialog::{Dialog, DialogEntrance, DialogFooter, DialogId},
+        switch::Switch,
+    },
+    div,
+    prelude::*,
+    px,
+};
+use std::cell::{Cell, RefCell};
+use wasm_bindgen::{JsCast, closure::Closure};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{
+    HtmlButtonElement, HtmlElement, KeyboardEvent, MutationObserver, MutationObserverInit,
+};
+
+thread_local! {
+    static DIALOG: Cell<Option<DialogId>> = const { Cell::new(None) };
+    static OBSERVER: RefCell<Option<MutationObserver>> = const { RefCell::new(None) };
+    static TRIGGER: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+    static FOCUS: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
+}
+
+fn document() -> web_sys::Document {
+    window().document().unwrap()
+}
+
+fn control(id: &str) -> HtmlElement {
+    element(id).unchecked_into()
+}
+
+fn place(control: &HtmlElement, bounds: Bounds<Pixels>) {
+    let style = control.style();
+    for (name, value) in [
+        ("left", bounds.origin.x),
+        ("top", bounds.origin.y),
+        ("width", bounds.size.width),
+        ("height", bounds.size.height),
+    ] {
+        let _ = style.set_property(name, &format!("{}px", f32::from(value)));
+    }
+}
+
+fn inside() -> bool {
+    document()
+        .active_element()
+        .is_some_and(|node| panel().contains(Some(&node)))
+}
+
+fn focus_initial() {
+    if !is_open() || inside() {
+        return;
+    }
+    if let Some(target) = FOCUS.take()
+        && target.is_connected()
+        && target.focus().is_ok()
+        && inside()
+    {
+        return;
+    }
+    let inputs = panel()
+        .query_selector_all("#controls :is(input,textarea,select):not([disabled],[hidden])")
+        .unwrap();
+    let first = (0..inputs.length())
+        .filter_map(|index| inputs.item(index))
+        .map(JsCast::unchecked_into::<HtmlElement>)
+        .find(|node| node.get_bounding_client_rect().height() > 0.);
+    let _ = first.unwrap_or_else(|| control("heading")).focus();
+}
+
+pub(super) fn focus_on_layout(target: HtmlElement) {
+    FOCUS.set(Some(target));
+}
+
+pub(super) fn refresh() {
+    in_window(|window, _| window.refresh());
+}
+
+pub(super) fn return_to_composer() {
+    in_window(|window, _| {
+        window.refresh();
+        restore_focus(
+            window,
+            document()
+                .get_element_by_id("draft")
+                .map(JsCast::unchecked_into),
+        );
+    });
+}
+
+pub(super) fn mount() {
+    if OBSERVER.with_borrow(Option::is_some) {
+        return;
+    }
+    let host = panel();
+    let redraw = Closure::<dyn Fn()>::new(|| {
+        if is_open() || inline() {
+            refresh();
+        }
+    });
+    let observer = MutationObserver::new(redraw.into_js_value().unchecked_ref()).unwrap();
+    let config = MutationObserverInit::new();
+    config.set_character_data(true);
+    config.set_child_list(true);
+    config.set_subtree(true);
+    config.set_attribute_filter(&web_sys::js_sys::Array::from_iter(
+        [
+            "hidden",
+            "disabled",
+            "aria-busy",
+            "aria-checked",
+            "data-step",
+            "data-loading",
+            "data-inline",
+        ]
+        .map(wasm_bindgen::JsValue::from),
+    ));
+    observer.observe_with_options(&host, &config).unwrap();
+    OBSERVER.set(Some(observer));
+
+    let keyboard = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
+        if event.key() != "Tab" || !is_open() || inline() || event.is_composing() {
+            return;
+        }
+        let nodes = host
+            .query_selector_all("button, input, select, textarea, a[href], summary, [tabindex]")
+            .unwrap();
+        let items: Vec<HtmlElement> = (0..nodes.length())
+            .filter_map(|index| nodes.item(index))
+            .map(JsCast::unchecked_into)
+            .filter(|node: &HtmlElement| {
+                node.tab_index() >= 0
+                    && node.get_bounding_client_rect().height() > 0.
+                    && !node.has_attribute("disabled")
+            })
+            .collect();
+        let Some((first, last)) = items.first().zip(items.last()) else {
+            return;
+        };
+        let active = document().active_element();
+        let current = active
+            .as_ref()
+            .and_then(|item| item.dyn_ref::<HtmlElement>());
+        let next = if event.shift_key() && current == Some(first) {
+            last
+        } else if !event.shift_key() && current == Some(last) || !inside() {
+            first
+        } else {
+            return;
+        };
+        event.prevent_default();
+        let _ = next.focus();
+    });
+    let _ = window()
+        .add_event_listener_with_callback("keydown", keyboard.into_js_value().unchecked_ref());
+}
+
+pub(super) fn show() {
+    in_window(|window, cx| {
+        if !is_open() {
+            return;
+        }
+        if DIALOG.get().is_none() {
+            TRIGGER.set(
+                document()
+                    .active_element()
+                    .filter(|node| !panel().contains(Some(node)))
+                    .map(JsCast::unchecked_into),
+            );
+            let id = window.open_dialog(cx, view);
+            DIALOG.set(Some(id));
+        } else {
+            window.refresh();
+        }
+    });
+}
+
+pub(super) fn hide() {
+    FOCUS.take();
+    if let Some(id) = DIALOG.take() {
+        let trigger = TRIGGER.take();
+        in_window(move |window, cx| {
+            window.close_dialog_by_id(id, cx);
+            restore_focus(window, trigger);
+        });
+    }
+}
+
+fn action(id: &'static str) -> impl IntoElement {
+    let control: HtmlButtonElement = element(id).unchecked_into();
+    let label = SharedString::from(control.text_content().unwrap_or_default());
+    let aria = control
+        .get_attribute("aria-label")
+        .map(SharedString::from)
+        .unwrap_or_else(|| label.clone());
+    let checked = control.get_attribute("aria-checked");
+    let primary = id == "apply";
+    let busy = primary && element("fields").has_attribute("aria-busy");
+    let node = control.clone();
+    let widget = if let Some(checked) = checked {
+        Switch::new(id)
+            .label(label)
+            .accessibility_label(aria)
+            .checked(checked == "true")
+            .disabled(control.disabled())
+            .on_change(move |_, _, _| node.click())
+            .into_any_element()
+    } else {
+        Button::new(id)
+            .when(primary, |b| b.primary())
+            .when(!primary, |b| b.ghost())
+            .when(id == "close-panel", |b| {
+                let glyph = if panel().has_attribute("data-parent") {
+                    IconName::ArrowLeft
+                } else {
+                    IconName::X
+                };
+                let size = px(if inline() { 28. } else { 40. });
+                b.w(size)
+                    .h(size)
+                    .p_0()
+                    .icon(Icon::new(glyph).with_size(px(20.)))
+            })
+            .when(id != "close-panel", |b| b.label(label))
+            .accessibility_label(aria)
+            .disabled(control.disabled())
+            .loading(busy)
+            .on_click(move |_, _, _| node.click())
+            .into_any_element()
+    };
+    div().id(id).relative().child(widget).child(
+        canvas(move |bounds, _, _| place(&control, bounds), |_, _, _, _| {})
+            .absolute()
+            .inset_0(),
+    )
+}
+
+pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement {
+    use crate::appearance::{LINE, MUTED, SURFACE};
+    use crate::browser::label;
+    let theme = crate::appearance::current();
+    let color = |tone| gpui_kit::rgb(theme.color(tone));
+    let compact = is_open() && element("controls").has_attribute("data-command-picker");
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .border_1()
+        .border_color(color(LINE))
+        .bg(color(SURFACE))
+        .when(compact, |surface| surface.rounded_md().p_1())
+        .when(!compact, |surface| surface.rounded_lg().p_3().gap_2())
+        .when(loading() && !is_open(), |surface| {
+            surface.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .text_color(color(MUTED))
+                    .child(label("Wird geladen …"))
+                    .child(
+                        Button::new("cancel-command")
+                            .ghost()
+                            .small()
+                            .label(label("Abbrechen"))
+                            .on_click(|_, _, _| super::abandon()),
+                    ),
+            )
+        })
+        .when(is_open(), |surface| {
+            surface
+                .when(!compact, |surface| {
+                    surface.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(element("heading").text_content().unwrap_or_default()),
+                            )
+                            .child(action("close-panel")),
+                    )
+                })
+                .child(body(
+                    px((width - if compact { 10. } else { 26. }).max(40.)),
+                    px((viewport_height * 0.48).max(64.)),
+                ))
+                .when(compact, |surface| {
+                    surface.child(
+                        div()
+                            .absolute()
+                            .top(px(7.))
+                            .right(px(8.))
+                            .child(action("close-panel")),
+                    )
+                })
+                .when(
+                    !control("previous").hidden() || !control("apply").hidden(),
+                    |surface| {
+                        surface.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!control("previous").hidden(), |row| {
+                                    row.child(action("previous"))
+                                })
+                                .child(div().flex_1())
+                                .when(!control("apply").hidden(), |row| row.child(action("apply"))),
+                        )
+                    },
+                )
+        })
+}
+
+fn body(width: Pixels, room: Pixels) -> impl IntoElement {
+    let content = control("panel-content");
+    let style = content.style();
+    let _ = style.set_property("width", &format!("{}px", f32::from(width)));
+    let _ = style.set_property(
+        "--preview-height",
+        &format!("{}px", f32::from(room - px(6.))),
+    );
+    let fields = control("controls").get_bounding_client_rect().height() as f32;
+    let status = panel()
+        .query_selector(".panel-status")
+        .unwrap()
+        .unwrap()
+        .get_bounding_client_rect()
+        .height() as f32;
+    let height = px(fields + status + if fields > 0. { 6. } else { 0. }).min(room);
+    canvas(
+        move |bounds, _, _| {
+            place(&content, bounds);
+            if !panel().has_attribute("data-positioned") {
+                let _ = panel().set_attribute("data-positioned", "");
+                spawn_local(async { focus_initial() });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .w_full()
+    .h(height)
+}
+
+fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
+    if !is_open() {
+        return dialog;
+    }
+    let host = panel();
+    let login = document()
+        .body()
+        .is_some_and(|b| b.class_list().contains("login"));
+    let width = if login {
+        440.
+    } else if host
+        .query_selector(".preview, .git-review, textarea[name=yaml]")
+        .unwrap()
+        .is_some()
+    {
+        1440.
+    } else if host
+        .query_selector("select[size], fieldset[data-page]")
+        .unwrap()
+        .is_some()
+    {
+        608.
+    } else {
+        512.
+    };
+    let margin = cx.theme().spacing_tokens().lg;
+    let width = px(width).min((window.viewport_size().width - margin * 2.).max(px(64.)));
+    let viewport = window.visual_viewport_bounds();
+    let close = !control("close-panel").hidden();
+    let previous = !control("previous").hidden();
+    let dismiss = !control("dismiss").hidden();
+    let apply = !control("apply").hidden();
+    let footer = previous || dismiss || apply;
+    let room = (viewport.size.height - px(if footer { 148. } else { 100. })).max(px(40.));
+    let title = element("heading").text_content().unwrap_or_default();
+    let title = div()
+        .flex()
+        .gap_3()
+        .items_center()
+        .child(div().min_w_0().flex_1().child(title))
+        .when(close, |row| row.child(action("close-panel")));
+    dialog
+        .title(title)
+        .width(width)
+        .entrance(DialogEntrance::None)
+        .when(viewport.size.height < window.viewport_size().height, |d| {
+            d.margin_top(viewport.origin.y + px(12.))
+        })
+        .when(viewport.size.height >= window.viewport_size().height, |d| {
+            d.centered()
+        })
+        .overlay(!login)
+        .overlay_closable(false)
+        .close_button(false)
+        .on_cancel(|_, _, _| {
+            super::cancel();
+            false
+        })
+        .child(body(width - px(34.), room))
+        .when(footer, |d| {
+            d.footer(
+                DialogFooter::new()
+                    .when(previous, |row| {
+                        row.child(action("previous")).child(div().flex_1())
+                    })
+                    .when(dismiss, |row| row.child(action("dismiss")))
+                    .when(apply, |row| row.child(action("apply"))),
+            )
+        })
+}

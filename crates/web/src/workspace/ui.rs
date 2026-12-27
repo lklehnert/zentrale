@@ -1,0 +1,627 @@
+//! Shared navigation, inline actions and pictograms for the conversation views.
+use super::*;
+
+pub(super) use gpui_kit::assets::IconName as Glyph;
+use gpui_kit::component::{
+    Disableable as _, Icon, Selectable as _, Theme, ThemeMode,
+    bubble::{Bubble, BubbleVariant},
+    button::{Button, ButtonGroup},
+    clipboard::Clipboard,
+    empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
+    message::{Message as KitMessage, MessageAlignment, MessageContent, MessageFooter},
+};
+
+gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
+    Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
+    Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
+    BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
+    Folder, FileText, Copy, Check, Close, ChevronDown, File, FileArchive, FileBraces, FileCode,
+    FileImage, FileMusic, FilePlay, FileSpreadsheet, FileType, ClipboardList, NotebookText, Presentation
+]);
+
+pub(super) fn apply_theme(cx: &mut App) {
+    let display = crate::appearance::current();
+    gpui_kit::component::set_locale(display.locale());
+    Theme::change(
+        if display.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    Theme::update(cx, |theme| {
+        theme.font_family = "Ubuntu".into();
+        theme.mono_font_family = "JetBrains Mono".into();
+        theme.radius = px(8.);
+        let c = &mut theme.colors;
+        c.primary = color(ACCENT).into();
+        c.primary_hover = color(HOVER).into();
+        c.primary_active = c.primary_hover;
+        c.primary_foreground = color(SURFACE).into();
+        c.button_primary = c.primary;
+        c.button_primary_foreground = c.primary_foreground;
+        c.button_primary_hover = c.primary_hover;
+        c.button_primary_active = c.primary_active;
+        c.foreground = color(INK).into();
+        c.background = color(BACKGROUND).into();
+        c.accent = color(TINT).into();
+        c.accent_foreground = c.primary;
+        c.border = color(LINE).into();
+        c.ring = c.primary;
+        c.muted = color(CODE).into();
+        c.muted_foreground = color(MUTED).into();
+        c.secondary = c.muted;
+        c.secondary_foreground = c.foreground;
+        c.sidebar = color(NAVIGATION).into();
+        c.sidebar_accent = c.accent;
+        c.sidebar_accent_foreground = c.primary;
+        c.sidebar_foreground = c.foreground;
+        c.sidebar_border = c.border;
+    });
+}
+
+pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
+    Icon::new(glyph).with_size(px(size)).text_color(color(tone))
+}
+
+pub(super) fn control(
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    Button::new(id).on_click(cx.listener(move |this, _, _, cx| {
+        click(this);
+        cx.notify();
+    }))
+}
+
+pub(super) fn button(
+    label: impl Into<SharedString>,
+    primary: bool,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    let label = label.into();
+    control(label.clone(), cx, click)
+        .label(label)
+        .max_w_full()
+        .when(primary, |b| b.primary())
+}
+
+pub(super) fn action(
+    label: impl Into<SharedString>,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    button(label, false, cx, click)
+        .ghost()
+        .small()
+        .compact()
+        .icon(icon(glyph, 14., MUTED))
+        .text_color(color(MUTED))
+}
+
+pub(super) fn nav(
+    label: &'static str,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    let primary = glyph == Glyph::Plus;
+    control(label, cx, click)
+        .w_full()
+        .h(px(42.))
+        .justify_start()
+        .accessibility_label(label)
+        .map(|b| if primary { b.primary() } else { b.ghost() })
+        .child(icon(glyph, 18., if primary { SURFACE } else { INK }))
+        .child(div().flex_1().child(label))
+        .when(glyph == Glyph::Search, |b| {
+            b.child(div().text_xs().text_color(color(MUTED)).child("Ctrl K"))
+        })
+}
+
+pub(super) fn icon_button(
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    header_action(true, glyph, cx, click)
+}
+
+fn icon_control(button: Button, glyph: Glyph, label: &'static str) -> Button {
+    button
+        .ghost()
+        .w(px(40.))
+        .h(px(40.))
+        .p_0()
+        .icon(Icon::new(glyph).with_size(px(19.)))
+        .rounded_lg()
+        .tooltip(label)
+        .accessibility_label(label)
+}
+
+fn header_action(
+    compact: bool,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    let label = match glyph {
+        Glyph::Paperclip => tr("Dateien anhängen"),
+        Glyph::X => tr("Schließen"),
+        Glyph::Ellipsis => tr("Aktionen"),
+        Glyph::Lock => tr("Privater Chat"),
+        Glyph::Square => tr("Stoppen"),
+        Glyph::Play => tr("Fortsetzen"),
+        Glyph::Trash => tr("Jetzt löschen"),
+        _ => tr("Unterhaltungen"),
+    };
+    if !compact {
+        return button(label, false, cx, click);
+    }
+    icon_control(control(label, cx, click), glyph, label)
+}
+
+pub(super) fn message_actions(text: &str) -> MessageFooter {
+    MessageFooter::new()
+        .content_inset(false)
+        .when(!text.is_empty(), |footer| {
+            footer.child(
+                Clipboard::new("copy-message")
+                    .small()
+                    .value(text.to_owned())
+                    .tooltip(tr("Kopieren"))
+                    .accessibility_label(tr("Kopieren")),
+            )
+        })
+}
+
+pub(super) fn message_action(
+    label: &'static str,
+    glyph: Glyph,
+    cx: &mut Context<Workspace>,
+    click: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    control(label, cx, click)
+        .ghost()
+        .small()
+        .icon(glyph)
+        .tooltip(label)
+        .accessibility_label(label)
+}
+
+pub(super) fn message(name: &str, text: &str, user: bool) -> KitMessage {
+    message_with_content(name, text, user, MessageContent::new())
+}
+
+pub(super) fn message_with_content(
+    name: &str,
+    text: &str,
+    user: bool,
+    content: MessageContent,
+) -> KitMessage {
+    let alignment = if user {
+        MessageAlignment::End
+    } else {
+        MessageAlignment::Start
+    };
+    let bubble = Bubble::new()
+        .alignment(alignment)
+        .with_variant(if user {
+            BubbleVariant::Secondary
+        } else {
+            BubbleVariant::Ghost
+        })
+        .when(!user, |b| {
+            b.child(
+                div()
+                    .text_xs()
+                    .text_color(color(ACCENT))
+                    .child(name.to_owned()),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(15.))
+                .line_height(px(25.))
+                .child(response::SelectableRun::plain("message-text", text)),
+        );
+    KitMessage::new()
+        .id("message")
+        .alignment(alignment)
+        .gap_1()
+        .content(content.when(!text.is_empty() || !user, |body| body.bubble(bubble)))
+}
+
+impl Workspace {
+    fn header_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        self.action_menu(
+            icon_control(Button::new("chat-actions"), Glyph::Ellipsis, tr("Aktionen")),
+            gpui_kit::Anchor::TopRight,
+            cx,
+            |key| {
+                matches!(
+                    key,
+                    "/model"
+                        | "/thinking"
+                        | "/side"
+                        | "/terminal"
+                        | "/rename"
+                        | "/pin"
+                        | "privacy"
+                        | "/close"
+                        | "continue-import"
+                        | "/export"
+                        | "export"
+                        | "branches"
+                        | "/share"
+                        | "jobs"
+                        | "usage"
+                        | "review"
+                        | "parent"
+                        | "archive"
+                        | "delete"
+                )
+            },
+        )
+    }
+
+    fn chat_model(&self) -> (&str, &str) {
+        if let Some(p) = &self.private {
+            return (&p.session.provider_kind, &p.session.model);
+        }
+        let main = &self.chat.conversation_models["main"];
+        (
+            forms::text(main, "providerKind"),
+            forms::text(main, "modelId"),
+        )
+    }
+
+    pub(super) fn chat_header(
+        &self,
+        chat: &Conversation,
+        narrow: bool,
+        writable: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let private = self.private.as_ref();
+        let agent = chat.agent.as_ref();
+        let home = self.route == Route::Home && private.is_none();
+        let mut title = agent
+            .map(|item| item.display_name(tr))
+            .unwrap_or_else(|| tr("Unterhaltungen").into());
+        if private.is_some() {
+            title = tr("Privater Chat").into();
+        }
+        if !chat.workspace_name.is_empty() {
+            title = format!("{}  /  {title}", chat.workspace_name);
+        }
+        let (kind, model) = self.chat_model();
+        let network = self.current_network();
+        let (security, security_tone) = models::trust(kind, model);
+        let show_network = writable && private.is_none() && chat.permission == "owner";
+        let mut caption = format!(
+            "{}{}, {}",
+            match (show_network, network) {
+                (false, Network::Vpn) => "VPN, ",
+                (false, Network::Tor) => "Tor, ",
+                _ => "",
+            },
+            security,
+            model
+        );
+        let provider = forms::text(&chat.conversation_models["main"], "providerName");
+        if !matches!(provider, "" | "Chat Completions") {
+            caption.push_str(", ");
+            caption.push_str(provider);
+        }
+        let security_line = || {
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_1()
+                .text_xs()
+                .text_color(color(security_tone))
+                .child(icon(Glyph::ShieldAlert, 13., security_tone))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(caption.clone()),
+                )
+        };
+        let mut row = div()
+            .flex()
+            .items_center()
+            .when(narrow, |d| {
+                d.gap_1()
+                    .px_2()
+                    .h(px(48.))
+                    .child(icon_button(Glyph::PanelLeft, cx, |w| {
+                        forms::dismiss_command();
+                        w.menu = !w.menu;
+                    }))
+            })
+            .when(!narrow, |d| d.gap_3().px_4().h(px(64.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .child(if home { tr("Neuer Chat").into() } else { title }),
+                    )
+                    .when(!narrow && !model.is_empty(), |d| d.child(security_line())),
+            )
+            .when(!narrow && show_network, |d| {
+                d.child(self.network_switch(cx))
+            });
+        if let Some(p) = private {
+            if p.session.busy {
+                row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
+            }
+            row = row.child(self.header_menu(cx));
+        } else if !home {
+            if let Some(a) = agent.filter(|_| writable) {
+                let action = match a.status.as_str() {
+                    "running" | "waiting" => Some((Glyph::Square, STOP)),
+                    "stopped" | "error" | "interrupted" => Some((Glyph::Play, RESUME)),
+                    _ => None,
+                };
+                if let Some((glyph, query)) = action {
+                    let args = json!({"agentId":a.id});
+                    row = row.child(header_action(narrow, glyph, cx, move |w| {
+                        w.request(query, args.clone())
+                    }));
+                }
+            }
+            row = row.child(self.header_menu(cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(color(SURFACE))
+            .border_b_1()
+            .border_color(color(LINE))
+            .child(row)
+            .when(narrow && (!model.is_empty() || show_network), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_4()
+                        .pb_2()
+                        .when(!model.is_empty(), |d| d.child(security_line()))
+                        .when(show_network, |d| d.child(self.network_switch(cx))),
+                )
+            })
+    }
+
+    pub(super) fn current_network(&self) -> Network {
+        if let Some(chat) = self.private.as_ref() {
+            return chat.network;
+        }
+        if self.route == Route::Home {
+            return self.home_network;
+        }
+        self.chat.agent.as_ref().map_or(Network::Direct, |a| {
+            a.network.unwrap_or(if a.require_vpn {
+                Network::Vpn
+            } else {
+                Network::Direct
+            })
+        })
+    }
+
+    pub(super) fn network_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
+        let current = self.current_network();
+        ButtonGroup::new("network")
+            .small()
+            .disabled(
+                self.offline
+                    || self.pending.is_some()
+                    || self
+                        .chat
+                        .agent
+                        .as_ref()
+                        .is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting")),
+            )
+            .children(Network::ALL.map(|mode| {
+                let label = network_label(mode);
+                Button::new(label)
+                    .label(label)
+                    .accessibility_label(label)
+                    .selected(mode == current)
+            }))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
+                let Some(&mode) = selected.first().and_then(|i| Network::ALL.get(*i)) else {
+                    return;
+                };
+                this.set_network(mode, false);
+                cx.notify();
+            }))
+    }
+
+    pub(super) fn set_network(&mut self, mode: Network, toggle: bool) {
+        if self.private.is_some() {
+            return;
+        }
+        if self.route == Route::Home {
+            self.home_network = if toggle {
+                self.home_network.toggle(mode)
+            } else {
+                mode
+            };
+        } else if (toggle || mode != self.current_network())
+            && let Some(a) = &self.chat.agent
+        {
+            self.request(
+                "setConversationVPN",
+                json!({"id":a.id,"network":mode,"toggle":toggle}),
+            );
+        }
+    }
+
+    pub(super) fn private_notice(&self) -> String {
+        let Some(chat) = &self.private else {
+            return String::new();
+        };
+        let search = match chat.session.search.as_str() {
+            "off" | "" => tr("aus"),
+            "on" => tr("an"),
+            name => name,
+        };
+        let details = tr(
+            "Verlauf und Dateien werden beim Schließen, bei Verbindungsverlust oder nach 30 Minuten Inaktivität verworfen. Modell- und Suchanbieter können übermittelte Daten verarbeiten.",
+        );
+        format!("{} {search}. {details}", tr("Suche"))
+    }
+
+    pub(super) fn private_details(&mut self) {
+        dialogs::notice(tr("Privater Chat"), &self.private_notice());
+    }
+
+    pub(super) fn composer_model(&self, narrow: bool, cx: &mut Context<Self>) -> Button {
+        let home = self.route == Route::Home;
+        let model = if home {
+            self.start_model()
+        } else {
+            self.chat_model().1
+        };
+        let title = if model.is_empty() {
+            tr("Modell wählen")
+        } else {
+            model
+        };
+        let short = title.rsplit('/').next().unwrap_or(title);
+        let mut label: String = short.chars().take(if narrow { 22 } else { 42 }).collect();
+        if label.len() < short.len() {
+            label.push('…');
+        }
+        action(label, Glyph::Layers, cx, move |this| {
+            forms::command(|| {
+                if home {
+                    this.choose_home_model();
+                } else {
+                    this.model("main");
+                }
+            })
+        })
+        .tooltip(title.to_owned())
+        .accessibility_label(format!("{}, {title}", tr("Modell wählen")))
+    }
+
+    pub(super) fn welcome(
+        &self,
+        narrow: bool,
+        disconnected: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let home = self.route == Route::Home;
+        let (_, model) = self.chat_model();
+        let private = self.private.is_some();
+        let heading = if disconnected {
+            tr("Kein Modell verbunden")
+        } else if private && model.is_empty() {
+            tr("Verbindung wird aufgebaut …")
+        } else {
+            tr("Wie kann ich helfen?")
+        };
+        let mut view = Empty::new()
+            .flex_1()
+            .px_0()
+            .pb_3()
+            .when(!disconnected, |d| d.justify_end())
+            .header(
+                EmptyHeader::new()
+                    .title(
+                        EmptyTitle::new()
+                            .text_size(px(if narrow { 26. } else { 34. }))
+                            .line_height(px(if narrow { 31. } else { 41. }))
+                            .child(heading),
+                    )
+                    .when_some(
+                        if disconnected {
+                            Some(tr("Verbinde einen Modellserver, um Nachrichten zu senden."))
+                        } else if private {
+                            Some(tr("Dieser Chat wird beim Schließen gelöscht."))
+                        } else {
+                            None
+                        },
+                        |header, note| header.description(EmptyDescription::new().child(note)),
+                    ),
+            );
+        if private {
+            return view;
+        }
+        if disconnected {
+            if self.account["role"] == "admin" {
+                view = view.child(div().child(button(tr("Server einrichten"), true, cx, |_| {
+                    providers::server()
+                })));
+            }
+            return view;
+        }
+        if home && !self.start_model().is_empty() {
+            let provider = if self.home_model.is_object() {
+                &self.home_model
+            } else {
+                &self.index.start
+            };
+            let (label, tone) =
+                models::trust(forms::text(provider, "providerKind"), self.start_model());
+            view = view.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_sm()
+                    .text_color(color(tone))
+                    .child(icon(Glyph::ShieldAlert, 14., tone))
+                    .child(label),
+            );
+        }
+        if home && narrow {
+            view = view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(self.network_switch(cx))
+                    .child(action(
+                        tr("Privater Chat"),
+                        Glyph::Lock,
+                        cx,
+                        Self::start_private,
+                    )),
+            );
+        }
+        view
+    }
+}
+
+fn network_label(mode: Network) -> &'static str {
+    match mode {
+        Network::Direct => tr("Kein VPN"),
+        Network::Vpn => "VPN",
+        Network::Tor => "Tor",
+    }
+}

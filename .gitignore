@@ -1,3 +1,7 @@
+/target/
+backend/agent/libzentrale_engine.a
+backend/agent/libzentrale_engine.h
+backend/agent/codex-worker-fixture
 frontend/node_modules/
 frontend/dist/
 frontend/public/pdfjs/
@@ -21,8 +25,12 @@ __pycache__/
 *.pdf
 *.yaml
 !/ghcr-compose.yaml
+!/compose.yaml
+/.zentrale-trial.env
 !deploy/humanizer/cog.yaml
 .env*
 
 deploy/inference/node_modules/
 deploy/inference/venv/
+
+/.zentrale-dev-*/

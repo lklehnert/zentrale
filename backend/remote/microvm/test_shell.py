@@ -128,13 +128,13 @@ class GuestShellTests(unittest.TestCase):
                     )
                     self.assertEqual(mount.call_args_list[0].kwargs["flags"], 4096 | 32 | 4)
 
-    def test_only_stable_guest_project_paths_are_mounted(self):
+    def test_guest_workspace_and_scratch_paths_are_stable(self):
         self.assertEqual(
-            guest_init.project_exports(),
-            [
+            guest_init.WORKSPACE_EXPORTS,
+            (
                 ("workspace", "/home/zentrale/project"),
                 ("temporary", "/tmp/zentrale"),
-            ],
+            ),
         )
 
     def test_standard_tool_probe_checks_non_executable_libraries(self):

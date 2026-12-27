@@ -229,9 +229,9 @@ class NVIDIAIntegrationTests(unittest.TestCase):
             gpuBackend="nvidia", gpuInventory={"driver": "615.71.10"}
         )
         (self.root / "request.json").write_text(json.dumps(previous))
-        self.assertTrue(runner.compatible_session(self.root, previous, {}))
+        self.assertTrue(runner.compatible_session(self.root, previous))
         changed = dict(previous, gpuInventory={"driver": "615.72.0"})
-        self.assertFalse(runner.compatible_session(self.root, changed, {}))
+        self.assertFalse(runner.compatible_session(self.root, changed))
 
     def test_readiness_rejects_visible_but_unusable_cuda_device(self):
         failure = subprocess.CompletedProcess([], 1, "", "cuInit: 803")

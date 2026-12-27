@@ -2,6 +2,41 @@
 
 [← Documentation](README.md)
 
+## GPUI conversations
+
+Open `/app/` and type `/` in the composer. The command menu filters as you type.
+
+| Command | Effect |
+| --- | --- |
+| `/model` | Choose a released model and its thinking level for a regular conversation. |
+| `/thinking` | Change the thinking level for the next turn. Private sessions keep this in memory. |
+| `/approver` | Choose a reviewer on the same connection, or follow the conversation model at low effort. An explicit reviewer setting takes precedence. |
+| `/machine` | Select the server default, an authorized machine or a pool for code execution. Each selection uses its own directory. Switching back restores access to earlier files while they exist. |
+| `/ssh` | Show the current agent’s public key. For Git services that need ECDSA, optionally create a second key. Both keys belong only to this conversation. |
+| `/attach-repo` | Search connected Git accounts or enter a public HTTPS address or an SSH Git URL manually. SSH push requires both the checkbox and write access at the Git service. |
+| `/detach-repo` | Search the chat’s attached repositories and confirm which one to detach. Zentrale revokes its deploy key for that source. Revoke manually configured SSH access at the Git service. |
+| `/vpn` | Require an active server VPN during regular turns. Private sessions always require it. |
+| `/pin` | Toggle retention protection on a regular conversation. |
+| `/rename` | Rename a regular conversation. |
+| `/close` | Discard the private session. |
+
+A regular conversation has one agent. Its SSH signing key stays on the server.
+The Git tool runs in the same managed guest and directory as code execution.
+A public address requires no credentials and can still be reached through
+ordinary guest networking after removing it from the list. Only grant the
+access the agent needs at the Git host.
+
+Unpinned conversations normally expire after 45 days without user activity.
+Agent removal queues cleanup for each recorded workspace, including previously
+selected machines. Unreachable hosts are retried. Cleanup can only finish once
+the recorded host is reachable again. The VM disk has its own lifetime, seven
+days by default. A pinned workspace protects its placement from expiry.
+When the last conversation using a placement disappears, the next cleanup
+pass also removes the VM and its scratch data. Legacy default placements
+count every regular conversation of the owner as a possible user. A machine
+or pool member needed for a workspace or pending cleanup must remain available.
+Edits to the display name or SSH key can proceed while cleanup is pending.
+
 ## Conversations
 
 Enter sends a message, Shift+Enter adds a line, and Tab queues the next message.
@@ -24,7 +59,7 @@ Project commands run inside the project's managed MicroVM. The Codex App Server
 runs in a network-isolated container. Zentrale holds the provider credentials
 and connects to the selected provider. The remote executor uses the project's
 checkout and its configured network permissions. See
-[technical sandbox boundaries](sandbox-and-editor.md) and the
+[technical sandbox boundaries](vm-hosts.md) and the
 [Codex App Server integration](development.md#codex-app-server).
 
 Request or allow the external Humanizer in your message or in an answer to a
@@ -43,7 +78,7 @@ There is no separate send dialog. The configured service may charge for use.
 
 Short chats can read text attachments,
 search curated references and use the chat owner's authorized file shares.
-See [Short chats](multiuser.md#short-chats).
+See [Regular and private chats](multiuser.md#regular-and-private-chats).
 
 ### Reviewing and resuming project tasks
 

@@ -1,0 +1,26 @@
+[package]
+name = "zentrale"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+zentrale-worker = { path = "../worker" }
+zentrale-engine = { path = "../engine" }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["blob", "bundled", "serde_json"] }
+openidconnect = { version = "=4.1.0", default-features = false }
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "ws", "tokio", "query"] }
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "signal", "process", "io-util", "fs"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+flate2 = "1"
+base64ct = { version = "1.8", features = ["alloc"] }
+libc = "0.2"
+rawzip = "=0.5.3"
+simple-dns = "=0.13.1"
+tempfile = "3"

@@ -62,7 +62,7 @@ transaction. The API reports success after the local deletion; an absent or
 unreachable VM cannot prevent it. Runtime handles close asynchronously, outside
 the global mutex, with per-agent barriers preventing a new lease from racing old
 teardown. A single outbox worker removes VMs with a bounded timeout. Failed work
-remains in `resources` under `kind='vm_cleanup'`, with `error` and `retryAt`, and
+remains in `placements` under `kind='vm_cleanup'`, with `error` and `retryAt`, and
 survives restart. It retries transient failures after a minute. Missing or changed
 remote configuration defers cleanup for an hour and logs a warning for review;
 it never silently redirects old cleanup to a newly configured machine.
@@ -76,19 +76,19 @@ its last target, assign another machine or pool before continuing its work.
 
 ## Existing databases and backups
 
-Use the [explicit import](getting-started.md#import-an-existing-duckdb) once.
-DuckDB is linked only into the tagged importer, not the server executable. The
-importer reads a consistent read-only DuckDB snapshot and publishes a complete
-new SQLite database without overwriting existing files. Credentials retain their
-original random encryption key; missing keys fail before publication. It also
-preserves sequence high-water marks, including IDs whose records were deleted.
+Use the [SQLite migration](getting-started.md#migrate-an-existing-sqlite-installation)
+or the [DuckDB import](getting-started.md#import-an-existing-duckdb) once.
+Only the tagged importer links DuckDB. Both importers create a separate SQLite
+database and preserve the original credential key, native sessions and sequence
+high-water marks, including IDs whose records were deleted. A missing key for
+encrypted credentials prevents publication.
 
 Keep the database on a local filesystem. SQLite WAL does not support clients on
 different machines sharing a network filesystem. Keep one Zentrale server per
 volume because its live workers and event delivery have one process owner.
 
-For a simple backup, stop Zentrale cleanly and copy `zentrale.sqlite` together
-with `zentrale.sqlite.credentials.key`. While SQLite is open, the WAL may contain
+For a simple backup, stop Zentrale and the workers cleanly and copy the entire
+volume, including `zentrale.sqlite.credentials.key` and `zentrale.sqlite.codex`. While SQLite is open, the WAL may contain
 committed data not yet checkpointed into the main file; copying only that file
 is not an online backup. Use SQLite's [backup API](https://www.sqlite.org/backup.html)
 for online backups, or stop the server. Never delete a live WAL manually.

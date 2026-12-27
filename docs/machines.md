@@ -172,7 +172,7 @@ Projects that use manually assigned workspace paths need their storage managed b
 and pool members. Search is case-insensitive across ID, name, host and properties
 (tags); all whitespace-separated terms must match. Results are sorted by ID and
 paginated after filtering, with `total` and `hasMore`. The default page size is
-20, with an explicit limit of 1–100. Duplicate assignments are returned once.
+20, with an explicit limit of 1-100. Duplicate assignments are returned once.
 
 The separate `machine_properties {}` tool lists all existing properties/tags
 within that same project scope, sorted and deduplicated with machine counts.
@@ -183,7 +183,7 @@ discover useful search terms before fetching machine details.
 hosts for independent jobs. Optional `machineId` pins a job without changing the
 default machine. The harness allows at most one requested GPU job per host and
 honors pool limits. GPU labels alone are insufficient: configure
-[rootless NVIDIA and VFIO](sandbox-and-editor.md#gpu-passthrough).
+[rootless NVIDIA and VFIO](vm-hosts.md#gpu-passthrough).
 
 The agent decides how to split the task and is instructed to use parallelism when
 it helps. Use separate output and checkpoint directories. Failover preserves

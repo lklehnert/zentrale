@@ -2,6 +2,9 @@
 
 [← Documentation](README.md)
 
+> This guide describes the reference release. For the Rust rewrite, see
+> [model and Git configuration](rust.md).
+
 Settings shows current model defaults, the commit identity, and connection
 status. Account setup opens in a modal. Edit the commit identity from its
 summary card; the additional GitHub API token lives under **Advanced API access**.
@@ -81,10 +84,11 @@ This correction does not retry transport or verification failures.
 
 * **RedPill** uses attested TLS and [E2EE v2.1](https://github.com/Dstack-TEE/private-ai-gateway/blob/main/docs/e2ee-v2.1-migration.md)
   to the [gateway TEE](https://docs.redpill.ai/confidential-ai/trust-boundary).
-  The gateway sees plaintext inside the TEE. Zentrale requires verified Phala
-  serving, disables routing fallback and checks the signed receipt, upstream
-  evidence and both body hashes. Before a gateway upgrade, review the
-  [pinned release](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-19)
+  The gateway sees plaintext inside the TEE and forwards it over a separately
+  attested connection to Phala inference. Zentrale disables routing fallback
+  and checks the signed receipt for verified upstream serving and both body
+  hashes. Before a gateway upgrade, review the
+  [pinned release](https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-24)
   and its successor independently. Update the accepted compose hash in
   `deploy/inference/clients.mjs` only after verifying the release artifacts.
 * **Lebrel** uses [lebrel-encrypted](https://pypi.org/project/lebrel-encrypted/)
@@ -126,11 +130,11 @@ existing conversations. Each service has its own encrypted API key. Leave a
 saved key blank to keep it. Select another option to remove an inactive key.
 
 * **Automatic** keeps the [model provider's web tools and existing search
-  defaults](multiuser.md#short-chats).
-* **Parallel · EU** uses [Parallel's EU endpoint](https://docs.parallel.ai/resources/eu-data-residency)
+  defaults](multiuser.md#regular-and-private-chats).
+* **Parallel (EU)** uses [Parallel's EU endpoint](https://docs.parallel.ai/resources/eu-data-residency)
   over HTTPS with zero data retention (ZDR). Search uses the basic mode and
   Extract uses fast mode. URLs submitted for extraction can leave the EU.
-* **Tinfoil · TEE** uses the [Tinfoil SDK](https://docs.tinfoil.sh/sdk/javascript-sdk)
+* **Tinfoil (TEE)** uses the [Tinfoil SDK](https://docs.tinfoil.sh/sdk/javascript-sdk)
   to verify the web search enclave against signed releases of
   `tinfoilsh/confidential-websearch`. The backend connects to the enclave over
   pinned TLS 1.3 with hybrid ML-KEM key exchange. A failed verification or
@@ -330,7 +334,7 @@ GitHub, Zentrale loads host keys over HTTPS from the official
 [metadata API](https://docs.github.com/en/rest/meta/meta#get-github-meta-information)
 and scopes them to GitHub's SSH host. For other Git hosts, confirm the
 fingerprint in Zentrale. The confirmation is stored for the host and port and
-applies to existing checkouts, including Git in the VM terminal and VS Code.
+applies to existing checkouts, including Git in the VM terminal.
 Use **Check Git connection** in the project menu or VM terminal after a host key
 change. Confirming a new key for an algorithm replaces that algorithm's pin and
 preserves the endpoint's other confirmed algorithms.
@@ -345,9 +349,8 @@ Git account must be connected.
 
 Set a global name and email in Settings. A project can override both, or leave
 both empty to inherit the default. Source preparation writes repository-local
-`user.name` and `user.email`, so agent commands, VS Code's Git integration, and
-terminals share the identity without changing global Git configuration. Reopen an
-existing editor after changing the identity to refresh preparation.
+`user.name` and `user.email`, so agent commands and terminals share the identity without changing global
+Git configuration.
 
 Each configured checkout also receives its intended repository key and pinned
 host keys in private Git metadata, with restrictive file permissions. Plain Git
@@ -359,8 +362,7 @@ effective immediately at the remote provider.
 
 The selected repository's HTTPS clone URLs also resolve to its SSH key inside
 the checkout. Preparation replaces stale `origin` push addresses and overrides
-host-wide SSH-to-HTTPS rewrites for that repository. Agent commands and VS Code
-therefore use the same deploy key for pushes. SSH transport alone does not remove
+host-wide SSH-to-HTTPS rewrites for that repository. Agent commands use the same deploy key for pushes. SSH transport alone does not remove
 GitHub's restrictions on a key registered through an OAuth application.
 
 For a Git SSH destination authorized to accept the public key shown under the

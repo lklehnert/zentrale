@@ -1,0 +1,194 @@
+import { chooseCommand } from "./command-palette.mjs";
+// Exercise the UI using the SSH worker fixture.
+import { chromium, expect } from "@playwright/test";
+
+const [baseURL, chat] = process.argv.slice(2);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  args: [
+    "--enable-unsafe-swiftshader",
+    "--use-angle=swiftshader",
+    "--disable-webgpu",
+  ],
+});
+try {
+  const ctx = await browser.newContext({
+    baseURL,
+    viewport: { width: 1207, height: 712 },
+  });
+  const result = await ctx.request.post("/api", {
+    headers: { Origin: baseURL },
+    data: {
+      query: "login",
+      variables: { username: "admin", password: "ci-only-test-password" },
+    },
+  });
+  expect(result.ok()).toBe(true);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/#/chats/" + chat);
+  const draft = page.locator("#draft");
+  const command = async (value) => {
+    await expect(page.locator("#panel")).toBeHidden();
+    await draft.fill(value);
+    await expect(page.locator("#command-selection")).toHaveText(
+      new RegExp(`^${value}, `),
+    );
+    await draft.press("Enter");
+  };
+  await command("/machine");
+  const target = page.getByRole("combobox", { name: "Maschine oder Pool" });
+  const active = page.locator('#panel [role="option"][aria-selected="true"]');
+  await expect(target).toBeFocused();
+  await expect(active).toHaveText("Pool, Pool");
+  await target.fill("Worker");
+  await target.press("Enter");
+  await command("/machine");
+  await expect(target).toBeFocused();
+  await expect(active).toHaveText("Worker, Maschine");
+  await target.fill("Pool");
+  await target.press("Enter");
+  await expect(target).toBeHidden();
+  const terminal = "/terminal/chat/" + chat;
+  const rejected = await ctx.request.post(terminal, {
+    headers: { Origin: "https://invalid.example" },
+  });
+  expect(rejected.status()).toBe(403);
+  const accepted = await ctx.request.post(terminal, {
+    headers: { Origin: baseURL },
+  });
+  expect(await accepted.json()).toEqual({ status: "ok" });
+  const resultFromPty = await page.evaluate(async (path) => {
+    const url = new URL(path + "?cols=95&rows=35", location.href);
+    url.protocol = "ws:";
+    return await new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      let output = "";
+      let ack = 0;
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("PTY timeout"));
+      }, 10000);
+      ws.onerror = reject;
+      ws.onopen = () => ws.send(JSON.stringify({ type: "ping" }));
+      ws.onmessage = ({ data }) => {
+        if (typeof data !== "string") {
+          output += new TextDecoder().decode(data);
+          return;
+        }
+        const frame = JSON.parse(data);
+        if (frame.status === "ready") {
+          ws.send(
+            JSON.stringify({
+              type: "resize",
+              cols: 115,
+              rows: 48,
+              sequence: 1,
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              type: "input",
+              encoding: "base64",
+              data: btoa("stty size; exit 0\n"),
+              sequence: 2,
+            }),
+          );
+        }
+        if (frame.type === "ack") ack = frame.sequence;
+        if (frame.type === "error" || frame.type === "exit") {
+          clearTimeout(timer);
+          ws.close();
+          if (frame.type === "error") reject(new Error(frame.message));
+          else resolve({ output, ack, exit: frame.code });
+        }
+      };
+    });
+  }, terminal);
+  expect(resultFromPty.output).toContain("48 115");
+  expect(resultFromPty.ack).toBe(2);
+  expect(resultFromPty.exit).toBe(0);
+  await command("/terminal");
+  const shell = page.locator("#terminal");
+  await expect(shell.locator("output")).toHaveText("Verbunden", {
+    timeout: 15000,
+  });
+  await expect(shell.locator("textarea")).toBeFocused();
+  await page.keyboard.type("exit 7");
+  await page.keyboard.press("Enter");
+  await expect(shell.locator("output")).toHaveText(
+    "Terminal beendet, Exit-Code 7",
+  );
+  await shell.getByRole("button", { name: "Neue Shell starten" }).click();
+  await expect(shell.locator("output")).toHaveText("Verbunden", {
+    timeout: 15000,
+  });
+  await shell.getByRole("button", { name: "Schließen" }).click();
+  await expect(shell).toBeHidden();
+
+  const api = async (query, variables) =>
+    (
+      await ctx.request.post("/api", {
+        headers: { Origin: baseURL },
+        data: { query, variables },
+      })
+    ).json();
+  expect((await ctx.request.get("/ide/" + chat + "/invalid/")).status()).toBe(
+    404,
+  );
+  await command("/attach-repo");
+  await expect(
+    page.getByRole("combobox", { name: "Repositories suchen" }),
+  ).toBeFocused();
+  await expect(page.locator("#feedback")).toContainText(
+    "Kein verbundenes Konto.",
+  );
+  await page.getByRole("button", { name: "Adresse manuell eingeben" }).click();
+  await expect(
+    page.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  const history = (await api("conversation", { id: chat })).conversation
+    .messages;
+  expect(
+    history.some(
+      (message) =>
+        message.role === "tool" &&
+        message.activities?.some(
+          (activity) =>
+            activity.name === "run_shell" &&
+            activity.arguments.includes("git clone"),
+        ),
+    ),
+  ).toBe(true);
+  await chooseCommand(page, "Arbeitsverzeichnisse");
+  await expect(page.locator("#heading")).toHaveText("Worker (127.0.0.1)");
+  await page.getByRole("button", { name: /64.0 KiB/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Arbeitsverzeichnis leeren" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  const before = (await api("sidebar", {})).chats.map((row) => row.id);
+  await command("/new");
+  await expect(page).toHaveURL(/\/#\/chats$/);
+  await expect(page.locator("#draft")).not.toHaveAttribute(
+    "data-conversation",
+    /.+/,
+  );
+  await expect(page.locator("#panel")).toBeHidden();
+  expect((await api("sidebar", {})).chats.map((row) => row.id)).toEqual(before);
+  const created = (await api("createConversation", { target: "pool:pool" }))
+    .createConversation.id;
+  expect((await api("placement", { id: created })).agent.preferredTarget).toBe(
+    "pool:pool",
+  );
+  expect(
+    (await api("setConversationTarget", { id: created, target: "" }))
+      .setConversationTarget,
+  ).toBeTruthy();
+  expect(errors).toEqual([]);
+} finally {
+  await browser.close();
+}

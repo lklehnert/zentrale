@@ -1,32 +1,48 @@
-// Reviewed gateway-stable-2026-12-19. Never obtain a replacement pin from
-// the same server as the attestation at runtime.
+// Signed Stable release pin:
+// https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-24
 const acceptedComposeHashes = [
-  "13af36ec0cfa0862bed46d765e7a0a9e2a77e18e91f084922677b250cb146641",
+  "9eb88e1681f6e177beb1fb61835f5d1bc4511970f5450798902df42082e057c6",
 ];
+
+async function checked(failure, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    // Keep only the stage and HTTP status. SDK errors can include requests.
+    throw Object.assign(new Error("", { cause: error }), {
+      failure,
+      status: error?.status,
+    });
+  }
+}
 
 export async function redPill(apiKey, body, preview) {
   const { connectAci } = await import("@phala/aci-verifier/node");
   const { reportTranscript, E2EE_V2_1_X25519 } =
     await import("@phala/aci-verifier");
   let nonce;
-  const aci = await connectAci({
-    baseURL: "https://api.redpill.ai/v1",
-    policy: { acceptedComposeHashes },
-    serving: { requireVerified: true, requireReceipt: true },
-    bootstrapFetch(url, options) {
-      nonce = new URL(url).searchParams.get("nonce");
-      return fetch(url, { ...options, redirect: "error" });
-    },
-  });
+  const aci = await checked("gateway-proof", () =>
+    connectAci({
+      baseURL: "https://api.redpill.ai/v1",
+      policy: { acceptedComposeHashes },
+      serving: { requireVerified: true, requireReceipt: true },
+      bootstrapFetch(url, options) {
+        nonce = new URL(url).searchParams.get("nonce");
+        return fetch(url, { ...options, redirect: "error" });
+      },
+    }),
+  );
   try {
     if (!nonce) throw new Error("Missing challenge");
     // Bind both the pinned TLS connection and the field-encryption key to
     // this same fresh report. Only verified Phala inference may serve it.
-    const transcript = await reportTranscript(aci.identity.report, nonce, {
-      online: true,
-      acceptedComposeHashes,
-      channel: { e2ee: E2EE_V2_1_X25519 },
-    });
+    const transcript = await checked("gateway-proof", () =>
+      reportTranscript(aci.identity.report, nonce, {
+        online: true,
+        acceptedComposeHashes,
+        channel: { e2ee: E2EE_V2_1_X25519 },
+      }),
+    );
     return await redPillExchange(aci, transcript, apiKey, body, preview);
   } finally {
     await aci.close();
@@ -35,7 +51,13 @@ export async function redPill(apiKey, body, preview) {
 
 export async function redPillExchange(aci, transcript, apiKey, body, preview) {
   const { createE2eeFetch } = await import("@phala/aci-verifier");
-  const send = createE2eeFetch({ transcript, fetch: aci.fetch });
+  const send = createE2eeFetch({
+    transcript,
+    async fetch(url, options) {
+      await preview?.("request", "progress");
+      return aci.fetch(url, options);
+    },
+  });
   const payload = {
     ...body,
     ...(body.stream ? { stream_options: { include_usage: true } } : {}),
@@ -57,26 +79,22 @@ export async function redPillExchange(aci, transcript, apiKey, body, preview) {
   });
   if (!response.ok)
     throw Object.assign(new Error(), { status: response.status });
-  const result = body.stream
-    ? await readRedPillStream(response.body, preview)
-    : await response.json();
-  await verifyRedPillReceipt(await aci.verifyReceipt(), payload);
+  await preview?.("stream", "progress");
+  const result = await checked("stream", () =>
+    body.stream ? readChatStream(response.body, preview) : response.json(),
+  );
+  await preview?.("verification", "progress");
+  await checked("serving-proof", async () =>
+    verifyRedPillReceipt(await aci.verifyReceipt(), payload),
+  );
   return result;
 }
 
-// Only consume the normalized SSE returned by createE2eeFetch. The SDK
-// authenticates each event and decrypts individual fields. Only assistant
-// content can use the transient preview pipe. The caller still verifies
-// the complete wire exchange before returning the assembled result.
-export async function readRedPillStream(stream, preview) {
-  const message = { role: "assistant", content: "" };
-  const calls = [];
+// Read SSE only after the SDK authenticates it.
+async function* chatEvents(stream) {
   let pending = "",
     bytes = 0,
-    done = false,
-    finish,
-    usage,
-    id;
+    done = false;
   for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
     bytes += Buffer.byteLength(chunk);
     if (bytes > 64 * 1024 * 1024) throw new Error("Oversized stream");
@@ -90,76 +108,117 @@ export async function readRedPillStream(stream, preview) {
         done = true;
         continue;
       }
-      const part = JSON.parse(event.slice(6));
-      id ??= part.id;
-      if (
-        typeof id !== "string" ||
-        !id ||
-        part.id !== id ||
-        part.error ||
-        !Array.isArray(part.choices) ||
-        part.choices.length > 1
-      )
-        throw new Error("Invalid completion chunk");
-      if (part.usage != null) usage = part.usage;
-      if (!part.choices.length && part.usage) continue;
-      const choice = part.choices[0];
-      if (finish || choice.index !== 0 || choice.error)
-        throw new Error("Unexpected completion choice");
-      const delta = choice.delta ?? {};
-      if (
-        (delta.role != null && delta.role !== "assistant") ||
-        delta.function_call != null
-      )
-        throw new Error("Unexpected message type");
-      if (delta.content != null) {
-        if (typeof delta.content !== "string")
-          throw new Error("Invalid content");
-        message.content += delta.content;
-        if (delta.content) await preview(delta.content);
+      yield JSON.parse(event.slice(6));
+    }
+  }
+  if (!done || pending) throw new Error("Incomplete completion stream");
+}
+
+export async function readChatStream(stream, preview, includeDetails = false) {
+  return collectChatStream(chatEvents(stream), preview, includeDetails);
+}
+
+function thinkingParts(delta, includeDetails) {
+  // The E2EE SDKs explicitly decrypt the string fields. Structured
+  // details are eligible only on the attested TLS connection.
+  if (
+    includeDetails &&
+    Array.isArray(delta.reasoning_details) &&
+    delta.reasoning_details.length
+  )
+    return delta.reasoning_details.map((part) =>
+      part?.type === "reasoning.summary"
+        ? part.summary
+        : part?.type === "reasoning.text"
+          ? part.text
+          : undefined,
+    );
+  return [delta.reasoning_content || delta.reasoning];
+}
+
+// Keep tool calls and usage until authenticated EOF. Thinking snapshots
+// and answer deltas are sent separately from the verified final reply.
+async function collectChatStream(chunks, preview, includeDetails = false) {
+  const message = { role: "assistant", content: "" };
+  const calls = [];
+  let finish, usage, id;
+  let lastProgress = performance.now();
+  for await (const part of chunks) {
+    id ??= part.id;
+    if (
+      typeof id !== "string" ||
+      !id ||
+      part.id !== id ||
+      part.error ||
+      !Array.isArray(part.choices) ||
+      part.choices.length > 1
+    )
+      throw new Error("Invalid completion chunk");
+    if (part.usage != null) usage = part.usage;
+    if (!part.choices.length && part.usage) continue;
+    const choice = part.choices[0];
+    if (finish || choice.index !== 0 || choice.error)
+      throw new Error("Unexpected completion choice");
+    const delta = choice.delta ?? {};
+    if (
+      (delta.role != null && delta.role !== "assistant") ||
+      delta.function_call != null
+    )
+      throw new Error("Unexpected message type");
+    if (delta.content != null) {
+      if (typeof delta.content !== "string") throw new Error("Invalid content");
+      message.content += delta.content;
+      if (delta.content) await preview(delta.content);
+    }
+    if (!message.content) {
+      for (const text of thinkingParts(delta, includeDetails)) {
+        if (typeof text === "string" && text) await preview(text, "thinking");
       }
-      if (delta.refusal != null) {
-        if (typeof delta.refusal !== "string")
-          throw new Error("Invalid refusal");
-        message.refusal = (message.refusal ?? "") + delta.refusal;
-      }
-      if (delta.tool_calls != null && !Array.isArray(delta.tool_calls))
-        throw new Error("Invalid tool calls");
-      for (const fragment of delta.tool_calls ?? []) {
-        const index = fragment.index;
+    }
+    if (delta.refusal != null) {
+      if (typeof delta.refusal !== "string") throw new Error("Invalid refusal");
+      message.refusal = (message.refusal ?? "") + delta.refusal;
+    }
+    if (delta.tool_calls != null && !Array.isArray(delta.tool_calls))
+      throw new Error("Invalid tool calls");
+    for (const fragment of delta.tool_calls ?? []) {
+      const index = fragment.index;
+      if (
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        index > calls.length ||
+        (fragment.type != null && fragment.type !== "function")
+      )
+        throw new Error("Invalid tool index or type");
+      const call = (calls[index] ??= {
+        type: "function",
+        function: { name: "", arguments: "" },
+      });
+      if (fragment.id != null) {
         if (
-          !Number.isSafeInteger(index) ||
-          index < 0 ||
-          index > calls.length ||
-          (fragment.type != null && fragment.type !== "function")
+          typeof fragment.id !== "string" ||
+          (call.id && call.id !== fragment.id)
         )
-          throw new Error("Invalid tool index or type");
-        const call = (calls[index] ??= {
-          type: "function",
-          function: { name: "", arguments: "" },
-        });
-        if (fragment.id != null) {
-          if (
-            typeof fragment.id !== "string" ||
-            (call.id && call.id !== fragment.id)
-          )
-            throw new Error("Invalid tool ID");
-          call.id = fragment.id;
-        }
-        for (const key of ["name", "arguments"]) {
-          const value = fragment.function?.[key];
-          if (value == null) continue;
-          if (typeof value !== "string")
-            throw new Error("Invalid tool fragment");
-          call.function[key] += value;
-        }
+          throw new Error("Invalid tool ID");
+        call.id = fragment.id;
       }
-      if (choice.finish_reason != null) finish = choice.finish_reason;
+      for (const key of ["name", "arguments"]) {
+        const value = fragment.function?.[key];
+        if (value == null) continue;
+        if (typeof value !== "string") throw new Error("Invalid tool fragment");
+        call.function[key] += value;
+      }
+    }
+    if (choice.finish_reason != null) finish = choice.finish_reason;
+    const now = performance.now();
+    if (now - lastProgress >= 1000) {
+      // Tool deltas also move the model stream forward, even when nothing
+      // can be displayed. Count complete chunks, rather than keepalives.
+      await preview("stream", "progress");
+      lastProgress = now;
     }
   }
   if (
-    !done ||
-    pending ||
     !["stop", "tool_calls", "length", "content_filter", "error"].includes(
       finish,
     )
@@ -215,25 +274,56 @@ export async function verifyRedPillReceipt(
   }
 }
 
-export async function nearAI(apiKey, body, Client) {
-  Client ??= (await import("@nearai/inference-sdk/node")).InferenceClient;
-  const client = new Client({
-    apiKey,
-    e2ee: true,
-    e2eeVersion: 4,
-    maxRetries: 0,
-    gatewayVerification: { includeSpkiFingerprint: true },
-  });
-  const proof = await client.verify(body.model);
+export async function nearAI(apiKey, body, Client, preview = () => {}) {
+  const sdk = await import("@nearai/inference-sdk/node");
+  Client ??= sdk.InferenceClient;
+  let signingAlgo = "ml-dsa-65";
+  const connect = () =>
+    new Client({
+      apiKey,
+      e2ee: true,
+      e2eeVersion: 4,
+      signingAlgo,
+      maxRetries: 0,
+      gatewayVerification: { includeSpkiFingerprint: true },
+      modelVerification: { policy: { gpuEvidence: "required" } },
+    });
+  let client = connect();
+  let proof;
+  try {
+    proof = await client.verify(body.model);
+  } catch (error) {
+    const failure = sdk.getSdkError(error)?.failure;
+    if (
+      failure?.code !== "policy.model_attestation_required" &&
+      !(
+        failure?.code === "api.http_status" &&
+        failure.details.resource === "model_attestation" &&
+        failure.details.status === 404
+      )
+    )
+      throw error;
+    // The pinned service had no compatible report. Retry only the preflight
+    // with an attested classical key. Inference and verification run once.
+    signingAlgo = "ed25519";
+    client = connect();
+    proof = await client.verify(body.model);
+  }
   if (!proof.models.length) throw new Error("No model attestation");
-  const result = await client.chat.completions.create(body);
+  if (body.stream) await preview("request", "progress");
+  const completion = await client.chat.completions.create(body);
+  if (body.stream) await preview("stream", "progress");
+  const result = body.stream
+    ? await collectChatStream(completion, preview)
+    : completion;
+  if (body.stream) await preview("verification", "progress");
   const verified = await client.verifyResponse(result.id);
   if (
     verified.signatureKind !== "provider_tee" ||
+    verified.signature.signer.signingAlgo !== signingAlgo ||
     !verified.attestations.length
-  ) {
+  )
     throw new Error("Missing model signature");
-  }
   return result;
 }
 
@@ -250,5 +340,35 @@ export async function privatemode(apiKey, body, Client) {
     return await client.chat.completions.create(body);
   } finally {
     client.close();
+  }
+}
+
+export async function tinfoil(apiKey, body, preview, Router) {
+  Router ??= (await import("tinfoil")).RouterHTTPClient;
+  const router = await Router.create({ transport: { kind: "tls" } });
+  try {
+    await preview?.("request", "progress");
+    const response = await router.fetch(
+      new URL("/v1/chat/completions", router.baseURL),
+      {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          authorization: "Bearer " + apiKey,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!response.ok)
+      throw Object.assign(new Error("Tinfoil request failed"), {
+        status: response.status,
+      });
+    await preview?.("stream", "progress");
+    return body.stream
+      ? await readChatStream(response.body, preview, true)
+      : await response.json();
+  } finally {
+    await router.close();
   }
 }

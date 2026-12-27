@@ -1,8 +1,8 @@
-# Read-only fileshare drivers
+# DomainShare
 
-`fileshare.New` validates a server-side `Config` without connecting to the share. `List` returns immediate children of a path; pass an empty path to list the configured root. `Read` requires a relative file path and a positive byte cap (at most 16 MiB). Both operations have a 20-second deadline, or the caller's earlier deadline. Pass the authenticated application's username separately from the share's credentials.
+The [Rust connector](../../crates/server/src/domainshare/client.rs) provides read-only folder browsing, search, text excerpts and original downloads. See [settings and access](../../docs/multiuser.md#file-shares) for configuration.
 
-Short-chat tools return paths relative to the configured share, never host filesystem paths. DomainShare search returns the original file's `path` and, when available separately, the `textPath` for its indexed text. Search snippets can answer some questions without a read. `share_read` returns a 4 KiB excerpt by default (maximum 8 KiB), with a byte `nextOffset` when another excerpt is available. DomainShare's extracted-text API currently returns a whole document to the backend; Zentrale passes only the requested excerpt to the model.
+Search returns a share-relative `path` for the original and a `textPath` for indexed text when available. `share_read` returns a 4 KiB excerpt by default and includes a byte `nextOffset` for longer text. `share_download` attaches originals up to 16 MiB.
 
 To work with a binary original or preserve a template's formatting, pass its original share path and share ID in `run_code.shareFiles`. Zentrale checks the chat owner's access, then stages the requested files for the reviewed offline command (up to 16 MiB total). Entry N is at `/tmp/attachments/share.N/<original filename>` for that call.
 

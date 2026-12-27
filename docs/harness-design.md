@@ -131,8 +131,8 @@ permissions in this project.
   Job observations omit repeated launch scripts only in the model projection;
   status, errors, output, cursors and the explicit `tool_output` route survive.
   Original records and ordinary execution/approval/no-replay contracts remain.
-- Teamwork is one atomic resource per main conversation with 1–32 tasks and
-  1–4 concurrently claimed worker identities (the main is separate). Main may
+- Teamwork is one atomic resource per main conversation with 1-32 tasks and
+  1-4 concurrently claimed worker identities (the main is separate). Main may
   assign existing public descendants; workers claim only for themselves.
   Mutations require the current board ID **and** revision. Claims reject stale
   updates, unfinished dependencies, cycles, unknown dependencies, conflicting
@@ -177,10 +177,10 @@ GOMAXPROCS=1 go test -p 1 ./agent ./datastore -run '^$' \
 
 | Fixture                                                                   | Before                 | After               | Interpretation                                                                                                                                                          |
 | ------------------------------------------------------------------------- | ---------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repeated job observation, 1,000-line launch script                        | 12,153 bytes           | 321 bytes           | 97.36% less model-visible text, with evidence and original-record reference retained. Projection itself costs 123–136 µs and about 54 KB of allocation per observation. |
+| Repeated job observation, 1,000-line launch script                        | 12,153 bytes           | 321 bytes           | 97.36% less model-visible text, with evidence and original-record reference retained. Projection itself costs 123-136 µs and about 54 KB of allocation per observation. |
 | Same 50 rows of 120 messages, 8 KB public text + 24 KB provider wire each | 1,593,851 output bytes | 34,794 output bytes | 97.82% less materialized output; excerpts are intentionally not semantically complete replacements.                                                                     |
 | Go allocation volume per history read                                     | about 4.95 MB          | about 162 KB        | 96.73% less allocation volume, **not** a peak-RSS measurement.                                                                                                          |
-| Local history query runtime                                               | 8.86–9.10 ms           | 12.70–13.00 ms      | SQL projection is slower on this fixture; its benefit is bounded transfer/context and memory, not a claimed local-query speedup.                                        |
+| Local history query runtime                                               | 8.86-9.10 ms           | 12.70-13.00 ms      | SQL projection is slower on this fixture; its benefit is bounded transfer/context and memory, not a claimed local-query speedup.                                        |
 
 Raw evidence: `frontend/artifacts/recovery/harness-efficiency-final.log`.
 These are deterministic synthetic workloads, not real-task token bills or
@@ -229,7 +229,7 @@ published commit's CI or a deployed production environment.
   when the next step needs every result. A new instruction or a child that
   needs attention can still end the wait early. Child reports append to the
   parent history without starting a turn. An ordinary child reports its
-  contribution and the main agent verifies the integrated outcome. [Codex wait implementation](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/tools/handlers/multi_agents_v2/wait.rs) · [Codex completion delivery](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/agent/control/completion.rs)
+  contribution and the main agent verifies the integrated outcome. [Codex wait implementation](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/tools/handlers/multi_agents_v2/wait.rs), [Codex completion delivery](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/agent/control/completion.rs)
 - Steering cancels interruptible model sampling and completion audits. The
   provider can settle a quota-bound request and the harness discards the
   obsolete answer. Started tools keep their
@@ -242,7 +242,7 @@ published commit's CI or a deployed production environment.
   `inspect_workspace` with an `instructions` item for a directory's guide and
   read a skill file when the task needs it. `exec_command` accepts a
   workspace-relative `workdir`. The exact directory is part of review and is
-  checked inside the sandbox. [Codex repository instructions](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/agents_md.rs) · [Codex exec handler](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/tools/handlers/unified_exec.rs)
+  checked inside the sandbox. [Codex repository instructions](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/agents_md.rs), [Codex exec handler](https://github.com/openai/codex/blob/1396b2e0e72648cb63530dd2e968ee8dd8508da3/codex-rs/core/src/tools/handlers/unified_exec.rs)
 - Built-in VM commands run prerequisite and device checks in the stage call.
   File and shell tools include workspace and scratch preparation in that same
   SSH command. Explicit environment checks still probe availability, and the

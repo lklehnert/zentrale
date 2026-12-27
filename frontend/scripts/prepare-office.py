@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 
 def archive(spec, cache):
     repository, version, filename, checksum = spec
-    path = cache / filename
+    path = cache / f"{repository}-{version}.zip"
     if not path.exists():
         url = f"https://github.com/cryptpad/{repository}/releases/download/v{version.replace('+', '%2B')}/{filename}"
         temporary = path.with_suffix(".part")
@@ -54,7 +54,8 @@ def editor_asset(path):
 def install(output, cache, compact=False):
     cache.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    fingerprint = hashlib.sha256()
+    # Version the response policy too, so old immutable assets are refetched with CORS headers.
+    fingerprint = hashlib.sha256(b"office public asset headers v1")
     for source in (Path(__file__), HERE / "office-frame.js", HERE / "office-worker.js", HERE / "office-notices.txt"):
         fingerprint.update(source.read_bytes())
     version = fingerprint.hexdigest()[:20]

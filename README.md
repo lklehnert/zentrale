@@ -1,62 +1,110 @@
 # Zentrale
 
-**AI agents, working on your machines.**
+This development branch runs a Rust service with SQLite and a [GPUI Kit](https://github.com/longbridge/gpui-kit)
+browser client compiled to WebAssembly. One container serves the whole application.
+[Goose](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) runs the agent
+loop on the server. A chat starts a MicroVM when it needs to work with files,
+run commands or open a terminal. Side questions use the existing conversation
+as read-only context. Zentrale handles model connections, billing limits,
+retries and tool permissions.
+The server uses a single account-scoped API and a live WebSocket. The browser
+uses small JavaScript adapters for the terminal and Office previews. The application builds without Go, React or a GraphQL server.
 
-Connect a machine over SSH, choose a model, and give it something to do.
-Follow the work in your browser, steer when plans change, or queue the next task
-and come back later. Zentrale keeps the conversation, tools, and working environment together.
+**Use a separate test volume.** The Rust application is under development.
+The [reference revision](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c)
+preserves the previous application, its behavior tests and the DuckDB importer.
+Production remains on its existing release.
 
-![A Zentrale conversation with tool output and a completed goal](docs/images/workspace.png)
+## Disposable development server
 
-_Example workspace with demo data._
+Run `scripts/dev` with rootless Podman on Linux 6.7+ with Landlock ABI 4,
+seccomp user notifications and Python 3.11+ with SQLite. The container includes Goose. Run
+`zentrale -check-goose` inside it for an offline test of the agent and MCP.
+Open [localhost](http://localhost:8080) or [127.0.0.1](http://127.0.0.1:8080)
+and sign in as `john.doe` with password `123456`.
+The default database contains only this test administrator and no provider
+credentials. Use `--port 18080` to run alongside another instance.
 
-## Give it some work
+To start with your own offline Zentrale SQLite snapshot, use one of these forms.
 
-- **Hand over a task.** Agents can edit files, run tests, use MCP tools, and start background jobs. Persistent goals keep unfinished work in view.
-- **Bring your own models.** Use OpenAI, Anthropic, Gemini, OpenRouter, and other supported providers. Pick separate models for the worker and its reviewer.
-- **Use your own compute.** Connect SSH hosts or shared machine pools. Independent jobs can run across multiple machines; prepared hosts can expose GPUs through managed VMs.
-- **Jump into the workspace.** Open VS Code or the terminal beside it in the header, sharing the agent's files, Git identity and environment. The fullscreen terminal uses [wterm](https://github.com/vercel-labs/wterm), starts the VM when needed, and keeps it active while connected. Close the terminal to end that shell session and return to the normal VM idle-stop policy. Escape stays in the shell; use **Alt+Shift+T** or **Close** to leave the terminal.
-- **See what happened.** Follow commands, diffs, logs, and costs. A separate agent reviews environmental actions and checks proposed goal completion.
+```sh
+scripts/dev --db ~/.local/share/zentrale/dev/seed.sqlite
+ZENTRALE_DEV_DB=/path/to/example.sqlite scripts/dev
+```
 
-## Try it locally
+The command-line path takes precedence. An override preserves its own accounts
+and passwords. Keep the snapshot and any matching `<database>.credentials.key`
+(mode 0600) outside the checkout. Close the source database first so all writes
+are checkpointed. The script sends the snapshot and keys to container tmpfs over stdin.
+The server migrates legacy snapshots there. No SSH access is needed.
+Use a private machine for snapshots with real credentials.
 
-You'll need **Go 1.27.3+**, a **C/C++ toolchain**, **Node.js 22.12+**, and **Make**.
-Have an SSH machine and a supported model account ready for your first task.
+Administrators can use **Server einrichten** on the empty chat screen.
+To supply the connection from the environment, set `ZENTRALE_CHAT_URL`, `ZENTRALE_MODEL`, and optionally
+`ZENTRALE_MODELS` and `ZENTRALE_API_KEY_FILE` before running the script.
+With no explicit endpoint, the server reconnects supported legacy API
+providers using the releases in the snapshot. Real model requests can incur
+costs. Connection changes in the development container are discarded on exit.
 
-Follow the [Docker setup](docs/getting-started.md#docker) or the
-[native development guide](docs/getting-started.md#build-and-run).
-The release runs in one `zentrale` container. The Codex worker has its own loopback-only network. Only the backend connects to model providers.
-See [WireGuard and private short chats](docs/vpn-and-private-chats.md) for deployment, VM routing and retention limits.
+Each checkout reuses base images, build layers and dependency caches under
+`${XDG_CACHE_HOME:-$HOME/.cache}/zentrale/dev/`. The script prints the cache path.
+Use `scripts/dev --no-cache` for a build in disposable storage.
+To reclaim the cache space, stop all runs from the checkout and remove the
+printed directory with `podman unshare rm -rf -- PATH`.
 
-The container includes a read-only Euro-Office preview for Word, Excel and
-PowerPoint files. Conversion and viewing happen in the browser, not on a
-document server. For a native build, run `python3 frontend/scripts/prepare-office.py`
-once before `make run` (downloads the pinned CryptPad browser bundle). An HTML
-chat export includes referenced attachments; Office files in an offline export
-are downloadable rather than rendered by the Office bundle.
+Press **Ctrl+C** to discard all changes. The script removes the container,
+runtime image and per-run storage on normal exit, errors, INT, TERM and HUP.
+The build cache contains only build inputs and artifacts. The database and keys
+live in container tmpfs. A power loss or SIGKILL can prevent cleanup.
 
-Open GAEB 90, GAEB 2000 and GAEB DA XML files (for example `.d81`, `.p83`
-or `.x86`) directly from drafts, messages and project links. The read-only
-preview runs in the browser for files up to 20 MiB. It shows addresses,
-quantities and prices as supplied in the file. You can search by item number
-or description and download the unchanged original. The reader adapts parts
-of [Sortsys GAEB](https://github.com/stuck-lehnert/sortsys/tree/916c90de73c3fc8438720a6af8b88246efc26206/sortsys-gaeb)
-under AGPL-3.0-only.
+## Local trial
 
-Open **[localhost:8080](http://localhost:8080)**. Set up your login, connect a model
-provider and an SSH machine, then create a project and start a conversation.
+```sh
+docker compose up --build
+```
 
-Zentrale is in early development. See the [setup guide](docs/getting-started.md)
-for remote prerequisites and server configuration.
+The [trial Compose file](compose.yaml) builds this checkout and listens
+only on loopback. Its data volume is separate from the published deployment.
+Optional environment settings go in the ignored `.zentrale-trial.env` file.
+Stop the trial with `docker compose down`. The data volume is retained.
 
-## Make it yours
+Open [Zentrale](http://127.0.0.1:8080). Set up an account or configure
+[single sign-on](docs/rust.md#single-sign-on) before first use. Press
+**Ctrl+K** or **⌘K** to find conversations and actions. Set
+`ZENTRALE_ORIGIN` to the exact public HTTPS origin behind a reverse proxy.
+Preserve the Host and Origin headers and WebSocket upgrades.
 
-Running Zentrale for more than one person? See [accounts, short chats, and project archives](docs/multiuser.md).
+Under **Globale Anbieter**, administrators can add multiple HTTPS Chat
+Completions endpoints, refresh each model catalog and configure prices and
+reasoning defaults. Release models per provider. Existing conversations stay
+bound to their original endpoint until the owner confirms a switch. Changing
+a URL requires a fresh key or explicit removal of the old one.
+Under **Meine Anbieter**, users can supply a personal key for a released
+provider. The server encrypts keys in SQLite and binds each personal key
+to its account, provider and exact destination.
 
-[Machines & pools](docs/machines.md) ·
-[Sandboxes, GPUs & editor](docs/sandbox-and-editor.md) ·
-[Agents & tools](docs/agents.md) ·
-[Model & Git connections](docs/integrations.md) ·
-[Development](docs/development.md)
+For configuration through the environment, set `ZENTRALE_CHAT_URL` to the complete HTTPS Chat
+Completions endpoint and `ZENTRALE_MODEL` to its model ID before creating a
+chat. Additional model IDs from the same endpoint can be made available
+for administrator review in the comma-separated `ZENTRALE_MODELS` list. Users
+can select released models and adjust reasoning per conversation. Use
+`ZENTRALE_API_KEY_FILE` for the path to a mounted, read-only key.
+Use `/ssh` to display the active chat's public SSH key. In regular chats, attach
+repositories with `/attach-repo`. The agent manages Git inside its VM.
+Use `/machine` to choose a machine or pool for VM work.
+[Install the worker](docs/rust.md#remote-workers) on
+remote machines before selecting them. Generated text
+files become available for download as soon as the tool completes. Admins
+can select a released model for the Humanizer or private chats in Settings.
+Select **Kein VPN**, **VPN** or **Tor** next to the model. The same
+control appears in the chat header. Private chats require disabled swap
+and a protected route. Select VPN or Tor when opening a private chat. Set `ZENTRALE_VPN_DNS` on
+the server to the numeric address of the DNS resolver inside the tunnel.
+See [network setup](docs/rust.md#temporary-conversations-and-network-routes).
+The local test fixture also accepts a loopback HTTP endpoint. This connection
+is ordinary provider inference. It offers no TEE assurance.
 
-Built with Go, React, and SQLite. The interface speaks English and German.
+See [development and migration](docs/rust.md) for executable tests, current
+coverage and import instructions. The other guides and the published Compose
+file document the reference deployment. [Design principles](PHILOSOPHY.md)
+apply to the rewrite.

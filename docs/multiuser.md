@@ -7,20 +7,22 @@ identity. A project's override takes precedence over its owner's identity. The
 legacy installation identity belongs to the initial account; other users set
 their own, even when editing projects that already exist.
 
-Admin settings contain user management, the global Humanizer and file-share
-configuration, and separate released model presets for conversations and
-projects. Each preset pairs a provider model with a fixed thinking level. Admins
-set the two sets of defaults and may override them for themselves in personal
-settings. Everyone can switch a conversation to a released preset for its own
-scope. The provider-level model restriction also applies. Revoking a preset prevents further use, even if a conversation still
-displays that selection. Until an admin first saves a scope's presets, legacy
-defaults remain available to ordinary users and existing selections still work.
+Administrators release provider/model pairs. Each model has a default thinking
+level. Users can choose another supported level in the conversation. Unless
+configured separately, the auto-approver uses the conversation model with low
+effort. Provider-level restrictions apply to all selections. A revoked model
+can still appear in old messages but cannot be used for new inference.
 
-Machines and pools are global. Admins can grant them individually under **Admin
-settings → Users → Machine access**. A regular user needs both project creation
-permission and a target grant to create a project. The same grant is needed when
-moving to a new target; existing assignments and project membership are not
-affected by grant changes.
+A regular conversation can use a personal machine or pool, or a global one
+granted under **Admin settings → Users → Machine access**. Choose the target
+with `/machine`. A machine grant never grants access to someone else's conversation.
+Removing a grant prevents new assignments to that machine.
+
+New work starts in a conversation. Shared workspaces come only from an import.
+Their owners can manage them and move them to eligible targets. The API
+requires an existing workspace even for administrators.
+Access to a shared disk requires permission on every conversation on that disk.
+The old per-account creation flag is retained only in migration history.
 
 Make a backup of the database and its credential key before upgrading an existing installation. Existing projects, Git connections, and commit identity remain with the initial administrator. Existing single-user passwords still work; sign in again as `admin`. Old session cookies are not reused.
 
@@ -44,21 +46,21 @@ If your internal issuer is unreachable through WireGuard, configure
 
 Sign in before opening the installation to other users. The first verified identity becomes the administrator. After bootstrap, the first successful login from each new identity creates a regular account. Zentrale matches sign-ins using the configured issuer and the OIDC subject (`sub`). Automatic enrollment uses a valid, available `preferred_username` from the provider. Zentrale generates a local username when the claim is missing, invalid, or already in use. Administrators can still pre-enroll accounts with a verified username and OIDC subject. An initialized database cannot switch authentication mode or OIDC issuer without an explicit migration.
 
-Administrators manage accounts, project creation permission, provider/model availability, and monthly UTC token and USD budgets in **Admin settings**. A limit of zero means unlimited. Usage is recorded separately for uncached input, cached input, cache writes, and output. The admin-only **Usage** page shows shared providers and distinguishes known charges from estimates and missing pricing. Hover a segment or focus it with the keyboard to see its value. Usage from personal providers still counts toward budgets. Project activity counts toward the creator's budget, even when a member ran it. Budget enforcement uses reported or estimated model usage; it does not cap charges that happen outside Zentrale.
+Administrators manage accounts, machine grants, provider/model availability, and monthly UTC token and USD budgets in **Admin settings**. A limit of zero means unlimited. Usage is recorded separately for uncached input, cached input, cache writes, and output. The admin-only **Usage** page shows shared providers and distinguishes known charges from estimates and missing pricing. Hover a segment or focus it with the keyboard to see its value. Usage from personal providers still counts toward budgets. Project activity counts toward the creator's budget, even when a member ran it. Budget enforcement uses reported or estimated model usage; it does not cap charges that happen outside Zentrale.
 
-## Short chats
+## Regular and private chats
 
-Short chats are private to their owner, without a Git project, VS Code, or a terminal. Persistent goals, subagent delegation, and slash commands such as `/side` are available only in projects. Attachment uploads are accepted on Zentrale itself (up to 30 files per message, 25 MiB each and 100 MiB total). Web lookup and reading text from attachments or shares do not boot a VM. The optional Humanizer uses the global setting.
+A regular chat belongs to one account and can attach multiple repositories with `/attach-repo`. Regular chats persist until expiry or deletion. Private conversations stay in memory and require a VPN. Use `/side` for a temporary follow-up alongside a regular chat. Attachment uploads are accepted on Zentrale itself (up to 30 files per message, 25 MiB each and 100 MiB total). Web lookup and reading text from attachments or shares do not boot a VM. The optional Humanizer uses the global setting.
 
-Short chat memory is enabled by default. Manage it under **Personal settings → Short chat memories**. For example, say “Remember that I prefer short answers with a summary first.” Short chats can save a brief excerpt of a preference you state or suggest a reusable lesson from work they verified. Accept a lesson in settings to make it available to later chats. You can also add, edit or delete entries yourself. The store holds up to 24 entries and 4 KiB of text. It is private to your account and stays separate from project agents and short-chat retention.
+Memory for regular chats is enabled by default. Manage it under **Personal settings → Chat → Memories**. For example, say “Remember that I prefer short answers with a summary first.” Regular chats can save a brief excerpt of a preference you state or suggest a reusable lesson from work they verified. Accept a lesson in settings to make it available to later chats. You can also add, edit or delete entries yourself. The store holds up to 24 entries and 4 KiB of text. It is private to your account and stays separate from project agents and short-chat retention.
 
-Enabled memories are sent as background context to the model selected for the short chat. Switching memory off keeps the entries available in settings and stops including them in future model requests. A deletion removes the entry from future recall. Existing chat transcripts may still contain the original message or the tool call that saved it.
+Enabled memories are sent as background context to the model selected for the regular chat. Switching memory off keeps the entries available in settings and stops including them in future model requests. A deletion removes the entry from future recall. Existing chat transcripts may still contain the original message or the tool call that saved it.
 
-In **Admin settings → Short chats**, administrators can add system instructions for all short chats and maintain a shared knowledge base. Upload PDF files with selectable text, UTF-8 Markdown, or UTF-8 text files up to 25 MiB each. Zentrale stores the originals and indexes their text. Short chats can look up relevant passages without booting a VM and cite PDF page numbers when available. Every signed-in user can use these references. Install `pdftotext` from Poppler for standalone deployments. The container image includes it.
+In **Admin settings → Chat**, administrators can add system instructions for all regular chats and maintain a shared knowledge base. Upload PDF files with selectable text, UTF-8 Markdown, or UTF-8 text files up to 25 MiB each. Zentrale stores the originals and indexes their text. Regular chats can look up relevant passages without booting a VM and cite PDF page numbers when available. Every signed-in user can use these references. Install `pdftotext` from Poppler for standalone deployments. The container image includes it.
 
-### Short chats by email
+### Chats by email
 
-Configure a dedicated mailbox in **Admin settings → Chat → Short chats by email**. The mailbox is disabled until an administrator enables it. Zentrale polls the selected folder about every 20 seconds and can pick up existing messages. It leaves the mailbox items in place and keeps a local receipt for each item it has processed or discarded.
+Configure a dedicated mailbox in **Admin settings → Chat → Chats by email**. The mailbox is disabled until an administrator enables it. Zentrale polls the selected folder about every 20 seconds and can pick up existing messages. It leaves the mailbox items in place and keeps a local receipt for each item it has processed or discarded.
 
 | Setting | Configuration |
 | --- | --- |
@@ -73,15 +75,15 @@ Zentrale requires `spf=pass` for `smtp.mailfrom` and `dkim=pass` for the signing
 
 Allow only exact sender domains whose mail systems enforce who can use each individual address. SPF and DKIM authenticate domains. By default, `alice@example.org` maps to the active Zentrale account `alice`, and the same local part in another allowed domain maps to that same account. Add `alice.work@example.org = alice` to override the mapping for a full address. Enable **Only allow explicitly mapped addresses** to disable the local-part fallback. Replies go to the authenticated `From` address.
 
-The chat appears in the account's private history. Incoming attachments and files delivered with the reply each have a 25 MiB combined limit. The SMTP relay can impose a lower limit. Uploaded files enter the chat as ordinary attachments. Delivered files that exceed the outgoing limit remain available in the chat. The reply is tied to the original turn. Steering that turn or responding to an interactive request from the web suppresses its email reply. Zentrale retries confirmed temporary SMTP failures. If the service restarts mid-send or loses the relay connection while awaiting acknowledgement, it records the outcome as uncertain and avoids sending a duplicate.
+Each accepted email starts a regular chat in the assigned account. Its transcript follows the same retention rules as other regular chats. Incoming attachments and files delivered with the reply each have a 25 MiB combined limit. The SMTP relay can impose a lower limit. Uploaded files enter the chat as ordinary attachments. Delivered files that exceed the outgoing limit remain available in the chat. The reply is tied to the original turn. Steering that turn or responding to an interactive request from the web suppresses its email reply. Zentrale retries confirmed temporary SMTP failures. If the service restarts mid-send or loses the relay connection while awaiting acknowledgement, it records the outcome as uncertain and avoids sending a duplicate.
 
-Use the pencil at the top of the sidebar to start a chat. The **Conversations** icon opens private chat history and pins; the **Projects** icon opens the project list, with conversations nested under each expandable project. Personal and admin settings remain in their own pop-up menus at the bottom. The first message supplies the chat title. Short chats use the same provider caching integration as projects, with a separate cache key for each conversation and a smaller system prompt. Cache hits still depend on the provider, the model, and how much context is reused.
+Open **New conversation** to start a regular chat. The first message supplies its title. Select **Private chat** to start a temporary conversation instead. Private chats have no saved history or pins. Each regular chat has its own provider cache key. Cache hits still depend on the provider, the model, and how much context is reused.
 
 Codex manages the context window. The transcript and uploaded attachments remain available in Zentrale.
 
 Admins can select [Parallel or Tinfoil for web search and page retrieval](integrations.md#web-search-and-page-retrieval) under **Admin settings → Chat**. A dedicated service handles both tools exclusively from the next turn.
 
-In the default **Automatic** mode, project chats and short chats prefer web tools offered by the configured provider endpoint. ChatGPT Codex uses `web.run`. The official OpenAI API uses Codex's native search and page opening. On the official OpenRouter endpoint, OpenRouter runs both `openrouter:web_search` and `openrouter:web_fetch` in the model request.
+In the default **Automatic** mode, chats prefer web tools offered by the configured provider endpoint. ChatGPT Codex uses `web.run`. The official OpenAI API uses Codex's native search and page opening. On the official OpenRouter endpoint, OpenRouter runs both `openrouter:web_search` and `openrouter:web_fetch` in the model request.
 
 OpenCode, LiteLLM and other custom Responses endpoints use Zentrale's public web tools by default. LiteLLM support depends on its proxy and upstream configuration. Command Code's own web tools belong to its client, and the current Codex integration requires a Responses-compatible model endpoint.
 
@@ -91,9 +93,9 @@ Start with unquoted keywords, including names. To distinguish namesakes, add a k
 
 Without a Brave key, a keyword search with one `site:` restriction can also surface relevant links from the site's public homepage. For an explicitly exact query, Yahoo can retry once with relaxed provider terms and filter the candidates against the requested phrase. A search uses at most one fallback and keeps its site restrictions. An empty result from a provider leaves the question open. Reading a result is a separate request.
 
-Under **Admin settings → Short chats**, choose how long chats and existing VM workspaces are kept. Unpinned chats are deleted after **45 days** by default, counting from creation or the most recent user message. A new user message restarts the full period. Pins prevent automatic deletion. When a pin is removed, the chat keeps whichever expires later: its existing deadline or half the configured period from unpinning. Deleting a chat removes its transcript, attachments, and temporary working files. Detached usage statistics are retained.
+Under **Admin settings → Chat**, choose how long chats and existing VM workspaces are kept. Unpinned chats are deleted after **45 days** by default, counting from creation or the most recent user message. A new user message restarts the full period. Pins prevent automatic deletion. When a pin is removed, the chat keeps whichever expires later: its existing deadline or half the configured period from unpinning. Deleting a chat removes its transcript, attachments, and temporary working files. Detached usage statistics are retained.
 
-Choose a local or global MicroVM target under **Admin settings → Short chats**.
+Choose a local or global MicroVM target under **Admin settings → Chat**.
 Codex starts the MicroVM when it first calls `run_code`. Text replies, web
 lookup and file-share tools run on Zentrale. Commands can access the VM network and run in an isolated
 workspace for the chat. The working directory persists across calls, and
@@ -110,19 +112,25 @@ For temporary conversations, see [private chat setup and limits](vpn-and-private
 
 ## File shares
 
-Administrators can configure read-only SMB, SFTP, and WebDAV shares for short chats. Endpoints take the form `smb://host/share`, `sftp://host:22`, or `https://host/dav`; SFTP configuration also requires the expected SHA-256 host key fingerprint. Prefer HTTPS for WebDAV; HTTP sends credentials and data without transport encryption. Use a dedicated service account with the smallest useful permissions.
+Under **Settings → Administration → Access → File shares**, add the HTTPS address of a [DomainShare](https://github.com/stuck-lehnert/domainshare/blob/master/docs/agent-api.md) instance and an agent token for the intended AD accounts. Choose all users, an allowlist, or an exclusion list. Select an eligible account and use **Test connection** to list its visible sources with the current draft. Zero sources is a successful test. Enter the token again when changing the address. Zentrale stores it encrypted.
 
-Under **Admin settings → File shares**, choose **All users** or **Selected users** for each share. Existing shares remain available to all users until restricted. **Check connection** lists the root using the current draft without saving it. For shares with a per-user view, select an eligible account to test. A successful check with no visible entries is different from a connection or permissions error; the check does not verify the contents of individual files or the search index.
+The Zentrale account name must be the corresponding AD `sAMAccountName`. Use the integration where administrators or your identity provider control that mapping. Zentrale checks access for the current chat owner on each request and DomainShare applies that account's AD permissions.
 
-Use `users/{username}` as the root to give each user their own view. The placeholder must be an entire path segment and uses the Zentrale username, not the service account. A fixed root gives authorized chat users the same view. WebDAV servers must enforce their own filesystem containment and must not expose symlinks across user roots. Zentrale lists directories and reads UTF-8 text on the server without starting a VM or giving the model the share credentials. Shares are not available in projects.
+Regular chats can browse folders, search by filename or indexed text, read UTF-8 excerpts, and attach original files up to 256 MiB. For example, ask the agent to find the travel policy in the Team Documents share and attach the original. These tools run without a VM and use the chat's network setting. A VPN or Tor chat needs a route to the DomainShare instance through that network. Shares are unavailable in private chats. Revoking access affects future requests. Copies already in the chat follow the chat's retention.
 
-For [DomainShare](https://github.com/stuck-lehnert/domainshare/blob/master/docs/agent-api.md), choose **DomainShare** in the same settings, enter the instance's HTTPS address and an agent token issued for the intended AD accounts. The Zentrale account name must be the corresponding AD `sAMAccountName`; use this connector only when administrators or your identity provider control and verify that mapping. Leave root and service username unset. Zentrale sends the chat owner's account name on each request and DomainShare enforces the current AD permissions. Directory browsing, UTF-8 file reads, and DomainShare's filename/full-text search with indexed text reads all run without a VM. The token is encrypted at rest, not returned to the UI or agent, and must be re-entered when changing the endpoint.
+## Sharing conversations and managing older workspaces
 
-Short chats use file shares when the current request calls for a particular internal source or the user requests share access. For example, ask: “Search the Team Documents share for the travel policy and summarize it.” The model can discover the shares available to the chat owner by name. `share_download` imports an original file up to 16 MiB as a chat attachment without starting a VM. A later `run_code` call can pass that attachment ID to process the file in the MicroVM. Zentrale checks access on each list, search, read, and download. For DomainShare, both the Zentrale grant and the DomainShare token/AD permissions must allow access. Removing a grant does not remove copies already included in chat history.
+Open a conversation in an existing shared workspace and use `/share` or
+**Share conversation**. **Read only** shares just that transcript. Select
+**Read all related chats** to include the other current conversations.
+**Edit all related chats** also permits commands in the shared directory and
+extends to new chats on that disk while every chat grants this person edit access.
+You can revoke one chat or all related chats. Once access to any chat is lost,
+the shared terminal and editor are unavailable to that person. Invitations
+on empty workspaces expire during migration. Private sessions and personal
+standalone chats cannot be shared through this dialog.
 
-## Projects and archives
-
-Users need permission to create projects, or membership granted by the owner to use an existing project. Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
+Repository selection uses the current user's Git connections. A project's Git and Hugging Face access remains tied to its creator. Setting an emoji makes a project easier to spot in the sidebar; drag the handle to change the active projects' order.
 
 Use managed workspaces and built-in MicroVM targets for projects owned by additional accounts or shared with members. Legacy host and bubblewrap modes do not isolate users from the host filesystem. Such projects remain viewable, but remote execution does not fall back to those modes.
 

@@ -43,26 +43,6 @@ class MicroVMRunnerTests(unittest.TestCase):
             self.assertTrue(runner.offloaded_disk(scope).is_relative_to(root))
             self.assertFalse(any(self.cache.iterdir()))
 
-    def test_pool_runner_and_children_keep_lower_priority(self):
-        inherited = os.getpriority(os.PRIO_PROCESS, 0)
-        for pool, initial in ((False, inherited), (True, inherited), (True, max(inherited, 15))):
-            with self.subTest(pool=pool, initial=initial):
-                child = os.fork()
-                if child == 0:
-                    try:
-                        os.setpriority(os.PRIO_PROCESS, 0, initial)
-                        with (patch.object(runner.sys, "argv", ["runner", "ensure", json.dumps({"pool": pool})]),
-                              patch.object(runner, "resolve_gpu_configuration"),
-                              patch.object(runner, "prerequisites"), patch.object(runner.sys, "stdout", io.StringIO())):
-                            self.assertEqual(runner.main(), 0)
-                        expected = max(initial, 10) if pool else initial
-                        self.assertEqual(os.getpriority(os.PRIO_PROCESS, 0), expected)
-                        self.assertEqual(int(subprocess.check_output(["nice"])), expected)
-                        os._exit(0)
-                    except BaseException:
-                        os._exit(1)
-                self.assertEqual(os.waitpid(child, 0)[1], 0)
-
     def test_pool_cpu_limit_uses_stricter_host_or_site_limit(self):
         pool = {"pool": True, "vmCpuMinutes": 90}
         with patch.object(runner.resource, "getrlimit", return_value=(3600, 7200)):
@@ -218,7 +198,11 @@ class MicroVMRunnerTests(unittest.TestCase):
             "memoryMode": "hotplug",
             "memoryMiB": 16384,
             "memorySocket": "/tmp/qmp.sock",
-            "editorPort": 12345,
+            "chatImage": True,
+            "network": True,
+            "gateway": {"mode": "vpn"},
+            "gatewayProxy": "/dev/shm/zentrale-test.sock",
+            "gatewayRelay": "/opt/zentrale/worker/microvm/network.py",
         }
         with (
             patch.object(runner, "qemu_binary", return_value="/usr/bin/qemu-system-x86_64"),
@@ -689,7 +673,7 @@ class MicroVMRunnerTests(unittest.TestCase):
         (control / "requests").mkdir(parents=True)
         configuration = {"runnerHash": "fixture"}
         cpus = runner.available_vcpus()
-        (control / "version").write_text(runner.session_identity(configuration, {}, cpus))
+        (control / "version").write_text(runner.session_identity(configuration, cpus))
         (control / "supervisor.pid").write_text(json.dumps(runner.process_reference()))
         (control / "ready.json").write_text("{}")
         (control / "request.json").write_text(json.dumps({}))
@@ -770,7 +754,7 @@ class MicroVMRunnerTests(unittest.TestCase):
 
     def test_cpu_affinity_change_applies_after_running_jobs_finish(self):
         scope, control, configuration = self.cached_session()
-        (control / "version").write_text(runner.session_identity(configuration, {}, 2))
+        (control / "version").write_text(runner.session_identity(configuration, 2))
 
         class RestartRequested(Exception):
             pass
@@ -802,8 +786,6 @@ class MicroVMRunnerTests(unittest.TestCase):
                 scope, configuration, None, {"startupProgress": True}), control)
         fork.assert_not_called()
         self.assertEqual(output.getvalue(), "")
-        self.assertEqual(runner.session_identity(configuration, {}, 2),
-                         runner.session_identity(configuration, {"startupProgress": True}, 2))
 
     def test_boot_phase_is_emitted_only_after_new_supervisor_is_forked(self):
         for observe in (False, True):
@@ -910,65 +892,18 @@ class MicroVMRunnerTests(unittest.TestCase):
             with self.subTest(forged=forged), self.assertRaises(RuntimeError):
                 runner.scope_directory(self.cache, dict(execution, agentId=forged))
 
-    def test_run_accepts_the_request_staged_for_a_shared_project(self):
+    def test_stage_writes_the_command_to_its_invocation(self):
         execution = {
-            "agentId": "project-example",
-            "projectId": "example",
-            "installationId": "a" * 32,
+            "agentId": "a" * 64,
+            "projectId": "chat",
             "workspace": str(self.root / "work"),
             "temporaryDirectory": str(self.root / "temporary"),
             "command": "printf done",
         }
-        for agent, namespace in (("project-example", "projects"), ("legacy", "agents")):
-            with self.subTest(namespace=namespace):
-                execution["agentId"] = agent
-                scope = runner.scope_directory(self.cache, execution)
-                self.assertEqual(scope.parent, self.cache / namespace)
-                with patch.object(runner, "ensure_session", return_value=scope / "session"):
-                    invocation = runner.stage(self.cache, execution, {}, None)
-                self.assertEqual((invocation / "command.sh").read_text(), execution["command"])
-                with (
-                    patch.object(runner.sys, "argv", ["runner", "run", "{}", str(invocation)]),
-                    patch.object(runner, "guard_parent"),
-                    patch.object(runner, "runtime_caches", return_value=(self.cache,)),
-                    patch.object(runner, "run_invocation", return_value=0) as run,
-                ):
-                    self.assertEqual(runner.main(), 0)
-                run.assert_called_once_with(invocation)
-
-    def test_run_rejects_redirected_and_unstaged_project_requests(self):
-        requests = self.cache / "projects" / ("a" * 64) / "session" / "requests"
-        requests.mkdir(parents=True)
-        target = self.root / "outside"
-        target.mkdir()
-        link = requests / ("b" * 32)
-        link.symlink_to(target, target_is_directory=True)
-        missing = requests / ("c" * 32)
-        invalid = (
-            self.cache / "projects" / ("a" * 64) / "other" / "requests" / ("d" * 32),
-            self.cache / "projects" / "not-a-scope" / "session" / "requests" / ("d" * 32),
-            self.root / "requests" / ("d" * 32),
-            link,
-        )
-        with (
-            patch.object(runner, "guard_parent"),
-            patch.object(runner, "runtime_caches", return_value=(self.cache,)),
-            patch.object(runner, "run_invocation") as run,
-        ):
-            for path in invalid:
-                with (
-                    self.subTest(path=path),
-                    patch.object(runner.sys, "argv", ["runner", "run", "{}", str(path)]),
-                    self.assertRaisesRegex(RuntimeError, "invalid MicroVM invocation path"),
-                ):
-                    runner.main()
-            with (
-                patch.object(runner.sys, "argv", ["runner", "run", "{}", str(missing)]),
-                self.assertRaises(runner.InvocationInterrupted),
-            ):
-                runner.main()
-        self.assertFalse(missing.exists())
-        run.assert_not_called()
+        scope = runner.scope_directory(self.cache, execution)
+        with patch.object(runner, "ensure_session", return_value=scope / "session"):
+            invocation = runner.stage(self.cache, execution, {}, None)
+        self.assertEqual((invocation / "command.sh").read_text(), execution["command"])
 
 
 if __name__ == "__main__":

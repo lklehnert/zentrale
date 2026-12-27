@@ -8,7 +8,7 @@ eines Modells mit anderen Zugangsdaten.
 
 ## Was ist `codex-auto-review`?
 
-- [`model-provider/src/provider.rs`, Zeilen 94–98](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/model-provider/src/provider.rs#L94-L98)
+- [`model-provider/src/provider.rs`, Zeilen 94-98](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/model-provider/src/provider.rs#L94-L98)
   benennt es ausdrücklich als bevorzugtes Modell für **automatische
   Ausführungsfreigaben**, nicht als allgemeinen Code-Reviewer. Derselbe Code
   unterscheidet einen anderen bevorzugten Modellnamen für API-Key-Zugänge.
@@ -39,17 +39,17 @@ Approver-Modelle bleiben auswählbar, die bestehende Auswahl wird nicht ersetzt.
 
 Der geprüfte Codex-Stand verwendet dafür einen normalen Reviewer-Turn mit
 Modell-ID, Denkintensität und finalem Ausgabeschema:
-[`core/src/guardian/review_session.rs`, 579–605](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/core/src/guardian/review_session.rs#L579-L605).
+[`core/src/guardian/review_session.rs`, 579-605](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/core/src/guardian/review_session.rs#L579-L605).
 Das Schema wird im Responses-Format `text.format` mit `type: json_schema`
 übertragen, siehe
-[`codex-api/src/common.rs`, 199–225 und 405–423](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/codex-api/src/common.rs#L199-L225).
+[`codex-api/src/common.rs`, 199-225 und 405-423](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/codex-api/src/common.rs#L199-L225).
 Es gibt in diesen geprüften Pfaden keinen separaten Auto-Review-HTTP-Endpunkt.
 Zentrale verwendet entsprechend den vorhandenen Account-Responses-Transport,
 OAuth-/Account-Header, Streaming und den persistenten Familien-Cache-Key.
 
 Codex' eigener Guardian-Ausgabevertrag (`outcome`, Risiko, Autorisierung,
 Begründung) ist unter
-[`assessment.rs`, 72–113](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/ext/guardian-reviewer/src/assessment.rs#L72-L113)
+[`assessment.rs`, 72-113](https://github.com/openai/codex/blob/e58bf8f5233b51e7cd1679d947e3028c1ed91b06/codex-rs/ext/guardian-reviewer/src/assessment.rs#L72-L113)
 definiert. Zentrale fordert stattdessen sein unverändertes unabhängiges
 Freigabeschema `allowed/reason/blanket` als strukturiertes finales Ergebnis an.
 Ein fremdes `outcome: allow` oder ein niedriger Risikowert wird **nicht** in eine
@@ -436,7 +436,7 @@ nach echten Modellrequests und belegt keine entsprechende prozentuale Ersparnis
 an Tokens oder Abo-Kontingent.
 
 Die Werkzeughilfe nennt außerdem jetzt die bestehenden Notizgrenzen bereits
-vor dem Speicherversuch: zehn Notizen, Titel mit 1–30 und Inhalt mit höchstens
+vor dem Speicherversuch: zehn Notizen, Titel mit 1-30 und Inhalt mit höchstens
 350 Unicode-Codepoints. Das adressiert die im Verlauf beobachteten Größenfehler,
 ohne Inhalte automatisch abzuschneiden. Auf Nutzerwunsch wurde die bisherige
 Systemanweisung zum Ignorieren von `AGENTS.md` und `AGENTS.override.md` entfernt.
@@ -498,7 +498,7 @@ kostenpflichtige Cache-Vorwärmung und keine erzwungene längere Cache-Laufzeit.
 ### Gebündelte Inspektionen und wiederholte Ergebnisse
 
 Der Approver kann unabhängige Inspektionen in einer Modellantwort oder über
-`inspect` mit `action=batch` anfordern. Ein Batch enthält 1–8 einzeln bezeichnete
+`inspect` mit `action=batch` anfordern. Ein Batch enthält 1-8 einzeln bezeichnete
 Leseaktionen, führt höchstens zwei gleichzeitig aus und bewahrt Ergebnispositionen
 und Einzelfehler. Der gesamte Batch wird vor dem Start auf zulässige Aktionen
 geprüft. Befehle, rekursive Batches, Notizänderungen und Kontextmutationen sind
@@ -510,7 +510,7 @@ sind Eigentümer, Werkzeugname und der Hash des vollständigen Inhalts. Referenz
 gelten nur innerhalb des aktuellen Fensters. Das erste Ergebnis bleibt regulär
 sichtbar; die aktuelle Originalantwort ist über `tool_output` nachladbar.
 Ausführungen, Aufruf-IDs und gespeicherte Inhalte ändern sich dadurch nicht.
-Ergebnisse mit erkennbaren Fehlern – einschließlich Fehlern in Inspektionsbatches –
+Ergebnisse mit erkennbaren Fehlern, einschließlich Fehlern in Inspektionsbatches -
 sowie explizite Nachleseaufrufe werden nicht so ersetzt.
 
 ### Wiederholte lokale Fehler und WebSockets

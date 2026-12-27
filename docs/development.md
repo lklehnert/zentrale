@@ -1,6 +1,6 @@
 # Development
 
-[← Documentation](README.md)
+> This guide describes the [reference release](https://github.com/lklehnert/zentrale/tree/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c). For this checkout use the [Rust guide](rust.md).
 
 ## Local workflow
 
@@ -19,9 +19,10 @@ cd frontend
 npm run dev
 ```
 
-Vite proxies GraphQL, events, and editor routes to the backend. `make generate`
-regenerates the frontend schema and TypeScript types from Go. Edit the source
-types rather than generated files.
+Vite proxies GraphQL and events to the backend. `make generate`
+regenerates the classic client's TypeScript types directly from the backend.
+Only the type declarations are checked in. To inspect the raw GraphQL schema
+run `go run -C backend ./cmd/schema` after building the native engine.
 
 ## Encrypted inference SDKs
 
@@ -60,8 +61,7 @@ No provider credentials are needed for the tests.
 | `backend/providers`  | Direct provider checks, Humanizer inference, and usage    |
 | `backend/datastore`  | SQLite resources, key ownership, and current schema       |
 | `backend/gitforge`   | Git accounts and repository bindings                      |
-| `backend/webapi`     | Authenticated API, events, and editor routes              |
-| `backend/vscode`     | Pinned browser workbench distribution                     |
+| `backend/webapi`     | Authenticated API and events              |
 | `frontend/src`       | React interface and generated API types                   |
 | `frontend/tests`     | Browser workflows and isolated UI fixtures                |
 
@@ -77,7 +77,7 @@ see [database operation and concurrency](database-latency.md).
 
 ## Execution environment
 
-Managed Fedora commands, VS Code and terminals use `/home/zentrale/project`
+Managed Fedora commands and terminals use `/home/zentrale/project`
 and the project's shared `/tmp/zentrale` scratch directory on that host. Runtime
 context reports this execution view; persisted project/cleanup records describe
 host-backed storage. `remote.PathsForExecution` selects paths from the actual
@@ -91,8 +91,7 @@ process working directory and `TMPDIR`. Git inventories store project-relative
 paths, and existing storage coordinates are validated against the configured
 project root before use. Checkout data and Fedora disks are retained. Old host
 path mount aliases, receipt-less clone compatibility and worker-owned scratch
-fallbacks are not supported. Shared Fedora provisioning owns baseline packages;
-starting VS Code must not install a separate environment.
+fallbacks are not supported. Shared Fedora provisioning owns baseline packages.
 
 ## Shared application flows
 
@@ -185,7 +184,7 @@ New opaque resource IDs use 96 cryptographically random bits encoded as 17
 URL-safe characters (including a letter prefix for VM scope compatibility),
 shared by the Go domain generator and frontend helper.
 Saved IDs are never rewritten or truncated: older long IDs remain valid. These
-references are not credentials; session tokens, editor secrets, CSP nonces and
+references are not credentials; session tokens, CSP nonces and
 integrity/ownership fingerprints retain their separate generators and lengths.
 
 ## Context and usage
@@ -210,11 +209,11 @@ usage accounting.
 ## Checks
 
 ```sh
-make test         # Go, Python tool/runner tests, TypeScript
+make test         # Rust, Go, Python tool/runner tests, TypeScript
 make check        # go vet and frontend formatting
 make race         # Go race detector
 make e2e          # Chromium browser workflows
-make build        # Production frontend and Go binary
+make build        # Web frontends and server with the Rust engine
 ```
 
 Local SSH tests need Python 3. Fish-specific tests run when available. Before the
@@ -284,101 +283,14 @@ test directories, and read each test's setup before running it:
 - [Managed VM and GPUs](../backend/remote/microvm_live_test.go):
   `ZENTRALE_MICROVM_TEST_SNAPSHOT` and `ZENTRALE_MICROVM_TEST_MACHINE`.
   Optional storage and quota variables exercise extra mounts.
-- [Browser editor over SSH](../backend/webapi/editor_live_test.go): matching
-  extracted releases via `ZENTRALE_VSCODE_SMOKE_WEB` and
-  `ZENTRALE_VSCODE_SMOKE_SERVER`.
-- [Browser editor inside a VM](../backend/webapi/editor_microvm_live_test.go):
-  a separate `ZENTRALE_VSCODE_MICROVM_TEST_SNAPSHOT`, a test machine, and the
-  matching browser release.
 
-Release artifacts are described by the runtime and editor `release.json` files.
+The runtime `release.json` describes release artifacts.
 Alpine APKs resolve through a cached, signature-verified repository index. The
 release file pins the repository and signing key.
-GPU passthrough additionally requires [host preparation](sandbox-and-editor.md#gpu-passthrough);
+GPU passthrough additionally requires [host preparation](vm-hosts.md#gpu-passthrough);
 CPU VM tests do not demonstrate working physical GPU passthrough.
 
-### Codex App Server
+### Agent runtime
 
-The [worker](../backend/cmd/codex-worker/main.go) runs the pinned Codex
-App Server in the same container as the backend. The [launcher](../deploy/wireguard/runtime.py)
-creates private PID, mount and network namespaces and a minimal chroot with
-static binaries, private procfs and a tmpfs `/tmp`. Only Codex state and the
-private IPC directory are shared with the backend. The worker has no provider
-credentials, KVM group, share socket or access to the application database. It checks for a single loopback interface at startup
-and before accepting work. The server requires `ZENTRALE_CODEX_SOCKET`,
-a Unix socket under that directory. A missing worker or incompatible
-version stops the request. This includes history reads.
-
-The backend sends a typed launch request, then speaks the App Server's
-stdio protocol over the same Unix connection. The worker starts one
-loopback listener for a live session. It forwards bytes exclusively to
-the session's Unix socket in the backend. Model and MCP requests use
-separate random bearer tokens. Zentrale selects the configured provider,
-inserts its credentials and handles the outbound HTTP, WebSocket or
-verified SDK connection. The bridge rejects redirects and arbitrary paths.
-With ChatGPT web search enabled, Zentrale forwards the search commands
-to the same provider and strips the extra copy of chat history that Codex
-adds to standalone search requests. Queries themselves can contain user data.
-The worker creates temporary side-chat homes and removes them on exit.
-Analytics, feedback, telemetry exporters and plugin synchronization are
-disabled. The worker has no route to an external telemetry service.
-
-For projects the separate `codex exec-server --listen stdio` runs in the
-managed MicroVM. It receives executor protocol traffic over a private Unix
-relay. The guest has no provider credentials. Project commands can use the VM network with or without a Git source.
-Read-only side sessions keep their read-only mounts. Short chat commands
-share the guest network while retaining per-chat filesystem isolation. Tool calls, web search, SSH and external integrations
-are separate authorized data flows. Local Codex transcripts and the Zentrale
-database can contain chat content. Protect both in backups.
-
-The project chat's Codex reviewer model can use a separate model ID on the
-same provider connection. Zentrale writes `auto_review_model_override` in the
-selected model's catalog entry and Codex performs the assessment. When a chat
-model is newer than the bundle, Codex can use its native model fallback with
-`codex-auto-review` directly. For other reviewer overrides on unbundled models,
-short chats, and old reviewer selections on a different connection, Zentrale
-leaves reviewer selection to Codex.
-
-Build the `runtime` target to ship the App Server, `codex-code-mode-host` and
-the compressed guest executor together. On amd64 the worker and guest use the
-same archive. The worker unpacks its binaries into a private, read-only tmpfs
-at startup (roughly 335 MiB for the current amd64 release). All three use
-[`backend/codexproxy/version`](../backend/codexproxy/version). For a native
-backend, follow the [isolated worker setup](getting-started.md#build-and-run)
-and set `ZENTRALE_CODEX_GUEST_ASSET` to the compressed guest executable.
-
-The existing database retains chat IDs, transcripts, attachment bytes and
-access rules. On the first new turn, Zentrale seeds a Codex thread with a
-bounded window of the chat and stores the thread ID after a successful import.
-Back up the `.codex` directory alongside the SQLite file to retain native
-thread state. During startup Zentrale reattaches recoverable daemon jobs and
-resumes interrupted chats in their saved Codex threads. A private continuation
-receipt starts a new turn when there is no undelivered user message. Codex
-checks existing progress before continuing, and the transcript shows only
-the original conversation. Explicitly paused or stopped work stays paused.
-
-The Go relay and bundled binary installation have been checked in a disposable
-managed VM. CI runs the pinned App Server with synthetic Responses providers and exercises
-chat continuation, questions, and side conversations. The runtime uses
-Responses-compatible providers. MOAT needs a compatible endpoint. Short chats expose read-only file shares, uploaded
-files and curated references. Short chats run shell commands in an isolated
-MicroVM through the workspace MCP tool. Per-account inference limit enforcement
-still needs support in the Codex path.
-
-With the pinned Codex binary on `PATH`, run:
-
-```sh
-cd backend
-ZENTRALE_CODEX_INTEGRATION=1 go test ./codexproxy ./agent -run '^TestCodex'
-```
-
-Only Go tests and the `native_test_ssh` browser fixture build can run
-a local test worker when no socket is configured. The container CI job
-also runs [worker isolation tests](../.github/scripts/test-codex-worker.sh)
-using the actual isolated image. The tests use a loopback Responses fixture
-and a synthetic provider key. They
-exercise history import, restart, the human question round trip, the
-separate executor transport and Codex's native reviewer model selection.
-The disposable managed-VM smoke driver
-[`backend/remote/codex_pilot.py`](../backend/remote/codex_pilot.py) can check
-the same upstream App Server and executor binaries against a real VM.
+This checkout runs [Goose](rust.md#goose). For details about the previous
+worker see the [archived development guide](https://github.com/lklehnert/zentrale/blob/a6c75e731753cf23e9c98d5a0cbdf617ddfa966c/docs/development.md#codex-app-server).
