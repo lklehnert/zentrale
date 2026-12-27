@@ -78,7 +78,7 @@ COPY --from=keygen /ssh-keygen.LICENCE /usr/share/doc/openssh/LICENCE
 WORKDIR /app
 COPY --from=inference /usr/local/bin/node /usr/local/bin/node
 COPY --from=inference /opt/zentrale-inference/ /opt/zentrale-inference/
-COPY --from=engine /out/zentrale /usr/local/bin/zentrale
+COPY --from=engine /out/zentrale /opt/zentrale/worker/zentrale
 COPY --from=worker-build /out/share-dialer /opt/zentrale/direct/share-dialer
 COPY --from=keygen /goose /opt/zentrale/goose
 COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
@@ -89,7 +89,7 @@ COPY backend/remote/microvm/chat.py backend/remote/microvm/check_cuda.py \
      backend/remote/microvm/vfio.py backend/remote/microvm/streams.py \
      backend/remote/microvm/runner.py backend/remote/microvm/release.json \
      backend/remote/scripts/terminal.py /opt/zentrale/worker/microvm/
-RUN ln -s /usr/local/bin/zentrale /opt/zentrale/worker/zentrale
+RUN ln -s /opt/zentrale/worker/zentrale /usr/local/bin/zentrale
 COPY scripts/install-worker /usr/local/share/zentrale/install-worker
 COPY --from=keygen /goose.LICENSE /usr/share/doc/goose/LICENSE
 COPY --from=frontend /src/frontend/dist/ ./frontend/
