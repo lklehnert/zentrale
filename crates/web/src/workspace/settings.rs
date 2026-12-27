@@ -1,3 +1,4 @@
+pub(super) mod access;
 mod domainshare;
 mod overview;
 mod search;
@@ -75,6 +76,7 @@ impl Workspace {
 
     pub(super) fn appearance(&mut self) {
         self.menu = false;
+        self.settings_access = None;
         self.settings_view = None;
         self.settings_open = true;
     }
@@ -84,7 +86,10 @@ impl Workspace {
         width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui_kit::AnyElement {
+        if self.settings_access.is_some() {
+            return self.access_settings(width, cx).into_any_element();
+        }
         let compact = width < 620.;
         let admin = self.account["role"] == "admin";
         let page_heading = div()
@@ -96,6 +101,21 @@ impl Workspace {
             .icon(Glyph::User)
             .group(display_settings(cx))
             .group(setting_group(
+                tr("Zugriff"),
+                &[
+                    (tr("Maschinen und SSH-Schlüssel"), Glyph::Server, |w| {
+                        w.open_access(access::Section::Machines, true)
+                    }),
+                    (tr("Verbindungen"), Glyph::GitFork, Self::identity),
+                    (
+                        tr("Arbeitsverzeichnisse"),
+                        Glyph::Folder,
+                        Self::workspace_storage,
+                    ),
+                ],
+                cx,
+            ))
+            .group(setting_group(
                 tr("Modelle"),
                 &[
                     (tr("Meine Modellstandards"), Glyph::Layers, |_| {
@@ -103,24 +123,6 @@ impl Workspace {
                     }),
                     (tr("Meine Anbieter"), Glyph::Link, |_| providers::personal()),
                     (tr("Erinnerungen"), Glyph::BookOpen, |_| memory()),
-                ],
-                cx,
-            ))
-            .group(setting_group(
-                tr("Zugriff"),
-                &[
-                    (tr("Verbindungen"), Glyph::GitFork, Self::identity),
-                    (tr("Maschinen und Pools"), Glyph::Server, |w| {
-                        w.machines(true)
-                    }),
-                    (tr("SSH-Schlüssel"), Glyph::Key, |_| {
-                        keys::open(true, false)
-                    }),
-                    (
-                        tr("Arbeitsverzeichnisse"),
-                        Glyph::Folder,
-                        Self::workspace_storage,
-                    ),
                 ],
                 cx,
             ))
@@ -149,7 +151,7 @@ impl Workspace {
             px(180.)..px(280.)
         })
         .sidebar_style(div().when(compact, |d| d.hidden()).style())
-        .searchable(false)
+        .searchable(!compact)
         .with_group_variant(GroupBoxVariant::Outline)
         .page(personal)
         .when(admin, |settings| {
@@ -190,14 +192,11 @@ impl Workspace {
                             (tr("Globale Git-Anbieter"), Glyph::GitFork, |_| {
                                 git::providers(true)
                             }),
-                            (tr("Globale Maschinen"), Glyph::Server, |w| {
-                                w.machines(false)
+                            (tr("Maschinen und SSH-Schlüssel"), Glyph::Server, |w| {
+                                w.open_access(access::Section::Machines, false)
                             }),
                             (tr("Python-Pakete für MicroVMs"), Glyph::FileCode, |_| {
                                 vm_python()
-                            }),
-                            (tr("Globale SSH-Schlüssel"), Glyph::Key, |_| {
-                                keys::open(false, false)
                             }),
                             (tr("Dateifreigaben"), Glyph::Folder, |_| domainshare::open()),
                             ("VPN", Glyph::ShieldAlert, |_| vpn()),
@@ -263,6 +262,7 @@ impl Workspace {
                 )
             })
             .child(div().flex_1().min_h_0().child(settings))
+            .into_any_element()
     }
 }
 

@@ -12,6 +12,7 @@ mod identity;
 mod lifecycle;
 mod models;
 mod oidc;
+mod provider_login;
 mod routes;
 mod sdk;
 mod targets;
@@ -165,6 +166,7 @@ struct Service {
     key: Zeroizing<[u8; 32]>,
     auth: accounts::Limiter,
     oidc: Option<oidc::Provider>,
+    provider_logins: provider_login::Logins,
     root: PathBuf,
     origins: Origins,
     changed: watch::Sender<()>,
@@ -261,6 +263,14 @@ async fn api(
 ) -> Result<Response> {
     if !app.same_origin(&headers) {
         return Ok(Status::FORBIDDEN.into_response());
+    }
+    if req.query == "beginProviderLogin" {
+        return provider_login::begin(&app, &headers, &req.variables);
+    }
+    if req.query == "finishProviderLogin" {
+        return Ok(
+            Json(provider_login::finish(&app, &headers, &req.variables).await?).into_response(),
+        );
     }
     let token = accounts::cookie(&headers);
     if matches!(req.query.as_str(), "setup" | "login" | "logout") {
@@ -720,6 +730,7 @@ async fn serve() -> database::Result<()> {
         key,
         auth: Default::default(),
         oidc,
+        provider_logins: Default::default(),
         root,
         origins,
         changed: watch::channel(()).0,
@@ -733,6 +744,8 @@ async fn serve() -> database::Result<()> {
         .route("/events", get(events))
         .route("/auth/oidc/start", get(oidc::start))
         .route(oidc::CALLBACK, get(oidc::callback))
+        .route(provider_login::CALLBACK, get(provider_login::callback))
+        .route(provider_login::RETURN, get(provider_login::returned))
         .route(
             "/terminal/chat/{id}",
             get(vm_terminal::connect).post(vm_terminal::diagnose),

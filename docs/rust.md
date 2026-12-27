@@ -179,6 +179,13 @@ For a global connection, release the models you want users to select.
 Use **Custom endpoint** in the global settings to enter a Chat Completions
 address and model IDs manually.
 
+OpenRouter and Tinfoil also offer **Sign in with browser**. The provider
+issues an inference key after consent. Zentrale keeps it in its encrypted
+credential store and opens the model catalog after the browser returns.
+Both flows use the configured public origin and the
+`/auth/provider/callback` route. Tinfoil may replace an earlier authorization
+for the same account and origin when reconnecting.
+
 | Provider | Chat Completions address | Transport |
 | --- | --- | --- |
 | [Venice](https://docs.venice.ai/guides/features/e2ee-migration) | `https://api.venice.ai/api/v1/chat/completions` | HTTPS for regular models. Zentrale verifies gateway and GPU evidence, seals the entire request and requires a model-signed receipt for `e2ee-` models advertising `near-v4`. |

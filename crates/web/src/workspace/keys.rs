@@ -5,11 +5,10 @@ use forms::{append, element, rows, text};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{HtmlButtonElement, HtmlSelectElement};
 
-const LIST: &str = "sshKeys";
 pub(super) const TRUST: &str = "trustHostKey";
 pub(super) const GENERATE: &str = "generateSSHKey";
 
-fn describe(data: &Value, hosts: bool) -> Vec<Value> {
+pub(super) fn describe(data: &Value, hosts: bool) -> Vec<Value> {
     rows(data, if hosts { "trustedKeys" } else { "sshKeys" })
         .iter()
         .map(|key| describe_key(data, key, hosts))
@@ -103,70 +102,22 @@ fn describe_key(data: &Value, key: &Value, hosts: bool) -> Value {
                "badges":badges,"usage":usage,"actions":actions})
 }
 
-pub(super) fn open(personal: bool, hosts: bool) {
-    forms::load(LIST, json!({"personal":personal}), move |data| {
-        let title = if personal {
-            tr("Persönliche SSH-Schlüssel")
-        } else {
-            tr("Globale SSH-Schlüssel")
-        };
-        let items = describe(&data, hosts);
-        let mut form = Form::new(
-            title,
-            crate::appearance::variant("Weiter", "Next"),
-            "",
-            json!({}),
-        );
-        let mut options = if hosts {
-            form = form.secondary(
-                crate::appearance::variant("Eigene Schlüssel", "My keys"),
-                move || open(personal, false),
-            );
-            vec![(tr("Host-Schlüssel hinzufügen").to_string(), json!("trust"))]
-        } else {
-            form = form.secondary(tr("Vertrauenswürdige Hosts"), move || open(personal, true));
-            vec![
-                (tr("SSH-Schlüssel erzeugen").to_string(), json!("generate")),
-                (
-                    tr("ECDSA für ältere Server").to_string(),
-                    json!("compatibility"),
-                ),
-            ]
-        };
-        options.extend(items.into_iter().map(|k| {
-            (
-                format!("{}, {}", text(&k, "name"), text(&k, "fingerprint")),
-                k,
-            )
-        }));
-        form.choose(
-            crate::appearance::variant("Schlüssel", "Key"),
-            options,
-            move |key| {
-                if let Some(action) = key.as_str() {
-                    if action == "trust" {
-                        return edit(action, personal, &key);
-                    }
-                    return Form::new(
-                        title,
-                        tr("Erzeugen"),
-                        GENERATE,
-                        json!({"personal":personal,"compatibility":action=="compatibility"}),
-                    )
-                    .note(if action == "compatibility" {
-                        "ECDSA P-521"
-                    } else {
-                        "ML-DSA-44 + Ed25519"
-                    })
-                    .show(move |data| public(&data["generateSSHKey"], personal).save());
-                }
-                public(&key, personal).save();
-            },
-        );
+pub(super) fn generate(personal: bool, compatibility: bool) {
+    Form::new(
+        tr("SSH-Schlüssel erzeugen"),
+        tr("Erzeugen"),
+        GENERATE,
+        json!({"personal":personal,"compatibility":compatibility}),
+    )
+    .note(if compatibility {
+        "ECDSA P-521"
+    } else {
+        "ML-DSA-44 + Ed25519"
     })
+    .show(move |data| public(&data["generateSSHKey"], personal).save());
 }
 
-fn public(key: &Value, personal: bool) -> Form {
+pub(super) fn public(key: &Value, personal: bool) -> Form {
     let title = tr("Öffentlicher Schlüssel");
     let value = text(key, "publicKey");
     let mut form = Form::new(title, tr("Schließen"), "", json!({})).readonly(title, value);

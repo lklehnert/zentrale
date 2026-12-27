@@ -35,6 +35,8 @@ pub enum Event {
     Selected(String, Vec<File>),
     LoadOlder(u64),
     Page(u64, String, Result<Value, String>),
+    AccessLoaded(u64, Result<Value, String>),
+    AccessRefresh,
     Finished(Result<Value, String>),
     Uploaded(Result<Vec<Value>, String>),
     Delivery(crate::outbox::Update),
@@ -290,6 +292,10 @@ impl Browser {
         let hash = notify.clone();
         let change = Closure::<dyn Fn()>::new(move || hash(Event::Route));
         window().set_onhashchange(Some(change.into_js_value().unchecked_ref()));
+        let settings = notify.clone();
+        let refresh = Closure::<dyn Fn()>::new(move || settings(Event::AccessRefresh));
+        let _ = crate::forms::panel()
+            .add_event_listener_with_callback("close", refresh.into_js_value().unchecked_ref());
         let palette = notify.clone();
         let shortcut = Closure::<dyn Fn(KeyboardEvent)>::new(move |e: KeyboardEvent| {
             if (e.ctrl_key() || e.meta_key())

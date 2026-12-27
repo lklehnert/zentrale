@@ -1,6 +1,7 @@
 //! The same connection editor serves both account scopes.
 use super::*;
 use forms::{append, load, rows, text};
+mod login;
 
 fn row(root: &web_sys::Element, item: &Value, detail: &str, open: impl Fn() + 'static) {
     let card = append(root, "article", "");
@@ -125,6 +126,7 @@ fn connect(config: &Value) {
     if existing {
         args["preset"] = config["kind"].clone();
     }
+    let login = args.clone();
     let mut form = Form::new(
         if existing {
             text(config, "name")
@@ -152,6 +154,7 @@ fn connect(config: &Value) {
             &Value::Null,
         );
     }
+    login::button(&form, login, existing);
     let keep_key = config["hasKey"] == true;
     form = form.field(
         "key",

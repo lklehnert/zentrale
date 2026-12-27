@@ -1,96 +1,10 @@
-mod editor;
+pub(super) mod editor;
 use super::*;
 use actions::inspect;
-use editor::machine;
 use forms::{load, rows, text};
-use settings::pick;
-
-const TARGETS: &str = "machines";
 
 const PROBE: &str = "testMachine";
 const PROBE_POOL: &str = "testPool";
-
-impl Workspace {
-    pub(super) fn machines(&self, personal: bool) {
-        let owner = if personal {
-            text(&self.account, "id")
-        } else {
-            ""
-        }
-        .to_owned();
-        load(TARGETS, json!({"personal":personal}), move |data| {
-            let mut options = vec![
-                (tr("Maschine hinzufügen").into(), json!({"kind":"machine"})),
-                (tr("Pool hinzufügen").into(), json!({"kind":"pool"})),
-                (
-                    tr("SSH-Hostschlüssel verwalten").into(),
-                    json!({"kind":"trust"}),
-                ),
-            ];
-            for (list, kind, label) in [
-                ("machines", "machine", tr("Maschine")),
-                ("pools", "pool", "Pool"),
-            ] {
-                options.extend(rows(&data, list).iter().map(|v| {
-                    (
-                        format!("{label}, {}", text(v, "name")),
-                        json!({"kind":kind,"item":v}),
-                    )
-                }));
-            }
-            let title = if personal {
-                tr("Meine Maschinen und Pools")
-            } else {
-                tr("Globale Maschinen und Pools")
-            };
-            Form::new(title, tr("Weiter"), "", json!({})).choose(
-                "Ziel",
-                options,
-                move |mut entry| {
-                    let v = entry["item"].take();
-                    let kind = text(&entry, "kind").to_owned();
-                    if kind == "trust" {
-                        return keys::open(personal, true);
-                    }
-                    if v.is_null() {
-                        return if kind == "pool" {
-                            pool(&data, &owner, &json!({}))
-                        } else {
-                            machine(&data, &owner, json!({}))
-                        };
-                    }
-                    let key = rows(&data, "sshKeys")
-                        .iter()
-                        .find(|k| k["id"] == v["keyId"]);
-                    let mut form = Form::new(text(&v, "name"), tr("Weiter"), "", json!({}))
-                        .note(text(&v, "id"));
-                    if let Some(key) = key {
-                        form = form.note(text(key, "publicKey"))
-                    }
-                    let (owner, data) = (owner.clone(), data.clone());
-                    form.choose(
-                        tr("Aktion"),
-                        pick(&[
-                            (tr("Bearbeiten"), "edit"),
-                            (tr("Verbindung testen"), "test"),
-                            (tr("Löschen"), "delete"),
-                        ]),
-                        move |op| {
-                            let id = text(&v, "id");
-                            match op.as_str() {
-                                Some("delete") => remove(&kind, &v),
-                                Some("test") if kind == "pool" => probe_pool(id, owner.clone()),
-                                Some("test") => probe(id, owner.clone()),
-                                _ if kind == "pool" => pool(&data, &owner, &v),
-                                _ => machine(&data, &owner, v.clone()),
-                            }
-                        },
-                    )
-                },
-            );
-        })
-    }
-}
 
 pub(super) fn remove(kind: &str, v: &Value) {
     Form::new(
@@ -103,7 +17,7 @@ pub(super) fn remove(kind: &str, v: &Value) {
     .save()
 }
 
-fn pool(data: &Value, owner: &str, v: &Value) {
+pub(super) fn pool(data: &Value, owner: &str, v: &Value) {
     let options: Vec<_> = rows(data, "machines")
         .iter()
         .filter(|m| m["jumpHostOnly"] != true)
@@ -131,7 +45,7 @@ fn pool(data: &Value, owner: &str, v: &Value) {
     .save()
 }
 
-fn probe_pool(id: &str, owner: String) {
+pub(super) fn probe_pool(id: &str, owner: String) {
     load(PROBE_POOL, json!({"id":id}), move |data| {
         let options = rows(&data["testPool"], "machines").iter().map(|m| {
             let status = if m["connected"] == true
@@ -153,7 +67,7 @@ fn probe_pool(id: &str, owner: String) {
     })
 }
 
-fn probe(id: &str, owner: String) {
+pub(super) fn probe(id: &str, owner: String) {
     let id = id.to_owned();
     load(PROBE, json!({"id":id}), move |data| {
         result(id, owner, &data["testMachine"])

@@ -2682,6 +2682,38 @@ try {
       "Venice",
       "Chutes",
     ]);
+    await presets.selectOption({ label: "OpenRouter" });
+    await setup.getByRole("button", { name: "Im Browser anmelden" }).click();
+    const authorize = setup.getByRole("link", { name: "Anmeldung öffnen" });
+    await expect(authorize).toBeVisible();
+    const authUrl = new URL(await authorize.getAttribute("href"));
+    expect(authUrl.origin).toBe("https://openrouter.ai");
+    expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(authUrl.searchParams.get("code_challenge")).toMatch(
+      /^[a-zA-Z0-9_-]{43}$/,
+    );
+    const state = authUrl.searchParams.get("state");
+    const callback = new URL(authUrl.searchParams.get("callback_url"));
+    expect(callback.origin).toBe(baseURL);
+    callback.searchParams.set("state", state);
+    callback.searchParams.set("error", "access_denied");
+    // Neither the public state nor an unrelated browser can complete the login.
+    await fetch(callback, {
+      headers: { Cookie: `zentrale_provider_flow=${state}` },
+    });
+    expect(
+      (await api("finishProviderLogin", { id: state })).finishProviderLogin,
+    ).toBeNull();
+    await context.request.get(callback.href);
+    await expect(
+      setup.getByText("Die Anbieter-Anmeldung wurde abgebrochen."),
+    ).toBeVisible();
+    expect((await call("finishProviderLogin", { id: state })).status()).toBe(
+      400,
+    );
+    await setup.getByRole("button", { name: "Schließen", exact: true }).click();
+    await chooseCommand(setup, "Modellserver");
+    await addProvider.click();
     await presets.selectOption({ label: "RedPill" });
     await expect(url).toHaveCount(0);
     await expect(setup.locator('[name="model"]')).toHaveCount(0);

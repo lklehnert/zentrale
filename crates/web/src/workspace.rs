@@ -88,6 +88,8 @@ struct Workspace {
     history: history::Pager,
     settings_open: bool,
     settings_view: Option<Entity<gpui_kit::component::setting::SettingsState>>,
+    settings_access: Option<settings::access::Page>,
+    access_request: u64,
     home_model: Value,
     home_network: Network,
     home_target: Option<String>,
@@ -99,6 +101,9 @@ struct Workspace {
 impl Workspace {
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
+            Event::AccessLoaded(request, result) => self.load_access(request, result),
+            Event::AccessRefresh if self.settings_open => self.refresh_access(),
+            Event::AccessRefresh => {}
             Event::PrivatePlacement(target, network, choice) => {
                 self.open_private(&target, network, choice)
             }
@@ -156,6 +161,7 @@ impl Workspace {
                 self.menu = false;
                 self.actions_open = false;
                 self.settings_open = false;
+                self.settings_access = None;
                 self.history = history::Pager::default();
                 self.scroll = ScrollHandle::default();
                 self.watch();

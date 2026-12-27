@@ -5,7 +5,7 @@ use zentrale_engine::config;
 
 const SAVE: &str = "saveMachine";
 
-pub(super) fn machine(data: &Value, owner: &str, mut v: Value) {
+pub(in crate::workspace) fn machine(data: &Value, owner: &str, mut v: Value) {
     let new = v["id"].is_null();
     if new {
         let id = match receipt_id() {
