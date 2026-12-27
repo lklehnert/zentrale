@@ -2106,10 +2106,15 @@ try {
   };
   page.on("response", recordOlder);
   await page.goto(`/#/chats/${historyId}`);
-  await expect(draft).toBeVisible({ timeout: 30000 });
+  await expect(
+    page.getByRole("list", { name: "Unterhaltungsverlauf" }),
+  ).toContainText("Messwert aus Nachricht 224", { timeout: 30000 });
   expect(pageSizes).toEqual([]);
-  await page.mouse.click(700, 88);
   const details = page.locator("#chat-status");
+  await expect(async () => {
+    if (!(await details.isVisible())) await page.mouse.click(700, 88);
+    await expect(details).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15000 });
   await expect(details.getByText(goalObjective, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Schließen", exact: true }).click();
   await page.mouse.move(700, 410);
