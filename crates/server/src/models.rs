@@ -24,7 +24,7 @@ pub fn install(
         "SELECT coalesce(data->>'nativeEndpoint','') FROM model_catalog WHERE kind='provider' AND id=?",
         [provider_id],|r|r.get::<_,String>(0)).optional()?;
     if installed.as_deref() == Some("") {
-        if runner.model.is_empty() {
+        if runner.url.is_empty() {
             return Ok(());
         }
         return Err("an imported provider already uses the reserved ID".into());
@@ -75,8 +75,8 @@ fn publish_catalog(
     if let Some(page) = discovered {
         db.execute(sql::PUBLISH, params![e.provider, page])?;
     }
-    let models: Vec<_> = std::iter::once(&e.model)
-        .chain(&e.models)
+    let models: Vec<_> = e
+        .model_ids()
         .map(|id| json!({"id":id,"providerId":e.provider,"name":id,"reasoningLevels":levels(id)}))
         .collect();
     db.execute(
@@ -142,7 +142,7 @@ fn policy(db: &Connection) -> Result<Value> {
     let model = db
         .query_row(
             "SELECT data->>'defaultModel' FROM model_catalog WHERE kind='provider'
-        AND id='native' AND data->>'nativeEndpoint' IS NOT NULL",
+        AND id='native' AND data->>'nativeEndpoint' IS NOT NULL AND data->>'defaultModel'<>''",
             [],
             |r| r.get::<_, String>(0),
         )
@@ -272,7 +272,7 @@ pub fn start(db: &Connection, user: &str) -> Result<Value> {
         .find(|p| p["id"] == agent["providerId"])
         .map(|p| &p["kind"]);
     Ok(
-        json!({"connected":true,"model":agent["modelId"],"providerId":agent["providerId"],"providerKind":kind,"reasoningLevel":agent["reasoningLevel"]}),
+        json!({"connected":!text(&agent,"modelId").is_empty(),"model":agent["modelId"],"providerId":agent["providerId"],"providerKind":kind,"reasoningLevel":agent["reasoningLevel"]}),
     )
 }
 

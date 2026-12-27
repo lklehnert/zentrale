@@ -173,9 +173,11 @@ checks this with two models and two accounts.
 
 ### Additional inference providers
 
-In **Global providers**, add a connection with the provider's API key, its
-Chat Completions address and a default chat model ID. Refresh its catalog
-and release the models you want users to select.
+In **Global providers** or **My providers**, choose a supported provider
+and enter its API key. Zentrale loads the model catalog when you connect.
+For a global connection, release the models you want users to select.
+Use **Custom endpoint** in the global settings to enter a Chat Completions
+address and model IDs manually.
 
 | Provider | Chat Completions address | Transport |
 | --- | --- | --- |

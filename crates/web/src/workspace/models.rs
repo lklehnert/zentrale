@@ -377,7 +377,7 @@ fn picker(data: Value, target: Value, project: String) {
 
 mod browser;
 mod catalog;
-pub(super) use browser::browse;
+pub(super) use browser::{browse, discover};
 
 fn search(source: &Value, project: &str, target: Value) {
     catalog::open(vec![source.clone()], project, target)

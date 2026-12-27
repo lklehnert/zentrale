@@ -2046,6 +2046,137 @@ try {
     JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text).content
       .length,
   ).toBe(length);
+  const historyId = "history-overflow";
+  const goalObjective =
+    "Vergleiche fünf Messreihen mit der Referenz. Dokumentiere den Aufbau, die Ausgangswerte und alle Abweichungen. Prüfe, welche Ergebnisse sich wiederholen, und halte die Belege zusammen mit den noch offenen Fragen fest.";
+  const historyFixture = new DatabaseSync(file);
+  historyFixture.exec("BEGIN");
+  historyFixture
+    .prepare("INSERT INTO conversations(kind,id,data) VALUES ('agent',?,?)")
+    .run(
+      historyId,
+      JSON.stringify({
+        id: historyId,
+        role: "main",
+        chatOwnerId: "initial-admin",
+        name: "Langer Testverlauf",
+      }),
+    );
+  const seedMessage = historyFixture.prepare(
+    "INSERT INTO transcript(kind,id,parent_id,data) VALUES ('message',?,?,?)",
+  );
+  for (let n = 0; n < 225; n++) {
+    const message = `history-${String(n).padStart(3, "0")}`;
+    seedMessage.run(
+      message,
+      historyId,
+      JSON.stringify({
+        id: message,
+        agentId: historyId,
+        role: n >= 119 && n <= 130 ? "tool" : n % 2 ? "assistant" : "user",
+        content: `Messwert aus Nachricht ${n}`,
+      }),
+    );
+  }
+  historyFixture
+    .prepare(
+      "INSERT INTO work_queue(kind,id,parent_id,data) VALUES ('goal',?,?,?)",
+    )
+    .run(
+      "history-goal",
+      historyId,
+      JSON.stringify({
+        id: "history-goal",
+        objective: goalObjective,
+        status: "paused",
+      }),
+    );
+  historyFixture.exec("COMMIT");
+  historyFixture.close();
+  const olderRequest = (req) =>
+    req.method() === "POST" &&
+    req.url().endsWith("/api") &&
+    req.postDataJSON()?.query === "recentMessages" &&
+    req.postDataJSON().variables.id === historyId;
+  const pageSizes = [];
+  const recordOlder = async (res) => {
+    if (olderRequest(res.request())) {
+      pageSizes.push((await res.json()).messages.length);
+    }
+  };
+  page.on("response", recordOlder);
+  await page.goto(`/#/chats/${historyId}`);
+  await expect(draft).toBeVisible({ timeout: 30000 });
+  expect(pageSizes).toEqual([]);
+  await page.mouse.click(700, 88);
+  const details = page.locator("#chat-status");
+  await expect(details.getByText(goalObjective, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Schließen", exact: true }).click();
+  await page.mouse.move(700, 410);
+  await page.mouse.wheel(0, -25000);
+  await expect.poll(() => pageSizes, { timeout: 15000 }).toEqual([100]);
+  // The added page must stay above the viewport. It must not immediately
+  // trigger another page as if the reader had jumped back to the top.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  expect(pageSizes).toEqual([100]);
+  await page.mouse.wheel(0, -25000);
+  await expect.poll(() => pageSizes, { timeout: 15000 }).toEqual([100, 25]);
+  page.off("response", recordOlder);
+
+  // Aborting HTTP must not strand a write that finishes after the client
+  // disconnects. Hold the write lock until that exact request has aborted.
+  const interruptedInput = {
+    agentId: historyId,
+    id: "aborted-first-submit",
+    mode: "steer",
+    text: "Nachricht trotz Verbindungsabbruch",
+  };
+  const disconnectedRequest = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api") &&
+      req.method() === "POST" &&
+      req.postDataJSON()?.variables?.id === interruptedInput.id,
+  );
+  const writeLock = new DatabaseSync(file);
+  try {
+    writeLock.exec("BEGIN IMMEDIATE");
+    const outcome = page.evaluate(async (variables) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 300);
+      try {
+        await fetch("/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: "submitInput", variables }),
+          signal: controller.signal,
+        });
+        return "response";
+      } catch (error) {
+        return error.name;
+      } finally {
+        clearTimeout(timer);
+      }
+    }, interruptedInput);
+    await disconnectedRequest;
+    expect(await outcome).toBe("AbortError");
+    writeLock.exec("COMMIT");
+  } finally {
+    writeLock.close();
+  }
+  await expect
+    .poll(
+      async () =>
+        (await api("conversation", { id: historyId })).conversation.messages[0]
+          ?.role,
+      { timeout: 15000 },
+    )
+    .toBe("assistant");
+
   const source = "imported";
   const originalChat = await api("conversation", { id: source });
   expect(originalChat.conversation.imported).toBe(true);
@@ -2531,6 +2662,57 @@ try {
     await openHome(setup);
     const url = setup.locator('[name="url"]');
     await chooseCommand(setup, "Modellserver");
+    const addProvider = setup.getByRole("button", {
+      name: "Anbieter hinzufügen",
+    });
+    await addProvider.click();
+    const presets = setup.locator('select[name="preset"]');
+    await expect(presets.locator("option")).toHaveText([
+      "OpenAI",
+      "OpenRouter",
+      "RedPill",
+      "NEAR AI",
+      "Privatemode",
+      "Tinfoil",
+      "Venice",
+      "Chutes",
+    ]);
+    await presets.selectOption({ label: "RedPill" });
+    await expect(url).toHaveCount(0);
+    await expect(setup.locator('[name="model"]')).toHaveCount(0);
+    await setup.locator('[name="key"]').fill("preset-token");
+    const refresh = (request) =>
+      request.method() === "POST" &&
+      request.postDataJSON()?.query === "refreshModels";
+    await setup.route("**/api", (route) =>
+      refresh(route.request())
+        ? route.fulfill({ json: { refreshModels: true } })
+        : route.fallback(),
+    );
+    const requested = setup.waitForRequest(
+      (request) => request.url().endsWith("/api") && refresh(request),
+    );
+    await setup.getByRole("button", { name: "Verbinden", exact: true }).click();
+    expect((await requested).postDataJSON().variables.providerId).toBe(
+      "native",
+    );
+    await expect(
+      setup.getByRole("button", { name: "Modellfreigaben" }),
+    ).toBeVisible();
+    const preset = (await api("modelServer")).modelServer;
+    expect(preset).toMatchObject({
+      kind: "redpill",
+      url: "https://api.redpill.ai/v1/chat/completions",
+      model: "",
+      hasKey: true,
+    });
+    expect((await api("releasedModels")).choices).toEqual([]);
+    await api("saveModelServer", { ...preset, disconnect: true });
+    await setup.getByRole("button", { name: "Schließen", exact: true }).click();
+    await setup.unroute("**/api");
+    await chooseCommand(setup, "Modellserver");
+    await addProvider.click();
+    await setup.getByRole("button", { name: "Eigener Endpunkt" }).click();
     await expect(url).toBeVisible();
     await setup.setViewportSize({ width: 390, height: 460 });
     const form = setup.getByRole("dialog", { name: "Modellserver" });
@@ -2546,12 +2728,6 @@ try {
     ).toBeGreaterThan(0);
     expect(await save.boundingBox()).toEqual(before);
     await setup.setViewportSize({ width: 1207, height: 712 });
-    await expect(setup.locator("#model-server-addresses option")).toHaveText([
-      "Venice",
-      "Tinfoil",
-      "Chutes",
-      "NEAR AI",
-    ]);
     await url.fill(endpoint);
     await setup.locator('[name="model"]').fill("fixture");
     await setup.locator('[name="models"]').fill("gpt-5.3-fixture, other");
@@ -3246,6 +3422,9 @@ try {
     await chooseCommand(ownerPage, "Meine Anbieter");
     await ownerPage
       .getByRole("button", { name: "Anbieter hinzufügen" })
+      .click();
+    await ownerPage
+      .getByRole("button", { name: "Erweiterte Einstellungen" })
       .click();
     await ownerPage
       .locator('select[name="url"]')

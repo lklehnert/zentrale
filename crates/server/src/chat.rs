@@ -450,9 +450,16 @@ pub fn write(
                         }
                         _ => Error::Invalid("Ungültige Nachricht oder Anhänge."),
                     })?;
+            let recoverable = fresh
+                || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM work_queue WHERE kind='agent_input'
+                        AND id=?1 AND parent_id=?2 AND recoverable)",
+                    [get("id"), agent],
+                    |row| row.get::<_, bool>(0),
+                )?;
             tx.commit()?;
-            if fresh {
-                wake = Some((agent.into(), get("mode") == "steer"));
+            if recoverable {
+                wake = Some((agent.into(), fresh && get("mode") == "steer"));
             }
             json!({"id":get("id"),"agentId":source})
         }

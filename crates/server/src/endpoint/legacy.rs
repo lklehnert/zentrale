@@ -36,16 +36,17 @@ pub(super) fn activate(store: &mut Store) -> database::Result<()> {
             "SELECT model_id FROM released_models WHERE provider_id=? ORDER BY position LIMIT 1000",
         )?.query_map([&id], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let Some((model, others)) = released.split_first() else {
-            continue;
-        };
+        let (model, others) = released.split_first().map_or_else(
+            || (String::new(), Vec::new()),
+            |(model, others)| (model.clone(), others.to_vec()),
+        );
         let mut endpoint = Endpoint {
             provider: id.clone(),
             owner: None,
             name: text(&old, "name").into(),
             url: format!("{}/chat/completions", profile.endpoint),
-            model: model.clone(),
-            models: others.to_vec(),
+            model,
+            models: others,
             key: String::new(),
         };
         if let Value::String(key) = old["credential"].take() {

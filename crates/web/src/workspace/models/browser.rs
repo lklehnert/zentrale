@@ -12,8 +12,21 @@ const REFRESH: &str = "refreshModels";
 const TEST: &str = "testProvider";
 
 pub fn browse(provider: &Value) {
-    let host = Form::new(text(provider, "name"), tr("Schließen"), "", json!({})).preview("div");
+    let host = form(provider).preview("div");
     Catalog::mount(&host, provider);
+}
+
+pub fn discover(provider: &Value, personal: bool) {
+    let mut editor = form(provider);
+    if !personal {
+        editor = editor.secondary(tr("Modellfreigaben"), || releases::open(false));
+    }
+    let host = editor.preview("div");
+    Catalog::mount(&host, provider).run(None);
+}
+
+fn form(provider: &Value) -> Form {
+    Form::new(text(provider, "name"), tr("Schließen"), "", json!({}))
 }
 
 struct Catalog {

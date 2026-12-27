@@ -154,7 +154,7 @@ fn refuse_unmapped_tables_and_missing_credentials_before_publication() {
 }
 
 #[test]
-fn first_start_activates_released_legacy_api_connections() {
+fn first_start_activates_legacy_api_connections_without_releasing_models() {
     let trial = Trial::new();
     let db = trial.source();
     db.execute_batch(
@@ -162,6 +162,9 @@ fn first_start_activates_released_legacy_api_connections() {
          ('provider','released',json_object('id','released','name','Fixture','kind','redpill',
              'authMode','api','catalogStatus','ready','baseUrl','https://api.redpill.ai/v1',
              'connected',json('false'),'credential','fixture-key')),
+         ('provider','unreleased',json_object('id','unreleased','name','Catalog only','kind','tinfoil',
+             'authMode','api','catalogStatus','ready','baseUrl','https://inference.tinfoil.sh/v1',
+             'credential','another-fixture-key')),
          ('provider','revoked',json_object('id','revoked','name','Disabled','kind','openrouter',
              'authMode','browser','catalogStatus','disconnected','baseUrl','https://openrouter.ai/api/v1',
              'credential','revoked-key'));
@@ -184,26 +187,30 @@ fn first_start_activates_released_legacy_api_connections() {
         .spawn()
         .unwrap();
     let copied = Connection::open(trial.0.join("new.sqlite")).unwrap();
-    let read = || -> rusqlite::Result<(i64, bool, bool)> {
+    let read = || -> rusqlite::Result<(i64, bool, bool, bool)> {
         copied.query_row(
             "SELECT (SELECT count(*) FROM credential_records WHERE name GLOB 'native/additional/*'),
                     EXISTS(SELECT 1 FROM model_catalog WHERE id='released'
                        AND data->>'nativeEndpoint' IS NOT NULL AND data->>'credential' IS NULL),
                     EXISTS(SELECT 1 FROM model_catalog WHERE id='revoked'
-                       AND data->>'nativeEndpoint' IS NULL)",
+                       AND data->>'nativeEndpoint' IS NULL),
+                    EXISTS(SELECT 1 FROM model_catalog WHERE id='unreleased'
+                       AND data->>'nativeEndpoint' IS NOT NULL AND data->>'credential' IS NULL
+                       AND NOT EXISTS(SELECT 1 FROM released_models WHERE provider_id='unreleased')
+                       AND NOT EXISTS(SELECT 1 FROM discovered_models WHERE provider_id='unreleased' AND model_id=''))",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
     };
     for _ in 0..100 {
-        if matches!(read(), Ok((1, true, true))) || child.try_wait().unwrap().is_some() {
+        if matches!(read(), Ok((2, true, true, true))) || child.try_wait().unwrap().is_some() {
             break;
         }
         thread::sleep(Duration::from_millis(20));
     }
     let _ = child.kill();
     child.wait().unwrap();
-    assert_eq!(read().unwrap(), (1, true, true));
+    assert_eq!(read().unwrap(), (2, true, true, true));
 }
 
 #[test]

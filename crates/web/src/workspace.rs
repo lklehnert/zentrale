@@ -20,6 +20,7 @@ mod export;
 mod files;
 mod git;
 mod goals;
+mod history;
 mod keys;
 mod machines;
 mod menu;
@@ -84,7 +85,7 @@ struct Workspace {
     generation: u64,
     menu: bool,
     actions_open: bool,
-    loading_page: bool,
+    history: history::Pager,
     settings_open: bool,
     settings_view: Option<Entity<gpui_kit::component::setting::SettingsState>>,
     home_model: Value,
@@ -155,12 +156,13 @@ impl Workspace {
                 self.menu = false;
                 self.actions_open = false;
                 self.settings_open = false;
-                self.loading_page = false;
+                self.history = history::Pager::default();
                 self.scroll = ScrollHandle::default();
                 self.watch();
             }
             Event::Connected => {
                 self.offline = false;
+                self.history.failed = false;
                 self.web.connected();
                 self.outbox.flush();
                 self.web.send(
@@ -276,15 +278,20 @@ impl Workspace {
                     self.scroll.scroll_to_bottom();
                 }
             }
+            Event::LoadOlder(generation) if generation == self.generation => self.older(),
+            Event::LoadOlder(_) => {}
             Event::Page(generation, before, result) => {
                 if generation != self.generation {
                     return Ok(());
                 }
-                self.loading_page = false;
+                self.history.loading = false;
+                self.history.failed = result.is_err();
                 let page: Conversation = serde_json::from_value(result?)?;
-                let count = page.messages.len();
-                if self.chat.append_page(&before, page.messages) && count > 0 {
-                    self.scroll.scroll_to_top_of_item(count.saturating_sub(1));
+                let added = !page.messages.is_empty();
+                if self.chat.append_page(&before, page.messages) && added {
+                    if self.private.is_none() {
+                        self.history.preserve(before);
+                    }
                     self.refresh_status();
                 }
             }
@@ -496,11 +503,14 @@ impl Workspace {
     }
 
     fn older(&mut self) {
-        if !self.loading_page
+        if !self.history.loading
+            && !self.history.failed
+            && !self.offline
+            && self.private.is_none()
             && self.chat.more
             && let (Some(agent), Some(oldest)) = (&self.chat.agent, self.chat.messages.last())
         {
-            self.loading_page = true;
+            self.history.loading = true;
             self.web.older(self.generation, &agent.id, &oldest.id);
         }
     }
@@ -878,26 +888,38 @@ impl Render for Workspace {
             area = area.child(alert.banner());
         }
         if let Some(goal) = &chat.goal {
-            area = area.child(
-                control("goal", cx, |this| this.status())
-                    .ghost()
-                    .w_full()
-                    .justify_start()
-                    .px_5()
-                    .accessibility_label(tr("Ziel"))
-                    .bg(color(TINT))
-                    .text_sm()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(format!(
-                        "{}, {}   {}",
-                        tr("Ziel"),
-                        goals::label(goal, chat),
-                        goal.objective
-                    )),
-            );
+            area = area.child(goals::banner(goal, chat, gutter, cx));
         }
+        let reviewer = agent.is_some_and(|a| a.role == "approver");
+        let paginated = private.is_none() && !reviewer && !side_only && !(narrow && sidebar);
+        let layout = paginated
+            .then(|| {
+                chat.messages
+                    .last()
+                    .map(|message| self.history.layout(&message.id))
+            })
+            .flatten();
+        let load = (paginated
+            && chat.more
+            && !self.offline
+            && !modal_open
+            && !self.history.loading
+            && !self.history.failed)
+            .then(|| self.web.notify.clone())
+            .flatten();
+        let generation = self.generation;
+        let scroll = self.scroll.clone();
         let mut history = div()
+            .on_children_prepainted(move |_, _, _| {
+                if let Some(notify) = &load
+                    && scroll.offset().y >= -px(160.)
+                {
+                    let notify = notify.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        notify(Event::LoadOlder(generation));
+                    });
+                }
+            })
             .id("transcript")
             .flex()
             .flex_col()
@@ -907,7 +929,14 @@ impl Render for Workspace {
             .track_scroll(&self.scroll)
             .px(px(gutter))
             .py_4()
-            .gap_2();
+            .gap_2()
+            .when(self.history.failed && paginated, |history| {
+                history.on_scroll(cx.listener(|this, _, _, cx| {
+                    this.history.failed = false;
+                    this.error = None;
+                    cx.notify();
+                }))
+            });
         if empty {
             if intro {
                 history = history.child(self.welcome(narrow, disconnected, cx));
@@ -934,21 +963,8 @@ impl Render for Workspace {
                 move |_| create::sources(&sources),
             ));
         }
-        if chat.more {
-            history = history.child(button(
-                if self.loading_page {
-                    tr("Wird geladen …")
-                } else {
-                    tr("Ältere Nachrichten")
-                },
-                false,
-                cx,
-                Self::older,
-            ));
-        }
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
-        let reviewer = agent.is_some_and(|a| a.role == "approver");
         let starting_vm = agent.is_some_and(|a| {
             a.status == "running" && a.error.as_deref() == Some("MicroVM wird gestartet …")
         });
@@ -1004,7 +1020,8 @@ impl Render for Workspace {
                 .flex_col()
                 .flex_shrink_0()
                 .gap_1()
-                .min_w_0();
+                .min_w_0()
+                .children(layout.as_ref().and_then(|layout| layout.marker(&m.id)));
             match m.role.as_str() {
                 "user" => {
                     let body = MessageContent::new().gap_1().children(files.take());
@@ -1182,7 +1199,32 @@ impl Render for Workspace {
                 history = history.child(self.question(question, cx));
             }
         }
-        area = area.child(history);
+        area = match layout {
+            Some(layout) => area.child(layout.viewport(self.scroll.clone(), history).when(
+                self.history.loading,
+                |viewport| {
+                    viewport.child(
+                        div()
+                            .absolute()
+                            .top_1()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .rounded(px(8.))
+                                    .bg(color(SURFACE))
+                                    .px_2()
+                                    .text_xs()
+                                    .text_color(color(MUTED))
+                                    .child(tr("Wird geladen …")),
+                            ),
+                    )
+                },
+            )),
+            None => area.child(history),
+        };
         let allow_file = reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let busy = queue || private_busy;
         self.web.draft_placeholder(busy && reply.is_none());

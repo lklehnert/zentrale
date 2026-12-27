@@ -19,7 +19,7 @@ pub(super) fn personal() {
         let mut form = Form::new(tr("Meine Anbieter"), tr("Schließen"), "", json!({}));
         if connections["locked"] != true {
             form = form.secondary(tr("Anbieter hinzufügen"), || {
-                edit_server(&json!({"create":true,"personal":true}));
+                connect(&json!({"create":true,"personal":true}));
             });
         }
         let root = form.preview("div");
@@ -27,8 +27,8 @@ pub(super) fn personal() {
         if !own.is_empty() {
             append(&root, "h3", tr("Eigene Verbindungen"));
             for item in own {
-                let edit = item.clone();
-                row(&root, item, text(item, "model"), move || edit_server(&edit));
+                let config = item.clone();
+                row(&root, item, text(item, "model"), move || edit(&config));
             }
         }
         if !sources.is_empty() {
@@ -80,9 +80,7 @@ fn personal_key(config: &Value) {
 pub(super) fn server() {
     load("modelServer", json!({}), |data| {
         let config = &data["modelServer"];
-        if config["locked"] == true
-            || (text(config, "url").is_empty() && rows(config, "additional").is_empty())
-        {
+        if config["locked"] == true {
             return edit_server(config);
         }
         let root = Form::new(tr("Globale Anbieter"), tr("Schließen"), "", json!({})).preview("div");
@@ -91,8 +89,8 @@ pub(super) fn server() {
             if text(item, "url").is_empty() {
                 continue;
             }
-            let edit = item.clone();
-            row(&root, item, text(item, "model"), move || edit_server(&edit));
+            let config = item.clone();
+            row(&root, item, text(item, "model"), move || edit(&config));
         }
         let new = if primary_missing {
             config.clone()
@@ -101,17 +99,101 @@ pub(super) fn server() {
         };
         let actions = append(&root, "div", "");
         actions.set_class_name("actions");
-        menu::button(&actions, tr("Anbieter hinzufügen"), move || {
-            edit_server(&new)
-        });
+        menu::button(&actions, tr("Anbieter hinzufügen"), move || connect(&new));
         menu::button(&actions, tr("Modellfreigaben"), || {
             models::releases::open(false)
         });
     })
 }
 
+fn edit(config: &Value) {
+    if config["official"] == true {
+        connect(config)
+    } else {
+        edit_server(config)
+    }
+}
+
+fn connect(config: &Value) {
+    let existing = !text(config, "url").is_empty();
+    let personal = config["personal"] == true;
+    let mut args = if config["create"] == true {
+        json!({"create":true,"personal":personal})
+    } else {
+        json!({"providerId":config["providerId"],"destination":config["destination"],"personal":personal})
+    };
+    if existing {
+        args["preset"] = config["kind"].clone();
+    }
+    let mut form = Form::new(
+        if existing {
+            text(config, "name")
+        } else {
+            tr("Anbieter hinzufügen")
+        },
+        if existing {
+            tr("Speichern")
+        } else {
+            tr("Verbinden")
+        },
+        "saveModelServer",
+        args,
+    );
+    if !existing {
+        form = form.select(
+            "preset",
+            tr("Anbieter"),
+            zentrale_engine::provider::CHAT_PROVIDERS
+                .iter()
+                .map(|kind| {
+                    let profile = zentrale_engine::provider::profile(kind).unwrap();
+                    (profile.name.to_owned(), json!(kind))
+                }),
+            &Value::Null,
+        );
+    }
+    let keep_key = config["hasKey"] == true;
+    form = form.field(
+        "key",
+        tr("API-Schlüssel"),
+        if keep_key { "password?" } else { "password" },
+        "",
+    );
+    form.control::<web_sys::HtmlInputElement>("key")
+        .set_autocomplete("off");
+    if keep_key {
+        form = form.note(tr(
+            "Leer lassen, um den gespeicherten Schlüssel zu behalten.",
+        ));
+    }
+    let details = config.clone();
+    form = form.secondary(
+        if !personal && !existing {
+            tr("Eigener Endpunkt")
+        } else {
+            tr("Erweiterte Einstellungen")
+        },
+        move || edit_server(&details),
+    );
+    if existing {
+        let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
+        form = form.secondary(tr("Modellkatalog"), move || models::browse(&source));
+    }
+    form.show(move |result| {
+        if existing {
+            if personal { self::personal() } else { server() }
+        } else {
+            models::discover(&result["saveModelServer"], personal)
+        }
+    });
+}
+
 fn edit_server(config: &Value) {
-    let title = tr("Modellserver");
+    let title = if !text(config, "name").is_empty() && !text(config, "url").is_empty() {
+        text(config, "name")
+    } else {
+        tr("Modellserver")
+    };
     let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
     let catalog = move || models::browse(&source);
     if config["locked"] == true {
@@ -165,16 +247,6 @@ fn edit_server(config: &Value) {
         );
         let url: web_sys::HtmlInputElement = form.control("url");
         url.set_placeholder("https://…/v1/chat/completions");
-        let addresses = append(&url.parent_element().unwrap(), "datalist", "");
-        addresses.set_id("model-server-addresses");
-        url.set_attribute("list", "model-server-addresses").unwrap();
-        for kind in ["venice", "tinfoil", "chutes", "nearai"] {
-            let profile = zentrale_engine::provider::profile(kind).unwrap();
-            let option = append(&addresses, "option", profile.name);
-            option
-                .set_attribute("value", &format!("{}/chat/completions", profile.endpoint))
-                .unwrap();
-        }
     }
     form = form
         .field("model", tr("Standardmodell"), "text", text(config, "model"))

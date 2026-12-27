@@ -33,6 +33,7 @@ pub enum Event {
     PrivatePlacement(String, zentrale_engine::network::Network, Value),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
+    LoadOlder(u64),
     Page(u64, String, Result<Value, String>),
     Finished(Result<Value, String>),
     Uploaded(Result<Vec<Value>, String>),

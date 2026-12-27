@@ -330,7 +330,7 @@ async fn api(
     ) {
         return Ok(Json(git_providers::manage(&app, &headers, &req).await?).into_response());
     }
-    let (data,job)=blocking({
+    let data=blocking({
         let app=app.clone();
         move ||{
             let mut store=app.store()?;
@@ -338,7 +338,7 @@ async fn api(
                 let setup=!store.db.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?;
                 let user=app.account(&store.db,&token)?;
                 let status=json!({"needsSetup":setup && app.oidc.is_none(),"oidc":app.oidc.is_some(),"authenticated":user.is_some(),"user":user});
-                return Ok((json!({"status":status}),None));
+                return Ok(json!({"status":status}));
             }
             let user=app.require(&store.db,&headers)?;
             if matches!(req.query.as_str(),"personalProviders"|"savePersonalProvider"){
@@ -350,7 +350,7 @@ async fn api(
                 }else{
                     json!({"savePersonalProvider":endpoint::personal::save(config,&mut store,owner,&req.variables)?})
                 };
-                return Ok((data,None))
+                return Ok(data)
             }
             if matches!(req.query.as_str(),"smaugSettings"|"saveSmaugSettings") {
                 chat::admin(&user)?;
@@ -361,21 +361,21 @@ async fn api(
                 } else {
                     tools::batch_rewrite::display(&store.db)?
                 };
-                return Ok((json!({req.query:answer}),None));
+                return Ok(json!({req.query:answer}));
             }
             if req.query=="gitConnections" {
                 let rows=git_providers::list(&store.db,&user,req.variables["global"].as_bool())?;
-                return Ok((json!({"gitConnections":rows}),None));
+                return Ok(json!({"gitConnections":rows}));
             }
             if req.query=="agentWorkspaces" {
-                return Ok((json!({"agentWorkspaces":workspaces::list(&store.db,text(&user,"id"))?}),None))
+                return Ok(json!({"agentWorkspaces":workspaces::list(&store.db,text(&user,"id"))?}))
             }
             if matches!(req.query.as_str(),"webSettings"|"saveWebSettings") {
                 chat::admin(&user)?;
                 let data=if req.query=="webSettings"{
                     tools::search::display(&store.db)?
                 }else{tools::search::save(&mut store,&req.variables)?};
-                return Ok((json!({req.query:data}),None))
+                return Ok(json!({req.query:data}))
             }
             if matches!(req.query.as_str(),"modelServer"|"saveModelServer"){
                 let owner=if req.variables["personal"]==true{
@@ -390,21 +390,24 @@ async fn api(
                     app.changed.send_replace(());
                     result
                 };
-                return Ok((json!({req.query:data}),None))
+                return Ok(json!({req.query:data}))
             }
-            if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok((data,None))}
+            if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok(data)}
             let deleted=req.query=="deleteConversation";
             let permissions=deleted||matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
-            let result=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
+            let (data, job)=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
+            drop(store);
             if permissions{app.permissions.send_replace(());}
             if deleted{app.cleanup.notify_one();}
             app.changed.send_replace(());
-            Ok(result)
+            // A disconnected client drops the HTTP future, but the committed
+            // write and its wakeup must finish together on the blocking task.
+            if let Some((agent, interrupt)) = job {
+                turns::wake(app, agent, interrupt);
+            }
+            Ok(data)
         }
     }).await?;
-    if let Some((agent, interrupt)) = job {
-        turns::wake(app, agent, interrupt);
-    }
     Ok(Json(data).into_response())
 }
 

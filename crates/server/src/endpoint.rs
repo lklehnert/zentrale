@@ -121,6 +121,12 @@ impl Endpoint {
             .is_some_and(|p| self.url.strip_suffix("/chat/completions") == Some(p.endpoint))
     }
 
+    pub fn model_ids(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.model)
+            .filter(|model| !model.is_empty())
+            .chain(&self.models)
+    }
+
     fn valid(&self) -> bool {
         if self.url.is_empty() {
             return self.model.is_empty() && self.models.is_empty() && self.key.is_empty();
@@ -144,8 +150,9 @@ impl Endpoint {
                 || uri.scheme_str() == Some("http")
                     && uri.host().is_some_and(|h| LOOPBACK.contains(&h)))
             && self.models.len() < 1000
-            && std::iter::once(&self.model)
-                .chain(&self.models)
+            && (!self.model.is_empty() || (self.official() && !self.key.is_empty()))
+            && self
+                .model_ids()
                 .all(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
             && self.key.len() <= 4000
             && !self.key.chars().any(char::is_control)
@@ -179,7 +186,7 @@ impl ConnectionConfig {
             },
         };
         let locked = !endpoint.url.is_empty();
-        if !endpoint.valid() {
+        if !endpoint.valid() || (locked && endpoint.model.is_empty()) {
             return Err("invalid model endpoint, model or key".into());
         }
         if !locked && let Some(data) = store.read(NAME)? {
@@ -290,7 +297,7 @@ impl ConnectionConfig {
         let locked = self.locked && owner.is_none();
         let show = |e: &Endpoint| {
             json!({"providerId":e.provider,"locked":locked,"url":if locked{""}else{&e.url},"model":e.model,"models":e.models,
-            "kind":e.kind(),"personal":e.owner.is_some(),"hasKey":!e.key.is_empty(),"destination":e.destination(),"name":e.provider_name(),"label":e.name})
+            "kind":e.kind(),"official":e.official(),"personal":e.owner.is_some(),"hasKey":!e.key.is_empty(),"destination":e.destination(),"name":e.provider_name(),"label":e.name})
         };
         let mut root = if owner.is_none() {
             show(&all[PRIMARY])
@@ -339,14 +346,34 @@ impl ConnectionConfig {
         let mut next = Endpoint::default();
         next.provider = provider.clone();
         next.owner = owner.map(str::to_owned);
+        let preset = args
+            .get("preset")
+            .map(|value| {
+                let kind = value.as_str().ok_or(INVALID)?;
+                provider::profile(kind)
+                    .filter(|_| provider::CHAT_PROVIDERS.contains(&kind))
+                    .ok_or(INVALID)
+            })
+            .transpose()?;
         if args["disconnect"] != true {
-            next.name = text(args, "label").trim().to_owned();
-            if provider != PRIMARY && owner.is_none() && next.name.is_empty() {
-                return Err(INVALID.into());
+            if let Some(profile) = preset {
+                next.url = format!("{}/chat/completions", profile.endpoint);
+                next.name = profile.name.into();
+                if next.url == current.url {
+                    next.name = current.provider_name().into();
+                    next.model.clone_from(&current.model);
+                    next.models.clone_from(&current.models);
+                }
+            } else {
+                next.name = text(args, "label").trim().to_owned();
+                if provider != PRIMARY && owner.is_none() && next.name.is_empty() {
+                    return Err(INVALID.into());
+                }
+                next.url = text(args, "url").trim().into();
+                next.model = text(args, "model").trim().into();
+                next.models =
+                    serde_json::from_value(args["models"].clone()).map_err(|_| INVALID)?;
             }
-            next.url = text(args, "url").trim().into();
-            next.model = text(args, "model").trim().into();
-            next.models = serde_json::from_value(args["models"].clone()).map_err(|_| INVALID)?;
             next.key = text(args, "key").trim().into();
             if !next.key.is_empty() && args["removeKey"] == true {
                 return Err(
@@ -362,7 +389,11 @@ impl ConnectionConfig {
                 }
                 next.key.clone_from(&current.key)
             }
-            if next.url.is_empty() || !next.valid() || !next.url.ends_with("/chat/completions") {
+            if next.url.is_empty()
+                || !next.valid()
+                || !next.url.ends_with("/chat/completions")
+                || (preset.is_some() && next.key.is_empty())
+            {
                 return Err(INVALID.into());
             }
             let mut unique = std::collections::HashSet::from([next.model.clone()]);
@@ -401,11 +432,16 @@ impl ConnectionConfig {
             .map_err(
                 |_| "Verbindung und Modellkatalog konnten nicht gemeinsam gespeichert werden.",
             )?;
+        let result = if preset.is_some() {
+            json!({"id":provider,"kind":next.kind(),"name":next.provider_name()})
+        } else {
+            json!(true)
+        };
         if next.url.is_empty() && provider != PRIMARY {
             all.remove(&provider);
         } else {
             all.insert(provider, Arc::new(next));
         }
-        Ok(json!(true))
+        Ok(result)
     }
 }

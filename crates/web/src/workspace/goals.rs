@@ -25,6 +25,93 @@ pub fn label<'a>(goal: &'a Goal, chat: &Conversation) -> &'a str {
         status(&goal.status)
     }
 }
+
+pub(super) fn banner(
+    goal: &Goal,
+    chat: &Conversation,
+    gutter: f32,
+    cx: &mut Context<Workspace>,
+) -> gpui_kit::Div {
+    let active = goal.status == "active";
+    let tone = if active { ACCENT } else { MUTED };
+    let objective = goal
+        .objective
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    div().mx(px(gutter)).pt_2().flex_shrink_0().child(
+        control("goal", cx, Workspace::status)
+            .ghost()
+            .accessibility_label(tr("Ziel"))
+            .h_auto()
+            .w_full()
+            .justify_start()
+            .rounded(px(9.))
+            .border_1()
+            .border_color(color(LINE))
+            .bg(color(SURFACE))
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .size(px(30.))
+                            .rounded(px(7.))
+                            .bg(color(if active { TINT } else { CODE }))
+                            .child(icon(Glyph::ClipboardList, 16., tone)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .font_weight(gpui_kit::FontWeight::BOLD)
+                                            .child(tr("Ziel")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(color(tone))
+                                            .child(label(goal, chat).to_owned()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_sm()
+                                    .text_left()
+                                    .whitespace_normal()
+                                    .line_clamp(2)
+                                    .child(objective),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(icon(Glyph::ChevronRight, 15., MUTED)),
+                    ),
+            ),
+    )
+}
+
 pub fn summary(goal: &Goal) -> String {
     [
         Some(goal.objective.as_str()),
@@ -315,7 +402,7 @@ impl Workspace {
             return;
         };
         let scroll = self.scroll.clone();
-        let offset = usize::from(!agent.task_sources.is_empty()) + usize::from(self.chat.more);
+        let offset = usize::from(!agent.task_sources.is_empty());
         let order: Vec<_> = self
             .chat
             .messages
