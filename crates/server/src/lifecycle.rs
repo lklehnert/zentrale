@@ -5,7 +5,7 @@ use chat::{GONE, rows};
 use zentrale_engine::conversations;
 use zentrale_engine::storage::inbox;
 
-mod imported;
+pub(crate) mod imported;
 
 pub fn imported(a: &Value) -> bool {
     !endpoint::managed(text(a, "providerId"))
@@ -36,7 +36,10 @@ pub fn create(
     runner: &turns::Runner,
 ) -> Result<String> {
     let owner = text(user, "id");
-    if !text(args, "workspaceId").is_empty() || !text(args, "githubUrl").is_empty() {
+    if ["workspaceId", "githubUrl", "fromConversation"]
+        .iter()
+        .any(|field| !text(args, field).is_empty())
+    {
         return Err("Diese Konfiguration ist nicht verfügbar.".into());
     }
     let tx = db.unchecked_transaction()?;
@@ -44,28 +47,6 @@ pub fn create(
     let mut agent = json!({"id":key,"name":"New chat","chatOwnerId":owner,"projectId":"","role":"main",
         "status":"idle","providerId":"native","modelId":"","nativeEndpoint":runner.destination()});
     Network::read(args, "requireVpn")?.apply(&mut agent);
-    let source = text(args, "fromConversation");
-    let original = if !source.is_empty() {
-        let (old, permission, archived, _) = chat::header(&tx, owner, source, "")?;
-        if permission != "owner"
-            || archived
-            || old["role"] != "main"
-            || !imported(&old)
-            || !args["choice"].is_object()
-        {
-            return Err(GONE.into());
-        }
-        let title = text(&old, "name").chars().take(72).collect::<String>();
-        agent["name"] = format!("{title} (Kopie)").into();
-        agent["chatNamed"] = true.into();
-        let prior = Network::read(&old, "requireVpn")?;
-        if prior != Network::Direct {
-            prior.apply(&mut agent);
-        }
-        Some(old)
-    } else {
-        None
-    };
     models::defaults(&tx, owner, &mut agent, &args["choice"])?;
     let target = match args.get("target") {
         Some(target) => Some(target.as_str().ok_or("Unbekanntes Ziel")?.to_owned()),
@@ -75,9 +56,6 @@ pub fn create(
         workspace::select(&tx, user, &mut agent, &target)?;
     }
     insert(&tx, owner, &agent, &timestamp(&tx)?)?;
-    if let Some(original) = original {
-        imported::copy(&tx, &original, &key, owner)?;
-    }
     tx.commit()?;
     Ok(key)
 }

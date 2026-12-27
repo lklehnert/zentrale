@@ -205,10 +205,34 @@ impl Workspace {
                         }
                         let chat: Conversation =
                             serde_json::from_value(data["conversation"].take())?;
-                        if matches!(self.route, Route::Legacy(..))
-                            && let Some(agent) = &chat.agent
+                        let receipts = || {
+                            chat.agent_inputs.iter().map(|m| m.id.clone()).chain(
+                                chat.messages
+                                    .iter()
+                                    .filter(|m| m.role == "user")
+                                    .map(|m| m.id.clone()),
+                            )
+                        };
+                        if let Some(agent) = &chat.agent
                             && valid_id(&agent.id)
+                            && self.route != Route::Chat(agent.id.clone())
                         {
+                            if self.private.is_some() {
+                                return Ok(());
+                            }
+                            if let Route::Chat(source) = &self.route {
+                                self.outbox.acknowledge(source, receipts());
+                                let (owner, draft) = self.web.draft();
+                                if self.pending.is_none() && owner == source {
+                                    self.web.move_draft(source, &agent.id, &draft);
+                                    if let Some(files) = self.uploads.remove(source) {
+                                        self.uploads
+                                            .entry(agent.id.clone())
+                                            .or_default()
+                                            .extend(files);
+                                    }
+                                }
+                            }
                             crate::browser::window()
                                 .location()
                                 .replace(&Route::Chat(agent.id.clone()).path())
@@ -224,15 +248,7 @@ impl Workspace {
                         let opening = self.chat.agent.is_none()
                             && chat.agent.as_ref().is_some_and(|a| a.role == "approver");
                         if let Some(agent) = &chat.agent {
-                            self.outbox.acknowledge(
-                                &agent.id,
-                                chat.agent_inputs.iter().map(|m| m.id.clone()).chain(
-                                    chat.messages
-                                        .iter()
-                                        .filter(|m| m.role == "user")
-                                        .map(|m| m.id.clone()),
-                                ),
-                            );
+                            self.outbox.acknowledge(&agent.id, receipts());
                         }
                         self.chat.replace_recent(chat);
                         self.refresh_status();
@@ -441,7 +457,9 @@ impl Workspace {
             }
             return;
         }
-        if self.chat.agent.as_ref().map(|a| a.id.as_str()) != Some(owner) {
+        if !(self.chat.can_write() || self.chat.can_continue())
+            || self.chat.agent.as_ref().map(|a| a.id.as_str()) != Some(owner)
+        {
             return;
         }
         let mode = if queue { "queue" } else { "steer" };
@@ -787,14 +805,16 @@ impl Render for Workspace {
         self.activities.bind(id);
         let archived = chat.archived;
         let writable = self.chat.can_write() && agent.is_some_and(|a| a.role == "main");
+        let continuing = private.is_none() && chat.can_continue();
         let reply = chat
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
-        let queue = reply.is_none() && agent.is_some_and(|a| a.status == "running");
+        let queue = !continuing && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let private_busy = private.is_some_and(|p| p.session.busy);
         let disconnected =
             (home || writable) && private.is_none() && self.index.start["connected"] == false;
-        let editable = home || writable || private.is_some_and(|p| !p.session.model.is_empty());
+        let editable =
+            home || writable || continuing || private.is_some_and(|p| !p.session.model.is_empty());
         let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
         let inline = forms::inline();
         let editor_visible = show_editor && !self.actions_open && !modal_open && !inline;
@@ -1105,6 +1125,8 @@ impl Render for Workspace {
                         })),
                 );
             }
+        }
+        if writable || continuing {
             for item in self.outbox.items().iter().filter(|i| i.agent_id == id) {
                 let state = match item.status {
                     Status::Sending => tr("Wird gesendet …"),
@@ -1154,19 +1176,13 @@ impl Render for Workspace {
                 );
                 history = history.child(row);
             }
+        }
+        if writable {
             for question in chat.open_questions() {
                 history = history.child(self.question(question, cx));
             }
         }
         area = area.child(history);
-        if private.is_none() && chat.import_source().is_some() {
-            area = area.child(button(
-                tr("In neuer Unterhaltung fortsetzen"),
-                true,
-                cx,
-                Self::continue_import,
-            ));
-        }
         let allow_file = reply.is_none() && private.is_none_or(|p| p.session.uploads);
         let busy = queue || private_busy;
         self.web.draft_placeholder(busy && reply.is_none());

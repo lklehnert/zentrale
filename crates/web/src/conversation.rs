@@ -201,10 +201,14 @@ pub struct Frame {
 }
 
 impl Conversation {
-    pub fn import_source(&self) -> Option<&str> {
-        let agent = self.agent.as_ref()?;
-        (self.imported && !self.archived && self.permission == "owner" && agent.role == "main")
-            .then_some(agent.id.as_str())
+    pub fn can_continue(&self) -> bool {
+        self.imported
+            && !self.archived
+            && self.permission == "owner"
+            && self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.role == "main")
     }
 
     pub fn can_write(&self) -> bool {
@@ -528,17 +532,17 @@ mod tests {
             "imported":true, "agent":{"id":"a","role":"main"}, "permission":"owner"
         }))
         .unwrap();
-        assert_eq!(chat.import_source(), Some("a"));
+        assert!(chat.can_continue());
         assert!(!chat.can_write());
         chat.archived = true;
-        assert_eq!(chat.import_source(), None);
+        assert!(!chat.can_continue());
         chat.archived = false;
         chat.permission = "editor".into();
-        assert_eq!(chat.import_source(), None);
+        assert!(!chat.can_continue());
         assert!(!chat.can_write());
         chat.imported = false;
         assert!(chat.can_write());
-        assert_eq!(chat.import_source(), None);
+        assert!(!chat.can_continue());
     }
 
     #[test]

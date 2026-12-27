@@ -172,7 +172,11 @@ const provider = createServer(async (req, res) => {
     JSON.stringify({ choices: [{ delta: { content }, finish_reason }] }) +
     "\n\n";
   const last = input.messages.at(-1);
-  if (input.messages[0]?.content?.startsWith("Check the user's instruction")) {
+  const firstContent = input.messages[0]?.content;
+  if (
+    typeof firstContent === "string" &&
+    firstContent.startsWith("Check the user's instruction")
+  ) {
     const { instruction } = JSON.parse(last.content);
     res.end(
       delta(instruction.includes("Ablehnung") ? "DENY" : "ALLOW", "stop") +
@@ -1257,7 +1261,10 @@ try {
         },
       )
     ).ok(),
-  ).toBe(false);
+  ).toBe(true);
+  expect(
+    (await api("conversation", { id: "imported" })).conversation.imported,
+  ).toBe(true);
   expect((await upload(payload)).ok()).toBe(true);
   expect((await upload(payload)).ok()).toBe(true);
   expect((await upload("changed")).ok()).toBe(false);
@@ -2039,30 +2046,36 @@ try {
     JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text).content
       .length,
   ).toBe(length);
-  const fromConversation = "imported";
-  const originalChat = await api("conversation", { id: fromConversation });
+  const source = "imported";
+  const originalChat = await api("conversation", { id: source });
+  expect(originalChat.conversation.imported).toBe(true);
+  expect(originalChat.conversation.agent.requireVpn).toBe(true);
+  // This fixture has no VPN. The rejected send above left the source intact.
+  // Allow the browser to exercise the direct-route case on the same history.
+  const importedFixture = new DatabaseSync(file);
+  importedFixture
+    .prepare(
+      "UPDATE conversations SET data=json_set(data,'$.requireVpn',json('false')) WHERE kind='agent' AND id=?",
+    )
+    .run(source);
+  importedFixture.close();
   const previous = requests.length;
-  expect((await call("createConversation", { fromConversation })).ok()).toBe(
-    false,
-  );
   expect(
     (
-      await call("createConversation", {
-        fromConversation,
-        choice: { ...model, modelId: "unknown" },
+      await call("submitInput", {
+        agentId: source,
+        id: "invalid-first",
+        text: "Darf nicht abgeschickt werden",
+        mode: "steer",
+        attachmentIds: ["missing"],
       })
     ).ok(),
   ).toBe(false);
   expect(
-    (
-      await call("createConversation", { fromConversation: id, choice: model })
-    ).ok(),
-  ).toBe(false);
-  expect(
-    (
-      await call("renameAgent", { id: fromConversation, name: "überschreiben" })
-    ).ok(),
-  ).toBe(false);
+    (await api("conversation", { id: source })).conversation.imported,
+  ).toBe(true);
+  expect(requests).toHaveLength(previous);
+
   await page.goto("about:blank");
   events.length = 0;
   await page.goto("/#/chats/imported");
@@ -2070,38 +2083,56 @@ try {
   await expect
     .poll(
       () =>
-        events.some(
-          (e) => e.result?.data?.conversation?.agent?.id === fromConversation,
-        ),
+        events.some((e) => e.result?.data?.conversation?.agent?.id === source),
       { timeout: 15000 },
     )
     .toBe(true);
-  await expect(draft).toBeHidden();
-  await chooseCommand(page, "In neuer Unterhaltung fortsetzen");
-  const release = page.locator('select[name="choice"]');
-  await expect(release).toBeVisible();
-  expect(await release.locator("option").count()).toBe(2);
-  await release.selectOption({ index: 0 });
-  await page
-    .getByRole("button", { name: "Unterhaltung starten", exact: true })
-    .click();
+  await expect(draft).toBeVisible();
+  expect(requests).toHaveLength(previous);
+  const [firstUpload] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Dateien anhängen" }).click(),
+  ]);
+  await firstUpload.setFiles({
+    name: "neu.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("neuer Anhang"),
+  });
+  const firstSubmission = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api") &&
+      req.method() === "POST" &&
+      req.postDataJSON()?.query === "submitInput" &&
+      req.postDataJSON().variables.agentId === source,
+  );
+  await draft.fill("Weiter im Chat");
+  await draft.press("Enter");
+  const { variables: continuedInput } = (await firstSubmission).postDataJSON();
+  expect(continuedInput.attachmentIds).toHaveLength(1);
   await expect(page).not.toHaveURL(/chats\/imported$/);
   await expect(draft).toBeVisible();
   const resumed = page.url().split("/").at(-1);
   const dialogue = async () =>
     (await api("conversation", { id: resumed })).conversation;
+  await expect.poll(async () => (await dialogue()).messages.length).toBe(3);
   const copied = await dialogue();
   expect(copied.imported).toBe(false);
-  expect(copied.agent.requireVpn).toBe(true);
-  await api("setConversationVPN", { id: resumed, required: false });
+  expect(copied.agent).toMatchObject({ name: "Historie", chatPinned: true });
   expect(copied.permission).toBe("owner");
-  expect(copied.messages).toHaveLength(1);
-  expect(copied.messages[0]).toMatchObject({
+  const oldMessage = copied.messages.find(
+    (m) => m.content === "vor dem Import",
+  );
+  expect(oldMessage).toMatchObject({
     role: "user",
-    content: "vor dem Import",
     activities: [{ name: "exec", content: "test" }],
     attachments: [{ id: "from-legacy", name: "alt.txt" }],
     changes: [{ path: "draft.txt", patch: "+some old work" }],
+  });
+  const newMessage = copied.messages.find((m) => m.id === continuedInput.id);
+  expect(newMessage).toMatchObject({
+    role: "user",
+    content: "Weiter im Chat",
+    attachments: [{ id: continuedInput.attachmentIds[0], name: "neu.txt" }],
   });
   expect(copied.agentInputs).toMatchObject([
     { status: "paused", text: "Wartende alte Eingabe" },
@@ -2113,22 +2144,25 @@ try {
       )
     ).text(),
   ).toBe("alt");
-  expect(copied.messages[0].id).not.toBe("a");
-  expect(JSON.stringify(copied.messages[0])).not.toContain("wire");
-  expect(requests).toHaveLength(previous);
-  await draft.fill("Weiter mit der Kopie");
-  await draft.press("Enter");
-  await expect.poll(async () => (await dialogue()).messages.length).toBe(3);
-  expect(requests.at(-1).messages.filter((m) => m.role !== "system")).toEqual([
-    { role: "user", content: "vor dem Import" },
-    { role: "user", content: "Weiter mit der Kopie" },
-  ]);
+  expect(oldMessage.id).not.toBe("a");
+  expect(JSON.stringify(oldMessage)).not.toContain("wire");
+  expect(requests).toHaveLength(previous + 1);
+  expect(requests.at(-1).messages.find((m) => m.role === "user").content).toBe(
+    "vor dem Import",
+  );
+  expect((await api("submitInput", continuedInput)).submitInput).toEqual({
+    id: continuedInput.id,
+    agentId: source,
+  });
+  expect(await dialogue()).toEqual(copied);
+  expect(requests).toHaveLength(previous + 1);
+  expect(
+    (await api("conversation", { id: source })).conversation.agent.id,
+  ).toBe(resumed);
+  expect(await directoryIds()).not.toContain(source);
   await api("resumeInputs", { agentId: resumed });
   await expect.poll(async () => (await dialogue()).messages.length).toBe(5);
   expect(requests.at(-1).messages.at(-1).content).toBe("Wartende alte Eingabe");
-  expect(await api("conversation", { id: fromConversation })).toEqual(
-    originalChat,
-  );
 
   const other = await api("saveUser", {
     input: {
@@ -2161,6 +2195,33 @@ try {
     (await api("conversationShares", { id: "one" })).conversationShares[0]
       .username,
   ).toBe("bob");
+  const projectFile = await context.request.post(
+    "/attachments/one/project-first-file?name=plan.txt",
+    { data: Buffer.from("Plan"), headers: { Origin: baseURL } },
+  );
+  expect(projectFile.ok()).toBe(true);
+  expect((await projectFile.json()).projectId).toBe("shared");
+  await api("submitInput", {
+    id: "project-first",
+    agentId: "one",
+    text: "Weiter mit dem früheren Projekt",
+    mode: "steer",
+    attachmentIds: ["project-first-file"],
+  });
+  const continuedProject = async () =>
+    (await api("conversation", { id: "one" })).conversation;
+  await expect
+    .poll(async () => (await continuedProject()).messages[0]?.role)
+    .toBe("assistant");
+  const projectContinuation = (await continuedProject()).agent.id;
+  expect(projectContinuation).not.toBe("one");
+  expect(
+    await (
+      await context.request.get(
+        `/attachments/${projectContinuation}/project-first-file?download=1`,
+      )
+    ).text(),
+  ).toBe("Plan");
   const personalServers = async () =>
     (await api("personalProviders", { ownerId: "initial-admin" }))
       .personalProviders;
@@ -2322,17 +2383,22 @@ try {
     ).toBe(false);
   }
   expect((await call("saveModelServer", {})).ok()).toBe(false);
-  for (const source of ["one", fromConversation]) {
+  for (const agentId of ["one", source]) {
     expect(
       (
-        await call("createConversation", {
-          fromConversation: source,
-          choice: model,
+        await call("submitInput", {
+          agentId,
+          id: "forbidden-continuation",
+          text: "Ohne Schreibrecht",
+          mode: "steer",
         })
       ).ok(),
     ).toBe(false);
   }
   expect((await call("conversation", { id: resumed })).ok()).toBe(false);
+  expect((await call("conversation", { id: projectContinuation })).ok()).toBe(
+    false,
+  );
   expect((await call("usageReport", range)).ok()).toBe(false);
   expect((await call("usageSummary", { id })).ok()).toBe(false);
   expect((await call("setHumanizer", humanizer)).ok()).toBe(false);
@@ -2342,9 +2408,14 @@ try {
     false,
   );
   expect((await api("sidebar")).chats.map((c) => c.id)).toEqual(["one"]);
-  expect(
-    (await api("conversation", { id: "one" })).conversation.permission,
-  ).toBe("reader");
+  expect((await api("conversation", { id: "one" })).conversation).toMatchObject(
+    {
+      agent: { id: "one" },
+      imported: true,
+      permission: "reader",
+      messages: [],
+    },
+  );
   expect((await call("conversation", { id: "two" })).ok()).toBe(false);
   expect((await context.request.get(download)).ok()).toBe(false);
   expect((await context.request.get(archive)).ok()).toBe(false);

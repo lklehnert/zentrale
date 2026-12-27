@@ -16,7 +16,7 @@ fn directory(sidebar: bool) -> String {
     format!("WITH allowed AS MATERIALIZED (
         SELECT id,title,parent_id,coalesce(workspace->>'name','') AS project_name,
                touched,state,role,pinned,named{rank}
-        FROM authorized_conversations WHERE user_id=?1{filter})
+        FROM authorized_conversations WHERE user_id=?1 AND data->>'continuedBy' IS NOT ?1{filter})
         SELECT json_object('id',id,'name',coalesce(title,''),'projectId',parent_id,'projectName',project_name,
             'role',coalesce(role,''),'status',coalesce(state,''),'chatNamed',json(iif(named=1,'true','false')),
             'chatPinned',json(iif(pinned=1,'true','false')))

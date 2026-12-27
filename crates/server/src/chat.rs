@@ -48,12 +48,25 @@ pub fn header(
         .optional()?
         .ok_or(GONE)?)
 }
-pub fn editable(db: &Connection, user: &str, agent: &str) -> Result<Value> {
+fn owned(db: &Connection, user: &str, agent: &str) -> Result<Value> {
     let (a, permission, archived, _) = header(db, user, agent, "")?;
-    if permission != "owner" || archived || a["role"] != "main" || lifecycle::imported(&a) {
+    if permission != "owner" || archived || a["role"] != "main" {
         return Err(GONE.into());
     }
     Ok(a)
+}
+
+pub fn editable(db: &Connection, user: &str, agent: &str) -> Result<Value> {
+    let a = owned(db, user, agent)?;
+    if lifecycle::imported(&a) {
+        return Err(GONE.into());
+    }
+    Ok(a)
+}
+
+pub fn input_chat(db: &Connection, user: &str, agent: &str) -> Result<Value> {
+    let a = owned(db, user, agent)?;
+    Ok(lifecycle::imported::continued(db, user, &a)?.unwrap_or(a))
 }
 
 static PAGE: LazyLock<String> = LazyLock::new(|| storage::transcript(include_str!("message.sql")));
@@ -76,13 +89,26 @@ pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Re
 }
 
 fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
-    let (a, permission, archived, workspace) =
+    let (mut a, permission, mut archived, mut workspace) =
         header(db, user, text(args, "id"), text(args, "legacy"))?;
+    if permission == "owner"
+        && let Some(chat) = lifecycle::imported::continued(db, user, &a)?
+    {
+        a = chat;
+        archived = false;
+        workspace.clear();
+    }
+    let imported = lifecycle::imported(&a);
+    let model = if imported && !archived && permission == "owner" && a["role"] == "main" {
+        models::current(db, &lifecycle::imported::prepare(db, user, &a)?)?
+    } else {
+        models::current(db, &a)?
+    };
     let id = text(&a, "id");
     let mut snapshot = json!({"permission":permission,"archived":archived,"workspaceName":workspace,
-        "imported":lifecycle::imported(&a),
+        "imported":imported,
         "agent":project(&a,"id name status role parentId approverId error chatNamed chatPinned requireVpn network projectId taskSources"),
-        "conversationModels":models::current(db,&a)?,"messages":messages(db,id,"",false)?});
+        "conversationModels":model,"messages":messages(db,id,"",false)?});
     for (kind, key, fields, filter) in [
         (
             "agent_input",
@@ -400,14 +426,18 @@ pub fn write(
             json!(true)
         }
         "submitInput" => {
-            let agent = get("agentId");
-            let a = editable(db, caller, agent)?;
-            let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
-                "deliveredAt":ZERO,"userId":caller});
-            let ready = runner.allowed(db, user, &a);
+            let source = get("agentId");
             let tx = store
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let mut a = input_chat(&tx, caller, source)?;
+            if lifecycle::imported(&a) {
+                a = lifecycle::imported::activate(&tx, user, &a, runner)?;
+            }
+            let agent = text(&a, "id");
+            let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
+                "deliveredAt":ZERO,"userId":caller});
+            let ready = runner.allowed(&tx, user, &a);
             let fresh =
                 storage::inbox::enqueue(&tx, caller, input, &timestamp(&tx)?, ready.is_ok())
                     .map_err(|why| match why.to_string().as_str() {
@@ -424,7 +454,7 @@ pub fn write(
             if fresh {
                 wake = Some((agent.into(), get("mode") == "steer"));
             }
-            json!({"id":get("id"),"agentId":agent})
+            json!({"id":get("id"),"agentId":source})
         }
         "cancelInput" | "stopAgent" | "resumeInputs" => {
             let agent = get("agentId");

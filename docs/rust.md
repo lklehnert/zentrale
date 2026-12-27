@@ -89,14 +89,14 @@ owner. Existing OAuth access and refresh tokens stay encrypted. Test with
 isolated credentials while the old service still runs. Refreshing a
 production OAuth session in the trial can invalidate its old token.
 
-An imported transcript stays on its original conversation. Its owner can
-continue an unarchived chat by choosing a released model and creating a
-separate conversation. Its visible transcript, tool activity and stored
-files carry over. The owner's unfinished inputs are copied in the paused
-state. The owner can resume them once the new model and workspace are ready.
-The new conversation has its own access grants and signing identity. Its
-network follows the original protected route. The model receives dialogue
-only after the owner sends or resumes an input.
+When the owner next sends a message in an unarchived imported chat, Zentrale
+creates its continuation and queues the message in the same transaction. It
+uses the original model if it is still released, then the regular model
+defaults. The original link opens the continuation for its owner. Historical
+readers keep their access to the original transcript. Visible messages,
+tool activity and files carry over. Earlier unfinished inputs stay paused
+until the owner resumes them. The continuation uses its own signing
+identity and the original network route.
 
 To carry over an old working directory, take a snapshot of the files you
 want this conversation to access. Choose the destination machine in the new

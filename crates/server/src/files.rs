@@ -66,20 +66,39 @@ async fn upload(
         let guard = app.store()?;
         let db = &guard.db;
         let user = app.require(db, &headers)?;
-        chat::editable(db, text(&user, "id"), &agent)?;
-        let meta = store(db, &agent, &file, &name, &bytes)?;
+        let chat = chat::input_chat(db, text(&user, "id"), &agent)?;
+        let meta = store_at(
+            db,
+            text(&chat, "id"),
+            text(&chat, "projectId"),
+            &file,
+            &name,
+            &bytes,
+        )?;
         Ok(Json(meta).into_response())
     })
     .await
 }
 
 pub fn store(db: &Connection, agent: &str, file: &str, name: &str, bytes: &[u8]) -> Result<Value> {
+    store_at(db, agent, "", file, name, bytes)
+}
+
+fn store_at(
+    db: &Connection,
+    agent: &str,
+    project: &str,
+    file: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Value> {
     let kind = mime(name, bytes);
-    let meta = metadata(agent, file, name, kind, bytes.len());
+    let mut meta = metadata(agent, file, name, kind, bytes.len());
+    meta["projectId"] = project.into();
     let inserted = db.execute(
         "INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)
-            VALUES(?1,'',?2,?3,?4) ON CONFLICT(agent_id,id) DO NOTHING",
-        params![agent, file, meta, bytes],
+            VALUES(?1,?2,?3,?4,?5) ON CONFLICT(agent_id,id) DO NOTHING",
+        params![agent, project, file, meta, bytes],
     )?;
     if inserted == 0
         && !db.query_row(

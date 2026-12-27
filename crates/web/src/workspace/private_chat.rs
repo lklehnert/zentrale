@@ -399,6 +399,9 @@ impl Workspace {
             self.error = None;
             self.menu = false;
             self.scroll = ScrollHandle::default();
+            if self.route == Route::parse(&location()) {
+                self.watch();
+            }
         }
     }
 

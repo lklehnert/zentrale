@@ -3,7 +3,60 @@
 use super::*;
 use chat::{ZERO, project};
 
-pub(super) fn copy(db: &Connection, original: &Value, agent: &str, owner: &str) -> Result<()> {
+pub fn continued(db: &Connection, owner: &str, original: &Value) -> Result<Option<Value>> {
+    if original["continuedBy"] != owner {
+        return Ok(None);
+    }
+    chat::editable(db, owner, text(original, "continuedTo")).map(Some)
+}
+
+pub fn prepare(db: &Connection, owner: &str, original: &Value) -> Result<Value> {
+    let mut agent = project(original, "name chatPinned");
+    if text(&agent, "name").is_empty() {
+        agent["name"] = "New chat".into();
+    } else {
+        agent["chatNamed"] = true.into();
+    }
+    let mut choice = project(original, "providerId modelId");
+    match models::assign(db, &mut agent, &choice, false, Some(owner)) {
+        Ok(_) => {}
+        Err(Error::Invalid(_)) => choice = Value::Null,
+        Err(other) => return Err(other),
+    }
+    models::defaults(db, owner, &mut agent, &choice)?;
+    Ok(agent)
+}
+
+pub fn activate(
+    db: &Connection,
+    user: &Value,
+    original: &Value,
+    runner: &turns::Runner,
+) -> Result<Value> {
+    let owner = text(user, "id");
+    let key = id()?;
+    let mut agent = prepare(db, owner, original)?;
+    agent["id"] = json!(key);
+    agent["chatOwnerId"] = owner.into();
+    agent["projectId"] = "".into();
+    agent["role"] = "main".into();
+    agent["status"] = "idle".into();
+    Network::read(original, "requireVpn")?.apply(&mut agent);
+    runner.allowed(db, user, &agent)?;
+    if let Some(target) = workspace::default_target(db, user)? {
+        workspace::select(db, user, &mut agent, &target)?;
+    }
+    super::insert(db, owner, &agent, &timestamp(db)?)?;
+    copy(db, original, &key, owner)?;
+    db.execute(
+        "UPDATE conversations SET data=json_set(data,'$.continuedBy',?2,'$.continuedTo',?3)
+         WHERE kind='agent' AND id=?1",
+        params![text(original, "id"), owner, key],
+    )?;
+    Ok(agent)
+}
+
+fn copy(db: &Connection, original: &Value, agent: &str, owner: &str) -> Result<()> {
     let source = text(original, "id");
     db.execute(
         "INSERT INTO attachments(agent_id,project_id,id,metadata,bytes)

@@ -111,13 +111,6 @@ impl Workspace {
                     tr("Verlauf als HTML speichern"),
                     Self::export,
                 ));
-                if self.chat.import_source().is_some() {
-                    commands.push(Command(
-                        "continue-import",
-                        tr("In neuer Unterhaltung fortsetzen"),
-                        Self::continue_import,
-                    ));
-                }
                 return commands;
             }
             if !self.chat.can_write()
