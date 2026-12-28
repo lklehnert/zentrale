@@ -3,7 +3,11 @@
 use crate::{Error, Network, Result, endpoint, files, routes::Routes, text, vpn};
 use openidconnect::url::Url;
 use serde_json::{Value, json};
-use std::{io::SeekFrom, path::Path, process::ExitStatus};
+use std::{
+    io::SeekFrom,
+    path::{Path, PathBuf},
+    process::ExitStatus,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     process::Child,
@@ -17,6 +21,7 @@ const DOWNLOAD_LIMIT: usize = 256 * 1024 * 1024;
 pub const EXCERPT: usize = 8192;
 const INDEXED: &str = "@document";
 const UNAVAILABLE: &str = "DomainShare konnte die Anfrage nicht beantworten.";
+const TLS: &str = "Zentrale konnte das DomainShare-Zertifikat nicht prüfen.";
 const INVALID: &str = "Ungültiger relativer Dateipfad.";
 const TOO_LARGE: &str = "Die DomainShare-Antwort überschreitet das Größenlimit.";
 
@@ -24,8 +29,7 @@ pub struct Client {
     address: Url,
     token: Zeroizing<String>,
     username: String,
-    #[cfg(test)]
-    ca: Option<std::path::PathBuf>,
+    ca: Option<PathBuf>,
 }
 
 impl Client {
@@ -34,8 +38,7 @@ impl Client {
             address,
             token,
             username,
-            #[cfg(test)]
-            ca: None,
+            ca: std::env::var_os("ZENTRALE_DOMAINSHARE_CA_FILE").map(PathBuf::from),
         }
     }
 
@@ -85,8 +88,10 @@ impl Client {
             "--url",
             url.as_str(),
         ]);
-        #[cfg(test)]
         if let Some(ca) = &self.ca {
+            if !ca.is_absolute() {
+                return Err("ZENTRALE_DOMAINSHARE_CA_FILE muss ein absoluter Pfad sein.".into());
+            }
             command.arg("--cacert").arg(ca);
         }
         let tunnel = routes
@@ -303,6 +308,9 @@ impl Client {
 fn response(exit: ExitStatus, status: &[u8], limit_error: &'static str) -> Result<()> {
     if exit.code() == Some(63) {
         return Err(limit_error.into());
+    }
+    if matches!(exit.code(), Some(60 | 77)) {
+        return Err(TLS.into());
     }
     if !exit.success() {
         return Err(UNAVAILABLE.into());
@@ -569,7 +577,15 @@ server.serve_forever()
             Zeroizing::new("fixture-token".into()),
             "alice".into(),
         );
-        assert!(alice.list(&routes, direct, "", "").await.is_err());
+        alice.ca = None;
+        assert_eq!(
+            alice
+                .list(&routes, direct, "", "")
+                .await
+                .unwrap_err()
+                .message(),
+            TLS
+        );
         alice.ca = Some(cert.clone());
         assert!(alice.list(&routes, Network::Vpn, "", "").await.is_err());
         assert_eq!(

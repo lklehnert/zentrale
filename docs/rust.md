@@ -360,6 +360,10 @@ and passage counts and sizes. An ALLOW sends the supplied passages to the
 selected endpoint through the conversation's network route. The activity
 records a passage count.
 
+For DomainShare servers signed by an internal CA, mount its public PEM
+certificate read-only and set `ZENTRALE_DOMAINSHARE_CA_FILE` to the absolute
+path inside the container. This CA is used for DomainShare connections.
+
 ## Temporary conversations and network routes
 
 A side question uses a bounded snapshot of the visible dialogue and runs
