@@ -1485,7 +1485,11 @@ try {
   await draft.press("Enter");
   const modelChoice = page.getByRole("combobox", { name: "Modell" });
   await modelChoice.fill("private-fixture");
-  await expect(page.getByRole("option", { name: /private-fixture.*TEE-Prüfung erforderlich/ })).toBeVisible();
+  await expect(
+    page.getByRole("option", {
+      name: /private-fixture.*TEE-Prüfung erforderlich/,
+    }),
+  ).toBeVisible();
   await modelChoice.press("Enter");
   await expect(draft).toBeVisible();
   expect(chosen).toBeUndefined();
