@@ -2,6 +2,8 @@
 //! Presenters receive a small vocabulary of text and widgets, never markup.
 mod labels;
 pub use labels::value as value_label;
+mod outcome;
+pub use outcome::{receipt_success, summary_success};
 mod request;
 mod result;
 mod tools;

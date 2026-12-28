@@ -33,7 +33,7 @@ pub(super) fn apply_theme(cx: &mut App) {
         cx,
     );
     Theme::update(cx, |theme| {
-        theme.font_family = "Ubuntu".into();
+        theme.font_family = crate::appearance::FONT_FAMILY.into();
         theme.mono_font_family = "JetBrains Mono".into();
         theme.radius = px(crate::appearance::CONTROL_RADIUS);
         let c = &mut theme.colors;
@@ -139,8 +139,8 @@ pub(super) fn nav(
         .justify_start()
         .accessibility_label(label)
         .map(|b| if primary { b.primary() } else { b.ghost() })
-        .child(icon(glyph, 16., if primary { SURFACE } else { INK }))
-        .child(div().flex_1().child(label))
+        .icon(glyph)
+        .child(div().min_w_0().flex_1().text_ellipsis().child(label))
         .when(glyph == Glyph::Search, |b| {
             b.child(div().text_xs().text_color(color(MUTED)).child("Ctrl K"))
         })

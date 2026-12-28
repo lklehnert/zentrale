@@ -79,7 +79,7 @@ fn copy(db: &Connection, original: &Value, agent: &str, owner: &str) -> Result<(
             sequence -= 1;
             let mut clean = project(
                 item,
-                "role content modelName createdAt attachments toolName toolCommand activities",
+                "role content modelName providerBrand createdAt attachments toolName toolCommand activities",
             );
             clean["id"] = json!(key);
             clean["agentId"] = json!(agent);

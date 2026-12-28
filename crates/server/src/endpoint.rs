@@ -112,6 +112,19 @@ impl Endpoint {
                 .unwrap_or_default(),
         )
     }
+    pub fn brand(&self) -> &'static str {
+        if self.chatgpt() {
+            return "openai";
+        }
+        let base = self
+            .url
+            .strip_suffix("/chat/completions")
+            .unwrap_or(&self.url);
+        provider::PROFILES
+            .iter()
+            .find(|profile| !profile.endpoint.is_empty() && profile.endpoint == base)
+            .map_or("", |profile| profile.id)
+    }
     pub fn chatgpt(&self) -> bool {
         self.url == chatgpt::RESPONSES
     }

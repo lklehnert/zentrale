@@ -21,6 +21,8 @@ pub enum Update {
         model_name: String,
         #[serde(default, rename = "providerKind")]
         provider_kind: String,
+        #[serde(default, rename = "providerBrand")]
+        provider_brand: String,
         #[serde(default)]
         effort: String,
         #[serde(default)]
@@ -113,6 +115,7 @@ pub struct Session {
     pub model: String,
     model_name: String,
     pub provider_kind: String,
+    provider_brand: String,
     pub public_key: Option<(String, String)>,
     pub effort: String,
     pub levels: Value,
@@ -148,22 +151,18 @@ impl Session {
 
     fn item(&mut self, role: &str, key: &str) -> &mut Message {
         let id = format!("{role}/{}/{key}", self.turn);
-        let model_name = &self.model_name;
         let messages = &mut self.chat.messages;
         let index = messages.iter().position(|m| m.id == id).unwrap_or_else(|| {
-            messages.insert(
-                0,
-                Message {
-                    id,
-                    role: role.to_owned(),
-                    model_name: if matches!(role, "assistant" | "preview") {
-                        model_name.clone()
-                    } else {
-                        String::new()
-                    },
-                    ..Default::default()
-                },
-            );
+            let mut item = Message {
+                id,
+                role: role.to_owned(),
+                ..Default::default()
+            };
+            if matches!(role, "assistant" | "preview") {
+                item.model_name = self.model_name.clone();
+                item.provider_brand = self.provider_brand.clone();
+            }
+            messages.insert(0, item);
             0
         });
         self.changed = Some(index);
@@ -201,6 +200,7 @@ impl Session {
                 model,
                 model_name,
                 provider_kind,
+                provider_brand,
                 effort,
                 levels,
                 search,
@@ -208,6 +208,7 @@ impl Session {
                 uploads,
             } => {
                 self.provider_kind = provider_kind;
+                self.provider_brand = provider_brand;
                 self.effort = effort;
                 self.levels = levels;
                 self.model_name = if model_name.is_empty() {
@@ -346,6 +347,7 @@ impl Session {
                                     id: format!("done/{}", self.chat.messages.len()),
                                     role: "assistant".into(),
                                     model_name: self.model_name.clone(),
+                                    provider_brand: self.provider_brand.clone(),
                                     content: text,
                                     ..Default::default()
                                 },

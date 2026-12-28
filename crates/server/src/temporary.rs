@@ -350,12 +350,12 @@ impl Session {
             bytes: 0,
         }
     }
-    fn ready(&self, kind: &str, vm: bool) -> Value {
+    fn ready(&self, kind: &str, brand: &str, vm: bool) -> Value {
         if !self.private {
-            return json!({"type":"ready","readOnly":true,"modelName":self.model_name});
+            return json!({"type":"ready","readOnly":true,"modelName":self.model_name,"providerBrand":brand});
         }
         let levels: Vec<_> = self.levels.split_whitespace().collect();
-        json!({"type":"ready","model":self.model,"modelName":self.model_name,"providerKind":kind,"effort":self.effort,
+        json!({"type":"ready","model":self.model,"modelName":self.model_name,"providerKind":kind,"providerBrand":brand,"effort":self.effort,
             "levels":levels,"search":"off","vm":vm,"uploads":true})
     }
     fn accept(&mut self, frame: Value) -> Result<Action> {
@@ -524,8 +524,12 @@ impl Session {
         let mut frames = mpsc::unbounded_channel::<Value>().1;
         send(
             socket,
-            self.ready(access.endpoint.kind(), machine.is_some())
-                .to_string(),
+            self.ready(
+                access.endpoint.kind(),
+                access.endpoint.brand(),
+                machine.is_some(),
+            )
+            .to_string(),
         )
         .await?;
         loop {
@@ -742,7 +746,7 @@ mod tests {
     fn private_effort_respects_discovered_levels() {
         let mut chat = Session::new("low high", "custom", "high", vec![], Network::Vpn, true);
         assert_eq!(
-            chat.ready("openai", false)["levels"],
+            chat.ready("openai", "openai", false)["levels"],
             json!(["low", "high"])
         );
         let Ok(Action::Answer(answer)) = chat.accept(json!({"type":"thinking","text":"medium"}))
@@ -773,7 +777,7 @@ mod tests {
     #[test]
     fn private_steering_stays_in_one_socket() {
         let mut chat = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);
-        assert!(chat.ready("openai", false)["vm"] == false);
+        assert!(chat.ready("openai", "openai", false)["vm"] == false);
         for (kind, id) in [("question", "one"), ("steer", "two")] {
             let frame = json!({"type":kind,"id":id,"text":id});
             assert!(matches!(chat.accept(frame.clone()), Ok(Action::Run)));

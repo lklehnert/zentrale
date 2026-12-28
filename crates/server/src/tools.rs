@@ -142,6 +142,7 @@ impl Activity {
     pub fn shell(command: &shell::Shell, output: Value) -> (Value, Self) {
         let summary = json!({"name":shell::TOOL,
             "arguments":json!({"command":command.command}).to_string(),
+            "success":output["error"].is_null() && output["exitCode"] == 0,
             "content":output.get("error").cloned().unwrap_or_else(||json!({"exitCode":output["exitCode"],"truncated":output["truncated"]}))});
         (
             output,
@@ -161,7 +162,7 @@ impl Activity {
             }
         };
         let summary = json!({"name":search::TOOL,"arguments":json!({"query":query.text()}).to_string(),
-            "network":true,"content":content});
+            "network":true,"success":output["error"].is_null(),"content":content});
         if let Some(fields) = output.as_object_mut() {
             fields.remove("provider");
             if fields.contains_key("error") {
@@ -179,7 +180,7 @@ impl Activity {
 
     pub fn deliver(file: File) -> (Value, Self) {
         let output = json!({"name":file.name,"size":file.bytes.len()});
-        let summary = json!({"name":DELIVER,"arguments":output.to_string(),"content":"delivered"});
+        let summary = json!({"name":DELIVER,"arguments":output.to_string(),"content":"delivered","success":true});
         (
             output,
             Self {
@@ -193,7 +194,8 @@ impl Activity {
     }
 
     pub fn failed(tool: &str, arguments: Value, error: &str) -> (Value, Self) {
-        let summary = json!({"name":tool,"arguments":arguments.to_string(),"content":error});
+        let summary =
+            json!({"name":tool,"arguments":arguments.to_string(),"content":error,"success":false});
         (
             json!({"error":error}),
             Self {
@@ -204,7 +206,7 @@ impl Activity {
     }
     pub fn rewritten(texts: Vec<String>) -> (Value, Self) {
         let args = json!({"passages":texts.len(),"network":true});
-        let summary = json!({"name":HUMANIZE,"arguments":args.to_string(),"content":"completed","network":true});
+        let summary = json!({"name":HUMANIZE,"arguments":args.to_string(),"content":"completed","success":true,"network":true});
         (
             json!({"texts":texts}),
             Self {
@@ -254,7 +256,7 @@ pub struct Grant {
 impl Activity {
     pub fn review(grant: &Grant, allowed: bool) -> Self {
         let summary = json!({"name":"review","arguments":json!({"tool":HUMANIZE,"model":grant.reviewer}).to_string(),
-            "content":if allowed {"approved"} else {"denied"}});
+            "content":if allowed {"approved"} else {"denied"},"success":allowed});
         Self {
             summary,
             file: None,

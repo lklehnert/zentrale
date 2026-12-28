@@ -24,6 +24,7 @@ pub(crate) const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
 pub(crate) const CODE: Tone = (0xf4f4f8, 0x292a34);
 pub(crate) const CONTROL_HEIGHT: f32 = 32.;
 pub(crate) const CONTROL_RADIUS: f32 = 6.;
+pub(crate) const FONT_FAMILY: &str = "Noto Sans";
 
 pub(crate) fn kit_button(id: impl Into<ElementId>) -> Button {
     Button::new(id).cursor_pointer()

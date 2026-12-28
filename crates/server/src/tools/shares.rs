@@ -135,9 +135,9 @@ impl Call {
             Ok((output, file)) => {
                 let summary = if self.kind == DOWNLOAD {
                     json!({"name":self.kind,"arguments":json!({"shareId":id,"name":text(&output,"name")}).to_string(),
-                        "content":"delivered","network":true})
+                        "content":"delivered","success":true,"network":true})
                 } else {
-                    json!({"name":self.kind,"arguments":log.to_string(),"content":"completed","network":self.kind!=LIST})
+                    json!({"name":self.kind,"arguments":log.to_string(),"content":"completed","success":true,"network":self.kind!=LIST})
                 };
                 (output, Activity { summary, file })
             }

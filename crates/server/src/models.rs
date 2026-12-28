@@ -45,7 +45,7 @@ pub fn install(
         return Err("unbound imported models use the reserved provider ID".into());
     }
     if !runner.url.is_empty() {
-        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"authMode":if runner.chatgpt() {"chatgpt"} else {"api"},
+        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"brand":runner.brand(),"authMode":if runner.chatgpt() {"chatgpt"} else {"api"},
             "defaultModel":runner.model,"nativeEndpoint":runner.destination(),"ownerId":runner.owner});
         tx.execute(
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider',?,?)

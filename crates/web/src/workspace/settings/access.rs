@@ -239,18 +239,17 @@ fn row(title: &str, detail: String, compact: bool, actions: gpui_kit::Div) -> gp
         .child(actions.flex().flex_wrap().gap_1())
 }
 
-fn command(id: String, run: impl Fn() + 'static) -> Button {
+fn row_button(id: String, label: &'static str, glyph: Glyph) -> Button {
     kit_button(id)
         .ghost()
         .compact()
-        .on_click(move |_, _, _| forms::settings(&run))
-}
-
-fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 'static) -> Button {
-    command(id, run)
         .icon(glyph)
         .tooltip(label)
         .accessibility_label(label)
+}
+
+fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 'static) -> Button {
+    row_button(id, label, glyph).on_click(move |_, _, _| forms::settings(&run))
 }
 
 fn machine_row(
@@ -351,22 +350,18 @@ fn key_row(key: Value, personal: bool, compact: bool) -> gpui_kit::Div {
     );
     let public = text(&key, "publicKey").to_owned();
     let details = key.clone();
-    let copy = kit_button(format!("copy-key-{id}"))
-        .ghost()
-        .compact()
-        .label(tr("Kopieren"))
-        .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(public.clone()))
-        });
+    let copy = row_button(format!("copy-key-{id}"), tr("Kopieren"), Glyph::Copy).on_click(
+        move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(public.clone())),
+    );
     row(
         text(&key, "name"),
         detail.join(", "),
         compact,
-        div().child(copy).child(
-            command(format!("details-key-{id}"), move || {
-                keys::public(&details, personal).save()
-            })
-            .label(tr("Details")),
-        ),
+        div().child(copy).child(icon_command(
+            format!("details-key-{id}"),
+            tr("Details"),
+            Glyph::Eye,
+            move || keys::public(&details, personal).save(),
+        )),
     )
 }

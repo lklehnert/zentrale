@@ -4,6 +4,13 @@ json_object(
     'id', r.id, 'role', r.role, 'content', data->>'content',
     'modelName', CASE WHEN r.role='assistant' AND json_type(data,'$.modelName')='text'
                      THEN data->>'modelName' END,
+    'providerBrand', CASE WHEN r.role='assistant' THEN coalesce(data->>'providerBrand', (
+        SELECT coalesce(p.data->>'brand', CASE
+            WHEN p.data->>'authMode'='chatgpt' OR p.data->>'name'='OpenAI' THEN 'openai'
+            WHEN p.data->>'kind'<>'openai' THEN p.data->>'kind' END)
+        FROM usage_ledger u JOIN model_catalog p ON p.kind='provider' AND p.id=u.data->>'providerId'
+        WHERE u.kind='usage' AND u.id=r.id AND u.parent_id=r.parent_id AND u.data->>'purpose'='chat'
+    )) END,
     'createdAt', coalesce(data->>'createdAt', r.created_at),
     'callId', data->>'callId', 'toolName', data->>'toolName',
     'toolCommand', coalesce(data->>'toolCommand', @command@), 'attachments', data->'attachments',

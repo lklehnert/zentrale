@@ -27,6 +27,7 @@ mod menu;
 mod models;
 pub(crate) mod palette;
 pub(super) mod private_chat;
+mod provider_icons;
 mod providers;
 mod report;
 pub(crate) mod response;
@@ -870,7 +871,7 @@ impl Render for Workspace {
         let root = div()
             .size_full()
             .flex()
-            .font_family("Ubuntu")
+            .font_family(crate::appearance::FONT_FAMILY)
             .text_size(px(15.))
             .text_color(color(INK))
             .bg(color(BACKGROUND));
@@ -1173,6 +1174,7 @@ impl Render for Workspace {
                         .get_or_init(|| crate::markdown::parse(&m.content));
                     row = row.child(response::answer(
                         &m.model_name,
+                        &m.provider_brand,
                         blocks,
                         (!m.streaming).then_some(m.content.as_str()),
                     ))
@@ -1204,6 +1206,7 @@ impl Render for Workspace {
         if let Some(frame) = live {
             history = history.child(div().id("stream").flex_shrink_0().child(response::answer(
                 &frame.model_name,
+                &frame.provider_brand,
                 &crate::markdown::parse(&frame.text),
                 None,
             )));
@@ -1461,8 +1464,7 @@ pub async fn start(session: Option<String>) {
         .run(move |cx: &mut App| {
             cx.text_system()
                 .add_fonts(vec![
-                    Cow::Borrowed(include_bytes!("../Ubuntu-Regular.ttf").as_slice()),
-                    Cow::Borrowed(include_bytes!("../Ubuntu-Bold.ttf").as_slice()),
+                    Cow::Borrowed(include_bytes!("../NotoSans.ttf").as_slice()),
                     Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
                 ])
                 .expect("embedded fonts");

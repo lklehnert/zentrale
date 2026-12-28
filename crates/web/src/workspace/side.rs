@@ -254,6 +254,7 @@ impl Workspace {
                 let done = i + 1 < state.entries.len() || !state.busy;
                 turn = turn.child(response::answer(
                     &q.model_name,
+                    &q.provider_brand,
                     q.formatted
                         .get_or_init(|| crate::markdown::parse(&q.answer)),
                     done.then_some(q.answer.as_str()),

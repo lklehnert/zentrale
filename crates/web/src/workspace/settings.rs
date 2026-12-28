@@ -356,20 +356,14 @@ impl Workspace {
                     area.title()
                 };
                 let active = area == route.selected().0 && !compact;
-                control(title, cx, move |_| route.select(area, 0).navigate())
-                    .ghost()
-                    .selected(active)
-                    .when(active, |button| {
-                        button.bg(color(TINT)).text_color(color(ACCENT))
-                    })
-                    .w_full()
-                    .min_h(px(40.))
-                    .px_3()
-                    .justify_start()
-                    .accessibility_label(title)
-                    .child(icon(area.glyph(), 17., if active { ACCENT } else { MUTED }))
-                    .child(div().min_w_0().flex_1().child(title))
-                    .when(compact, |b| b.child(icon(Glyph::ChevronRight, 15., MUTED)))
+                nav(title, area.glyph(), cx, move |_| {
+                    route.select(area, 0).navigate()
+                })
+                .selected(active)
+                .when(active, |button| {
+                    button.bg(color(TINT)).text_color(color(ACCENT))
+                })
+                .when(compact, |b| b.child(icon(Glyph::ChevronRight, 15., MUTED)))
             }))
     }
 

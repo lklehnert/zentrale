@@ -188,6 +188,7 @@ pub fn message(raw: &str, agent: &str, id: &str, done: bool) -> Option<Value> {
         failure = match status {
             "declined" => "auto-approval denied: the agent declined this action",
             "failed" if kind != "commandExecution" => "failed",
+            "interrupted" | "cancelled" | "canceled" | "timed_out" => status,
             _ => "",
         }
         .into()

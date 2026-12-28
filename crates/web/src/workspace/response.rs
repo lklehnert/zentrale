@@ -466,7 +466,12 @@ pub(super) fn thinking(text: &str) -> impl IntoElement {
         )
 }
 
-pub(super) fn answer(model_name: &str, blocks: &[Block], source: Option<&str>) -> impl IntoElement {
+pub(super) fn answer(
+    model_name: &str,
+    provider_brand: &str,
+    blocks: &[Block],
+    source: Option<&str>,
+) -> impl IntoElement {
     let model_name = zentrale_transcript::model_title(model_name);
     KitMessage::new()
         .id("answer")
@@ -475,13 +480,15 @@ pub(super) fn answer(model_name: &str, blocks: &[Block], source: Option<&str>) -
             message.header(
                 MessageHeader::new().w_full().content_inset(false).child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
                         .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(MUTED))
-                        .child(model_name.to_owned()),
+                        .children(provider_icons::icon(provider_brand))
+                        .child(div().min_w_0().truncate().child(model_name.to_owned())),
                 ),
             )
         })

@@ -422,6 +422,7 @@ async fn run(
     else {
         return Ok(false);
     };
+    let brand = body.endpoint.brand();
     if *signals.borrow() != generation {
         return Ok(true);
     }
@@ -438,14 +439,24 @@ async fn run(
             &in_use,
             |update| {
                 match update {
-                    Update::Preview(visible) => {
-                        publish(app, agent, &response, &model_name, Live::Answer(visible))
-                    }
-                    Update::Thinking(text) => {
-                        publish(app, agent, &response, &model_name, Live::Thinking(text))
-                    }
+                    Update::Preview(visible) => publish(
+                        app,
+                        agent,
+                        &response,
+                        &model_name,
+                        brand,
+                        Live::Answer(visible),
+                    ),
+                    Update::Thinking(text) => publish(
+                        app,
+                        agent,
+                        &response,
+                        &model_name,
+                        brand,
+                        Live::Thinking(text),
+                    ),
                     Update::Retry => {
-                        publish(app, agent, &response, &model_name, Live::Cancelled);
+                        publish(app, agent, &response, &model_name, brand, Live::Cancelled);
                         progress(&app.store()?.db, agent, "running", "", "retrying_turn")?;
                         app.changed.send_replace(());
                     }
@@ -460,7 +471,7 @@ async fn run(
                     }
                     Update::Next => {
                         status(&app.store()?.db, agent, "running", "")?;
-                        publish(app, agent, &response, &model_name, Live::Cancelled);
+                        publish(app, agent, &response, &model_name, brand, Live::Cancelled);
                         response = id()?;
                     }
                 }
@@ -499,7 +510,7 @@ async fn run(
         }
     };
     let Ok(Some(reply)) = result else {
-        publish(app, agent, &response, &model_name, Live::Cancelled);
+        publish(app, agent, &response, &model_name, brand, Live::Cancelled);
         return result.map(|_| true);
     };
     let (app, agent) = (app.clone(), agent.to_string());
@@ -512,6 +523,7 @@ async fn run(
             Record::Final {
                 text: reply,
                 model_name: model_name.clone(),
+                brand,
             },
             humanizer.as_deref(),
         );
@@ -520,6 +532,7 @@ async fn run(
             &agent,
             &response,
             &model_name,
+            brand,
             if matches!(complete, Ok(true)) {
                 Live::Done
             } else {
@@ -551,6 +564,7 @@ pub enum Record {
     Final {
         text: Option<String>,
         model_name: String,
+        brand: &'static str,
     },
 }
 fn record(
@@ -613,10 +627,12 @@ fn record(
         Record::Final {
             text: Some(text),
             model_name,
+            brand,
         } => {
             message["role"] = "assistant".into();
             message["content"] = text.into();
             message["modelName"] = model_name.into();
+            message["providerBrand"] = brand.into();
             status(&tx, agent, "idle", "")?;
             recovery::clear_completed(&tx, agent)?;
             tx.execute(
@@ -644,14 +660,14 @@ enum Live<'a> {
     Cancelled,
 }
 
-fn publish(app: &Service, agent: &str, id: &str, model_name: &str, update: Live<'_>) {
+fn publish(app: &Service, agent: &str, id: &str, model_name: &str, brand: &str, update: Live<'_>) {
     let (body, thinking, state) = match update {
         Live::Answer(body) => (body, "", "running"),
         Live::Thinking(thinking) => ("", thinking, "running"),
         Live::Done => ("", "", "done"),
         Live::Cancelled => ("", "", "cancelled"),
     };
-    let frame = json!({"id":id,"agentId":agent,"modelName":model_name,"text":body,"thinking":thinking,"revision":body.len(),"snapshot":true,"status":state});
+    let frame = json!({"id":id,"agentId":agent,"modelName":model_name,"providerBrand":brand,"text":body,"thinking":thinking,"revision":body.len(),"snapshot":true,"status":state});
     let _ = app.live.send((
         agent.to_owned(),
         json!({"type":"response","data":frame.to_string()}).to_string(),

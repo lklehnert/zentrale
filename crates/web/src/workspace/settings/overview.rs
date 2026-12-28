@@ -46,8 +46,10 @@ pub(in crate::workspace) fn connection_row(
     if !detail.is_empty() {
         append(&name, "small", detail);
     }
-    let button = menu::button(&header, tr("Bearbeiten"), open);
+    let button = menu::button(&header, "", open);
     let _ = button.set_attribute("data-variant", "quiet");
+    let edit = tr("Bearbeiten");
+    form_icon(&button, Glyph::Pencil, edit, &format!("{edit}, {title}"));
 }
 
 fn row(parent: &Element) -> Element {

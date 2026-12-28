@@ -1,9 +1,12 @@
 //! Tool receipts and file changes belong beside the messages that produced them.
 use super::super::*;
 use forms::text;
-use gpui_kit::{Div, FontWeight, Stateful, component::accordion::Accordion};
+use gpui_kit::{
+    Div, FontWeight, Stateful,
+    component::{accordion::Accordion, tooltip::Tooltip},
+};
 use std::collections::HashSet;
-use zentrale_transcript::activity::{Part, View, tool_summary};
+use zentrale_transcript::activity::{Part, View, receipt_success, summary_success, tool_summary};
 
 #[derive(Default)]
 pub(in crate::workspace) struct Expansions {
@@ -85,7 +88,27 @@ impl Workspace {
             }),
             _ => None,
         };
-        self.disclosure(&key, title.clone(), preview, cx, |cx| {
+        let success = match message.activities.as_slice() {
+            [] if receipt => receipt_success(&json!(message.content)),
+            [entry] => summary_success(entry).or_else(|| {
+                receipt
+                    .then(|| receipt_success(&json!(message.content)))
+                    .flatten()
+            }),
+            entries if !entries.is_empty() => {
+                let mut outcomes = entries.iter().map(summary_success);
+                if outcomes.clone().any(|outcome| outcome == Some(false)) {
+                    Some(false)
+                } else {
+                    outcomes
+                        .all(|outcome| outcome == Some(true))
+                        .then_some(true)
+                }
+            }
+            _ => None,
+        };
+        let status = (message.role == "tool" || entry.is_some()).then(|| status_icon(success));
+        self.disclosure(&key, title.clone(), preview, status, cx, |cx| {
             let mut body = stack();
             let mut empty = true;
             if receipt {
@@ -99,7 +122,12 @@ impl Workspace {
             }
             for (index, entry) in message.activities.iter().enumerate() {
                 let name = text(entry, "name");
-                let parts = view.entry(name, entry, text(entry, "content"));
+                let content = match &entry["content"] {
+                    Value::String(text) => Cow::Borrowed(text.as_str()),
+                    Value::Null => Cow::Borrowed(""),
+                    value => Cow::Owned(value.to_string()),
+                };
+                let parts = view.entry(name, entry, &content);
                 if parts.is_empty() {
                     continue;
                 }
@@ -121,7 +149,7 @@ impl Workspace {
     }
 
     fn change_details(&self, key: &str, change: &Value, cx: &mut Context<Self>) -> Accordion {
-        self.disclosure(key, diff::title(change), None, cx, |cx| {
+        self.disclosure(key, diff::title(change), None, None, cx, |cx| {
             let limit = self
                 .activities
                 .diff_limits
@@ -149,6 +177,7 @@ impl Workspace {
         key: &str,
         title: String,
         preview: Option<String>,
+        status: Option<Stateful<Div>>,
         cx: &mut Context<Self>,
         body: impl FnOnce(&mut Context<Self>) -> Div,
     ) -> Accordion {
@@ -172,6 +201,7 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .text_sm()
+                            .children(status)
                             .child(div().max_w_full().truncate().child(title))
                             .when_some(preview, |label, preview| {
                                 label.child(
@@ -234,7 +264,9 @@ impl Workspace {
                     text, label, style, ..
                 } => code(&label, &text, style),
                 Details(label, text) => {
-                    div().child(self.disclosure(&key, label, None, cx, |_| code("", &text, "")))
+                    div().child(
+                        self.disclosure(&key, label, None, None, cx, |_| code("", &text, "")),
+                    )
                 }
                 Group(label, parts) => stack()
                     .child(caption(label))
@@ -297,6 +329,22 @@ impl Workspace {
         }
         body
     }
+}
+
+fn status_icon(success: Option<bool>) -> Stateful<Div> {
+    div()
+        .id("tool-status")
+        .size(px(14.))
+        .flex_shrink_0()
+        .when_some(success, |slot, success| {
+            let (glyph, tone, label) = if success {
+                (Glyph::Check, (0x28734d, 0x80d7a4), tr("Erfolgreich"))
+            } else {
+                (Glyph::X, (0xb2342d, 0xffa497), tr("Fehlgeschlagen"))
+            };
+            slot.child(icon(glyph, 14., tone))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip::new(label)).into())
+        })
 }
 
 fn row_key(message: &Message) -> String {
