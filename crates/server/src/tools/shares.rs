@@ -40,7 +40,7 @@ pub fn declare(list: &mut Value) {
         ),
         (
             READ,
-            "Read a UTF-8 excerpt from a file or a textPath returned by search. Continue with nextOffset.",
+            "Read UTF-8 text or extract the text layer of an original PDF. Prefer textPath returned by search to include indexed OCR. Read all needed excerpts using nextOffset and use the returned path for the next excerpt if present. An indexState of ocr or ocr-failed means scanned text may be missing.",
             json!({"shareId":share,"path":path,"offset":{"type":"integer","minimum":0,"maximum":TEXT_FILE_LIMIT},
                 "limit":{"type":"integer","minimum":1,"maximum":EXCERPT}}),
             json!(["shareId", "path"]),

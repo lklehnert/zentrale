@@ -32,7 +32,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install build and test dependencies
         run: |
-          sh .github/scripts/install-test-deps.sh ca-certificates git python3 openssh-client curl openssl fish
+          sh .github/scripts/install-test-deps.sh ca-certificates git python3 openssh-client curl openssl fish poppler-utils
           sh crates/server/build-keygen.sh /tmp/zentrale-keygen /tmp/test-ssh
           sh crates/worker/install-goose.sh /tmp/test-goose/goose
           echo ZENTRALE_GOOSE_BINARY=/tmp/test-goose/goose >> "$GITHUB_ENV"

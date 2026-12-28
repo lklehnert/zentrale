@@ -66,7 +66,7 @@ COPY deploy/inference/worker.mjs deploy/inference/route*.mjs deploy/inference/cl
 RUN node --test && rm ./*.test.mjs
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl iproute2 tor libatomic1 libstdc++6 openssl python3 wireguard-tools \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl iproute2 tor libatomic1 libstdc++6 openssl poppler-utils python3 wireguard-tools \
     && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
          apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs kmod file; \
        fi \

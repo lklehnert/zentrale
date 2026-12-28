@@ -1,5 +1,6 @@
 //! The DomainShare agent API. All requests are HTTPS, bounded and scoped to
 //! the authenticated account chosen by the caller.
+use super::pdf;
 use crate::{Error, Network, Result, endpoint, files, routes::Routes, text, vpn};
 use openidconnect::url::Url;
 use serde_json::{Value, json};
@@ -16,6 +17,9 @@ use zeroize::Zeroizing;
 
 const PREFIX: &str = "/api/agent/v1";
 const METADATA: usize = 2 * 1024 * 1024;
+// DomainShare keeps up to 2 Mi Unicode characters of indexed text. JSON
+// control-character escapes and accompanying metadata need extra space.
+const DOCUMENT: usize = 7 * METADATA;
 pub const TEXT_FILE_LIMIT: usize = 16 * 1024 * 1024;
 const DOWNLOAD_LIMIT: usize = 256 * 1024 * 1024;
 pub const EXCERPT: usize = 8192;
@@ -24,6 +28,8 @@ const UNAVAILABLE: &str = "DomainShare konnte die Anfrage nicht beantworten.";
 const TLS: &str = "Zentrale konnte das DomainShare-Zertifikat nicht prüfen.";
 const INVALID: &str = "Ungültiger relativer Dateipfad.";
 const TOO_LARGE: &str = "Die DomainShare-Antwort überschreitet das Größenlimit.";
+const NO_TEXT: &str =
+    "Das PDF enthält keine auslesbare Textschicht. Das Original kann als Anhang geladen werden.";
 
 pub struct Client {
     address: Url,
@@ -286,23 +292,74 @@ impl Client {
             if !document_id(id) {
                 return Err(INVALID.into());
             }
-            let response = self
-                .json(routes, network, &format!("/documents/{id}"), &[])
+            let bytes = self
+                .get(routes, network, &format!("/documents/{id}"), &[], DOCUMENT)
                 .await?;
+            let response: Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
             let contents = text(&response, "text");
-            if contents.is_empty() {
+            let state = text(&response, "state");
+            if !contents.trim().is_empty() {
+                let mut result = excerpt(contents, offset, limit)?;
+                indicate_partial_index(&mut result, state);
+                return Ok(result);
+            }
+            let name = text(&response, "name");
+            if response["extension"] != "pdf" && !name.to_ascii_lowercase().ends_with(".pdf") {
                 return Err(
                     "Kein indexierter Text verfügbar. Das Original kann als Anhang geladen werden."
                         .into(),
                 );
             }
-            return excerpt(contents, offset, limit);
+            let original = self
+                .get(
+                    routes,
+                    network,
+                    &format!("/documents/{id}/content"),
+                    &[],
+                    TEXT_FILE_LIMIT,
+                )
+                .await?;
+            let mut result = pdf_excerpt(&original, offset, limit, state).await?;
+            // Continue with the same original even if OCR finishes between excerpts.
+            if let Some(path) = original_path(&response) {
+                result["path"] = path.into();
+            }
+            return Ok(result);
         }
         let original = self.file(routes, network, path).await?;
+        if files::mime(path, &original) == "application/pdf" {
+            return pdf_excerpt(&original, offset, limit, "").await;
+        }
         let contents =
-            std::str::from_utf8(&original).map_err(|_| "Die Datei enthält keinen UTF-8-Text.")?;
+            std::str::from_utf8(&original).map_err(|_| "Das Dateiformat kann hier nicht als Text gelesen werden. Nutze den indexierten Text, falls verfügbar, oder lade das Original als Anhang.")?;
         excerpt(contents, offset, limit)
     }
+}
+
+fn indicate_partial_index(result: &mut Value, state: &str) {
+    if matches!(state, "pending" | "ocr" | "ocr-failed" | "failed") {
+        result["indexState"] = state.into();
+    }
+}
+
+async fn pdf_excerpt(
+    bytes: &[u8],
+    offset: usize,
+    limit: usize,
+    index_state: &str,
+) -> Result<Value> {
+    let contents = Zeroizing::new(pdf::extract(bytes, TEXT_FILE_LIMIT).await?);
+    if contents.trim().is_empty() {
+        return Err(match index_state {
+            "pending" | "ocr" => "Das PDF hat keine auslesbare Textschicht. Die Texterkennung in DomainShare steht noch aus.",
+            "ocr-failed" => "Das PDF hat keine auslesbare Textschicht. Die Texterkennung in DomainShare ist fehlgeschlagen.",
+            _ => NO_TEXT,
+        }.into());
+    }
+    let mut result = excerpt(&contents, offset, limit)?;
+    result["textSource"] = "pdf-text-layer".into();
+    indicate_partial_index(&mut result, index_state);
+    Ok(result)
 }
 
 fn response(exit: ExitStatus, status: &[u8], limit_error: &'static str) -> Result<()> {
@@ -354,6 +411,11 @@ fn short(value: &str, cap: usize) -> &str {
     &value[..value.floor_char_boundary(cap.min(value.len()))]
 }
 
+fn original_path(row: &Value) -> Option<String> {
+    let path = format!("{}/{}", text(row, "sourceId"), text(row, "path"));
+    split(&path, true).is_ok().then_some(path)
+}
+
 fn search_page(response: &Value, cursor: &str) -> Result<Value> {
     let rows = response["items"]
         .as_array()
@@ -373,8 +435,7 @@ fn search_page(response: &Value, cursor: &str) -> Result<Value> {
             let name = text(row, "name");
             let mut item = json!({"name":short(name,255),"source":short(text(row,"source"),240),
             "snippet":short(text(row,"snippet"),640)});
-            let path = format!("{}/{}", text(row, "sourceId"), text(row, "path"));
-            if split(&path, true).is_ok() {
+            if let Some(path) = original_path(row) {
                 item["path"] = json!(path);
             }
             if matches!(
@@ -492,6 +553,30 @@ import json, ssl, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+def pdf(commands):
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources "
+        b"<< /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(commands), commands),
+    ]
+    result = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(result))
+        result.extend(b"%d 0 obj\n%s\nendobj\n" % (index, obj))
+    start = len(result)
+    result.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets:
+        result.extend(b"%010d 00000 n \n" % offset)
+    result.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
+    return bytes(result)
+
+pdf_with_text = pdf(b"BT /F1 12 Tf 72 720 Td (Example document) Tj ET")
+pdf_without_text = pdf(b"0 0 10 10 re f")
+
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -515,6 +600,15 @@ class Fixture(BaseHTTPRequestHandler):
             content = {"items": [{"id": "a" * 32, "name": "Notes.pdf", "sourceId": "private:alice", "path": "Notes & Plans.txt"}]}
         elif url.path == "/prefix/api/agent/v1/documents/" + "a" * 32 and user == ["alice"]:
             content = {"text": "Indexed content"}
+        elif url.path == "/prefix/api/agent/v1/documents/" + "b" * 32 and user == ["alice"]:
+            content = {"text": "", "state": "ocr", "name": "Example.pdf", "extension": "pdf",
+                       "sourceId": "private:alice", "path": "Example.pdf"}
+        elif url.path == "/prefix/api/agent/v1/documents/" + "c" * 32 and user == ["alice"]:
+            content = {"text": "", "state": "ocr-failed", "name": "Image only.pdf", "extension": "pdf"}
+        elif url.path == "/prefix/api/agent/v1/documents/" + "b" * 32 + "/content" and user == ["alice"]:
+            content = pdf_with_text
+        elif url.path == "/prefix/api/agent/v1/documents/" + "c" * 32 + "/content" and user == ["alice"]:
+            content = pdf_without_text
         elif url.path == "/prefix/api/agent/v1/file" and user == ["alice"] and params.get("source") == ["private:alice"]:
             if params.get("path") == ["redirect"]:
                 self.send_response(302)
@@ -537,6 +631,8 @@ class Fixture(BaseHTTPRequestHandler):
                 return
             if params.get("path") == ["Notes & Plans.txt"]:
                 content = b"plan!\n"
+            elif params.get("path") == ["Example.pdf"]:
+                content = pdf_with_text
             else:
                 status = 404
         else:
@@ -617,6 +713,40 @@ server.serve_forever()
             "plan"
         );
         assert_eq!(alice.file(&routes, direct, path).await.unwrap(), b"plan!\n");
+        // Developer machines may run without Poppler. The CI and runtime
+        // container both install the real extractor.
+        if Command::new("pdftotext")
+            .arg("-v")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .is_ok_and(|status| status.success())
+        {
+            let indexed = format!("@document/{}", "b".repeat(32));
+            let first = alice.read(&routes, direct, &indexed, 0, 7).await.unwrap();
+            assert_eq!(
+                first,
+                json!({"text":"Example","nextOffset":7,"path":"private:alice/Example.pdf",
+                    "textSource":"pdf-text-layer","indexState":"ocr"})
+            );
+            let rest = alice
+                .read(&routes, direct, text(&first, "path"), 7, EXCERPT)
+                .await
+                .unwrap();
+            assert_eq!(text(&rest, "text").trim(), "document");
+            assert!(rest["nextOffset"].is_null());
+            let blank = format!("@document/{}", "c".repeat(32));
+            let failed = alice
+                .read(&routes, direct, &blank, 0, EXCERPT)
+                .await
+                .unwrap_err();
+            assert!(
+                failed
+                    .message()
+                    .contains("Texterkennung in DomainShare ist fehlgeschlagen")
+            );
+        }
         let large = alice
             .download(&routes, direct, "private:alice/large.bin", &directory.0)
             .await

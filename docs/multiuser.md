@@ -116,7 +116,7 @@ Under **Settings → Administration → Access → File shares**, add the HTTPS 
 
 The Zentrale account name must be the corresponding AD `sAMAccountName`. Use the integration where administrators or your identity provider control that mapping. Zentrale checks access for the current chat owner on each request and DomainShare applies that account's AD permissions.
 
-Regular chats can browse folders, search by filename or indexed text, read UTF-8 excerpts, and attach original files up to 256 MiB. For example, ask the agent to find the travel policy in the Team Documents share and attach the original. These tools run without a VM and use the chat's network setting. A VPN or Tor chat needs a route to the DomainShare instance through that network. Shares are unavailable in private chats. Revoking access affects future requests. Copies already in the chat follow the chat's retention.
+Regular chats can browse folders, search by filename or indexed text, read excerpts from text files and PDFs, and attach original files up to 256 MiB. For PDFs without indexed text, Zentrale reads the original text layer with Poppler. Image-only PDFs use DomainShare's OCR when available. Standalone installations need `pdftotext` from Poppler to read original PDFs. These tools run without a VM and use the chat's network setting. A VPN or Tor chat needs a route to the DomainShare instance through that network. Shares are unavailable in private chats. Revoking access affects future requests. Copies already in the chat follow the chat's retention.
 
 ## Sharing conversations and managing older workspaces
 

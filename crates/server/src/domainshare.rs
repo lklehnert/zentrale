@@ -3,6 +3,7 @@ use super::*;
 use openidconnect::url::Url;
 
 pub(crate) mod client;
+mod pdf;
 
 const KIND: &str = "domainshare";
 const UNAVAILABLE: &str = "Diese Dateifreigabe ist nicht verfügbar.";
