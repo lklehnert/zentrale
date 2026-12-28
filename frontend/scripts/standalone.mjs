@@ -545,13 +545,16 @@ try {
   await expect(draft).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(draft).toBeVisible();
-  await page.mouse.click(100, 642);
+  await page.mouse.click(100, page.viewportSize().height - 64);
+  await expect(page).toHaveURL(/#\/settings\/personal$/);
   await expect(draft).toBeHidden();
-  await page.mouse.click(1063, 247);
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.goto("/#/settings/personal/appearance");
+  await expect(async () => {
+    await page.mouse.click(1074, 241);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", {
+      timeout: 500,
+    });
+  }).toPass();
   await page.mouse.click(33, 29);
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue("Ungesendeter Entwurf");
