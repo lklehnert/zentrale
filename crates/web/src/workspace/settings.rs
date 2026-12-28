@@ -494,7 +494,7 @@ impl Workspace {
         let compact = available < 550.;
         let machines = area == Area::Machines;
         let body = if editor {
-            forms::settings_view(available, tab).into_any_element()
+            forms::settings_view(available, area.title(), tab).into_any_element()
         } else if area == Area::Display {
             display_settings(cx).into_any_element()
         } else if machines && self.settings_access.is_some() {

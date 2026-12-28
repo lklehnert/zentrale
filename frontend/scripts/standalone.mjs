@@ -480,7 +480,8 @@ try {
   await page.goto("/");
   const headers = (await wasm).headers();
   expect(headers["content-type"]).toBe("application/wasm");
-  expect(headers["content-encoding"]).toBe("gzip");
+  expect(["br", "gzip"]).toContain(headers["content-encoding"]);
+  expect(headers["cache-control"]).toContain("immutable");
   const password = randomUUID();
   await page.locator('[name="password"]').fill(password);
   await page.locator('[name="confirm"]').fill(password);

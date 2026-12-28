@@ -14,6 +14,7 @@ pub enum Body {
     Entry,
     File,
     Gzip,
+    Brotli,
     Inflate,
 }
 
@@ -50,27 +51,29 @@ fn office(host: &str, html: bool) -> Option<String> {
     Some(format!("default-src 'none'; script-src {origin} {scripts}; connect-src {origin} blob: data:; img-src {origin} blob: data:; style-src {origin} 'unsafe-inline'; font-src {origin} data:; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'{sandbox}"))
 }
 
-fn accepts_gzip(header: &str) -> bool {
-    header.split(',').any(|entry| {
-        let mut parts = entry.split(';');
-        if !parts
-            .next()
-            .unwrap_or("")
-            .trim()
-            .eq_ignore_ascii_case("gzip")
-        {
-            return false;
-        }
-        for option in parts {
-            if let Some((key, value)) = option.split_once('=') {
-                if !key.trim().eq_ignore_ascii_case("q") {
-                    continue;
-                }
-                return matches!(value.trim().parse::<f32>(), Ok(q) if q > 0. && q <= 1.);
+fn encoding_quality(header: &str, encoding: &str) -> f32 {
+    header
+        .split(',')
+        .filter_map(|entry| {
+            let mut parts = entry.split(';');
+            if !parts.next()?.trim().eq_ignore_ascii_case(encoding) {
+                return None;
             }
-        }
-        true
-    })
+            for option in parts {
+                if let Some((key, value)) = option.split_once('=') {
+                    if !key.trim().eq_ignore_ascii_case("q") {
+                        continue;
+                    }
+                    return value
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|q| (0. ..=1.).contains(q));
+                }
+            }
+            Some(1.)
+        })
+        .fold(0., f32::max)
 }
 
 fn file(root: &Path, path: &Path) -> bool {
@@ -137,22 +140,58 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
             "pwa-sw.js" => "text/javascript; charset=utf-8",
             _ => "",
         };
+        if let Some((build, suffix)) = name
+            .strip_prefix("app/")
+            .and_then(|path| path.split_once('/'))
+            .filter(|(build, _)| version(build))
+        {
+            // Versioned URLs are aliases for one exact build. In particular,
+            // an older HTML entry must never get a newer WASM or script here.
+            let bundled = matches!(
+                suffix,
+                "start.js" | "zentrale_web.js" | "zentrale_web_bg.wasm"
+            ) || suffix.starts_with("snippets/") && suffix.ends_with(".js")
+                || !suffix.contains('/') && suffix.ends_with(".css");
+            if !bundled
+                || !matches!(fs::read_to_string(root.join("app/VERSION")), Ok(current) if current.trim() == build)
+            {
+                return (Missing, asset);
+            }
+            asset.path = root.join("app").join(suffix);
+            asset.cache = "public, max-age=31536000, immutable";
+        }
     } else if name.starts_with("pdfjs/") {
         asset.policy = PDF.into();
     }
 
     let plain = file(&root, &asset.path);
     if app || asset.office {
-        let mut compressed = asset.path.as_os_str().to_owned();
-        compressed.push(".gz");
-        if file(&root, Path::new(&compressed)) {
-            asset.vary = true;
-            if accepts_gzip(encoding) {
-                return (Gzip, asset);
-            }
-            if !plain {
-                return (Inflate, asset);
-            }
+        let variant = |extension: &str| {
+            let mut path = asset.path.as_os_str().to_owned();
+            path.push(extension);
+            file(&root, Path::new(&path))
+        };
+        let gzip = variant(".gz");
+        let brotli = name.ends_with(".wasm") && variant(".br");
+        asset.vary = gzip || brotli;
+        let gz_quality = if gzip {
+            encoding_quality(encoding, "gzip")
+        } else {
+            0.
+        };
+        let br_quality = if brotli {
+            encoding_quality(encoding, "br")
+        } else {
+            0.
+        };
+        if br_quality > 0. && br_quality >= gz_quality {
+            return (Brotli, asset);
+        }
+        if gz_quality > 0. {
+            return (Gzip, asset);
+        }
+        if gzip && !plain {
+            return (Inflate, asset);
         }
     }
     if plain && name != "index.html" {
@@ -207,9 +246,9 @@ mod tests {
     }
     #[test]
     fn encoding_quality_and_office_origin_are_checked() {
-        assert!(accepts_gzip("br, GZIP;q=0.5"));
+        assert_eq!(encoding_quality("br, GZIP;q=0.5", "gzip"), 0.5);
         for value in ["gzip;q=0", "gzip; q = 0", "gzip;q=nan", "br", "gzip;q=2"] {
-            assert!(!accepts_gzip(value));
+            assert_eq!(encoding_quality(value, "gzip"), 0.);
         }
         assert!(office("example.test:8080", true)
             .unwrap()
@@ -232,5 +271,54 @@ mod tests {
                 Body::Missing
             );
         }
+    }
+
+    #[test]
+    fn versioned_bundles_negotiate_encoding_without_serving_other_builds() {
+        let root = std::env::temp_dir().join(format!("zentrale-bundle-{}", std::process::id()));
+        let app = root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("VERSION"), b"0123456789abcdef0123\n").unwrap();
+        fs::write(app.join("zentrale_web_bg.wasm.gz"), b"gzip").unwrap();
+        fs::write(app.join("zentrale_web_bg.wasm.br"), b"brotli").unwrap();
+        fs::write(app.join("index.html"), b"entry").unwrap();
+        let path = "/app/0123456789abcdef0123/zentrale_web_bg.wasm";
+        let (body, asset) = route(&root, path, "localhost", "gzip, br");
+        assert_eq!(body, Body::Brotli);
+        assert_eq!(asset.path, app.join("zentrale_web_bg.wasm"));
+        assert!(asset.cache.contains("immutable"));
+        assert!(asset.vary);
+        assert_eq!(
+            route(&root, path, "localhost", "br;q=0.2, gzip").0,
+            Body::Gzip
+        );
+        assert_eq!(route(&root, path, "localhost", "br;q=0").0, Body::Inflate);
+        assert_eq!(
+            route(&root, "/app/zentrale_web_bg.wasm", "localhost", "br")
+                .1
+                .cache,
+            "no-cache"
+        );
+        assert_eq!(
+            route(
+                &root,
+                "/app/ff23456789abcdef0123/zentrale_web_bg.wasm",
+                "localhost",
+                "br"
+            )
+            .0,
+            Body::Missing
+        );
+        assert_eq!(
+            route(
+                &root,
+                "/app/0123456789abcdef0123/index.html",
+                "localhost",
+                ""
+            )
+            .0,
+            Body::Missing
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 }

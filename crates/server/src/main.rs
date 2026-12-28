@@ -36,7 +36,7 @@ use axum::{
         ConnectInfo, DefaultBodyLimit, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, StatusCode as Status, Uri, header as h},
+    http::{HeaderMap, HeaderValue, StatusCode as Status, Uri, header as h},
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
@@ -565,6 +565,13 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
         Body::Invalid | Body::Missing => return Status::NOT_FOUND.into_response(),
         _ => {}
     }
+    if kind == Body::Entry && app.oidc.is_some() && accounts::cookie(&headers).is_empty() {
+        return (
+            [(h::CACHE_CONTROL, "no-store")],
+            Redirect::to("/auth/oidc/start"),
+        )
+            .into_response();
+    }
     let mime = if !asset.mime.is_empty() {
         asset.mime
     } else {
@@ -581,9 +588,9 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
             _ => "application/octet-stream",
         }
     };
-    let path = if matches!(kind, Body::Gzip | Body::Inflate) {
+    let path = if matches!(kind, Body::Gzip | Body::Brotli | Body::Inflate) {
         let mut path = asset.path.into_os_string();
-        path.push(".gz");
+        path.push(if kind == Body::Brotli { ".br" } else { ".gz" });
         PathBuf::from(path)
     } else {
         asset.path
@@ -632,9 +639,11 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
         res.headers_mut()
             .insert(h::VARY, h::ACCEPT_ENCODING.as_str().parse().unwrap());
     }
-    if kind == Body::Gzip {
-        res.headers_mut()
-            .insert(h::CONTENT_ENCODING, "gzip".parse().unwrap());
+    if matches!(kind, Body::Gzip | Body::Brotli) {
+        res.headers_mut().insert(
+            h::CONTENT_ENCODING,
+            HeaderValue::from_static(if kind == Body::Brotli { "br" } else { "gzip" }),
+        );
     }
     res
 }

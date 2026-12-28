@@ -1452,7 +1452,7 @@ impl Render for Workspace {
 }
 
 #[wasm_bindgen]
-pub async fn start() {
+pub async fn start(session: Option<String>) {
     crate::appearance::current().apply();
     forms::mount();
     gpui_kit::platform::web_init();
@@ -1482,7 +1482,7 @@ pub async fn start() {
                     let entity = cx.weak_entity();
                     let app = cx.to_async();
                     wasm_bindgen_futures::spawn_local(async move {
-                        let Some(account) = forms::account().await else {
+                        let Some(account) = forms::account(session).await else {
                             return;
                         };
                         let guard = entity.clone();

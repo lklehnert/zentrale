@@ -13,7 +13,29 @@ CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "${CARGO_TARGET_DIR:-target}/$target/release/zentrale_web.wasm"
-gzip -n -9 -f "$out/zentrale_web_bg.wasm"
-cp crates/web/index.html "$out/index.html"
+wasm="$out/zentrale_web_bg.wasm"
+if command -v brotli >/dev/null 2>&1; then
+    brotli -q 9 -f "$wasm"
+else
+    node -e '
+        const { readFileSync, writeFileSync } = require("node:fs");
+        const { brotliCompressSync, constants } = require("node:zlib");
+        const wasm = process.argv[1];
+        writeFileSync(wasm + ".br", brotliCompressSync(readFileSync(wasm), {
+            params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+        }));
+    ' "$wasm"
+fi
+gzip -n -9 -f "$wasm"
 cp crates/web/LICENSE-LUCIDE.txt crates/web/LICENSE-GPUI-KIT.txt "$out/"
 cp crates/web/changes.css crates/web/panel.css crates/web/app.css crates/transcript/patch.css crates/web/start.js crates/web/callback.html crates/web/callback.js "$out/"
+manifest=$(
+    cd "$out"
+    sha256sum start.js zentrale_web.js zentrale_web_bg.wasm.gz zentrale_web_bg.wasm.br ./*.css || exit 1
+    if [ -d snippets ]; then
+        find snippets -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+    fi
+)
+build=$(printf '%s\n' "$manifest" | sha256sum | cut -c 1-20)
+printf '%s\n' "$build" > "$out/VERSION"
+sed "s|/app/|/app/$build/|g" crates/web/index.html > "$out/index.html"

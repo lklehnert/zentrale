@@ -334,7 +334,7 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
         })
 }
 
-pub(crate) fn settings_view(width: f32, tab: Option<&str>) -> impl IntoElement {
+pub(crate) fn settings_view(width: f32, section: &str, tab: Option<&str>) -> impl IntoElement {
     use crate::appearance::LINE;
     use crate::browser::label;
     use crate::workspace::color;
@@ -342,7 +342,7 @@ pub(crate) fn settings_view(width: f32, tab: Option<&str>) -> impl IntoElement {
     let open = is_open();
     let title = element("heading").text_content().unwrap_or_default();
     let back = !control("close-panel").hidden();
-    let header = back || tab != Some(title.as_str());
+    let header = back || (title != section && tab != Some(title.as_str()));
     let actions = open
         && ["previous", "dismiss", "apply"]
             .iter()

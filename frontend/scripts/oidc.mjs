@@ -206,6 +206,10 @@ const finish = async (url, client = tab) =>
   (await client.get(url, { maxRedirects: 0 })).status();
 try {
   await start();
+  const entry = await tab.get("/", { maxRedirects: 0 });
+  expect(entry.status()).toBe(303);
+  expect(entry.headers().location).toBe("/auth/oidc/start");
+  expect(entry.headers()["cache-control"]).toBe("no-store");
   expect(await status()).toMatchObject({
     oidc: true,
     needsSetup: false,
@@ -246,6 +250,7 @@ try {
     role: "admin",
     username: "tester",
   });
+  expect((await tab.get("/", { maxRedirects: 0 })).status()).toBe(200);
   expect(await finish(await begin(other, { sub: "second" }), other)).toBe(303);
   const second = (await status(other)).user;
   expect(second.role).toBe("user");

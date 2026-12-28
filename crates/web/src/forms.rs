@@ -852,8 +852,11 @@ impl Form {
     }
 }
 
-pub async fn account() -> Option<Value> {
-    let result = post("status", json!({})).await;
+pub async fn account(prefetched: Option<String>) -> Option<Value> {
+    let result = match prefetched.and_then(|body| serde_json::from_str::<Value>(&body).ok()) {
+        Some(data) if data["status"]["authenticated"].is_boolean() => Ok(data),
+        _ => post("status", json!({})).await,
+    };
     if let Ok(data) = &result
         && data["status"]["authenticated"] == true
     {

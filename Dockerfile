@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/var/cache/office,sharing=locked \
 FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS wasm
 WORKDIR /src
 COPY crates/web/install-tools.sh crates/web/
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl && sh crates/web/install-tools.sh
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl brotli && sh crates/web/install-tools.sh
 COPY Cargo.lock Cargo.toml ./
 COPY crates/ crates/
 
