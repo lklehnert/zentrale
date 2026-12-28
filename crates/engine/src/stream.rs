@@ -2,9 +2,9 @@
 //! Never expose an unfinished answer as a completed provider response.
 use crate::chat::{list, text};
 use crate::inference::{Protocol, Visible};
-use Protocol::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::HashSet;
+use Protocol::*;
 
 mod dsml;
 pub use dsml::{raw_calls, raw_tool_text, visible_preview};
@@ -485,11 +485,9 @@ mod tests {
         let [f] = s.take_functions().unwrap().try_into().ok().unwrap();
         assert_eq!(f.name, "deliver_file");
         assert_eq!(f.arguments, r#"{"name":"private.txt"}"#);
-        assert!(
-            Function::default()
-                .append(&json!({"function":{"arguments":123}}))
-                .is_none()
-        );
+        assert!(Function::default()
+            .append(&json!({"function":{"arguments":123}}))
+            .is_none());
     }
 
     #[test]
