@@ -1,20 +1,23 @@
 use super::*;
-use crate::markdown::Block;
+use crate::markdown::{Alignment, Block, Table};
 use gpui_kit::{
     Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight, GlobalElementId,
-    HighlightStyle, Hitbox, InspectorElementId, InteractiveText, LayoutId, Pixels,
+    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveText, LayoutId, Pixels,
     StrikethroughStyle, StyledText, Subscription, TextLayout, UnderlineStyle,
     base::{
         TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
         TouchHandleLayout,
     },
+    canvas,
     component::{
         message::{Message as KitMessage, MessageContent, MessageHeader},
+        scroll::ScrollableElement,
         separator::Separator,
         shimmer::ShimmerText,
     },
     fill, point, size,
 };
+use std::cell::Cell;
 use web_sys::{ClipboardEvent, HtmlAnchorElement, Url};
 
 pub(super) fn install_copy(window: &Window, cx: &App) {
@@ -155,6 +158,7 @@ pub(crate) struct SelectableRun {
     text: SharedString,
     layout: TextLayout,
     element: InteractiveText,
+    selection_hitbox: Option<Rc<Cell<Option<Hitbox>>>>,
 }
 
 impl SelectableRun {
@@ -163,6 +167,7 @@ impl SelectableRun {
             text,
             layout: styled.layout().clone(),
             element: InteractiveText::new(id, styled),
+            selection_hitbox: None,
         }
     }
 
@@ -263,7 +268,12 @@ impl Element for SelectableRun {
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
         self.element
             .paint(id, inspector, bounds, &mut (), hitbox, window, cx);
-        let mut registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+        let selection_hitbox = self
+            .selection_hitbox
+            .as_ref()
+            .and_then(|hitbox| hitbox.take())
+            .unwrap_or_else(|| hitbox.clone());
+        let mut registration = TextSelectionRegistration::new(selection_hitbox, bounds)
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx)
             .in_paint_order();
@@ -324,6 +334,83 @@ pub(super) fn file_prose(
         .filter_map(|(i, b)| b.footnote.clone().map(|id| (id, i)))
         .collect();
     render_prose(blocks, confirmed, Some((&indices, scroll)))
+}
+
+fn render_table(table: &Table, confirmed: bool, notes: Option<Notes<'_>>) -> gpui_kit::Div {
+    let columns = table.lines().map(<[Block]>::len).max().unwrap_or_default();
+    let mut content = div()
+        .grid()
+        .grid_cols(u16::try_from(columns).unwrap_or(u16::MAX))
+        .w(px(100. * columns as f32))
+        .min_w_full()
+        .text_sm()
+        .line_height(px(20.));
+    for (index, cells) in table.lines().enumerate() {
+        let header = index == 0 && !table.header.is_empty();
+        let surface = || {
+            div()
+                .when(index > 0, |cell| {
+                    cell.border_t_1().border_color(color(LINE))
+                })
+                .when(header, |cell| {
+                    cell.bg(color(CODE)).font_weight(FontWeight::SEMIBOLD)
+                })
+        };
+        for (column, cell) in cells.iter().enumerate() {
+            let container = surface()
+                .id(index * columns + column)
+                .relative()
+                .flex()
+                .items_start()
+                .px(px(12.))
+                .py(px(7.));
+            let container = match table.alignment(column) {
+                Alignment::Right => container.justify_end(),
+                Alignment::Center => container.justify_center(),
+                Alignment::Left | Alignment::None => container.justify_start(),
+            };
+            // TextLayout measures from the element origin. Position the run
+            // itself so hit testing, selection and paint use the same origin.
+            let mut run = inline(cell, confirmed, notes);
+            let selection_hitbox = Rc::new(Cell::new(None));
+            run.selection_hitbox = Some(selection_hitbox.clone());
+            // A drag can start or end in the whitespace of this cell.
+            let cell_hitbox = canvas(
+                move |bounds, window, _| {
+                    selection_hitbox
+                        .set(Some(window.insert_hitbox(bounds, HitboxBehavior::Normal)));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0();
+            content = content.child(
+                container
+                    .child(cell_hitbox)
+                    .child(div().min_w_0().child(run)),
+            );
+        }
+        if cells.len() < columns {
+            let span = u16::try_from(columns - cells.len()).unwrap_or(u16::MAX);
+            content = content.child(surface().col_span(span));
+        }
+    }
+    div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .rounded(px(8.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(color(LINE))
+        .child(
+            div()
+                .w_full()
+                .h_auto()
+                .child(content)
+                .overflow_x_scrollbar()
+                .id("table-scroll"),
+        )
 }
 
 fn render_prose<'a>(
@@ -398,23 +485,8 @@ fn render_prose<'a>(
                         .text_sm()
                         .child(SelectableRun::code("code-text", code, lang)),
                 );
-        } else if !b.cells.is_empty() {
-            row = row
-                .flex()
-                .overflow_x_scroll()
-                .border_b_1()
-                .border_color(color(LINE));
-            for (index, cell) in b.cells.iter().enumerate() {
-                row = row.child(
-                    div()
-                        .id(index)
-                        .flex_1()
-                        .min_w(px(95.))
-                        .px_2()
-                        .py_1()
-                        .child(inline(cell, confirmed, notes)),
-                );
-            }
+        } else if let Some(table) = &b.table {
+            row = row.child(render_table(table, confirmed, notes));
         } else {
             if b.quote {
                 row = row

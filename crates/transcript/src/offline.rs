@@ -2,7 +2,7 @@
 //! Only archive entries can become downloads. Nothing is fetched on open.
 use crate::{
     dom::*,
-    markdown::{Block, parse_links},
+    markdown::{Alignment, Block, parse_links},
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -96,20 +96,31 @@ impl Archive {
     }
 
     fn markdown(&self, parent: &Element, content: &str) {
-        let mut table = None;
         for b in parse_links(content, |url| self.file(url).map(|_| url.to_owned())) {
-            if !b.cells.is_empty() {
-                let row = append(
-                    table.get_or_insert_with(|| append(&list_block(parent, &b), "table", "")),
-                    "tr",
-                    "",
-                );
-                for cell in &b.cells {
-                    self.inline(&append(&row, "td", ""), cell);
+            if let Some(table) = &b.table {
+                let frame = append(&list_block(parent, &b), "div", "");
+                frame.set_class_name("markdown-table");
+                let element = append(&frame, "table", "");
+                let header = append(&element, "thead", "");
+                let body = append(&element, "tbody", "");
+                for (i, cells) in table.lines().enumerate() {
+                    let heading = i == 0 && !table.header.is_empty();
+                    let row = append(if heading { &header } else { &body }, "tr", "");
+                    for (column, cell) in cells.iter().enumerate() {
+                        let node = append(&row, if heading { "th" } else { "td" }, "");
+                        if heading {
+                            attr(&node, "scope", "col");
+                        }
+                        match table.alignment(column) {
+                            Alignment::Right => attr(&node, "class", "align-right"),
+                            Alignment::Center => attr(&node, "class", "align-center"),
+                            Alignment::None | Alignment::Left => {}
+                        }
+                        self.inline(&node, cell);
+                    }
                 }
                 continue;
             }
-            table = None;
             let tag = if b.rule {
                 "hr"
             } else if b.code.is_some() {

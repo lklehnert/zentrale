@@ -21,6 +21,11 @@ pre, code, .file { background: var(--card); border-radius: .35rem; padding: .15e
 pre, .file { padding: .8rem; white-space: pre-wrap; overflow: auto; }
 .file { margin-top: .6rem; }
 img { max-width: 100%; }
-table { border-collapse: collapse; display: block; overflow: auto; }
-td { padding: .45rem; border: 1px solid var(--line); }
+.markdown-table { overflow-x: auto; border: 1px solid var(--line); border-radius: .5rem; }
+.markdown-table table { width: 100%; border-collapse: collapse; }
+.markdown-table :is(th, td) { min-width: 5.25rem; max-width: 18rem; padding: .4rem .75rem; vertical-align: top; text-align: left; }
+.markdown-table th { background: var(--card); font-weight: 600; }
+.markdown-table tbody tr { border-top: 1px solid var(--line); }
+.markdown-table .align-right { text-align: right; }
+.markdown-table .align-center { text-align: center; }
 @media print { label { display: none; } body { padding: 0; } pre { white-space: pre-wrap; } }

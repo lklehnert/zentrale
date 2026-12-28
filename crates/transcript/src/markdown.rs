@@ -3,6 +3,8 @@
 use pulldown_cmark::{CodeBlockKind, Event::*, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
+pub use pulldown_cmark::Alignment;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
     pub strong: bool,
@@ -24,8 +26,31 @@ pub struct Block {
     pub quote: bool,
     pub code: Option<String>,
     pub rule: bool,
-    pub cells: Vec<Block>,
+    pub table: Option<Table>,
     pub footnote: Option<std::rc::Rc<str>>,
+}
+
+#[derive(Debug, Default)]
+pub struct Table {
+    pub header: Vec<Block>,
+    pub rows: Vec<Vec<Block>>,
+    pub alignments: Vec<Alignment>,
+}
+
+impl Table {
+    pub fn lines(&self) -> impl Iterator<Item = &[Block]> {
+        (!self.header.is_empty())
+            .then_some(self.header.as_slice())
+            .into_iter()
+            .chain(self.rows.iter().map(Vec::as_slice))
+    }
+
+    pub fn alignment(&self, column: usize) -> Alignment {
+        self.alignments
+            .get(column)
+            .copied()
+            .unwrap_or(Alignment::None)
+    }
 }
 
 impl Block {
@@ -38,10 +63,7 @@ impl Block {
     }
 
     fn flush(&mut self, blocks: &mut Vec<Block>) {
-        if self.rule
-            || self.list_marker.is_some()
-            || !self.text.is_empty()
-            || !self.cells.is_empty()
+        if self.rule || self.list_marker.is_some() || !self.text.is_empty() || self.table.is_some()
         {
             blocks.push(std::mem::take(self));
         } else {
@@ -123,7 +145,9 @@ pub fn parse(input: &str) -> Vec<Block> {
 pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current = Block::default();
-    let mut table = Block::default();
+    let mut table_block = Block::default();
+    let mut table = Table::default();
+    let mut cells = Vec::new();
     let mut lists = Vec::new();
     let mut quotes = 0usize;
     let mut style = Style::default();
@@ -174,14 +198,19 @@ pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<B
                     CodeBlockKind::Indented => String::new(),
                 });
             }
-            Start(Tag::Table(_)) => table.list_marker = current.list_marker.take(),
-            Start(Tag::TableHead) => style.strong = true,
-            End(TagEnd::TableCell) => table.cells.push(std::mem::take(&mut current)),
-            End(TagEnd::TableHead | TagEnd::TableRow) => {
-                table.list_depth = lists.len().min(7);
-                table.quote = quotes > 0;
-                table.flush(&mut blocks);
-                style.strong = false;
+            Start(Tag::Table(alignments)) => {
+                table_block.list_marker = current.list_marker.take();
+                table_block.list_depth = current.list_depth;
+                table_block.quote = current.quote;
+                current.flush(&mut blocks);
+                table.alignments = alignments;
+            }
+            End(TagEnd::TableCell) => cells.push(std::mem::take(&mut current)),
+            End(TagEnd::TableHead) => table.header = std::mem::take(&mut cells),
+            End(TagEnd::TableRow) => table.rows.push(std::mem::take(&mut cells)),
+            End(TagEnd::Table) => {
+                table_block.table = Some(std::mem::take(&mut table));
+                table_block.flush(&mut blocks);
             }
             Start(
                 tag @ (Tag::Strong
@@ -309,10 +338,14 @@ mod tests {
     #[test]
     fn tables_and_untrusted_content_stay_text() {
         let doc = parse(
-            "| A | B |\n|---|---|\n| 3 | 4 |\n\n[x](javascript:alert(1)) ![image](data:text/html,test) <b>safe</b>",
+            "| A | B |\n|:---:|---:|\n| 3 | **4** |\n\n| C |\n|---|\n| 5 |\n\n[x](javascript:alert(1)) ![image](data:text/html,test) <b>safe</b>",
         );
-        assert_eq!(doc[0].cells[1].text, "B");
-        assert_eq!(doc[1].cells[0].text, "3");
+        let table = doc[0].table.as_ref().unwrap();
+        assert_eq!(table.header[1].text, "B");
+        assert_eq!(table.alignments, [Alignment::Center, Alignment::Right]);
+        assert_eq!(table.rows[0][0].text, "3");
+        assert!(table.rows[0][1].spans[0].1.strong);
+        assert_eq!(doc[1].table.as_ref().unwrap().rows[0][0].text, "5");
         assert_eq!(doc[2].text, "x image <b>safe</b>");
         assert!(doc[2].spans.is_empty());
         for url in [

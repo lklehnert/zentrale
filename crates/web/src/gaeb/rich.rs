@@ -1,7 +1,7 @@
 //! Read a small formatting vocabulary as text runs and embedded raster images.
 use base64ct::{Base64, Base64Unpadded, Encoding};
 use roxmltree::Node;
-use zentrale_transcript::markdown::{Block, Style};
+use zentrale_transcript::markdown::{Block, Style, Table};
 
 pub(super) enum Part {
     Text(Block),
@@ -24,13 +24,21 @@ pub(super) fn plain(parts: &[Part]) -> String {
     parts
         .iter()
         .map(|part| match part {
-            Part::Text(block) if block.cells.is_empty() => block.text.trim().to_owned(),
-            Part::Text(block) => block
-                .cells
-                .iter()
-                .map(|cell| cell.text.trim())
-                .collect::<Vec<_>>()
-                .join(", "),
+            Part::Text(block) => block.table.as_ref().map_or_else(
+                || block.text.trim().to_owned(),
+                |table| {
+                    table
+                        .lines()
+                        .map(|row| {
+                            row.iter()
+                                .map(|cell| cell.text.trim())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                },
+            ),
             Part::Image { alt, .. } => alt.clone(),
         })
         .filter(|text| !text.is_empty() && text != "…")
@@ -100,8 +108,9 @@ fn visit(
                         .collect()
                 }
             });
+            let mut table = Table::default();
             for row in rows {
-                let mut table_row = Block::default();
+                let mut table_row = Vec::new();
                 for cell in row
                     .children()
                     .filter(|n| n.is_element() && matches!(n.tag_name().name(), "td" | "th"))
@@ -116,7 +125,7 @@ fn visit(
                             cell_block.text.push('\n');
                         }
                         match part {
-                            Part::Text(b) if b.cells.is_empty() => {
+                            Part::Text(b) if b.table.is_none() => {
                                 let start = cell_block.text.len();
                                 cell_block.text.push_str(&b.text);
                                 cell_block.spans.extend(
@@ -129,11 +138,17 @@ fn visit(
                             Part::Image { alt, .. } => cell_block.text.push_str(&alt),
                         }
                     }
-                    table_row.cells.push(cell_block);
+                    table_row.push(cell_block);
                 }
-                if !table_row.cells.is_empty() {
-                    parts.push(Part::Text(table_row));
+                if !table_row.is_empty() {
+                    table.rows.push(table_row);
                 }
+            }
+            if !table.rows.is_empty() {
+                parts.push(Part::Text(Block {
+                    table: Some(table),
+                    ..Default::default()
+                }));
             }
             return;
         }
