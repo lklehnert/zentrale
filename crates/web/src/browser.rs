@@ -30,13 +30,13 @@ pub enum Event {
     HomeModel(Value),
     HomeTarget(Option<String>),
     QuickAction(String),
-    PrivatePlacement(String, zentrale_engine::network::Network, Value),
+    PrivateDefault(String, Value),
     Private(String, crate::workspace::private_chat::Action),
     Selected(String, Vec<File>),
     LoadOlder(u64),
     Page(u64, String, Result<Value, String>),
     AccessLoaded(u64, Result<Value, String>),
-    AccessRefresh,
+    SettingsFormClosed,
     Finished(Result<Value, String>),
     Uploaded(Result<Vec<Value>, String>),
     Delivery(crate::outbox::Update),
@@ -293,7 +293,7 @@ impl Browser {
         let change = Closure::<dyn Fn()>::new(move || hash(Event::Route));
         window().set_onhashchange(Some(change.into_js_value().unchecked_ref()));
         let settings = notify.clone();
-        let refresh = Closure::<dyn Fn()>::new(move || settings(Event::AccessRefresh));
+        let refresh = Closure::<dyn Fn()>::new(move || settings(Event::SettingsFormClosed));
         let _ = crate::forms::panel()
             .add_event_listener_with_callback("close", refresh.into_js_value().unchecked_ref());
         let palette = notify.clone();
@@ -315,7 +315,7 @@ impl Browser {
                 {
                     crate::workspace::palette::dismiss()
                 } else if doc
-                    .query_selector("dialog[open],#panel[data-loading],#panel:not([hidden]),html[data-kit-dialog]")
+                    .query_selector("dialog[open],#panel[data-loading],#panel:not([hidden],[data-settings]),html[data-kit-dialog]")
                     .ok()
                     .flatten()
                     .is_none()
@@ -351,18 +351,33 @@ impl Browser {
             composer.borrow().edit(&value);
             let prefix = slash_prefix(&value);
             let nonempty = !value.trim().is_empty();
-            let changed = has_text.replace(nonempty) != nonempty;
+            has_text.set(nonempty);
             if selecting.replace(prefix.is_some()) || prefix.is_some() {
                 sender(Event::Command(if prefix.is_some() {
                     value
                 } else {
                     String::new()
                 }));
-            } else if changed {
+            } else {
                 sender(Event::DraftChanged);
             }
         });
         input().set_oninput(Some(change.into_js_value().unchecked_ref()));
+        let focus = Closure::<dyn Fn()>::new({
+            let notify = notify.clone();
+            move || {
+                let notify = notify.clone();
+                spawn_local(async move { notify(Event::DraftChanged) });
+            }
+        })
+        .into_js_value();
+        let document = window().document().unwrap();
+        for id in ["draft", "side-draft"] {
+            let field = document.get_element_by_id(id).unwrap();
+            for event in ["focus", "blur"] {
+                let _ = field.add_event_listener_with_callback(event, focus.unchecked_ref());
+            }
+        }
         spawn_local(async move {
             if let Some(startup) = window().document().unwrap().get_element_by_id("startup") {
                 startup.remove();

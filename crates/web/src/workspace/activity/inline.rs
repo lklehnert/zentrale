@@ -1,10 +1,7 @@
 //! Tool receipts and file changes belong beside the messages that produced them.
 use super::super::*;
 use forms::text;
-use gpui_kit::{
-    Div, FontWeight, Stateful,
-    component::{accordion::Accordion, button::Button},
-};
+use gpui_kit::{Div, FontWeight, Stateful, component::accordion::Accordion};
 use std::collections::HashSet;
 use zentrale_transcript::activity::{Part, View, tool_summary};
 
@@ -191,6 +188,7 @@ impl Workspace {
                     .title_style(
                         div()
                             .h(px(26.))
+                            .cursor_pointer()
                             .px_1()
                             .py_0()
                             .text_color(color(MUTED))
@@ -280,7 +278,7 @@ impl Workspace {
                     let title = if title.is_empty() { url.clone() } else { title };
                     if let Some(address) = response::web_url(&url) {
                         div().child(
-                            Button::new("activity-link")
+                            kit_button("activity-link")
                                 .link()
                                 .justify_start()
                                 .min_w_0()

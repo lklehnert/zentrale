@@ -3,19 +3,19 @@ mod domainshare;
 mod overview;
 mod search;
 mod storage;
-pub(super) use overview::open as overview;
+pub(super) use overview::{connection_list, connection_row, open as overview};
+pub(super) use search::open as web_search;
 mod vpn;
 use super::*;
 use forms::{load, rows, text};
-use gpui_kit::component::{
-    button::Button,
-    group_box::GroupBoxVariant,
-    label::Label,
-    setting::{
-        SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings, SettingsState,
+use gpui_kit::{
+    FontWeight,
+    component::{
+        button::{Button, ButtonGroup},
+        label::Label,
+        switch::Switch,
+        toolbar::Toolbar,
     },
-    tab::TabBar,
-    toolbar::Toolbar,
 };
 pub(super) use vpn::vpn;
 
@@ -29,44 +29,210 @@ pub(super) fn pick(items: &[(&str, &str)]) -> Vec<(String, Value)> {
         .collect()
 }
 
-type SettingLink = (&'static str, Glyph, fn(&mut Workspace));
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Area {
+    Display,
+    Models,
+    Machines,
+    Connections,
+    Conversations,
+    Accounts,
+    Usage,
+}
 
-fn setting_group(
-    title: &'static str,
-    links: &[SettingLink],
-    cx: &Context<Workspace>,
-) -> SettingGroup {
-    let owner = cx.weak_entity();
-    SettingGroup::new()
-        .title(title)
-        .items(links.iter().map(|&(label, glyph, action)| {
-            let owner = owner.clone();
-            SettingItem::render(move |_, _, _| {
-                let owner = owner.clone();
-                Button::new(label)
-                    .ghost()
-                    .w_full()
-                    .justify_start()
-                    .accessibility_label(label)
-                    .child(icon(glyph, 17., MUTED))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(label),
-                    )
-                    .child(icon(Glyph::ChevronRight, 14., MUTED))
-                    .on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |workspace, cx| {
-                            action(workspace);
-                            cx.notify();
-                        });
-                    })
-            })
-            .keywords([label])
+const PERSONAL: &[Area] = &[
+    Area::Models,
+    Area::Display,
+    Area::Machines,
+    Area::Connections,
+    Area::Conversations,
+    Area::Usage,
+];
+const ADMIN: &[Area] = &[
+    Area::Models,
+    Area::Machines,
+    Area::Connections,
+    Area::Conversations,
+    Area::Accounts,
+    Area::Usage,
+];
+
+impl Area {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Display => "appearance",
+            Self::Models => "models",
+            Self::Machines => "machines",
+            Self::Connections => "connections",
+            Self::Conversations => "conversations",
+            Self::Accounts => "users",
+            Self::Usage => "usage",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        tr(match self {
+            Self::Display => "Darstellung",
+            Self::Models => "Modelle und Anbieter",
+            Self::Machines => "Maschinen und SSH-Schlüssel",
+            Self::Connections => "Verbindungen",
+            Self::Conversations => "Unterhaltungen",
+            Self::Accounts => "Benutzer",
+            Self::Usage => "Verbrauch",
+        })
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::Display => Glyph::Settings,
+            Self::Models => Glyph::Layers,
+            Self::Machines => Glyph::Server,
+            Self::Connections => Glyph::Link,
+            Self::Conversations => Glyph::MessageSquare,
+            Self::Accounts => Glyph::User,
+            Self::Usage => Glyph::ChartColumn,
+        }
+    }
+}
+
+type SettingLink = (&'static str, &'static str, Glyph, fn(&mut Workspace));
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SettingsRoute {
+    global: bool,
+    page: Option<(Area, usize)>,
+}
+
+impl SettingsRoute {
+    fn index(global: bool) -> Self {
+        Self { global, page: None }
+    }
+
+    fn selected(self) -> (Area, usize) {
+        self.page.unwrap_or((Area::Models, 0))
+    }
+
+    fn select(self, area: Area, tab: usize) -> Self {
+        Self {
+            page: Some((area, tab)),
+            ..self
+        }
+    }
+
+    fn areas(self) -> &'static [Area] {
+        if self.global { ADMIN } else { PERSONAL }
+    }
+
+    fn tab_slugs(self, area: Area) -> impl Iterator<Item = &'static str> {
+        let links = Workspace::settings_links(area, self.global);
+        links.iter().map(|&(slug, _, _, _)| slug).chain(
+            access::SECTIONS
+                .into_iter()
+                .filter(move |_| area == Area::Machines)
+                .map(access::Section::slug),
+        )
+    }
+
+    pub(super) fn parse(hash: &str, admin: bool) -> Option<Self> {
+        let path = hash.split('?').next()?.trim_end_matches('/');
+        if path == "#/settings" {
+            return Some(Self::index(false));
+        }
+        let scoped = path.strip_prefix("#/settings/")?;
+        let (scope, rest) = scoped.split_once('/').unwrap_or((scoped, ""));
+        let route = match scope {
+            "admin" if admin => Self::index(true),
+            "personal" => Self::index(false),
+            _ => return Some(Self::index(false)),
+        };
+        let (area, tab) = rest.split_once('/').unwrap_or((rest, ""));
+        let Some(&area) = route.areas().iter().find(|item| item.slug() == area) else {
+            return Some(route);
+        };
+        let tab = route
+            .tab_slugs(area)
+            .position(|slug| slug == tab)
+            .unwrap_or(0);
+        Some(route.select(area, tab))
+    }
+
+    pub(super) fn path(self) -> String {
+        let scope = if self.global { "admin" } else { "personal" };
+        let mut path = format!("#/settings/{scope}");
+        if let Some((area, tab)) = self.page {
+            path.push('/');
+            path.push_str(area.slug());
+            if let Some(slug) = self.tab_slugs(area).nth(tab)
+                && (area == Area::Machines
+                    || Workspace::settings_links(area, self.global).len() > 1)
+            {
+                path.push('/');
+                path.push_str(slug);
+            }
+        }
+        path
+    }
+
+    fn navigate(self) {
+        navigate(&self.path());
+    }
+}
+
+fn segment(
+    id: &'static str,
+    labels: [&'static str; 2],
+    selected: usize,
+    cx: &mut Context<Workspace>,
+    choose: fn(&mut Workspace, usize, &mut App),
+) -> ButtonGroup {
+    ButtonGroup::new(id)
+        .small()
+        .children(labels.into_iter().enumerate().map(|(i, label)| {
+            kit_button((id, i))
+                .min_h(px(30.))
+                .label(label)
+                .accessibility_label(label)
+                .selected(i == selected)
         }))
+        .on_click(cx.listener(move |workspace, active: &Vec<usize>, _, cx| {
+            if let Some(&index) = active.first() {
+                choose(workspace, index, cx);
+                cx.notify();
+            }
+        }))
+}
+
+fn setting_tabs(children: impl IntoIterator<Item = Button>) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .flex_wrap()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(color(LINE))
+        .children(children)
+}
+
+fn setting_tab(
+    index: usize,
+    name: &'static str,
+    glyph: Option<Glyph>,
+    active: bool,
+    cx: &mut Context<Workspace>,
+    select: impl Fn(&mut Workspace) + 'static,
+) -> Button {
+    control(("settings-tab", index), cx, select)
+        .ghost()
+        .selected(active)
+        .when(active, |button| {
+            button.bg(color(TINT)).text_color(color(ACCENT))
+        })
+        .compact()
+        .min_h(px(crate::appearance::CONTROL_HEIGHT))
+        .accessibility_label(name)
+        .when_some(glyph, |button, glyph| button.child(icon(glyph, 15., MUTED)))
+        .child(name)
 }
 
 impl Workspace {
@@ -74,153 +240,174 @@ impl Workspace {
         storage::open();
     }
 
+    pub(super) fn open_settings(&mut self) {
+        SettingsRoute::index(false).navigate();
+    }
+
+    pub(super) fn close_settings(&mut self) {
+        navigate(&self.route.path());
+    }
+
     pub(super) fn appearance(&mut self) {
+        SettingsRoute::index(false)
+            .select(Area::Display, 0)
+            .navigate();
+    }
+
+    pub(super) fn enter_settings(&mut self, route: SettingsRoute) {
+        forms::abandon();
+        dialogs::dismiss();
         self.menu = false;
-        self.settings_access = None;
-        self.settings_view = None;
-        self.settings_open = true;
+        self.actions_open = false;
+        if route.selected().0 != Area::Machines
+            || self
+                .settings_route
+                .is_none_or(|previous| previous.global != route.global)
+        {
+            self.settings_access = None;
+        }
+        self.settings_route = Some(route);
+        self.show_settings_tab(route);
+    }
+
+    fn show_settings_tab(&mut self, route: SettingsRoute) {
+        let (area, tab) = route.selected();
+        forms::leave_settings();
+        if area == Area::Machines {
+            if self.settings_access.is_none() {
+                self.open_access(!route.global);
+            }
+        } else if let Some(&(_, _, _, action)) = Self::settings_links(area, route.global).get(tab) {
+            forms::settings(|| action(self));
+        }
+    }
+
+    pub(super) fn settings_form_closed(&mut self, route: SettingsRoute) {
+        if forms::panel().has_attribute("data-parent") {
+            return;
+        }
+        if route.selected().0 == Area::Machines {
+            self.refresh_access();
+        } else if forms::in_settings() && !forms::is_open() && !forms::loading() {
+            self.show_settings_tab(route);
+        }
+    }
+
+    pub(super) fn search_settings(&mut self) {
+        let Some(route) = self.settings_route else {
+            return;
+        };
+        let mut commands = Vec::new();
+        let mut add = |page: SettingsRoute, label: &'static str| {
+            commands.push(json!({"id":page.path(),"label":label}));
+        };
+        for &area in route.areas() {
+            add(route.select(area, 0), area.title());
+            for (tab, &(_, label, _, _)) in
+                Self::settings_links(area, route.global).iter().enumerate()
+            {
+                add(route.select(area, tab), tr(label));
+            }
+        }
+        for (tab, section) in access::SECTIONS.into_iter().enumerate() {
+            add(route.select(Area::Machines, tab), section.label());
+        }
+        palette::open(json!({"commands":commands}), false, |path| navigate(&path));
+    }
+
+    fn settings_navigation(
+        &self,
+        route: SettingsRoute,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let admin = self.account["role"] == "admin";
+        let global = route.global;
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(admin, |nav| {
+                nav.child(div().px_2().pb_4().child(segment(
+                    "settings-scope",
+                    [tr("Persönlich"), tr("Administration")],
+                    usize::from(global),
+                    cx,
+                    |workspace, index, _| {
+                        if let Some(current) = workspace.settings_route
+                            && current.global != (index == 1)
+                        {
+                            let next = SettingsRoute::index(index == 1);
+                            match current.page {
+                                Some((area, _)) if next.areas().contains(&area) => {
+                                    next.select(area, 0).navigate()
+                                }
+                                _ => next.navigate(),
+                            }
+                        }
+                    },
+                )))
+            })
+            .children(route.areas().iter().map(|&area| {
+                let title = if area == Area::Machines {
+                    tr("Maschinen & SSH")
+                } else {
+                    area.title()
+                };
+                let active = area == route.selected().0 && !compact;
+                control(title, cx, move |_| route.select(area, 0).navigate())
+                    .ghost()
+                    .selected(active)
+                    .when(active, |button| {
+                        button.bg(color(TINT)).text_color(color(ACCENT))
+                    })
+                    .w_full()
+                    .min_h(px(40.))
+                    .px_3()
+                    .justify_start()
+                    .accessibility_label(title)
+                    .child(icon(area.glyph(), 17., if active { ACCENT } else { MUTED }))
+                    .child(div().min_w_0().flex_1().child(title))
+                    .when(compact, |b| b.child(icon(Glyph::ChevronRight, 15., MUTED)))
+            }))
     }
 
     pub(super) fn settings(
         &mut self,
+        route: SettingsRoute,
         width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        if self.settings_access.is_some() {
-            return self.access_settings(width, cx).into_any_element();
-        }
-        let compact = width < 620.;
-        let admin = self.account["role"] == "admin";
-        let page_heading = div()
-            .when(compact, |heading| heading.hidden().h_0().p_0().border_0())
-            .style()
-            .clone();
-        let personal = SettingPage::new(tr("Persönlich"))
-            .header_style(&page_heading)
-            .icon(Glyph::User)
-            .group(display_settings(cx))
-            .group(setting_group(
-                tr("Zugriff"),
-                &[
-                    (tr("Maschinen und SSH-Schlüssel"), Glyph::Server, |w| {
-                        w.open_access(access::Section::Machines, true)
-                    }),
-                    (tr("Verbindungen"), Glyph::GitFork, Self::identity),
-                    (
-                        tr("Arbeitsverzeichnisse"),
-                        Glyph::Folder,
-                        Self::workspace_storage,
-                    ),
-                ],
-                cx,
-            ))
-            .group(setting_group(
-                tr("Modelle"),
-                &[
-                    (tr("Meine Modellstandards"), Glyph::Layers, |_| {
-                        models::releases::open(true)
-                    }),
-                    (tr("Meine Anbieter"), Glyph::Link, |_| providers::personal()),
-                    (tr("Erinnerungen"), Glyph::BookOpen, |_| memory()),
-                ],
-                cx,
-            ))
-            .group(setting_group(
-                tr("Konto"),
-                &[(tr("Mein Verbrauch"), Glyph::ChartColumn, |_| {
-                    report::open(true)
-                })],
-                cx,
-            ));
-
-        let state = self
-            .settings_view
-            .get_or_insert_with(|| cx.new(|cx| SettingsState::new(window, cx)))
-            .clone();
-        let settings = Settings::new(if compact {
-            "compact-settings"
+        let compact = width < 720.;
+        let show_navigation = compact && route.page.is_none();
+        let editor = forms::in_settings() && (forms::is_open() || forms::loading());
+        let loading = forms::loading();
+        let return_to_navigation = compact && !show_navigation;
+        let back = if return_to_navigation {
+            tr("Zurück zu Einstellungen")
         } else {
-            "workspace-settings"
-        })
-        .state(&state)
-        .sidebar_width(px(if compact { 0. } else { 216. }))
-        .sidebar_size_range(if compact {
-            px(0.)..px(0.)
+            tr("Zurück zu Unterhaltungen")
+        };
+        let sidebar = 238.;
+        let padding = if compact { 16. } else { 32. };
+        let available =
+            (width - if compact { 0. } else { sidebar } - padding * 2.).clamp(64., 840.);
+        let body = if show_navigation {
+            let _ = forms::panel().remove_attribute("data-positioned");
+            self.settings_navigation(route, true, cx).into_any_element()
         } else {
-            px(180.)..px(280.)
-        })
-        .sidebar_style(div().when(compact, |d| d.hidden()).style())
-        .searchable(!compact)
-        .with_group_variant(GroupBoxVariant::Outline)
-        .page(personal)
-        .when(admin, |settings| {
-            settings.page(
-                SettingPage::new("Administration")
-                    .header_style(&page_heading)
-                    .icon(Glyph::Settings)
-                    .group(setting_group(
-                        tr("Modelle"),
-                        &[
-                            (tr("Modellfreigaben"), Glyph::Layers, |_| {
-                                models::releases::open(false)
-                            }),
-                            (tr("Globale Anbieter"), Glyph::Link, |_| providers::server()),
-                            ("Humanizer", Glyph::Pencil, |_| models::humanizer()),
-                            (tr("Websuche"), Glyph::Search, |_| web_search()),
-                        ],
-                        cx,
-                    ))
-                    .group(setting_group(
-                        tr("Unterhaltungen"),
-                        &[
-                            (tr("Unterhaltungen"), Glyph::MessageSquare, |_| {
-                                short_chat_settings()
-                            }),
-                            (tr("Private Chats"), Glyph::Lock, |_| {
-                                models::private_settings()
-                            }),
-                            (tr("Systemanweisungen"), Glyph::BookOpen, |_| {
-                                system_prompt()
-                            }),
-                        ],
-                        cx,
-                    ))
-                    .group(setting_group(
-                        tr("Zugriff"),
-                        &[
-                            (tr("Globale Git-Anbieter"), Glyph::GitFork, |_| {
-                                git::providers(true)
-                            }),
-                            (tr("Maschinen und SSH-Schlüssel"), Glyph::Server, |w| {
-                                w.open_access(access::Section::Machines, false)
-                            }),
-                            (tr("Python-Pakete für MicroVMs"), Glyph::FileCode, |_| {
-                                vm_python()
-                            }),
-                            (tr("Dateifreigaben"), Glyph::Folder, |_| domainshare::open()),
-                            ("VPN", Glyph::ShieldAlert, |_| vpn()),
-                        ],
-                        cx,
-                    ))
-                    .group(setting_group(
-                        tr("Konto"),
-                        &[
-                            (tr("Benutzer"), Glyph::User, |_| overview("accounts")),
-                            (tr("Verbrauch aller Konten"), Glyph::ChartColumn, |_| {
-                                report::open(false)
-                            }),
-                        ],
-                        cx,
-                    )),
-            )
-        });
-
+            self.settings_area(route, available, editor, cx)
+                .into_any_element()
+        };
         div()
             .id("settings")
             .flex()
             .flex_col()
             .size_full()
+            .max_h(window.visual_viewport_bounds().size.height)
+            .bg(color(SURFACE))
             .child(
                 Toolbar::new("settings-header")
                     .min_h(px(58.))
@@ -228,105 +415,279 @@ impl Workspace {
                     .border_b_1()
                     .border_color(color(LINE))
                     .child(
-                        control("close-settings", cx, |workspace| {
-                            workspace.settings_open = false
+                        control("close-settings", cx, move |workspace| {
+                            if return_to_navigation {
+                                SettingsRoute::index(route.global).navigate();
+                            } else {
+                                workspace.close_settings();
+                            }
                         })
                         .ghost()
                         .icon(Glyph::ArrowLeft)
-                        .tooltip(tr("Zurück zu Unterhaltungen"))
-                        .accessibility_label(tr("Zurück zu Unterhaltungen")),
+                        .tooltip(back)
+                        .accessibility_label(back),
                     )
-                    .content(Label::new(tr("Einstellungen")).text_lg()),
+                    .content(Label::new(tr("Einstellungen")).text_lg())
+                    .content(div().flex_1())
+                    .child(
+                        control("settings-search", cx, Self::search_settings)
+                            .ghost()
+                            .icon(Glyph::Search)
+                            .disabled(loading)
+                            .when(loading, |button| button.cursor_default())
+                            .tooltip(tr("Einstellungen durchsuchen"))
+                            .accessibility_label(tr("Einstellungen durchsuchen")),
+                    ),
             )
-            .when(compact && admin, |view| {
-                let page = state.read(cx).selected_index().page_ix;
-                view.child(
-                    TabBar::new("settings-scope")
-                        .underline()
-                        .px_4()
-                        .child(tr("Persönlich"))
-                        .child("Administration")
-                        .selected_index(page)
-                        .on_click(cx.listener(move |_, page: &usize, _, cx| {
-                            state.update(cx, |state, cx| {
-                                state.set_selected_index(
-                                    SelectIndex {
-                                        page_ix: *page,
-                                        group_ix: None,
-                                    },
-                                    cx,
-                                )
-                            });
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(div().flex_1().min_h_0().child(settings))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(!compact, |row| {
+                        row.child(
+                            div()
+                                .id("settings-sidebar")
+                                .w(px(sidebar))
+                                .flex_shrink_0()
+                                .overflow_y_scroll()
+                                .p_3()
+                                .border_r_1()
+                                .border_color(color(LINE))
+                                .bg(color(NAVIGATION))
+                                .child(self.settings_navigation(route, false, cx)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(format!("settings-body-{}-{editor}", route.path()))
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(!editor || show_navigation, |pane| pane.overflow_y_scroll())
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(840. + padding * 2.))
+                                    .mx_auto()
+                                    .p(px(padding))
+                                    .when(editor && !show_navigation, |pane| {
+                                        pane.h_full().flex().flex_col().min_h_0()
+                                    })
+                                    .child(body),
+                            ),
+                    ),
+            )
             .into_any_element()
+    }
+
+    fn settings_area(
+        &self,
+        route: SettingsRoute,
+        available: f32,
+        editor: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let (area, active) = route.selected();
+        let links = Self::settings_links(area, route.global);
+        let tab = links.get(active).map(|(_, label, _, _)| tr(label));
+        let compact = available < 550.;
+        let machines = area == Area::Machines;
+        let body = if editor {
+            forms::settings_view(available, tab).into_any_element()
+        } else if area == Area::Display {
+            display_settings(cx).into_any_element()
+        } else if machines && self.settings_access.is_some() {
+            self.access_settings(access::SECTIONS[active], available, cx)
+                .into_any_element()
+        } else {
+            button(tr("Öffnen"), false, cx, move |workspace| {
+                workspace.show_settings_tab(route)
+            })
+            .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .when(editor, |view| view.flex_1().min_h_0())
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(26.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(area.title()),
+            )
+            .when(links.len() > 1, |view| {
+                view.child(setting_tabs(links.iter().enumerate().map(
+                    |(index, &(_, label, glyph, _))| {
+                        setting_tab(
+                            index,
+                            tr(label),
+                            (!compact).then_some(glyph),
+                            active == index,
+                            cx,
+                            move |_| route.select(area, index).navigate(),
+                        )
+                    },
+                )))
+            })
+            .when(machines, |view| {
+                view.child(access::tabs(route, active, compact, cx))
+            })
+            .child(body)
+    }
+
+    fn settings_links(area: Area, global: bool) -> &'static [SettingLink] {
+        match (area, global) {
+            (Area::Models, false) => &[
+                ("providers", "Meine Anbieter", Glyph::Link, |_| {
+                    providers::personal()
+                }),
+                ("defaults", "Meine Modellstandards", Glyph::Layers, |_| {
+                    models::releases::open(true)
+                }),
+            ],
+            (Area::Models, true) => &[
+                ("providers", "Globale Anbieter", Glyph::Link, |_| {
+                    providers::server()
+                }),
+                ("releases", "Modellfreigaben", Glyph::Layers, |_| {
+                    models::releases::open(false)
+                }),
+                ("search", "Websuche", Glyph::Search, |_| web_search()),
+                ("humanizer", "Humanizer", Glyph::Pencil, |_| {
+                    models::humanizer()
+                }),
+            ],
+            (Area::Connections, false) => &[
+                ("git", "Git-Verbindungen", Glyph::GitFork, |_| {
+                    git::settings()
+                }),
+                (
+                    "git-identity",
+                    "Git-Identität",
+                    Glyph::User,
+                    Self::commit_identity_settings,
+                ),
+            ],
+            (Area::Connections, true) => &[
+                ("git", "Globale Git-Anbieter", Glyph::GitFork, |_| {
+                    git::providers(true)
+                }),
+                ("domainshares", "Dateifreigaben", Glyph::Folder, |_| {
+                    domainshare::open()
+                }),
+                ("vpn", "VPN", Glyph::ShieldAlert, |_| vpn()),
+            ],
+            (Area::Conversations, false) => &[
+                ("memory", "Erinnerungen", Glyph::BookOpen, |_| memory()),
+                (
+                    "workspaces",
+                    "Arbeitsverzeichnisse",
+                    Glyph::Folder,
+                    Self::workspace_storage,
+                ),
+            ],
+            (Area::Conversations, true) => &[
+                ("retention", "Aufbewahrung", Glyph::MessageSquare, |_| {
+                    short_chat_settings()
+                }),
+                ("private", "Private Chats", Glyph::Lock, |_| {
+                    models::private_settings()
+                }),
+                ("instructions", "Systemanweisungen", Glyph::BookOpen, |_| {
+                    system_prompt()
+                }),
+                (
+                    "python",
+                    "Python-Pakete für MicroVMs",
+                    Glyph::FileCode,
+                    |_| vm_python(),
+                ),
+            ],
+            (Area::Accounts, _) => &[("accounts", "Benutzer verwalten", Glyph::User, |_| {
+                overview()
+            })],
+            (Area::Usage, false) => &[("report", "Mein Verbrauch", Glyph::ChartColumn, |_| {
+                report::open(true)
+            })],
+            (Area::Usage, true) => &[(
+                "report",
+                "Verbrauch aller Konten",
+                Glyph::ChartColumn,
+                |_| report::open(false),
+            )],
+            _ => &[],
+        }
+    }
+
+    fn commit_identity_settings(&mut self) {
+        load(forms::account::IDENTITY, json!({}), |data| {
+            let form = forms::account::identity_form(&data["commitIdentity"]).settings_page();
+            forms::account::edit_identity(form);
+        });
     }
 }
 
-fn display_settings(cx: &Context<Workspace>) -> SettingGroup {
+fn display_settings(cx: &mut Context<Workspace>) -> gpui_kit::Div {
+    let display = crate::appearance::current();
+    let row = |title: &'static str| {
+        div()
+            .min_h(px(62.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .py_2()
+            .px_2()
+            .border_b_1()
+            .border_color(color(LINE))
+            .child(Label::new(title))
+    };
     let owner = cx.weak_entity();
-    let update =
-        move |change: fn(&mut crate::appearance::Display, bool), value: bool, cx: &mut App| {
-            let mut display = crate::appearance::current();
-            change(&mut display, value);
-            display.save();
-            apply_theme(cx);
-            let _ = owner.update(cx, |_, cx| cx.notify());
-        };
-    SettingGroup::new()
-        .title(tr("Darstellung und Sprache"))
-        .item(SettingItem::new(
-            tr("Sprache"),
-            SettingField::dropdown(
-                vec![
-                    ("de".into(), "Deutsch".into()),
-                    ("en".into(), "English".into()),
-                ],
-                |_| crate::appearance::current().locale().into(),
-                {
-                    let update = update.clone();
-                    move |value, cx| {
-                        update(
-                            |display, english| display.english = english,
-                            value == "en",
-                            cx,
-                        )
-                    }
-                },
+    div()
+        .border_t_1()
+        .border_color(color(LINE))
+        .child(row(tr("Sprache")).child(segment(
+            "settings-language",
+            ["Deutsch", "English"],
+            usize::from(display.english),
+            cx,
+            |_, i, cx| {
+                let mut display = crate::appearance::current();
+                display.english = i == 1;
+                display.save();
+                apply_theme(cx);
+            },
+        )))
+        .child(row(tr("Design")).child(segment(
+            "settings-theme",
+            [tr("Hell"), tr("Dunkel")],
+            usize::from(display.dark),
+            cx,
+            |_, i, cx| {
+                let mut display = crate::appearance::current();
+                display.dark = i == 1;
+                display.save();
+                apply_theme(cx);
+            },
+        )))
+        .child(
+            row(tr("Diagnosedetails im Verlauf")).child(
+                Switch::new("settings-diagnostics")
+                    .cursor_pointer()
+                    .checked(display.diagnostics)
+                    .accessibility_label(tr("Diagnosedetails im Verlauf"))
+                    .on_change(move |enabled, _, cx| {
+                        let mut display = crate::appearance::current();
+                        display.diagnostics = *enabled;
+                        display.save();
+                        let _ = owner.update(cx, |_, cx| cx.notify());
+                    }),
             ),
-        ))
-        .item(SettingItem::new(
-            tr("Design"),
-            SettingField::dropdown(
-                vec![
-                    ("light".into(), tr("Hell").into()),
-                    ("dark".into(), tr("Dunkel").into()),
-                ],
-                |_| crate::appearance::current().theme().into(),
-                {
-                    let update = update.clone();
-                    move |value, cx| {
-                        update(|display, dark| display.dark = dark, value == "dark", cx)
-                    }
-                },
-            ),
-        ))
-        .item(SettingItem::new(
-            tr("Diagnosedetails im Verlauf"),
-            SettingField::switch(
-                |_| crate::appearance::current().diagnostics,
-                move |value, cx| {
-                    update(
-                        |display, diagnostics| display.diagnostics = diagnostics,
-                        value,
-                        cx,
-                    )
-                },
-            ),
-        ))
+        )
 }
 
 pub(super) fn memory() {
@@ -334,12 +695,14 @@ pub(super) fn memory() {
         let state = &data["shortChatMemory"];
         let Some(revision) = state["revision"].as_u64() else {
             return Form::new(tr("Erinnerungen"), tr("Schließen"), "", json!({}))
+                .settings_page()
                 .error(tr("Konto nicht verfügbar."))
                 .save();
         };
         let enabled = state["enabled"] == true;
         let form=Form::new(tr("Erinnerungen"),tr("Erinnerungen verwenden"),MEMORY,
             json!({"revision":revision,"action":if enabled {"disable"}else{"enable"}}))
+            .settings_page()
             .note(tr("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen."))
             .secondary(tr("Erinnerung hinzufügen"),move||edit_memory(revision,&Value::Null,false));
 
@@ -487,6 +850,7 @@ pub(super) fn system_prompt() {
             "saveShortChatSystemPrompt",
             json!({}),
         )
+        .settings_page()
         .multiline(
             "prompt",
             tr("Zusätzliche Anweisungen für reguläre Chats"),
@@ -546,6 +910,7 @@ pub(super) fn short_chat_settings() {
             "saveShortChatSettings",
             json!({}),
         )
+        .settings_page()
         .field(
             "input.retentionDays",
             tr("Chat-Aufbewahrung (Tage)"),
@@ -553,19 +918,6 @@ pub(super) fn short_chat_settings() {
             &settings["retentionDays"].to_string(),
         )
         .note(tr("Angeheftete Chats bleiben erhalten. Deine Nachrichten starten die Frist neu. Nach dem Lösen bleibt mindestens die halbe Frist."))
-        .save()
-    })
-}
-
-pub(super) fn web_search() {
-    load("webSettings", json!({}), |data| {
-        Form::new(
-            tr("Websuche konfigurieren"),
-            tr("Speichern"),
-            "saveWebSettings",
-            json!({}),
-        )
-        .search_service(&data["webSettings"])
         .save()
     })
 }
@@ -583,6 +935,7 @@ fn vm_python() {
             "saveVmPythonSettings",
             json!({}),
         )
+        .settings_page()
         .field("packages", tr("PyPI-Paketnamen"), "list", &names)
         .note(tr(
             "Paketnamen mit Kommas trennen. Neue MicroVMs übernehmen die Liste.",

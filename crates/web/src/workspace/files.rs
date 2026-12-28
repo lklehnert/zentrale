@@ -229,7 +229,9 @@ fn file_controls(
             cx,
             preview.clone(),
         ));
-        card = card.on_click(cx.listener(move |workspace, _, _, _| preview(workspace)));
+        card = card
+            .cursor_pointer()
+            .on_click(cx.listener(move |workspace, _, _, _| preview(workspace)));
     }
     card.actions(actions.child(secondary))
 }
@@ -310,15 +312,17 @@ impl Workspace {
         let (owner, id) = (owner.to_owned(), file.id.clone());
         let name = file.file.name();
         let mime = file.file.type_();
-        let private_owner = self.private.as_ref().map(|chat| chat.owner.clone());
-        let preview = Attachment::kind(&name, &mime, private_owner.is_some()).map(|kind| {
+        let private = owner.starts_with("private/");
+        let preview = Attachment::kind(&name, &mime, private).map(|kind| {
+            let owner = owner.clone();
             let file = file.file.clone();
             move |workspace: &mut Workspace| {
-                if workspace.private.as_ref().map(|chat| &chat.owner) == private_owner.as_ref() {
-                    Source::Draft(file.clone(), private_owner.is_some()).show(&file.name(), kind);
+                if workspace.web.draft().0 == owner {
+                    Source::Draft(file.clone(), private).show(&file.name(), kind);
                 }
             }
         });
+        let locked = self.pending.is_some() || self.private.as_ref().is_some_and(|p| p.locked());
         let remove = attachment_action(
             &file.id,
             &name,
@@ -338,7 +342,8 @@ impl Workspace {
                 }
             },
         )
-        .disabled(self.pending.is_some() || self.private.as_ref().is_some_and(|p| p.locked()));
+        .disabled(locked)
+        .when(locked, |button| button.cursor_default());
         file_controls(
             file_card(&file.id, &name, &mime, Some(file.file.size())),
             &file.id,

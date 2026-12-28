@@ -90,7 +90,9 @@ pub(super) fn open(personal: bool) {
     } else {
         tr("Verbrauch aller Konten")
     };
-    let root = Form::new(title, tr("Schließen"), "", json!({})).preview("div");
+    let root = Form::new(title, tr("Schließen"), "", json!({}))
+        .settings_page()
+        .preview("div");
     Report::mount(&root, personal);
 }
 
@@ -226,6 +228,7 @@ impl Report {
         host.set_text_content(None);
         if items.is_empty() {
             append(host, "p", tr("Für diesen Zeitraum gibt es keine Nutzung."));
+            return;
         }
         let totals = append(host, "dl", "");
         totals.set_class_name("totals");
@@ -270,9 +273,6 @@ impl Report {
             }
         }
         self.chart(&data, &items);
-        if items.is_empty() {
-            return;
-        }
         let mut groups = BTreeMap::new();
         for row in items {
             groups

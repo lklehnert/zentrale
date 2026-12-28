@@ -1,11 +1,12 @@
 //! Manage repositories available to this chat’s SSH identity.
 use super::*;
 use catalog::{Catalog, Row};
-use forms::{load, rows, text};
+use forms::{append, load, rows, text};
+use settings::{connection_list, connection_row};
 use std::cell::RefCell;
 
 const SAVE: &str = "setConversationRepository";
-pub(super) const CONNECTIONS: &str = "gitConnections";
+const CONNECTIONS: &str = "gitConnections";
 const LIST: &str = "gitRepositories";
 
 struct Repositories {
@@ -208,54 +209,57 @@ impl Target {
     }
 }
 
-pub(super) fn label(account: &Value) -> String {
-    let name = match text(account, "kind") {
-        "github" => "GitHub",
-        "gitlab" => "GitLab",
-        _ => text(account, "name"),
-    };
-    [name, text(account, "baseUrl"), text(account, "userName")]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub(super) fn settings() {
     providers(false);
 }
 
 pub(super) fn providers(global: bool) {
     load(CONNECTIONS, json!({"global":global}), move |data| {
-        let options = [
-            ("GitHub", "github"),
-            ("GitLab", "gitlab"),
-            ("Gitea", "gitea"),
-            ("Forgejo", "forgejo"),
-        ]
-        .into_iter()
-        .map(|(name, kind)| {
-            (
-                format!("{}, {name}", tr("Hinzufügen")),
-                json!({"name":name,"kind":kind}),
-            )
-        })
-        .chain(rows(&data, CONNECTIONS).iter().map(|provider| {
-            (
-                format!("{}, {}", text(provider, "name"), text(provider, "baseUrl")),
-                provider.clone(),
-            )
-        }));
-        Form::new(tr("Git-Verbindungen"), tr("Weiter"), "", json!({})).choose(
-            tr("Git-Anbieter"),
-            options,
-            move |account| provider_form(account, global),
-        );
+        let title = if global {
+            tr("Globale Git-Anbieter")
+        } else {
+            tr("Git-Verbindungen")
+        };
+        let list = connection_list(title);
+        let actions = append(&list, "div", "");
+        actions.set_class_name("actions");
+        let add = menu::button(&actions, tr("Git-Verbindung hinzufügen"), move || {
+            forms::close();
+            choose_provider(global);
+        });
+        let _ = add.set_attribute("data-variant", "accent");
+        let connections = rows(&data, CONNECTIONS);
+        if connections.is_empty() {
+            append(&list, "p", tr("Noch keine Git-Verbindungen."));
+        }
+        for account in connections {
+            let detail = [text(account, "baseUrl"), text(account, "userName")]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let config = account.clone();
+            connection_row(&list, text(account, "name"), &detail, move || {
+                forms::close();
+                provider_form(config.clone(), global);
+            });
+        }
     });
 }
 
-pub(super) fn connect(account: Value, _: bool) {
-    provider_form(account, false);
+fn choose_provider(global: bool) {
+    let options = [
+        ("GitHub", "github"),
+        ("GitLab", "gitlab"),
+        ("Gitea", "gitea"),
+        ("Forgejo", "forgejo"),
+    ]
+    .map(|(name, kind)| (name.to_owned(), json!({"name":name,"kind":kind})));
+    Form::new(tr("Git-Verbindung hinzufügen"), tr("Weiter"), "", json!({}))
+        .on_dismiss(move || providers(global))
+        .choose(tr("Git-Anbieter"), options, move |account| {
+            provider_form(account, global)
+        });
 }
 
 fn provider_form(account: Value, global: bool) {
@@ -268,12 +272,18 @@ fn provider_form(account: Value, global: bool) {
         "gitlab" if text(&account, "baseUrl").is_empty() => "https://gitlab.com",
         _ => text(&account, "baseUrl"),
     };
+    let title = if existing.is_some() {
+        tr("Git-Verbindung bearbeiten")
+    } else {
+        tr("Git-Verbindung einrichten")
+    };
     let mut form = Form::new(
-        tr("Git-Verbindung einrichten"),
+        title,
         tr("Speichern"),
         "configureGitConnection",
         json!({"input":{"kind":kind,"id":existing,"global":global,"baseUrl":base}}),
     )
+    .on_dismiss(move || providers(global))
     .field("input.name", "Name", "text", text(&account, "name"));
     if kind == "github" || existing.is_some() {
         form = form.note(base);

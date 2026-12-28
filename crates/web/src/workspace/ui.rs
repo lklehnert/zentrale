@@ -16,7 +16,8 @@ gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
     BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
     Folder, FileText, Copy, Check, Close, ChevronDown, File, FileArchive, FileBraces, FileCode,
-    FileImage, FileMusic, FilePlay, FileSpreadsheet, FileType, ClipboardList, NotebookText, Presentation
+    FileImage, FileMusic, FilePlay, FileSpreadsheet, FileType, ClipboardList, NotebookText, Presentation,
+    Activity, Brain
 ]);
 
 pub(super) fn apply_theme(cx: &mut App) {
@@ -34,7 +35,7 @@ pub(super) fn apply_theme(cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = "Ubuntu".into();
         theme.mono_font_family = "JetBrains Mono".into();
-        theme.radius = px(8.);
+        theme.radius = px(crate::appearance::CONTROL_RADIUS);
         let c = &mut theme.colors;
         c.primary = color(ACCENT).into();
         c.primary_hover = color(HOVER).into();
@@ -66,12 +67,34 @@ pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
     Icon::new(glyph).with_size(px(size)).text_color(color(tone))
 }
 
+pub(super) fn form_icon(
+    button: &web_sys::HtmlButtonElement,
+    glyph: Glyph,
+    title: &str,
+    label: &str,
+) {
+    use gpui_kit::AssetSource as _;
+
+    button.set_title(title);
+    button.set_attribute("aria-label", label).unwrap();
+    if let Some(svg) = ChatIcons.load(&glyph.path()).ok().flatten()
+        && let Ok(svg) = std::str::from_utf8(&svg)
+    {
+        button.set_attribute("data-icon", "").unwrap();
+        let icon = forms::append(button, "span", "");
+        icon.set_attribute("aria-hidden", "true").unwrap();
+        icon.set_inner_html(svg);
+    } else {
+        button.set_text_content(Some(title));
+    }
+}
+
 pub(super) fn control(
     id: impl Into<gpui_kit::ElementId>,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
 ) -> Button {
-    Button::new(id).on_click(cx.listener(move |this, _, _, cx| {
+    kit_button(id).on_click(cx.listener(move |this, _, _, cx| {
         click(this);
         cx.notify();
     }))
@@ -113,11 +136,10 @@ pub(super) fn nav(
     let primary = glyph == Glyph::Plus;
     control(label, cx, click)
         .w_full()
-        .h(px(42.))
         .justify_start()
         .accessibility_label(label)
         .map(|b| if primary { b.primary() } else { b.ghost() })
-        .child(icon(glyph, 18., if primary { SURFACE } else { INK }))
+        .child(icon(glyph, 16., if primary { SURFACE } else { INK }))
         .child(div().flex_1().child(label))
         .when(glyph == Glyph::Search, |b| {
             b.child(div().text_xs().text_color(color(MUTED)).child("Ctrl K"))
@@ -240,7 +262,7 @@ pub(super) fn message_with_content(
 impl Workspace {
     fn header_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         self.action_menu(
-            icon_control(Button::new("chat-actions"), Glyph::Ellipsis, tr("Aktionen")),
+            icon_control(kit_button("chat-actions"), Glyph::Ellipsis, tr("Aktionen")),
             gpui_kit::Anchor::TopRight,
             cx,
             |key| {
@@ -274,6 +296,12 @@ impl Workspace {
         if let Some(p) = &self.private {
             return (&p.session.provider_kind, &p.session.model);
         }
+        if let Some(draft) = &self.private_draft {
+            return (
+                forms::text(&draft.model, "providerKind"),
+                forms::text(&draft.model, "modelId"),
+            );
+        }
         let main = &self.chat.conversation_models["main"];
         (
             forms::text(main, "providerKind"),
@@ -290,11 +318,11 @@ impl Workspace {
     ) -> impl IntoElement {
         let private = self.private.as_ref();
         let agent = chat.agent.as_ref();
-        let home = self.route == Route::Home && private.is_none();
+        let home = self.private_draft.is_some() || self.route == Route::Home && private.is_none();
         let mut title = agent
             .map(|item| item.display_name(tr))
             .unwrap_or_else(|| tr("Unterhaltungen").into());
-        if private.is_some() {
+        if private.is_some() || self.private_draft.is_some() {
             title = tr("Privater Chat").into();
         }
         if !chat.workspace_name.is_empty() {
@@ -417,6 +445,9 @@ impl Workspace {
         if let Some(chat) = self.private.as_ref() {
             return chat.network;
         }
+        if let Some(draft) = &self.private_draft {
+            return draft.network;
+        }
         if self.route == Route::Home {
             return self.home_network;
         }
@@ -431,26 +462,31 @@ impl Workspace {
 
     pub(super) fn network_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
         let current = self.current_network();
+        let disabled = self.offline
+            || self.pending.is_some()
+            || self
+                .chat
+                .agent
+                .as_ref()
+                .is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
+        let modes: &[Network] = if self.private_draft.is_some() {
+            &[Network::Vpn, Network::Tor]
+        } else {
+            &Network::ALL
+        };
         ButtonGroup::new("network")
             .small()
-            .disabled(
-                self.offline
-                    || self.pending.is_some()
-                    || self
-                        .chat
-                        .agent
-                        .as_ref()
-                        .is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting")),
-            )
-            .children(Network::ALL.map(|mode| {
+            .disabled(disabled)
+            .children(modes.iter().copied().map(|mode| {
                 let label = network_label(mode);
-                Button::new(label)
+                kit_button(label)
+                    .when(disabled, |button| button.cursor_default())
                     .label(label)
                     .accessibility_label(label)
                     .selected(mode == current)
             }))
-            .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
-                let Some(&mode) = selected.first().and_then(|i| Network::ALL.get(*i)) else {
+            .on_click(cx.listener(move |this, selected: &Vec<usize>, _, cx| {
+                let Some(&mode) = selected.first().and_then(|i| modes.get(*i)) else {
                     return;
                 };
                 this.set_network(mode, false);
@@ -460,6 +496,12 @@ impl Workspace {
 
     pub(super) fn set_network(&mut self, mode: Network, toggle: bool) {
         if self.private.is_some() {
+            return;
+        }
+        if let Some(draft) = &mut self.private_draft {
+            if mode != Network::Direct {
+                draft.network = mode;
+            }
             return;
         }
         if self.route == Route::Home {
@@ -498,7 +540,7 @@ impl Workspace {
     }
 
     pub(super) fn composer_model(&self, narrow: bool, cx: &mut Context<Self>) -> Button {
-        let home = self.route == Route::Home;
+        let home = self.route == Route::Home || self.private_draft.is_some();
         let model = if home {
             self.start_model()
         } else {
@@ -523,7 +565,6 @@ impl Workspace {
                 }
             })
         })
-        .tooltip(title.to_owned())
         .accessibility_label(format!("{}, {title}", tr("Modell wählen")))
     }
 
@@ -533,13 +574,16 @@ impl Workspace {
         disconnected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let home = self.route == Route::Home;
+        let home = self.route == Route::Home || self.private_draft.is_some();
         let (_, model) = self.chat_model();
         let private = self.private.is_some();
+        let private_draft = self.private_draft.as_ref();
         let heading = if disconnected {
             tr("Kein Modell verbunden")
         } else if private && model.is_empty() {
             tr("Verbindung wird aufgebaut …")
+        } else if private_draft.is_some() {
+            tr("Privater Chat")
         } else {
             tr("Wie kann ich helfen?")
         };
@@ -559,7 +603,7 @@ impl Workspace {
                     .when_some(
                         if disconnected {
                             Some(tr("Verbinde einen Modellserver, um Nachrichten zu senden."))
-                        } else if private {
+                        } else if private || private_draft.is_some() {
                             Some(tr("Dieser Chat wird beim Schließen gelöscht."))
                         } else {
                             None
@@ -579,7 +623,9 @@ impl Workspace {
             return view;
         }
         if home && !self.start_model().is_empty() {
-            let provider = if self.home_model.is_object() {
+            let provider = if let Some(draft) = private_draft {
+                &draft.model
+            } else if self.home_model.is_object() {
                 &self.home_model
             } else {
                 &self.index.start

@@ -142,12 +142,15 @@ pub(crate) fn dismiss() {
     });
 }
 
-pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
+pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + 'static) {
     let source = Rc::new(RefCell::new(entries(&Value::Null, &actions)));
     let run: Rc<dyn Fn(String)> = Rc::new(run);
     let scope = forms::generation();
     dialogs::in_window(move |window, cx| {
-        if scope != forms::generation() || forms::is_open() || window.has_active_dialog(cx) {
+        if scope != forms::generation()
+            || (forms::is_open() && (include_chats || !forms::in_settings()))
+            || window.has_active_dialog(cx)
+        {
             return;
         }
         TRIGGER.set(
@@ -172,7 +175,11 @@ pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
             matches.sort_by_key(|(rank, _)| *rank);
             let targets: Vec<_> = matches.iter().map(|(_, row)| row.target.clone()).collect();
             let run = run.clone();
-            let caption = tr("Aktionen und Unterhaltungen suchen");
+            let caption = tr(if include_chats {
+                "Aktionen und Unterhaltungen suchen"
+            } else {
+                "Einstellungen durchsuchen"
+            });
             let mut palette = Command::new(&state)
                 .filterable(false)
                 .bordered(false)
@@ -221,7 +228,11 @@ pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
                 state.update(cx, |state, cx| state.focus(window, cx));
             }
             dialog
-                .title(tr("Befehlspalette"))
+                .title(tr(if include_chats {
+                    "Befehlspalette"
+                } else {
+                    "Einstellungen"
+                }))
                 .width(px(620.))
                 .entrance(DialogEntrance::None)
                 .close_button(false)
@@ -238,15 +249,17 @@ pub(super) fn open(actions: Value, run: impl Fn(String) + 'static) {
         });
         ACTIVE.set(Some(id));
         let _ = overlay().set_attribute("data-kit-palette", "");
-        crate::watch::subscribe(
-            "conversationDirectory",
-            json!({}),
-            move |result| {
-                *source.borrow_mut() = entries(&result["data"], &actions);
-                *error.borrow_mut() = text(&result["errors"][0], "message").into();
-                dialogs::in_window(|window, _| window.refresh());
-            },
-            || {},
-        );
+        if include_chats {
+            crate::watch::subscribe(
+                "conversationDirectory",
+                json!({}),
+                move |result| {
+                    *source.borrow_mut() = entries(&result["data"], &actions);
+                    *error.borrow_mut() = text(&result["errors"][0], "message").into();
+                    dialogs::in_window(|window, _| window.refresh());
+                },
+                || {},
+            );
+        }
     });
 }

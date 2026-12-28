@@ -2,9 +2,9 @@
 //! DuckDuckGo is used when the administrator has not selected a service.
 use crate::{App, Error, Network, Result, Store, endpoint, text};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{collections::BTreeMap, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
@@ -49,28 +49,91 @@ impl Query {
     }
 }
 
-fn settings(db: &Connection) -> Result<Value> {
+#[derive(Deserialize, Serialize)]
+struct Settings {
+    provider: String,
+    #[serde(default)]
+    profiles: BTreeMap<String, Profile>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct Profile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fast: Option<bool>,
+    // Older databases associate their one API key with the selected provider.
+    #[serde(default)]
+    legacy_key: bool,
+}
+
+fn settings(db: &Connection) -> Result<Settings> {
     let saved: Option<Value> = db
         .query_row("SELECT value FROM settings WHERE name=?", [SETTING], |r| {
             r.get(0)
         })
         .optional()?;
-    Ok(saved.unwrap_or_else(|| json!({"provider":"duckduckgo"})))
+    let saved = saved.unwrap_or_else(|| json!({"provider":"duckduckgo"}));
+    let mut state: Settings = serde_json::from_value(saved.clone()).map_err(|_| Error::Internal)?;
+    if saved.get("profiles").is_none() && state.provider != "duckduckgo" {
+        state.profiles.insert(
+            state.provider.clone(),
+            Profile {
+                endpoint: saved["endpoint"].as_str().map(str::to_owned),
+                fast: saved["fast"].as_bool(),
+                legacy_key: needs_key(&state.provider),
+            },
+        );
+    }
+    Ok(state)
 }
 
-pub fn display(db: &Connection) -> Result<Value> {
-    let mut state = settings(db)?;
-    if state["provider"] == "parallel" {
-        state["fast"] = json!(state["fast"] != false);
+fn needs_key(provider: &str) -> bool {
+    matches!(provider, "brave" | "parallel" | "tinfoil")
+}
+
+fn credential(provider: &str, profile: &Profile) -> String {
+    if profile.legacy_key {
+        KEY.into()
+    } else {
+        format!("{KEY}/{provider}")
     }
-    state["keySet"] = db
-        .query_row(
+}
+
+fn describe(db: &Connection, provider: &str, profile: &Profile) -> Result<Value> {
+    let key_set = needs_key(provider)
+        && db.query_row(
             "SELECT EXISTS(SELECT 1 FROM credential_records WHERE name=?)",
-            [KEY],
+            [credential(provider, profile)],
             |r| r.get::<_, bool>(0),
-        )?
-        .into();
-    Ok(state)
+        )?;
+    let mut view = json!({"provider":provider,"keySet":key_set});
+    if provider == "parallel" {
+        view["fast"] = json!(profile.fast.unwrap_or(true));
+    }
+    if let Some(endpoint) = &profile.endpoint {
+        view["endpoint"] = json!(endpoint);
+    }
+    Ok(view)
+}
+
+pub fn display(db: &Connection, include_providers: bool) -> Result<Value> {
+    let state = settings(db)?;
+    let default = Profile::default();
+    let mut active = describe(
+        db,
+        &state.provider,
+        state.profiles.get(&state.provider).unwrap_or(&default),
+    )?;
+    if include_providers {
+        let providers = state
+            .profiles
+            .iter()
+            .map(|(provider, profile)| describe(db, provider, profile))
+            .collect::<Result<Vec<_>>>()?;
+        active["providers"] = json!(providers);
+    }
+    Ok(active)
 }
 
 fn url(raw: &str) -> Option<axum::http::Uri> {
@@ -82,34 +145,70 @@ fn url(raw: &str) -> Option<axum::http::Uri> {
 
 pub fn save(store: &mut Store, input: &Value) -> Result<Value> {
     let provider = text(input, "provider");
-    let (state, key) = match provider {
-        "duckduckgo" => (json!({"provider":provider}), None),
+    let mut state = settings(&store.db)?;
+    let action = text(input, "action");
+    match action {
+        "activate" => {
+            if provider != "duckduckgo" {
+                let profile = state.profiles.get(provider).ok_or(INVALID)?;
+                if needs_key(provider) && describe(&store.db, provider, profile)?["keySet"] != true
+                {
+                    return Err(INVALID.into());
+                }
+            }
+            state.provider = provider.into();
+            let value = serde_json::to_value(state).map_err(|_| Error::Internal)?;
+            write_settings(&store.db, &value)?;
+        }
+        "remove" => {
+            if let Some(profile) = state.profiles.remove(provider) {
+                if state.provider == provider {
+                    state.provider = "duckduckgo".into();
+                }
+                write_profile(store, state, &credential(provider, &profile), None)?;
+            }
+        }
+        "" | "configure" => {
+            if action.is_empty() {
+                state.provider = provider.into();
+            }
+            if provider == "duckduckgo" && action.is_empty() {
+                let value = serde_json::to_value(state).map_err(|_| Error::Internal)?;
+                write_settings(&store.db, &value)?;
+            } else {
+                configure(store, state, provider, input)?;
+            }
+        }
+        _ => return Err(INVALID.into()),
+    }
+    display(&store.db, false)
+}
+
+fn configure(store: &mut Store, mut state: Settings, provider: &str, input: &Value) -> Result<()> {
+    let mut profile = state.profiles.remove(provider).unwrap_or_default();
+    let name = credential(provider, &profile);
+    let key = match provider {
         "brave" | "parallel" | "tinfoil" => {
-            let saved = settings(&store.db)?;
             let raw = text(input, "key").trim();
-            let key = if raw.is_empty() && saved["provider"] == provider {
+            let key = if raw.is_empty() {
                 Zeroizing::new(
                     store
-                        .read(KEY)
+                        .read(&name)
                         .map_err(|_| Error::Internal)?
                         .ok_or(INVALID)?,
                 )
             } else {
-                if raw.is_empty() || raw.len() > 2000 || !raw.bytes().all(|c| c.is_ascii_graphic())
-                {
+                if raw.len() > 2000 || !raw.bytes().all(|c| c.is_ascii_graphic()) {
                     return Err(INVALID.into());
                 }
                 Zeroizing::new(raw.as_bytes().to_vec())
             };
-            let mut state = json!({"provider":provider});
-            if provider == "parallel" {
-                let fast = match input.get("fast") {
-                    Some(value) => value.as_bool().ok_or(INVALID)?,
-                    None => saved["provider"] != "parallel" || saved["fast"] != false,
-                };
-                state["fast"] = json!(fast);
+            if provider == "parallel"
+                && let Some(value) = input.get("fast")
+            {
+                profile.fast = Some(value.as_bool().ok_or(INVALID)?);
             }
-            (state, Some(key))
+            Some(key)
         }
         "searxng" => {
             let raw = text(input, "endpoint").trim();
@@ -118,21 +217,28 @@ pub fn save(store: &mut Store, input: &Value) -> Result<Value> {
                     uri.scheme_str() == Some("https") && uri.query().is_none() && raw.len() <= 1024
                 })
                 .ok_or("Bitte die HTTPS-Adresse des SearXNG-Suchendpunkts eingeben.")?;
-            (
-                json!({"provider":provider,"endpoint":uri.to_string()}),
-                None,
-            )
+            profile.endpoint = Some(uri.to_string());
+            None
         }
         _ => return Err(INVALID.into()),
     };
-    store.with_credential(KEY, key.as_ref().map(|bytes| bytes.as_slice()), |db| {
-        db.execute(
-            "INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
-            params![SETTING, state],
-        )?;
-        Ok(())
-    }).map_err(|_| Error::Internal)?;
-    display(&store.db)
+    state.profiles.insert(provider.into(), profile);
+    write_profile(store, state, &name, key.as_deref().map(Vec::as_slice))
+}
+
+fn write_settings(db: &Connection, state: &Value) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+        params![SETTING, state],
+    )?;
+    Ok(())
+}
+
+fn write_profile(store: &mut Store, state: Settings, name: &str, key: Option<&[u8]>) -> Result<()> {
+    let value = serde_json::to_value(state).map_err(|_| Error::Internal)?;
+    store
+        .with_credential(name, key, |db| Ok(write_settings(db, &value)?))
+        .map_err(|_| Error::Internal)
 }
 
 pub async fn execute(app: &App, network: Network, query: &Query) -> Result<Value> {
@@ -172,20 +278,22 @@ struct Search {
 impl Search {
     fn load(store: &mut Store) -> Result<Self> {
         let saved = settings(&store.db)?;
-        let provider = text(&saved, "provider").to_owned();
+        let provider = saved.provider;
+        let default = Profile::default();
+        let profile = saved.profiles.get(&provider).unwrap_or(&default);
         let address = match provider.as_str() {
             "duckduckgo" => DUCKDUCKGO,
             "brave" => BRAVE,
             "parallel" => PARALLEL_EU,
             "tinfoil" => "", // The verified SDK configures the destination.
-            "searxng" => text(&saved, "endpoint"),
+            "searxng" => profile.endpoint.as_deref().ok_or(INVALID)?,
             _ => return Err(INVALID.into()),
         }
         .to_owned();
-        let key = if matches!(provider.as_str(), "brave" | "parallel" | "tinfoil") {
+        let key = if needs_key(&provider) {
             Some(Zeroizing::new(
                 store
-                    .read(KEY)
+                    .read(&credential(&provider, profile))
                     .map_err(|_| Error::Internal)?
                     .ok_or(INVALID)?,
             ))
@@ -196,7 +304,7 @@ impl Search {
             provider,
             address,
             key,
-            fast: saved["fast"] != false,
+            fast: profile.fast.unwrap_or(true),
         })
     }
 
@@ -327,6 +435,83 @@ fn result(title: &str, link: &str, snippet: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_providers_preserves_legacy_and_new_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let open = || Store::new(crate::database::prepare(&path).unwrap(), &path, false).unwrap();
+        let mut store = open();
+        store
+            .with_credential(KEY, Some(b"legacy-parallel"), |db| {
+                Ok(write_settings(
+                    db,
+                    &json!({"provider":"parallel","fast":false}),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(
+            Search::load(&mut store).unwrap().key().unwrap(),
+            Some("legacy-parallel")
+        );
+
+        save(
+            &mut store,
+            &json!({"action":"configure","provider":"tinfoil","key":"new-tinfoil"}),
+        )
+        .unwrap();
+        assert_eq!(
+            display(&store.db, false).unwrap(),
+            json!({"provider":"parallel","fast":false,"keySet":true})
+        );
+        assert_eq!(
+            display(&store.db, true).unwrap()["providers"],
+            json!([
+                {"provider":"parallel","fast":false,"keySet":true},
+                {"provider":"tinfoil","keySet":true}
+            ])
+        );
+        save(
+            &mut store,
+            &json!({"action":"activate","provider":"tinfoil"}),
+        )
+        .unwrap();
+        drop(store);
+
+        let mut store = open();
+        assert_eq!(
+            Search::load(&mut store).unwrap().key().unwrap(),
+            Some("new-tinfoil")
+        );
+        save(
+            &mut store,
+            &json!({"action":"activate","provider":"parallel"}),
+        )
+        .unwrap();
+        let parallel = Search::load(&mut store).unwrap();
+        assert_eq!(parallel.key().unwrap(), Some("legacy-parallel"));
+        assert_eq!(parallel.address, PARALLEL_EU);
+        assert!(!parallel.fast);
+        assert!(save(&mut store, &json!({"action":"activate","provider":"brave"})).is_err());
+
+        save(
+            &mut store,
+            &json!({"action":"remove","provider":"parallel"}),
+        )
+        .unwrap();
+        assert_eq!(Search::load(&mut store).unwrap().provider, "duckduckgo");
+        assert!(store.read(KEY).unwrap().is_none());
+        save(
+            &mut store,
+            &json!({"action":"activate","provider":"tinfoil"}),
+        )
+        .unwrap();
+        assert_eq!(
+            Search::load(&mut store).unwrap().key().unwrap(),
+            Some("new-tinfoil")
+        );
+    }
+
     #[test]
     fn search_results_share_a_bounded_shape() {
         for (provider, raw) in [

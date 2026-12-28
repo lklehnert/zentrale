@@ -182,7 +182,9 @@ pub fn settings(db: &Connection, owner: &str, personal_only: bool) -> Result<Val
         }
         json!({"configured":true,"presets":choices})
     } else {
-        policy(db)?
+        let mut policy = policy(db)?;
+        policy["presets"] = json!(rows(db, sql::DESCRIBE, [&policy["presets"]])?);
+        policy
     };
     let providers = providers(db, personal_only.then_some(owner))?;
     Ok(

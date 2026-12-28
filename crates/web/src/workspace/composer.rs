@@ -34,19 +34,41 @@ pub(super) fn browser_slot(id: &'static str) -> impl IntoElement {
     .size_full()
 }
 
-pub(super) fn surface(id: &'static str, field: &'static str, toolbar: Toolbar) -> GroupBox {
-    let style = div().p_0().gap_0().rounded(px(18.)).style().clone();
+pub(super) fn surface(
+    id: &'static str,
+    field: &'static str,
+    width: f32,
+    toolbar: Toolbar,
+) -> GroupBox {
+    let document = crate::browser::window().document().unwrap();
+    let input: web_sys::HtmlElement = document.get_element_by_id(field).unwrap().unchecked_into();
+    let field_style = input.style();
+    let previous_height = field_style.get_property_value("height").unwrap_or_default();
+    let previous_scroll = input.scroll_top();
+    let _ = field_style.set_property("width", &format!("{}px", width.max(0.)));
+    let _ = field_style.set_property("height", "0px");
+    let height = (input.scroll_height() as f32).clamp(33., 138.);
+    let _ = field_style.set_property("height", &previous_height);
+    input.set_scroll_top(previous_scroll);
+    let focused = input.matches(":focus-visible").unwrap_or(false);
+    let style = div()
+        .p_0()
+        .gap_0()
+        .rounded(px(16.))
+        .when(focused, |frame| frame.border_color(color(ACCENT)))
+        .style()
+        .clone();
     GroupBox::new()
         .id(id)
         .outline()
         .flex_shrink_0()
         .content_style(style)
-        .child(div().h(px(60.)).child(browser_slot(field)))
+        .child(div().h(px(height)).child(browser_slot(field)))
         .child(toolbar)
 }
 
 pub(super) fn toolbar(id: &'static str) -> Toolbar {
-    Toolbar::new(id).w_full().h(px(46.)).gap_1().px_2()
+    Toolbar::new(id).w_full().h(px(38.)).gap_1().px_1p5()
 }
 
 pub(super) fn send(
@@ -63,6 +85,7 @@ pub(super) fn send(
         .rounded(px(16.))
         .icon(Icon::new(Glyph::ArrowUp).with_size(px(17.)))
         .disabled(!enabled)
+        .when(!enabled, |button| button.cursor_default())
         .tooltip(label)
         .accessibility_label(label)
 }

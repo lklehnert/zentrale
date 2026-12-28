@@ -306,6 +306,7 @@ impl Workspace {
                 div().flex_shrink_0().mx_4().mb_4().child(composer::surface(
                     "side-composer",
                     "side-draft",
+                    width - 34.,
                     composer::toolbar("side-toolbar")
                         .content(div().flex_1())
                         .content(composer::send(

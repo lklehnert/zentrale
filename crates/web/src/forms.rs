@@ -5,7 +5,7 @@ mod guide;
 mod kit;
 mod picker;
 pub use guide::focus;
-pub(crate) use kit::inline_view;
+pub(crate) use kit::{inline_view, settings_view};
 pub(crate) use picker::{attach as attach_picker, refresh as refresh_picker};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -40,7 +40,7 @@ pub(crate) fn cancel() {
 
 fn show() {
     panel().set_hidden(false);
-    if inline() {
+    if inline() || in_settings() {
         let _ = panel().remove_attribute("data-positioned");
         kit::refresh();
     } else {
@@ -54,6 +54,26 @@ pub(crate) fn inline() -> bool {
 
 pub(crate) fn loading() -> bool {
     panel().has_attribute("data-loading")
+}
+
+pub(crate) fn in_settings() -> bool {
+    panel().has_attribute("data-settings")
+}
+
+pub(crate) fn settings(run: impl FnOnce()) {
+    if !in_settings() && (is_open() || loading()) {
+        abandon();
+    }
+    let panel = panel();
+    let _ = panel.set_attribute("data-settings", "");
+    set_inline(false);
+    run();
+}
+
+pub(crate) fn leave_settings() {
+    if in_settings() {
+        abandon();
+    }
 }
 
 pub(crate) fn command(run: impl FnOnce()) {
@@ -76,7 +96,7 @@ pub(crate) fn dismiss_command() {
 fn set_inline(inline: bool) {
     let panel = panel();
     let _ = panel.toggle_attribute_with_force("data-inline", inline);
-    if inline {
+    if inline || in_settings() {
         let _ = panel.set_attribute("role", "region");
         let _ = panel.remove_attribute("aria-modal");
     } else {
@@ -142,6 +162,7 @@ pub fn generation() -> u64 {
 
 pub(crate) fn abandon() {
     let _ = panel().remove_attribute("data-parent");
+    let _ = panel().remove_attribute("data-settings");
     close();
 }
 
@@ -246,6 +267,7 @@ pub fn clear_feedback() {
 pub struct Form {
     prepare: Option<Prepare>,
     dismiss: Option<Box<dyn Fn()>>,
+    settings_page: bool,
     action: &'static str,
     query: &'static str,
     variables: Value,
@@ -279,6 +301,7 @@ impl Form {
         Self {
             prepare: None,
             dismiss: None,
+            settings_page: false,
             action,
             query,
             variables,
@@ -317,6 +340,11 @@ impl Form {
 
     pub fn on_dismiss(mut self, action: impl Fn() + 'static) -> Self {
         self.dismiss = Some(Box::new(action));
+        self
+    }
+
+    pub(crate) fn settings_page(mut self) -> Self {
+        self.settings_page = true;
         self
     }
 
@@ -656,8 +684,10 @@ impl Form {
         apply
             .set_attribute("aria-checked", if enabled { "true" } else { "false" })
             .unwrap();
-        element("dismiss").set_text_content(Some(label("Fertig")));
-        self.show(done)
+        self.show(done);
+        element("dismiss")
+            .unchecked_into::<HtmlElement>()
+            .set_hidden(true);
     }
 
     pub fn save(self) {
@@ -696,12 +726,17 @@ impl Form {
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         let view =
             self.query.is_empty() && self.action == label("Schließen") && self.dismiss.is_none();
-        dismiss.set_hidden(login || view);
-        let close_button: HtmlButtonElement = element("close-panel").unchecked_into();
-        close_button.set_hidden(login);
-        close_button.set_disabled(false);
         let nested = panel().has_attribute("data-parent");
-        let caption = label(if nested { "Zurück" } else { "Schließen" });
+        let settings_page = self.settings_page && in_settings() && !nested;
+        dismiss.set_hidden(login || view || settings_page);
+        let close_button: HtmlButtonElement = element("close-panel").unchecked_into();
+        close_button.set_hidden(login || settings_page);
+        close_button.set_disabled(false);
+        let caption = label(if nested || in_settings() {
+            "Zurück"
+        } else {
+            "Schließen"
+        });
         close_button.set_title(caption);
         let _ = close_button.set_attribute("aria-label", caption);
         close_button
@@ -712,6 +747,7 @@ impl Form {
         let cancel = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
             if !login
+                && !settings_page
                 && !element("dismiss")
                     .unchecked_into::<HtmlButtonElement>()
                     .disabled()
@@ -886,6 +922,9 @@ pub fn load_result(
     let location = crate::browser::location();
     let scope = DISMISSED.get();
     let _ = panel().set_attribute("data-loading", "");
+    if in_settings() {
+        kit::refresh();
+    }
     spawn_local(async move {
         let result = post(query, args).await;
         if scope != DISMISSED.get() || location != crate::browser::location() || is_open() {

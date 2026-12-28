@@ -1,38 +1,34 @@
 //! The same connection editor serves both account scopes.
 use super::*;
 use forms::{append, load, rows, text};
+use settings::{connection_list, connection_row};
 mod login;
-
-fn row(root: &web_sys::Element, item: &Value, detail: &str, open: impl Fn() + 'static) {
-    let card = append(root, "article", "");
-    card.set_attribute("data-provider-account", "").unwrap();
-    let header = append(&card, "header", "");
-    let title = append(&header, "div", "");
-    append(&title, "h2", text(item, "name"));
-    append(&title, "small", detail);
-    menu::button(&header, tr("Bearbeiten"), open);
-}
 
 pub(super) fn personal() {
     load("personalProviders", json!({}), |data| {
         let sources = rows(&data, "personalProviders");
         let connections = &data["connections"];
-        let mut form = Form::new(tr("Meine Anbieter"), tr("Schließen"), "", json!({}));
         let own = rows(connections, "additional");
+        let root = connection_list(tr("Meine Anbieter"));
         if connections["locked"] != true {
-            form = form.secondary(tr("Anbieter hinzufügen"), || {
+            let actions = append(&root, "div", "");
+            actions.set_class_name("actions");
+            let add = menu::button(&actions, tr("Anbieter hinzufügen"), || {
+                forms::close();
                 connect(&json!({"create":true,"personal":true}));
             });
+            let _ = add.set_attribute("data-variant", "accent");
             if !own.iter().any(|entry| entry["chatgpt"] == true) {
-                form = form.secondary(tr("ChatGPT verbinden"), || pair_chatgpt(true));
+                menu::button(&actions, tr("ChatGPT verbinden"), || pair_chatgpt(true));
             }
         }
-        let root = form.preview("div");
         if !own.is_empty() {
             append(&root, "h3", tr("Eigene Verbindungen"));
             for item in own {
                 let config = item.clone();
-                row(&root, item, text(item, "model"), move || edit(&config));
+                connection_row(&root, text(item, "name"), text(item, "model"), move || {
+                    edit(&config)
+                });
             }
         }
         if !sources.is_empty() {
@@ -47,9 +43,9 @@ pub(super) fn personal() {
             } else {
                 tr("Globaler Standard")
             };
-            row(
+            connection_row(
                 &root,
-                item,
+                text(item, "name"),
                 &format!("{}, {key}", text(item, "origin")),
                 move || personal_key(&config),
             );
@@ -78,6 +74,9 @@ fn personal_key(config: &Value) {
             .show(|_| personal())
         });
     }
+    if forms::in_settings() {
+        form = form.on_dismiss(personal);
+    }
     form.show(|_| personal())
 }
 
@@ -87,15 +86,8 @@ pub(super) fn server() {
         if config["locked"] == true {
             return edit_server(config);
         }
-        let root = Form::new(tr("Globale Anbieter"), tr("Schließen"), "", json!({})).preview("div");
+        let root = connection_list(tr("Globale Anbieter"));
         let primary_missing = text(config, "url").is_empty();
-        for item in std::iter::once(config).chain(rows(config, "additional")) {
-            if text(item, "url").is_empty() {
-                continue;
-            }
-            let config = item.clone();
-            row(&root, item, text(item, "model"), move || edit(&config));
-        }
         let new = if primary_missing {
             config.clone()
         } else {
@@ -103,16 +95,32 @@ pub(super) fn server() {
         };
         let actions = append(&root, "div", "");
         actions.set_class_name("actions");
-        menu::button(&actions, tr("Anbieter hinzufügen"), move || connect(&new));
+        let add = menu::button(&actions, tr("Anbieter hinzufügen"), move || {
+            forms::close();
+            connect(&new);
+        });
+        let _ = add.set_attribute("data-variant", "accent");
         if !rows(config, "additional")
             .iter()
             .any(|entry| entry["chatgpt"] == true)
         {
             menu::button(&actions, tr("ChatGPT verbinden"), || pair_chatgpt(false));
         }
-        menu::button(&actions, tr("Modellfreigaben"), || {
-            models::releases::open(false)
-        });
+        if !forms::in_settings() {
+            menu::button(&actions, tr("Modellfreigaben"), || {
+                forms::close();
+                models::releases::open(false)
+            });
+        }
+        for item in std::iter::once(config).chain(rows(config, "additional")) {
+            if text(item, "url").is_empty() {
+                continue;
+            }
+            let config = item.clone();
+            connection_row(&root, text(item, "name"), text(item, "model"), move || {
+                edit(&config)
+            });
+        }
     })
 }
 
@@ -232,6 +240,9 @@ fn connect(config: &Value) {
         let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
         form = form.secondary(tr("Modellkatalog"), move || models::browse(&source));
     }
+    if forms::in_settings() {
+        form = form.on_dismiss(move || if personal { self::personal() } else { server() });
+    }
     form.show(move |result| {
         if existing {
             if personal { self::personal() } else { server() }
@@ -251,6 +262,7 @@ fn edit_server(config: &Value) {
     let catalog = move || models::browse(&source);
     if config["locked"] == true {
         return Form::new(title, tr("Schließen"), "", json!({}))
+            .settings_page()
             .note(text(config, "name"))
             .note(text(config, "model"))
             .note(tr("Die Serverumgebung verwaltet diese Verbindung."))
@@ -347,6 +359,9 @@ fn edit_server(config: &Value) {
                 .show(move |_| if personal_scope { personal() } else { server() })
             },
         );
+    }
+    if forms::in_settings() {
+        form = form.on_dismiss(move || if personal_scope { personal() } else { server() });
     }
     form.show(move |_| {
         if personal_scope {

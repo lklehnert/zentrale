@@ -1,7 +1,7 @@
 //! The read-only bill uses the same GPUI elements as the rest of the app.
 use super::*;
 use crate::{
-    appearance::{CODE, INK, LINE, MUTED, current, label as tr},
+    appearance::{CODE, INK, LINE, MUTED, current, kit_button, label as tr},
     workspace::{
         color,
         response::{SelectableRun, prose},
@@ -12,7 +12,7 @@ use gpui_kit::{
     Window,
     component::{
         Sizable as _,
-        button::{Button, ButtonVariants as _},
+        button::ButtonVariants as _,
         input::{Input, InputState},
     },
     div, img,
@@ -309,7 +309,7 @@ impl GaebViewer {
             .items_start()
             .when(expandable, |d| {
                 d.child(
-                    Button::new("description-toggle")
+                    kit_button("description-toggle")
                         .ghost()
                         .small()
                         .min_w_0()
@@ -470,7 +470,7 @@ impl Render for GaebViewer {
                     })
                     .when(expandable.len() > 1, |bar| {
                         bar.child(
-                            Button::new("all-details")
+                            kit_button("all-details")
                                 .small()
                                 .ghost()
                                 .label(tr(if collapse {
@@ -529,7 +529,7 @@ impl Render for GaebViewer {
             )
             .when(self.limit < self.shown.len(), |list| {
                 list.child(
-                    Button::new("gaeb-more")
+                    kit_button("gaeb-more")
                         .label(tr("Mehr anzeigen"))
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| {

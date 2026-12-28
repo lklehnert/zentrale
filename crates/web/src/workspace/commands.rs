@@ -84,7 +84,7 @@ impl Workspace {
                 Self::private_search,
             ));
         } else {
-            if self.route == Route::Home {
+            if self.route == Route::Home || self.private_draft.is_some() {
                 commands.push(Command(
                     "/model",
                     tr("Modell wählen"),
@@ -101,6 +101,14 @@ impl Workspace {
                     tr("Maschine oder Pool wählen"),
                     Self::machine_choice,
                 ));
+                if self.private_draft.is_some() {
+                    commands.push(Command(
+                        "/close",
+                        tr("Privaten Chat löschen"),
+                        Self::discard_private_draft,
+                    ));
+                    return commands;
+                }
                 commands.push(Command("/side", tr("Nebenfrage zum Verlauf"), |w| {
                     w.open_side(String::new())
                 }));
@@ -259,7 +267,12 @@ impl Workspace {
                 }));
             }
         }
-        if let Some(a) = self.chat.agent.as_ref().filter(|_| self.private.is_none()) {
+        if let Some(a) = self
+            .chat
+            .agent
+            .as_ref()
+            .filter(|_| self.private.is_none() && self.private_draft.is_none())
+        {
             options.push(Command("branches", tr("Zweige"), Self::branches));
             if !self.chat.can_write() || self.chat.imported || a.role != "main" {
                 options.extend([
@@ -312,13 +325,17 @@ impl Workspace {
     }
 
     pub(super) fn directory(&mut self) {
+        if self.settings_route.is_some() {
+            self.search_settings();
+            return;
+        }
         let actions: Vec<_> = self
             .quick_actions()
             .into_iter()
             .map(|Command(id, label, _)| json!({"id":id,"label":label}))
             .collect();
         let notify = self.web.notify.clone().unwrap();
-        palette::open(json!({"commands":actions}), move |key| {
+        palette::open(json!({"commands":actions}), true, move |key| {
             notify(Event::QuickAction(key))
         });
     }
@@ -376,7 +393,6 @@ impl Workspace {
         // shortcut must not clear an unrelated draft.
         if let Some(Command(_, _, run)) = self.quick_actions().into_iter().find(|c| c.0 == key) {
             self.menu = false;
-            self.settings_open = false;
             self.error = None;
             if key.starts_with('/') {
                 forms::command(|| run(self));
@@ -424,38 +440,46 @@ impl Workspace {
         if choices.is_empty() {
             return None;
         }
+        let row_height = px(crate::appearance::CONTROL_HEIGHT);
         Some(
             div()
                 .id("commands")
-                .max_h(px(198.))
                 .mx(px(gutter))
-                .overflow_y_scroll()
-                .track_scroll(&self.command.scroll)
+                .mb_2()
+                .p_1()
                 .bg(color(SURFACE))
                 .flex_shrink_0()
-                .rounded_md()
+                .rounded(px(12.))
                 .border_1()
                 .border_color(color(LINE))
-                .children(choices.into_iter().enumerate().map(
-                    |(index, Command(key, label, _))| {
-                        control(key, cx, move |this| this.execute_command(key))
-                            .ghost()
-                            .selected(index == selected)
-                            .w_full()
-                            .h(px(38.))
-                            .justify_start()
-                            .accessibility_label(format!("{key}, {label}"))
-                            .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .child(label),
-                            )
-                    },
-                )),
+                .child(
+                    div()
+                        .id("command-list")
+                        .max_h(row_height * 6.)
+                        .overflow_y_scroll()
+                        .track_scroll(&self.command.scroll)
+                        .children(choices.into_iter().enumerate().map(
+                            |(index, Command(key, label, _))| {
+                                control(key, cx, move |this| this.execute_command(key))
+                                    .ghost()
+                                    .selected(index == selected)
+                                    .w_full()
+                                    .h(row_height)
+                                    .rounded(px(crate::appearance::CONTROL_RADIUS))
+                                    .justify_start()
+                                    .accessibility_label(format!("{key}, {label}"))
+                                    .child(div().w(px(110.)).text_color(color(ACCENT)).child(key))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .child(label),
+                                    )
+                            },
+                        )),
+                ),
         )
     }
 
@@ -545,21 +569,28 @@ impl Workspace {
                 }
                 let send = send.clone();
                 Form::new(tr("Ausführungsort"), tr("Speichern"), "", json!({}))
+                    .compact_picker(tr("Maschine oder Pool wählen"))
                     .select("target", tr("Maschine oder Pool"), options, &Value::Null)
                     .show(move |args| send(json!({"type":"placement","target":args["target"]})));
             });
             return;
         }
-        if self.route == Route::Home {
-            let current = json!(self.home_target);
+        if self.route == Route::Home || self.private_draft.is_some() {
+            let (query, target) = if let Some(draft) = &self.private_draft {
+                ("privateTargets", &draft.target)
+            } else {
+                ("placement", &self.home_target)
+            };
+            let current = json!(target);
             let notify = self.web.notify.clone().unwrap();
-            forms::load("placement", json!({}), move |data| {
+            forms::load(query, json!({}), move |data| {
                 let mut options = create::locations(&data);
                 if options.is_empty() && current.is_null() {
                     return dialogs::notice(tr("Ausführungsort"), tr(create::NO_MACHINE));
                 }
                 options.insert(0, (tr("Automatisch").into(), Value::Null));
                 Form::new(tr("Ausführungsort"), tr("Übernehmen"), "", json!({}))
+                    .compact_picker(tr("Maschine oder Pool wählen"))
                     .select("target", tr("Maschine oder Pool"), options, &current)
                     .show(move |args| {
                         notify(Event::HomeTarget(

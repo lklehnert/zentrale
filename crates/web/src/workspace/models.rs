@@ -68,11 +68,15 @@ fn model_label(choice: &Value) -> String {
         .as_str()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| text(choice, "providerId"));
-    [title, provider, trust(text(choice, "providerKind"), id).0]
-        .into_iter()
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ")
+    [
+        zentrale_transcript::model_title(title),
+        provider,
+        trust(text(choice, "providerKind"), id).0,
+    ]
+    .into_iter()
+    .filter(|value| !value.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 pub(super) fn metadata(model: &Value) {
@@ -126,6 +130,7 @@ pub(super) fn private_settings() {
 pub(super) fn humanizer() {
     load("humanizerSettings", json!({}), move |data| {
         let form = Form::new("Humanizer", tr("Speichern"), "setHumanizer", json!({}))
+            .settings_page()
             .note(tr(
                 "Der Humanizer sendet freigegebene Textstellen an den gewählten Anbieter.",
             ))
@@ -196,7 +201,9 @@ fn service_model(
     details: &'static str,
 ) {
     load(query, json!({}), move |data| {
-        let form = Form::new(title, tr("Speichern"), save, json!({})).note(details);
+        let form = Form::new(title, tr("Speichern"), save, json!({}))
+            .settings_page()
+            .note(details);
         select_released(form, &data, Some((tr("Ausgeschaltet"), json!({})))).save();
     });
 }
@@ -478,10 +485,10 @@ impl Workspace {
                 .show(move |selection| send(json!({"type":"thinking","text":selection["effort"]})));
             return;
         }
-        if self.route == Route::Home {
+        if self.route == Route::Home || self.private_draft.is_some() {
             let choice = self.home_choice();
             let notify = self.web.notify.clone().unwrap();
-            load("releasedModels", json!({}), move |data| {
+            load(self.home_model_query(), json!({}), move |data| {
                 let Some(model) = rows(&data, "choices")
                     .iter()
                     .find(|model| zentrale_engine::models::same(&choice, model))

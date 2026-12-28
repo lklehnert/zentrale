@@ -34,12 +34,12 @@ mod settings;
 mod sharing;
 mod side;
 use crate::appearance::{
-    ACCENT, BACKGROUND, CODE, HOVER, INK, LINE, MUTED, NAVIGATION, SURFACE, TINT, Tone,
+    ACCENT, BACKGROUND, CODE, HOVER, INK, LINE, MUTED, NAVIGATION, SURFACE, TINT, Tone, kit_button,
 };
 use crate::browser::{Browser, Event, Upload, download, location, navigate, receipt_id};
 use crate::conversation::*;
 use crate::forms::{self, Form};
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{App, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -74,6 +74,7 @@ struct Workspace {
     side_source: Option<(String, String)>,
     side_scroll: ScrollHandle,
     private: Option<private_chat::PrivateChat>,
+    private_draft: Option<private_chat::Draft>,
     replying: Option<String>,
     live: Streams,
     error: Option<String>,
@@ -86,8 +87,7 @@ struct Workspace {
     menu: bool,
     actions_open: bool,
     history: history::Pager,
-    settings_open: bool,
-    settings_view: Option<Entity<gpui_kit::component::setting::SettingsState>>,
+    settings_route: Option<settings::SettingsRoute>,
     settings_access: Option<settings::access::Page>,
     access_request: u64,
     home_model: Value,
@@ -102,10 +102,18 @@ impl Workspace {
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
             Event::AccessLoaded(request, result) => self.load_access(request, result),
-            Event::AccessRefresh if self.settings_open => self.refresh_access(),
-            Event::AccessRefresh => {}
-            Event::PrivatePlacement(target, network, choice) => {
-                self.open_private(&target, network, choice)
+            Event::SettingsFormClosed => {
+                if let Some(route) = self.settings_route {
+                    self.settings_form_closed(route);
+                }
+            }
+            Event::PrivateDefault(owner, model) => {
+                if let Some(draft) = &mut self.private_draft
+                    && draft.owner == owner
+                    && draft.model.is_null()
+                {
+                    draft.model = model;
+                }
             }
             Event::Private(owner, action) => self.private_event(owner, action)?,
             Event::Command(prefix) => self.command.set(&prefix),
@@ -119,8 +127,20 @@ impl Workspace {
                 }
             }
             Event::DraftChanged => {}
-            Event::HomeModel(model) => self.home_model = model,
-            Event::HomeTarget(target) => self.home_target = target,
+            Event::HomeModel(model) => {
+                if let Some(draft) = &mut self.private_draft {
+                    draft.model = model;
+                } else {
+                    self.home_model = model;
+                }
+            }
+            Event::HomeTarget(target) => {
+                if let Some(draft) = &mut self.private_draft {
+                    draft.target = target;
+                } else {
+                    self.home_target = target;
+                }
+            }
             Event::Palette => self.directory(),
             Event::QuickAction(key) => self.quick_action(&key),
             Event::Side => {
@@ -135,16 +155,42 @@ impl Workspace {
                 self.side_source = Some((id, initial));
             }
             Event::Route => {
+                let hash = location();
+                if let Some(route) =
+                    settings::SettingsRoute::parse(&hash, self.account["role"] == "admin")
+                {
+                    let path = route.path();
+                    if hash != path {
+                        crate::browser::window()
+                            .location()
+                            .replace(&path)
+                            .map_err(|_| tr("Ungültiger Link"))?;
+                    } else if self.settings_route != Some(route) {
+                        self.enter_settings(route);
+                    }
+                    return Ok(());
+                }
+                let route = Route::parse(&hash);
+                if self.settings_route.take().is_some() {
+                    forms::leave_settings();
+                    dialogs::dismiss();
+                    self.settings_access = None;
+                    if self.route == route {
+                        self.watch();
+                        return Ok(());
+                    }
+                }
                 self.close_side();
                 forms::abandon();
                 dialogs::dismiss();
                 crate::terminal::close();
                 self.command.clear();
                 self.end_private();
+                self.discard_private_draft();
                 self.web
                     .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
                 self.generation += 1;
-                self.route = Route::parse(&location());
+                self.route = route;
                 if self.side_source.as_ref().is_some_and(
                     |(id, _)| !matches!(&self.route, Route::Chat(active) if active == id),
                 ) {
@@ -160,8 +206,6 @@ impl Workspace {
                 self.error = None;
                 self.menu = false;
                 self.actions_open = false;
-                self.settings_open = false;
-                self.settings_access = None;
                 self.history = history::Pager::default();
                 self.scroll = ScrollHandle::default();
                 self.watch();
@@ -225,7 +269,10 @@ impl Workspace {
                             && valid_id(&agent.id)
                             && self.route != Route::Chat(agent.id.clone())
                         {
-                            if self.private.is_some() {
+                            if self.private.is_some()
+                                || self.private_draft.is_some()
+                                || self.settings_route.is_some()
+                            {
                                 return Ok(());
                             }
                             if let Route::Chat(source) = &self.route {
@@ -303,10 +350,15 @@ impl Workspace {
             }
             Event::DraftArrow(key) => {
                 if self.replying.is_none() && !self.move_command(&key) {
-                    let chat = self
-                        .private
-                        .as_ref()
-                        .map_or(&self.chat, |p| &p.session.chat);
+                    let preview = Conversation::default();
+                    let chat = self.private.as_ref().map_or(
+                        if self.private_draft.is_some() {
+                            &preview
+                        } else {
+                            &self.chat
+                        },
+                        |p| &p.session.chat,
+                    );
                     let notify = self.web.notify.clone().unwrap();
                     self.web
                         .composer
@@ -327,6 +379,16 @@ impl Workspace {
                         return Err(tr("Eine Datei pro privater Nachricht möglich.").into());
                     }
                     &mut p.uploads
+                } else if self
+                    .private_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.owner == owner)
+                {
+                    let draft = self.uploads.entry(owner).or_default();
+                    if draft.len() + files.len() != 1 {
+                        return Err(tr("Eine Datei pro privater Nachricht möglich.").into());
+                    }
+                    draft
                 } else if owner == HOME_DRAFT || valid_id(&owner) {
                     self.uploads.entry(owner).or_default()
                 } else {
@@ -396,7 +458,10 @@ impl Workspace {
                         self.uploads.insert(id.to_owned(), files);
                     }
                     self.web.move_draft(HOME_DRAFT, id, text);
-                    if self.route == Route::Home && self.private.is_none() {
+                    if self.route == Route::Home
+                        && self.private.is_none()
+                        && self.settings_route.is_none()
+                    {
                         navigate(&Route::Chat(id.into()).path());
                     }
                     self.send_draft(id.to_owned(), text.to_owned(), "steer")?;
@@ -440,6 +505,10 @@ impl Workspace {
         }
         if self.private.is_some() {
             self.send_private(false);
+            return;
+        }
+        if self.private_draft.is_some() {
+            self.submit_private_draft();
             return;
         }
         let (owner, text) = self.web.draft();
@@ -524,6 +593,7 @@ impl Workspace {
     fn account(&mut self) {
         forms::dismiss_command();
         self.end_private();
+        self.discard_private_draft();
         let user = self.account["username"].as_str().unwrap_or("").to_owned();
         Form::new(&user, tr("Abmelden"), "logout", json!({}))
             .note(tr(
@@ -547,12 +617,18 @@ impl Workspace {
     }
 
     fn start_model(&self) -> &str {
+        if let Some(draft) = &self.private_draft {
+            return forms::text(&draft.model, "modelId");
+        }
         self.home_model["modelId"]
             .as_str()
             .unwrap_or_else(|| forms::text(&self.index.start, "model"))
     }
 
     fn home_choice(&self) -> Value {
+        if let Some(draft) = &self.private_draft {
+            return draft.model.clone();
+        }
         if self.home_model.is_object() {
             return self.home_model.clone();
         }
@@ -564,7 +640,7 @@ impl Workspace {
     fn choose_home_model(&mut self) {
         let notify = self.web.notify.clone().unwrap();
         let current = self.home_choice();
-        forms::load("releasedModels", json!({}), move |mut data| {
+        forms::load(self.home_model_query(), json!({}), move |mut data| {
             if forms::rows(&data, "choices").is_empty() {
                 return actions::inspect(
                     tr("Modell wählen"),
@@ -589,6 +665,14 @@ impl Workspace {
                 notify(Event::HomeModel(choice));
             });
         });
+    }
+
+    fn home_model_query(&self) -> &'static str {
+        if self.private_draft.is_some() {
+            "privateTargets"
+        } else {
+            "releasedModels"
+        }
     }
 
     fn create_chat(&mut self, draft: String) {
@@ -651,8 +735,8 @@ impl Workspace {
     fn select_chat(&mut self, path: &str) {
         forms::dismiss_command();
         self.menu = false;
-        self.settings_open = false;
         self.end_private();
+        self.discard_private_draft();
         navigate(path);
     }
 
@@ -677,7 +761,10 @@ impl Workspace {
             }
             let menu = SidebarMenu::new().children(rows.map(|item| {
                 let route = Route::Chat(item.id.clone());
-                let active = !self.settings_open && self.private.is_none() && route == self.route;
+                let active = self.settings_route.is_none()
+                    && self.private.is_none()
+                    && self.private_draft.is_none()
+                    && route == self.route;
                 let path = route.path();
                 let tone = match item.status.as_str() {
                     "running" | "waiting" => (0x138661, 0x70d7b3),
@@ -688,6 +775,7 @@ impl Workspace {
                 SidebarMenuItem::new(item.display_name(tr))
                     .id(SharedString::from(path.clone()))
                     .active(active)
+                    .cursor_pointer()
                     .icon(icon(
                         if pinned {
                             Glyph::Pin
@@ -722,17 +810,20 @@ impl Workspace {
                         Self::new_chat,
                     )))
                     .when(narrow, |d| {
-                        d.child(icon_button(Glyph::X, cx, |this| this.menu = false))
+                        d.child(
+                            control("close-navigation", cx, |this| this.menu = false)
+                                .ghost()
+                                .icon(Glyph::X)
+                                .tooltip(tr("Schließen"))
+                                .accessibility_label(tr("Schließen")),
+                        )
                     }),
             )
-            .when(self.private.is_none(), |d| {
-                d.child(nav(
-                    tr("Privater Chat"),
-                    Glyph::Lock,
-                    cx,
-                    Self::start_private,
-                ))
-            })
+            .child(
+                nav(tr("Privater Chat"), Glyph::Lock, cx, Self::start_private)
+                    .toggled(self.private.is_some() || self.private_draft.is_some())
+                    .selected(self.private.is_some() || self.private_draft.is_some()),
+            )
             .child(nav(tr("Suchen"), Glyph::Search, cx, Self::directory));
         let foot = div()
             .w_full()
@@ -743,21 +834,21 @@ impl Workspace {
             .border_t_1()
             .border_color(color(LINE))
             .child(
-                nav(tr("Einstellungen"), Glyph::Settings, cx, |this| {
-                    forms::dismiss_command();
-                    this.menu = false;
-                    this.settings_open = !this.settings_open;
-                })
-                .selected(self.settings_open),
+                nav(
+                    tr("Einstellungen"),
+                    Glyph::Settings,
+                    cx,
+                    Self::open_settings,
+                )
+                .selected(self.settings_route.is_some()),
             )
             .child(
                 control("account", cx, Self::account)
                     .ghost()
                     .w_full()
-                    .h(px(46.))
                     .justify_start()
                     .accessibility_label(account.clone())
-                    .child(Avatar::new().name(account.clone()).with_size(px(30.)))
+                    .child(Avatar::new().name(account.clone()).small())
                     .child(
                         div()
                             .flex_1()
@@ -786,12 +877,12 @@ impl Render for Workspace {
         if self.account.is_null() {
             return root;
         }
-        if self.settings_open {
+        if let Some(route) = self.settings_route {
             self.web.hide_editor();
             commands::announce_selection(None);
             self.web.transcript(&[], None);
             side::draft().set_hidden(true);
-            return root.child(self.settings(width, window, cx));
+            return root.child(self.settings(route, width, window, cx));
         }
         let split = self.side.is_some() && width >= 790.;
         let side_only = self.side.is_some() && !split;
@@ -808,11 +899,21 @@ impl Render for Workspace {
         let narrow = width - side_width < 740.;
         let sidebar = !side_only && (!narrow || self.menu);
         let private = self.private.as_ref();
-        let home = self.route == Route::Home && private.is_none();
+        let private_draft = self.private_draft.as_ref();
+        let private_mode = private.is_some() || private_draft.is_some();
+        let home = private_draft.is_some() || self.route == Route::Home && private.is_none();
         let wide_sidebar = if sidebar { SIDE } else { 0. };
         let gutter =
             ((width - wide_sidebar - side_width - 760.) * 0.5).max(if narrow { 12. } else { 32. });
-        let chat = private.map_or(&self.chat, |p| &p.session.chat);
+        let preview = Conversation::default();
+        let chat = private.map_or(
+            if private_draft.is_some() {
+                &preview
+            } else {
+                &self.chat
+            },
+            |p| &p.session.chat,
+        );
         let agent = chat.agent.as_ref();
         let id = private
             .map(|p| p.owner.as_str())
@@ -828,16 +929,15 @@ impl Render for Workspace {
         let queue = !continuing && reply.is_none() && agent.is_some_and(|a| a.status == "running");
         let private_busy = private.is_some_and(|p| p.session.busy);
         let disconnected =
-            (home || writable) && private.is_none() && self.index.start["connected"] == false;
-        let editable =
-            home || writable || continuing || private.is_some_and(|p| !p.session.model.is_empty());
+            (home || writable) && !private_mode && self.index.start["connected"] == false;
+        let editable = home || writable || continuing || private.is_some();
         let show_editor = editable && !disconnected && !side_only && !(narrow && sidebar);
         let inline = forms::inline();
         let editor_visible = show_editor && !self.actions_open && !modal_open && !inline;
         let editor_locked = private.is_some_and(|p| p.locked()) || (home && self.pending.is_some());
         let target = reply.map(|q| format!("answer/{}", q.id));
         let editor_owner = if home {
-            HOME_DRAFT
+            private_draft.map_or(HOME_DRAFT, |draft| draft.owner.as_str())
         } else if editable {
             target.as_deref().unwrap_or(id)
         } else {
@@ -897,7 +997,7 @@ impl Render for Workspace {
             area = area.child(goals::banner(goal, chat, gutter, cx));
         }
         let reviewer = agent.is_some_and(|a| a.role == "approver");
-        let paginated = private.is_none() && !reviewer && !side_only && !(narrow && sidebar);
+        let paginated = !private_mode && !reviewer && !side_only && !(narrow && sidebar);
         let layout = paginated
             .then(|| {
                 chat.messages
@@ -1296,6 +1396,7 @@ impl Render for Workspace {
                 button(tr("Steuern"), true, cx, |this| this.compose(false))
                     .rounded(px(16.))
                     .disabled(!can_send)
+                    .when(!can_send, |button| button.cursor_default())
                     .tooltip(tr("Anweisung senden"))
                     .accessibility_label(tr("Anweisung senden"))
             } else {
@@ -1333,13 +1434,14 @@ impl Render for Workspace {
                     }))
                 })
                 .content(send);
-            area = area.child(
-                div()
-                    .mx(px(gutter))
-                    .mb(px(bottom))
-                    .flex_shrink_0()
-                    .child(composer::surface("chat-composer", "draft", toolbar)),
-            );
+            area = area.child(div().mx(px(gutter)).mb(px(bottom)).flex_shrink_0().child(
+                composer::surface(
+                    "chat-composer",
+                    "draft",
+                    width - wide_sidebar - side_width - 2. * gutter - 2.,
+                    toolbar,
+                ),
+            ));
         }
         root.when(sidebar, |root| root.child(self.sidebar(narrow, cx)))
             .when(!(side_only || narrow && self.menu), |root| root.child(area))

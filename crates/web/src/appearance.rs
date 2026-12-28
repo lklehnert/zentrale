@@ -2,6 +2,7 @@
 //! when the browser disallows access to local storage.
 use crate::browser::window;
 use crate::forms::append;
+use gpui_kit::{ElementId, Styled as _, component::button::Button};
 use std::cell::Cell;
 use wasm_bindgen::prelude::*;
 use web_sys::{Element, HtmlElement, HtmlSelectElement};
@@ -21,6 +22,12 @@ pub(crate) const TINT: Tone = (0xece9fc, 0x35314e);
 pub(crate) const SURFACE: Tone = (0xffffff, 0x23242c);
 pub(crate) const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
 pub(crate) const CODE: Tone = (0xf4f4f8, 0x292a34);
+pub(crate) const CONTROL_HEIGHT: f32 = 32.;
+pub(crate) const CONTROL_RADIUS: f32 = 6.;
+
+pub(crate) fn kit_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).cursor_pointer()
+}
 
 #[derive(Clone, Copy)]
 pub struct Display {
@@ -87,6 +94,8 @@ impl Display {
         root.class_list().remove_2("light", "dark").unwrap();
         root.class_list().add_1(self.theme()).unwrap();
         let style = root.unchecked_ref::<HtmlElement>().style();
+        let _ = style.set_property("--control-height", &format!("{CONTROL_HEIGHT}px"));
+        let _ = style.set_property("--control-radius", &format!("{CONTROL_RADIUS}px"));
         for (name, tone) in [
             ("--foreground", INK),
             ("--background", BACKGROUND),

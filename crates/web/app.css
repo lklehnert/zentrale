@@ -22,6 +22,13 @@ body {
 a {
   color: var(--primary, #5949cf);
 }
+:where(button, select, summary, a[href], input:is([type="button"], [type="submit"], [type="file"], [type="checkbox"], [type="radio"], [type="date"])) {
+  cursor: pointer;
+}
+:where(:disabled, [aria-disabled="true"]) { cursor: default; }
+:where(textarea:not(:disabled), input:not(:disabled):is(:not([type]), [type="text"], [type="search"], [type="email"], [type="password"], [type="url"], [type="number"])) {
+  cursor: text;
+}
 /* The canvas paints the conversation; this list gives it reading order. */
 #accessible-transcript, #response-status, #dialog-announcement, #command-selection {
   position: absolute;
@@ -36,8 +43,8 @@ a {
   z-index: 1;
   resize: none;
   font: inherit;
-  line-height: 23px;
-  padding: 11px 14px 6px;
+  line-height: 21px;
+  padding: 8px 12px 4px;
   outline: 0;
   border: 0;
   color: inherit;
@@ -45,10 +52,6 @@ a {
 }
 #draft, #side-draft { caret-color: var(--primary, #5949cf); }
 :is(#draft, #side-draft)::placeholder { color: var(--muted, #686b7d); }
-:is(#draft, #side-draft):focus-visible {
-  border-radius: 17px 17px 0 0;
-  box-shadow: inset 0 2px var(--primary, #5949cf);
-}
 
 #attach-files {
   position: fixed;
@@ -57,7 +60,6 @@ a {
   border: 0;
   border-radius: 20px;
   background: transparent;
-  cursor: pointer;
 }
 #attach-files:hover { background: rgb(111 91 199 / 10%); }
 #attach-files:focus-visible { outline: 2px solid var(--primary, #5949cf); }
@@ -71,7 +73,7 @@ body.login {
 }
 .activity { overflow: auto; font-size: 14px; user-select: text; }
 .activity details { border-top: 1px solid #e6e6ee; padding: 12px 0; }
-.activity summary { font-weight: 550; cursor: pointer; }
+.activity summary { font-weight: 550; }
 .activity pre {
   overflow: auto;
   padding: 12px;

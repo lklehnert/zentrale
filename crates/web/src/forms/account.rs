@@ -303,7 +303,6 @@ pub fn edit_identity(form: Form) {
         },
         |_| {},
     );
-    element("dismiss").set_text_content(Some(label("Schließen")));
     editor.update();
     crate::watch::subscribe(
         IDENTITY,

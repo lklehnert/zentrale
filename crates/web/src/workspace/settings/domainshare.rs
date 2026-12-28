@@ -13,11 +13,9 @@ pub(super) fn open() {
                     .iter()
                     .map(|share| (text(share, "name").to_owned(), share.clone())),
             );
-        Form::new(tr("Dateifreigaben"), tr("Öffnen"), "", json!({})).choose(
-            "DomainShare",
-            choices,
-            move |share| edit(&share, &accounts),
-        );
+        Form::new(tr("Dateifreigaben"), tr("Öffnen"), "", json!({}))
+            .settings_page()
+            .choose("DomainShare", choices, move |share| edit(&share, &accounts));
     });
 }
 

@@ -1,7 +1,7 @@
 //! Render transcript patches as selectable text in their activity row.
 use super::*;
 use forms::text;
-use gpui_kit::{ClickEvent, Div, component::button::Button};
+use gpui_kit::{ClickEvent, Div};
 use zentrale_transcript::patch::Coordinates;
 
 pub const PAGE: usize = 80;
@@ -117,7 +117,7 @@ pub fn show(
     body.child(code).when(lines.peek().is_some(), |body| {
         body.child(
             div().flex().child(
-                Button::new("more-diff")
+                kit_button("more-diff")
                     .ghost()
                     .small()
                     .label(tr("Weitere Zeilen"))

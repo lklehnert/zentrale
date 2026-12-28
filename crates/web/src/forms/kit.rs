@@ -1,6 +1,7 @@
 //! GPUI Kit owns the dialog, header and actions. The body can mount browser
 //! controls and documents in its layout slot without opening a second modal.
-use super::{element, inline, is_open, loading, panel};
+use super::{element, in_settings, inline, is_open, loading, panel};
+use crate::appearance::kit_button;
 use crate::browser::window;
 use crate::workspace::dialogs::{in_window, restore_focus};
 use gpui_kit::{
@@ -9,7 +10,7 @@ use gpui_kit::{
     canvas,
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
-        button::{Button, ButtonVariants as _},
+        button::ButtonVariants as _,
         dialog::{Dialog, DialogEntrance, DialogFooter, DialogId},
         switch::Switch,
     },
@@ -104,7 +105,7 @@ pub(super) fn mount() {
     }
     let host = panel();
     let redraw = Closure::<dyn Fn()>::new(|| {
-        if is_open() || inline() {
+        if is_open() || inline() || in_settings() {
             refresh();
         }
     });
@@ -129,7 +130,7 @@ pub(super) fn mount() {
     OBSERVER.set(Some(observer));
 
     let keyboard = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if event.key() != "Tab" || !is_open() || inline() || event.is_composing() {
+        if event.key() != "Tab" || !is_open() || inline() || in_settings() || event.is_composing() {
             return;
         }
         let nodes = host
@@ -206,21 +207,24 @@ fn action(id: &'static str) -> impl IntoElement {
     let checked = control.get_attribute("aria-checked");
     let primary = id == "apply";
     let busy = primary && element("fields").has_attribute("aria-busy");
+    let disabled = control.disabled();
     let node = control.clone();
     let widget = if let Some(checked) = checked {
         Switch::new(id)
+            .when(!disabled, |switch| switch.cursor_pointer())
             .label(label)
             .accessibility_label(aria)
             .checked(checked == "true")
-            .disabled(control.disabled())
+            .disabled(disabled)
             .on_change(move |_, _, _| node.click())
             .into_any_element()
     } else {
-        Button::new(id)
+        kit_button(id)
+            .h(px(crate::appearance::CONTROL_HEIGHT))
             .when(primary, |b| b.primary())
             .when(!primary, |b| b.ghost())
             .when(id == "close-panel", |b| {
-                let glyph = if panel().has_attribute("data-parent") {
+                let glyph = if in_settings() || panel().has_attribute("data-parent") {
                     IconName::ArrowLeft
                 } else {
                     IconName::X
@@ -233,7 +237,8 @@ fn action(id: &'static str) -> impl IntoElement {
             })
             .when(id != "close-panel", |b| b.label(label))
             .accessibility_label(aria)
-            .disabled(control.disabled())
+            .disabled(disabled)
+            .when(disabled || busy, |button| button.cursor_default())
             .loading(busy)
             .on_click(move |_, _, _| node.click())
             .into_any_element()
@@ -270,7 +275,7 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
                     .text_color(color(MUTED))
                     .child(label("Wird geladen …"))
                     .child(
-                        Button::new("cancel-command")
+                        kit_button("cancel-command")
                             .ghost()
                             .small()
                             .label(label("Abbrechen"))
@@ -299,7 +304,7 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
                 })
                 .child(body(
                     px((width - if compact { 10. } else { 26. }).max(40.)),
-                    px((viewport_height * 0.48).max(64.)),
+                    Some(px((viewport_height * 0.48).max(64.))),
                 ))
                 .when(compact, |surface| {
                     surface.child(
@@ -329,14 +334,86 @@ pub(crate) fn inline_view(width: f32, viewport_height: f32) -> impl IntoElement 
         })
 }
 
-fn body(width: Pixels, room: Pixels) -> impl IntoElement {
+pub(crate) fn settings_view(width: f32, tab: Option<&str>) -> impl IntoElement {
+    use crate::appearance::LINE;
+    use crate::browser::label;
+    use crate::workspace::color;
+
+    let open = is_open();
+    let title = element("heading").text_content().unwrap_or_default();
+    let back = !control("close-panel").hidden();
+    let header = back || tab != Some(title.as_str());
+    let actions = open
+        && ["previous", "dismiss", "apply"]
+            .iter()
+            .any(|id| !control(id).hidden());
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .flex_shrink_1()
+        .gap_3()
+        .when(!open, |surface| surface.child(label("Wird geladen …")))
+        .when(open, |surface| {
+            surface
+                .when(header, |surface| {
+                    surface.child(
+                        div()
+                            .flex_shrink_0()
+                            .pb_2()
+                            .border_b_1()
+                            .border_color(color(LINE))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(back, |row| row.child(action("close-panel")))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(23.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            ),
+                    )
+                })
+                .child(body(px(width), None))
+                .when(actions, |surface| {
+                    surface.child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(color(LINE))
+                            .when(!control("previous").hidden(), |row| {
+                                row.child(action("previous"))
+                            })
+                            .child(div().flex_1())
+                            .when(!control("dismiss").hidden(), |row| {
+                                row.child(action("dismiss"))
+                            })
+                            .when(!control("apply").hidden(), |row| row.child(action("apply"))),
+                    )
+                })
+        })
+}
+
+fn body(width: Pixels, room: Option<Pixels>) -> impl IntoElement {
     let content = control("panel-content");
     let style = content.style();
     let _ = style.set_property("width", &format!("{}px", f32::from(width)));
-    let _ = style.set_property(
-        "--preview-height",
-        &format!("{}px", f32::from(room - px(6.))),
-    );
+    if let Some(room) = room {
+        let _ = style.set_property(
+            "--preview-height",
+            &format!("{}px", f32::from(room - px(6.))),
+        );
+    } else {
+        let _ = style.remove_property("--preview-height");
+    }
     let fields = control("controls").get_bounding_client_rect().height() as f32;
     let status = panel()
         .query_selector(".panel-status")
@@ -344,7 +421,7 @@ fn body(width: Pixels, room: Pixels) -> impl IntoElement {
         .unwrap()
         .get_bounding_client_rect()
         .height() as f32;
-    let height = px(fields + status + if fields > 0. { 6. } else { 0. }).min(room);
+    let height = px((fields + status).ceil());
     canvas(
         move |bounds, _, _| {
             place(&content, bounds);
@@ -356,7 +433,9 @@ fn body(width: Pixels, room: Pixels) -> impl IntoElement {
         |_, _, _, _| {},
     )
     .w_full()
-    .h(height)
+    .min_h_0()
+    .flex_shrink_1()
+    .h(room.map_or(height, |limit| height.min(limit)))
 }
 
 fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
@@ -417,7 +496,7 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
             super::cancel();
             false
         })
-        .child(body(width - px(34.), room))
+        .child(body(width - px(34.), Some(room)))
         .when(footer, |d| {
             d.footer(
                 DialogFooter::new()

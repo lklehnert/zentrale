@@ -388,7 +388,7 @@ async fn api(
             if matches!(req.query.as_str(),"webSettings"|"saveWebSettings") {
                 chat::admin(&user)?;
                 let data=if req.query=="webSettings"{
-                    tools::search::display(&store.db)?
+                    tools::search::display(&store.db, req.variables["includeProviders"] == true)?
                 }else{tools::search::save(&mut store,&req.variables)?};
                 return Ok(json!({req.query:data}))
             }

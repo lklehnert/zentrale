@@ -8,6 +8,7 @@ pub(super) fn open() {
         let entries = forms::rows(&data, "agentWorkspaces");
         if entries.is_empty() {
             Form::new(tr(TITLE), tr("Schließen"), "", json!({}))
+                .settings_page()
                 .note(tr("Keine Arbeitsverzeichnisse vorhanden."))
                 .save();
             return;
@@ -28,15 +29,13 @@ pub(super) fn open() {
             .map(|rows| (machine_name(&rows[0]), Value::Array(rows)))
             .collect::<Vec<_>>();
         options.sort_by(|a, b| a.0.cmp(&b.0));
-        Form::new(tr(TITLE), tr("Öffnen"), "", json!({})).choose(
-            tr("Maschine"),
-            options,
-            |group| {
+        Form::new(tr(TITLE), tr("Öffnen"), "", json!({}))
+            .settings_page()
+            .choose(tr("Maschine"), options, |group| {
                 if let Value::Array(rows) = group {
                     machine(rows, true);
                 }
-            },
-        );
+            });
     });
 }
 
@@ -82,6 +81,8 @@ fn machine(mut rows: Vec<Value>, back: bool) {
             }
             if back {
                 form = form.secondary(tr("Maschinen anzeigen"), open);
+            } else {
+                form = form.settings_page();
             }
             form.save();
         },

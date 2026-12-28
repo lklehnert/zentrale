@@ -1475,22 +1475,26 @@ try {
   const regular = "Entwurf im regulären Chat";
   await draft.fill(regular);
   await chooseCommand(page, "Privater Chat");
-  await expect(page.getByLabel("Maschine oder Pool")).toHaveCount(0);
-  await page.locator('[name="network"]').selectOption({ label: "Tor" });
-  const modelChoice = page.locator('[name="choice"]');
-  const secureChoice = modelChoice.locator("option").filter({
-    hasText: /private-fixture.*TEE-Prüfung erforderlich/,
-  });
-  await expect(secureChoice).toHaveCount(1);
-  await modelChoice.selectOption(await secureChoice.getAttribute("value"));
-
-  await page.getByRole("button", { name: "Öffnen", exact: true }).click();
+  await expect(page.locator("#panel")).toBeHidden();
+  await expect(draft).toHaveAttribute("autocomplete", "off");
+  await expect(draft).toHaveValue("");
+  expect(chosen).toBeUndefined();
+  await draft.fill("/tor");
+  await draft.press("Enter");
+  await draft.fill("/model");
+  await draft.press("Enter");
+  const modelChoice = page.getByRole("combobox", { name: "Modell" });
+  await modelChoice.fill("private-fixture");
+  await expect(page.getByRole("option", { name: /private-fixture.*TEE-Prüfung erforderlich/ })).toBeVisible();
+  await modelChoice.press("Enter");
+  await expect(draft).toBeVisible();
+  expect(chosen).toBeUndefined();
+  await draft.fill("Formuliere den Satz um.");
+  await draft.press("Enter");
   await expect
     .poll(() => chosen)
     .toEqual({ providerId: "tinfoil", modelId: "private-fixture" });
-  await expect(draft).toHaveAttribute("autocomplete", "off");
-  await expect(draft).toHaveValue("");
-  await expect(draft).toBeVisible();
+  await expect.poll(() => frames[0]?.type).toBe("question");
   await chooseCommand(page, "Datenschutz dieses Chats");
   await expect(page.locator("#dialog-announcement")).toContainText(
     "30 Minuten",
@@ -1499,9 +1503,6 @@ try {
   await page.keyboard.press("Escape");
   await expect(draft).toBeVisible();
   await expect(page.locator("#dialog-announcement")).toBeEmpty();
-  await draft.fill("Formuliere den Satz um.");
-  await draft.press("Enter");
-  await expect.poll(() => frames[0]?.type).toBe("question");
   await expect(draft).toHaveAttribute("placeholder", "Anweisung schreiben …");
   await expect(responseStatus).toHaveText("Arbeitet …");
   releasePrivateReply();
@@ -3456,6 +3457,21 @@ try {
     const ownerPage = await ownerContext.newPage();
     ownerPage.on("pageerror", (e) => errors.push(e.message));
     await openHome(ownerPage);
+    const settingsDraft = ownerPage.locator("#draft");
+    const identityEmail = ownerPage.locator('#panel [name="identity.email"]');
+    await settingsDraft.fill("Entwurf vor den Einstellungen");
+    await ownerPage.goto("/#/settings/personal/connections/git-identity");
+    await expect(identityEmail).toBeVisible();
+    await ownerPage.goBack();
+    await expect(settingsDraft).toBeVisible();
+    await expect(settingsDraft).toHaveValue("Entwurf vor den Einstellungen");
+    await ownerPage.goForward();
+    await expect(identityEmail).toBeVisible();
+    await ownerPage.reload();
+    await expect(identityEmail).toBeVisible();
+    await ownerPage.goBack();
+    await expect(settingsDraft).toBeVisible();
+    await settingsDraft.fill("");
     await chooseCommand(ownerPage, "Meine Anbieter");
     await ownerPage
       .getByRole("button", { name: "Anbieter hinzufügen" })

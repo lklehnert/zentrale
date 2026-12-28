@@ -17,6 +17,13 @@ pub enum Action {
 const IDLE_MS: i32 = 30 * 60 * 1000;
 const EVENTS: [&str; 5] = ["pointerdown", "wheel", "keydown", "touchmove", "input"];
 
+pub(super) struct Draft {
+    pub owner: String,
+    pub network: Network,
+    pub model: Value,
+    pub target: Option<String>,
+}
+
 pub(super) struct PrivateChat {
     pub owner: String,
     pub network: Network,
@@ -179,7 +186,7 @@ impl PrivateChat {
     }
 
     pub fn locked(&self) -> bool {
-        self.session.stopping || self.reader.is_some()
+        self.session.model.is_empty() || self.session.stopping || self.reader.is_some()
     }
 
     pub(super) fn control(&self) -> Rc<dyn Fn(Value)> {
@@ -321,65 +328,88 @@ impl Drop for PrivateChat {
 
 impl Workspace {
     pub(super) fn start_private(&mut self) {
-        if self.pending.is_some() || self.private.is_some() {
+        if self.pending.is_some() {
             return;
         }
-        forms::dismiss_command();
-        let notify = self.web.notify.clone().unwrap();
-        let initial = if self.current_network() == Network::Tor {
-            "tor"
+        let network = if self.current_network() == Network::Tor {
+            Network::Tor
         } else {
-            "vpn"
+            Network::Vpn
         };
-        forms::load("privateTargets", json!({}), move |data| {
-            let mut places = create::locations(&data);
-            let mut args = json!({});
-            if let [(_, value)] = places.as_slice() {
-                args["target"] = value.clone();
+        if self.private.is_some() || self.private_draft.is_some() {
+            self.end_private();
+            self.discard_private_draft();
+            return;
+        }
+        let owner = match receipt_id() {
+            Ok(id) => format!("private/{id}"),
+            Err(error) => {
+                self.error = Some(error);
+                return;
             }
-            let mut form = Form::new(tr("Privater Chat"), tr("Öffnen"), "", args)
-                .note(tr("Dieser Chat wird beim Schließen gelöscht."))
-                .select(
-                    "network",
-                    tr("Verbindung"),
-                    [("VPN".into(), json!("vpn")), ("Tor".into(), json!("tor"))],
-                    &json!(initial),
-                );
-            if places.len() > 1 {
-                places.insert(0, (tr("Später auswählen").into(), json!("")));
-                form = form.select("target", tr("Maschine oder Pool"), places, &json!(""));
+        };
+        forms::abandon();
+        self.close_side();
+        self.menu = false;
+        self.error = None;
+        self.private_draft = Some(Draft {
+            owner: owner.clone(),
+            network,
+            model: Value::Null,
+            target: None,
+        });
+        let notify = self.web.notify.clone().unwrap();
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Ok(mut data) = crate::browser::post("privateTargets", json!({})).await {
+                let mut choice = data["choice"].take();
+                if let Some(model) = forms::rows(&data, "choices")
+                    .iter()
+                    .find(|model| zentrale_engine::models::same(&choice, model))
+                {
+                    choice["providerKind"] = model["providerKind"].clone();
+                }
+                notify(Event::PrivateDefault(owner, choice));
             }
-            if !data["choice"]["modelId"].is_string() {
-                return actions::inspect(
-                    tr("Privater Chat"),
-                    tr("Für private Chats ist noch kein Modell eingerichtet."),
-                );
-            }
-            models::select_released(form, &data, None).show(move |args| {
-                let mode = if args["network"] == "tor" {
-                    Network::Tor
-                } else {
-                    Network::Vpn
-                };
-                notify(Event::PrivatePlacement(
-                    forms::text(&args, "target").into(),
-                    mode,
-                    args["choice"].clone(),
-                ));
-            });
         });
     }
 
-    pub(super) fn open_private(&mut self, target: &str, network: Network, choice: Value) {
-        if self.pending.is_some() || self.private.is_some() {
+    pub(super) fn discard_private_draft(&mut self) {
+        if let Some(draft) = self.private_draft.take() {
+            self.uploads.remove(&draft.owner);
+            self.web.editor("", false, false);
+        }
+    }
+
+    pub(super) fn submit_private_draft(&mut self) {
+        let Some(draft) = &self.private_draft else {
+            return;
+        };
+        let (owner, text) = self.web.draft();
+        if owner != draft.owner || (text.trim().is_empty() && !self.has_attachments(owner)) {
             return;
         }
-        match PrivateChat::open(self.web.notify.clone().unwrap(), network, target, choice) {
-            Ok(session) => {
-                self.close_side();
+        if self.start_model().is_empty() {
+            forms::command(|| self.choose_home_model());
+            return;
+        }
+        let mut choice = models::reference(&draft.model);
+        if let Some(level) = draft.model["reasoningLevel"].as_str() {
+            choice["reasoningLevel"] = json!(level);
+        }
+        match PrivateChat::open(
+            self.web.notify.clone().unwrap(),
+            draft.network,
+            draft.target.as_deref().unwrap_or_default(),
+            choice,
+        ) {
+            Ok(mut session) => {
+                session.uploads = self.uploads.remove(owner).unwrap_or_default();
+                let owner = owner.to_owned();
+                self.web.move_draft(&owner, &session.owner, &text);
+                self.web.editor(&session.owner, true, true);
+                self.private_draft = None;
                 self.private = Some(session);
                 self.command.clear();
-                self.settings_open = false;
                 self.menu = false;
                 self.error = None;
                 self.scroll = ScrollHandle::default();
@@ -471,6 +501,7 @@ impl Workspace {
                 let follow = self.scroll.max_offset().y + self.scroll.offset().y < px(40.);
                 let frame = frame.map_err(|_| tr("Ungültige private Antwort"))?;
                 let keys = matches!(frame, Update::Ssh { .. });
+                let ready = matches!(frame, Update::Ready { .. }) && p.session.model.is_empty();
                 let result = p.session.receive(frame);
                 if keys {
                     let public = p.session.public_key.take();
@@ -488,6 +519,9 @@ impl Workspace {
                     }
                 } else {
                     result?;
+                    if ready {
+                        self.send_private(false);
+                    }
                 }
                 if follow {
                     self.scroll.scroll_to_bottom()

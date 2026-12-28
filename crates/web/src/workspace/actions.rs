@@ -140,12 +140,4 @@ impl Workspace {
             inspect(text(job, "status"), &summary)
         });
     }
-
-    pub(super) fn identity(&mut self) {
-        load(forms::account::IDENTITY, json!({}), |data| {
-            let form = forms::account::identity_form(&data["commitIdentity"])
-                .secondary(tr("Git-Verbindungen"), git::settings);
-            forms::account::edit_identity(form);
-        })
-    }
 }

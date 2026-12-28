@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::component::{button::Button, tab::TabBar, toolbar::Toolbar};
+use gpui_kit::component::button::Button;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::workspace) enum Section {
@@ -9,7 +9,7 @@ pub(in crate::workspace) enum Section {
     Hosts,
 }
 
-const SECTIONS: [Section; 4] = [
+pub(super) const SECTIONS: [Section; 4] = [
     Section::Machines,
     Section::Pools,
     Section::Keys,
@@ -17,7 +17,16 @@ const SECTIONS: [Section; 4] = [
 ];
 
 impl Section {
-    fn label(self) -> &'static str {
+    pub(super) fn slug(self) -> &'static str {
+        match self {
+            Self::Machines => "hosts",
+            Self::Pools => "pools",
+            Self::Keys => "ssh-keys",
+            Self::Hosts => "trusted-hosts",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
         tr(match self {
             Self::Machines => "Maschinen",
             Self::Pools => "Pools",
@@ -34,19 +43,49 @@ impl Section {
             Self::Hosts => "Host-Schlüssel hinzufügen",
         })
     }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::Machines => Glyph::Server,
+            Self::Pools => Glyph::Layers,
+            Self::Keys => Glyph::Key,
+            Self::Hosts => Glyph::ShieldAlert,
+        }
+    }
 }
 
 pub(in crate::workspace) struct Page {
-    section: Section,
     personal: bool,
     data: Option<Rc<Value>>,
     error: Option<String>,
 }
 
+pub(super) fn tabs(
+    route: SettingsRoute,
+    active: usize,
+    compact: bool,
+    cx: &mut Context<Workspace>,
+) -> gpui_kit::Div {
+    setting_tabs(SECTIONS.into_iter().enumerate().map(|(index, section)| {
+        let label = if compact && section == Section::Hosts {
+            tr("Host-Schlüssel")
+        } else {
+            section.label()
+        };
+        setting_tab(
+            index,
+            label,
+            (!compact).then_some(section.glyph()),
+            active == index,
+            cx,
+            move |_| route.select(Area::Machines, index).navigate(),
+        )
+    }))
+}
+
 impl Workspace {
-    pub(in crate::workspace) fn open_access(&mut self, section: Section, personal: bool) {
+    pub(in crate::workspace) fn open_access(&mut self, personal: bool) {
         self.settings_access = Some(Page {
-            section,
             personal,
             data: None,
             error: None,
@@ -88,11 +127,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn access_settings(&self, width: f32, cx: &mut Context<Self>) -> gpui_kit::Div {
+    pub(super) fn access_settings(
+        &self,
+        section: Section,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
         let page = self.settings_access.as_ref().unwrap();
-        let admin = self.account["role"] == "admin";
-        let compact = width < 670.;
-        let section = page.section;
+        let compact = width < 510.;
         let personal = page.personal;
         let owner = if personal {
             text(&self.account, "id")
@@ -100,61 +142,7 @@ impl Workspace {
             ""
         }
         .to_owned();
-        let back = control("access-back", cx, |workspace| {
-            workspace.settings_access = None
-        })
-        .ghost()
-        .icon(Glyph::ArrowLeft)
-        .accessibility_label(tr("Zurück zu Einstellungen"))
-        .tooltip(tr("Zurück zu Einstellungen"));
-        let tabs = SECTIONS
-            .iter()
-            .fold(
-                TabBar::new("access-tabs")
-                    .underline()
-                    .selected_index(section as usize),
-                |bar, tab| {
-                    bar.child(if compact && *tab == Section::Hosts {
-                        tr("Host-Schlüssel")
-                    } else {
-                        tab.label()
-                    })
-                },
-            )
-            .on_click(cx.listener(|workspace, index: &usize, _, cx| {
-                if let Some(page) = &mut workspace.settings_access {
-                    page.section = SECTIONS[*index];
-                    cx.notify();
-                }
-            }));
-        let scope_switch = TabBar::new("access-scope")
-            .underline()
-            .child(tr("Persönlich"))
-            .child(tr("Global"))
-            .selected_index(usize::from(!personal))
-            .on_click(cx.listener(move |workspace, index: &usize, _, cx| {
-                if (*index == 0) != personal {
-                    workspace.open_access(section, *index == 0);
-                    cx.notify();
-                }
-            }));
-        let heading = Toolbar::new("access-heading")
-            .min_h(px(58.))
-            .px_4()
-            .border_b_1()
-            .border_color(color(LINE))
-            .child(back)
-            .content(Label::new(tr("Maschinen und SSH-Schlüssel")).text_lg());
-        let mut content = div()
-            .w_full()
-            .max_w(px(1040.))
-            .mx_auto()
-            .p(px(if compact { 16. } else { 28. }))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .when(admin, |view| view.child(scope_switch))
-            .child(div().id("access-tab-strip").overflow_x_scroll().child(tabs));
+        let mut content = div().w_full().flex().flex_col().gap_3();
         if let Some(error) = &page.error {
             content = content
                 .child(Alert::error("access-error", error.clone()).banner())
@@ -172,20 +160,24 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(button(section.add(), true, cx, move |_| match section {
-                        Section::Machines => {
-                            machines::editor::machine(&action_data, &action_owner, json!({}))
-                        }
-                        Section::Pools => machines::pool(&action_data, &action_owner, &Value::Null),
-                        Section::Keys => keys::generate(personal, false),
-                        Section::Hosts => keys::edit("trust", personal, &Value::Null),
+                    .child(button(section.add(), true, cx, move |_| {
+                        forms::settings(|| match section {
+                            Section::Machines => {
+                                machines::editor::machine(&action_data, &action_owner, json!({}))
+                            }
+                            Section::Pools => {
+                                machines::pool(&action_data, &action_owner, &Value::Null)
+                            }
+                            Section::Keys => keys::generate(personal, false),
+                            Section::Hosts => keys::edit("trust", personal, &Value::Null),
+                        })
                     }))
                     .when(section == Section::Keys, |bar| {
                         bar.child(button(
                             tr("ECDSA für ältere Server"),
                             false,
                             cx,
-                            move |_| keys::generate(personal, true),
+                            move |_| forms::settings(|| keys::generate(personal, true)),
                         ))
                     }),
             );
@@ -217,14 +209,7 @@ impl Workspace {
                     .child(tr("Wird geladen …")),
             );
         }
-        div().flex().flex_col().size_full().child(heading).child(
-            div()
-                .id("access-content")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(content),
-        )
+        content
     }
 }
 
@@ -234,11 +219,11 @@ fn row(title: &str, detail: String, compact: bool, actions: gpui_kit::Div) -> gp
         .when(compact, |row| row.flex_col().items_start())
         .when(!compact, |row| row.items_center())
         .gap_3()
-        .p_3()
-        .rounded(px(9.))
-        .border_1()
+        .min_h(px(62.))
+        .px_2()
+        .py_3()
+        .border_b_1()
         .border_color(color(LINE))
-        .bg(color(SURFACE))
         .child(
             div()
                 .flex()
@@ -254,12 +239,18 @@ fn row(title: &str, detail: String, compact: bool, actions: gpui_kit::Div) -> gp
         .child(actions.flex().flex_wrap().gap_1())
 }
 
-fn command(id: String, label: &'static str, run: impl Fn() + 'static) -> Button {
-    Button::new(id)
+fn command(id: String, run: impl Fn() + 'static) -> Button {
+    kit_button(id)
         .ghost()
         .compact()
-        .label(label)
-        .on_click(move |_, _, _| run())
+        .on_click(move |_, _, _| forms::settings(&run))
+}
+
+fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 'static) -> Button {
+    command(id, run)
+        .icon(glyph)
+        .tooltip(label)
+        .accessibility_label(label)
 }
 
 fn machine_row(
@@ -314,16 +305,22 @@ fn machine_row(
         details.join(", "),
         compact,
         div()
-            .child(command(format!("edit-{id}"), tr("Bearbeiten"), move || {
-                if pool {
-                    machines::pool(&data, &actor, &edit)
-                } else {
-                    machines::editor::machine(&data, &actor, edit.clone())
-                }
-            }))
-            .child(command(
+            .child(icon_command(
+                format!("edit-{id}"),
+                tr("Bearbeiten"),
+                Glyph::Pencil,
+                move || {
+                    if pool {
+                        machines::pool(&data, &actor, &edit)
+                    } else {
+                        machines::editor::machine(&data, &actor, edit.clone())
+                    }
+                },
+            ))
+            .child(icon_command(
                 format!("test-{id}"),
                 tr("Verbindung testen"),
+                Glyph::Activity,
                 move || {
                     if pool {
                         machines::probe_pool(&target, scope.clone())
@@ -332,9 +329,12 @@ fn machine_row(
                     }
                 },
             ))
-            .child(command(format!("remove-{id}"), tr("Löschen"), move || {
-                machines::remove(if pool { "pool" } else { "machine" }, &remove)
-            })),
+            .child(icon_command(
+                format!("remove-{id}"),
+                tr("Löschen"),
+                Glyph::Trash,
+                move || machines::remove(if pool { "pool" } else { "machine" }, &remove),
+            )),
     )
 }
 
@@ -351,7 +351,7 @@ fn key_row(key: Value, personal: bool, compact: bool) -> gpui_kit::Div {
     );
     let public = text(&key, "publicKey").to_owned();
     let details = key.clone();
-    let copy = Button::new(format!("copy-key-{id}"))
+    let copy = kit_button(format!("copy-key-{id}"))
         .ghost()
         .compact()
         .label(tr("Kopieren"))
@@ -362,10 +362,11 @@ fn key_row(key: Value, personal: bool, compact: bool) -> gpui_kit::Div {
         text(&key, "name"),
         detail.join(", "),
         compact,
-        div().child(copy).child(command(
-            format!("details-key-{id}"),
-            tr("Details"),
-            move || keys::public(&details, personal).save(),
-        )),
+        div().child(copy).child(
+            command(format!("details-key-{id}"), move || {
+                keys::public(&details, personal).save()
+            })
+            .label(tr("Details")),
+        ),
     )
 }
