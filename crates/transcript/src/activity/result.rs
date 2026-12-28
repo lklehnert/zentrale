@@ -1,17 +1,36 @@
-use super::*;
+use super::{tools::tool_key, *};
 
 impl View {
     pub(super) fn result(&self, out: &mut Parts, name: &str, v: &Value, failed: bool) {
+        let name = tool_key(name);
         match name {
             "github" => self.github(out, v),
-            "web_search" | "websearch" if v["results"].is_array() => {
-                self.fields(out, v, &["results"], 0);
+            "web_search" | "websearch" | "web.run" if v.is_object() && !failed => {
                 let items = list(&v["results"]);
+                let count = v["count"]
+                    .as_u64()
+                    .or_else(|| v["results"].is_array().then_some(items.len() as u64));
+                let provider = match string(&v["provider"]) {
+                    "parallel" => "Parallel",
+                    "brave" => "Brave",
+                    "tinfoil" => "Tinfoil",
+                    "duckduckgo" => "DuckDuckGo",
+                    other => other,
+                };
+                let count = count.and_then(|count| self.result_count(name, count));
+                let summary = count
+                    .as_deref()
+                    .into_iter()
+                    .chain((!provider.is_empty()).then_some(provider))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !summary.is_empty() {
+                    out.push(Note(summary));
+                }
+                if self.diagnostics {
+                    self.fields(out, v, &["provider", "count", "results"], 0);
+                }
                 if items.is_empty() {
-                    out.push(Note(
-                        self.label("Keine Suchergebnisse", "No search results")
-                            .into(),
-                    ));
                     return;
                 }
                 out.push(List {
@@ -32,6 +51,14 @@ impl View {
                         .collect(),
                 })
             }
+            "share_list" | "share_directory" | "share_search"
+                if let Some(count) = v["count"].as_u64() =>
+            {
+                if let Some(label) = self.result_count(name, count) {
+                    out.push(Note(label));
+                }
+            }
+            _ if matches!(string(v), "completed" | "delivered") => (),
             "tool_search" if v.is_array() => {
                 let items = list(v)
                     .iter()
@@ -84,7 +111,13 @@ impl View {
             }
             "apply_patch" if !self.diagnostics => (),
             _ if name.starts_with("mcp_") => self.mcp(out, name, v),
-            _ if v["job"].is_object() || v["output"].is_string() => self.job(out, name, v),
+            _ if v["job"].is_object()
+                || v["output"].is_string()
+                || v["exitCode"].is_number()
+                || v["truncated"] == true =>
+            {
+                self.job(out, name, v)
+            }
             _ if v["entries"].is_array()
                 || (name == "read_file" && v["content"].is_string())
                 || v["written"] == true
@@ -231,7 +264,7 @@ impl View {
             out.push(self.status(status));
         }
         if let Some(exit) = v["exitCode"].as_i64()
-            && (self.diagnostics || exit != 0)
+            && exit != 0
         {
             out.push(Note(format!(
                 "{} {exit}",
@@ -246,17 +279,24 @@ impl View {
                 out,
                 v,
                 &[
-                    "command", "output", "error", "status", "exitCode", "agentId",
+                    "command",
+                    "output",
+                    "error",
+                    "status",
+                    "exitCode",
+                    "truncated",
+                    "agentId",
                 ],
                 0,
             );
         }
-        if let Some(output) = v["output"].as_str() {
-            if output.is_empty() {
-                out.push(Note(self.label("Keine Ausgabe", "No output").into()))
-            } else {
-                self.output(out, output)
-            }
+        if let Some(output) = v["output"].as_str().filter(|s| !s.is_empty()) {
+            self.output(out, output);
+        }
+        if v["truncated"] == true {
+            out.push(Note(
+                self.label("Ausgabe gekürzt", "Output truncated").into(),
+            ));
         }
     }
 

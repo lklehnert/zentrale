@@ -297,7 +297,7 @@ pub async fn serve() -> Result<()> {
         None
     };
     ready()?;
-    for _ in 0..zentrale_worker::goose::TOOL_LIMIT {
+    loop {
         let Some(frame) = tokio::time::timeout(Duration::from_secs(3600), input.recv())
             .await
             .map_err(|_| FAILED)?
@@ -336,5 +336,4 @@ pub async fn serve() -> Result<()> {
             .and_then(|_| stdout.flush())
             .map_err(|_| FAILED)?;
     }
-    Ok(())
 }

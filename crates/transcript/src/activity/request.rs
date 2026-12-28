@@ -1,4 +1,4 @@
-use super::*;
+use super::{tools::tool_key, *};
 
 impl View {
     pub(super) fn request(&self, out: &mut Parts, name: &str, v: &Value, meta: &Value) {
@@ -18,21 +18,24 @@ impl View {
             } else {
                 decoded(&v["arguments"])
             };
-            let count = input["passages"].as_u64().unwrap_or_else(|| {
-                list(&input["texts"]).len() as u64 + u64::from(!string(&input["text"]).is_empty())
-            });
-            if count > 0 {
-                out.push(Note(if count == 1 {
-                    self.label("Ein Textabschnitt", "One passage").into()
-                } else {
-                    format!("{count} {}", self.label("Textabschnitte", "passages"))
-                }));
+            if let Some(label) = self.passage_label(&input) {
+                out.push(Note(label));
             }
             return;
         }
         let why = string(&meta["justification"]);
         let network = &meta["network"];
-        match name {
+        match tool_key(name) {
+            "web_search" | "websearch" | "web.run" | "share_search" => {
+                self.target(out, v, meta, "query", Text);
+            }
+            "share_directory" | "share_read" => self.target(out, v, meta, "path", Path),
+            "share_download" => self.target(out, v, meta, "name", Path),
+            "share_list" => {
+                if self.diagnostics && network.is_boolean() {
+                    self.fields(out, &json!({"network":network}), &[], 0);
+                }
+            }
             "tool_search" | "job_stop" => {
                 if name == "job_stop" {
                     out.push(Fields(vec![(
@@ -125,11 +128,7 @@ impl View {
                         self.fields(out, v, &omit, 0);
                     }
                 }
-                if network.is_boolean()
-                    && (self.diagnostics
-                        || name == "packages_install"
-                        || network == true && (!mcp || name == "mcp_connect"))
-                {
+                if network.is_boolean() && self.diagnostics {
                     self.fields(out, &json!({"network":network}), &[], 0);
                 }
                 if name == "packages_install" && v["packages"].is_array() {
@@ -156,13 +155,50 @@ impl View {
                     } else if !s.is_empty() {
                         out.push(Text(s.into()))
                     }
-                } else if object(v).next().is_none() && why.is_empty() && network.is_null() {
+                } else if self.diagnostics
+                    && object(v).next().is_none()
+                    && why.is_empty()
+                    && network.is_null()
+                {
                     out.push(Note(
                         self.label("Keine Parameter erforderlich.", "No parameters required.")
                             .into(),
                     ))
                 }
             }
+        }
+    }
+
+    fn target(
+        &self,
+        out: &mut Parts,
+        input: &Value,
+        meta: &Value,
+        field: &str,
+        part: fn(String) -> Part,
+    ) {
+        if let Some(value) = input[field].as_str().filter(|s| !s.is_empty()) {
+            out.push(part(value.into()));
+        }
+        if self.diagnostics {
+            self.fields(out, input, &[field], 0);
+            if meta["network"].is_boolean() {
+                self.fields(out, &json!({"network":meta["network"]}), &[], 0);
+            }
+        }
+    }
+
+    pub(super) fn passage_label(&self, input: &Value) -> Option<String> {
+        let count = input["passages"].as_u64().unwrap_or_else(|| {
+            list(&input["texts"]).len() as u64 + u64::from(!string(&input["text"]).is_empty())
+        });
+        match count {
+            0 => None,
+            1 => Some(self.label("Ein Textabschnitt", "One passage").into()),
+            _ => Some(format!(
+                "{count} {}",
+                self.label("Textabschnitte", "passages")
+            )),
         }
     }
 }

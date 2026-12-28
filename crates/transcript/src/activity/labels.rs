@@ -32,6 +32,7 @@ pub fn field(key: &str, en: bool) -> String {
         "mainAgentId" => ("Hauptagent", "Main agent"),
         "approverId" => ("Auto-Approver", "Auto-Approver"),
         "providerId" => ("Provider", "Provider"),
+        "shareId" => ("Freigabe-ID", "File share ID"),
         "modelId" => ("Modell", "Model"),
         "id" => ("Kennung", "Identifier"),
         "jobId" => ("Job", "Job"),

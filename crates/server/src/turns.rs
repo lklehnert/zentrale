@@ -8,8 +8,8 @@ use zentrale_engine::{
     receipt::retry_delays,
     stream::{self, Function, FunctionError},
 };
-use zentrale_worker::goose::TOOL_LIMIT;
 
+mod context;
 mod inference;
 mod recovery;
 mod rewrite;
@@ -179,6 +179,7 @@ pub struct Completion {
     pub owner: Option<String>,
     share_agent: Option<String>,
     body: Value,
+    context_window: usize,
     pub inputs: files::Inputs,
     used_calls: std::collections::HashSet<String>,
     uncertain: Vec<zentrale_engine::stream::Function>,
@@ -216,6 +217,7 @@ impl Completion {
             owner: None,
             share_agent: None,
             body,
+            context_window: context::DEFAULT_WINDOW,
             inputs: Default::default(),
             used_calls: Default::default(),
             uncertain: Vec::new(),
@@ -243,14 +245,6 @@ impl Completion {
 
     pub fn enable_search(&mut self) {
         tools::declare_search(&mut self.body["tools"]);
-    }
-
-    fn limit_tools(&mut self) {
-        if self.used_calls.len() >= TOOL_LIMIT {
-            let body = self.body.as_object_mut().unwrap();
-            body.remove("tools");
-            body.remove("parallel_tool_calls");
-        }
     }
 }
 fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {
@@ -398,8 +392,8 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
             .collect::<Vec<_>>();
         tools::declare_shell(&mut body.body["tools"], &sources);
     }
-    body.limit_tools();
     body.workspace = workspace;
+    body.context_window = context::model_window(&tx, text(&a, "providerId"), text(&a, "modelId"))?;
     let model_name = models::response_name(&tx, text(&a, "providerId"), text(&a, "modelId"))?;
     status(&tx, agent, "running", "")?;
     tx.commit()?;
@@ -704,6 +698,12 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 .0
         };
         if pending.is_empty() {
+            let messages = request.body["messages"]
+                .as_array_mut()
+                .ok_or(Error::Internal)?;
+            // Reserve room for instructions and the reply. A UTF-8 byte per
+            // token is conservative for typical tool results.
+            context::fit(messages, request.context_window / 2);
             let next = {
                 let model = model_step(app, &mut request, "chat", &mut notify, &mut record);
                 tokio::pin!(model);
@@ -882,7 +882,6 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             .as_array_mut()
             .ok_or(Error::Internal)?;
         messages.push(recovery::tool_result(&f, output));
-        request.limit_tools();
     }
 }
 
@@ -1086,7 +1085,6 @@ enum ReplyProblem {
     EmptyText,
     RawToolText,
     ToolEncoding(FunctionError),
-    CallLimit,
     DuplicateCallId,
     UndeclaredTool,
 }
@@ -1138,8 +1136,7 @@ fn finish(
         {
             return Err(ReplyProblem::RawToolText);
         }
-        let remaining = TOOL_LIMIT.saturating_sub(request.used_calls.len());
-        let raw = stream::raw_calls(reply_text, remaining).ok_or(ReplyProblem::RawToolText)?;
+        let raw = stream::raw_calls(reply_text).ok_or(ReplyProblem::RawToolText)?;
         for (name, arguments) in raw {
             functions.push(Function {
                 id: id().map_err(|_| ReplyProblem::Envelope)?,
@@ -1151,9 +1148,6 @@ fn finish(
     if reply["unexpectedToolCall"] == true || !functions.is_empty() {
         if functions.is_empty() {
             return Err(ReplyProblem::ToolEncoding(FunctionError::EmptyBatch));
-        }
-        if functions.len() + request.used_calls.len() > TOOL_LIMIT {
-            return Err(ReplyProblem::CallLimit);
         }
         let mut ids = HashSet::new();
         if functions

@@ -9,6 +9,8 @@ use gpui_kit::{
     },
 };
 
+pub(super) const RADIUS: f32 = 16.;
+
 // The browser owns text entry and file selection. GPUI lays out their slots.
 pub(super) fn browser_slot(id: &'static str) -> impl IntoElement {
     canvas(
@@ -38,6 +40,7 @@ pub(super) fn surface(
     id: &'static str,
     field: &'static str,
     width: f32,
+    background: Tone,
     toolbar: Toolbar,
 ) -> GroupBox {
     let document = crate::browser::window().document().unwrap();
@@ -54,7 +57,8 @@ pub(super) fn surface(
     let style = div()
         .p_0()
         .gap_0()
-        .rounded(px(16.))
+        .rounded(px(RADIUS))
+        .bg(color(background))
         .when(focused, |frame| frame.border_color(color(ACCENT)))
         .style()
         .clone();
@@ -73,6 +77,7 @@ pub(super) fn toolbar(id: &'static str) -> Toolbar {
 
 pub(super) fn send(
     label: &'static str,
+    glyph: Glyph,
     enabled: bool,
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
@@ -83,7 +88,7 @@ pub(super) fn send(
         .ml_1()
         .p_0()
         .rounded(px(16.))
-        .icon(Icon::new(Glyph::ArrowUp).with_size(px(17.)))
+        .icon(Icon::new(glyph).with_size(px(17.)))
         .disabled(!enabled)
         .when(!enabled, |button| button.cursor_default())
         .tooltip(label)

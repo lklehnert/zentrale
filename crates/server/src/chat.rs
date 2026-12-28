@@ -82,7 +82,7 @@ pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Re
             for file in files{*file=project(file,"id name mimeType size")}
         }
         for a in v.get_mut("activities").and_then(Value::as_array_mut).into_iter().flatten(){
-            *a=project(a,"name arguments content justification network")
+            *a=project(a,"name arguments content justification network success")
         }
         Ok(v)
     })?.collect::<rusqlite::Result<_>>()?)

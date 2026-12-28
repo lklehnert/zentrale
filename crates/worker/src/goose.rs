@@ -13,8 +13,6 @@ use std::{
     process::Command,
 };
 
-pub const TOOL_LIMIT: usize = 8;
-
 pub struct Profile(PathBuf);
 impl Drop for Profile {
     fn drop(&mut self) {
@@ -83,8 +81,6 @@ impl Profile {
                 "--quiet",
                 "--no-profile",
                 "--no-session",
-                "--max-turns",
-                &(TOOL_LIMIT + 1).to_string(),
                 "--instructions",
                 "-",
             ]);

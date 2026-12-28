@@ -1308,6 +1308,17 @@ impl Render for Workspace {
                 history = history.child(self.question(question, cx));
             }
         }
+        let staged = private
+            .map(|p| &p.uploads)
+            .or_else(|| self.uploads.get(editor_owner))
+            .filter(|files| !files.is_empty() && reply.is_none());
+        let rounded_overlap =
+            show_editor && !inline && commands.is_none() && staged.is_none() && reply.is_none();
+        if rounded_overlap {
+            // The scroll surface extends behind the rounded frame. Leave room
+            // to bring the last line fully above it when scrolled to the bottom.
+            history = history.child(div().flex_shrink_0().h(px(composer::RADIUS)));
+        }
         area = match layout {
             Some(layout) => area.child(layout.viewport(self.scroll.clone(), history).when(
                 self.history.loading,
@@ -1352,10 +1363,6 @@ impl Render for Workspace {
             ));
         } else if show_editor {
             area = area.children(commands);
-            let staged = private
-                .map(|p| &p.uploads)
-                .or_else(|| self.uploads.get(editor_owner))
-                .filter(|files| !files.is_empty() && reply.is_none());
             if let Some(files) = staged {
                 area = area.child(
                     div().flex_shrink_0().mx(px(gutter)).mb_1().child(
@@ -1395,16 +1402,14 @@ impl Render for Workspace {
             let can_send = !editor_locked
                 && (private.is_some() || !self.offline && self.pending.is_none())
                 && (self.web.has_text() || staged.is_some());
-            let send = if busy {
-                button(tr("Steuern"), true, cx, |this| this.compose(false))
-                    .rounded(px(16.))
-                    .disabled(!can_send)
-                    .when(!can_send, |button| button.cursor_default())
-                    .tooltip(tr("Anweisung senden"))
-                    .accessibility_label(tr("Anweisung senden"))
+            let (send_label, send_icon) = if busy {
+                (tr("Anweisung senden"), Glyph::CornerUpRight)
             } else {
-                composer::send(tr("Senden"), can_send, cx, |this| this.compose(false))
+                (tr("Senden"), Glyph::ArrowUp)
             };
+            let send = composer::send(send_label, send_icon, can_send, cx, |this| {
+                this.compose(false)
+            });
             let toolbar = composer::toolbar("chat-toolbar")
                 .when(allow_file, |d| {
                     d.content(
@@ -1437,14 +1442,20 @@ impl Render for Workspace {
                     }))
                 })
                 .content(send);
-            area = area.child(div().mx(px(gutter)).mb(px(bottom)).flex_shrink_0().child(
-                composer::surface(
-                    "chat-composer",
-                    "draft",
-                    width - wide_sidebar - side_width - 2. * gutter - 2.,
-                    toolbar,
-                ),
-            ));
+            area = area.child(
+                div()
+                    .mx(px(gutter))
+                    .mb(px(bottom))
+                    .flex_shrink_0()
+                    .when(rounded_overlap, |d| d.mt(px(-composer::RADIUS)))
+                    .child(composer::surface(
+                        "chat-composer",
+                        "draft",
+                        width - wide_sidebar - side_width - 2. * gutter - 2.,
+                        BACKGROUND,
+                        toolbar,
+                    )),
+            );
         }
         root.when(sidebar, |root| root.child(self.sidebar(narrow, cx)))
             .when(!(side_only || narrow && self.menu), |root| root.child(area))

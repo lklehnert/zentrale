@@ -1,9 +1,8 @@
 //! A regular input owns its tool receipts. The encrypted journal is removed
 //! in the transaction that finishes the input.
 use super::*;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use zentrale_engine::stream::Function;
-use zentrale_worker::goose::TOOL_LIMIT;
 
 pub const UNCERTAIN: &str = "The previous tool call may have run before the connection closed. Inspect its effects before repeating it.";
 
@@ -42,15 +41,17 @@ fn key(agent: &str, input: &str) -> String {
     format!("turn/{agent}/{input}")
 }
 
-fn read(store: &mut Store, key: &str) -> Result<Vec<Receipt>> {
+fn read<T: DeserializeOwned>(store: &mut Store, key: &str) -> Result<Option<T>> {
     let Some(data) = store
         .read(key)
         .map_err(|_| Error::Internal)?
         .map(Zeroizing::new)
     else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    serde_json::from_slice(&data).map_err(|_| Error::Internal)
+    Ok(Some(
+        serde_json::from_slice(&data).map_err(|_| Error::Internal)?,
+    ))
 }
 
 pub(super) struct Saved {
@@ -112,7 +113,21 @@ pub(super) fn active(store: &mut Store, agent: &str) -> Result<HashMap<String, V
     let mut receipts = HashMap::new();
     for input in inputs {
         let input = input.as_str().ok_or(Error::Internal)?;
-        let entries = read(store, &key(agent, input))?;
+        let prefix = key(agent, input);
+        let mut entries: Vec<Receipt> = read(store, &prefix)?.unwrap_or_default();
+        let names = {
+            let mut query = store.db.prepare(
+                "SELECT name FROM credential_records WHERE name>=? AND name<? ORDER BY rowid",
+            )?;
+            query
+                .query_map([format!("{prefix}/"), format!("{prefix}0")], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for name in names {
+            entries.push(read(store, &name)?.ok_or(Error::Internal)?);
+        }
         if !entries.is_empty() {
             receipts.insert(input.to_owned(), entries);
         }
@@ -134,7 +149,11 @@ pub(super) enum Change<'a> {
     Finish(Output),
 }
 
-pub(super) struct Write(String, Vec<u8>);
+pub(super) struct Write {
+    key: String,
+    encrypted: Vec<u8>,
+    create: bool,
+}
 
 impl Write {
     pub fn prepare(
@@ -143,50 +162,64 @@ impl Write {
         input: &str,
         change: Change<'_>,
     ) -> Result<Self> {
-        let key = key(agent, input);
-        let mut entries = read(store, &key)?;
-        match change {
+        let prefix = key(agent, input);
+        let (key, entry, create) = match change {
             Change::Start(function, chat) => {
-                if entries.len() >= TOOL_LIMIT
-                    || entries.iter().any(|e| e.function.id == function.id)
-                {
-                    return Err(Error::Internal);
-                }
-                entries.push(Receipt {
-                    function,
-                    destination: Destination::from_chat(chat)?,
-                    result: None,
-                });
+                let key = format!("{prefix}/{}", function.id);
+                (
+                    key,
+                    Receipt {
+                        function,
+                        destination: Destination::from_chat(chat)?,
+                        result: None,
+                    },
+                    true,
+                )
             }
             Change::Finish(output) => {
-                let entry = entries.last_mut().ok_or(Error::Internal)?;
+                let key = format!("{prefix}/{}", output.id);
+                let mut entry: Receipt = read(store, &key)?.ok_or(Error::Internal)?;
                 if entry.function.id != output.id || entry.result.is_some() {
                     return Err(Error::Internal);
                 }
                 entry.result = Some(output.content);
+                (key, entry, false)
             }
-        }
-        let raw = Zeroizing::new(serde_json::to_vec(&entries).map_err(|_| Error::Internal)?);
+        };
+        let raw = Zeroizing::new(serde_json::to_vec(&entry).map_err(|_| Error::Internal)?);
         let sealed = store
             .seal_credential(&key, &raw)
             .map_err(|_| Error::Internal)?;
-        Ok(Self(key, sealed))
+        Ok(Self {
+            key,
+            encrypted: sealed,
+            create,
+        })
     }
 
     pub fn commit(self, db: &Connection) -> Result<()> {
-        db.execute(
-            "INSERT INTO credential_records VALUES (?,?) ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext",
-            (self.0, self.1),
-        )?;
+        let statement = if self.create {
+            "INSERT INTO credential_records(name,ciphertext) VALUES (?1,?2)"
+        } else {
+            "UPDATE credential_records SET ciphertext=?2 WHERE name=?1"
+        };
+        if db.execute(statement, (self.key, self.encrypted))? != 1 {
+            return Err(Error::Internal);
+        }
         Ok(())
     }
 }
 
 pub(super) fn clear_completed(db: &Connection, agent: &str) -> Result<()> {
     db.execute(
-        "DELETE FROM credential_records WHERE name IN (
-         SELECT 'turn/'||parent_id||'/'||id FROM work_queue
-         WHERE parent_id=? AND kind='agent_input' AND state='active')",
+        "WITH inputs(name) AS (
+            SELECT 'turn/'||parent_id||'/'||id FROM work_queue
+            WHERE parent_id=? AND kind='agent_input' AND state='active'
+         )
+         DELETE FROM credential_records WHERE name IN inputs OR name IN (
+            SELECT c.name FROM inputs i CROSS JOIN credential_records c
+            WHERE c.name >= i.name||'/' AND c.name < i.name||'0'
+         )",
         [agent],
     )?;
     Ok(())
@@ -209,4 +242,81 @@ pub(super) fn invocations<'a>(functions: impl IntoIterator<Item = &'a Function>)
 
 pub(super) fn tool_result(function: &Function, output: String) -> Value {
     json!({"role":"tool","tool_call_id":function.id,"content":output})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restores_long_journals_with_legacy_receipts_and_clears_only_finished_inputs() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let open = || Store::new(database::prepare(&path).unwrap(), &path, false).unwrap();
+        let mut store = open();
+        let chat = json!({"providerId":"native","modelId":"fixture","requireVpn":false});
+        let function = |i| Function {
+            id: format!("call-{i}"),
+            name: "share_list".into(),
+            arguments: "{}".into(),
+        };
+        let agent = "agent";
+        let input = "input";
+        let legacy = Receipt {
+            destination: Destination::from_chat(&chat).unwrap(),
+            function: function(0),
+            result: Some("legacy result".into()),
+        };
+        let at = timestamp(&store.db).unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO work_queue(kind,id,parent_id,data,created_at)
+             VALUES ('agent_input',?,?,json_object('status','active'),?)",
+                params![input, agent, at],
+            )
+            .unwrap();
+        let bytes = serde_json::to_vec(&vec![legacy]).unwrap();
+        store
+            .with_credential(&key(agent, input), Some(&bytes), |_| Ok(()))
+            .unwrap();
+        // A different input with the same prefix is outside the cleanup range.
+        let unrelated = key(agent, "input-extra/call-1");
+        store
+            .with_credential(&unrelated, Some(b"other"), |_| Ok(()))
+            .unwrap();
+        store.db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for i in 1..=1050 {
+            let f = function(i);
+            let output = Output {
+                id: f.id.clone(),
+                content: format!("result-{i}"),
+            };
+            Write::prepare(&mut store, agent, input, Change::Start(f, &chat))
+                .unwrap()
+                .commit(&store.db)
+                .unwrap();
+            Write::prepare(&mut store, agent, input, Change::Finish(output))
+                .unwrap()
+                .commit(&store.db)
+                .unwrap();
+        }
+        store.db.execute_batch("COMMIT").unwrap();
+        drop(store);
+        let mut store = open();
+        let mut recovered = active(&mut store, agent).unwrap();
+        let receipts = recovered.remove(input).unwrap();
+        assert_eq!(receipts.len(), 1051);
+        assert_eq!(receipts[0].result.as_deref(), Some("legacy result"));
+        for (i, receipt) in receipts.into_iter().enumerate().skip(1) {
+            assert_eq!(receipt.function.id, function(i).id);
+            assert_eq!(receipt.result, Some(format!("result-{i}")));
+        }
+        clear_completed(&store.db, agent).unwrap();
+        assert!(active(&mut store, agent).unwrap().is_empty());
+        assert_eq!(
+            store.read(&unrelated).unwrap().as_deref(),
+            Some(b"other".as_slice())
+        );
+    }
 }

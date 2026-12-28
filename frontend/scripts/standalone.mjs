@@ -109,6 +109,9 @@ writeFileSync(
 );
 const requests = [];
 const routes = [];
+const longToolPrompt =
+  "Dateifreigabe mit mehr als acht Werkzeugaufrufen testen";
+const toolProbeCalls = 12;
 let catalogOffline = false;
 let holdToolReply = true;
 let releaseFirstReply;
@@ -212,6 +215,37 @@ const provider = createServer(async (req, res) => {
   if (last.content === "Dateifreigaben im Test auflisten") {
     return func("share_list", {});
   }
+  if (
+    input.messages.some(
+      (message) =>
+        message.role === "user" && message.content === longToolPrompt,
+    )
+  ) {
+    const calls = input.messages.filter((message) =>
+      message.tool_call_id?.startsWith("share-probe-"),
+    );
+    if (calls.length === toolProbeCalls) {
+      res.end(
+        delta("Antwort mit den vorhandenen Ergebnissen", "stop") +
+          "data: [DONE]\n\n",
+      );
+      return;
+    }
+    const id = `share-probe-${calls.length}`;
+    if (calls.length === 1) {
+      const { shares } = JSON.parse(calls[0].content);
+      return func(
+        "share_search",
+        {
+          shareId: shares[0].id,
+          query: "Auftrag Köln",
+          cursor: "fixture-pagination-marker",
+        },
+        id,
+      );
+    }
+    return func("share_list", {}, id);
+  }
   if (last.tool_call_id === "call-share_list") {
     const shares = JSON.parse(last.content).shares;
     res.end(
@@ -220,8 +254,33 @@ const provider = createServer(async (req, res) => {
     );
     return;
   }
-  if (last.content === "Recover completed tool") {
-    return func("run_shell", { command: "printf private-tool-output" });
+  if (last.content === "Recover completed tools") {
+    return func(
+      "run_shell",
+      { command: "printf private-tool-output-0" },
+      "vm-probe-0",
+    );
+  }
+  if (last.tool_call_id?.startsWith("vm-probe-")) {
+    const count = Number(last.tool_call_id.slice("vm-probe-".length)) + 1;
+    if (
+      count < toolProbeCalls ||
+      (count === toolProbeCalls && !holdToolReply)
+    ) {
+      return func(
+        "run_shell",
+        { command: `printf private-tool-output-${count}` },
+        `vm-probe-${count}`,
+      );
+    }
+    if (holdToolReply) {
+      res.write(delta("Restoring tools", null));
+    } else {
+      res.end(
+        delta("Restored private-tool-output", "stop") + "data: [DONE]\n\n",
+      );
+    }
+    return;
   }
   const uncertain = {
     command: `printf 'started\\n' >> ${shellArg(uncertainMarker)} && sleep 45`,
@@ -231,13 +290,6 @@ const provider = createServer(async (req, res) => {
   }
   if (last.tool_call_id === "call-run_shell") {
     const output = JSON.parse(last.content);
-    if (output.output === "private-tool-output") {
-      res.write(
-        delta("Restored " + output.output, holdToolReply ? null : "stop"),
-      );
-      if (!holdToolReply) res.end("data: [DONE]\n\n");
-      return;
-    }
     if (
       output.error?.includes("before the connection closed") ||
       output.error?.includes("before the command result could be confirmed")
@@ -2441,6 +2493,35 @@ try {
     "share_download",
   ]);
   expect(JSON.stringify(requests.at(-1))).not.toContain(shareInput.token);
+  await api("submitInput", {
+    ...input,
+    agentId: shareChat,
+    id: "long-tool-test",
+    text: longToolPrompt,
+  });
+  const shareMessages = async () =>
+    (await api("conversation", { id: shareChat })).conversation.messages;
+  await expect
+    .poll(async () => (await shareMessages())[0]?.content, { timeout: 30_000 })
+    .toBe("Antwort mit den vorhandenen Ergebnissen");
+  const closingRequest = requests.at(-1);
+  expect(closingRequest.tool_choice).not.toBe("none");
+  expect(closingRequest.tools.map((tool) => tool.function.name)).toContain(
+    "share_search",
+  );
+  expect(
+    closingRequest.messages.filter((message) =>
+      message.tool_call_id?.startsWith("share-probe-"),
+    ),
+  ).toHaveLength(toolProbeCalls);
+  const searchActivity = (await shareMessages()).find(
+    (message) => message.toolName === "share_search",
+  ).activities[0];
+  expect(searchActivity.success).toBe(false);
+  expect(JSON.parse(searchActivity.arguments)).toEqual({
+    shareId: share,
+    query: "Auftrag Köln",
+  });
   const largeFile = {
     id: "delivered-test-large",
     agentId: shareChat,
@@ -2901,24 +2982,30 @@ try {
       ...send,
       agentId: finishedTool,
       id: "recover-tool",
-      text: "Recover completed tool",
+      text: "Recover completed tools",
     });
     await expect
-      .poll(() => requests.at(-1)?.messages.at(-1).content)
-      .toContain("private-tool-output");
-    expect(toolReceipts(finishedTool)).toHaveLength(1);
+      .poll(() => requests.at(-1)?.messages.at(-1).tool_call_id, {
+        timeout: 30_000,
+      })
+      .toBe(`vm-probe-${toolProbeCalls - 1}`);
+    expect(toolReceipts(finishedTool)).toHaveLength(toolProbeCalls);
     await stop();
     holdToolReply = false;
     const callsBeforeToolRecovery = requests.length;
     await start(true);
-    await expect.poll(() => requests.length).toBe(callsBeforeToolRecovery + 1);
-    expect(requests.at(-1).messages.at(-1)).toMatchObject({
+    await expect.poll(() => requests.length).toBe(callsBeforeToolRecovery + 2);
+    const restored = requests[callsBeforeToolRecovery].messages;
+    expect(restored.filter((message) => message.role === "tool")).toHaveLength(
+      toolProbeCalls,
+    );
+    expect(restored.at(-1)).toMatchObject({
       role: "tool",
-      tool_call_id: "call-run_shell",
+      tool_call_id: `vm-probe-${toolProbeCalls - 1}`,
       content: expect.stringContaining("private-tool-output"),
     });
     expect(JSON.parse(requests.at(-1).messages.at(-1).content)).toMatchObject({
-      output: "private-tool-output",
+      output: `private-tool-output-${toolProbeCalls}`,
       exitCode: 0,
     });
     await expect
@@ -2928,8 +3015,9 @@ try {
       (await view(finishedTool)).messages.filter(
         (message) => message.role === "tool",
       ),
-    ).toHaveLength(1);
-    expect(workerPids()).toEqual([]);
+    ).toHaveLength(toolProbeCalls + 1);
+    expect(workerPids()).toHaveLength(1);
+    await expect.poll(() => workerPids().filter(workerAlive)).toEqual([]);
     expect(toolReceipts(finishedTool)).toEqual([]);
 
     const interruptedTool = await newWorkerChat();

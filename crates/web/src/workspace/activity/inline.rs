@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{accordion::Accordion, tooltip::Tooltip},
 };
 use std::collections::HashSet;
-use zentrale_transcript::activity::{Part, View, receipt_success, summary_success, tool_summary};
+use zentrale_transcript::activity::{Part, View, receipt_success, summary_success};
 
 #[derive(Default)]
 pub(in crate::workspace) struct Expansions {
@@ -50,9 +50,10 @@ impl Workspace {
         message: &Message,
         cx: &mut Context<Self>,
     ) -> Accordion {
+        let display = crate::appearance::current();
         let view = View {
-            english: crate::appearance::current().english,
-            diagnostics: true,
+            english: display.english,
+            diagnostics: display.diagnostics,
         };
         let key = row_key(message);
         let tool = message.tool_name.as_deref().filter(|name| !name.is_empty());
@@ -79,12 +80,17 @@ impl Workspace {
             _ => tr("Aktivitäten und Änderungen").into(),
         };
         let preview = match message.activities.as_slice() {
-            [entry] => tool_summary(
+            [entry] => view.tool_summary(
                 tool.unwrap_or_else(|| text(entry, "name")),
                 &entry["arguments"],
+                &entry["content"],
             ),
             [] => message.tool_command.as_ref().and_then(|command| {
-                tool_summary(tool.unwrap_or_default(), &json!({"command":command}))
+                view.tool_summary(
+                    tool.unwrap_or_default(),
+                    &json!({"command":command}),
+                    &Value::Null,
+                )
             }),
             _ => None,
         };
@@ -108,68 +114,90 @@ impl Workspace {
             _ => None,
         };
         let status = (message.role == "tool" || entry.is_some()).then(|| status_icon(success));
-        self.disclosure(&key, title.clone(), preview, status, cx, |cx| {
-            let mut body = stack();
-            let mut empty = true;
-            if receipt {
-                let call = message.tool_command.as_ref().map_or(
-                    Value::Null,
-                    |command| json!({"arguments":{"command":command}}),
-                );
-                let parts = view.entry(tool.unwrap_or_default(), &call, &message.content);
-                empty = parts.is_empty();
-                body = body.child(self.activity_parts(parts, &format!("{key}/receipt"), cx));
-            }
-            for (index, entry) in message.activities.iter().enumerate() {
+        let summary_only = !view.diagnostics
+            && matches!(message.activities.as_slice(), [entry] if {
                 let name = text(entry, "name");
-                let content = match &entry["content"] {
-                    Value::String(text) => Cow::Borrowed(text.as_str()),
-                    Value::Null => Cow::Borrowed(""),
-                    value => Cow::Owned(value.to_string()),
-                };
-                let parts = view.entry(name, entry, &content);
-                if parts.is_empty() {
-                    continue;
+                let content = &entry["content"];
+                name == "share_list" && (content == "completed" || content["count"].is_number())
+                    || matches!(name, "share_directory" | "share_search") && content == "completed" && preview.is_none()
+            });
+        let expandable = receipt || !changes.is_empty() || (entry.is_some() && !summary_only);
+        self.disclosure(
+            &key,
+            title.clone(),
+            preview,
+            status,
+            cx,
+            expandable.then_some(|cx: &mut Context<Self>| {
+                let mut body = stack();
+                let mut empty = true;
+                if receipt {
+                    let call = message.tool_command.as_ref().map_or(
+                        Value::Null,
+                        |command| json!({"arguments":{"command":command}}),
+                    );
+                    let parts = view.entry(tool.unwrap_or_default(), &call, &message.content);
+                    empty = parts.is_empty();
+                    body = body.child(self.activity_parts(parts, &format!("{key}/receipt"), cx));
                 }
-                empty = false;
-                let label = view.tool_label(name, &entry["arguments"]);
-                body = body
-                    .when(label != title, |body| body.child(caption(label)))
-                    .child(self.activity_parts(parts, &format!("{key}/tool/{index}"), cx));
-            }
-            for (index, change) in changes.iter().enumerate() {
-                empty = false;
-                let change_key = format!("{key}/diff/{index}");
-                body = body.child(self.change_details(&change_key, change, cx));
-            }
-            body.when(empty, |body| {
-                body.child(caption(tr("Keine Aktivitätsdetails vorhanden.")))
-            })
-        })
+                for (index, entry) in message.activities.iter().enumerate() {
+                    let name = text(entry, "name");
+                    let content = match &entry["content"] {
+                        Value::String(text) => Cow::Borrowed(text.as_str()),
+                        Value::Null => Cow::Borrowed(""),
+                        value => Cow::Owned(value.to_string()),
+                    };
+                    let parts = view.entry(name, entry, &content);
+                    if parts.is_empty() {
+                        continue;
+                    }
+                    empty = false;
+                    let label = view.tool_label(name, &entry["arguments"]);
+                    body = body
+                        .when(label != title, |body| body.child(caption(label)))
+                        .child(self.activity_parts(parts, &format!("{key}/tool/{index}"), cx));
+                }
+                for (index, change) in changes.iter().enumerate() {
+                    empty = false;
+                    let change_key = format!("{key}/diff/{index}");
+                    body = body.child(self.change_details(&change_key, change, cx));
+                }
+                body.when(empty, |body| {
+                    body.child(caption(tr("Keine Aktivitätsdetails vorhanden.")))
+                })
+            }),
+        )
     }
 
     fn change_details(&self, key: &str, change: &Value, cx: &mut Context<Self>) -> Accordion {
-        self.disclosure(key, diff::title(change), None, None, cx, |cx| {
-            let limit = self
-                .activities
-                .diff_limits
-                .get(key)
-                .copied()
-                .unwrap_or(diff::PAGE);
-            let key = key.to_owned();
-            diff::show(
-                change,
-                limit,
-                cx.listener(move |workspace, _, _, cx| {
-                    *workspace
-                        .activities
-                        .diff_limits
-                        .entry(key.clone())
-                        .or_insert(diff::PAGE) += diff::PAGE;
-                    cx.notify();
-                }),
-            )
-        })
+        self.disclosure(
+            key,
+            diff::title(change),
+            None,
+            None,
+            cx,
+            Some(|cx: &mut Context<Self>| {
+                let limit = self
+                    .activities
+                    .diff_limits
+                    .get(key)
+                    .copied()
+                    .unwrap_or(diff::PAGE);
+                let key = key.to_owned();
+                diff::show(
+                    change,
+                    limit,
+                    cx.listener(move |workspace, _, _, cx| {
+                        *workspace
+                            .activities
+                            .diff_limits
+                            .entry(key.clone())
+                            .or_insert(diff::PAGE) += diff::PAGE;
+                        cx.notify();
+                    }),
+                )
+            }),
+        )
     }
 
     fn disclosure(
@@ -179,10 +207,11 @@ impl Workspace {
         preview: Option<String>,
         status: Option<Stateful<Div>>,
         cx: &mut Context<Self>,
-        body: impl FnOnce(&mut Context<Self>) -> Div,
+        body: Option<impl FnOnce(&mut Context<Self>) -> Div>,
     ) -> Accordion {
-        let open = self.activities.open.contains(key);
-        let content = open.then(|| body(cx));
+        let expandable = body.is_some();
+        let open = expandable && self.activities.open.contains(key);
+        let content = body.filter(|_| open).map(|body| body(cx));
         let id = SharedString::from(key.to_owned());
         let key = key.to_owned();
         Accordion::new(id)
@@ -192,6 +221,7 @@ impl Workspace {
             .bordered(false)
             .item(|item| {
                 item.open(open)
+                    .disabled(!expandable)
                     .bg(gpui_kit::transparent_black())
                     .title(
                         div()
@@ -218,7 +248,7 @@ impl Workspace {
                     .title_style(
                         div()
                             .h(px(26.))
-                            .cursor_pointer()
+                            .when(expandable, |d| d.cursor_pointer())
                             .px_1()
                             .py_0()
                             .text_color(color(MUTED))
@@ -263,11 +293,14 @@ impl Workspace {
                 Code {
                     text, label, style, ..
                 } => code(&label, &text, style),
-                Details(label, text) => {
-                    div().child(
-                        self.disclosure(&key, label, None, None, cx, |_| code("", &text, "")),
-                    )
-                }
+                Details(label, text) => div().child(self.disclosure(
+                    &key,
+                    label,
+                    None,
+                    None,
+                    cx,
+                    Some(|_: &mut Context<Self>| code("", &text, "")),
+                )),
                 Group(label, parts) => stack()
                     .child(caption(label))
                     .child(self.activity_parts(parts, &key, cx)),

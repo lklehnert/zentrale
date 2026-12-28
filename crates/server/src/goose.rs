@@ -277,9 +277,8 @@ pub struct Invocation {
 /// Offline container readiness check. Exercise both directions of the
 /// Goose bridge without opening the installation database or a provider.
 pub async fn check() -> Result<()> {
-    use zentrale_worker::goose::TOOL_LIMIT;
     let mut agent = Agent::start(&tools::declarations(true)).await?;
-    for index in 0..TOOL_LIMIT {
+    for index in 0..12 {
         let arguments = json!({"texts":[format!("sample-{index}")],"network":true}).to_string();
         let invocation = agent.dispatch("humanize_text", &arguments).await?;
         agent.resume(invocation).await?;

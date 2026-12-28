@@ -1,7 +1,7 @@
 //! Provider-neutral file share tools. The server selects the connector and
 //! resolves the chat owner's identity for each operation.
 use super::{Activity, Attachment};
-use crate::{App, Error, Network, Result, config, domainshare, text};
+use crate::{App, Error, Network, Result, config, domainshare};
 use domainshare::client::{EXCERPT, TEXT_FILE_LIMIT};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -120,34 +120,37 @@ impl Call {
         agent: Option<&str>,
         network: Network,
     ) -> (Value, Activity) {
-        let id = self.args.share_id.as_str();
-        let path = self.args.path.as_str();
         let result = match agent {
             Some(agent) => self.run(app, agent, network).await,
             None => Err(DENIED.into()),
         };
-        let log = if id.is_empty() {
-            json!({})
-        } else {
-            json!({"shareId":id})
-        };
+        let arguments = self.activity_arguments();
         match result {
             Ok((output, file)) => {
-                let summary = if self.kind == DOWNLOAD {
-                    json!({"name":self.kind,"arguments":json!({"shareId":id,"name":text(&output,"name")}).to_string(),
-                        "content":"delivered","success":true,"network":true})
-                } else {
-                    json!({"name":self.kind,"arguments":log.to_string(),"content":"completed","success":true,"network":self.kind!=LIST})
+                let content = match self.kind {
+                    LIST => count(&output["shares"]),
+                    DIRECTORY => count(&output["entries"]),
+                    SEARCH => count(&output["items"]),
+                    DOWNLOAD => json!("delivered"),
+                    _ => json!("completed"),
                 };
+                let summary = json!({"name":self.kind,"arguments":arguments.to_string(),
+                    "content":content,"success":true,"network":self.kind!=LIST});
                 (output, Activity { summary, file })
             }
-            Err(error) => {
-                let mut log = log;
-                if self.kind == DOWNLOAD {
-                    log["name"] = json!(path.rsplit('/').next().unwrap_or_default());
-                }
-                Activity::failed(self.kind, log, error.message())
+            Err(error) => Activity::failed(self.kind, arguments, error.message()),
+        }
+    }
+
+    fn activity_arguments(&self) -> Value {
+        let args = &self.args;
+        match self.kind {
+            SEARCH => json!({"shareId":args.share_id,"query":args.query.trim()}),
+            DIRECTORY | READ => json!({"shareId":args.share_id,"path":args.path}),
+            DOWNLOAD => {
+                json!({"shareId":args.share_id,"name":args.path.rsplit('/').next().unwrap_or_default()})
             }
+            _ => json!({}),
         }
     }
 
@@ -231,6 +234,12 @@ impl Call {
     }
 }
 
+fn count(items: &Value) -> Value {
+    items
+        .as_array()
+        .map_or_else(|| json!("completed"), |items| json!({"count":items.len()}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +276,28 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn activity_keeps_only_the_displayed_share_arguments() {
+        let search = Call::parse(
+            SEARCH,
+            r#"{"shareId":"share","query":"  älterer Auftrag  ","cursor":"internal-marker"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            search.activity_arguments(),
+            json!({"shareId":"share","query":"älterer Auftrag"})
+        );
+        let read = Call::parse(
+            READ,
+            r#"{"shareId":"share","path":"planung/auftrag.pdf","offset":12}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read.activity_arguments(),
+            json!({"shareId":"share","path":"planung/auftrag.pdf"})
+        );
+        assert_eq!(count(&json!([])), json!({"count":0}));
     }
 }

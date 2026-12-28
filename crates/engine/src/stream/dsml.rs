@@ -13,19 +13,15 @@ pub fn visible_preview(text: &str) -> &str {
 
 /// Some compatible endpoints return the model's DSL in the text channel.
 /// Extract complete top-level batches outside Markdown examples.
-pub fn raw_calls(mut text: &str, limit: usize) -> Option<Vec<(String, String)>> {
+pub fn raw_calls(mut text: &str) -> Option<Vec<(String, String)>> {
     let mut calls = Vec::new();
     while let Some(index) = raw_start(text, false) {
-        text = raw_batch(&text[index..], &mut calls, limit)?;
+        text = raw_batch(&text[index..], &mut calls)?;
     }
     (!calls.is_empty()).then_some(calls)
 }
 
-fn raw_batch<'a>(
-    mut input: &'a str,
-    calls: &mut Vec<(String, String)>,
-    limit: usize,
-) -> Option<&'a str> {
+fn raw_batch<'a>(mut input: &'a str, calls: &mut Vec<(String, String)>) -> Option<&'a str> {
     let (root, rest) = raw_tag(input, false)?;
     if !matches!(root, "calls" | "function_calls" | "tool_calls") {
         return None;
@@ -35,9 +31,6 @@ fn raw_batch<'a>(
     loop {
         if let Some((tag, tail)) = raw_tag(input, true) {
             return (tag == root && calls.len() > before).then_some(tail);
-        }
-        if calls.len() >= limit {
-            return None;
         }
         let (tag, rest) = raw_tag(input, false)?;
         let (name, tail) = raw_name(tag.strip_prefix("invoke ")?)?;
@@ -171,15 +164,14 @@ mod tests {
             "</\u{ff5c}DSML\u{ff5c} calls>"
         );
         let response = format!("Ich erstelle eine Datei.\n{batch}\nWeiterer Text.\n{batch}");
-        let calls = raw_calls(&response, 2).unwrap();
+        let calls = raw_calls(&response).unwrap();
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].0, "run_shell");
         assert_eq!(
             calls[0].1,
             json!({"command": "printf 'a&b' > test.txt"}).to_string()
         );
-        assert!(raw_calls(&response, 1).is_none());
-        assert!(raw_calls(&format!("{batch}\n{RAW_TOOL_PREFIX} calls>"), 5).is_none());
+        assert!(raw_calls(&format!("{batch}\n{RAW_TOOL_PREFIX} calls>")).is_none());
         assert!(!raw_tool_text(&format!("```xml\n{batch}\n```")));
         assert!(!raw_tool_text(&format!("Beispiel: `{batch}`")));
         assert!(!raw_tool_text(

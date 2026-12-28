@@ -48,7 +48,7 @@ pub fn declare_search(list: &mut Value) {
 
 pub fn declare_shell(list: &mut Value, sources: &[String]) {
     let mut description =
-        "Run a POSIX command in the chat VM, started on demand. Install Python packages with uv pip install and Fedora packages with dnf install. Use web_search for general web research when available.".to_owned();
+        "Run a POSIX command in the chat VM, started on demand. Install Python packages with uv pip install and Fedora packages with dnf install. Use web_search for general web research when available. For long tasks, record progress, key results, and remaining steps in a workspace file so you can resume when older tool results leave the model context.".to_owned();
     if !sources.is_empty() {
         description
             .push_str(" The user selected these Git sources. Clone them yourself when needed: ");

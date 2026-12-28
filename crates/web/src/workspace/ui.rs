@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
-    Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, MessageSquare, Pin,
+    Plus, Lock, Search, Settings, X, Ellipsis, PanelLeft, ArrowUp, CornerUpRight, MessageSquare, Pin,
     Pencil, GitFork, ShieldAlert, Paperclip, User, ChartColumn, Layers, Server, Key,
     BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
     Folder, FileText, Copy, Check, Close, ChevronDown, File, FileArchive, FileBraces, FileCode,
@@ -397,25 +397,30 @@ impl Workspace {
             .when(!narrow && show_network, |d| {
                 d.child(self.network_switch(cx))
             });
+        let mut show_actions = !home;
         if let Some(p) = private {
             if p.session.busy {
-                row = row.child(header_action(narrow, Glyph::Square, cx, Self::stop_private));
+                row = row.child(icon_button(Glyph::Square, cx, Self::stop_private));
+                show_actions = false;
             }
-            row = row.child(self.header_menu(cx));
-        } else if !home {
-            if let Some(a) = agent.filter(|_| writable) {
-                let action = match a.status.as_str() {
-                    "running" | "waiting" => Some((Glyph::Square, STOP)),
-                    "stopped" | "error" | "interrupted" => Some((Glyph::Play, RESUME)),
-                    _ => None,
-                };
-                if let Some((glyph, query)) = action {
-                    let args = json!({"agentId":a.id});
-                    row = row.child(header_action(narrow, glyph, cx, move |w| {
-                        w.request(query, args.clone())
+        } else if let Some(a) = agent.filter(|_| !home && writable) {
+            let args = json!({"agentId":a.id});
+            match a.status.as_str() {
+                "running" | "waiting" => {
+                    row = row.child(icon_button(Glyph::Square, cx, move |w| {
+                        w.request(STOP, args.clone())
+                    }));
+                    show_actions = false;
+                }
+                "stopped" | "error" | "interrupted" => {
+                    row = row.child(header_action(narrow, Glyph::Play, cx, move |w| {
+                        w.request(RESUME, args.clone())
                     }));
                 }
+                _ => {}
             }
+        }
+        if show_actions {
             row = row.child(self.header_menu(cx));
         }
         div()

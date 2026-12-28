@@ -7,7 +7,6 @@ pub use outcome::{receipt_success, summary_success};
 mod request;
 mod result;
 mod tools;
-pub use tools::summary as tool_summary;
 
 use Part::*;
 use serde::Serialize;
@@ -97,6 +96,9 @@ fn diagnostic(key: &str) -> bool {
             | "parentId"
             | "approverId"
             | "providerId"
+            | "shareId"
+            | "cursor"
+            | "nextCursor"
             | "machineId"
             | "jobId"
             | "keyId"
@@ -353,5 +355,38 @@ mod tests {
             let parts = VIEW.entry("exec_command", &json!({"arguments":{key:"pwd"}}), "");
             assert!(matches!(parts.as_slice(), [Code{text,..}] if text=="pwd"));
         }
+    }
+
+    #[test]
+    fn chat_details_show_the_query_result_and_only_meaningful_shell_information() {
+        let view = View::default();
+        let search =
+            json!({"arguments":{"query":"Auftrag Köln","shareId":"internal"},"network":true});
+        assert!(
+            matches!(view.entry("web_search", &search, r#"{"count":0,"provider":"parallel"}"#).as_slice(),
+            [Text(query), Note(result)] if query == "Auftrag Köln" && result == "0 Treffer, Parallel")
+        );
+        assert!(
+            matches!(view.entry("share_search", &search, r#"{"count":1}"#).as_slice(),
+            [Text(query), Note(result)] if query == "Auftrag Köln" && result == "1 Treffer")
+        );
+        let shell = json!({"arguments":{"command":"exit 1"}});
+        assert!(matches!(
+            view.entry("run_shell", &shell, r#"{"exitCode":0,"truncated":false}"#)
+                .as_slice(),
+            [Code { .. }]
+        ));
+        assert!(
+            matches!(view.entry("run_shell", &shell, r#"{"exitCode":1,"truncated":true}"#).as_slice(),
+            [Code { .. }, Note(exit), Note(truncated)] if exit == "Exit-Code 1" && truncated == "Ausgabe gekürzt")
+        );
+        assert!(
+            view.entry(
+                "share_directory",
+                &json!({"arguments":{"shareId":"internal"},"network":true}),
+                "completed"
+            )
+            .is_empty()
+        );
     }
 }

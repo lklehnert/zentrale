@@ -308,10 +308,12 @@ impl Workspace {
                     "side-composer",
                     "side-draft",
                     width - 34.,
+                    SURFACE,
                     composer::toolbar("side-toolbar")
                         .content(div().flex_1())
                         .content(composer::send(
                             tr("Fragen"),
+                            Glyph::ArrowUp,
                             state.ready
                                 && !state.closed
                                 && !state.busy
