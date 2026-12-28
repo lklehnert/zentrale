@@ -220,8 +220,11 @@ pub async fn pair(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Re
         if !client_id(&import.client_id) || !import.tokens.valid(true) {
             return Err(FAILED.into());
         }
-        let jwks = get_json(JWKS, None, 1024 * 1024).await?;
-        let subject = identity(&import, &ticket.nonce, jwks)?;
+        let jwks = get_json(JWKS, None, 1024 * 1024)
+            .await
+            .map_err(|_| "Zentrale konnte die OpenAI-Signaturschlüssel nicht laden.")?;
+        let subject = identity(&import, &ticket.nonce, jwks)
+            .map_err(|_| "Zentrale konnte die ChatGPT-Anmeldung nicht verifizieren.")?;
         if previous
             .as_ref()
             .is_some_and(|s| s.client_id != import.client_id || s.subject != subject)
@@ -305,7 +308,9 @@ async fn request_json<T: serde::de::DeserializeOwned>(
     form: Option<&str>,
     limit: u64,
 ) -> Result<T> {
+    // curl 7.88 rejects both failure modes together. The shared command sets --fail.
     cmd.args([
+        "--no-fail",
         "--fail-with-body",
         "--max-time",
         "25",
@@ -357,15 +362,17 @@ async fn request_json<T: serde::de::DeserializeOwned>(
 }
 
 pub async fn catalog(access: &str) -> Result<Value> {
+    const UNAVAILABLE: &str = "Die Modelle für dieses ChatGPT-Konto konnten nicht geladen werden.";
     let raw = get_json(
         "https://api.openai.com/v1/models",
         Some(access),
         8 * 1024 * 1024,
     )
-    .await?;
+    .await
+    .map_err(|_| UNAVAILABLE)?;
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for row in raw["models"].as_array().ok_or(FAILED)? {
+    for row in raw["models"].as_array().ok_or(UNAVAILABLE)? {
         let id = text(row, "slug");
         let name = text(row, "display_name");
         if row["visibility"] != "list" || !safe(id, 256) || name.len() > 1024 || !seen.insert(id) {
@@ -377,7 +384,7 @@ pub async fn catalog(access: &str) -> Result<Value> {
         rows.push(json!({"id":id,"name":if name.is_empty(){id}else{name},"reasoningLevels":levels,"discovered":true}));
     }
     if rows.is_empty() || rows.len() > 1000 {
-        return Err(FAILED.into());
+        return Err(UNAVAILABLE.into());
     }
     Ok(rows.into())
 }
@@ -454,6 +461,51 @@ async fn refresh(app: App, endpoint: Arc<endpoint::Endpoint>, network: Network) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    #[tokio::test]
+    async fn curl_reads_success_and_keeps_oauth_error_bodies() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for (status, body) in [
+                ("200 OK", r#"{"keys":[]}"#),
+                ("400 Bad Request", r#"{"error":"invalid_grant"}"#),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = BufReader::new(&mut socket);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if request.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                socket
+                    .write_all(
+                        format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                            .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        let mut keys = endpoint::curl(None).unwrap();
+        keys.arg(&url);
+        assert_eq!(
+            request_json::<Value>(&mut keys, None, 1024).await.unwrap(),
+            json!({"keys":[]})
+        );
+        let mut refresh = endpoint::curl(None).unwrap();
+        refresh.arg(&url);
+        assert!(matches!(
+            request_json::<Value>(&mut refresh, Some(""), 1024).await,
+            Err(Error::ActionRequired(REAUTH))
+        ));
+        server.await.unwrap();
+    }
 
     #[test]
     fn a_chatgpt_connection_has_one_encrypted_session_and_keeps_its_scope() {

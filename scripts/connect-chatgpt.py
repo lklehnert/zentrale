@@ -10,11 +10,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 import uuid
 import webbrowser
 
@@ -30,15 +31,28 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def post(url, data, content_type, bearer=None):
+def post(url, data, content_type, bearer=None, *, tls=None):
     headers = {"Content-Type": content_type, "Accept": "application/json"}
     if bearer:
         headers["Authorization"] = f"Bearer {bearer}"
     try:
-        with build_opener(NoRedirect()).open(Request(url, data=data, headers=headers), timeout=30) as reply:
+        opener = build_opener(NoRedirect(), HTTPSHandler(context=tls))
+        with opener.open(Request(url, data=data, headers=headers), timeout=30) as reply:
             body = reply.read(65_537)
     except HTTPError as error:
-        raise ValueError(f"{urlsplit(url).hostname} hat die Anfrage abgelehnt (HTTP {error.code}).") from None
+        detail = ""
+        if bearer and error.headers.get_content_type() == "application/json":
+            try:
+                body = json.loads(error.read(4096))
+                message = body.get("message") if isinstance(body, dict) else None
+                if isinstance(message, str) and len(message) <= 256 and message.isprintable():
+                    detail = f" {message}"
+            except (OSError, ValueError):
+                pass
+        error.close()
+        raise ValueError(
+            f"{urlsplit(url).hostname} hat die Anfrage abgelehnt (HTTP {error.code}).{detail}"
+        ) from None
     except (URLError, TimeoutError, OSError):
         raise ValueError(f"{urlsplit(url).hostname} ist nicht erreichbar oder das TLS-Zertifikat ist ungültig.") from None
     if len(body) > 65_536:
@@ -179,18 +193,20 @@ def authorize(nonce, previous_client, ttl):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", help="URL der Zentrale-Instanz")
+    parser.add_argument("--ca-file", type=Path, help="PEM-Datei der CA für die Zentrale-Instanz")
     args = parser.parse_args()
     base = origin(args.url or input("Zentrale-URL: "))
+    tls = ssl.create_default_context(cafile=args.ca_file) if args.ca_file else None
     otp = re.sub(r"[ -]", "", getpass.getpass("Einmalcode aus Zentrale: ")).lower()
     if not re.fullmatch(r"[a-f0-9]{32}", otp):
         raise ValueError("Der Zentrale-Einmalcode besteht aus 32 Hex-Zeichen.")
-    pairing = post(base + PAIR, b'{"action":"prepare"}', "application/json", otp)
+    pairing = post(base + PAIR, b'{"action":"prepare"}', "application/json", otp, tls=tls)
     nonce = pairing.get("nonce")
     ttl = pairing.get("expiresIn")
     if not isinstance(nonce, str) or not isinstance(ttl, int) or ttl < 1:
         raise ValueError("Die Zentrale-Anmeldung ist abgelaufen.")
     bundle = authorize(nonce, pairing.get("clientId"), ttl)
-    reply = post(base + PAIR, json.dumps({"action": "import", "credentials": bundle}).encode(), "application/json", otp)
+    reply = post(base + PAIR, json.dumps({"action": "import", "credentials": bundle}).encode(), "application/json", otp, tls=tls)
     if reply.get("connected") is not True:
         raise ValueError("Zentrale konnte die Verbindung nicht speichern.")
     print("ChatGPT verbunden. Öffne in Zentrale die Anbietereinstellungen.")

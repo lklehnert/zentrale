@@ -61,6 +61,9 @@ select **Connect ChatGPT**. On the computer where you use your browser, run:
 python3 scripts/connect-chatgpt.py
 ```
 
+For an instance with an internal certificate authority, pass its PEM file
+with `--ca-file /path/to/ca.pem`.
+
 Enter the instance URL and the one-time code from Zentrale. Approve access
 to your ChatGPT plan in the browser. The script runs the local callback and
 transfers the session over HTTPS. The code expires after ten minutes and
