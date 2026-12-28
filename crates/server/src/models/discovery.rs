@@ -52,13 +52,30 @@ pub async fn refresh(app: &App, headers: HeaderMap, req: Request) -> Result<Valu
             .config
             .provider(provider, Some(text(&user, "id")))?
     };
-    let raw = fetch(&endpoint).await?;
+    let plan = if endpoint.chatgpt() {
+        let access = chatgpt::access(app, &endpoint, Network::Direct).await?;
+        Some(chatgpt::catalog(&access).await?)
+    } else {
+        None
+    };
+    let raw = if plan.is_none() {
+        fetch(&endpoint).await?
+    } else {
+        String::new()
+    };
     let app = app.clone();
     blocking(move || {
         let kind = endpoint.kind();
-        let page = zentrale_engine::catalog::page(kind, "api", &endpoint.provider, &raw, false)
-            .ok_or(FAILED)?;
-        let mut page: Value = serde_json::from_str(&page).map_err(|_| FAILED)?;
+        let mut page = if let Some(mut rows) = plan {
+            for row in rows.as_array_mut().ok_or(FAILED)? {
+                row["providerId"] = json!(endpoint.provider);
+            }
+            json!({"models":rows})
+        } else {
+            let page = zentrale_engine::catalog::page(kind, "api", &endpoint.provider, &raw, false)
+                .ok_or(FAILED)?;
+            serde_json::from_str(&page).map_err(|_| FAILED)?
+        };
         let list = page["models"]
             .as_array_mut()
             .filter(|l| (1..=10000).contains(&l.len()))

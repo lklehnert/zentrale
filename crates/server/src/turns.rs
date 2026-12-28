@@ -964,7 +964,11 @@ async fn model_step<F: Future<Output = Result<bool>>>(
             let mut store = app.store()?;
             let budget = &app.turns.budget;
             let price = budget.rates(&store.db, &endpoint.provider, &model)?;
-            let credential = endpoint::personal::key(&mut store, &endpoint, &owner)?;
+            let credential = if endpoint.chatgpt() {
+                None
+            } else {
+                endpoint::personal::key(&mut store, &endpoint, &owner)?
+            };
             Ok((
                 price,
                 budget.hold(&store.db, &owner, price, size)?,
@@ -992,13 +996,18 @@ async fn model_step<F: Future<Output = Result<bool>>>(
         if request.network == Network::Vpn && !vpn::available(request.private).await {
             return Err("Die VPN-Verbindung ist derzeit nicht verfügbar.".into());
         }
+        let access = if request.endpoint.chatgpt() {
+            Some(crate::chatgpt::access(app, &request.endpoint, request.network).await?)
+        } else {
+            None
+        };
         let attempt_started = tokio::time::Instant::now();
         let wire = inference::call(
             &runner.routes,
             inference::Request {
                 endpoint: &request.endpoint,
                 body: &request.body,
-                key: personal.as_ref().map(|s| s.as_str()),
+                key: access.as_ref().or(personal.as_ref()).map(|s| s.as_str()),
                 network: request.network,
                 private: request.private,
             },
@@ -1023,7 +1032,12 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                     attempt_started.elapsed().as_millis()
                 );
             }
-            Error::from(failure.message())
+            match failure {
+                inference::Failure::PlanUnavailable | inference::Failure::PlanSignIn => {
+                    Error::ActionRequired(failure.message())
+                }
+                _ => Error::from(failure.message()),
+            }
         })?;
         finish(request, purpose, &wire.result, wire.functions).map_err(|failure| {
             if !request.private {

@@ -84,6 +84,9 @@ pub fn curl_headers(headers: &[(&str, &str)]) -> std::io::Result<tokio::process:
 
 impl Endpoint {
     pub fn request(&self, personal: Option<&str>) -> std::io::Result<tokio::process::Command> {
+        if self.chatgpt() && personal.is_none() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
         let key = personal.unwrap_or(&self.key);
         if key.is_empty() {
             return curl(None);
@@ -108,6 +111,9 @@ impl Endpoint {
                 .strip_suffix("/chat/completions")
                 .unwrap_or_default(),
         )
+    }
+    pub fn chatgpt(&self) -> bool {
+        self.url == chatgpt::RESPONSES
     }
     pub fn verified(&self, model: &str) -> Option<&'static str> {
         provider::verified(self.kind(), model)
@@ -134,6 +140,11 @@ impl Endpoint {
         let Ok(uri) = self.url.parse::<Uri>() else {
             return false;
         };
+        let credential_matches = if self.chatgpt() {
+            self.key.is_empty() && !self.model.is_empty()
+        } else {
+            self.owner.is_none() || self.official() && !self.key.is_empty()
+        };
         self.name.len() <= 100
             && !self.name.chars().any(char::is_control)
             && self.url.len() <= 2048
@@ -143,9 +154,8 @@ impl Endpoint {
                 .is_some_and(|a| !a.as_str().contains(['@', '%']) && !a.host().is_empty())
             && uri.query().is_none()
             && (self.kind() != "openai" || !uri.host().is_some_and(provider::confidential))
-            && self.owner.as_deref().is_none_or(|owner| {
-                config::valid_id(owner) && self.official() && !self.key.is_empty()
-            })
+            && self.owner.as_deref().is_none_or(config::valid_id)
+            && credential_matches
             && (uri.scheme_str() == Some("https")
                 || uri.scheme_str() == Some("http")
                     && uri.host().is_some_and(|h| LOOPBACK.contains(&h)))
@@ -186,7 +196,7 @@ impl ConnectionConfig {
             },
         };
         let locked = !endpoint.url.is_empty();
-        if !endpoint.valid() || (locked && endpoint.model.is_empty()) {
+        if !endpoint.valid() || (locked && (endpoint.model.is_empty() || endpoint.chatgpt())) {
             return Err("invalid model endpoint, model or key".into());
         }
         if !locked && let Some(data) = store.read(NAME)? {
@@ -292,12 +302,84 @@ impl ConnectionConfig {
             .get(&endpoint.provider)
             .is_some_and(|current| Arc::ptr_eq(endpoint, current))
     }
+    pub fn chatgpt(&self, owner: Option<&str>) -> Result<Option<Arc<Endpoint>>> {
+        if self.locked && owner.is_none() {
+            return Err(INVALID.into());
+        }
+        Ok(self
+            .endpoints
+            .lock()
+            .map_err(|_| Error::Internal)?
+            .values()
+            .find(|e| e.owner.as_deref() == owner && e.chatgpt())
+            .cloned())
+    }
+
+    pub fn connect_chatgpt(
+        &self,
+        store: &mut Store,
+        owner: Option<&str>,
+        previous: Option<&Arc<Endpoint>>,
+        credentials: &[u8],
+        catalog: &Value,
+    ) -> Result<Arc<Endpoint>> {
+        let current = self.chatgpt(owner)?;
+        if match (&current, previous) {
+            (None, None) => false,
+            (Some(current), Some(previous)) => !Arc::ptr_eq(current, previous),
+            _ => true,
+        } {
+            return Err("Die Verbindung hat sich geändert. Starte die Anmeldung erneut.".into());
+        }
+        // All callers already hold the store lock, including the generic editor.
+        let mut endpoints = self.endpoints.lock().map_err(|_| Error::Internal)?;
+        if current.is_none()
+            && endpoints
+                .values()
+                .filter(|e| e.owner.as_deref() == owner)
+                .count()
+                >= 64
+        {
+            return Err(INVALID.into());
+        }
+        let next = Arc::new(Endpoint {
+            provider: match &current {
+                Some(e) => e.provider.clone(),
+                None => format!("native-{}", id()?),
+            },
+            owner: owner.map(str::to_owned),
+            name: "ChatGPT".into(),
+            url: chatgpt::RESPONSES.into(),
+            model: text(&catalog[0], "id").into(),
+            models: vec![],
+            key: String::new(),
+        });
+        if !next.valid() {
+            return Err(INVALID.into());
+        }
+        let mut catalog = catalog.clone();
+        for model in catalog.as_array_mut().ok_or(INVALID)? {
+            model["providerId"] = json!(next.provider);
+        }
+        let name = chatgpt::credential(&next);
+        let cipher = store
+            .seal_credential(&name, credentials)
+            .map_err(|_| Error::Internal)?;
+        let serialized = serde_json::to_vec(next.as_ref()).map_err(|_| Error::Internal)?;
+        store.with_credential(&format!("{EXTRA}{}", next.provider), Some(&serialized), |db| {
+            db.execute("INSERT INTO credential_records VALUES (?,?) ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext", params![name,cipher])?;
+            models::install(db, &next, "")?;
+            models::publish_catalog(db, &next, Some(&catalog))
+        }).map_err(|_| Error::Internal)?;
+        endpoints.insert(next.provider.clone(), next.clone());
+        Ok(next)
+    }
     pub fn display(&self, owner: Option<&str>) -> Value {
         let all = self.endpoints.lock().unwrap();
         let locked = self.locked && owner.is_none();
         let show = |e: &Endpoint| {
             json!({"providerId":e.provider,"locked":locked,"url":if locked{""}else{&e.url},"model":e.model,"models":e.models,
-            "kind":e.kind(),"official":e.official(),"personal":e.owner.is_some(),"hasKey":!e.key.is_empty(),"destination":e.destination(),"name":e.provider_name(),"label":e.name})
+            "kind":e.kind(),"official":e.official(),"personal":e.owner.is_some(),"hasKey":!e.key.is_empty(),"chatgpt":e.chatgpt(),"destination":e.destination(),"name":e.provider_name(),"label":e.name})
         };
         let mut root = if owner.is_none() {
             show(&all[PRIMARY])
@@ -342,6 +424,9 @@ impl ConnectionConfig {
         };
         if !create && args["destination"] != current.destination() {
             return Err("Die Verbindung hat sich geändert. Bitte erneut öffnen.".into());
+        }
+        if current.chatgpt() && args["disconnect"] != true {
+            return Err("Verbinde ChatGPT über die Anbieter-Anmeldung erneut.".into());
         }
         let mut next = Endpoint::default();
         next.provider = provider.clone();
@@ -421,6 +506,12 @@ impl ConnectionConfig {
                 (!next.url.is_empty()).then_some(bytes.as_slice()),
                 |tx| {
                     if next.url.is_empty() {
+                        if current.chatgpt() {
+                            tx.execute(
+                                "DELETE FROM credential_records WHERE name=?",
+                                [chatgpt::credential(current)],
+                            )?;
+                        }
                         tx.execute(
                             "DELETE FROM credential_records WHERE name GLOB ?",
                             [format!("native/personal/{provider}/*")],

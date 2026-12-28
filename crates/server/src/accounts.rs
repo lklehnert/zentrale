@@ -327,12 +327,17 @@ impl Service {
         let Some(user) = session::subject(&self.key, token, now()) else {
             return Ok(None);
         };
+        self.account_receipt(db, &digest(token), &user)
+    }
+
+    pub fn account_receipt(
+        &self,
+        db: &Connection,
+        receipt: &str,
+        user: &str,
+    ) -> Result<Option<Value>> {
         Ok(db
-            .query_row(
-                sql::SESSION,
-                [digest(token), self.issuer().to_string(), user],
-                public,
-            )
+            .query_row(sql::SESSION, [receipt, self.issuer(), user], public)
             .optional()?)
     }
     pub fn authenticate(&self, ip: IpAddr, token: &str, req: Request) -> Result<Response> {

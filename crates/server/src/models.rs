@@ -45,7 +45,7 @@ pub fn install(
         return Err("unbound imported models use the reserved provider ID".into());
     }
     if !runner.url.is_empty() {
-        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"authMode":"api",
+        let provider = json!({"id":provider_id,"name":runner.provider_name(),"kind":runner.kind(),"authMode":if runner.chatgpt() {"chatgpt"} else {"api"},
             "defaultModel":runner.model,"nativeEndpoint":runner.destination(),"ownerId":runner.owner});
         tx.execute(
             "INSERT INTO model_catalog(kind,id,data) VALUES('provider',?,?)
@@ -66,7 +66,7 @@ pub fn install(
 
 /// Manually configured models stay available even when a provider omits
 /// them from discovery. Only a successful refresh replaces the remote list.
-fn publish_catalog(
+pub(super) fn publish_catalog(
     db: &Connection,
     e: &endpoint::Endpoint,
     discovered: Option<&Value>,
@@ -75,15 +75,17 @@ fn publish_catalog(
     if let Some(page) = discovered {
         db.execute(sql::PUBLISH, params![e.provider, page])?;
     }
-    let models: Vec<_> = e
-        .model_ids()
-        .map(|id| json!({"id":id,"providerId":e.provider,"name":id,"reasoningLevels":levels(id)}))
-        .collect();
-    db.execute(
-        "INSERT OR IGNORE INTO discovered_models(provider_id,model_id,data)
+    if !e.chatgpt() {
+        let models: Vec<_> = e
+            .model_ids()
+            .map(|id| json!({"id":id,"providerId":e.provider,"name":id,"reasoningLevels":levels(id)}))
+            .collect();
+        db.execute(
+            "INSERT OR IGNORE INTO discovered_models(provider_id,model_id,data)
         SELECT ?1,value->>'id',value FROM json_each(?2)",
-        params![e.provider, json!(models)],
-    )?;
+            params![e.provider, json!(models)],
+        )?;
+    }
     db.execute(sql::READY, [&e.provider])?;
     Ok(())
 }

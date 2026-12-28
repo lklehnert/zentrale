@@ -52,6 +52,23 @@ tool exchange verifies a Humanizer rewrite, download during a stalled
 follow-up, access after cancellation and restart, undeclared tool rejection
 and an 11 MiB upload. No paid model or external test credentials are necessary.
 
+## Sign in with ChatGPT
+
+Open **My providers** or, as an administrator, **Global providers** and
+select **Connect ChatGPT**. On the computer where you use your browser, run:
+
+```sh
+python3 scripts/connect-chatgpt.py
+```
+
+Enter the instance URL and the one-time code from Zentrale. Approve access
+to your ChatGPT plan in the browser. The script runs the local callback and
+transfers the session over HTTPS. The code expires after ten minutes and
+determines which Zentrale account or global scope receives the connection.
+Zentrale stores the session encrypted and renews it for Goose. Personal
+models appear in the model picker. Release models from a global connection
+in the model access settings.
+
 ## Offline import
 
 Stop writes to the source before taking a copy. Bring the database, WAL,

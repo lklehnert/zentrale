@@ -2,6 +2,7 @@
 mod accounts;
 mod budget;
 mod chat;
+mod chatgpt;
 mod container;
 mod domainshare;
 mod endpoint;
@@ -167,6 +168,7 @@ struct Service {
     auth: accounts::Limiter,
     oidc: Option<oidc::Provider>,
     provider_logins: provider_login::Logins,
+    chatgpt: chatgpt::Connections,
     root: PathBuf,
     origins: Origins,
     changed: watch::Sender<()>,
@@ -266,6 +268,9 @@ async fn api(
     }
     if req.query == "beginProviderLogin" {
         return provider_login::begin(&app, &headers, &req.variables);
+    }
+    if req.query == "beginChatGptLogin" {
+        return chatgpt::begin(&app, &headers, &req.variables);
     }
     if req.query == "finishProviderLogin" {
         return Ok(
@@ -731,6 +736,7 @@ async fn serve() -> database::Result<()> {
         auth: Default::default(),
         oidc,
         provider_logins: Default::default(),
+        chatgpt: Default::default(),
         root,
         origins,
         changed: watch::channel(()).0,
@@ -746,6 +752,7 @@ async fn serve() -> database::Result<()> {
         .route(oidc::CALLBACK, get(oidc::callback))
         .route(provider_login::CALLBACK, get(provider_login::callback))
         .route(provider_login::RETURN, get(provider_login::returned))
+        .route(chatgpt::PAIR, post(chatgpt::pair))
         .route(
             "/terminal/chat/{id}",
             get(vm_terminal::connect).post(vm_terminal::diagnose),

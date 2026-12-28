@@ -18,13 +18,16 @@ pub(super) fn personal() {
         let sources = rows(&data, "personalProviders");
         let connections = &data["connections"];
         let mut form = Form::new(tr("Meine Anbieter"), tr("Schließen"), "", json!({}));
+        let own = rows(connections, "additional");
         if connections["locked"] != true {
             form = form.secondary(tr("Anbieter hinzufügen"), || {
                 connect(&json!({"create":true,"personal":true}));
             });
+            if !own.iter().any(|entry| entry["chatgpt"] == true) {
+                form = form.secondary(tr("ChatGPT verbinden"), || pair_chatgpt(true));
+            }
         }
         let root = form.preview("div");
-        let own = rows(connections, "additional");
         if !own.is_empty() {
             append(&root, "h3", tr("Eigene Verbindungen"));
             for item in own {
@@ -101,6 +104,12 @@ pub(super) fn server() {
         let actions = append(&root, "div", "");
         actions.set_class_name("actions");
         menu::button(&actions, tr("Anbieter hinzufügen"), move || connect(&new));
+        if !rows(config, "additional")
+            .iter()
+            .any(|entry| entry["chatgpt"] == true)
+        {
+            menu::button(&actions, tr("ChatGPT verbinden"), || pair_chatgpt(false));
+        }
         menu::button(&actions, tr("Modellfreigaben"), || {
             models::releases::open(false)
         });
@@ -108,11 +117,52 @@ pub(super) fn server() {
 }
 
 fn edit(config: &Value) {
-    if config["official"] == true {
+    if config["chatgpt"] == true {
+        let personal = config["personal"] == true;
+        let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
+        let args = json!({"providerId":config["providerId"],"destination":config["destination"],"personal":personal,"disconnect":true});
+        Form::new("ChatGPT", tr("Schließen"), "", json!({}))
+            .secondary(tr("Erneut anmelden"), move || pair_chatgpt(personal))
+            .secondary(tr("Modellkatalog"), move || models::browse(&source))
+            .secondary(tr("Verbindung trennen"), move || {
+                Form::new(
+                    tr("ChatGPT-Verbindung trennen?"),
+                    tr("Trennen"),
+                    "saveModelServer",
+                    args.clone(),
+                )
+                .show(move |_| if personal { self::personal() } else { server() });
+            })
+            .save();
+    } else if config["official"] == true {
         connect(config)
     } else {
         edit_server(config)
     }
+}
+
+fn pair_chatgpt(personal: bool) {
+    forms::close();
+    load(
+        "beginChatGptLogin",
+        json!({"personal":personal}),
+        move |data| {
+            let code = text(&data["beginChatGptLogin"], "code");
+            let mut form = Form::new(tr("ChatGPT verbinden"), tr("Schließen"), "", json!({}))
+            .note(if personal { tr("Persönliche Verbindung") } else { tr("Globale Verbindung") })
+            .note(tr("Führe das Skript auf deinem eigenen Rechner aus. Gib die Zentrale-Adresse und den Einmalcode ein. Melde dich anschließend im Browser bei ChatGPT an."))
+            .note("python3 scripts/connect-chatgpt.py")
+            .note(tr("Der Einmalcode ist zehn Minuten gültig."))
+            .field("code", tr("Einmalcode"), "text", code);
+            let input = form.control::<web_sys::HtmlInputElement>("code");
+            input.set_read_only(true);
+            form = form.secondary(tr("Fertig"), move || {
+                forms::close();
+                if personal { self::personal() } else { server() }
+            });
+            form.save();
+        },
+    );
 }
 
 fn connect(config: &Value) {

@@ -34,6 +34,9 @@ pub fn list(config: &ConnectionConfig, store: &mut Store, owner: &str) -> Result
     let mut list = Vec::new();
     for provider in models::providers(&store.db, None)? {
         let endpoint = config.provider(text(&provider, "id"), None)?;
+        if endpoint.chatgpt() {
+            continue;
+        }
         let saved = store.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM credential_records WHERE name=?)",
             [name(&endpoint.provider, owner)],
@@ -67,7 +70,7 @@ pub fn save(
 ) -> Result<Value> {
     let endpoint = config.provider(text(args, "providerId"), None)?;
     let destination = endpoint.destination();
-    if args["destination"] != destination {
+    if endpoint.chatgpt() || args["destination"] != destination {
         return Err(INVALID.into());
     }
     let secret = text(args, "key").trim();

@@ -10,6 +10,8 @@ use zentrale_engine::{
 };
 use zeroize::Zeroizing;
 
+mod responses;
+
 pub(super) const RESPONSE_IDLE_LIMIT: Duration = Duration::from_secs(90);
 
 pub(super) fn verified_stream(kind: &str) -> bool {
@@ -40,6 +42,8 @@ pub(super) enum Failure {
     Invalid,
     GatewayProof,
     ServingProof,
+    PlanSignIn,
+    PlanUnavailable,
 }
 
 impl Failure {
@@ -61,6 +65,10 @@ impl Failure {
             }
             Self::ServingProof => {
                 "Der Nachweis für die konkrete Modellantwort konnte nicht bestätigt werden."
+            }
+            Self::PlanSignIn => crate::chatgpt::REAUTH,
+            Self::PlanUnavailable => {
+                "Der ChatGPT-Plan ist derzeit nicht verfügbar oder sein Limit ist erreicht."
             }
         }
     }
@@ -117,7 +125,15 @@ pub(super) async fn call(
         return Ok(Reply { result, functions });
     }
     let mut vendor_body;
-    let body = if request.endpoint.kind() == "venice" {
+    let protocol = if request.endpoint.chatgpt() {
+        Protocol::Responses
+    } else {
+        Protocol::Chat
+    };
+    let body = if protocol == Protocol::Responses {
+        vendor_body = responses::request(body).map_err(|_| Failure::Rejected)?;
+        &vendor_body
+    } else if request.endpoint.kind() == "venice" {
         vendor_body = body.clone();
         vendor_body["venice_parameters"] =
             json!({"include_venice_system_prompt":false,"enable_web_search":"off"});
@@ -132,6 +148,9 @@ pub(super) async fn call(
         return Err(Failure::Connection);
     }
     let _tunnel = routes.bind(request.network, &mut cmd).await?;
+    if protocol == Protocol::Responses {
+        cmd.args(["--write-out", "\nZentrale-HTTP:%{http_code}\n"]);
+    }
     let mut child = cmd
         .args([
             "--no-buffer",
@@ -163,6 +182,19 @@ pub(super) async fn call(
         if bytes > 16 * 1024 * 1024 {
             return Err(Failure::Invalid);
         }
+        if protocol == Protocol::Responses
+            && let Some(status) = line
+                .as_deref()
+                .and_then(|s| s.strip_prefix("Zentrale-HTTP:"))
+            && let Ok(status) = status.parse::<u16>()
+            && status >= 400
+        {
+            return Err(if status == 401 {
+                Failure::PlanSignIn
+            } else {
+                Failure::Http(status)
+            });
+        }
         if line.is_none() {
             let status = child.wait().await?;
             if !status.success() {
@@ -173,7 +205,7 @@ pub(super) async fn call(
                 });
             }
         }
-        let event = stream.line(Protocol::Chat, line.as_deref());
+        let event = stream.line(protocol, line.as_deref());
         let visible = stream.visible_text();
         if visible.len() > 1_000_000 {
             return Err(Failure::Invalid);
@@ -193,6 +225,9 @@ pub(super) async fn call(
             }
         }
         if let Some(event) = event {
+            if protocol == Protocol::Responses {
+                return responses::reply(&event);
+            }
             return Ok(Reply {
                 result: event["result"].clone(),
                 functions: stream.take_functions(),
