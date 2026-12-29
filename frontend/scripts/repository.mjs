@@ -139,13 +139,19 @@ try {
     404,
   );
   await command("/attach-repo");
-  await expect(
-    page.getByRole("combobox", { name: "Repositories suchen" }),
-  ).toBeFocused();
+  const picker = page.locator("#panel");
+  await expect(picker).toHaveAttribute("data-native-body", "");
+  const search = picker.locator('input[role="combobox"]');
+  await expect(search).toHaveAttribute("data-gpui-focused", "");
+  await page.keyboard.insertText("fixture");
+  await expect(search).toHaveValue("fixture");
   await expect(page.locator("#feedback")).toContainText(
     "Kein verbundenes Konto.",
   );
-  await page.getByRole("button", { name: "Adresse manuell eingeben" }).click();
+  await picker
+    .locator("button")
+    .filter({ hasText: "Adresse manuell eingeben" })
+    .evaluate((button) => button.click());
   await expect(
     page.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),
   ).toBeVisible();
