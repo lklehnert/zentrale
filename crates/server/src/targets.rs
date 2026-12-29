@@ -106,16 +106,16 @@ fn owned(db: &Connection, kind: &str, key: &str, user: &Value) -> Result<Value> 
     Ok(data)
 }
 
-fn referenced(db: &Connection, kind: &str, key: &str) -> Result<bool> {
+fn references(db: &Connection, kind: &str, key: &str) -> Result<(bool, bool)> {
     Ok(db.query_row(
         "SELECT EXISTS(
         SELECT 1 FROM conversations WHERE kind='agent' AND data->>'preferredTarget'=?1
         UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.memberIds') m
-        WHERE ?2='machine' AND t.kind='pool' AND m.value=?3
-        UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.jumps') j
+        WHERE ?2='machine' AND t.kind='pool' AND m.value=?3), EXISTS(
+        SELECT 1 FROM targets t,json_each(t.data,'$.jumps') j
         WHERE ?2='machine' AND t.kind='machine' AND j.value=?3)",
         params![format!("{kind}:{key}"), kind, key],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
 }
 
@@ -143,13 +143,17 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
     } else {
         json!({})
     };
-    let in_use = exists && referenced(&tx, kind, key)?;
-    if in_use && (deleting || kind == "machine") {
-        return Err(BUSY.into());
-    }
+    let (in_use, jump) = if exists {
+        references(&tx, kind, key)?
+    } else {
+        (false, false)
+    };
     if deleting {
         if !exists {
             return Err(UNKNOWN.into());
+        }
+        if in_use || jump {
+            return Err(BUSY.into());
         }
         tx.execute("DELETE FROM targets WHERE kind=? AND id=?", [kind, key])?;
     } else {
@@ -163,6 +167,18 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
             .into();
         data["ownerId"] = owner.into();
         if kind == "machine" {
+            if in_use {
+                return Err(BUSY.into());
+            }
+            // Dependent routes resolve this entry by ID on each connection.
+            // They can use updated SSH settings as long as their hop is direct.
+            if jump
+                && input["jumps"]
+                    .as_array()
+                    .is_some_and(|hops| !hops.is_empty())
+            {
+                return Err("Diese Maschine wird als Jump-Host verwendet und benötigt eine direkte SSH-Verbindung.".into());
+            }
             config::machine(input, true).map_err(|_| "Ungültige Maschine.")?;
             workspace::validate_machine(&tx, input)?;
             let ring = identity::keyring(&tx, owner)?;
@@ -263,4 +279,59 @@ pub fn probes(db: &Connection, user: &Value, kind: &str, key: &str) -> Result<Ve
         return Ok(vec![data]);
     }
     members(db, kind, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_referenced_jump_host_can_change_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = crate::database::prepare(&directory.path().join("zentrale.sqlite")).unwrap();
+        let owner = json!({"id":"owner","role":"user"});
+        for (account, key) in [("owner", 1), ("owner", 2), ("other", 3)] {
+            db.execute(
+                "INSERT INTO targets(kind,id,data) VALUES ('ssh_key_name',?,?)",
+                params![
+                    format!("native-ssh/{key}"),
+                    json!({"id":key,"ownerId":account})
+                ],
+            )
+            .unwrap();
+        }
+        let mut hop = json!({
+            "id":"jump","name":"Jump","ownerId":"owner","host":"jump.test","user":"runner",
+            "port":22,"keyId":1,"jumpHostOnly":true,
+        });
+        let worker = json!({
+            "id":"worker","name":"Worker","ownerId":"owner","host":"worker.test","user":"runner",
+            "port":22,"keyId":1,"sandbox":"microvm","jumps":["jump"],
+        });
+        for entry in [&hop, &worker] {
+            configure(&db, &owner, "saveMachine", &json!({"input":entry})).unwrap();
+        }
+        hop["keyId"] = 2.into();
+        configure(&db, &owner, "saveMachine", &json!({"input":hop})).unwrap();
+        assert_eq!(owned(&db, "machine", "jump", &owner).unwrap()["keyId"], 2);
+        let worker = owned(&db, "machine", "worker", &owner).unwrap();
+        assert_eq!(worker["jumps"], json!(["jump"]));
+        workspace::validate_machine(&db, &worker).unwrap();
+
+        hop["keyId"] = 3.into();
+        assert!(configure(&db, &owner, "saveMachine", &json!({"input":hop})).is_err());
+        hop["keyId"] = 2.into();
+        hop["jumps"] = json!(["worker"]);
+        assert!(configure(&db, &owner, "saveMachine", &json!({"input":hop})).is_err());
+        assert!(
+            configure(
+                &db,
+                &owner,
+                "deleteResource",
+                &json!({"kind":"machine","id":"jump"})
+            )
+            .is_err()
+        );
+        assert_eq!(owned(&db, "machine", "jump", &owner).unwrap()["keyId"], 2);
+    }
 }
