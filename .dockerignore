@@ -10,6 +10,7 @@ deploy/**
 deploy/inference/**
 !deploy/inference/package*.json
 !deploy/inference/clients*.mjs
+!deploy/inference/collateral*.mjs
 !deploy/inference/worker.mjs
 !deploy/inference/tinfoil-web*.mjs
 !deploy/inference/venice*.mjs
