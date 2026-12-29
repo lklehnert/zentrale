@@ -292,10 +292,14 @@ export async function nearAI(apiKey, body, Client, preview = () => {}) {
   const classify = (error, stage) => {
     const failure = sdk.getSdkError(error)?.failure;
     return Object.assign(error, {
-      status: failure?.code === "api.http_status" ? failure.details.status : error.status,
-      failure: failure?.code === "quote.collateral_unavailable"
-        ? "evidence-unavailable"
-        : stage,
+      status:
+        failure?.code === "api.http_status"
+          ? failure.details.status
+          : error.status,
+      failure:
+        failure?.code === "quote.collateral_unavailable"
+          ? "evidence-unavailable"
+          : stage,
     });
   };
   try {

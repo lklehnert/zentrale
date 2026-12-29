@@ -413,25 +413,25 @@ impl Trust {
             (
                 "e2ee",
                 tr(
-                    "Ende-zu-Ende-Verschlüsselung schützt Anfrage und Antwort bis zur geschützten Umgebung des Modells.",
+                    "Ende-zu-Ende-Verschlüsselung schützt\nAnfrage und Antwort bis zur\ngeschützten Modellumgebung.",
                 ),
             ),
             (
                 "tee",
                 tr(
-                    "Eine TEE ist eine durch Hardware abgeschirmte Umgebung. Sie schützt Daten auch während der Verarbeitung.",
+                    "Eine TEE ist eine durch Hardware\nabgeschirmte Umgebung. Sie schützt\nDaten auch während der Verarbeitung.",
                 ),
             ),
             (
                 "gateway",
                 tr(
-                    "Ein Gateway nimmt Anfragen entgegen und leitet sie an den Modellserver weiter.",
+                    "Ein Gateway nimmt Anfragen entgegen\nund leitet sie an den Modellserver weiter.",
                 ),
             ),
             (
                 tr("inferenz"),
                 tr(
-                    "Bei der Inferenz verarbeitet ein trainiertes Modell die Eingabe und erzeugt eine Antwort.",
+                    "Bei der Inferenz verarbeitet ein trainiertes\nModell die Eingabe und erzeugt eine Antwort.",
                 ),
             ),
         ];

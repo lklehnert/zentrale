@@ -1,10 +1,47 @@
 import { once } from "node:events";
+import { Agent, get } from "node:https";
+import { Readable } from "node:stream";
 
 // Only authenticated streams may emit newline-delimited preview frames. The final SDK
 // reply always extends to EOF. Never copy errors or raw SSE into the pipe.
 async function preview(text, kind = "preview") {
   if (!process.stdout.write(JSON.stringify({ [kind]: text }) + "\n"))
     await once(process.stdout, "drain");
+}
+
+function poolNearCollateral() {
+  const fetch = globalThis.fetch;
+  const agent = new Agent({ keepAlive: true, maxSockets: 2 });
+  globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== "https://kdsintf.amd.com") return fetch(input, init);
+    const request = new Request(input, init);
+    if (
+      request.method !== "GET" ||
+      request.redirect !== "error" ||
+      request.credentials !== "omit" ||
+      [...request.headers].length
+    )
+      return fetch(input, init);
+    // The SDK validates the public certificates and handles throttling.
+    // Keep requests on the normal TLS transport so the chat's route also applies.
+    return new Promise((resolve, reject) => {
+      get(url, { agent, signal: request.signal }, (response) => {
+        const status = response.statusCode;
+        if (status < 200 || status > 599 || (status >= 300 && status < 400)) {
+          response.resume();
+          reject(new Error("Unexpected certificate service response"));
+          return;
+        }
+        resolve(
+          new Response(
+            [204, 205].includes(status) ? null : Readable.toWeb(response),
+            { status, headers: response.headers },
+          ),
+        );
+      }).once("error", reject);
+    });
+  };
 }
 
 async function main() {
@@ -14,6 +51,7 @@ async function main() {
     Buffer.concat(chunks).toString(),
   );
   if (network) (await import("./route.mjs")).protect(network);
+  if (kind === "nearai") poolNearCollateral();
   const { redPill, nearAI, privatemode, tinfoil } =
     await import("./clients.mjs");
   if (kind === "tinfoil-web") {
@@ -44,7 +82,12 @@ async function main() {
 
 const reply = await main().catch((error) => ({
   status: Number.isInteger(error?.status) ? error.status : 0,
-  failure: ["gateway-proof", "serving-proof", "evidence-unavailable", "stream"].includes(error?.failure)
+  failure: [
+    "gateway-proof",
+    "serving-proof",
+    "evidence-unavailable",
+    "stream",
+  ].includes(error?.failure)
     ? error.failure
     : undefined,
 }));

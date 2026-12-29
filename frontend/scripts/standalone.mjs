@@ -3960,12 +3960,19 @@ try {
       exact: true,
     });
     await disconnect.click();
-    await conversationPage.getByRole("button", { name: "Abbrechen", exact: true }).click();
+    await conversationPage
+      .getByRole("button", { name: "Abbrechen", exact: true })
+      .click();
     await expect(disconnect).toBeVisible();
     await disconnect.click();
-    await conversationPage.getByRole("button", { name: "Trennen", exact: true }).click();
+    await conversationPage
+      .getByRole("button", { name: "Trennen", exact: true })
+      .click();
     await expect(disconnect).toHaveCount(0);
-    expect((await ownerApi("conversation", { id: ownerChat })).conversation.messages.length).toBeGreaterThan(0);
+    expect(
+      (await ownerApi("conversation", { id: ownerChat })).conversation.messages
+        .length,
+    ).toBeGreaterThan(0);
     expect((await ownerApi("releasedModels")).choices).not.toContainEqual(
       expect.objectContaining(ownChoice),
     );

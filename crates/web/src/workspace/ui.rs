@@ -9,7 +9,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     message::{Message as KitMessage, MessageAlignment, MessageContent, MessageFooter},
-    tooltip::Tooltip,
+    tooltip::TooltipDefaults,
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
@@ -40,6 +40,9 @@ impl gpui_kit::AssetSource for ChatAssets {
 pub(super) fn apply_theme(cx: &mut App) {
     let display = crate::appearance::current();
     gpui_kit::component::set_locale(display.locale());
+    TooltipDefaults::new()
+        .with_move_transition(false)
+        .install(cx);
     Theme::change(
         if display.dark {
             ThemeMode::Dark
@@ -84,7 +87,7 @@ pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
     Icon::new(glyph).with_size(px(size)).text_color(color(tone))
 }
 
-fn trust_label(trust: &models::Trust) -> gpui_kit::Div {
+fn trust_label(trust: &models::Trust, font_size: f32) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
@@ -97,21 +100,27 @@ fn trust_label(trust: &models::Trust) -> gpui_kit::Div {
                 .map(|(index, (part, help))| {
                     let text = div().child(part);
                     match help {
-                        Some(explanation) => text
-                            .id(("trust-term", index))
-                            .relative()
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| Tooltip::new(explanation).max_w(px(280.))).into()
-                            })
+                        Some(explanation) => kit_button(("trust-term", index))
+                            .text()
+                            .text_color(color(trust.tone))
+                            .accessibility_label(part)
+                            .tooltip(explanation)
+                            .tooltip_placement(gpui_kit::base::Placement::Bottom)
+                            .tooltip_show_delay(std::time::Duration::from_millis(180))
                             .child(
-                                div()
-                                    .absolute()
-                                    .bottom(px(1.))
-                                    .left_0()
-                                    .right_0()
-                                    .border_b_1()
-                                    .border_dashed()
-                                    .border_color(color(trust.tone)),
+                                text.relative()
+                                    .text_size(px(font_size))
+                                    .text_color(color(trust.tone))
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .bottom(px(1.))
+                                            .left_0()
+                                            .right_0()
+                                            .border_b_1()
+                                            .border_dashed()
+                                            .border_color(color(trust.tone)),
+                                    ),
                             )
                             .into_any_element(),
                         None => text.into_any_element(),
@@ -412,7 +421,7 @@ impl Workspace {
                         .min_w_0()
                         .overflow_hidden()
                         .child(network_caption)
-                        .child(trust_label(&trust))
+                        .child(trust_label(&trust, 12.))
                         .child(
                             div()
                                 .min_w_0()
@@ -702,7 +711,7 @@ impl Workspace {
                     .text_sm()
                     .text_color(color(trust.tone))
                     .child(icon(trust.glyph, 14., trust.tone))
-                    .child(trust_label(&trust)),
+                    .child(trust_label(&trust, 14.)),
             );
         }
         if home && narrow {

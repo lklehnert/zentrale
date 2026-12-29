@@ -29,7 +29,7 @@ pub struct Block {
     pub code: Option<String>,
     pub rule: bool,
     pub table: Option<Table>,
-    pub visual: Option<Visual>,
+    pub visual: Option<Box<Visual>>,
     pub footnote: Option<std::rc::Rc<str>>,
 }
 
@@ -202,7 +202,7 @@ fn parse_blocks(input: &str, local: impl Fn(&str) -> Option<String>, visuals: bo
                 if visuals && let Some(comment) = visual::comment(&input[range]) =>
             {
                 if let Some(visual) = Visual::parse(comment) {
-                    current.visual = Some(visual);
+                    current.visual = Some(Box::new(visual));
                     current.flush(&mut blocks);
                 }
                 visual_html = true;

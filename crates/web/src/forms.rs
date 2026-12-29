@@ -19,12 +19,70 @@ pub(crate) fn append_explained_text<'a>(
 ) {
     for (text, help) in parts {
         if let Some(help) = help {
-            let term = append(parent, "abbr", text);
-            term.set_class_name("explained-term");
-            term.set_attribute("title", help).unwrap();
+            explained_term(parent, text, help);
         } else {
             append(parent, "span", text);
         }
+    }
+}
+
+fn explained_term(parent: &Element, text: &str, help: &str) {
+    let term: HtmlElement = append(parent, "abbr", text).unchecked_into();
+    term.set_class_name("explained-term");
+    term.set_attribute("aria-description", help).unwrap();
+
+    let tip: HtmlElement = append(&term, "span", help).unchecked_into();
+    tip.set_class_name("explained-tooltip");
+    tip.set_attribute("popover", "manual").unwrap();
+    tip.set_attribute("role", "tooltip").unwrap();
+    // The trigger already exposes the description without adding it to the option's name.
+    tip.set_attribute("aria-hidden", "true").unwrap();
+    let enter = tip.clone();
+    let show = Closure::<dyn Fn(Event)>::new(move |event: Event| {
+        let Some(anchor) = event
+            .current_target()
+            .and_then(|el| el.dyn_into::<Element>().ok())
+        else {
+            return;
+        };
+        if enter.show_popover().is_err() {
+            return;
+        }
+        let word = anchor.get_bounding_client_rect();
+        let popup = enter.get_bounding_client_rect();
+        let window = window();
+        let viewport_width = window
+            .inner_width()
+            .ok()
+            .and_then(|n| n.as_f64())
+            .unwrap_or_default();
+        let viewport_height = window
+            .inner_height()
+            .ok()
+            .and_then(|n| n.as_f64())
+            .unwrap_or_default();
+        let left = (word.x() + (word.width() - popup.width()) / 2.)
+            .clamp(8., (viewport_width - popup.width() - 8.).max(8.));
+        let below = word.bottom() + 6.;
+        let top = if below + popup.height() <= viewport_height - 8. {
+            below
+        } else {
+            (word.top() - popup.height() - 6.).max(8.)
+        };
+        let _ = enter.style().set_property("left", &format!("{left}px"));
+        let _ = enter.style().set_property("top", &format!("{top}px"));
+    })
+    .into_js_value();
+    term.set_onmouseenter(Some(show.unchecked_ref()));
+    let hide = Closure::<dyn Fn()>::new(move || {
+        let _ = tip.hide_popover();
+    })
+    .into_js_value();
+    term.set_onmouseleave(Some(hide.unchecked_ref()));
+    if term.closest("button").ok().flatten().is_none() {
+        term.set_tab_index(0);
+        term.set_onfocus(Some(show.unchecked_ref()));
+        term.set_onblur(Some(hide.unchecked_ref()));
     }
 }
 

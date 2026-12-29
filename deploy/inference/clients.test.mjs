@@ -355,7 +355,10 @@ test("NEAR prefers post-quantum E2EE and requires a verified model response", as
   assert.deepEqual(algorithms.splice(0), ["ml-dsa-65", "ed25519"]);
   assert.equal(sends, 4);
 
-  unavailable = new VerificationError({ code: "quote.collateral_unavailable", retryable: true });
+  unavailable = new VerificationError({
+    code: "quote.collateral_unavailable",
+    retryable: true,
+  });
   assert.equal((await nearAI("fixture", body, Fixture)).id, "test-result");
   assert.deepEqual(algorithms.splice(0), ["ml-dsa-65", "ed25519"]);
   assert.equal(sends, 5);

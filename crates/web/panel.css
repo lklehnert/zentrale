@@ -96,6 +96,7 @@
 }
 #panel[data-inline] #controls[data-command-picker] .command-options {
   border: 0;
+  border-radius: 0;
   padding: 0;
 }
 #panel[data-inline] #controls[data-command-picker] [role="option"] {
@@ -316,6 +317,22 @@
 .connection-row header { display: flex; justify-content: space-between; align-items: start; gap: .5rem; }
 .connection-row-actions { display: flex; flex: none; gap: .25rem; }
 .explained-term { text-decoration: underline dashed; text-underline-offset: .15em; cursor: help; }
+.explained-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(18rem, calc(100vw - 16px));
+  padding: .375rem .625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--field, #fff);
+  color: var(--foreground, #212232);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 14%);
+  font: normal .825rem/1.45 system-ui, sans-serif;
+  text-align: start;
+  white-space: normal;
+  pointer-events: none;
+}
 .connection-row h2 { font-size: .94rem; font-weight: 550; margin: 0; }
 .connection-row small { display: block; opacity: .8; font-size: .78rem; }
 .connection-row button { min-width: var(--control-height); }
