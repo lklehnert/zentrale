@@ -487,11 +487,12 @@ pub(super) fn trust(kind: &str, model: &str) -> Trust {
         None if kind == "venice" && model.is_empty() => {
             ("Schutz je nach Modell", MUTED, Glyph::ShieldAlert)
         }
-        None => (
-            "Kein TEE-Nachweis",
-            (0x9b4424, 0xffac99),
+        None if kind == "openrouter" && model.ends_with(":tee") => (
+            "TEE-Inferenz via Gateway",
+            (0x74531b, 0xffdb92),
             Glyph::ShieldAlert,
         ),
+        None => ("Ohne TEE", (0x9b4424, 0xffac99), Glyph::ShieldAlert),
     };
     Trust {
         label: tr(label),
