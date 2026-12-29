@@ -18,6 +18,7 @@ web:
 	assets=$$(mktemp -d) && trap 'rm -rf "$$assets"' EXIT && \
 		sh crates/web/build.sh "$$assets" && \
 		(cd frontend && ZENTRALE_WEB_ASSETS="$$assets" npm run build) && \
+		chmod 0755 "$$assets" && \
 		mv "$$assets" frontend/dist/app
 
 run: build goose

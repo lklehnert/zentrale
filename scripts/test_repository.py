@@ -428,7 +428,8 @@ esac
             wait_state("idle", before + 1)
             self.assertFalse(marker.exists())
             self.assertEqual(workspaces(), [])
-            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search", "run_shell"])
+            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]],
+                             ["deliver_file", "web_search", "web_fetch", "run_shell"])
             self.api("submitInput", id="shell", agentId=plain, mode="steer", text="VM shell")
             wait_state("idle", before + 3)
             failed = model.requests[-1]["messages"][-1]
@@ -549,7 +550,8 @@ esac
             plain = self.api("createConversation", target="")["createConversation"]["id"]
             self.api("submitInput", id="unplaced", agentId=plain, mode="steer", text="Plain chat")
             wait_state("idle", before_unplaced + 1)
-            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]], ["deliver_file", "web_search"])
+            self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]],
+                             ["deliver_file", "web_search", "web_fetch"])
             self.assertEqual(workspaces(), [])
 
 
