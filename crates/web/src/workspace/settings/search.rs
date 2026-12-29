@@ -25,8 +25,7 @@ pub(in crate::workspace) fn open() {
         .settings_page();
         let list = append(&form.controls, "section", "");
         list.set_class_name("connection-list search-provider-list");
-        let head = append(&list, "div", "");
-        head.set_class_name("actions");
+        let head = append(&list, "header", "");
         append(&head, "h2", tr("Konfigurierte Suchanbieter"));
         for (name, provider) in PROVIDERS {
             let Some(profile) = profiles.iter().find(|row| row["provider"] == provider) else {
@@ -51,7 +50,7 @@ pub(in crate::workspace) fn open() {
             });
         }
         if !add.is_empty() {
-            let button = Form::button(&head, tr("Suchanbieter hinzufügen"), move || {
+            add_button(&head, tr("Suchanbieter hinzufügen"), move || {
                 let add = add.clone();
                 forms::close();
                 Form::new(tr("Suchanbieter hinzufügen"), tr("Weiter"), "", json!({}))
@@ -65,7 +64,6 @@ pub(in crate::workspace) fn open() {
                         }
                     });
             });
-            let _ = button.set_attribute("data-variant", "accent");
         }
         if profiles.is_empty() {
             append(

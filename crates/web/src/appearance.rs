@@ -3,8 +3,8 @@
 use crate::browser::window;
 use gpui_kit::{ElementId, Styled as _, component::button::Button};
 use std::cell::Cell;
-use wasm_bindgen::JsCast;
-use web_sys::HtmlElement;
+use wasm_bindgen::{JsCast, closure::Closure};
+use web_sys::{HtmlElement, MediaQueryList};
 
 const LOCALE: &str = "zentrale-locale";
 const THEME: &str = "zentrale-theme";
@@ -22,6 +22,7 @@ pub(crate) const SURFACE: Tone = (0xffffff, 0x23242c);
 pub(crate) const NAVIGATION: Tone = (0xf7f7fa, 0x121318);
 pub(crate) const CODE: Tone = (0xf4f4f8, 0x292a34);
 pub(crate) const CONTROL_HEIGHT: f32 = 32.;
+pub(crate) const INPUT_HEIGHT: f32 = 30.;
 pub(crate) const CONTROL_RADIUS: f32 = 6.;
 pub(crate) const FONT_FAMILY: &str = "Noto Sans";
 
@@ -32,11 +33,67 @@ pub(crate) fn kit_button(id: impl Into<ElementId>) -> Button {
 #[derive(Clone, Copy)]
 pub struct Display {
     pub english: bool,
-    pub dark: bool,
+    pub preference: ThemePreference,
     pub diagnostics: bool,
 }
 
-thread_local! {static ACTIVE:Cell<Display>=Cell::new(Display::load());}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThemePreference {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn from_saved(value: Option<&str>) -> Self {
+        match value {
+            Some("light") => Self::Light,
+            Some("dark") => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        label(match self {
+            Self::System => "System",
+            Self::Light => "Hell",
+            Self::Dark => "Dunkel",
+        })
+    }
+}
+
+thread_local! {
+    static ACTIVE: Cell<Display> = Cell::new(Display::load());
+    static SYSTEM_THEME: Option<MediaQueryList> = window().match_media("(prefers-color-scheme: dark)").ok().flatten();
+    static SYSTEM_DARK: Cell<bool> = Cell::new(SYSTEM_THEME.with(|theme| theme.as_ref().is_some_and(|media| media.matches())));
+}
+
+pub(crate) fn follow_system(mut refresh: impl FnMut() + 'static) {
+    SYSTEM_THEME.with(|media| {
+        let Some(media) = media else { return };
+        let preference = media.clone();
+        let changed = Closure::<dyn FnMut()>::new(move || {
+            SYSTEM_DARK.set(preference.matches());
+            let display = current();
+            if display.preference == ThemePreference::System {
+                display.apply();
+                refresh();
+            }
+        });
+        let _ = media
+            .add_event_listener_with_callback("change", changed.into_js_value().unchecked_ref());
+    });
+}
 pub fn current() -> Display {
     ACTIVE.get()
 }
@@ -60,17 +117,9 @@ impl Display {
                 .as_ref()
                 .and_then(|store| store.get_item(key).ok().flatten())
         };
-        let dark = match saved(THEME).as_deref() {
-            Some(value) => value == "dark",
-            None => window()
-                .match_media("(prefers-color-scheme: dark)")
-                .ok()
-                .flatten()
-                .is_some_and(|media| media.matches()),
-        };
         Self {
             english: saved(LOCALE).as_deref() == Some("en"),
-            dark,
+            preference: ThemePreference::from_saved(saved(THEME).as_deref()),
             diagnostics: saved(DETAILS).as_deref() == Some("true"),
         }
     }
@@ -79,10 +128,17 @@ impl Display {
         if self.english { "en" } else { "de" }
     }
     pub fn theme(self) -> &'static str {
-        if self.dark { "dark" } else { "light" }
+        if self.dark() { "dark" } else { "light" }
+    }
+    pub fn dark(self) -> bool {
+        match self.preference {
+            ThemePreference::System => SYSTEM_DARK.get(),
+            ThemePreference::Light => false,
+            ThemePreference::Dark => true,
+        }
     }
     pub fn color(self, tone: Tone) -> u32 {
-        if self.dark { tone.1 } else { tone.0 }
+        if self.dark() { tone.1 } else { tone.0 }
     }
 
     pub fn apply(self) {
@@ -122,7 +178,7 @@ impl Display {
         self.apply();
         if let Ok(Some(store)) = window().local_storage() {
             let _ = store.set_item(LOCALE, self.locale());
-            let _ = store.set_item(THEME, self.theme());
+            let _ = store.set_item(THEME, self.preference.key());
             let _ = store.set_item(DETAILS, if self.diagnostics { "true" } else { "false" });
         }
     }

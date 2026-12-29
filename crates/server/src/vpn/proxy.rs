@@ -40,6 +40,16 @@ impl Route {
     }
 
     pub fn listen(&self) -> Result<Tunnel> {
+        self.listen_with_policy(false)
+    }
+
+    pub fn bind_public(&self, cmd: &mut Command) -> Result<Tunnel> {
+        let tunnel = self.listen_with_policy(true)?;
+        crate::local_proxy(cmd, &tunnel.socket(), "")?;
+        Ok(tunnel)
+    }
+
+    fn listen_with_policy(&self, public_web: bool) -> Result<Tunnel> {
         let dir = PathBuf::from(format!(
             "/dev/shm/zentrale-vpn-{}",
             crate::id().map_err(|_| invalid())?
@@ -66,7 +76,7 @@ impl Route {
                     _ = &mut reconfigured => break,
                     accepted=listener.accept(), if active.len()<128 => {
                         let Ok((client,_)) = accepted else {break};
-                        active.spawn(route.clone().relay(client));
+                        active.spawn(route.clone().relay(client, public_web));
                     }
                     _=active.join_next(),if !active.is_empty()=>(),
                 }
@@ -75,9 +85,13 @@ impl Route {
         Ok(Tunnel { dir, task })
     }
 
-    async fn relay(self, mut client: UnixStream) -> Result<()> {
+    async fn relay(self, mut client: UnixStream, public_web: bool) -> Result<()> {
         const CONNECTED: &[u8] = &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-        let Ok(Ok(upstream)) = timeout(Duration::from_secs(14), self.connect(&mut client)).await
+        let Ok(Ok(upstream)) = timeout(
+            Duration::from_secs(14),
+            self.connect(&mut client, public_web),
+        )
+        .await
         else {
             return client.write_all(&[5, 4, 0, 1, 0, 0, 0, 0, 0, 0]).await;
         };
@@ -90,7 +104,11 @@ impl Route {
         }
     }
 
-    async fn connect(&self, client: &mut UnixStream) -> Result<Option<TcpStream>> {
+    async fn connect(
+        &self,
+        client: &mut UnixStream,
+        public_web: bool,
+    ) -> Result<Option<TcpStream>> {
         if client.read_u8().await? != 5 {
             return Err(invalid());
         }
@@ -102,7 +120,7 @@ impl Route {
         client.write_all(&[5, 0]).await?;
         let mut header = [0; 4];
         client.read_exact(&mut header).await?;
-        if matches!(header, [5, 5, 0, 1 | 4]) {
+        if !public_web && matches!(header, [5, 5, 0, 1 | 4]) {
             // UDP over TCP starts with a SOCKS address. Actual destinations
             // are carried in each frame rather than the handshake.
             let mut ignored = [0; 18];
@@ -122,6 +140,11 @@ impl Route {
             _ => return Err(invalid()),
         };
         let port = client.read_u16().await?;
+        if public_web
+            && (!matches!(port, 80 | 443) || ips.iter().any(|ip| !crate::routes::public_ip(*ip)))
+        {
+            return Err(invalid());
+        }
         for ip in ips {
             if valid_ip(ip)
                 && let Ok(Ok(stream)) =

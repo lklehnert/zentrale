@@ -13,22 +13,22 @@ pub(super) fn personal() {
         if connections["locked"] != true {
             let actions = append(&root, "div", "");
             actions.set_class_name("actions");
-            let add = menu::button(&actions, tr("Anbieter hinzufügen"), || {
+            add_button(&actions, tr("Anbieter hinzufügen"), || {
                 forms::close();
                 connect(&json!({"create":true,"personal":true}));
             });
-            let _ = add.set_attribute("data-variant", "accent");
             if !own.iter().any(|entry| entry["chatgpt"] == true) {
                 menu::button(&actions, tr("ChatGPT verbinden"), || pair_chatgpt(true));
             }
         }
         if !own.is_empty() {
-            append(&root, "h3", tr("Eigene Verbindungen"));
+            let personal = append(&root, "section", "");
+            append(&personal, "h2", tr("Eigene Verbindungen"));
             for item in own {
                 let config = item.clone();
                 let name = text(item, "name");
                 let actions =
-                    connection_row(&root, name, text(item, "model"), move || edit(&config));
+                    connection_row(&personal, name, text(item, "model"), move || edit(&config));
                 let config = item.clone();
                 let remove = menu::button(&actions, "", move || disconnect(&config));
                 let label = tr("Verbindung trennen");
@@ -36,9 +36,7 @@ pub(super) fn personal() {
                 form_icon(&remove, Glyph::Trash, label, &format!("{label}, {name}"));
             }
         }
-        if !sources.is_empty() {
-            append(&root, "h3", tr("Globale Verbindungen"));
-        } else if own.is_empty() && connections["locked"] == true {
+        if sources.is_empty() && own.is_empty() && connections["locked"] == true {
             append(&root, "p", tr("Keine Modelle für diese Auswahl verfügbar."));
         }
         for item in sources {
@@ -100,11 +98,10 @@ pub(super) fn server() {
         };
         let actions = append(&root, "div", "");
         actions.set_class_name("actions");
-        let add = menu::button(&actions, tr("Anbieter hinzufügen"), move || {
+        add_button(&actions, tr("Anbieter hinzufügen"), move || {
             forms::close();
             connect(&new);
         });
-        let _ = add.set_attribute("data-variant", "accent");
         if !rows(config, "additional")
             .iter()
             .any(|entry| entry["chatgpt"] == true)

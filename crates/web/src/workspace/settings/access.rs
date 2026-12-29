@@ -130,11 +130,9 @@ impl Workspace {
     pub(super) fn access_settings(
         &self,
         section: Section,
-        width: f32,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let page = self.settings_access.as_ref().unwrap();
-        let compact = width < 510.;
         let personal = page.personal;
         let owner = if personal {
             text(&self.account, "id")
@@ -142,7 +140,7 @@ impl Workspace {
             ""
         }
         .to_owned();
-        let mut content = div().w_full().flex().flex_col().gap_3();
+        let mut content = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &page.error {
             content = content
                 .child(Alert::error("access-error", error.clone()).banner())
@@ -160,18 +158,26 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(button(section.add(), true, cx, move |_| {
-                        forms::settings(|| match section {
-                            Section::Machines => {
-                                machines::editor::machine(&action_data, &action_owner, json!({}))
-                            }
-                            Section::Pools => {
-                                machines::pool(&action_data, &action_owner, &Value::Null)
-                            }
-                            Section::Keys => keys::generate(personal, false),
-                            Section::Hosts => keys::edit("trust", personal, &Value::Null),
+                    .child(
+                        button(tr("+ Hinzufügen"), true, cx, move |_| {
+                            forms::settings(|| match section {
+                                Section::Machines => machines::editor::machine(
+                                    &action_data,
+                                    &action_owner,
+                                    json!({}),
+                                ),
+                                Section::Pools => {
+                                    machines::pool(&action_data, &action_owner, &Value::Null)
+                                }
+                                Section::Keys => keys::generate(personal, false),
+                                Section::Hosts => keys::edit("trust", personal, &Value::Null),
+                            })
                         })
-                    }))
+                        .small()
+                        .h(px(crate::appearance::CONTROL_HEIGHT))
+                        .accessibility_label(section.add())
+                        .tooltip(section.add()),
+                    )
                     .when(section == Section::Keys, |bar| {
                         bar.child(button(
                             tr("ECDSA für ältere Server"),
@@ -189,16 +195,16 @@ impl Workspace {
             if rows.is_empty() {
                 content = content.child(
                     div()
-                        .p_4()
+                        .text_sm()
                         .text_color(color(MUTED))
                         .child(tr("Noch keine Einträge.")),
                 );
             }
             for entry in rows {
                 content = content.child(if matches!(section, Section::Machines | Section::Pools) {
-                    machine_row(section, data, &owner, entry, compact)
+                    machine_row(section, data, &owner, entry)
                 } else {
-                    key_row(entry, personal, compact)
+                    key_row(entry, personal)
                 });
             }
         } else if page.error.is_none() {
@@ -213,37 +219,30 @@ impl Workspace {
     }
 }
 
-fn row(title: &str, detail: String, compact: bool, actions: gpui_kit::Div) -> gpui_kit::Div {
-    div()
-        .flex()
-        .when(compact, |row| row.flex_col().items_start())
-        .when(!compact, |row| row.items_center())
-        .gap_3()
-        .min_h(px(62.))
-        .px_2()
-        .py_3()
-        .border_b_1()
-        .border_color(color(LINE))
+fn row(title: &str, detail: String, actions: gpui_kit::Div) -> gpui_kit::Div {
+    settings_list_row()
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(Label::new(title.to_owned()))
+            settings_row_description()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_owned()),
+                )
                 .when(!detail.is_empty(), |d| {
-                    d.child(div().text_sm().text_color(color(MUTED)).child(detail))
+                    d.child(div().text_xs().text_color(color(MUTED)).child(detail))
                 }),
         )
-        .child(actions.flex().flex_wrap().gap_1())
+        .child(actions)
 }
 
 fn row_button(id: String, label: &'static str, glyph: Glyph) -> Button {
     kit_button(id)
         .ghost()
         .compact()
-        .icon(glyph)
+        .size(px(crate::appearance::CONTROL_HEIGHT))
+        .p_0()
+        .icon(icon(glyph, 16., INK))
         .tooltip(label)
         .accessibility_label(label)
 }
@@ -252,13 +251,7 @@ fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 
     row_button(id, label, glyph).on_click(move |_, _, _| forms::settings(&run))
 }
 
-fn machine_row(
-    section: Section,
-    data: &Rc<Value>,
-    owner: &str,
-    item: Value,
-    compact: bool,
-) -> gpui_kit::Div {
+fn machine_row(section: Section, data: &Rc<Value>, owner: &str, item: Value) -> gpui_kit::Div {
     let pool = section == Section::Pools;
     let id = text(&item, "id");
     let mut details = if pool {
@@ -302,8 +295,7 @@ fn machine_row(
     row(
         text(&item, "name"),
         details.join(", "),
-        compact,
-        div()
+        settings_row_actions()
             .child(icon_command(
                 format!("edit-{id}"),
                 tr("Bearbeiten"),
@@ -337,7 +329,7 @@ fn machine_row(
     )
 }
 
-fn key_row(key: Value, personal: bool, compact: bool) -> gpui_kit::Div {
+fn key_row(key: Value, personal: bool) -> gpui_kit::Div {
     let id = key["id"].to_string();
     let mut detail: Vec<_> = rows(&key, "badges")
         .iter()
@@ -356,8 +348,7 @@ fn key_row(key: Value, personal: bool, compact: bool) -> gpui_kit::Div {
     row(
         text(&key, "name"),
         detail.join(", "),
-        compact,
-        div().child(copy).child(icon_command(
+        settings_row_actions().child(copy).child(icon_command(
             format!("details-key-{id}"),
             tr("Details"),
             Glyph::Eye,

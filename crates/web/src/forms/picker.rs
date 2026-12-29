@@ -268,12 +268,14 @@ impl Picker {
             self.query
                 .set_attribute("aria-activedescendant", &row.id())
                 .unwrap();
-            let top = active.offset_top();
-            let bottom = top + active.offset_height();
-            if top < self.list.scroll_top() {
-                self.list.set_scroll_top(top);
-            } else if bottom > self.list.scroll_top() + self.list.client_height() {
-                self.list.set_scroll_top(bottom - self.list.client_height());
+            if !super::panel().has_attribute("data-native-body") {
+                let top = active.offset_top();
+                let bottom = top + active.offset_height();
+                if top < self.list.scroll_top() {
+                    self.list.set_scroll_top(top);
+                } else if bottom > self.list.scroll_top() + self.list.client_height() {
+                    self.list.set_scroll_top(bottom - self.list.client_height());
+                }
             }
         }
         self.query.set_custom_validity("");
@@ -321,9 +323,11 @@ impl Picker {
         };
         if let Some(row) = next.filter(|row| row.has_attribute("aria-selected")) {
             self.highlight(&row);
-            let scroll = ScrollIntoViewOptions::new();
-            scroll.set_block(ScrollLogicalPosition::Nearest);
-            row.scroll_into_view_with_scroll_into_view_options(&scroll);
+            if !super::panel().has_attribute("data-native-body") {
+                let scroll = ScrollIntoViewOptions::new();
+                scroll.set_block(ScrollLogicalPosition::Nearest);
+                row.scroll_into_view_with_scroll_into_view_options(&scroll);
+            }
         }
     }
 

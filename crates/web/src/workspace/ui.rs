@@ -44,7 +44,7 @@ pub(super) fn apply_theme(cx: &mut App) {
         .with_move_transition(false)
         .install(cx);
     Theme::change(
-        if display.dark {
+        if display.dark() {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
@@ -56,6 +56,7 @@ pub(super) fn apply_theme(cx: &mut App) {
         theme.font_family = crate::appearance::FONT_FAMILY.into();
         theme.mono_font_family = "JetBrains Mono".into();
         theme.radius = px(crate::appearance::CONTROL_RADIUS);
+        theme.focus_ring = false;
         let c = &mut theme.colors;
         c.primary = color(ACCENT).into();
         c.primary_hover = color(HOVER).into();
@@ -67,9 +68,12 @@ pub(super) fn apply_theme(cx: &mut App) {
         c.button_primary_active = c.primary_active;
         c.foreground = color(INK).into();
         c.background = color(BACKGROUND).into();
+        c.popover = color(SURFACE).into();
+        c.popover_foreground = c.foreground;
         c.accent = color(TINT).into();
         c.accent_foreground = c.primary;
         c.border = color(LINE).into();
+        c.input = c.border;
         c.ring = c.primary;
         c.muted = color(CODE).into();
         c.muted_foreground = color(MUTED).into();
@@ -81,6 +85,59 @@ pub(super) fn apply_theme(cx: &mut App) {
         c.sidebar_foreground = c.foreground;
         c.sidebar_border = c.border;
     });
+}
+
+pub(super) fn sign_in_preferences() -> impl IntoElement {
+    use crate::appearance::{Display, ThemePreference, current};
+    use gpui_kit::{
+        Anchor,
+        component::menu::{DropdownMenu as _, PopupMenuItem},
+    };
+
+    let display = current();
+    div().absolute().top_4().right_4().child(
+        kit_button("login-preferences")
+            .ghost()
+            .compact()
+            .icon(Glyph::Settings)
+            .accessibility_label(tr("Sprache und Darstellung"))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let mut menu = menu.label(tr("Sprache"));
+                for (english, label) in [(false, "Deutsch"), (true, "English")] {
+                    menu = menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(display.english == english)
+                            .on_click(move |_, _, _| {
+                                if current().english != english {
+                                    Display {
+                                        english,
+                                        ..current()
+                                    }
+                                    .save();
+                                    forms::reload(Value::Null);
+                                }
+                            }),
+                    );
+                }
+                menu = menu.separator().label(tr("Design"));
+                for preference in ThemePreference::ALL {
+                    menu = menu.item(
+                        PopupMenuItem::new(preference.label())
+                            .checked(display.preference == preference)
+                            .on_click(move |_, window, cx| {
+                                Display {
+                                    preference,
+                                    ..current()
+                                }
+                                .save();
+                                apply_theme(cx);
+                                window.refresh();
+                            }),
+                    );
+                }
+                menu
+            }),
+    )
 }
 
 pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
@@ -185,6 +242,42 @@ pub(super) fn button(
         .label(label)
         .max_w_full()
         .when(primary, |b| b.primary())
+}
+
+pub(super) fn add_button(parent: &web_sys::Element, caption: &str, click: impl Fn() + 'static) {
+    let button = Form::button(parent, tr("+ Hinzufügen"), click);
+    style_add_button(&button, caption);
+}
+
+pub(super) fn style_add_button(button: &web_sys::HtmlButtonElement, caption: &str) {
+    button.set_attribute("data-variant", "accent").unwrap();
+    button.set_attribute("aria-label", caption).unwrap();
+    button.set_title(caption);
+}
+
+pub(crate) fn settings_list_row() -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .min_w_0()
+        .gap_2()
+        .pb_2()
+        .border_b_1()
+        .border_color(color(LINE))
+}
+
+pub(crate) fn settings_row_description() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .line_height(px(19.))
+}
+
+pub(crate) fn settings_row_actions() -> gpui_kit::Div {
+    div().flex().flex_shrink_0().items_center().gap_1()
 }
 
 pub(super) fn action(

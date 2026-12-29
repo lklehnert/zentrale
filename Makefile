@@ -15,8 +15,10 @@ build: web
 	cargo build --locked --release -p zentrale -p zentrale-worker
 
 web:
-	cd frontend && npm run build
-	sh crates/web/build.sh
+	assets=$$(mktemp -d) && trap 'rm -rf "$$assets"' EXIT && \
+		sh crates/web/build.sh "$$assets" && \
+		(cd frontend && ZENTRALE_WEB_ASSETS="$$assets" npm run build) && \
+		mv "$$assets" frontend/dist/app
 
 run: build goose
 	./target/release/zentrale
@@ -37,7 +39,7 @@ format:
 check:
 	cargo fmt --all -- --check
 	cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript --features zentrale-transcript/offline -- -D warnings
+	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript -- -D warnings
 	cd frontend && npm run format:check && npm run typecheck
 
 e2e: web goose

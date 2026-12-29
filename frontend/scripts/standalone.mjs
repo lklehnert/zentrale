@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 const [binary, assets] = process.argv.slice(2);
 const work = mkdtempSync(join(tmpdir(), "zentrale-native-"));
@@ -1396,6 +1397,27 @@ try {
   expect(
     Buffer.from(snapshot.attachments[id].example, "base64").toString(),
   ).toBe(payload);
+  await page.goto("/#/chats/" + id);
+  await expect(page.locator("#accessible-transcript")).toContainText("lesen");
+  const exported = page.waitForEvent("download");
+  await chooseCommand(page, "/export");
+  const exportedPath = join(work, "Testlauf.html");
+  await (await exported).saveAs(exportedPath);
+  const offlineContext = await browser.newContext({ offline: true });
+  try {
+    const viewer = await offlineContext.newPage();
+    const connections = [];
+    viewer.on("request", (request) => connections.push(request.url()));
+    const local = pathToFileURL(exportedPath).href;
+    await viewer.goto(local);
+    await expect(viewer.locator("#accessible-transcript")).toContainText(
+      "lesen",
+    );
+    await expect(viewer.locator("canvas").first()).toBeVisible();
+    expect(connections).toEqual([local]);
+  } finally {
+    await offlineContext.close();
+  }
 
   const beforeSide = await usage(id);
   const side = await page.evaluate(async (id) => {
@@ -1636,7 +1658,7 @@ try {
   await expect(commandSelection).toHaveText(/^\/web, /);
   await draft.press("Enter");
   const searchChoice = page.getByRole("combobox", {
-    name: "Websuche in diesem Chat erlauben",
+    name: "Websuche und Seitenabruf erlauben",
   });
   await expect(searchChoice).toBeFocused();
   await searchChoice.press("ArrowDown");
@@ -1976,6 +1998,7 @@ try {
     "deliver_file",
     "humanize_text",
     "web_search",
+    "web_fetch",
     "run_shell",
   ]);
   expect(calls[1]).toMatchObject({
@@ -2015,6 +2038,7 @@ try {
   expect(requests.at(-1).tools.map((t) => t.function.name)).toEqual([
     "deliver_file",
     "web_search",
+    "web_fetch",
     "run_shell",
   ]);
   expect(requests.at(-2)).toEqual(requests.at(-1));
@@ -3747,11 +3771,15 @@ try {
         }
         const hasShell = body.tools?.some(tool => tool.function.name === "run_shell");
         if (last.content === "Websuche testen" && hasShell) throw Error("A chat without a VM must not offer a shell");
+        if (last.content.startsWith?.("Webseite testen") &&
+            (hasShell || !body.tools.some(tool => tool.function.name === "web_fetch"))) throw Error("Expected a VM-free web reader");
         if (last.content === "Führe den Testbefehl aus" && !hasShell) {
           message.content = "Wähle eine Maschine oder einen Pool für die MicroVM.";
         }
         const tool = last.content === "Websuche testen" ? ["web_search",{query:"Test"}]
           : last.content === "Fehlschlagende Websuche testen" ? ["web_search",{query:"Nicht erreichbar"}]
+          : last.content === "Webseite testen, intern" ? ["web_fetch",{url:"http://127.0.0.1/"}]
+          : last.content === "Webseite testen, öffentlich" ? ["web_fetch",{url:"https://example.com/?fixture=example"}]
           : last.content === "Führe den Testbefehl aus" && hasShell ? ["run_shell",{command:"printf vm"}]
           : last.content === "Ungültige Pfade testen" ? ["deliver_file",{name:"fixture.pdf",path:"/outside.pdf"}] : null;
         if (last.role === "tool") {
@@ -3762,7 +3790,9 @@ try {
                 first.tool_call_id !== "first-search" || !output.error) throw Error();
             message.content = JSON.parse(first.content).results[0].snippet + ", " + output.error;
           } else {
-            message.content = output.error ?? (last.tool_call_id === "web_search"
+            message.content = output.error ?? (last.tool_call_id === "web_fetch"
+              ? output.title + ": " + (output.content.includes("documentation examples") ? "Webseitentext verfügbar" : "Webseitentext fehlt")
+              : last.tool_call_id === "web_search"
               ? output.results[0].snippet
               : "Befehl abgeschlossen: " + output.exitCode);
           }
@@ -3866,6 +3896,25 @@ try {
     await prompt("web-two", "Zwei Websuchen testen");
     await answer("Websuche aus dem Fixture, Web search is unavailable.");
     expect(readFileSync(join(work, "search-failures"), "utf8")).toBe("11");
+    expect(workerPids()).toEqual([]);
+
+    await prompt("fetch-internal", "Webseite testen, intern");
+    await answer(
+      "Webseitenabruf ist nur für öffentliche HTTP- und HTTPS-Adressen möglich.",
+    );
+    if (process.env.ZENTRALE_WEB_FETCH_LIVE === "1") {
+      await prompt("fetch-public", "Webseite testen, öffentlich");
+      await answer("Example Domain: Webseitentext verfügbar");
+      const fetchActivity = (await snapshot()).messages
+        .flatMap((message) => message.activities ?? [])
+        .find((entry) => entry.name === "web_fetch" && entry.success);
+      expect(fetchActivity.content).toMatchObject({
+        title: "Example Domain",
+        url: "https://example.com/",
+      });
+      expect(fetchActivity.arguments).not.toContain("fixture=");
+      expect(fetchActivity.content).not.toHaveProperty("content");
+    }
     expect(workerPids()).toEqual([]);
 
     await prompt("invalid-tool-args", "Ungültige Pfade testen");

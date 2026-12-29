@@ -6,16 +6,29 @@ const SAVE: &str = "saveDomainShare";
 
 pub(super) fn open() {
     load(LIST, json!({}), |data| {
-        let accounts = rows(&data, "accounts").to_vec();
-        let choices = std::iter::once((tr("Dateifreigabe hinzufügen").to_owned(), Value::Null))
-            .chain(
-                rows(&data, LIST)
-                    .iter()
-                    .map(|share| (text(share, "name").to_owned(), share.clone())),
+        let list = connection_list(tr("Dateifreigaben"));
+        let accounts = Rc::new(rows(&data, "accounts").to_vec());
+        let available_accounts = accounts.clone();
+        add_button(&list, tr("Dateifreigabe hinzufügen"), move || {
+            forms::close();
+            edit(&Value::Null, &available_accounts);
+        });
+        let shares = rows(&data, LIST);
+        if shares.is_empty() {
+            forms::append(&list, "p", tr("Noch keine Dateifreigaben."));
+        }
+        for share in shares {
+            let (item, accounts) = (share.clone(), accounts.clone());
+            connection_row(
+                &list,
+                text(share, "name"),
+                text(share, "endpoint"),
+                move || {
+                    forms::close();
+                    edit(&item, &accounts);
+                },
             );
-        Form::new(tr("Dateifreigaben"), tr("Öffnen"), "", json!({}))
-            .settings_page()
-            .choose("DomainShare", choices, move |share| edit(&share, &accounts));
+        }
     });
 }
 
@@ -43,11 +56,16 @@ fn edit(share: &Value, accounts: &[Value]) {
             .map(option),
     );
     let mut form = Form::new(
-        "DomainShare",
+        if id.is_empty() {
+            tr("Dateifreigabe hinzufügen")
+        } else {
+            text(share, "name")
+        },
         tr("Speichern"),
         SAVE,
         json!({"input":{"id":id}}),
     )
+    .on_dismiss(open)
     .field("input.name", tr("Name"), "text", text(share, "name"))
     .field(
         "input.endpoint",

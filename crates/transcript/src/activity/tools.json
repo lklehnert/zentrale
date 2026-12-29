@@ -51,6 +51,7 @@
   "venv_cleanup": ["Python-Umgebung entfernen", "Remove Python environment"],
   "container": ["Container ausführen", "Run container"],
   "websearch web_search web.run": ["Im Web suchen", "Search the web"],
+  "web_fetch": ["Webseite abrufen", "Fetch web page"],
   "webfetch web_read": ["Webseite abrufen", "Fetch web page"],
   "share_list": ["Dateifreigaben anzeigen", "Show file shares"],
   "share_directory": ["Freigabeordner anzeigen", "Show shared folder"],

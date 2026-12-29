@@ -2,8 +2,6 @@ pub mod activity;
 #[cfg(target_arch = "wasm32")]
 pub mod dom;
 pub mod markdown;
-#[cfg(all(feature = "offline", target_arch = "wasm32"))]
-mod offline;
 pub mod patch;
 pub mod syntax;
 mod visual;

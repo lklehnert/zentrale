@@ -6,7 +6,7 @@ mod kit;
 mod native;
 mod picker;
 pub use guide::focus;
-pub(crate) use kit::{inline_view, settings_view};
+pub(crate) use kit::{inline_view, login_view, settings_view};
 pub(crate) use picker::{attach as attach_picker, refresh as refresh_picker};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -455,7 +455,19 @@ impl Form {
     }
 
     pub fn secondary(self, label: &str, action: impl Fn() + 'static) -> Self {
-        Self::button(&self.controls, label, move || {
+        let parent = if in_settings() {
+            self.controls
+                .last_element_child()
+                .filter(|item| item.class_list().contains("actions"))
+                .unwrap_or_else(|| {
+                    let row = append(&self.controls, "div", "");
+                    row.set_class_name("actions");
+                    row
+                })
+        } else {
+            self.controls.clone()
+        };
+        Self::button(&parent, label, move || {
             let inline = inline();
             close();
             follow(inline, &action);

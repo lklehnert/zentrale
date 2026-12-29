@@ -27,7 +27,7 @@ else
     ' "$wasm"
 fi
 gzip -n -9 -f "$wasm"
-cp crates/web/LICENSE-LUCIDE.txt crates/web/LICENSE-GPUI-KIT.txt crates/web/LICENSE-LOBE-ICONS.txt "$out/"
+cp crates/web/LICENSE-LUCIDE.txt crates/web/LICENSE-GPUI-KIT.txt crates/web/LICENSE-LOBE-ICONS.txt crates/web/LICENSE-NOTO-SANS.txt "$out/"
 cp crates/web/changes.css crates/web/panel.css crates/web/app.css crates/transcript/patch.css crates/web/start.js crates/web/callback.html crates/web/callback.js "$out/"
 manifest=$(
     cd "$out"

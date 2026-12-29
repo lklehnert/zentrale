@@ -271,6 +271,33 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> KitAttachment {
         let (owner, key, name) = (owner.to_owned(), file.id.clone(), file.name.clone());
+        if self.archive.is_some() {
+            let path = format!("/attachments/{owner}/{key}");
+            let card = file_card(
+                &key,
+                &name,
+                &file.mime_type,
+                file.size.map(|size| size as f64),
+            );
+            if !export::has_attachment(&path) {
+                return card.tooltip(format!("{name} · {}", tr("Nicht im Export enthalten")));
+            }
+            let preview = export::preview_image(&file.mime_type).map(|format| {
+                let path = path.clone();
+                move |workspace: &mut Workspace| workspace.preview_archive_image(&path, format)
+            });
+            let download = attachment_action(
+                &key,
+                &name,
+                tr("Herunterladen"),
+                Glyph::Download,
+                cx,
+                move |_| {
+                    export::download_attachment(&path);
+                },
+            );
+            return file_controls(card, &key, &name, preview, download, cx);
+        }
         let preview = file.preview(self.private.is_some()).map(|kind| {
             let (owner, key, name) = (owner.clone(), key.clone(), name.clone());
             move |workspace: &mut Workspace| workspace.preview_file(&owner, &key, &name, kind)

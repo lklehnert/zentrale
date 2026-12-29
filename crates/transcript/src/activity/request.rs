@@ -29,6 +29,7 @@ impl View {
             "web_search" | "websearch" | "web.run" | "share_search" => {
                 self.target(out, v, meta, "query", Text);
             }
+            "web_fetch" => self.target(out, v, meta, "url", Text),
             "share_directory" | "share_read" => self.target(out, v, meta, "path", Path),
             "share_download" => self.target(out, v, meta, "name", Path),
             "share_list" => {

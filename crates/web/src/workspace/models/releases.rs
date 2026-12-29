@@ -97,8 +97,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
         let header = append(&releases, "header", "");
         append(&header, "h2", tr("Freigegebene Modelle"));
         if available {
-            let button = Form::action(&header, add, "add");
-            let _ = button.set_attribute("data-variant", "accent");
+            style_add_button(&Form::action(&header, tr("+ Hinzufügen"), "add"), add);
         } else {
             Form::button(&header, tr("Provider konfigurieren"), providers::server);
         }
@@ -109,6 +108,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
             let row = append(&releases, "div", "");
             row.set_class_name("model-release");
             let description = append(&row, "div", "");
+            description.set_class_name("row-description");
             let heading = append(&description, "strong", title(option));
             let id = text(option, "modelId");
             let _ = heading.set_attribute("title", id);

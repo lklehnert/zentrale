@@ -5,6 +5,18 @@ impl View {
         let name = tool_key(name);
         match name {
             "github" => self.github(out, v),
+            "web_fetch" if v.is_object() && !failed => {
+                let title = string(&v["title"]);
+                if !title.is_empty() {
+                    out.push(Note(title.into()));
+                }
+                if v["truncated"] == true {
+                    out.push(Note(
+                        self.label("Gekürzter Seitentext", "Page text shortened")
+                            .into(),
+                    ));
+                }
+            }
             "web_search" | "websearch" | "web.run" if v.is_object() && !failed => {
                 let items = list(&v["results"]);
                 let count = v["count"]

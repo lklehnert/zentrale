@@ -38,32 +38,50 @@ pub(in crate::workspace) fn connection_row(
     detail: &str,
     open: impl Fn() + 'static,
 ) -> Element {
+    let (name, actions) = list_row(list);
+    append(&name, "strong", title);
+    if !detail.is_empty() {
+        append(&name, "small", detail);
+    }
+    let edit = tr("Bearbeiten");
+    row_icon(
+        &actions,
+        Glyph::Pencil,
+        edit,
+        &format!("{edit}, {title}"),
+        open,
+    );
+    actions
+}
+
+pub(super) fn list_row(list: &Element) -> (Element, Element) {
     let item = append(list, "article", "");
     item.set_class_name("connection-row");
     let header = append(&item, "header", "");
     let name = append(&header, "div", "");
-    append(&name, "h2", title);
-    if !detail.is_empty() {
-        append(&name, "small", detail);
-    }
+    name.set_class_name("row-description");
     let actions = append(&header, "div", "");
     actions.set_class_name("connection-row-actions");
-    let button = menu::button(&actions, "", open);
-    let _ = button.set_attribute("data-variant", "quiet");
-    let edit = tr("Bearbeiten");
-    form_icon(&button, Glyph::Pencil, edit, &format!("{edit}, {title}"));
-    actions
+    (name, actions)
 }
 
-fn row(parent: &Element) -> Element {
-    let el = append(parent, "div", "");
-    el.set_class_name("settings-row");
-    el
+pub(super) fn row_icon(
+    actions: &Element,
+    glyph: Glyph,
+    title: &str,
+    label: &str,
+    open: impl Fn() + 'static,
+) {
+    let button = menu::button(actions, "", open);
+    let _ = button.set_attribute("data-variant", "quiet");
+    form_icon(&button, glyph, title, label);
 }
-type Open = Rc<dyn Fn(&str, Value)>;
-fn action(parent: &Element, title: &str, open: &Open, mode: &'static str, value: &Value) {
-    let (open, value) = (open.clone(), value.clone());
-    menu::button(parent, title, move || open(mode, value.clone()));
+
+fn edit(user: Value) {
+    forms::close();
+    load("status", json!({}), move |data| {
+        account(user, data["status"]["oidc"] == true)
+    });
 }
 
 impl Section {
@@ -87,27 +105,12 @@ impl Section {
             });
             return;
         }
-        let open: Open = Rc::new(|mode, value| {
-            forms::close();
-            match mode {
-                "user" => load("status", json!({}), move |data| {
-                    account(value, data["status"]["oidc"] == true)
-                }),
-                "grants" => grants(value),
-                _ => unreachable!(),
-            }
-        });
         let body = &self.body;
         body.set_text_content(None);
-        action(
-            body,
-            tr("Benutzer hinzufügen"),
-            &open,
-            "user",
-            &json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}),
-        );
+        add_button(body, tr("Benutzer hinzufügen"), || {
+            edit(json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}));
+        });
         for user in rows(&data, "users") {
-            let line = row(body);
             let status = if user["disabled"] == true {
                 tr("Deaktiviert")
             } else if user["role"] == "admin" {
@@ -115,15 +118,26 @@ impl Section {
             } else {
                 tr("Benutzer")
             };
-            let click = open.clone();
-            let value = user.clone();
-            let button = menu::button(&line, text(user, "name"), move || {
-                click("user", value.clone())
-            });
-            append(&button, "span", &format!("@{}", text(user, "username")));
-            append(&button, "small", status);
+            let name = text(user, "name");
+            let username = text(user, "username");
+            let user_data = user.clone();
+            let actions =
+                connection_row(body, name, &format!("@{username} · {status}"), move || {
+                    edit(user_data.clone());
+                });
             if user["role"] != "admin" {
-                action(&line, tr("Maschinenfreigaben"), &open, "grants", user)
+                let user_data = user.clone();
+                let title = tr("Maschinenfreigaben");
+                row_icon(
+                    &actions,
+                    Glyph::Server,
+                    title,
+                    &format!("{title}, {name}"),
+                    move || {
+                        forms::close();
+                        grants(user_data.clone());
+                    },
+                );
             }
         }
     }

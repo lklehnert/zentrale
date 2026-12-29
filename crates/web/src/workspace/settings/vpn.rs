@@ -28,7 +28,7 @@ pub(in crate::workspace) fn vpn() {
             "blocked" => tr("VPN-Verbindungen sind derzeit gesperrt."),
             _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
         };
-        let mut form = Form::new("WireGuard", tr("Status aktualisieren"), "", json!({}))
+        let mut form = Form::new("WireGuard", tr("Schließen"), "", json!({}))
             .settings_page()
             .note(tr(
                 "Gilt für Unterhaltungen mit ausgewähltem VPN, einschließlich DNS und VM-Verkehr.",
@@ -64,7 +64,7 @@ pub(in crate::workspace) fn vpn() {
                 form = form.secondary(title(action), move || confirm(action));
             }
         }
-        form.show(|_| vpn())
+        form.secondary(tr("Status aktualisieren"), vpn).save()
     })
 }
 

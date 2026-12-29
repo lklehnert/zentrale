@@ -70,6 +70,9 @@ pub(super) fn web_url(url: &str) -> Option<Url> {
 }
 
 pub(super) fn open(url: &str) {
+    if super::export::download_attachment(url) {
+        return;
+    }
     let Some(url) = web_url(url) else { return };
     let link: HtmlAnchorElement = crate::browser::window()
         .document()
@@ -562,7 +565,7 @@ fn render_prose<'a>(
             }
             if b.heading > 0 {
                 row = row
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::BOLD)
                     .pt_1()
                     .text_size(px(if b.heading == 1 { 21. } else { 18. }));
             }

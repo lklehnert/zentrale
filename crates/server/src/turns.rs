@@ -247,14 +247,14 @@ impl Completion {
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
         self.body["tools"] = tools::declarations(humanizer.is_some());
         if !self.private {
-            self.enable_search();
+            self.enable_web();
         }
         self.body["parallel_tool_calls"] = false.into();
         self.humanizer = humanizer;
     }
 
-    pub fn enable_search(&mut self) {
-        tools::declare_search(&mut self.body["tools"]);
+    pub fn enable_web(&mut self) {
+        tools::declare_web(&mut self.body["tools"]);
     }
 }
 fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {
@@ -855,6 +855,10 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 tools::Job::Search(query) => {
                     let found = tools::search::execute(app, request.network, &query).await;
                     tools::Activity::searched(&query, found)
+                }
+                tools::Job::Fetch(call) => {
+                    let page = tools::fetch::execute(app, request.network, &call).await;
+                    tools::Activity::fetched(&call, page)
                 }
                 tools::Job::Share(call) => {
                     call.execute(app, request.share_agent.as_deref(), request.network)

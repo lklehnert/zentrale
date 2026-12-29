@@ -197,39 +197,6 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
             .set_attribute("data-setup-step", "author")
             .unwrap();
     }
-    let display = crate::appearance::current();
-    let preferences = append(&form.controls, "div", "");
-    preferences.set_class_name("actions");
-    Form::button(
-        &preferences,
-        if display.english {
-            "Deutsch"
-        } else {
-            "English"
-        },
-        || {
-            let current = crate::appearance::current();
-            crate::appearance::Display {
-                english: !current.english,
-                ..current
-            }
-            .save();
-            reload(Value::Null);
-        },
-    );
-    Form::button(
-        &preferences,
-        label(if display.dark { "Hell" } else { "Dunkel" }),
-        || {
-            let current = crate::appearance::current();
-            crate::appearance::Display {
-                dark: !current.dark,
-                ..current
-            }
-            .save();
-            reload(Value::Null);
-        },
-    );
     input_events(|| {});
     form.execute(
         move |mut args, _| {
@@ -312,18 +279,14 @@ impl Editor {
         element("apply")
             .unchecked_into::<HtmlButtonElement>()
             .set_disabled(!dirty);
-        element("discard")
+        element("dismiss")
             .unchecked_into::<HtmlButtonElement>()
             .set_hidden(!dirty);
-        element("feedback")
-            .set_text_content(dirty.then_some(label("Nicht gespeicherte Änderungen")));
     }
 }
 
 pub fn edit_identity(form: Form) {
     let editor = Rc::new(Editor(RefCell::new(current())));
-    let discard = editor.clone();
-    Form::button(&form.controls, label("Verwerfen"), move || discard.show()).set_id("discard");
     let edit = editor.clone();
     input_events(move || {
         if !element("controls").has_attribute("inert") {
@@ -359,6 +322,17 @@ pub fn edit_identity(form: Form) {
         },
         |_| {},
     );
+    let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
+    dismiss.set_text_content(Some(label("Verwerfen")));
+    let discard = editor.clone();
+    let reset = Closure::<dyn Fn()>::new(move || {
+        discard.show();
+        let name = field("identity.name");
+        if !native::focus(&name) {
+            let _ = name.focus();
+        }
+    });
+    dismiss.set_onclick(Some(reset.into_js_value().unchecked_ref()));
     editor.update();
     crate::watch::subscribe(
         IDENTITY,

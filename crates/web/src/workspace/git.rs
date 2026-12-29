@@ -223,11 +223,10 @@ pub(super) fn providers(global: bool) {
         let list = connection_list(title);
         let actions = append(&list, "div", "");
         actions.set_class_name("actions");
-        let add = menu::button(&actions, tr("Git-Verbindung hinzufügen"), move || {
+        add_button(&actions, tr("Git-Verbindung hinzufügen"), move || {
             forms::close();
             choose_provider(global);
         });
-        let _ = add.set_attribute("data-variant", "accent");
         let connections = rows(&data, CONNECTIONS);
         if connections.is_empty() {
             append(&list, "p", tr("Noch keine Git-Verbindungen."));

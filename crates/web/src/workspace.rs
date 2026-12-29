@@ -8,8 +8,10 @@ use gpui_kit::component::{
     empty::{Empty, EmptyDescription, EmptyHeader},
     message::MessageContent,
 };
-pub(crate) use ui::explained_label;
 use ui::*;
+pub(crate) use ui::{
+    explained_label, settings_list_row, settings_row_actions, settings_row_description,
+};
 mod activity;
 mod catalog;
 mod commands;
@@ -68,6 +70,7 @@ const HOME_DRAFT: &str = "draft/home";
 #[derive(Default)]
 struct Workspace {
     account: Value,
+    archive: Option<export::Viewer>,
     route: Route,
     index: Index,
     chat: Conversation,
@@ -101,6 +104,104 @@ struct Workspace {
 }
 
 impl Workspace {
+    fn message_rows(
+        &self,
+        mut history: gpui_kit::Stateful<gpui_kit::Div>,
+        id: &str,
+        messages: &[Message],
+        branchable: bool,
+        layout: Option<&history::Layout>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let mut tool_rows = Vec::new();
+        for m in messages.iter().rev() {
+            let mut files = self.message_attachments(id, m, cx);
+            let mut row = div()
+                .id(SharedString::from(m.id.clone()))
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .gap_1()
+                .min_w_0()
+                .children(layout.and_then(|layout| layout.marker(&m.id)));
+            match m.role.as_str() {
+                "user" => {
+                    let body = MessageContent::new().gap_1().children(files.take());
+                    let prompt = message_with_content(tr("Du"), &m.content, true, body);
+                    row = row.child(prompt.when(branchable || !m.content.is_empty(), |prompt| {
+                        prompt.footer(message_actions(&m.content).when(branchable, |footer| {
+                            let (fork, edit) = (m.id.clone(), m.id.clone());
+                            footer
+                                .child(message_action(
+                                    tr("Abzweigen"),
+                                    Glyph::GitFork,
+                                    cx,
+                                    move |this| this.branch(&fork, false),
+                                ))
+                                .child(message_action(
+                                    tr("Bearbeiten"),
+                                    Glyph::Pencil,
+                                    cx,
+                                    move |this| this.branch(&edit, true),
+                                ))
+                        }))
+                    }));
+                    if let Some(delivery) = &m.delivery {
+                        let label = match delivery.status {
+                            "pending" => Some(tr("Wird gesendet …")),
+                            "rejected" => Some(tr("Die Nachricht konnte nicht gesendet werden.")),
+                            _ => None,
+                        };
+                        if let Some(label) = label {
+                            row = row.child(
+                                div()
+                                    .self_end()
+                                    .text_sm()
+                                    .text_color(color(MUTED))
+                                    .child(label),
+                            );
+                        }
+                    }
+                }
+                "assistant" if !m.content.is_empty() => {
+                    let blocks = m.formatted.get_or_init(|| {
+                        crate::markdown::parse_answer_links(&m.content, |url| {
+                            export::has_attachment(url).then(|| url.to_owned())
+                        })
+                    });
+                    row = row.child(response::answer(
+                        &m.model_name,
+                        &m.provider_brand,
+                        blocks,
+                        (!m.streaming).then_some(m.content.as_str()),
+                    ))
+                }
+                "goal" => {
+                    if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
+                        row = row.child(message(
+                            &format!("{}, {}", tr("Ziel"), goals::status(&goal.status)),
+                            &goals::summary(&goal),
+                            false,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+            if activity::has_details(m) {
+                row = row.child(self.inline_activity(m, cx));
+            }
+            row = row.children(files);
+            if m.role == "tool" && m.attachments.is_empty() {
+                tool_rows.push(row);
+            } else {
+                history = history
+                    .children(activity::take_rows(&mut tool_rows))
+                    .child(row);
+            }
+        }
+        history.children(activity::take_rows(&mut tool_rows))
+    }
+
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
             Event::AccessLoaded(request, result) => self.load_access(request, result),
@@ -868,7 +969,6 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
-        let modal_open = dialogs::sync(window, cx);
         let root = div()
             .size_full()
             .flex()
@@ -876,8 +976,22 @@ impl Render for Workspace {
             .text_size(px(15.))
             .text_color(color(INK))
             .bg(color(BACKGROUND));
+        if self.archive.is_some() {
+            return root.child(self.render_archive(width, cx));
+        }
+        let modal_open = dialogs::sync(window, cx);
         if self.account.is_null() {
-            return root;
+            let login = crate::browser::window()
+                .document()
+                .and_then(|doc| doc.body())
+                .is_some_and(|body| body.class_list().contains("login"));
+            return root.when(login, |root| {
+                root.child(forms::login_view(
+                    width,
+                    f32::from(window.visual_viewport_bounds().size.height),
+                ))
+                .child(sign_in_preferences())
+            });
         }
         if let Some(route) = self.settings_route {
             self.web.hide_editor();
@@ -1119,91 +1233,10 @@ impl Render for Workspace {
                 Self::review_history,
             ));
         }
-        let mut tool_rows = Vec::new();
-        for m in chat.messages.iter().rev().filter(|_| !reviewer) {
-            let mut files = self.message_attachments(id, m, cx);
-            let mut row = div()
-                .id(SharedString::from(m.id.clone()))
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .gap_1()
-                .min_w_0()
-                .children(layout.as_ref().and_then(|layout| layout.marker(&m.id)));
-            match m.role.as_str() {
-                "user" => {
-                    let body = MessageContent::new().gap_1().children(files.take());
-                    let prompt = message_with_content(tr("Du"), &m.content, true, body);
-                    row = row.child(prompt.when(branchable || !m.content.is_empty(), |prompt| {
-                        prompt.footer(message_actions(&m.content).when(branchable, |footer| {
-                            let (fork, edit) = (m.id.clone(), m.id.clone());
-                            footer
-                                .child(message_action(
-                                    tr("Abzweigen"),
-                                    Glyph::GitFork,
-                                    cx,
-                                    move |this| this.branch(&fork, false),
-                                ))
-                                .child(message_action(
-                                    tr("Bearbeiten"),
-                                    Glyph::Pencil,
-                                    cx,
-                                    move |this| this.branch(&edit, true),
-                                ))
-                        }))
-                    }));
-                    if let Some(delivery) = &m.delivery {
-                        let label = match delivery.status {
-                            "pending" => Some(tr("Wird gesendet …")),
-                            "rejected" => Some(tr("Die Nachricht konnte nicht gesendet werden.")),
-                            _ => None,
-                        };
-                        if let Some(label) = label {
-                            row = row.child(
-                                div()
-                                    .self_end()
-                                    .text_sm()
-                                    .text_color(color(MUTED))
-                                    .child(label),
-                            );
-                        }
-                    }
-                }
-                "assistant" if !m.content.is_empty() => {
-                    let blocks = m
-                        .formatted
-                        .get_or_init(|| crate::markdown::parse_answer(&m.content));
-                    row = row.child(response::answer(
-                        &m.model_name,
-                        &m.provider_brand,
-                        blocks,
-                        (!m.streaming).then_some(m.content.as_str()),
-                    ))
-                }
-                "goal" => {
-                    if let Ok(goal) = serde_json::from_str::<Goal>(&m.content) {
-                        row = row.child(message(
-                            &format!("{}, {}", tr("Ziel"), goals::status(&goal.status)),
-                            &goals::summary(&goal),
-                            false,
-                        ));
-                    }
-                }
-                _ => {}
-            }
-            if activity::has_details(m) {
-                row = row.child(self.inline_activity(m, cx));
-            }
-            row = row.children(files);
-            if m.role == "tool" && m.attachments.is_empty() {
-                tool_rows.push(row);
-            } else {
-                history = history
-                    .children(activity::take_rows(&mut tool_rows))
-                    .child(row);
-            }
+        if !reviewer {
+            history =
+                self.message_rows(history, id, &chat.messages, branchable, layout.as_ref(), cx);
         }
-        history = history.children(activity::take_rows(&mut tool_rows));
         if let Some(frame) = live {
             history = history.child(div().id("stream").flex_shrink_0().child(response::answer(
                 &frame.model_name,
@@ -1466,6 +1499,27 @@ impl Render for Workspace {
     }
 }
 
+fn init_ui(cx: &mut App) {
+    cx.text_system()
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!("../NotoSans.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../NotoSans-Bold.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../NotoSans-Italic.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../NotoSans-BoldItalic.ttf").as_slice()),
+            Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
+        ])
+        .expect("embedded fonts");
+    gpui_kit::init(cx);
+    cx.set_reduce_motion(
+        crate::browser::window()
+            .match_media("(prefers-reduced-motion: reduce)")
+            .ok()
+            .flatten()
+            .is_some_and(|media| media.matches()),
+    );
+    apply_theme(cx);
+}
+
 #[wasm_bindgen]
 pub async fn start(session: Option<String>) {
     crate::appearance::current().apply();
@@ -1474,23 +1528,15 @@ pub async fn start(session: Option<String>) {
     gpui_kit::platform::single_threaded_web()
         .with_assets(ChatAssets)
         .run(move |cx: &mut App| {
-            cx.text_system()
-                .add_fonts(vec![
-                    Cow::Borrowed(include_bytes!("../NotoSans.ttf").as_slice()),
-                    Cow::Borrowed(include_bytes!("../JetBrainsMono.ttf").as_slice()),
-                ])
-                .expect("embedded fonts");
-            gpui_kit::init(cx);
-            cx.set_reduce_motion(
-                crate::browser::window()
-                    .match_media("(prefers-reduced-motion: reduce)")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|media| media.matches()),
-            );
-            apply_theme(cx);
+            init_ui(cx);
             gpui_kit::open_window(Default::default(), cx, move |window, cx| {
                 dialogs::install(window, cx);
+                crate::appearance::follow_system(|| {
+                    dialogs::in_window(|window, cx| {
+                        apply_theme(cx);
+                        window.refresh();
+                    })
+                });
                 response::install_copy(window, cx);
                 cx.new(|cx| {
                     let entity = cx.weak_entity();

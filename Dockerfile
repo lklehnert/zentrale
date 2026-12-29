@@ -15,10 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 COPY Cargo.lock Cargo.toml ./
 COPY crates/ crates/
 
-FROM wasm AS viewer
+FROM wasm AS gpui
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=wasm-registry,sharing=locked \
     --mount=type=cache,target=/src/target,id=wasm-target,sharing=locked \
-    sh crates/transcript/build.sh > /viewer.html
+    sh crates/web/build.sh /out
 
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS frontend
 WORKDIR /src/frontend
@@ -26,13 +26,8 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY frontend/ ./
 COPY crates/web/src/syntax.json /src/crates/web/src/syntax.json
-COPY --from=viewer /viewer.html /viewer.html
-RUN ZENTRALE_VIEWER=/viewer.html npm run build
-
-FROM viewer AS gpui
-RUN --mount=type=cache,target=/usr/local/cargo/registry,id=wasm-registry,sharing=locked \
-    --mount=type=cache,target=/src/target,id=wasm-target,sharing=locked \
-    sh crates/web/build.sh /out
+COPY --from=gpui /out/ /gpui/
+RUN ZENTRALE_WEB_ASSETS=/gpui npm run build
 
 FROM rust:1.100.1-slim-bookworm AS engine
 WORKDIR /src

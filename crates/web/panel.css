@@ -203,6 +203,10 @@
   outline: 2px solid var(--primary, #5949cf);
   outline-offset: 2px;
 }
+#panel :where(input:not([type="checkbox"], [type="radio"]), select, textarea):focus {
+  border-color: var(--primary, #5949cf);
+  outline: none;
+}
 #panel [aria-invalid="true"] { border-color: var(--panel-danger); }
 
 :is(#panel, #terminal) button { min-height: var(--control-height); }
@@ -342,7 +346,7 @@
   white-space: normal;
   pointer-events: none;
 }
-.connection-row h2 { font-size: .94rem; font-weight: 550; margin: 0; }
+.connection-row strong { display: block; font-size: .94rem; font-weight: 600; }
 .connection-row small { display: block; opacity: .8; font-size: .78rem; }
 .connection-row button { min-width: var(--control-height); }
 .connection-row button:hover { text-decoration: underline; }
@@ -360,7 +364,7 @@
 .model-browser :is(input,button):not([role=menuitem]) { background: transparent; min-width: 0; }
 .model-browser button { cursor: pointer; }
 .model-browser button:disabled { opacity: .6; cursor: wait; }
-.model-browser :is(button,input):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.model-browser button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .model-browser button:not(:disabled):hover { background: #85968f1a; }
 .model-browser [role=status][data-error] { color: light-dark(#ac3028,#ffbaaf); }
 .model-browser article { padding: .8rem 1rem 1rem; background: #85968f0c; border: 1px solid #85968f42; border-radius: .85rem; margin: .85rem 0; }
@@ -372,12 +376,12 @@
 .model-browser dd { font-variant-numeric: tabular-nums; margin: 0; }
 
 /* The administration report also mounts inline in the classic shell. */
-.usage-report { --edge: #85968f50; font-size: .9rem; line-height: 1.5; font-variant-numeric: tabular-nums; min-width: 0; }
+.usage-report { --edge: #85968f50; font-size: .9rem; line-height: 1.5; font-variant-numeric: tabular-nums; min-width: 0; container-type: inline-size; }
 #panel .preview:has(.usage-report) { max-height: none; }
 .usage-report :is(h1, dd, dt, dl, p, ul) { margin: 0; }
 .usage-report h1 { font-size: 1.45rem; font-weight: 580; }
 .usage-report > p, .usage-report small { display: block; opacity: .8; }
-.usage-report :is(.filters, ul, .totals, .ticks, [role=tooltip] dl) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.usage-report :is(.filters, ul, .totals, .ticks) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 .usage-report :is(.filters, ul, .totals, section) { margin-block: .75rem; }
 .usage-report :is(.filters, ul, .totals) { padding: 0; }
 .usage-report label { display: grid; gap: .25rem; min-width: 0; max-width: 100%; }
@@ -393,6 +397,7 @@
 #panel .usage-report button[aria-pressed=true], .usage-report button[aria-pressed=true] { color: white; background: #5949cf; }
 .usage-report section, .usage-report .totals > div { padding: .65rem .75rem; border: 1px solid var(--edge); border-radius: .6rem; position: relative; }
 .usage-report .totals > div { flex: 1 1 10rem; }
+.usage-report .totals { align-items: stretch; }
 .usage-report .totals dd { font-weight: 550; font-size: 1.1rem; }
 .usage-report section .filters { margin-top: 0; }
 .usage-report .scroll { overflow-x: auto; }
@@ -401,12 +406,16 @@
 .usage-report .bars button:is(:hover, :focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
 .usage-report .bars button:empty::before { content: ''; height: 2px; background: var(--edge); }
 .usage-report .ticks { justify-content: space-between; font-size: .75rem; }
+@container (max-width: 420px) {
+  .usage-report .ticks > :nth-child(even):not(:last-child) { display:none; }
+}
 .usage-report ul { list-style: none; align-items: baseline; margin-bottom: 0; }
 .usage-report :is(li, [role=tooltip] dt)::before { content: ''; display: inline-block; margin-right: .4rem; width: .65rem; height: .65rem; border-radius: .14rem; background: var(--series); }
 .usage-report [role=tooltip] { position: absolute; z-index: 3; background: Canvas; color: CanvasText; width: max-content; max-width: 96%; pointer-events: none; padding: .75rem; border: 1px solid var(--edge); border-radius: .6rem; box-shadow: 0 .4rem 1rem #121b1720; }
 .usage-report [role=tooltip] dl { display: grid; gap: .3rem .9rem; grid-template-columns: minmax(0,1fr) auto; margin-block: .35rem; overflow-wrap: anywhere; }
 .usage-report [role=tooltip] dd { text-align: right; }
 .usage-report table { border-collapse: collapse; width: 100%; }
+.usage-report th { white-space: nowrap; }
 .usage-report :is(th,td) { text-align: left; padding: .6rem .45rem; border-bottom: 1px solid var(--edge); }
 .usage-report :is(th,td):nth-child(n+3) { text-align: right; }
 .usage-report td:nth-child(n+3) { white-space: nowrap; }
@@ -454,9 +463,10 @@ html[data-kit-palette] #panel[data-settings] {
 #panel[data-settings] #controls > :is(label, fieldset, details, p):not([hidden]) {
   max-width: 39rem;
 }
-#panel[data-settings] .connection-list h3 {
-  margin: 1.25rem 0 .4rem;
-  color: var(--muted);
+#panel[data-settings] .connection-list h2 {
+  margin: 1rem 0 .25rem;
+  font-size: 1rem;
+  font-weight: 700;
 }
 #panel[data-settings] .connection-list .actions { margin: 0 0 .75rem; }
 #panel[data-settings] .connection-row {
@@ -504,7 +514,7 @@ html[data-kit-palette] #panel[data-settings] {
 #panel .model-release-actions { display: flex; flex-shrink: 0; gap: .25rem; }
 #panel .model-release:last-child { border-bottom: 0; }
 #panel .search-provider-list { margin-bottom: 1rem; }
-#panel .search-provider-list > .actions { align-items: center; justify-content: space-between; }
+#panel .search-provider-list > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 #panel .search-provider-list h2 { margin: 0; }
 
 .task-recap {

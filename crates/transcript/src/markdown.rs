@@ -164,7 +164,8 @@ pub fn accessible_answer(input: &str) -> Cow<'_, str> {
     }
     let mut previous = 0;
     let mut plain = String::new();
-    for (event, range) in parser(input, Options::ENABLE_FOOTNOTES).into_offset_iter() {
+    let source = visual::protect_comments(input);
+    for (event, range) in parser(&source, Options::ENABLE_FOOTNOTES).into_offset_iter() {
         if matches!(event, Start(Tag::HtmlBlock))
             && let Some(comment) = visual::comment(&input[range.clone()])
         {
@@ -194,7 +195,12 @@ fn parse_blocks(input: &str, local: impl Fn(&str) -> Option<String>, visuals: bo
     let mut style = Style::default();
     let mut styles = Vec::new();
     let mut visual_html = false;
-    for (event, range) in parser(input, Options::ENABLE_FOOTNOTES).into_offset_iter() {
+    let source = if visuals {
+        visual::protect_comments(input)
+    } else {
+        Cow::Borrowed(input)
+    };
+    for (event, range) in parser(&source, Options::ENABLE_FOOTNOTES).into_offset_iter() {
         current.list_depth = lists.len().min(7);
         current.quote = quotes > 0;
         match event {
@@ -379,6 +385,8 @@ mod tests {
             "<svg viewBox=\"0 0 80000 80000\"><rect width=\"8\" height=\"8\"/></svg>",
             "<svg viewBox=\"0 0 8 8\"><foreignObject><p>Markup</p></foreignObject></svg>",
             "<svg viewBox=\"0 0 8 8\"><script>alert(1)</script></svg>",
+            "<svg viewBox=\"0 0 8 8\"><path marker-end=\"url(https://example.test/arrow)\" d=\"M0 0L8 8\"/></svg>",
+            "<svg viewBox=\"0 0 8 8\"><defs><marker id=\"a\"><path marker-end=\"url(#a)\" d=\"M0 0L8 8\"/></marker></defs></svg>",
         ] {
             let body = format!("Text.\n\n<!-- zentrale-visual v1\n{unsafe_svg}\n-->\n\nWeiter.");
             let blocks = parse_answer(&body);
@@ -387,6 +395,42 @@ mod tests {
             assert!(!accessible_answer(&body).contains(unsafe_svg));
         }
     }
+
+    #[test]
+    fn diagram_skips_nested_comments_and_accepts_local_arrows() {
+        let open = r##"Davor.
+
+<!-- zentrale-visual v1
+<svg viewBox="0 0 40 20"><title>Verbindung</title>
+<defs><marker id="arrow" markerWidth="4" markerHeight="4" refX="3" refY="2" orient="auto">
+  <path d="M0 0L4 2L0 4Z"/>
+</marker></defs>
+<!-- Verbindung mit Pfeil -->
+
+<line x1="2" y1="10" x2="38" y2="10" marker-end="url(#arrow)"/>"##;
+        assert_eq!(parse_answer(open).len(), 1);
+        assert_eq!(accessible_answer(open).trim_end(), "Davor.");
+        let source = format!("{open}\n</svg>\n-->\n\n## Danach");
+        let blocks = parse_answer(&source);
+        assert_eq!(blocks.len(), 3);
+        let visual = blocks[1].visual.as_ref().unwrap();
+        assert!(visual.svg(0).contains("marker-end=\"url(#arrow)\""));
+        assert!(!visual.svg(0).contains("<!--"));
+        assert_eq!(blocks[2].heading, 2);
+        assert_eq!(
+            accessible_answer(&source),
+            "Davor.\n\nVerbindung\n\n## Danach"
+        );
+
+        let fenced = format!("```markdown\n{source}\n```");
+        assert!(
+            parse_answer(&fenced)[0]
+                .text
+                .contains("<!-- Verbindung mit Pfeil -->")
+        );
+        assert_eq!(accessible_answer(&fenced), fenced);
+    }
+
     #[test]
     fn styled_ranges_are_utf8_and_never_overlap() {
         let doc = parse(

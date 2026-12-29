@@ -1,7 +1,8 @@
 //! A bounded SVG profile for diagrams in assistant Markdown. Only newly
 //! serialized SVG crosses into the image renderers.
+use pulldown_cmark::{Event, Options, Tag};
 use roxmltree::{Document, Node, ParsingOptions};
-use std::{fmt::Write as _, rc::Rc};
+use std::{borrow::Cow, fmt::Write as _, rc::Rc};
 
 const MARKER: &str = "<!-- zentrale-visual v1";
 const NAMESPACE: &str = "http://www.w3.org/2000/svg";
@@ -26,6 +27,46 @@ pub(crate) fn comment(source: &str) -> Option<&str> {
         || header.starts_with("<!-- zentrale-visual ")
         || (rest.is_empty() && header.starts_with("<!--") && MARKER.starts_with(header)))
     .then_some(if header == MARKER { rest } else { "" })
+}
+
+/// Keep embedded XML comments from ending the Markdown wrapper. Mask their
+/// closing delimiters only in the parser input, leaving source offsets intact.
+pub(crate) fn protect_comments(input: &str) -> Cow<'_, str> {
+    if !input.contains(MARKER) {
+        return Cow::Borrowed(input);
+    }
+    let mut masked = None;
+    let mut end = 0;
+    for (event, range) in crate::markdown::parser(input, Options::empty()).into_offset_iter() {
+        if range.start < end || !matches!(event, Event::Start(Tag::HtmlBlock)) {
+            continue;
+        }
+        let Some((header, _)) = input[range.clone()].split_once('\n') else {
+            continue;
+        };
+        if header.trim() != MARKER {
+            continue;
+        }
+        let body = range.start + header.len() + 1;
+        let bytes = &input.as_bytes()[body..];
+        end = input.len();
+        let mut depth = 0;
+        for (i, token) in bytes.windows(3).enumerate() {
+            if token == b"<!-" && bytes.get(i + 3) == Some(&b'-') {
+                depth += 1;
+            } else if token == b"-->" {
+                if depth == 0 {
+                    end = body + i + 3;
+                    break;
+                }
+                depth -= 1;
+                masked.get_or_insert_with(|| input.as_bytes().to_vec())[body + i] = b' ';
+            }
+        }
+    }
+    masked.map_or(Cow::Borrowed(input), |bytes| {
+        Cow::Owned(String::from_utf8(bytes).unwrap())
+    })
 }
 
 impl Visual {
@@ -124,6 +165,9 @@ fn label<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn serialize(node: Node<'_, '_>, out: &mut String, depth: usize) -> Option<()> {
+    if node.is_comment() {
+        return Some(());
+    }
     if node.is_text() {
         if node
             .parent()
@@ -134,21 +178,20 @@ fn serialize(node: Node<'_, '_>, out: &mut String, depth: usize) -> Option<()> {
         return Some(());
     }
     let tag = node.tag_name().name();
+    let parent = node.parent_element()?.tag_name().name();
     if depth > MAX_DEPTH
         || !node.is_element()
         || !svg_namespace(node)
-        || !matches!(
-            tag,
-            "g" | "path"
-                | "rect"
-                | "circle"
-                | "ellipse"
-                | "line"
-                | "polyline"
-                | "polygon"
-                | "text"
-                | "tspan"
-        )
+        || !match (parent, tag) {
+            ("svg", "defs") | ("defs", "marker") => true,
+            ("defs", _) => false,
+            (
+                _,
+                "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon"
+                | "text" | "tspan",
+            ) => true,
+            _ => false,
+        }
     {
         return None;
     }
@@ -171,7 +214,7 @@ fn attributes(node: Node<'_, '_>, out: &mut String) -> Option<()> {
         {
             continue;
         }
-        if attr.namespace().is_some() || !allowed(name, value) {
+        if attr.namespace().is_some() || !allowed(node, name, value) {
             return None;
         }
         write!(out, " {name}=\"").unwrap();
@@ -181,9 +224,64 @@ fn attributes(node: Node<'_, '_>, out: &mut String) -> Option<()> {
     Some(())
 }
 
-fn allowed(name: &str, value: &str) -> bool {
+fn marker_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+}
+
+fn local_marker(node: Node<'_, '_>, value: &str) -> bool {
+    let Some(id) = value
+        .strip_prefix("url(#")
+        .and_then(|v| v.strip_suffix(')'))
+    else {
+        return false;
+    };
+    marker_id(id)
+        && matches!(
+            node.tag_name().name(),
+            "line" | "path" | "polyline" | "polygon"
+        )
+        && !node.ancestors().any(|parent| parent.has_tag_name("defs"))
+        && node
+            .document()
+            .root_element()
+            .children()
+            .filter(|child| child.has_tag_name("defs"))
+            .flat_map(|defs| defs.children())
+            .any(|marker| marker.has_tag_name("marker") && marker.attribute("id") == Some(id))
+}
+
+fn allowed(node: Node<'_, '_>, name: &str, value: &str) -> bool {
     let value = value.trim();
+    if node.has_tag_name("marker") {
+        match name {
+            "id" => return marker_id(value),
+            "refX" | "refY" | "markerWidth" | "markerHeight" => {
+                return value.parse::<f32>().is_ok_and(|n| n.abs() <= 4000.);
+            }
+            "orient" => {
+                return matches!(value, "auto" | "auto-start-reverse")
+                    || value.parse::<f32>().is_ok_and(|n| n.abs() <= 360.);
+            }
+            "markerUnits" => return matches!(value, "strokeWidth" | "userSpaceOnUse"),
+            "viewBox" => {
+                let values = value
+                    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|v| !v.is_empty());
+                return values.clone().count() == 4
+                    && values.enumerate().all(|(i, v)| {
+                        v.parse::<f32>()
+                            .is_ok_and(|n| n.abs() <= 4000. && (i < 2 || n > 0.))
+                    });
+            }
+            _ => {}
+        }
+    }
     match name {
+        "marker-start" | "marker-mid" | "marker-end" => local_marker(node, value),
         "x" | "y" | "x1" | "y1" | "x2" | "y2" | "dx" | "dy" | "cx" | "cy" | "r" | "rx" | "ry"
         | "width" | "height" | "stroke-width" | "font-size" | "opacity" | "fill-opacity"
         | "stroke-opacity" => value

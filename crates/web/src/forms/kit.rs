@@ -177,6 +177,13 @@ pub(super) fn show() {
         if !is_open() {
             return;
         }
+        if document()
+            .body()
+            .is_some_and(|body| body.class_list().contains("login"))
+        {
+            window.refresh();
+            return;
+        }
         if DIALOG.get().is_none() {
             TRIGGER.set(
                 document()
@@ -212,6 +219,7 @@ fn action(id: &'static str) -> impl IntoElement {
         .unwrap_or_else(|| label.clone());
     let checked = control.get_attribute("aria-checked");
     let primary = id == "apply";
+    let secondary = id == "dismiss" && in_settings();
     let busy = primary && element("fields").has_attribute("aria-busy");
     let disabled = control.disabled();
     let node = control.clone();
@@ -228,7 +236,8 @@ fn action(id: &'static str) -> impl IntoElement {
         kit_button(id)
             .h(px(crate::appearance::CONTROL_HEIGHT))
             .when(primary, |b| b.primary())
-            .when(!primary, |b| b.ghost())
+            .when(secondary, |b| b.outline())
+            .when(!primary && !secondary, |b| b.ghost())
             .when(id == "close-panel", |b| {
                 let glyph = if in_settings() || panel().has_attribute("data-parent") {
                     IconName::ArrowLeft
@@ -376,8 +385,11 @@ pub(crate) fn settings_view(width: f32, section: &str, tab: Option<&str>) -> imp
                             .when(back, |row| row.child(action("close-panel")))
                             .child(
                                 div()
+                                    .id("settings-form-title")
                                     .flex_1()
                                     .min_w_0()
+                                    .role(gpui_kit::Role::Heading)
+                                    .aria_level(2)
                                     .text_size(px(23.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
@@ -389,6 +401,8 @@ pub(crate) fn settings_view(width: f32, section: &str, tab: Option<&str>) -> imp
                     surface.child(
                         div()
                             .flex()
+                            .flex_wrap()
+                            .justify_end()
                             .flex_shrink_0()
                             .items_center()
                             .gap_2()
@@ -449,17 +463,52 @@ fn body(width: Pixels, room: Option<Pixels>) -> impl IntoElement {
     .into_any_element()
 }
 
+pub(crate) fn login_view(width: f32, height: f32) -> impl IntoElement {
+    use crate::{
+        appearance::{LINE, SURFACE},
+        workspace::color,
+    };
+
+    let width = px(440_f32.min((width - 32.).max(64.)));
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(is_open(), |page| {
+            page.child(
+                div()
+                    .w(width)
+                    .max_h(px((height - 72.).max(128.)))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded(px(9.))
+                    .border_1()
+                    .border_color(color(LINE))
+                    .bg(color(SURFACE))
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(element("heading").text_content().unwrap_or_default()),
+                    )
+                    .child(body(width - px(34.), Some(px((height - 178.).max(48.)))))
+                    .when(!control("apply").hidden(), |card| {
+                        card.child(div().flex().justify_end().child(action("apply")))
+                    }),
+            )
+        })
+}
+
 fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     if !is_open() {
         return dialog;
     }
     let host = panel();
-    let login = document()
-        .body()
-        .is_some_and(|b| b.class_list().contains("login"));
-    let width = if login {
-        440.
-    } else if host
+    let width = if host
         .query_selector(".preview, .git-review, textarea[name=yaml]")
         .unwrap()
         .is_some()
@@ -500,7 +549,6 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         .when(viewport.size.height >= window.viewport_size().height, |d| {
             d.centered()
         })
-        .overlay(!login)
         .overlay_closable(false)
         .close_button(false)
         .on_ok(|_, _, _| false)

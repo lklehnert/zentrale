@@ -8,6 +8,9 @@ use web_sys::{
     js_sys::{Array, Uint8Array},
 };
 
+mod viewer;
+pub(super) use viewer::{Viewer, download_attachment, has_attachment, preview_image};
+
 #[wasm_bindgen]
 extern "C" {
     type CompressionStream;
@@ -38,7 +41,8 @@ impl Workspace {
             }
             match result {
                 Ok((file, name)) => {
-                    if save(&file, &name).is_ok() {
+                    let name = if name.is_empty() { "Zentrale" } else { &name };
+                    if save(&file, &format!("{name}.html")).is_ok() {
                         forms::close();
                         return;
                     }
@@ -132,18 +136,16 @@ async fn archive(
 }
 
 fn save(file: &Blob, name: &str) -> Result<(), JsValue> {
-    let link: HtmlAnchorElement = window()
-        .document()
-        .unwrap()
-        .create_element("a")?
-        .dyn_into()?;
-    link.set_download(&format!(
-        "{}.html",
-        if name.is_empty() { "Zentrale" } else { name }
-    ));
+    let doc = window().document().ok_or(JsValue::NULL)?;
+    let link: HtmlAnchorElement = doc.create_element("a")?.dyn_into()?;
+    link.set_download(name);
     let url = Url::create_object_url_with_blob(file)?;
     link.set_href(&url);
+    if let Some(body) = doc.body() {
+        let _ = body.append_child(&link);
+    }
     link.click();
+    link.remove();
     let revoke = Closure::once_into_js(move || {
         let _ = Url::revoke_object_url(&url);
     });

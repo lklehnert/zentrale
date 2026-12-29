@@ -2,7 +2,9 @@
 //! The browser form remains the submission and constraint-validation backing.
 use super::{element, panel};
 use crate::appearance::{ACCENT, INK, MUTED, TINT, Tone, kit_button};
-use crate::workspace::{color, explained_label};
+use crate::workspace::{
+    color, explained_label, settings_list_row, settings_row_actions, settings_row_description,
+};
 use gpui_kit::{
     AnyElement, App, Entity, Focusable, FontWeight, IntoElement, Pixels, RenderOnce, ScrollHandle,
     SharedString, Subscription, Window,
@@ -89,28 +91,54 @@ fn submit() {
     activate(&element("apply").unchecked_into::<HtmlButtonElement>());
 }
 
+fn validation_message(node: &Element) -> String {
+    let Some(input) = node.dyn_ref::<HtmlInputElement>() else {
+        return super::label(if node.tag_name() == "SELECT" {
+            "Bitte eine Option auswählen."
+        } else {
+            "Bitte dieses Feld ausfüllen."
+        })
+        .into();
+    };
+    let validity = input.validity();
+    if validity.custom_error()
+        && let Ok(message) = input.validation_message()
+    {
+        return message;
+    }
+    if validity.range_underflow() {
+        return format!(
+            "{} {}",
+            super::label("Kleinster zulässiger Wert"),
+            input.min()
+        );
+    }
+    if validity.range_overflow() {
+        return format!(
+            "{} {}",
+            super::label("Größter zulässiger Wert"),
+            input.max()
+        );
+    }
+    let message = if validity.value_missing() {
+        "Bitte dieses Feld ausfüllen."
+    } else {
+        match input.type_().as_str() {
+            "email" => "Bitte eine gültige E-Mail-Adresse eingeben.",
+            "url" => "Bitte eine gültige URL eingeben.",
+            "number" => "Bitte eine zulässige Zahl eingeben.",
+            _ => "Bitte den eingegebenen Wert prüfen.",
+        }
+    };
+    super::label(message).into()
+}
+
 pub(super) fn activate(button: &HtmlButtonElement) {
     if panel().has_attribute("data-native-body")
         && button.type_() == "submit"
         && let Ok(Some(invalid)) = element("controls").query_selector(":invalid:not(:disabled)")
     {
-        let message = invalid
-            .dyn_ref::<HtmlInputElement>()
-            .map(HtmlInputElement::validation_message)
-            .or_else(|| {
-                invalid
-                    .dyn_ref::<HtmlSelectElement>()
-                    .map(HtmlSelectElement::validation_message)
-            })
-            .or_else(|| {
-                invalid
-                    .dyn_ref::<HtmlTextAreaElement>()
-                    .map(HtmlTextAreaElement::validation_message)
-            })
-            .and_then(Result::ok)
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| super::label("Bitte eine Option auswählen.").into());
-        element("problem").set_text_content(Some(&message));
+        element("problem").set_text_content(Some(&validation_message(&invalid)));
         focus(&invalid);
         return;
     }
@@ -123,7 +151,6 @@ fn picker_key(node: &Element, key: &str) {
     let _ = node.dispatch_event(
         &KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init).unwrap(),
     );
-    super::kit::refresh();
 }
 
 fn children(node: &Element) -> impl Iterator<Item = Element> {
@@ -166,7 +193,10 @@ impl RenderOnce for Body {
             .min_w_0()
             .w_full()
             .gap_2()
-            .when_some(self.room, |d, limit| d.max_h(limit).overflow_y_scroll())
+            .when_some(self.room, |d, limit| d.max_h(limit))
+            .when(self.room.is_some() || super::in_settings(), |d| {
+                d.min_h_0().flex_shrink_1().overflow_y_scroll()
+            })
             .children(children(&controls).filter_map(|node| render(node, window, cx)));
         ["problem", "feedback", "progress"]
             .into_iter()
@@ -263,8 +293,21 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
                     .into_any_element(),
             );
         }
-        "P" | "OUTPUT" | "SMALL" => div().text_sm().text_color(color(MUTED)).child(text),
-        "H2" | "H3" | "STRONG" | "LEGEND" => div()
+        "P" | "OUTPUT" => div().text_sm().text_color(color(MUTED)).child(text),
+        "SMALL" => div().text_xs().text_color(color(MUTED)).child(text),
+        "H2" | "H3" => {
+            return Some(
+                div()
+                    .id(("form-heading", id(&node)))
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(if tag == "H2" { 2 } else { 3 })
+                    .text_base()
+                    .font_weight(FontWeight::BOLD)
+                    .child(text)
+                    .into_any_element(),
+            );
+        }
+        "STRONG" | "LEGEND" => div()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .child(text),
@@ -307,13 +350,22 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
         "DIV" if node.class_list().contains("command-options") => {
             return Some(options(node, window, cx));
         }
+        "ARTICLE" if node.class_list().contains("connection-row") => {
+            let header = node.first_element_child()?;
+            settings_list_row()
+                .children(children(&header).filter_map(|child| render(child, window, cx)))
+        }
+        "DIV" if node.class_list().contains("row-description") => settings_row_description()
+            .children(children(&node).filter_map(|child| render(child, window, cx))),
+        "DIV" if node.class_list().contains("connection-row-actions") => settings_row_actions()
+            .children(children(&node).filter_map(|child| render(child, window, cx))),
         "DIV" | "SECTION" | "ARTICLE" | "HEADER" | "FIELDSET" | "SPAN" => {
+            let model_row = node.class_list().contains("model-release");
             let actions = node
                 .matches(".actions, [class$='-actions'], header")
-                .unwrap_or(false);
-            let row = node.class_list().contains("connection-row")
-                || node.class_list().contains("settings-row")
-                || node.class_list().contains("model-release");
+                .unwrap_or(false)
+                || model_row;
+            let row = node.class_list().contains("settings-row") || model_row;
             let caption = direct_text(&node);
             div()
                 .flex()
@@ -321,7 +373,7 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
                 .gap_2()
                 .when(!actions, |d| d.flex_col())
                 .when(actions, |d| d.flex_wrap().items_center())
-                .when(tag == "HEADER", |d| d.justify_between())
+                .when(tag == "HEADER" || model_row, |d| d.justify_between())
                 .when(row, |d| {
                     d.pb_2()
                         .border_b_1()
@@ -436,7 +488,10 @@ fn input(node: Element, caption: String, window: &mut Window, cx: &mut App) -> A
     let picker = node.get_attribute("role").as_deref() == Some("combobox");
     let masked = node.get_attribute("type").as_deref() == Some("password");
     let enter: fn(&Element) = if picker {
-        |node| picker_key(node, "Enter")
+        |node| {
+            picker_key(node, "Enter");
+            super::kit::refresh();
+        }
     } else {
         |node| {
             if !node.has_attribute("readonly") {
@@ -450,6 +505,7 @@ fn input(node: Element, caption: String, window: &mut Window, cx: &mut App) -> A
     let input = Input::new(&state)
         .w_full()
         .small()
+        .min_h(px(crate::appearance::INPUT_HEIGHT))
         .disabled(inactive)
         .readonly(readonly)
         .aria_label(caption);
@@ -457,13 +513,14 @@ fn input(node: Element, caption: String, window: &mut Window, cx: &mut App) -> A
         .id(("form-field", id(&node)))
         .child(input)
         .when(picker, |input| {
-            input.on_key_down(move |event, _, cx| {
+            input.on_key_down(move |event, window, cx| {
                 let key = match event.keystroke.key.as_str() {
                     "up" => "ArrowUp",
                     "down" => "ArrowDown",
                     _ => return,
                 };
                 picker_key(&node, key);
+                window.refresh();
                 cx.stop_propagation();
             })
         })
@@ -552,16 +609,19 @@ fn button(node: Element, text: String) -> AnyElement {
         .unwrap_or_else(|| text.clone());
     let glyph = control.get_attribute("data-gpui-icon");
     let tooltip = control.get_attribute("title");
-    kit_button(("form-button", id(&control)))
+    let variant = control.get_attribute("data-variant");
+    let widget = kit_button(("form-button", id(&control)))
         .small()
-        .when(
-            control.get_attribute("data-variant").as_deref() != Some("accent"),
-            |b| b.ghost(),
-        )
-        .when(
-            control.get_attribute("data-variant").as_deref() == Some("accent"),
-            |b| b.primary(),
-        )
+        .h(px(crate::appearance::CONTROL_HEIGHT))
+        .self_start()
+        .max_w_full();
+    let widget = match variant.as_deref() {
+        Some("accent") => widget.primary(),
+        Some("quiet") => widget.ghost(),
+        _ if glyph.is_some() => widget.ghost(),
+        _ => widget.outline(),
+    };
+    widget
         .when_some(glyph, |b, glyph| {
             b.size(px(crate::appearance::CONTROL_HEIGHT))
                 .p_0()
@@ -592,8 +652,7 @@ fn options(node: Element, window: &mut Window, cx: &mut App) -> AnyElement {
     if active.replace(selected) != selected
         && let Some(selected) = selected
     {
-        let scroll = scroll.clone();
-        window.on_next_frame(move |_, _| scroll.scroll_to_item(selected));
+        scroll.scroll_to_item(selected);
     }
     div()
         .id(("form-options", key))

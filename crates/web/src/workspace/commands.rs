@@ -80,7 +80,7 @@ impl Workspace {
             }
             commands.push(Command(
                 "/web",
-                tr("Websuche einstellen"),
+                tr("Webzugriff einstellen"),
                 Self::private_search,
             ));
         } else {
@@ -225,13 +225,13 @@ impl Workspace {
     fn private_search(&mut self) {
         if let Some(chat) = &self.private {
             let send = chat.control();
-            Form::new(tr("Websuche"), tr("Übernehmen"), "", json!({}))
+            Form::new(tr("Webzugriff"), tr("Übernehmen"), "", json!({}))
                 .note(tr(
-                    "Der Suchdienst erhält die Suchbegriffe über die Verbindung des Chats.",
+                    "Suchbegriffe gehen an den Suchdienst. Webseiten werden über die Verbindung dieses Chats abgerufen.",
                 ))
                 .select(
                     "enabled",
-                    tr("Websuche in diesem Chat erlauben"),
+                    tr("Websuche und Seitenabruf erlauben"),
                     [
                         (tr("Deaktiviert").into(), json!(false)),
                         (tr("Aktiviert").into(), json!(true)),

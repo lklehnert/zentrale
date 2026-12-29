@@ -178,9 +178,9 @@ impl SettingsRoute {
     }
 }
 
-fn segment(
+fn segment<const N: usize>(
     id: &'static str,
-    labels: [&'static str; 2],
+    labels: [&'static str; N],
     selected: usize,
     cx: &mut Context<Workspace>,
     choose: fn(&mut Workspace, usize, &mut App),
@@ -492,7 +492,7 @@ impl Workspace {
         } else if area == Area::Display {
             display_settings(cx).into_any_element()
         } else if machines && self.settings_access.is_some() {
-            self.access_settings(access::SECTIONS[active], available, cx)
+            self.access_settings(access::SECTIONS[active], cx)
                 .into_any_element()
         } else {
             button(tr("Öffnen"), false, cx, move |workspace| {
@@ -507,7 +507,10 @@ impl Workspace {
             .when(editor, |view| view.flex_1().min_h_0())
             .child(
                 div()
+                    .id("settings-heading")
                     .flex_shrink_0()
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(1)
                     .text_size(px(26.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(area.title()),
@@ -625,6 +628,8 @@ impl Workspace {
 }
 
 fn display_settings(cx: &mut Context<Workspace>) -> gpui_kit::Div {
+    use crate::appearance::ThemePreference;
+
     let display = crate::appearance::current();
     let row = |title: &'static str| {
         div()
@@ -656,18 +661,23 @@ fn display_settings(cx: &mut Context<Workspace>) -> gpui_kit::Div {
                 apply_theme(cx);
             },
         )))
-        .child(row(tr("Design")).child(segment(
-            "settings-theme",
-            [tr("Hell"), tr("Dunkel")],
-            usize::from(display.dark),
-            cx,
-            |_, i, cx| {
-                let mut display = crate::appearance::current();
-                display.dark = i == 1;
-                display.save();
-                apply_theme(cx);
-            },
-        )))
+        .child(
+            row(tr("Design")).child(segment(
+                "settings-theme",
+                ThemePreference::ALL.map(ThemePreference::label),
+                ThemePreference::ALL
+                    .iter()
+                    .position(|mode| *mode == display.preference)
+                    .unwrap_or_default(),
+                cx,
+                |_, i, cx| {
+                    let mut display = crate::appearance::current();
+                    display.preference = ThemePreference::ALL[i];
+                    display.save();
+                    apply_theme(cx);
+                },
+            )),
+        )
         .child(
             row(tr("Diagnosedetails im Verlauf")).child(
                 Switch::new("settings-diagnostics")
@@ -697,22 +707,29 @@ pub(super) fn memory() {
         let form=Form::new(tr("Erinnerungen"),tr("Erinnerungen verwenden"),MEMORY,
             json!({"revision":revision,"action":if enabled {"disable"}else{"enable"}}))
             .settings_page()
-            .note(tr("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen."))
-            .secondary(tr("Erinnerung hinzufügen"),move||edit_memory(revision,&Value::Null,false));
+            .note(tr("Reguläre Chats senden aktive Erinnerungen an das gewählte Modell. Vorschläge musst du zuerst bestätigen. Private Chats verwenden keine Erinnerungen."));
+        add_button(&form.controls, tr("Erinnerung hinzufügen"), move || {
+            forms::close();
+            edit_memory(revision, &Value::Null, false);
+        });
 
         let entries = rows(state, "entries");
         if entries.is_empty() {
             forms::append(&form.controls, "p", tr("Noch keine Erinnerungen."));
         }
-        for entry in entries.iter().rev() {
-            let row = forms::append(&form.controls, "article", "");
+        for (index, entry) in entries.iter().rev().enumerate() {
+            let (description, actions) = overview::list_row(&form.controls);
             if entry["pending"] == true {
-                forms::append(&row, "strong", tr("Lernvorschlag"));
+                forms::append(&description, "strong", tr("Lernvorschlag"));
             }
-            forms::append(&row, "p", text(entry, "text"));
-            for (name, delete) in [(tr("Bearbeiten"), false), (tr("Löschen"), true)] {
+            forms::append(&description, "span", text(entry, "text"));
+            for (name, glyph, delete) in [
+                (tr("Bearbeiten"), Glyph::Pencil, false),
+                (tr("Löschen"), Glyph::Trash, true),
+            ] {
                 let item = entry.clone();
-                Form::button(&row, name, move || {
+                let label = format!("{name}, {} {}", tr("Erinnerung"), index + 1);
+                overview::row_icon(&actions, glyph, name, &label, move || {
                     forms::close();
                     edit_memory(revision, &item, delete)
                 });
