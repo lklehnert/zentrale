@@ -114,8 +114,6 @@ html.dark body #problem { color: #ffafac; }
 #terminal output { flex: 1; overflow-wrap: anywhere; max-height: 25vh; overflow-y: auto; }
 #terminal section { flex: 1; min-height: 0; width: 100%; }
 
-#login-display {display:none}
-body.login #login-display {position:fixed;inset:0 0 auto auto;z-index:3;display:flex;padding:12px}
 html.dark :is(#panel pre.preview, .activity pre, .activity dl) {background:#292a34}
 
 body.login { background: radial-gradient(ellipse at 50% 25%, #eeebff, transparent 70%), #f8f8fc; }

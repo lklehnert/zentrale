@@ -3,6 +3,7 @@ use crate::browser::{label, post, window};
 pub mod account;
 mod guide;
 mod kit;
+mod native;
 mod picker;
 pub use guide::focus;
 pub(crate) use kit::{inline_view, settings_view};
@@ -89,11 +90,10 @@ fn explained_term(parent: &Element, text: &str, help: &str) {
 pub(crate) fn set_picker_trailing(
     option: &Element,
     parts: &[(&str, Option<&str>)],
-    (light, dark): crate::appearance::Tone,
+    tone: crate::appearance::Tone,
 ) {
-    let style = format!("color: light-dark(#{light:06x}, #{dark:06x})");
     option
-        .set_attribute("data-picker-trailing", &json!([style, parts]).to_string())
+        .set_attribute("data-picker-trailing", &json!([tone, parts]).to_string())
         .unwrap();
 }
 
@@ -258,6 +258,7 @@ pub fn close() {
     panel().set_hidden(true);
     set_inline(false);
     let _ = panel().remove_attribute("data-positioned");
+    native::reset();
     kit::hide();
     if was_inline {
         kit::return_to_composer();
@@ -361,6 +362,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(title: &str, action: &'static str, query: &'static str, variables: Value) -> Self {
+        native::reset();
         let apply = element("apply");
         let _ = apply.remove_attribute("role");
         let _ = apply.remove_attribute("aria-checked");
@@ -977,18 +979,6 @@ pub async fn account(prefetched: Option<String>) -> Option<Value> {
         return None;
     }
     let setup = status["needsSetup"] == true;
-    if let Some(host) = window()
-        .document()
-        .unwrap()
-        .get_element_by_id("login-display")
-    {
-        let language = std::cell::Cell::new(crate::appearance::current().english);
-        crate::appearance::controls(&host, move |prefs| {
-            if language.replace(prefs.english) != prefs.english {
-                account::authenticate(setup, reload);
-            }
-        });
-    }
     account::authenticate(setup, reload);
     None
 }

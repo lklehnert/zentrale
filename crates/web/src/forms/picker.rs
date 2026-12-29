@@ -161,7 +161,7 @@ pub(crate) fn attach(select: &HtmlSelectElement, search: Option<HtmlInputElement
         .list
         .set_onclick(Some(click.into_js_value().unchecked_ref()));
     picker.rows(false);
-    picker.expand(false);
+    picker.expand(picker.compact);
 }
 
 struct Picker {
@@ -203,14 +203,24 @@ impl Picker {
             }
             let row: HtmlButtonElement = append(&self.list, "button", "").unchecked_into();
             if let Some(trailing) = option.get_attribute("data-picker-trailing")
-                && let Ok((style, parts)) =
-                    serde_json::from_str::<(String, Vec<(String, Option<String>)>)>(&trailing)
+                && let Ok(((light, dark), parts)) = serde_json::from_str::<(
+                    crate::appearance::Tone,
+                    Vec<(String, Option<String>)>,
+                )>(&trailing)
             {
                 row.set_attribute("data-trailing", "").unwrap();
                 append(&row, "span", &title).set_class_name("picker-title");
                 let detail = append(&row, "span", "");
                 detail.set_class_name("picker-trailing");
-                detail.set_attribute("style", &style).unwrap();
+                detail
+                    .set_attribute(
+                        "style",
+                        &format!("color: light-dark(#{light:06x}, #{dark:06x})"),
+                    )
+                    .unwrap();
+                detail
+                    .set_attribute("data-picker-trailing", &trailing)
+                    .unwrap();
                 super::append_explained_text(
                     &detail,
                     parts

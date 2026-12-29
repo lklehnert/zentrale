@@ -1,11 +1,10 @@
 //! Only presentation preferences are retained. The in-memory copy also works
 //! when the browser disallows access to local storage.
 use crate::browser::window;
-use crate::forms::append;
 use gpui_kit::{ElementId, Styled as _, component::button::Button};
 use std::cell::Cell;
-use wasm_bindgen::prelude::*;
-use web_sys::{Element, HtmlElement, HtmlSelectElement};
+use wasm_bindgen::JsCast;
+use web_sys::HtmlElement;
 
 const LOCALE: &str = "zentrale-locale";
 const THEME: &str = "zentrale-theme";
@@ -127,61 +126,4 @@ impl Display {
             let _ = store.set_item(DETAILS, if self.diagnostics { "true" } else { "false" });
         }
     }
-}
-
-fn choice(host: &Element, name: &str, options: [&str; 2], second: bool) -> HtmlSelectElement {
-    let row = append(host, "label", "");
-    append(&row, "span", "");
-    let select: HtmlSelectElement = append(&row, "select", "").unchecked_into();
-    select.set_name(name);
-    for title in options {
-        append(&select, "option", title);
-    }
-    select.set_selected_index(i32::from(second));
-    select
-}
-
-pub fn controls(host: &Element, changed: impl Fn(Display) + 'static) {
-    host.set_text_content(None);
-    let group = append(host, "div", "");
-    group.set_class_name("display-settings");
-    let display = current();
-    let locale = choice(&group, "language", ["Deutsch", "English"], display.english);
-    let theme = choice(&group, "theme", ["", ""], display.dark);
-    let captions = |locale: &HtmlSelectElement, theme: &HtmlSelectElement| {
-        let caption = |element: &Element, text: &str| {
-            element
-                .parent_element()
-                .unwrap()
-                .query_selector("span")
-                .unwrap()
-                .unwrap()
-                .set_text_content(Some(text))
-        };
-        caption(locale, label("Sprache"));
-        caption(theme, label("Design"));
-        theme.item(0).unwrap().set_text_content(Some(label("Hell")));
-        theme
-            .item(1)
-            .unwrap()
-            .set_text_content(Some(label("Dunkel")));
-    };
-    captions(&locale, &theme);
-    let update = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
-        let group: Element = event.current_target().unwrap().unchecked_into();
-        let find = |selector| group.query_selector(selector).unwrap();
-        let locale: HtmlSelectElement = find("[name=language]").unwrap().unchecked_into();
-        let theme: HtmlSelectElement = find("[name=theme]").unwrap().unchecked_into();
-        let prefs = Display {
-            english: locale.selected_index() == 1,
-            dark: theme.selected_index() == 1,
-            ..current()
-        };
-        prefs.save();
-        captions(&locale, &theme);
-        changed(prefs);
-    });
-    group
-        .unchecked_into::<HtmlElement>()
-        .set_onchange(Some(update.into_js_value().unchecked_ref()));
 }

@@ -32,6 +32,7 @@ fn step(index: usize, submit: &str) {
     if let Some(first) = controls
         .query_selector("fieldset:not([hidden]) :is(input,select,textarea)")
         .unwrap()
+        && !native::focus(&first)
     {
         let _ = first.unchecked_into::<HtmlElement>().focus();
     }
@@ -58,7 +59,9 @@ pub fn focus(name: &str) {
             );
         }
     }
-    let _ = input.unchecked_into::<HtmlElement>().focus();
+    if !native::focus(&input) {
+        let _ = input.unchecked_into::<HtmlElement>().focus();
+    }
 }
 
 fn current() -> Option<usize> {

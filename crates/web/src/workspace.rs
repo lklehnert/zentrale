@@ -8,6 +8,7 @@ use gpui_kit::component::{
     empty::{Empty, EmptyDescription, EmptyHeader},
     message::MessageContent,
 };
+pub(crate) use ui::explained_label;
 use ui::*;
 mod activity;
 mod catalog;

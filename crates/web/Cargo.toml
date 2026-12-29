@@ -23,7 +23,7 @@ web-sys = { version = "=0.3.107", features = [
     "AddEventListenerOptions","RequestCache","DomTokenList","DomRect","HtmlCollection","NodeList","Text","Performance", "BinaryType", "Blob", "BlobPropertyBag", "ReadableStream", "ReadableWritablePair", "CloseEvent", "FileReader", "File", "FileList", "HtmlInputElement", "RequestRedirect", "UrlSearchParams",
     "HtmlIFrameElement", "AbortController", "AbortSignal", "HtmlImageElement", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Selection", "HtmlDialogElement", "HtmlFormElement", "FormData", "Event", "HtmlButtonElement","HtmlSelectElement","SubmitEvent","ClipboardEvent","DataTransfer","Navigator","Clipboard",
     "Crypto", "CssStyleDeclaration", "Document", "EventTarget", "Headers",
-    "HtmlAnchorElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent",
+    "HtmlAnchorElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "EventInit",
     "Location", "Storage", "Url", "MessageEvent", "MutationObserver", "MutationObserverInit", "Request", "RequestInit", "Response",
     "WebSocket", "Window",
 ] }

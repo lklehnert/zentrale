@@ -422,6 +422,27 @@ async function start(managed = false, override = !managed) {
     })
     .toBe(204);
 }
+async function nativeForm(page) {
+  await expect(page.locator("#panel")).toHaveAttribute("data-native-body", "");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const active = document.activeElement;
+        return active?.tagName === "TEXTAREA" && active.id === "";
+      }),
+    )
+    .toBe(true);
+}
+
+async function searchNativePicker(page, query) {
+  await nativeForm(page);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(query);
+  await expect(page.locator('#panel input[role="combobox"]')).toHaveValue(
+    query,
+  );
+}
+
 async function openHome(page) {
   const ready = page
     .waitForEvent("websocket", (socket) => socket.url().includes("/events?"))
@@ -535,12 +556,27 @@ try {
   expect(["br", "gzip"]).toContain(headers["content-encoding"]);
   expect(headers["cache-control"]).toContain("immutable");
   const password = randomUUID();
-  await page.locator('[name="password"]').fill(password);
-  await page.locator('[name="confirm"]').fill(password);
-  await page.getByRole("button", { name: "Weiter", exact: true }).click();
-  await page.locator('[name="identity.name"]').fill("Browser Test");
-  await page.locator('[name="identity.email"]').fill("browser@example.test");
-  await page.getByRole("button", { name: "Einrichtung abschließen" }).click();
+  await nativeForm(page);
+  await page.keyboard.press("Tab");
+  await page.keyboard.insertText(password);
+  await expect(page.locator('[name="password"]')).toHaveValue(password);
+  await page.keyboard.press("Tab");
+  await page.keyboard.insertText(password);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#controls")).toHaveAttribute(
+    "data-step",
+    "author",
+  );
+  const authorName = page.locator('[name="identity.name"]');
+  await expect(authorName).toHaveAttribute("data-gpui-focused", "");
+  await page.keyboard.insertText("Browser Test");
+  await expect(authorName).toHaveValue("Browser Test");
+  await page.keyboard.press("Tab");
+  await page.keyboard.insertText("browser@example.test");
+  await expect(page.locator('[name="identity.email"]')).toHaveValue(
+    "browser@example.test",
+  );
+  await page.keyboard.press("Enter");
   await expect(page.locator("canvas")).toBeVisible({ timeout: 30000 });
   await expect
     .poll(() => events.some((e) => e.requestId === "index"), { timeout: 30000 })
@@ -756,9 +792,11 @@ try {
   await expect(sideDraft).toBeHidden();
   await expect.poll(draftWidth).toBe(mainDraftWidth);
 
-  const effort = page.getByRole("combobox", { name: "Stufe", exact: true });
+  const effort = page.locator(
+    '#panel input[role="combobox"][aria-label="Stufe"]',
+  );
   await command("/thinking");
-  await expect(effort).toBeFocused();
+  await nativeForm(page);
   await expect(effort).toHaveAttribute("placeholder", "Denkstufe suchen");
   await expect(page.locator("#apply")).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
@@ -767,14 +805,14 @@ try {
   );
   await expect(activeOption).toHaveText("Provider-Standard");
   await expect(activeOption).toHaveAttribute("aria-current", "true");
-  await effort.fill("high");
+  await searchNativePicker(page, "high");
   await expect(activeOption).toHaveText("high");
-  await effort.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expect(activeOption).toHaveText("xhigh");
   await expect(activeOption).not.toHaveAttribute("aria-current", "true");
-  await effort.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
   await expect(activeOption).toHaveText("high");
-  await effort.press("Enter");
+  await page.keyboard.press("Enter");
   await expect(draft).toBeFocused();
   const modelSettings = async () =>
     (await api("conversationModels", { id })).conversationModels.main;
@@ -801,26 +839,29 @@ try {
   ).toBeVisible();
   await expect(effort).toHaveCount(0);
   await expect(
-    page.getByRole("combobox", { name: "Modell", exact: true }),
+    page.locator('#panel input[role="combobox"][aria-label="Modell"]'),
   ).toHaveAttribute("placeholder", "Modelle suchen");
   await expect(page.locator("#apply")).toBeHidden();
-  await page.locator('#panel [role="option"][aria-current="true"]').click();
+  await nativeForm(page);
+  await page.keyboard.press("Enter");
   await expect(page.locator("#panel")).toBeHidden();
   await expect(effort).toHaveCount(0);
   await expect
     .poll(modelSettings)
     .toMatchObject({ modelId: "fixture", reasoningLevel: "high" });
   await command("/thinking");
-  await effort.fill("kein passender Eintrag");
-  await expect(page.getByRole("listbox")).toContainText("Keine Treffer");
-  await effort.press("Enter");
-  await expect(effort).toBeVisible();
-  await effort.press("Escape");
+  await searchNativePicker(page, "kein passender Eintrag");
+  await expect(page.locator('#panel [role="listbox"]')).toContainText(
+    "Keine Treffer",
+  );
+  await page.keyboard.press("Enter");
+  await expect(effort).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(draft).toBeFocused();
   expect((await modelSettings()).reasoningLevel).toBe("high");
   await command("/thinking");
-  await effort.fill("Provider-Standard");
-  await effort.press("Enter");
+  await searchNativePicker(page, "Provider-Standard");
+  await page.keyboard.press("Enter");
   await expect.poll(modelSettings).toMatchObject({ reasoningLevel: "default" });
   const keys = async (id, compatible = false) =>
     (await api("conversationKeys", { id, compatible })).conversationKeys;
@@ -871,29 +912,30 @@ try {
     ).ok(),
   ).toBe(false);
   const detachPicker = page.getByRole("region", { name: "Git-Quelle trennen" });
-  const detachSearch = detachPicker.getByRole("combobox", {
-    name: "Repositories",
-  });
+  const detachSearch = detachPicker.locator('input[role="combobox"]');
   await command("/detach-repo");
-  await expect(detachSearch).toBeFocused();
+  await nativeForm(page);
   await expect(detachSearch).toHaveAttribute(
     "placeholder",
     "Repositories suchen",
   );
   await expect(page.locator("#apply")).toBeHidden();
-  await expect(detachPicker.getByRole("option")).toHaveText([ssh, https]);
+  await expect(detachPicker.locator('[role="option"]')).toHaveText([
+    ssh,
+    https,
+  ]);
   await expect(activeOption).toHaveText(ssh);
-  await detachSearch.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expect(activeOption).toHaveText(https);
-  await detachSearch.press("Enter");
+  await page.keyboard.press("Enter");
   await expect(detachPicker.getByText(https, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(detachPicker).toBeHidden();
   expect(await sources()).toHaveLength(2);
   await command("/detach-repo");
-  await detachSearch.fill("other");
-  await expect(detachPicker.getByRole("option")).toHaveText([https]);
-  await detachSearch.press("Enter");
+  await searchNativePicker(page, "other");
+  await expect(detachPicker.locator('[role="option"]')).toHaveText([https]);
+  await page.keyboard.press("Enter");
   const detachConfirm = detachPicker.getByRole("button", {
     name: "Trennen",
     exact: true,
@@ -902,7 +944,10 @@ try {
   await expect.poll(sources).toEqual([{ url: ssh, readOnly: false }]);
   await expect(detachPicker).toBeHidden();
   await command("/detach-repo");
-  await detachSearch.press("Enter");
+  await nativeForm(page);
+  await expect(activeOption).toHaveText(ssh);
+  await page.keyboard.press("Enter");
+  await expect(detachPicker.locator('[role="option"]')).toHaveCount(0);
   await expect(detachPicker.getByText(ssh, { exact: true })).toBeVisible();
   await detachConfirm.click();
   await expect.poll(sources).toEqual([]);
@@ -977,17 +1022,15 @@ try {
   const repoPicker = page.getByRole("region", {
     name: "Git-Quelle verbinden",
   });
-  const repositorySearch = page.getByRole("combobox", {
-    name: "Repositories suchen",
-  });
-  await expect(repositorySearch).toBeFocused();
+  const repositorySearch = repoPicker.locator('input[role="combobox"]');
+  await nativeForm(page);
   await expect(repositorySearch).toHaveAttribute(
     "placeholder",
     "Repositories suchen",
   );
   await expect(page.locator("#apply")).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
-  await expect(repoPicker.getByRole("option")).toHaveText([
+  await expect(repoPicker.locator('[role="option"]')).toHaveText([
     "example/keyboard, GitHub, privat",
     "people/keyboard, GitLab, öffentlich",
   ]);
@@ -996,19 +1039,23 @@ try {
   await expect(repoPicker).toContainText(
     "Einige Git-Anbieter sind gerade nicht erreichbar.",
   );
-  await repoPicker.getByRole("button", { name: "Mehr anzeigen" }).click();
-  await expect(repoPicker.getByRole("option")).toHaveCount(3);
-  await expect(repoPicker.getByRole("option").last()).toContainText("Forgejo");
+  await repoPicker
+    .locator("#catalog-more")
+    .evaluate((button) => button.click());
+  await expect(repoPicker.locator('[role="option"]')).toHaveCount(3);
+  await expect(repoPicker.locator('[role="option"]').last()).toContainText(
+    "Forgejo",
+  );
   expect(catalogQueries[1]).toMatchObject({
     offset: 1,
     pages: { "forgejo-fixture": 0 },
   });
-  await repositorySearch.fill("keyboard");
-  await expect(repoPicker.getByRole("option")).toHaveCount(2);
+  await searchNativePicker(page, "keyboard");
+  await expect(repoPicker.locator('[role="option"]')).toHaveCount(2);
   await expect(activeOption).toContainText("example/keyboard");
-  await repositorySearch.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await expect(activeOption).toContainText("people/keyboard");
-  await repositorySearch.press("Enter");
+  await page.keyboard.press("Enter");
   await expect(repoPicker).toContainText(gitlabRepo.sshUrl);
   await repoPicker.getByRole("button", { name: "Verbinden" }).click();
   await expect
@@ -1023,8 +1070,9 @@ try {
   await expect(repoPicker).toBeHidden();
   await command("/attach-repo");
   await repoPicker
-    .getByRole("button", { name: "Adresse manuell eingeben" })
-    .click();
+    .locator("button")
+    .filter({ hasText: "Adresse manuell eingeben" })
+    .evaluate((button) => button.click());
   await expect(
     repoPicker.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),
   ).toBeFocused();
@@ -1539,14 +1587,16 @@ try {
   await draft.press("Enter");
   await draft.fill("/model");
   await draft.press("Enter");
-  const modelChoice = page.getByRole("combobox", { name: "Modell" });
-  await modelChoice.fill("private-fixture");
-  await expect(
-    page.getByRole("option", {
-      name: /private-fixture.*TEE-Prüfung erforderlich/,
-    }),
-  ).toBeVisible();
-  await modelChoice.press("Enter");
+  await searchNativePicker(page, "private-fixture");
+  const privateOption = page.locator('#panel [role="option"]');
+  await expect(privateOption.locator(".picker-title")).toContainText(
+    "private-fixture",
+  );
+  await expect(privateOption.locator(".picker-trailing")).toHaveAttribute(
+    "data-picker-trailing",
+    /TEE.*Prüfung erforderlich/,
+  );
+  await page.keyboard.press("Enter");
   await expect(draft).toBeVisible();
   expect(chosen).toBeUndefined();
   await draft.fill("Formuliere den Satz um.");
@@ -1603,11 +1653,8 @@ try {
   privateTargetAvailable = true;
   await draft.fill("/machine");
   await draft.press("Enter");
-  const privateMachine = page.getByRole("combobox", {
-    name: "Maschine oder Pool",
-  });
-  await privateMachine.fill("Testmaschine");
-  await privateMachine.press("Enter");
+  await searchNativePicker(page, "Testmaschine");
+  await page.keyboard.press("Enter");
   await expect
     .poll(() => frames.at(-1))
     .toEqual({ type: "placement", target: "machine:fixture" });
@@ -3165,12 +3212,8 @@ try {
     await expect(modelDraft).toHaveAttribute("data-conversation", local);
     await modelDraft.fill("/model");
     await modelDraft.press("Enter");
-    const modelSource = modelPage.getByRole("combobox", {
-      name: "Modell",
-      exact: true,
-    });
-    await modelSource.fill("Second");
-    await modelSource.press("Enter");
+    await searchNativePicker(modelPage, "Second");
+    await modelPage.keyboard.press("Enter");
     const confirmModel = modelPage.getByRole("button", {
       name: "Anbieter wechseln",
     });
@@ -3557,14 +3600,17 @@ try {
     const identityEmail = ownerPage.locator('#panel [name="identity.email"]');
     await settingsDraft.fill("Entwurf vor den Einstellungen");
     await ownerPage.goto("/#/settings/personal/connections/git-identity");
-    await expect(identityEmail).toBeVisible();
+    await expect(identityEmail).toHaveCount(1);
+    await nativeForm(ownerPage);
     await ownerPage.goBack();
     await expect(settingsDraft).toBeVisible();
     await expect(settingsDraft).toHaveValue("Entwurf vor den Einstellungen");
     await ownerPage.goForward();
-    await expect(identityEmail).toBeVisible();
+    await expect(identityEmail).toHaveCount(1);
+    await nativeForm(ownerPage);
     await ownerPage.reload();
-    await expect(identityEmail).toBeVisible();
+    await expect(identityEmail).toHaveCount(1);
+    await nativeForm(ownerPage);
     await ownerPage.goBack();
     await expect(settingsDraft).toBeVisible();
     await settingsDraft.fill("");
@@ -3746,13 +3792,11 @@ try {
     await expect(ownerDraft).toBeVisible();
     await ownerDraft.fill("/thinking");
     await ownerDraft.press("Enter");
-    const ownerEffort = conversationPage.getByRole("combobox", {
-      name: "Stufe",
-      exact: true,
-    });
-    await ownerEffort.fill("low");
-    await ownerEffort.press("Enter");
-    await expect(ownerEffort).toHaveCount(0);
+    await searchNativePicker(conversationPage, "low");
+    await conversationPage.keyboard.press("Enter");
+    await expect(
+      conversationPage.locator('#panel input[role="combobox"]'),
+    ).toHaveCount(0);
     const ownerDirectory = async () =>
       (await ownerApi("conversationDirectory")).conversationDirectory
         .map((chat) => chat.id)
@@ -3916,16 +3960,17 @@ try {
       /^\/machine, /,
     );
     await ownerDraft.press("Enter");
-    const homeMachine = conversationPage.getByRole("combobox", {
-      name: "Maschine oder Pool",
-    });
-    await expect(homeMachine).toBeFocused();
+    await nativeForm(conversationPage);
     await expect(
-      conversationPage.getByRole("option", { name: "Automatisch" }),
-    ).toBeVisible();
-    await homeMachine.fill("VM worker fixture");
-    await homeMachine.press("Enter");
-    await expect(homeMachine).toHaveCount(0);
+      conversationPage
+        .locator('#panel [role="option"]')
+        .filter({ hasText: "Automatisch" }),
+    ).toHaveCount(1);
+    await searchNativePicker(conversationPage, "VM worker fixture");
+    await conversationPage.keyboard.press("Enter");
+    await expect(
+      conversationPage.locator('#panel input[role="combobox"]'),
+    ).toHaveCount(0);
     await expect(conversationPage).toHaveURL(/#\/chats$/);
     expect(await ownerDirectory()).toEqual(chatsBeforePlacement);
     expect(workerPids()).toEqual(workersBeforePlacement);
@@ -3955,19 +4000,26 @@ try {
     expect(workerPids()).toEqual(workersBeforePlacement);
 
     await conversationPage.goto("/#/settings/personal/models/providers");
-    const disconnect = conversationPage.getByRole("button", {
-      name: `Verbindung trennen, ${owned.name}`,
-      exact: true,
-    });
-    await disconnect.click();
+    await expect(conversationPage.locator("#panel")).toHaveAttribute(
+      "data-native-body",
+      "",
+    );
+    const disconnect = conversationPage.locator(
+      '#panel button[data-gpui-icon][aria-label^="Verbindung trennen, "]',
+    );
+    await expect(disconnect).toHaveAttribute(
+      "aria-label",
+      `Verbindung trennen, ${owned.name}`,
+    );
+    await disconnect.evaluate((button) => button.click());
     await conversationPage
-      .getByRole("button", { name: "Abbrechen", exact: true })
-      .click();
-    await expect(disconnect).toBeVisible();
-    await disconnect.click();
+      .locator("#dismiss")
+      .evaluate((button) => button.click());
+    await expect(disconnect).toHaveCount(1);
+    await disconnect.evaluate((button) => button.click());
     await conversationPage
-      .getByRole("button", { name: "Trennen", exact: true })
-      .click();
+      .locator("#apply")
+      .evaluate((button) => button.click());
     await expect(disconnect).toHaveCount(0);
     expect(
       (await ownerApi("conversation", { id: ownerChat })).conversation.messages

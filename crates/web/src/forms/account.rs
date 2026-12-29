@@ -18,11 +18,16 @@ fn field(name: &str) -> HtmlInputElement {
         .unchecked_into()
 }
 
-fn identity(form: Form, saved: &Value) -> Form {
+fn identity(form: Form, saved: &Value, setup: bool) -> Form {
+    let note = append(
+        &form.controls,
+        "p",
+        label("Agenten verwenden diesen Namen und diese E-Mail-Adresse für Git-Commits."),
+    );
+    if setup {
+        note.set_attribute("data-setup-step", "author").unwrap();
+    }
     let form = form
-        .note(label(
-            "Agenten verwenden diesen Namen und diese E-Mail-Adresse für Git-Commits.",
-        ))
         .field(
             "identity.name",
             label("Name für Commits"),
@@ -93,7 +98,9 @@ fn reject(error: String) -> Submitted {
             }
             let input = field(name);
             input.set_attribute("aria-invalid", "true").unwrap();
-            let _ = input.focus();
+            if !native::focus(&input) {
+                let _ = input.focus();
+            }
         }
         element("problem").set_text_content(Some(message));
     }))
@@ -111,9 +118,14 @@ fn input_events(action: impl Fn() + 'static) {
 
 fn step(author: bool) {
     clear();
-    element("controls")
-        .set_attribute("data-step", if author { "author" } else { "access" })
-        .unwrap();
+    let controls = element("controls");
+    let step = if author { "author" } else { "access" };
+    controls.set_attribute("data-step", step).unwrap();
+    let hints = controls.query_selector_all("[data-setup-step]").unwrap();
+    for hint in (0..hints.length()).filter_map(|index| hints.item(index)) {
+        let hint: HtmlElement = hint.unchecked_into();
+        hint.set_hidden(hint.get_attribute("data-setup-step").as_deref() != Some(step));
+    }
     for name in [
         "username",
         "password",
@@ -139,7 +151,10 @@ fn step(author: bool) {
     } else {
         label("Weiter")
     }));
-    let _ = field(if author { "identity.name" } else { "password" }).focus();
+    let active = field(if author { "identity.name" } else { "password" });
+    if !native::focus(&active) {
+        let _ = active.focus();
+    }
 }
 
 pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
@@ -169,14 +184,52 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
     field("username").set_max_length(64);
     field("password").set_max_length(config::MAX_PASSWORD_BYTES as i32);
     if setup {
-        form = form
-            .note(label(
-                "Schritt 1 von 2. Passwort mit mindestens 10 Bytes wählen.",
-            ))
-            .field("confirm", label("Passwort wiederholen"), "new-password", "");
-        form = identity(form, &Value::Null);
-        Form::button(&form.controls, label("Zurück"), || step(false));
+        append(
+            &form.controls,
+            "p",
+            label("Schritt 1 von 2. Passwort mit mindestens 10 Bytes wählen."),
+        )
+        .set_attribute("data-setup-step", "access")
+        .unwrap();
+        form = form.field("confirm", label("Passwort wiederholen"), "new-password", "");
+        form = identity(form, &Value::Null, true);
+        Form::button(&form.controls, label("Zurück"), || step(false))
+            .set_attribute("data-setup-step", "author")
+            .unwrap();
     }
+    let display = crate::appearance::current();
+    let preferences = append(&form.controls, "div", "");
+    preferences.set_class_name("actions");
+    Form::button(
+        &preferences,
+        if display.english {
+            "Deutsch"
+        } else {
+            "English"
+        },
+        || {
+            let current = crate::appearance::current();
+            crate::appearance::Display {
+                english: !current.english,
+                ..current
+            }
+            .save();
+            reload(Value::Null);
+        },
+    );
+    Form::button(
+        &preferences,
+        label(if display.dark { "Hell" } else { "Dunkel" }),
+        || {
+            let current = crate::appearance::current();
+            crate::appearance::Display {
+                dark: !current.dark,
+                ..current
+            }
+            .save();
+            reload(Value::Null);
+        },
+    );
     input_events(|| {});
     form.execute(
         move |mut args, _| {
@@ -190,7 +243,9 @@ pub fn authenticate(setup: bool, done: impl Fn(Value) + 'static) {
                         step(false);
                         let f = field("confirm");
                         f.set_attribute("aria-invalid", "true").unwrap();
-                        let _ = f.focus();
+                        if !native::focus(&f) {
+                            let _ = f.focus();
+                        }
                         element("problem")
                             .set_text_content(Some(label("Die Passwörter stimmen nicht überein.")));
                     })));
@@ -233,6 +288,7 @@ pub fn identity_form(saved: &Value) -> Form {
             json!({}),
         ),
         saved,
+        false,
     )
 }
 

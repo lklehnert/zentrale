@@ -130,7 +130,13 @@ pub(super) fn mount() {
     OBSERVER.set(Some(observer));
 
     let keyboard = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if event.key() != "Tab" || !is_open() || inline() || in_settings() || event.is_composing() {
+        if event.key() != "Tab"
+            || !is_open()
+            || inline()
+            || in_settings()
+            || panel().has_attribute("data-native-body")
+            || event.is_composing()
+        {
             return;
         }
         let nodes = host
@@ -240,7 +246,7 @@ fn action(id: &'static str) -> impl IntoElement {
             .disabled(disabled)
             .when(disabled || busy, |button| button.cursor_default())
             .loading(busy)
-            .on_click(move |_, _, _| node.click())
+            .on_click(move |_, _, _| super::native::activate(&node))
             .into_any_element()
     };
     div().id(id).relative().child(widget).child(
@@ -403,6 +409,10 @@ pub(crate) fn settings_view(width: f32, section: &str, tab: Option<&str>) -> imp
 }
 
 fn body(width: Pixels, room: Option<Pixels>) -> impl IntoElement {
+    if super::native::available() {
+        return super::native::Body { room }.into_any_element();
+    }
+    super::native::reset();
     let content = control("panel-content");
     let style = content.style();
     let _ = style.set_property("width", &format!("{}px", f32::from(width)));
@@ -436,6 +446,7 @@ fn body(width: Pixels, room: Option<Pixels>) -> impl IntoElement {
     .min_h_0()
     .flex_shrink_1()
     .h(room.map_or(height, |limit| height.min(limit)))
+    .into_any_element()
 }
 
 fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
@@ -492,6 +503,7 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         .overlay(!login)
         .overlay_closable(false)
         .close_button(false)
+        .on_ok(|_, _, _| false)
         .on_cancel(|_, _, _| {
             super::cancel();
             false

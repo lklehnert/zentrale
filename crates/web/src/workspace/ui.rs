@@ -88,45 +88,54 @@ pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
 }
 
 fn trust_label(trust: &models::Trust, font_size: f32) -> gpui_kit::Div {
+    explained_label(
+        trust.parts().into_iter().map(|(text, explanation)| {
+            (
+                SharedString::from(text),
+                explanation.map(SharedString::from),
+            )
+        }),
+        trust.tone,
+        font_size,
+    )
+}
+
+pub(crate) fn explained_label(
+    parts: impl IntoIterator<Item = (SharedString, Option<SharedString>)>,
+    tone: Tone,
+    font_size: f32,
+) -> gpui_kit::Div {
     div()
         .flex()
         .items_center()
         .flex_shrink_0()
-        .children(
-            trust
-                .parts()
-                .into_iter()
-                .enumerate()
-                .map(|(index, (part, help))| {
-                    let text = div().child(part);
-                    match help {
-                        Some(explanation) => kit_button(("trust-term", index))
-                            .text()
-                            .text_color(color(trust.tone))
-                            .accessibility_label(part)
-                            .tooltip(explanation)
-                            .tooltip_placement(gpui_kit::base::Placement::Bottom)
-                            .tooltip_show_delay(std::time::Duration::from_millis(180))
-                            .child(
-                                text.relative()
-                                    .text_size(px(font_size))
-                                    .text_color(color(trust.tone))
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .bottom(px(1.))
-                                            .left_0()
-                                            .right_0()
-                                            .border_b_1()
-                                            .border_dashed()
-                                            .border_color(color(trust.tone)),
-                                    ),
-                            )
-                            .into_any_element(),
-                        None => text.into_any_element(),
-                    }
-                }),
-        )
+        .text_color(color(tone))
+        .children(parts.into_iter().enumerate().map(|(index, (part, help))| {
+            let text = div().text_size(px(font_size)).child(part.clone());
+            match help {
+                Some(explanation) => kit_button(("trust-term", index))
+                    .text()
+                    .text_color(color(tone))
+                    .accessibility_label(part)
+                    .tooltip(explanation)
+                    .tooltip_placement(gpui_kit::base::Placement::Bottom)
+                    .tooltip_show_delay(std::time::Duration::from_millis(180))
+                    .child(
+                        text.relative().text_color(color(tone)).child(
+                            div()
+                                .absolute()
+                                .bottom(px(1.))
+                                .left_0()
+                                .right_0()
+                                .border_b_1()
+                                .border_dashed()
+                                .border_color(color(tone)),
+                        ),
+                    )
+                    .into_any_element(),
+                None => text.into_any_element(),
+            }
+        }))
 }
 
 pub(super) fn form_icon(
@@ -143,6 +152,9 @@ pub(super) fn form_icon(
         && let Ok(svg) = std::str::from_utf8(&svg)
     {
         button.set_attribute("data-icon", "").unwrap();
+        button
+            .set_attribute("data-gpui-icon", &glyph.path())
+            .unwrap();
         let icon = forms::append(button, "span", "");
         icon.set_attribute("aria-hidden", "true").unwrap();
         icon.set_inner_html(svg);
@@ -213,7 +225,17 @@ pub(super) fn icon_button(
     cx: &mut Context<Workspace>,
     click: impl Fn(&mut Workspace) + 'static,
 ) -> Button {
-    header_action(true, glyph, cx, click)
+    let label = match glyph {
+        Glyph::Paperclip => tr("Dateien anhängen"),
+        Glyph::X => tr("Schließen"),
+        Glyph::Ellipsis => tr("Aktionen"),
+        Glyph::Lock => tr("Privater Chat"),
+        Glyph::Square => tr("Stoppen"),
+        Glyph::Play => tr("Fortsetzen"),
+        Glyph::Trash => tr("Jetzt löschen"),
+        _ => tr("Unterhaltungen"),
+    };
+    icon_control(control(label, cx, click), glyph, label)
 }
 
 fn icon_control(button: Button, glyph: Glyph, label: &'static str) -> Button {
@@ -226,28 +248,6 @@ fn icon_control(button: Button, glyph: Glyph, label: &'static str) -> Button {
         .rounded_lg()
         .tooltip(label)
         .accessibility_label(label)
-}
-
-fn header_action(
-    compact: bool,
-    glyph: Glyph,
-    cx: &mut Context<Workspace>,
-    click: impl Fn(&mut Workspace) + 'static,
-) -> Button {
-    let label = match glyph {
-        Glyph::Paperclip => tr("Dateien anhängen"),
-        Glyph::X => tr("Schließen"),
-        Glyph::Ellipsis => tr("Aktionen"),
-        Glyph::Lock => tr("Privater Chat"),
-        Glyph::Square => tr("Stoppen"),
-        Glyph::Play => tr("Fortsetzen"),
-        Glyph::Trash => tr("Jetzt löschen"),
-        _ => tr("Unterhaltungen"),
-    };
-    if !compact {
-        return button(label, false, cx, click);
-    }
-    icon_control(control(label, cx, click), glyph, label)
 }
 
 pub(super) fn message_actions(text: &str) -> MessageFooter {
@@ -480,7 +480,7 @@ impl Workspace {
                     show_actions = false;
                 }
                 "stopped" | "error" | "interrupted" => {
-                    row = row.child(header_action(narrow, Glyph::Play, cx, move |w| {
+                    row = row.child(icon_button(Glyph::Play, cx, move |w| {
                         w.request(RESUME, args.clone())
                     }));
                 }

@@ -43,6 +43,17 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+#panel[data-native-body] #panel-content {
+  position: fixed;
+  left: -10000px !important;
+  top: 0 !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+#panel[data-native-body] :is(#close-panel, #apply, #dismiss, #previous) {
+  visibility: hidden;
+  pointer-events: none;
+}
 #panel select[data-picker][hidden] { display: none; }
 #panel[data-inline] .command-options {
   position: relative;
@@ -307,8 +318,6 @@
 #panel #advanced::after { content: " +"; }
 #panel #advanced[aria-expanded="true"]::after { content: " −"; }
 
-#panel #controls[data-step="access"] > :is(p:last-of-type,button),
-#panel #controls[data-step="author"] > p:first-of-type { display: none; }
 #panel #controls[data-step] > p { font-size: .9rem; }
 
 /* Shared account and model controls, inline or in a GPUI panel. */
