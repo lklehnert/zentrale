@@ -419,6 +419,9 @@ fn render_table(table: &Table, confirmed: bool, notes: Option<Notes<'_>>) -> gpu
 }
 
 fn render_visual(visual: &Visual) -> gpui_kit::Div {
+    const MAX_RASTER_EDGE: f32 = 3072.;
+    const MAX_RASTER_PIXELS: f32 = 3_000_000.;
+
     let ratio = visual.aspect_ratio();
     let mut hash = DefaultHasher::new();
     let svg = visual.svg(crate::appearance::current().color(INK));
@@ -428,14 +431,23 @@ fn render_visual(visual: &Visual) -> gpui_kit::Div {
             if !window.content_mask().bounds.intersects(&bounds) {
                 return None;
             }
-            let width = f32::from(bounds.size.width);
-            let height = f32::from(bounds.size.height);
-            let scale = window.scale_factor().min(1280. / width.max(height));
-            let width = (width * scale).ceil() as i32;
-            let height = (height * scale).ceil() as i32;
-            if width <= 0 || height <= 0 {
+            // Match the device-pixel rectangle used by paint_image so the
+            // image sampler doesn't blur a raster that already fits.
+            let snapped = Bounds::from_corners(
+                window.pixel_snap_point(bounds.origin),
+                window.pixel_snap_point(bounds.bottom_right()),
+            )
+            .scale(window.scale_factor());
+            let width = snapped.size.width.0.round();
+            let height = snapped.size.height.0.round();
+            if width <= 0. || height <= 0. {
                 return None;
             }
+            let scale = (MAX_RASTER_EDGE / width.max(height))
+                .min((MAX_RASTER_PIXELS / (width * height)).sqrt())
+                .min(1.);
+            let width = (width * scale).floor().max(1.) as i32;
+            let height = (height * scale).floor().max(1.) as i32;
             let mut hash = hash.clone();
             (width, height).hash(&mut hash);
             window

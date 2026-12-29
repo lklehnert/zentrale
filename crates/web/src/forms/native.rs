@@ -169,6 +169,27 @@ fn direct_text(node: &Element) -> String {
         .to_owned()
 }
 
+fn explained_subtitle(node: &Element) -> AnyElement {
+    let nodes = node.child_nodes();
+    let parts = (0..nodes.length()).filter_map(|index| {
+        let part = nodes.item(index)?;
+        if let Some(term) = part.dyn_ref::<Element>()
+            && term.class_list().contains("explained-term")
+        {
+            let help = term
+                .get_attribute("aria-description")
+                .map(SharedString::from);
+            return Some((direct_text(term).into(), help));
+        }
+        part.text_content().map(|text| (text.into(), None))
+    });
+    div()
+        .id(("form-explained-subtitle", id(node)))
+        .min_w_0()
+        .child(explained_label(parts, MUTED, 12.).flex_wrap())
+        .into_any_element()
+}
+
 #[derive(IntoElement)]
 pub(super) struct Body {
     pub room: Option<Pixels>,
@@ -294,6 +315,9 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
             );
         }
         "P" | "OUTPUT" => div().text_sm().text_color(color(MUTED)).child(text),
+        "SMALL" if children(&node).any(|part| part.class_list().contains("explained-term")) => {
+            return Some(explained_subtitle(&node));
+        }
         "SMALL" => div().text_xs().text_color(color(MUTED)).child(text),
         "H2" | "H3" => {
             return Some(
