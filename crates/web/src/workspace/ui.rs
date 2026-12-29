@@ -20,6 +20,22 @@ gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     Activity, Brain
 ]);
 
+pub(super) struct ChatAssets;
+
+impl gpui_kit::AssetSource for ChatAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        // GPUI's SVG rasterizer reads its fallback font separately from the text system.
+        if path == "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../../NotoSans.ttf"))));
+        }
+        ChatIcons.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        ChatIcons.list(path)
+    }
+}
+
 pub(super) fn apply_theme(cx: &mut App) {
     let display = crate::appearance::current();
     gpui_kit::component::set_locale(display.locale());

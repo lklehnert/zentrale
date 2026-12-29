@@ -1,9 +1,10 @@
 use super::*;
-use crate::markdown::{Alignment, Block, Table};
+use crate::markdown::{Alignment, Block, Table, Visual};
 use gpui_kit::{
-    Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveText, LayoutId, Pixels,
-    StrikethroughStyle, StyledText, Subscription, TextLayout, UnderlineStyle,
+    Bounds, Corners, CursorStyle, DevicePixels, Element, ElementId, FontStyle, FontWeight,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveText,
+    LayoutId, Pixels, StrikethroughStyle, StyledText, Subscription, SvgSize, TextLayout,
+    UnderlineStyle,
     base::{
         TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
         TouchHandleLayout,
@@ -18,6 +19,7 @@ use gpui_kit::{
     fill, point, size,
 };
 use std::cell::Cell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use web_sys::{ClipboardEvent, HtmlAnchorElement, Url};
 
 pub(super) fn install_copy(window: &Window, cx: &App) {
@@ -413,6 +415,67 @@ fn render_table(table: &Table, confirmed: bool, notes: Option<Notes<'_>>) -> gpu
         )
 }
 
+fn render_visual(visual: &Visual) -> gpui_kit::Div {
+    let ratio = visual.aspect_ratio();
+    let mut hash = DefaultHasher::new();
+    let svg = visual.svg(crate::appearance::current().color(INK));
+    svg.hash(&mut hash);
+    let graphic = canvas(
+        move |bounds, window, cx| {
+            if !window.content_mask().bounds.intersects(&bounds) {
+                return None;
+            }
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            let scale = window.scale_factor().min(1280. / width.max(height));
+            let width = (width * scale).ceil() as i32;
+            let height = (height * scale).ceil() as i32;
+            if width <= 0 || height <= 0 {
+                return None;
+            }
+            let mut hash = hash.clone();
+            (width, height).hash(&mut hash);
+            window
+                .use_keyed_state(("diagram-image", hash.finish()), cx, |_, cx| {
+                    let renderer = cx.svg_renderer();
+                    let svg = renderer.parse_svg(svg.as_bytes()).ok()?;
+                    renderer
+                        .render_parsed(
+                            &svg,
+                            SvgSize::ExactSize(size(DevicePixels(width), DevicePixels(height))),
+                        )
+                        .ok()
+                })
+                .read(cx)
+                .clone()
+        },
+        |bounds, image, window, _| {
+            if let Some(image) = image {
+                let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+            }
+        },
+    )
+    .w_full()
+    .max_w(px(544. * ratio))
+    .aspect_ratio(ratio);
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .child(graphic)
+        .when(!visual.title.is_empty(), |figure| {
+            figure.child(
+                div()
+                    .text_sm()
+                    .text_color(color(MUTED))
+                    .child(SelectableRun::plain("diagram-title", &visual.title)),
+            )
+        })
+}
+
 fn render_prose<'a>(
     blocks: impl IntoIterator<Item = &'a Block>,
     confirmed: bool,
@@ -487,6 +550,8 @@ fn render_prose<'a>(
                 );
         } else if let Some(table) = &b.table {
             row = row.child(render_table(table, confirmed, notes));
+        } else if let Some(visual) = &b.visual {
+            row = row.child(render_visual(visual));
         } else {
             if b.quote {
                 row = row

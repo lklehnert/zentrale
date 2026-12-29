@@ -1171,7 +1171,7 @@ impl Render for Workspace {
                 "assistant" if !m.content.is_empty() => {
                     let blocks = m
                         .formatted
-                        .get_or_init(|| crate::markdown::parse(&m.content));
+                        .get_or_init(|| crate::markdown::parse_answer(&m.content));
                     row = row.child(response::answer(
                         &m.model_name,
                         &m.provider_brand,
@@ -1207,7 +1207,7 @@ impl Render for Workspace {
             history = history.child(div().id("stream").flex_shrink_0().child(response::answer(
                 &frame.model_name,
                 &frame.provider_brand,
-                &crate::markdown::parse(&frame.text),
+                &crate::markdown::parse_answer(&frame.text),
                 None,
             )));
         }
@@ -1471,7 +1471,7 @@ pub async fn start(session: Option<String>) {
     forms::mount();
     gpui_kit::platform::web_init();
     gpui_kit::platform::single_threaded_web()
-        .with_assets(ChatIcons)
+        .with_assets(ChatAssets)
         .run(move |cx: &mut App| {
             cx.text_system()
                 .add_fonts(vec![

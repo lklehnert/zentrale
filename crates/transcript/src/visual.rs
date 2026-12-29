@@ -1,0 +1,255 @@
+//! A bounded SVG profile for diagrams in assistant Markdown. Only newly
+//! serialized SVG crosses into the image renderers.
+use roxmltree::{Document, Node, ParsingOptions};
+use std::{fmt::Write as _, rc::Rc};
+
+const MARKER: &str = "<!-- zentrale-visual v1";
+const NAMESPACE: &str = "http://www.w3.org/2000/svg";
+const MAX_BYTES: usize = 32 * 1024;
+const MAX_NODES: u32 = 768;
+const MAX_DEPTH: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct Visual {
+    body: Rc<str>,
+    presentation: Rc<str>,
+    view_box: [f32; 4],
+    pub title: Rc<str>,
+    pub description: Rc<str>,
+}
+
+/// Recognize a block header, including the unfinished header in a live stream.
+pub(crate) fn comment(source: &str) -> Option<&str> {
+    let (header, rest) = source.split_once('\n').unwrap_or((source, ""));
+    let header = header.trim();
+    (header == MARKER
+        || header.starts_with("<!-- zentrale-visual ")
+        || (rest.is_empty() && header.starts_with("<!--") && MARKER.starts_with(header)))
+    .then_some(if header == MARKER { rest } else { "" })
+}
+
+impl Visual {
+    pub(crate) fn parse(comment: &str) -> Option<Self> {
+        let (source, end) = comment.trim_end().rsplit_once('\n')?;
+        if end.trim() != "-->" || source.len() > MAX_BYTES {
+            return None;
+        }
+        let doc = Document::parse_with_options(
+            source,
+            ParsingOptions {
+                nodes_limit: MAX_NODES,
+                ..Default::default()
+            },
+        )
+        .ok()?;
+        let root = doc.root_element();
+        if !root.has_tag_name("svg") || !svg_namespace(root) {
+            return None;
+        }
+        let dimensions = root.attribute("viewBox")?;
+        let mut values = dimensions
+            .split(|c: char| c.is_ascii_whitespace() || c == ',')
+            .filter(|v| !v.is_empty());
+        let view_box = std::array::from_fn(|_| {
+            values
+                .next()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(f32::NAN)
+        });
+        let [x, y, width, height] = view_box;
+        if values.next().is_some()
+            || ![x, y].iter().all(|n| n.abs() <= 4000.)
+            || ![width, height].iter().all(|n| (1. ..=4000.).contains(n))
+            || !(0.1..=16.).contains(&(width / height))
+        {
+            return None;
+        }
+        let mut presentation = String::new();
+        attributes(root, &mut presentation)?;
+        let mut body = String::new();
+        let mut title = "";
+        let mut description = "";
+        for node in root.children() {
+            match node.tag_name().name() {
+                "title" => title = label(node)?,
+                "desc" => description = label(node)?,
+                _ => serialize(node, &mut body, 1)?,
+            }
+        }
+        if body.is_empty() {
+            return None;
+        }
+        Some(Self {
+            body: body.into(),
+            presentation: presentation.into(),
+            view_box,
+            title: title.into(),
+            description: description.into(),
+        })
+    }
+
+    pub fn aspect_ratio(&self) -> f32 {
+        self.view_box[2] / self.view_box[3]
+    }
+
+    pub fn label(&self) -> String {
+        if self.title.is_empty() {
+            self.description.to_string()
+        } else if self.description.is_empty() || self.description == self.title {
+            self.title.to_string()
+        } else {
+            format!("{}. {}", self.title, self.description)
+        }
+    }
+
+    pub fn svg(&self, ink: u32) -> String {
+        let [x, y, width, height] = self.view_box;
+        format!(
+            r##"<svg xmlns="{NAMESPACE}" viewBox="{x} {y} {width} {height}" color="#{ink:06x}" fill="currentColor" font-family="sans-serif"><g{}>{}</g></svg>"##,
+            self.presentation, self.body
+        )
+    }
+}
+
+fn svg_namespace(node: Node<'_, '_>) -> bool {
+    matches!(node.tag_name().namespace(), None | Some(NAMESPACE))
+}
+
+fn label<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    if !svg_namespace(node) || node.attributes().len() != 0 || node.children().any(|n| !n.is_text())
+    {
+        return None;
+    }
+    Some(node.text().unwrap_or_default().trim())
+}
+
+fn serialize(node: Node<'_, '_>, out: &mut String, depth: usize) -> Option<()> {
+    if node.is_text() {
+        if node
+            .parent()
+            .is_some_and(|p| matches!(p.tag_name().name(), "text" | "tspan"))
+        {
+            escape(out, node.text()?);
+        }
+        return Some(());
+    }
+    let tag = node.tag_name().name();
+    if depth > MAX_DEPTH
+        || !node.is_element()
+        || !svg_namespace(node)
+        || !matches!(
+            tag,
+            "g" | "path"
+                | "rect"
+                | "circle"
+                | "ellipse"
+                | "line"
+                | "polyline"
+                | "polygon"
+                | "text"
+                | "tspan"
+        )
+    {
+        return None;
+    }
+    write!(out, "<{tag}").unwrap();
+    attributes(node, out)?;
+    out.push('>');
+    for child in node.children() {
+        serialize(child, out, depth + 1)?;
+    }
+    write!(out, "</{tag}>").unwrap();
+    Some(())
+}
+
+fn attributes(node: Node<'_, '_>, out: &mut String) -> Option<()> {
+    for attr in node.attributes() {
+        let (name, value) = (attr.name(), attr.value());
+        if node.tag_name().name() == "svg"
+            && attr.namespace().is_none()
+            && matches!(name, "viewBox" | "width" | "height" | "version")
+        {
+            continue;
+        }
+        if attr.namespace().is_some() || !allowed(name, value) {
+            return None;
+        }
+        write!(out, " {name}=\"").unwrap();
+        escape(out, value);
+        out.push('"');
+    }
+    Some(())
+}
+
+fn allowed(name: &str, value: &str) -> bool {
+    let value = value.trim();
+    match name {
+        "x" | "y" | "x1" | "y1" | "x2" | "y2" | "dx" | "dy" | "cx" | "cy" | "r" | "rx" | "ry"
+        | "width" | "height" | "stroke-width" | "font-size" | "opacity" | "fill-opacity"
+        | "stroke-opacity" => value
+            .strip_suffix("px")
+            .unwrap_or(value)
+            .parse::<f32>()
+            .is_ok_and(|n| n.abs() <= 8000.),
+        "fill" | "stroke" | "color" => {
+            if let Some(hex) = value.strip_prefix('#') {
+                matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|c| c.is_ascii_hexdigit())
+            } else {
+                !value.is_empty()
+                    && value.len() <= 24
+                    && value.bytes().all(|c| c.is_ascii_alphabetic())
+            }
+        }
+        "d" | "points" | "stroke-dasharray" => value.bytes().all(|c| {
+            c.is_ascii_digit()
+                || c.is_ascii_whitespace()
+                || b".,+-eEMmLlHhVvCcSsQqTtAaZz".contains(&c)
+        }),
+        "text-anchor" => matches!(value, "start" | "middle" | "end"),
+        "dominant-baseline" => matches!(
+            value,
+            "auto" | "middle" | "central" | "hanging" | "alphabetic"
+        ),
+        "font-weight" => matches!(value, "normal" | "bold" | "400" | "500" | "600" | "700"),
+        "font-family" => {
+            value.len() <= 80
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b" ,-'\"".contains(&c))
+        }
+        "transform" => value.strip_suffix(')').is_some_and(|transforms| {
+            transforms.split(')').all(|part| {
+                let Some((kind, args)) = part
+                    .trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .split_once('(')
+                else {
+                    return false;
+                };
+                let mut values = args
+                    .split(|c: char| c.is_ascii_whitespace() || c == ',')
+                    .filter(|v| !v.is_empty());
+                let count = values.clone().count();
+                matches!(
+                    (kind.trim(), count),
+                    ("translate" | "scale", 1 | 2) | ("rotate", 1 | 3) | ("matrix", 6)
+                ) && values.all(|v| v.parse::<f32>().is_ok_and(|n| n.abs() <= 8000.))
+            })
+        }),
+        "stroke-linecap" => matches!(value, "butt" | "round" | "square"),
+        "stroke-linejoin" => matches!(value, "miter" | "round" | "bevel"),
+        "fill-rule" => matches!(value, "nonzero" | "evenodd"),
+        _ => false,
+    }
+}
+
+fn escape(out: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+}

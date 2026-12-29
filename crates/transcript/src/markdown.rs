@@ -1,8 +1,10 @@
 //! Render text and styles only. Never hand chat content to the HTML parser,
 //! embed a remote image or fetch the target of a link while rendering.
+use crate::visual;
 use pulldown_cmark::{CodeBlockKind, Event::*, Options, Parser, Tag, TagEnd};
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
+pub use crate::visual::Visual;
 pub use pulldown_cmark::Alignment;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +29,7 @@ pub struct Block {
     pub code: Option<String>,
     pub rule: bool,
     pub table: Option<Table>,
+    pub visual: Option<Visual>,
     pub footnote: Option<std::rc::Rc<str>>,
 }
 
@@ -63,7 +66,11 @@ impl Block {
     }
 
     fn flush(&mut self, blocks: &mut Vec<Block>) {
-        if self.rule || self.list_marker.is_some() || !self.text.is_empty() || self.table.is_some()
+        if self.rule
+            || self.list_marker.is_some()
+            || !self.text.is_empty()
+            || self.table.is_some()
+            || self.visual.is_some()
         {
             blocks.push(std::mem::take(self));
         } else {
@@ -139,10 +146,44 @@ pub(crate) fn addresses(text: &str, mut emit: impl FnMut(&str, Option<String>)) 
 }
 
 pub fn parse(input: &str) -> Vec<Block> {
-    parse_links(input, |_| None)
+    parse_blocks(input, |_| None, false)
 }
 
-pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
+pub fn parse_answer(input: &str) -> Vec<Block> {
+    parse_answer_links(input, |_| None)
+}
+
+pub fn parse_answer_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<Block> {
+    parse_blocks(input, local, true)
+}
+
+/// Keep Markdown as the text alternative, with a description in place of each image.
+pub fn accessible_answer(input: &str) -> Cow<'_, str> {
+    if !input.contains("<!-- zentrale-") {
+        return Cow::Borrowed(input);
+    }
+    let mut previous = 0;
+    let mut plain = String::new();
+    for (event, range) in parser(input, Options::ENABLE_FOOTNOTES).into_offset_iter() {
+        if matches!(event, Start(Tag::HtmlBlock))
+            && let Some(comment) = visual::comment(&input[range.clone()])
+        {
+            plain.push_str(&input[previous..range.start]);
+            if let Some(visual) = Visual::parse(comment) {
+                plain.push_str(&visual.label());
+                plain.push('\n');
+            }
+            previous = range.end;
+        }
+    }
+    if previous == 0 {
+        return Cow::Borrowed(input);
+    }
+    plain.push_str(&input[previous..]);
+    Cow::Owned(plain)
+}
+
+fn parse_blocks(input: &str, local: impl Fn(&str) -> Option<String>, visuals: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut current = Block::default();
     let mut table_block = Block::default();
@@ -152,10 +193,22 @@ pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<B
     let mut quotes = 0usize;
     let mut style = Style::default();
     let mut styles = Vec::new();
-    for event in parser(input, Options::ENABLE_FOOTNOTES) {
+    let mut visual_html = false;
+    for (event, range) in parser(input, Options::ENABLE_FOOTNOTES).into_offset_iter() {
         current.list_depth = lists.len().min(7);
         current.quote = quotes > 0;
         match event {
+            Start(Tag::HtmlBlock)
+                if visuals && let Some(comment) = visual::comment(&input[range]) =>
+            {
+                if let Some(visual) = Visual::parse(comment) {
+                    current.visual = Some(visual);
+                    current.flush(&mut blocks);
+                }
+                visual_html = true;
+            }
+            Html(_) if visual_html => {}
+            End(TagEnd::HtmlBlock) if visual_html => visual_html = false,
             Start(Tag::Heading { level, .. }) => current.heading = level as u8,
             Start(Tag::BlockQuote(_)) => quotes += 1,
             End(TagEnd::BlockQuote(_)) => quotes = quotes.saturating_sub(1),
@@ -293,6 +346,47 @@ pub fn parse_links(input: &str, local: impl Fn(&str) -> Option<String>) -> Vec<B
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visuals_appear_between_paragraphs_as_soon_as_the_comment_closes() {
+        let figure = "<!-- zentrale-visual v1\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 360 120\" fill=\"none\"><title>Auswahl</title><desc>Der Server ist erreichbar.</desc><path stroke=\"currentColor\" d=\"M0 50H100\"/><text fill=\"currentColor\">A &amp; B</text></svg>\n-->";
+        let answer = format!("Davor.\n\n{figure}\n\nDanach.");
+        let blocks = parse_answer(&answer);
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].text, "Davor.");
+        assert_eq!(blocks[2].text, "Danach.");
+        let visual = blocks[1].visual.as_ref().unwrap();
+        assert_eq!(visual.aspect_ratio(), 3.);
+        assert_eq!(visual.label(), "Auswahl. Der Server ist erreichbar.");
+        assert!(visual.svg(0x9a8bcd).contains("A &amp; B"));
+        assert!(visual.svg(0x9a8bcd).contains("color=\"#9a8bcd\""));
+        assert!(!accessible_answer(&answer).contains("<svg"));
+        assert!(accessible_answer(&answer).contains(&visual.label()));
+        let open = format!("Davor.\n\n{}", figure.trim_end_matches("-->"));
+        assert_eq!(parse_answer(&open).len(), 1);
+        let code = format!("```markdown\n{figure}\n```");
+        assert_eq!(parse_answer(&code)[0].code.as_deref(), Some("markdown"));
+        assert_eq!(accessible_answer(&code), code);
+        assert!(parse(figure)[0].visual.is_none());
+    }
+
+    #[test]
+    fn visual_comments_reject_active_content_and_preserve_the_reply() {
+        for unsafe_svg in [
+            "<svg viewBox=\"0 0 8 8\" onload=\"alert(1)\"><rect width=\"8\" height=\"8\"/></svg>",
+            "<svg viewBox=\"0 0 8 8\"><image href=\"https://example.test/hidden\"/></svg>",
+            "<svg viewBox=\"0 0 8 8\"><path fill=\"url(https://example.test/color)\" d=\"M0 0L8 8\"/></svg>",
+            "<svg viewBox=\"0 0 80000 80000\"><rect width=\"8\" height=\"8\"/></svg>",
+            "<svg viewBox=\"0 0 8 8\"><foreignObject><p>Markup</p></foreignObject></svg>",
+            "<svg viewBox=\"0 0 8 8\"><script>alert(1)</script></svg>",
+        ] {
+            let body = format!("Text.\n\n<!-- zentrale-visual v1\n{unsafe_svg}\n-->\n\nWeiter.");
+            let blocks = parse_answer(&body);
+            assert_eq!(blocks.len(), 2, "{unsafe_svg}");
+            assert_eq!(blocks[1].text, "Weiter.");
+            assert!(!accessible_answer(&body).contains(unsafe_svg));
+        }
+    }
     #[test]
     fn styled_ranges_are_utf8_and_never_overlap() {
         let doc = parse(

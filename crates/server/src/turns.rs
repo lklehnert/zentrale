@@ -211,6 +211,16 @@ impl Completion {
                 item["content"] = "[Attachment sent]".into();
             }
         }
+        let visual = zentrale_engine::instructions::VISUAL;
+        if let Some(system) = history
+            .iter_mut()
+            .take_while(|m| m["role"] == "system")
+            .last()
+        {
+            system["content"] = format!("{}\n\n{visual}", text(system, "content")).into();
+        } else {
+            history.insert(0, json!({"role":"system","content":visual}));
+        }
         let body = inference::body(&endpoint, model, level, history);
         Self {
             endpoint,

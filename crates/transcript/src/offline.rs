@@ -2,7 +2,7 @@
 //! Only archive entries can become downloads. Nothing is fetched on open.
 use crate::{
     dom::*,
-    markdown::{Alignment, Block, parse_links},
+    markdown::{Alignment, Block, parse_answer_links},
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -96,7 +96,33 @@ impl Archive {
     }
 
     fn markdown(&self, parent: &Element, content: &str) {
-        for b in parse_links(content, |url| self.file(url).map(|_| url.to_owned())) {
+        for b in parse_answer_links(content, |url| self.file(url).map(|_| url.to_owned())) {
+            if let Some(visual) = &b.visual {
+                let figure = append(&list_block(parent, &b), "figure", "");
+                figure.set_class_name("markdown-visual");
+                let image = append(&figure, "img", "");
+                let label = if visual.description.is_empty() {
+                    &visual.title
+                } else {
+                    &visual.description
+                };
+                attr(&image, "alt", label);
+                let ink = if text(&self.data["preferences"], "theme") == "dark" {
+                    0xeef7f3
+                } else {
+                    0x182924
+                };
+                let encoded = web_sys::js_sys::encode_uri_component(&visual.svg(ink));
+                attr(
+                    &image,
+                    "src",
+                    &format!("data:image/svg+xml,{}", String::from(encoded)),
+                );
+                if !visual.title.is_empty() {
+                    append(&figure, "figcaption", &visual.title);
+                }
+                continue;
+            }
             if let Some(table) = &b.table {
                 let frame = append(&list_block(parent, &b), "div", "");
                 frame.set_class_name("markdown-table");

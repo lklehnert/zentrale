@@ -21,6 +21,9 @@ pre, code, .file { background: var(--card); border-radius: .35rem; padding: .15e
 pre, .file { padding: .8rem; white-space: pre-wrap; overflow: auto; }
 .file { margin-top: .6rem; }
 img { max-width: 100%; }
+.markdown-visual { margin: .75rem 0; break-inside: avoid; }
+.markdown-visual img { display: block; width: 100%; max-height: 34rem; object-fit: contain; }
+.markdown-visual figcaption { margin-top: .35rem; color: var(--muted); font-size: .875em; }
 .markdown-table { overflow-x: auto; border: 1px solid var(--line); border-radius: .5rem; }
 .markdown-table table { width: 100%; border-collapse: collapse; }
 .markdown-table :is(th, td) { min-width: 5.25rem; max-width: 18rem; padding: .4rem .75rem; vertical-align: top; text-align: left; }

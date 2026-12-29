@@ -7,6 +7,8 @@ pub const BASE: &str = "Answer in the user's language. Complete and verify the r
 pub const PRIVATE: &str =
     "Temporary chat. No durable memory. Use VM networking only for required downloads.";
 
+pub const VISUAL: &str = "Only when it clarifies a layout, process or comparison, use a standalone Markdown block:\n<!-- zentrale-visual v1\n<svg viewBox=\"0 0 360 120\"><title>…</title><desc>…</desc>…</svg>\n-->\nUse simple SVG shapes, paths and text with presentation attributes.";
+
 pub fn guidance(names: &str, private: bool, mail: bool, web: bool, configured_web: bool) -> String {
     let tools: BTreeSet<_> = names.split_whitespace().collect();
     let mut lines = Vec::new();

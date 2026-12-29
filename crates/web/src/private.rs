@@ -493,7 +493,7 @@ mod tests {
         let latest = &s.chat.messages[0];
         latest
             .formatted
-            .get_or_init(|| crate::markdown::parse(&latest.content));
+            .get_or_init(|| crate::markdown::parse_answer(&latest.content));
         s.receive(event(
             json!({"type":"tool","id":"t","activity":{"name":"run_code","content":"running"}}),
         ))

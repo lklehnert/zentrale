@@ -6,6 +6,7 @@ pub mod markdown;
 mod offline;
 pub mod patch;
 pub mod syntax;
+mod visual;
 
 /// Catalogs can supply a vendor followed by the name of the model.
 pub fn model_title(name: &str) -> &str {

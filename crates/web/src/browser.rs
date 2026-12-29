@@ -599,7 +599,12 @@ impl Browser {
                 list.append_child(&entry).unwrap();
                 entry
             };
-            let text = format!("{author}. {}", message.content);
+            let content = if message.role == "assistant" {
+                crate::markdown::accessible_answer(&message.content)
+            } else {
+                std::borrow::Cow::Borrowed(message.content.as_str())
+            };
+            let text = format!("{author}. {content}");
             if entry.text_content().as_deref() != Some(&text) {
                 entry.set_text_content(Some(&text));
             }
