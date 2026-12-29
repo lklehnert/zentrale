@@ -423,7 +423,7 @@
 #panel fieldset[data-page] { margin:0; border:0; min-width:0; padding:0; }
 #panel details:has(input[name="input.jumpHostOnly"]:checked) + .machine-vm { display:none; }
 #panel fieldset[data-page] legend { font-weight:550; }
-#panel fieldset[data-page] summary { cursor:pointer; padding-block:12px; }
+#panel fieldset[data-page] summary { cursor:pointer; padding:6px 4px; text-align:start; font-weight:550; }
 #panel fieldset[data-page] :is(button,input,select) { max-width:100%; overflow-wrap:anywhere; }
 #panel fieldset[data-page] p { font-size:.9rem; }
 

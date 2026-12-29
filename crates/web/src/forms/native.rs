@@ -1,7 +1,7 @@
 //! GPUI presentation of the controls used by the shared form and picker.
 //! The browser form remains the submission and constraint-validation backing.
 use super::{element, panel};
-use crate::appearance::{ACCENT, INK, MUTED, TINT, Tone, kit_button};
+use crate::appearance::{ACCENT, CODE, INK, LINE, MUTED, TINT, Tone, kit_button};
 use crate::workspace::{
     color, explained_label, settings_list_row, settings_row_actions, settings_row_description,
 };
@@ -12,7 +12,7 @@ use gpui_kit::{
     base::input::{InputBaseState, InputModeKind},
     component::{
         Disableable as _, Icon, Sizable as _,
-        button::ButtonVariants as _,
+        button::{ButtonCustomVariant, ButtonVariants as _},
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
         searchable_list::SearchableListItem,
@@ -313,37 +313,69 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
             .child(text),
         "DETAILS" => {
             let expanded = node.has_attribute("open");
-            let title = node
-                .query_selector("summary")
-                .ok()
-                .flatten()
-                .and_then(|s| s.text_content())
-                .unwrap_or_default();
-            let toggle = node.clone();
+            let summary = node
+                .first_element_child()
+                .filter(|child| child.tag_name() == "SUMMARY")?;
+            let title = summary.text_content().unwrap_or_default();
+            let caret = if expanded {
+                Glyph::ChevronDown
+            } else {
+                Glyph::ChevronRight
+            };
+            let disclosure = kit_button(("form-details", id(&node)))
+                .small()
+                .w_full()
+                .h(px(crate::appearance::CONTROL_HEIGHT))
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .hover(color(CODE).into())
+                        .active(color(LINE).into()),
+                )
+                .aria_expanded(expanded)
+                .accessibility_label(title.clone())
+                .disabled(disabled(&node))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(Icon::new(caret).with_size(px(14.)).text_color(color(MUTED)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        ),
+                )
+                .on_click({
+                    let node = node.clone();
+                    move |_, window, _| {
+                        let _ = node.toggle_attribute("open");
+                        window.refresh();
+                    }
+                });
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
-                    kit_button(("form-details", id(&node)))
-                        .ghost()
-                        .justify_start()
-                        .icon(if expanded {
-                            Glyph::ChevronDown
-                        } else {
-                            Glyph::ChevronRight
-                        })
-                        .label(title)
-                        .on_click(move |_, _, _| {
-                            let _ = toggle.toggle_attribute("open");
-                            super::kit::refresh();
-                        }),
-                )
+                .gap_1()
+                .child(disclosure)
                 .when(expanded, |d| {
-                    d.children(
-                        children(&node)
-                            .filter(|child| child.tag_name() != "SUMMARY")
-                            .filter_map(|child| render(child, window, cx)),
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .ml_3()
+                            .pl_3()
+                            .border_l_1()
+                            .border_color(color(LINE))
+                            .children(
+                                children(&node)
+                                    .skip(1)
+                                    .filter_map(|child| render(child, window, cx)),
+                            ),
                     )
                 })
         }
