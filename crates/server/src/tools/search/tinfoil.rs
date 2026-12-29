@@ -18,7 +18,7 @@ pub(super) async fn call(
     let request = json!({"name":"search","arguments":{
         "query":query,"max_results":MAX_RESULTS,"max_content_chars":MAX_SNIPPET_CHARS
     }});
-    let mut worker = sdk::start("tinfoil-web", key, &request, routes, network).await?;
+    let mut worker = sdk::start("tinfoil-web", key, &request, routes, network, None).await?;
     let child = &mut worker.child;
     let mut bytes = Vec::new();
     child

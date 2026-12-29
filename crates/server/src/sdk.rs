@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::{
     env,
     io::{Error, Result},
+    path::Path,
     process::Stdio,
 };
 use tokio::{io::AsyncWriteExt, process::Command};
@@ -24,6 +25,15 @@ struct Payload<'a> {
     body: &'a Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     network: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collateral: Option<Collateral<'a>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collateral<'a> {
+    pub path: &'a Path,
+    pub read_only: bool,
 }
 
 pub struct Worker {
@@ -37,6 +47,7 @@ pub async fn start(
     body: &Value,
     routes: &Routes,
     network: Network,
+    collateral: Option<Collateral<'_>>,
 ) -> Result<Worker> {
     let dir = env::var_os("ZENTRALE_INFERENCE_DIR")
         .map(std::path::PathBuf::from)
@@ -66,6 +77,7 @@ pub async fn start(
         key,
         body,
         network,
+        collateral,
     })?);
     child
         .stdin

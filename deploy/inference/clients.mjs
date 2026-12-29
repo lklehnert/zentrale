@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 // Signed Stable release pin:
 // https://github.com/Dstack-TEE/private-ai-gateway/releases/tag/gateway-stable-2026-12-24
 const acceptedComposeHashes = [
@@ -341,7 +343,26 @@ export async function nearAI(apiKey, body, Client, preview = () => {}) {
     : completion;
   if (body.stream) await preview("verification", "progress");
   try {
-    const verified = await client.verifyResponse(result.id);
+    let verified;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        verified = await client.verifyResponse(result.id);
+        break;
+      } catch (error) {
+        // The SDK keeps the exact response bytes for a retryable receipt
+        // lookup. Repeat that lookup using the same client and request ID.
+        if (
+          attempt >= 3 ||
+          !(error instanceof sdk.ApiError) ||
+          !(
+            error.retryable ||
+            error.failure.code === "api.completion_signature_unavailable"
+          )
+        )
+          throw error;
+        await delay(250 * 2 ** attempt);
+      }
+    }
     if (
       verified.signatureKind !== "provider_tee" ||
       verified.signature.signer.signingAlgo !== signingAlgo ||

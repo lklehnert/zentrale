@@ -128,6 +128,14 @@ pub fn wake(app: App, agent: String, interrupt: bool) {
         loop {
             let generation = *signals.borrow_and_update();
             let result = run(&app, &agent, generation, &mut signals).await;
+            if matches!(result, Err(Error::StorageBusy)) {
+                // This turn retains its input and any committed checkpoint.
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                    _ = signals.changed() => {},
+                }
+                continue;
+            }
             if let Err(cause) = &result {
                 let (app, agent, reason) = (app.clone(), agent.clone(), cause.message());
                 if blocking(move || block(&app, &agent, reason)).await.is_err() {
@@ -183,6 +191,7 @@ pub struct Completion {
     pub inputs: files::Inputs,
     used_calls: std::collections::HashSet<String>,
     uncertain: Vec<zentrale_engine::stream::Function>,
+    checkpoint: Option<recovery::ModelStep>,
     input: String,
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
@@ -231,6 +240,7 @@ impl Completion {
             inputs: Default::default(),
             used_calls: Default::default(),
             uncertain: Vec::new(),
+            checkpoint: None,
             input: String::new(),
             network,
             private,
@@ -407,6 +417,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
     let model_name = models::response_name(&tx, text(&a, "providerId"), text(&a, "modelId"))?;
     status(&tx, agent, "running", "")?;
     tx.commit()?;
+    body.checkpoint = recovery::model_step(&mut guard, &a, agent, &body.input, &body.used_calls)?;
     app.changed.send_replace(());
     Ok(Some((body, model_name)))
 }
@@ -563,6 +574,7 @@ fn access(
 
 pub enum Record {
     Usage(Value),
+    Model(Value, recovery::ModelStep),
     ToolStarted(zentrale_engine::stream::Function),
     Tool(tools::Activity, Option<recovery::Output>),
     Final {
@@ -589,6 +601,15 @@ fn record(
     }
     let chat = access(app, &store.db, agent, humanizer)?;
     let (entry, journal) = match entry {
+        Record::Model(usage, step) => (
+            Record::Usage(usage),
+            Some(recovery::Write::prepare(
+                &mut store,
+                agent,
+                input,
+                recovery::Change::Model(step, &chat),
+            )?),
+        ),
         Record::ToolStarted(function) => {
             let write = recovery::Write::prepare(
                 &mut store,
@@ -616,12 +637,15 @@ fn record(
     match entry {
         Record::Usage(entry) => {
             usage::save(&tx, agent, response, entry, &at)?;
+            if let Some(write) = journal {
+                write.commit(&tx)?;
+            }
             tx.commit()?;
             app.changed.send_replace(());
             return Ok(true);
         }
         Record::Tool(activity, _) => activity.attach(&tx, agent, &mut message)?,
-        Record::ToolStarted(_) => return Err(Error::Internal),
+        Record::ToolStarted(_) | Record::Model(_, _) => return Err(Error::Internal),
         Record::Final { text: None, .. } => {
             return Err(
                 "Das Modell hat keine vollständige Antwort geliefert. Bitte erneut versuchen."
@@ -699,6 +723,17 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     let mut goose = None;
     let mut worker: Option<vm_worker::Session> = None;
     let mut pending = VecDeque::new();
+    match request.checkpoint.take() {
+        Some(recovery::ModelStep::Answer(text)) => return Ok(Some(text)),
+        Some(recovery::ModelStep::Calls(functions)) if !functions.is_empty() => {
+            let calls = functions
+                .into_iter()
+                .map(|function| tools::Call::parse(function, &request.body["tools"]))
+                .collect::<Result<Vec<_>>>()?;
+            enqueue_calls(&mut request, &mut pending, calls)?;
+        }
+        _ => {}
+    }
     loop {
         let mut agent = if let Some(agent) = goose.take() {
             agent
@@ -741,16 +776,20 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                             worker.close().await;
                         }
                     };
-                    let _ = tokio::join!(close, agent.finish(&text));
+                    if request.private {
+                        let _ = tokio::join!(close, agent.finish(&text));
+                    } else {
+                        // The verified answer is already durable. Closing a worker
+                        // or Goose must not delay publishing it to the conversation.
+                        let finish = text.clone();
+                        tokio::spawn(async move {
+                            let _ = tokio::join!(close, agent.finish(&finish));
+                        });
+                    }
                     return Ok(Some(text));
                 }
                 Some(Step::Calls(calls)) => {
-                    let message = recovery::invocations(calls.iter().map(|call| &call.function));
-                    request.body["messages"]
-                        .as_array_mut()
-                        .ok_or(Error::Internal)?
-                        .push(message);
-                    pending.extend(calls);
+                    enqueue_calls(&mut request, &mut pending, calls)?;
                 }
             }
         }
@@ -899,6 +938,20 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     }
 }
 
+fn enqueue_calls(
+    request: &mut Completion,
+    pending: &mut VecDeque<tools::Call>,
+    calls: Vec<tools::Call>,
+) -> Result<()> {
+    let message = recovery::invocations(calls.iter().map(|call| &call.function));
+    request.body["messages"]
+        .as_array_mut()
+        .ok_or(Error::Internal)?
+        .push(message);
+    pending.extend(calls);
+    Ok(())
+}
+
 /// A side question is a read-only model request. It has no tools or worker.
 pub async fn answer<F: Future<Output = Result<bool>>>(
     app: &App,
@@ -946,6 +999,13 @@ async fn retry_operation<T, F: Future<Output = Result<T>>>(
         match operation().await {
             Ok(value) => return Ok((value, attempts)),
             Err(error @ (Error::Session | Error::ActionRequired(_))) => return Err(error),
+            Err(Error::EvidenceUnavailable) => {
+                // Keep the accepted turn live and discard any provisional text.
+                // A restart can pick up the same input from the durable queue.
+                notify(Update::Next)?;
+                let delay = delays.next().unwrap_or(60).min(60);
+                tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
+            }
             Err(error) => {
                 let Some(delay) = delays.next() else {
                     return Err(error);
@@ -1039,6 +1099,7 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                 key: access.as_ref().or(personal.as_ref()).map(|s| s.as_str()),
                 network: request.network,
                 private: request.private,
+                collateral: &app.collateral,
             },
             |update| match update {
                 Update::Preview(text) => {
@@ -1062,9 +1123,8 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                 );
             }
             match failure {
-                inference::Failure::PlanUnavailable
-                | inference::Failure::PlanSignIn
-                | inference::Failure::EvidenceUnavailable => {
+                inference::Failure::EvidenceUnavailable => Error::EvidenceUnavailable,
+                inference::Failure::PlanUnavailable | inference::Failure::PlanSignIn => {
                     Error::ActionRequired(failure.message())
                 }
                 inference::Failure::GatewayProof
@@ -1099,7 +1159,26 @@ async fn model_step<F: Future<Output = Result<bool>>>(
     counters["durationMillis"] = (started.elapsed().as_millis() as u64).into();
     counters["attemptCount"] = attempts.into();
     counters["reasoningLevel"] = request.body["reasoning_effort"].clone();
-    Ok(record(Record::Usage(counters)).await?.then_some(step))
+    let checkpoint = if purpose == "chat" && !request.private && !request.input.is_empty() {
+        match &step {
+            Step::Text(text) => Some(recovery::ModelStep::Answer(text.clone())),
+            Step::Calls(calls) => Some(recovery::ModelStep::Calls(
+                calls.iter().map(|call| call.function.clone()).collect(),
+            )),
+            Step::Truncated => None,
+        }
+    } else {
+        None
+    };
+    let Some(checkpoint) = checkpoint else {
+        return Ok(record(Record::Usage(counters)).await?.then_some(step));
+    };
+    loop {
+        match record(Record::Model(counters.clone(), checkpoint.clone())).await {
+            Err(Error::StorageBusy) => tokio::time::sleep(Duration::from_secs(1)).await,
+            result => return Ok(result?.then_some(step)),
+        }
+    }
 }
 
 #[derive(Debug)]

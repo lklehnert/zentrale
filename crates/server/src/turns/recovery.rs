@@ -32,6 +32,18 @@ pub(super) struct Receipt {
     result: Option<String>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) enum ModelStep {
+    Answer(String),
+    Calls(Vec<Function>),
+}
+
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    destination: Destination,
+    step: ModelStep,
+}
+
 pub(crate) struct Output {
     pub id: String,
     pub content: String,
@@ -39,6 +51,11 @@ pub(crate) struct Output {
 
 fn key(agent: &str, input: &str) -> String {
     format!("turn/{agent}/{input}")
+}
+
+// Nonempty provider call IDs occupy the keys below this one.
+fn step_key(agent: &str, input: &str) -> String {
+    format!("{}/", key(agent, input))
 }
 
 fn read<T: DeserializeOwned>(store: &mut Store, key: &str) -> Result<Option<T>> {
@@ -57,6 +74,26 @@ fn read<T: DeserializeOwned>(store: &mut Store, key: &str) -> Result<Option<T>> 
 pub(super) struct Saved {
     pub calls: std::collections::HashSet<String>,
     pub uncertain: Vec<Function>,
+}
+
+pub(super) fn model_step(
+    store: &mut Store,
+    chat: &Value,
+    agent: &str,
+    input: &str,
+    calls: &HashSet<String>,
+) -> Result<Option<ModelStep>> {
+    let Some(mut checkpoint) = read::<Checkpoint>(store, &step_key(agent, input))? else {
+        return Ok(None);
+    };
+    if checkpoint.destination != Destination::from_chat(chat)? {
+        return Ok(None);
+    }
+    if let ModelStep::Calls(pending) = &mut checkpoint.step {
+        // A receipt means the tool may have run, even if its result is absent.
+        pending.retain(|call| !calls.contains(&call.id));
+    }
+    Ok(Some(checkpoint.step))
 }
 
 pub(super) fn restore(
@@ -117,7 +154,7 @@ pub(super) fn active(store: &mut Store, agent: &str) -> Result<HashMap<String, V
         let mut entries: Vec<Receipt> = read(store, &prefix)?.unwrap_or_default();
         let names = {
             let mut query = store.db.prepare(
-                "SELECT name FROM credential_records WHERE name>=? AND name<? ORDER BY rowid",
+                "SELECT name FROM credential_records WHERE name>? AND name<? ORDER BY rowid",
             )?;
             query
                 .query_map([format!("{prefix}/"), format!("{prefix}0")], |row| {
@@ -145,14 +182,21 @@ pub(super) fn latest(db: &Connection, agent: &str) -> Result<String> {
 }
 
 pub(super) enum Change<'a> {
+    Model(ModelStep, &'a Value),
     Start(Function, &'a Value),
     Finish(Output),
+}
+
+enum Mode {
+    Insert,
+    Update,
+    Replace,
 }
 
 pub(super) struct Write {
     key: String,
     encrypted: Vec<u8>,
-    create: bool,
+    mode: Mode,
 }
 
 impl Write {
@@ -163,17 +207,25 @@ impl Write {
         change: Change<'_>,
     ) -> Result<Self> {
         let prefix = key(agent, input);
-        let (key, entry, create) = match change {
+        let (key, raw, mode) = match change {
+            Change::Model(step, chat) => (
+                step_key(agent, input),
+                serde_json::to_vec(&Checkpoint {
+                    destination: Destination::from_chat(chat)?,
+                    step,
+                }),
+                Mode::Replace,
+            ),
             Change::Start(function, chat) => {
                 let key = format!("{prefix}/{}", function.id);
                 (
                     key,
-                    Receipt {
+                    serde_json::to_vec(&Receipt {
                         function,
                         destination: Destination::from_chat(chat)?,
                         result: None,
-                    },
-                    true,
+                    }),
+                    Mode::Insert,
                 )
             }
             Change::Finish(output) => {
@@ -183,25 +235,28 @@ impl Write {
                     return Err(Error::Internal);
                 }
                 entry.result = Some(output.content);
-                (key, entry, false)
+                (key, serde_json::to_vec(&entry), Mode::Update)
             }
         };
-        let raw = Zeroizing::new(serde_json::to_vec(&entry).map_err(|_| Error::Internal)?);
+        let raw = Zeroizing::new(raw.map_err(|_| Error::Internal)?);
         let sealed = store
             .seal_credential(&key, &raw)
             .map_err(|_| Error::Internal)?;
         Ok(Self {
             key,
             encrypted: sealed,
-            create,
+            mode,
         })
     }
 
     pub fn commit(self, db: &Connection) -> Result<()> {
-        let statement = if self.create {
-            "INSERT INTO credential_records(name,ciphertext) VALUES (?1,?2)"
-        } else {
-            "UPDATE credential_records SET ciphertext=?2 WHERE name=?1"
+        let statement = match self.mode {
+            Mode::Insert => "INSERT INTO credential_records(name,ciphertext) VALUES (?1,?2)",
+            Mode::Update => "UPDATE credential_records SET ciphertext=?2 WHERE name=?1",
+            Mode::Replace => {
+                "INSERT INTO credential_records(name,ciphertext) VALUES (?1,?2)
+                ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext"
+            }
         };
         if db.execute(statement, (self.key, self.encrypted))? != 1 {
             return Err(Error::Internal);
@@ -247,6 +302,101 @@ pub(super) fn tool_result(function: &Function, output: String) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumes_unstarted_tools_or_a_saved_answer_after_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let open = || Store::new(database::prepare(&path).unwrap(), &path, false).unwrap();
+        let mut store = open();
+        let chat = json!({"providerId":"native","modelId":"fixture","requireVpn":false});
+        let agent = "agent";
+        let input = "input";
+        store.db.execute(
+            "INSERT INTO work_queue(kind,id,parent_id,data) VALUES ('agent_input',?,?,json_object('status','active'))",
+            params![input, agent],
+        ).unwrap();
+        let function = |id: &str| Function {
+            id: id.into(),
+            name: "run_shell".into(),
+            arguments: "{}".into(),
+        };
+        let (done, uncertain, pending) =
+            (function("done"), function("uncertain"), function("pending"));
+        let model = Write::prepare(
+            &mut store,
+            agent,
+            input,
+            Change::Model(
+                ModelStep::Calls(vec![done.clone(), uncertain.clone(), pending]),
+                &chat,
+            ),
+        )
+        .unwrap();
+        model.commit(&store.db).unwrap();
+        for started in [done, uncertain] {
+            Write::prepare(&mut store, agent, input, Change::Start(started, &chat))
+                .unwrap()
+                .commit(&store.db)
+                .unwrap();
+        }
+        Write::prepare(
+            &mut store,
+            agent,
+            input,
+            Change::Finish(Output {
+                id: "done".into(),
+                content: "confirmed result".into(),
+            }),
+        )
+        .unwrap()
+        .commit(&store.db)
+        .unwrap();
+        drop(store);
+
+        let mut store = open();
+        let receipts = active(&mut store, agent).unwrap();
+        let mut history = vec![json!({"id":input,"role":"user","content":"Auftrag"})];
+        let restored = restore(&chat, input, &mut history, receipts, false).unwrap();
+        assert_eq!(restored.uncertain[0].id, "uncertain");
+        assert!(
+            history
+                .iter()
+                .any(|message| message["content"] == "confirmed result")
+        );
+        assert!(
+            matches!(model_step(&mut store,&chat,agent,input,&restored.calls).unwrap(),
+            Some(ModelStep::Calls(calls)) if calls.len()==1 && calls[0].id == "pending")
+        );
+        let other_model = json!({"providerId":"native","modelId":"other","requireVpn":false});
+        assert!(
+            model_step(&mut store, &other_model, agent, input, &restored.calls)
+                .unwrap()
+                .is_none()
+        );
+
+        Write::prepare(
+            &mut store,
+            agent,
+            input,
+            Change::Model(ModelStep::Answer("Fertig".into()), &chat),
+        )
+        .unwrap()
+        .commit(&store.db)
+        .unwrap();
+        drop(store);
+        let mut store = open();
+        assert!(
+            matches!(model_step(&mut store, &chat, agent, input, &HashSet::new()).unwrap(),
+            Some(ModelStep::Answer(text)) if text=="Fertig")
+        );
+        clear_completed(&store.db, agent).unwrap();
+        assert!(
+            model_step(&mut store, &chat, agent, input, &HashSet::new())
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn restores_long_journals_with_legacy_receipts_and_clears_only_finished_inputs() {

@@ -123,6 +123,10 @@ let releaseFirstAnswer;
 const firstAnswer = new Promise((resolve) => {
   releaseFirstAnswer = resolve;
 });
+let finishFirstAnswer;
+const firstAnswerFinished = new Promise((resolve) => {
+  finishFirstAnswer = resolve;
+});
 const provider = createServer(async (req, res) => {
   let data = "";
   for await (const part of req) data += part;
@@ -367,7 +371,11 @@ const provider = createServer(async (req, res) => {
     await firstAnswer;
   }
   res.write(delta("Erster Teil"));
-  await sleep(input.messages.at(-1).content === "warten" ? 3000 : 350);
+  if (last.content === "meine erste Nachricht") {
+    await firstAnswerFinished;
+  } else {
+    await sleep(last.content === "warten" ? 3000 : 350);
+  }
   const counts = {
     prompt_tokens: 11,
     completion_tokens: 5,
@@ -1194,6 +1202,8 @@ try {
       { timeout: 25000 },
     )
     .toBe(true);
+  await expect(responseStatus).toHaveText("Arbeitet …");
+  finishFirstAnswer();
   await expect(responseStatus).toBeEmpty();
   await expect
     .poll(async () => (await chat()).messages[0]?.content)
@@ -1640,7 +1650,7 @@ try {
   releasePrivateReply();
   await expect(responseStatus).toHaveText("Denkt nach …");
   sendPrivateAnswer();
-  await expect(responseStatus).toBeEmpty();
+  await expect(responseStatus).toHaveText("Arbeitet …");
   await expect(draft).toHaveAttribute("placeholder", "Anweisung schreiben …");
   await draft.fill("Bitte kürzer.");
   await draft.press("Enter");
@@ -1652,6 +1662,7 @@ try {
   await expect(transcript).toContainText(
     "Privates Testmodell. Wir treffen uns morgen.",
   );
+  await expect(responseStatus).toBeEmpty();
   await expect(transcript).not.toContainText("Mistral: Privates Testmodell");
   await expect(transcript).not.toContainText("Ich überarbeite den Text.");
   await draft.fill("/we");
@@ -3060,7 +3071,13 @@ try {
         timeout: 30_000,
       })
       .toBe(`vm-probe-${toolProbeCalls - 1}`);
-    expect(toolReceipts(finishedTool)).toHaveLength(toolProbeCalls);
+    expect(toolReceipts(finishedTool)).toHaveLength(toolProbeCalls + 1);
+    const workingPage = await context.newPage();
+    await workingPage.goto("/#/chats/" + finishedTool);
+    await expect(workingPage.locator("#response-status")).toHaveText(
+      "Arbeitet …",
+    );
+    await workingPage.close();
     await stop();
     holdToolReply = false;
     const callsBeforeToolRecovery = requests.length;
@@ -3099,7 +3116,7 @@ try {
       text: "Recover interrupted tool",
     });
     await expect.poll(() => existsSync(uncertainMarker)).toBe(true);
-    expect(toolReceipts(interruptedTool)).toHaveLength(1);
+    expect(toolReceipts(interruptedTool)).toHaveLength(2);
     await stop();
     await start(true);
     await expect

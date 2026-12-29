@@ -69,6 +69,8 @@ enum Error {
     ActionRequired(&'static str),
     Session,
     Internal,
+    StorageBusy,
+    EvidenceUnavailable,
 }
 impl From<&'static str> for Error {
     fn from(s: &'static str) -> Self {
@@ -77,8 +79,14 @@ impl From<&'static str> for Error {
 }
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
-        eprintln!("database operation failed: {:?}", e.sqlite_error_code());
-        Self::Internal
+        let code = e.sqlite_error_code();
+        eprintln!("database operation failed: {code:?}");
+        match code {
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+                Self::StorageBusy
+            }
+            _ => Self::Internal,
+        }
     }
 }
 impl Error {
@@ -87,6 +95,10 @@ impl Error {
             Self::Invalid(s) | Self::ActionRequired(s) => s,
             Self::Session => "Anmeldung erforderlich",
             Self::Internal => "Interner Fehler",
+            Self::StorageBusy => "Der Speicher ist vorübergehend belegt.",
+            Self::EvidenceUnavailable => {
+                "Der Zertifikatsdienst für den TEE-Nachweis ist derzeit nicht erreichbar."
+            }
         }
     }
 }
@@ -96,6 +108,7 @@ impl IntoResponse for Error {
             Self::Session => Status::UNAUTHORIZED,
             Self::Invalid(_) | Self::ActionRequired(_) => Status::BAD_REQUEST,
             Self::Internal => Status::INTERNAL_SERVER_ERROR,
+            Self::StorageBusy | Self::EvidenceUnavailable => Status::SERVICE_UNAVAILABLE,
         };
         (code, Json(json!({"message":self.message()}))).into_response()
     }
@@ -170,6 +183,7 @@ struct Service {
     provider_logins: provider_login::Logins,
     chatgpt: chatgpt::Connections,
     root: PathBuf,
+    collateral: PathBuf,
     origins: Origins,
     changed: watch::Sender<()>,
     permissions: watch::Sender<()>,
@@ -747,6 +761,7 @@ async fn serve() -> database::Result<()> {
         provider_logins: Default::default(),
         chatgpt: Default::default(),
         root,
+        collateral: path.with_extension("collateral.sqlite"),
         origins,
         changed: watch::channel(()).0,
         permissions: watch::channel(()).0,

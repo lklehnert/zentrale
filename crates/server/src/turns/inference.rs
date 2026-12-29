@@ -24,6 +24,7 @@ pub(super) struct Request<'a> {
     pub key: Option<&'a str>,
     pub network: Network,
     pub private: bool,
+    pub collateral: &'a std::path::Path,
 }
 
 pub(super) struct Reply {

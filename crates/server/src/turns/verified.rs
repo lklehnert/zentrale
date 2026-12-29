@@ -31,7 +31,12 @@ pub(super) async fn run(
     if request.private && request.network == Network::Direct || key.is_empty() {
         return Err(Failure::Connection);
     }
-    let mut worker = sdk::start(kind, key, request.body, routes, request.network).await?;
+    let collateral = (kind == "nearai").then_some(sdk::Collateral {
+        path: request.collateral,
+        read_only: request.private,
+    });
+    let mut worker =
+        sdk::start(kind, key, request.body, routes, request.network, collateral).await?;
     let child = &mut worker.child;
     let output = child.stdout.take().ok_or(Failure::Connection)?;
     let result = read(kind, output, notify, RESPONSE_IDLE_LIMIT).await?;

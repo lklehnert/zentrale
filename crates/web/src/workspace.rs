@@ -1042,7 +1042,8 @@ impl Render for Workspace {
         let reply = chat
             .open_questions()
             .find(|q| Some(&q.id) == self.replying.as_ref());
-        let queue = !continuing && reply.is_none() && agent.is_some_and(|a| a.status == "running");
+        let running = agent.is_some_and(|a| a.status == "running");
+        let queue = !continuing && reply.is_none() && running;
         let private_busy = private.is_some_and(|p| p.session.busy);
         let disconnected =
             (home || writable) && !private_mode && self.index.start["connected"] == false;
@@ -1077,6 +1078,33 @@ impl Render for Workspace {
             .map(|chat| chat.session.reasoning_preview.as_str())
             .or_else(|| frame.map(|frame| frame.thinking.as_str()))
             .filter(|text| !text.trim().is_empty());
+        let reviewer = agent.is_some_and(|a| a.role == "approver");
+        let starting_vm =
+            running && agent.and_then(|a| a.error.as_deref()) == Some("MicroVM wird gestartet …");
+        let phase = chat.agent_run_state.as_ref().map(|r| r.phase.as_str());
+        let retrying = phase == Some("retrying_turn") && (running || private_busy);
+        let error = agent
+            .filter(|_| !starting_vm && !retrying)
+            .and_then(|a| a.error.as_deref())
+            .filter(|s| !s.is_empty());
+        let streaming = live.is_some()
+            || chat
+                .messages
+                .iter()
+                .any(|m| m.streaming && !m.content.is_empty());
+        let progress = match phase {
+            _ if reviewer => None,
+            _ if starting_vm => Some(tr("MicroVM wird gestartet …")),
+            Some("starting_vm") => Some(tr("MicroVM wird gestartet …")),
+            _ if retrying => Some(tr("Wird erneut versucht …")),
+            Some("waiting_pool") => Some(tr("Wartet auf einen freien Rechner")),
+            _ if running || private_busy => Some(if thinking.is_some() && !streaming {
+                tr("Denkt nach …")
+            } else {
+                tr("Arbeitet …")
+            }),
+            _ => None,
+        };
         let empty = chat.messages.is_empty()
             && chat.agent_inputs.is_empty()
             && !self.outbox.items().iter().any(|item| item.agent_id == id)
@@ -1096,7 +1124,7 @@ impl Render for Workspace {
             .h_full()
             .min_w_0()
             .when(!home || narrow, |d| {
-                d.child(self.chat_header(chat, narrow, writable, cx))
+                d.child(self.chat_header(chat, narrow, writable, progress, cx))
             });
         if (private.is_none() && self.offline) || self.error.is_some() {
             let alert = if self.offline && private.is_none() {
@@ -1112,7 +1140,6 @@ impl Render for Workspace {
         if let Some(goal) = &chat.goal {
             area = area.child(goals::banner(goal, chat, gutter, cx));
         }
-        let reviewer = agent.is_some_and(|a| a.role == "approver");
         let paginated = !private_mode && !reviewer && !side_only && !(narrow && sidebar);
         let layout = paginated
             .then(|| {
@@ -1187,35 +1214,6 @@ impl Render for Workspace {
         }
         let branchable =
             writable && !agent.is_some_and(|a| matches!(a.status.as_str(), "running" | "waiting"));
-        let starting_vm = agent.is_some_and(|a| {
-            a.status == "running" && a.error.as_deref() == Some("MicroVM wird gestartet …")
-        });
-        let phase = chat.agent_run_state.as_ref().map(|r| r.phase.as_str());
-        let retrying = phase == Some("retrying_turn") && (queue || private_busy);
-        let error = agent
-            .filter(|_| !starting_vm && !retrying)
-            .and_then(|a| a.error.as_deref())
-            .filter(|s| !s.is_empty());
-        let streaming = live.is_some()
-            || chat
-                .messages
-                .iter()
-                .any(|m| m.streaming && !m.content.is_empty());
-        let progress = match phase {
-            _ if reviewer => None,
-            _ if starting_vm => Some(tr("MicroVM wird gestartet …")),
-            Some("starting_vm") => Some(tr("MicroVM wird gestartet …")),
-            _ if retrying => Some(tr("Wird erneut versucht …")),
-            Some("waiting_pool") => Some(tr("Wartet auf einen freien Rechner")),
-            _ if (queue || private_busy) && !streaming && error.is_none() => {
-                Some(if thinking.is_some() {
-                    tr("Denkt nach …")
-                } else {
-                    tr("Arbeitet …")
-                })
-            }
-            _ => None,
-        };
         let transcript_visible = !(modal_open || reviewer || side_only || narrow && sidebar);
         self.web.transcript(
             if transcript_visible {
@@ -1245,12 +1243,8 @@ impl Render for Workspace {
                 None,
             )));
         }
-        if let Some(label) = progress {
-            history = if let Some(text) = thinking.filter(|_| label == tr("Denkt nach …")) {
-                history.child(response::thinking(text))
-            } else {
-                history.child(response::pending(label))
-            };
+        if let Some(text) = thinking.filter(|_| progress == Some(tr("Denkt nach …"))) {
+            history = history.child(response::thinking(text));
         }
         if let Some(e) = error {
             history = history.child(

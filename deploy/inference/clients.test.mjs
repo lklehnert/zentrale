@@ -373,8 +373,10 @@ test("NEAR prefers post-quantum E2EE and requires a verified model response", as
 });
 
 test("NEAR sends live thinking and waits for the model receipt before returning", async () => {
+  const { ApiError } = await import("@nearai/inference-sdk/node");
   const events = [];
   let validReceipt = false;
+  let receiptPending = false;
   const Client = class {
     verify = async () => ({ models: [{}] });
     chat = {
@@ -394,6 +396,16 @@ test("NEAR sends live thinking and waits for the model receipt before returning"
     verifyResponse = async (id) => {
       assert.equal(id, "turn");
       events.push("receipt");
+      if (receiptPending) {
+        receiptPending = false;
+        throw new ApiError({
+          code: "api.completion_signature_unavailable",
+          details: {
+            providerErrorCode: "receipt_unavailable",
+            providerMessage: "Model receipt unavailable",
+          },
+        });
+      }
       return {
         signatureKind: validReceipt ? "provider_tee" : "gateway",
         signature: { signer: { signingAlgo: "ml-dsa-65" } },
@@ -419,7 +431,10 @@ test("NEAR sends live thinking and waits for the model receipt before returning"
     "receipt",
   ]);
   validReceipt = true;
+  receiptPending = true;
   const completed = await send();
+  assert.equal(events.filter((event) => event === "EOF").length, 1);
+  assert.equal(events.filter((event) => event === "receipt").length, 2);
   assert.deepEqual(completed.choices[0].message, {
     role: "assistant",
     content: "Antwort",

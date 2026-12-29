@@ -57,7 +57,7 @@ FROM node:26-bookworm-slim AS inference
 WORKDIR /opt/zentrale-inference
 COPY deploy/inference/package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY deploy/inference/worker.mjs deploy/inference/route*.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs deploy/inference/venice*.mjs ./
+COPY deploy/inference/worker.mjs deploy/inference/collateral*.mjs deploy/inference/route*.mjs deploy/inference/clients*.mjs deploy/inference/tinfoil-web*.mjs deploy/inference/venice*.mjs ./
 RUN node --test && rm ./*.test.mjs
 
 FROM debian:bookworm-slim AS runtime
