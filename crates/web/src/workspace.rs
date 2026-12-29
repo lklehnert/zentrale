@@ -1124,7 +1124,7 @@ impl Render for Workspace {
             .h_full()
             .min_w_0()
             .when(!home || narrow, |d| {
-                d.child(self.chat_header(chat, narrow, writable, progress, cx))
+                d.child(self.chat_header(chat, narrow, writable, cx))
             });
         if (private.is_none() && self.offline) || self.error.is_some() {
             let alert = if self.offline && private.is_none() {
@@ -1243,8 +1243,12 @@ impl Render for Workspace {
                 None,
             )));
         }
-        if let Some(text) = thinking.filter(|_| progress == Some(tr("Denkt nach …"))) {
-            history = history.child(response::thinking(text));
+        if let Some(label) = progress {
+            history = if let Some(text) = thinking.filter(|_| label == tr("Denkt nach …")) {
+                history.child(response::thinking(text))
+            } else {
+                history.child(response::pending(label))
+            };
         }
         if let Some(e) = error {
             history = history.child(

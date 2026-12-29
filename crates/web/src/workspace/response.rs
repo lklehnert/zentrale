@@ -606,6 +606,7 @@ pub(super) fn thinking(text: &str) -> impl IntoElement {
         .id("response-thinking")
         .flex_shrink_0()
         .min_w_0()
+        .child(pending(tr("Denkt nach …")))
         .child(
             div()
                 .max_h(px(60.))

@@ -469,7 +469,6 @@ impl Workspace {
         chat: &Conversation,
         narrow: bool,
         writable: bool,
-        progress: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let private = self.private.as_ref();
@@ -557,14 +556,7 @@ impl Workspace {
             )
             .when(!narrow && show_network, |d| {
                 d.child(self.network_switch(cx))
-            })
-            .children(progress.map(|label| {
-                div()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(color(MUTED))
-                    .child(label)
-            }));
+            });
         let mut show_actions = !home;
         if let Some(p) = private {
             if p.session.busy {
