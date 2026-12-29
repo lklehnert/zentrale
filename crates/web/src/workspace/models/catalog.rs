@@ -46,7 +46,9 @@ impl Catalog for Models {
                     label.push_str(&format!(", {window} Tokens"));
                 }
 
-                label.push_str(&format!(", {}", trust(text(source, "kind"), id).0));
+                if !compact {
+                    label.push_str(&format!(", {}", trust(text(source, "kind"), id).label));
+                }
                 let selected = entry["id"] == self.current["modelId"]
                     && source["id"] == self.current["providerId"];
                 let mut model = entry.clone();
@@ -63,6 +65,10 @@ impl Catalog for Models {
             })
             .collect();
         (items, (rows.len() == 100).then_some(offset + 100))
+    }
+
+    fn decorate(&self, option: &web_sys::Element, choice: &Value) {
+        choice_trust(choice).option_trailing(option);
     }
 }
 pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
@@ -85,13 +91,13 @@ pub(super) fn open(sources: Vec<Value>, project: &str, target: Value) {
             form.note(&format!(
                 "{}, {}",
                 text(first, "name"),
-                trust(text(first, "kind"), "").0
+                trust(text(first, "kind"), "").label
             ))
         };
     } else {
         let options = sources.iter().map(|p| {
             (
-                format!("{}, {}", text(p, "name"), trust(text(p, "kind"), "").0),
+                format!("{}, {}", text(p, "name"), trust(text(p, "kind"), "").label),
                 p["id"].clone(),
             )
         });

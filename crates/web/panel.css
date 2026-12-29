@@ -103,6 +103,14 @@
   min-height: 32px;
   padding: 5px 28px 5px 8px;
 }
+#panel .command-options [role="option"][data-trailing] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .125rem .75rem;
+}
+.picker-title { flex: 1 1 9rem; min-width: 0; }
+.picker-trailing { margin-inline-start: auto; font-size: .82em; }
 #panel[data-inline] #controls[data-command-picker] [aria-current="true"]::after {
   content: "";
   position: absolute;
@@ -306,6 +314,8 @@
 .connection-row { min-width: 0; border: 1px solid #85968f50; border-radius: .85rem; padding: 1rem; font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
 #panel .connection-row { margin-top: .75rem; }
 .connection-row header { display: flex; justify-content: space-between; align-items: start; gap: .5rem; }
+.connection-row-actions { display: flex; flex: none; gap: .25rem; }
+.explained-term { text-decoration: underline dashed; text-underline-offset: .15em; cursor: help; }
 .connection-row h2 { font-size: .94rem; font-weight: 550; margin: 0; }
 .connection-row small { display: block; opacity: .8; font-size: .78rem; }
 .connection-row button { min-width: var(--control-height); }

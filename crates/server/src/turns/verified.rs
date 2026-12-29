@@ -15,6 +15,7 @@ fn failure(data: &Value) -> Failure {
         (Some(status @ 400..=599), _) => Failure::Http(status as u16),
         (_, Some("gateway-proof")) => Failure::GatewayProof,
         (_, Some("serving-proof")) => Failure::ServingProof,
+        (_, Some("evidence-unavailable")) => Failure::EvidenceUnavailable,
         (_, Some("stream")) => Failure::Invalid,
         _ => Failure::Connection,
     }

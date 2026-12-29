@@ -42,6 +42,7 @@ pub(super) enum Failure {
     Invalid,
     GatewayProof,
     ServingProof,
+    EvidenceUnavailable,
     PlanSignIn,
     PlanUnavailable,
 }
@@ -65,6 +66,9 @@ impl Failure {
             }
             Self::ServingProof => {
                 "Der Nachweis für die konkrete Modellantwort konnte nicht bestätigt werden."
+            }
+            Self::EvidenceUnavailable => {
+                "Der Zertifikatsdienst für den TEE-Nachweis ist derzeit nicht erreichbar."
             }
             Self::PlanSignIn => crate::chatgpt::REAUTH,
             Self::PlanUnavailable => {

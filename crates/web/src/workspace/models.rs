@@ -54,7 +54,7 @@ fn describe(choice: &Value, with_effort: bool) -> String {
     if choice["personal"] == true {
         parts.push(tr("Persönlich"));
     }
-    parts.push(trust(text(choice, "providerKind"), text(choice, "modelId")).0);
+    parts.push(trust(text(choice, "providerKind"), text(choice, "modelId")).label);
     parts.join(", ")
 }
 
@@ -68,15 +68,11 @@ fn model_label(choice: &Value) -> String {
         .as_str()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| text(choice, "providerId"));
-    [
-        zentrale_transcript::model_title(title),
-        provider,
-        trust(text(choice, "providerKind"), id).0,
-    ]
-    .into_iter()
-    .filter(|value| !value.is_empty())
-    .collect::<Vec<_>>()
-    .join(", ")
+    [zentrale_transcript::model_title(title), provider]
+        .into_iter()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(super) fn metadata(model: &Value) {
@@ -235,12 +231,20 @@ pub(super) fn select_released(form: Form, data: &Value, default: Option<(&str, V
     let search = choices.len() > 6;
     let form = form
         .select("choice", tr("Modell"), choices, &data["choice"])
+        .picker_options("choice", |option, reference| {
+            if let Some(model) = models
+                .iter()
+                .find(|m| zentrale_engine::models::same(m, reference))
+            {
+                choice_trust(model).option_trailing(option);
+            }
+        })
         .picker_terms("choice", |model| text(model, "modelId"));
     let form = if let Some(provider) = single_provider.filter(|_| !compact) {
         form.note(&format!(
             "{}, {}",
             text(provider, "providerName"),
-            trust(text(provider, "providerKind"), "").0
+            trust(text(provider, "providerKind"), "").label
         ))
     } else {
         form
@@ -282,16 +286,18 @@ fn picker(data: Value, target: Value, project: String) {
         if !presets.is_null() && provider["personal"] != true {
             continue;
         }
-        let label = format!(
-            "{}, {}, {}",
+        let mut label = format!(
+            "{}, {}",
             if provider["personal"] == true {
                 tr("Persönlich")
             } else {
                 tr("Katalog")
             },
             text(provider, "name"),
-            trust(text(provider, "kind"), "").0
         );
+        if !forms::inline() {
+            label.push_str(&format!(", {}", trust(text(provider, "kind"), "").label));
+        }
         options.push((label, provider.clone()));
     }
     if review {
@@ -352,6 +358,11 @@ fn picker(data: Value, target: Value, project: String) {
         options,
         &selection,
     )
+    .picker_options("source", |option, choice| {
+        if choice["auto"] != true {
+            choice_trust(choice).option_trailing(option);
+        }
+    })
     .picker_terms("source", |model| text(model, "modelId"))
     .searchable(
         "source",
@@ -390,22 +401,102 @@ fn search(source: &Value, project: &str, target: Value) {
     catalog::open(vec![source.clone()], project, target)
 }
 
-pub(super) fn trust(kind: &str, model: &str) -> (&'static str, Tone) {
-    if kind == "redpill" {
-        return (tr("TEE-Modell über Gateway"), (0x74531b, 0xffdb92));
+pub(super) struct Trust {
+    pub label: &'static str,
+    pub tone: Tone,
+    pub glyph: Glyph,
+}
+
+impl Trust {
+    pub fn parts(&self) -> Vec<(&'static str, Option<&'static str>)> {
+        let terms = [
+            (
+                "e2ee",
+                tr(
+                    "Ende-zu-Ende-Verschlüsselung schützt Anfrage und Antwort bis zur geschützten Umgebung des Modells.",
+                ),
+            ),
+            (
+                "tee",
+                tr(
+                    "Eine TEE ist eine durch Hardware abgeschirmte Umgebung. Sie schützt Daten auch während der Verarbeitung.",
+                ),
+            ),
+            (
+                "gateway",
+                tr(
+                    "Ein Gateway nimmt Anfragen entgegen und leitet sie an den Modellserver weiter.",
+                ),
+            ),
+            (
+                tr("inferenz"),
+                tr(
+                    "Bei der Inferenz verarbeitet ein trainiertes Modell die Eingabe und erzeugt eine Antwort.",
+                ),
+            ),
+        ];
+        let lower = self.label.to_ascii_lowercase();
+        let mut at = 0;
+        let mut parts = Vec::new();
+        while let Some((start, len, help)) = terms
+            .iter()
+            .filter_map(|(term, help)| {
+                lower[at..]
+                    .find(term)
+                    .map(|pos| (at + pos, term.len(), *help))
+            })
+            .min_by_key(|part| part.0)
+        {
+            if at < start {
+                parts.push((&self.label[at..start], None));
+            }
+            at = start + len;
+            parts.push((&self.label[start..at], Some(help)));
+        }
+        if at < self.label.len() {
+            parts.push((&self.label[at..], None));
+        }
+        parts
     }
-    if matches!(
-        zentrale_engine::provider::verified(kind, model),
-        Some("nearai" | "venice")
-    ) {
-        return (tr("E2EE bis zum Modell"), ACCENT);
+
+    fn append_label(&self, parent: &web_sys::Element) {
+        forms::append_explained_text(parent, self.parts());
     }
-    if zentrale_engine::provider::verified(kind, model).is_some() {
-        (tr("TEE-Prüfung erforderlich"), ACCENT)
-    } else if kind == "venice" && model.is_empty() {
-        (tr("Schutz je nach Modell"), MUTED)
-    } else {
-        (tr("Kein TEE-Nachweis"), (0x9b4424, 0xffac99))
+
+    fn option_trailing(&self, option: &web_sys::Element) {
+        forms::set_picker_trailing(option, &self.parts(), self.tone);
+    }
+}
+
+fn choice_trust(choice: &Value) -> Trust {
+    let kind = choice["providerKind"]
+        .as_str()
+        .unwrap_or_else(|| text(choice, "kind"));
+    trust(kind, text(choice, "modelId"))
+}
+
+pub(super) fn trust(kind: &str, model: &str) -> Trust {
+    let (label, tone, glyph) = match zentrale_engine::provider::verified(kind, model) {
+        Some("nearai" | "venice") => ("E2EE-Inferenz", (0x177658, 0x81d8ac), Glyph::Lock),
+        Some("redpill") => (
+            "TEE-Inferenz via TEE-Gateway",
+            (0x74531b, 0xffdb92),
+            Glyph::ShieldAlert,
+        ),
+        Some(_) => ("TEE-Prüfung erforderlich", ACCENT, Glyph::ShieldAlert),
+        None if kind == "venice" && model.is_empty() => {
+            ("Schutz je nach Modell", MUTED, Glyph::ShieldAlert)
+        }
+        None => (
+            "Kein TEE-Nachweis",
+            (0x9b4424, 0xffac99),
+            Glyph::ShieldAlert,
+        ),
+    };
+    Trust {
+        label: tr(label),
+        tone,
+        glyph,
     }
 }
 

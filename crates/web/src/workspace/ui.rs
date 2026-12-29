@@ -9,6 +9,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle},
     message::{Message as KitMessage, MessageAlignment, MessageContent, MessageFooter},
+    tooltip::Tooltip,
 };
 
 gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
@@ -81,6 +82,42 @@ pub(super) fn apply_theme(cx: &mut App) {
 
 pub(super) fn icon(glyph: Glyph, size: f32, tone: Tone) -> Icon {
     Icon::new(glyph).with_size(px(size)).text_color(color(tone))
+}
+
+fn trust_label(trust: &models::Trust) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .children(
+            trust
+                .parts()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (part, help))| {
+                    let text = div().child(part);
+                    match help {
+                        Some(explanation) => text
+                            .id(("trust-term", index))
+                            .relative()
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| Tooltip::new(explanation).max_w(px(280.))).into()
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(1.))
+                                    .left_0()
+                                    .right_0()
+                                    .border_b_1()
+                                    .border_dashed()
+                                    .border_color(color(trust.tone)),
+                            )
+                            .into_any_element(),
+                        None => text.into_any_element(),
+                    }
+                }),
+        )
 }
 
 pub(super) fn form_icon(
@@ -346,18 +383,14 @@ impl Workspace {
         }
         let (kind, model) = self.chat_model();
         let network = self.current_network();
-        let (security, security_tone) = models::trust(kind, model);
+        let trust = models::trust(kind, model);
         let show_network = writable && private.is_none() && chat.permission == "owner";
-        let mut caption = format!(
-            "{}{}, {}",
-            match (show_network, network) {
-                (false, Network::Vpn) => "VPN, ",
-                (false, Network::Tor) => "Tor, ",
-                _ => "",
-            },
-            security,
-            model
-        );
+        let network_caption = match (show_network, network) {
+            (false, Network::Vpn) => "VPN, ",
+            (false, Network::Tor) => "Tor, ",
+            _ => "",
+        };
+        let mut caption = format!(", {model}");
         let provider = forms::text(&chat.conversation_models["main"], "providerName");
         if !matches!(provider, "" | "Chat Completions") {
             caption.push_str(", ");
@@ -370,14 +403,23 @@ impl Workspace {
                 .min_w_0()
                 .gap_1()
                 .text_xs()
-                .text_color(color(security_tone))
-                .child(icon(Glyph::ShieldAlert, 13., security_tone))
+                .text_color(color(trust.tone))
+                .child(icon(trust.glyph, 13., trust.tone))
                 .child(
                     div()
+                        .flex()
+                        .items_center()
                         .min_w_0()
                         .overflow_hidden()
-                        .text_ellipsis()
-                        .child(caption.clone()),
+                        .child(network_caption)
+                        .child(trust_label(&trust))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(caption.clone()),
+                        ),
                 )
         };
         let mut row = div()
@@ -651,17 +693,16 @@ impl Workspace {
             } else {
                 &self.index.start
             };
-            let (label, tone) =
-                models::trust(forms::text(provider, "providerKind"), self.start_model());
+            let trust = models::trust(forms::text(provider, "providerKind"), self.start_model());
             view = view.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
                     .text_sm()
-                    .text_color(color(tone))
-                    .child(icon(Glyph::ShieldAlert, 14., tone))
-                    .child(label),
+                    .text_color(color(trust.tone))
+                    .child(icon(trust.glyph, 14., trust.tone))
+                    .child(trust_label(&trust)),
             );
         }
         if home && narrow {

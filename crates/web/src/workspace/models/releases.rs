@@ -115,11 +115,8 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
             let source = sources.iter().find(|p| p["id"] == option["providerId"]);
             let provider = source.map_or_else(|| text(option, "providerId"), |p| text(p, "name"));
             let kind = source.map_or_else(|| text(option, "providerKind"), |p| text(p, "kind"));
-            append(
-                &description,
-                "small",
-                &format!("{provider}, {}", trust(kind, id).0),
-            );
+            let detail = append(&description, "small", &format!("{provider}, "));
+            trust(kind, id).append_label(&detail);
             let effort = text(option, "reasoningLevel");
             let level = match effort {
                 "low" => tr("Niedrig"),

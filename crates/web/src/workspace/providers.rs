@@ -26,9 +26,14 @@ pub(super) fn personal() {
             append(&root, "h3", tr("Eigene Verbindungen"));
             for item in own {
                 let config = item.clone();
-                connection_row(&root, text(item, "name"), text(item, "model"), move || {
-                    edit(&config)
-                });
+                let name = text(item, "name");
+                let actions =
+                    connection_row(&root, name, text(item, "model"), move || edit(&config));
+                let config = item.clone();
+                let remove = menu::button(&actions, "", move || disconnect(&config));
+                let label = tr("Verbindung trennen");
+                let _ = remove.set_attribute("data-variant", "quiet");
+                form_icon(&remove, Glyph::Trash, label, &format!("{label}, {name}"));
             }
         }
         if !sources.is_empty() {
@@ -128,25 +133,40 @@ fn edit(config: &Value) {
     if config["chatgpt"] == true {
         let personal = config["personal"] == true;
         let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
-        let args = json!({"providerId":config["providerId"],"destination":config["destination"],"personal":personal,"disconnect":true});
+        let connection = config.clone();
         Form::new("ChatGPT", tr("Schließen"), "", json!({}))
             .secondary(tr("Erneut anmelden"), move || pair_chatgpt(personal))
             .secondary(tr("Modellkatalog"), move || models::browse(&source))
-            .secondary(tr("Verbindung trennen"), move || {
-                Form::new(
-                    tr("ChatGPT-Verbindung trennen?"),
-                    tr("Trennen"),
-                    "saveModelServer",
-                    args.clone(),
-                )
-                .show(move |_| if personal { self::personal() } else { server() });
-            })
+            .secondary(tr("Verbindung trennen"), move || disconnect(&connection))
             .save();
     } else if config["official"] == true {
         connect(config)
     } else {
         edit_server(config)
     }
+}
+
+fn disconnect(config: &Value) {
+    let personal_scope = config["personal"] == true;
+    let refresh = move || if personal_scope { personal() } else { server() };
+    let args = json!({
+        "providerId":config["providerId"],
+        "destination":config["destination"],
+        "personal":personal_scope,
+        "disconnect":true
+    });
+    Form::new(
+        tr("Verbindung trennen?"),
+        tr("Trennen"),
+        "saveModelServer",
+        args,
+    )
+    .note(text(config, "name"))
+    .note(tr(
+        "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.",
+    ))
+    .on_dismiss(refresh)
+    .show(move |_| refresh());
 }
 
 fn pair_chatgpt(personal: bool) {
@@ -282,7 +302,7 @@ fn edit_server(config: &Value) {
     if personal_scope {
         vars["personal"] = true.into();
     }
-    let mut form = Form::new(title, tr("Speichern"), "saveModelServer", vars.clone()).field(
+    let mut form = Form::new(title, tr("Speichern"), "saveModelServer", vars).field(
         "label",
         tr("Anzeigename"),
         if personal_scope || provider == "native" {
@@ -343,22 +363,10 @@ fn edit_server(config: &Value) {
         )
         .note(tr("Der Modellkatalog zeigt den TEE-Schutz pro Modell."));
     if !text(config, "url").is_empty() {
-        vars["disconnect"] = true.into();
-        form = form.secondary(tr("Modellkatalog"), catalog).secondary(
-            tr("Verbindung trennen"),
-            move || {
-                Form::new(
-                    tr("Verbindung trennen?"),
-                    tr("Trennen"),
-                    "saveModelServer",
-                    vars.clone(),
-                )
-                .note(tr(
-                    "Der Zugang wird gelöscht. Bestehende Unterhaltungen bleiben erhalten.",
-                ))
-                .show(move |_| if personal_scope { personal() } else { server() })
-            },
-        );
+        let connection = config.clone();
+        form = form
+            .secondary(tr("Modellkatalog"), catalog)
+            .secondary(tr("Verbindung trennen"), move || disconnect(&connection));
     }
     if forms::in_settings() {
         form = form.on_dismiss(move || if personal_scope { personal() } else { server() });

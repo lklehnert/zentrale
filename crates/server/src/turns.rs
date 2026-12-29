@@ -1058,7 +1058,16 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                 );
             }
             match failure {
-                inference::Failure::PlanUnavailable | inference::Failure::PlanSignIn => {
+                inference::Failure::PlanUnavailable
+                | inference::Failure::PlanSignIn
+                | inference::Failure::EvidenceUnavailable => {
+                    Error::ActionRequired(failure.message())
+                }
+                inference::Failure::GatewayProof
+                | inference::Failure::ServingProof
+                | inference::Failure::Http(401 | 403 | 404)
+                    if request.endpoint.kind() == "nearai" =>
+                {
                     Error::ActionRequired(failure.message())
                 }
                 _ => Error::from(failure.message()),

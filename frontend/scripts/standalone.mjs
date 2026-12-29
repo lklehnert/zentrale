@@ -3954,7 +3954,18 @@ try {
       .toBe("Test mit vorausgewählter Maschine, eigene Verbindung");
     expect(workerPids()).toEqual(workersBeforePlacement);
 
-    await ownerApi("saveModelServer", { ...owned, disconnect: true });
+    await ownerPage.goto("/#/settings/personal/models/providers");
+    const disconnect = ownerPage.getByRole("button", {
+      name: `Verbindung trennen, ${owned.name}`,
+      exact: true,
+    });
+    await disconnect.click();
+    await ownerPage.getByRole("button", { name: "Abbrechen", exact: true }).click();
+    await expect(disconnect).toBeVisible();
+    await disconnect.click();
+    await ownerPage.getByRole("button", { name: "Trennen", exact: true }).click();
+    await expect(disconnect).toHaveCount(0);
+    expect((await ownerApi("conversation", { id: ownerChat })).conversation.messages.length).toBeGreaterThan(0);
     expect((await ownerApi("releasedModels")).choices).not.toContainEqual(
       expect.objectContaining(ownChoice),
     );

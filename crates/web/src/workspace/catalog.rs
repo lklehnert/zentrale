@@ -27,6 +27,8 @@ pub trait Catalog: Sized + 'static {
         form
     }
 
+    fn decorate(&self, _: &web_sys::Element, _: &Value) {}
+
     fn present(
         self,
         form: Form,
@@ -152,6 +154,9 @@ impl<C: Catalog> Picker<C> {
                     let index = items.len();
                     let option = append(&list, "option", &row.label);
                     option.set_attribute("value", &index.to_string()).unwrap();
+                    if forms::inline() {
+                        catalog.source.decorate(&option, &row.value);
+                    }
                     if row.selected {
                         option.set_attribute("data-current", "").unwrap();
                     }

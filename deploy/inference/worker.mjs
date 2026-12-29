@@ -44,7 +44,7 @@ async function main() {
 
 const reply = await main().catch((error) => ({
   status: Number.isInteger(error?.status) ? error.status : 0,
-  failure: ["gateway-proof", "serving-proof", "stream"].includes(error?.failure)
+  failure: ["gateway-proof", "serving-proof", "evidence-unavailable", "stream"].includes(error?.failure)
     ? error.failure
     : undefined,
 }));

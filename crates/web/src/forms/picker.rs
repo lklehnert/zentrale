@@ -130,7 +130,9 @@ pub(crate) fn attach(select: &HtmlSelectElement, search: Option<HtmlInputElement
     let down = Closure::<dyn Fn(Event)>::new(|event: Event| {
         if event
             .target()
-            .is_some_and(|node| node.dyn_ref::<HtmlButtonElement>().is_some())
+            .and_then(|node| node.dyn_into::<Element>().ok())
+            .and_then(|node| node.closest("button[role=option]").ok().flatten())
+            .is_some()
         {
             event.prevent_default();
         }
@@ -141,7 +143,12 @@ pub(crate) fn attach(select: &HtmlSelectElement, search: Option<HtmlInputElement
     let state = picker.clone();
     let click = Closure::<dyn Fn(Event)>::new(move |event: Event| {
         if let Some(index) = event.target().and_then(|node| {
-            node.dyn_ref::<HtmlButtonElement>()?
+            node.dyn_into::<Element>()
+                .ok()?
+                .closest("button[role=option]")
+                .ok()
+                .flatten()?
+                .unchecked_into::<HtmlButtonElement>()
                 .value()
                 .parse::<i32>()
                 .ok()
@@ -194,7 +201,25 @@ impl Picker {
             {
                 continue;
             }
-            let row: HtmlButtonElement = append(&self.list, "button", &title).unchecked_into();
+            let row: HtmlButtonElement = append(&self.list, "button", "").unchecked_into();
+            if let Some(trailing) = option.get_attribute("data-picker-trailing")
+                && let Ok((style, parts)) =
+                    serde_json::from_str::<(String, Vec<(String, Option<String>)>)>(&trailing)
+            {
+                row.set_attribute("data-trailing", "").unwrap();
+                append(&row, "span", &title).set_class_name("picker-title");
+                let detail = append(&row, "span", "");
+                detail.set_class_name("picker-trailing");
+                detail.set_attribute("style", &style).unwrap();
+                super::append_explained_text(
+                    &detail,
+                    parts
+                        .iter()
+                        .map(|(text, help)| (text.as_str(), help.as_deref())),
+                );
+            } else {
+                row.set_text_content(Some(&title));
+            }
             row.set_type("button");
             row.set_tab_index(-1);
             row.set_value(&i.to_string());

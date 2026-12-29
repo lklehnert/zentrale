@@ -289,41 +289,64 @@ export async function nearAI(apiKey, body, Client, preview = () => {}) {
       modelVerification: { policy: { gpuEvidence: "required" } },
     });
   let client = connect();
-  let proof;
-  try {
-    proof = await client.verify(body.model);
-  } catch (error) {
+  const classify = (error, stage) => {
     const failure = sdk.getSdkError(error)?.failure;
-    if (
-      failure?.code !== "policy.model_attestation_required" &&
-      !(
-        failure?.code === "api.http_status" &&
-        failure.details.resource === "model_attestation" &&
-        failure.details.status === 404
+    return Object.assign(error, {
+      status: failure?.code === "api.http_status" ? failure.details.status : error.status,
+      failure: failure?.code === "quote.collateral_unavailable"
+        ? "evidence-unavailable"
+        : stage,
+    });
+  };
+  try {
+    let proof;
+    try {
+      proof = await client.verify(body.model);
+    } catch (error) {
+      const failure = sdk.getSdkError(error)?.failure;
+      if (
+        failure?.code !== "policy.model_attestation_required" &&
+        failure?.code !== "quote.collateral_unavailable" &&
+        !(
+          failure?.code === "api.http_status" &&
+          failure.details.resource === "model_attestation" &&
+          failure.details.status === 404
+        )
       )
-    )
-      throw error;
-    // The pinned service had no compatible report. Retry only the preflight
-    // with an attested classical key. Inference and verification run once.
-    signingAlgo = "ed25519";
-    client = connect();
-    proof = await client.verify(body.model);
+        throw error;
+      // Try the attested classical route when the preferred proof is unavailable.
+      // Neither a rejected proof nor a submitted prompt triggers this fallback.
+      signingAlgo = "ed25519";
+      client = connect();
+      proof = await client.verify(body.model);
+    }
+    if (!proof.models.length) throw new Error("No model attestation");
+  } catch (error) {
+    throw classify(error, "gateway-proof");
   }
-  if (!proof.models.length) throw new Error("No model attestation");
   if (body.stream) await preview("request", "progress");
-  const completion = await client.chat.completions.create(body);
+  let completion;
+  try {
+    completion = await client.chat.completions.create(body);
+  } catch (error) {
+    throw classify(error);
+  }
   if (body.stream) await preview("stream", "progress");
   const result = body.stream
     ? await collectChatStream(completion, preview)
     : completion;
   if (body.stream) await preview("verification", "progress");
-  const verified = await client.verifyResponse(result.id);
-  if (
-    verified.signatureKind !== "provider_tee" ||
-    verified.signature.signer.signingAlgo !== signingAlgo ||
-    !verified.attestations.length
-  )
-    throw new Error("Missing model signature");
+  try {
+    const verified = await client.verifyResponse(result.id);
+    if (
+      verified.signatureKind !== "provider_tee" ||
+      verified.signature.signer.signingAlgo !== signingAlgo ||
+      !verified.attestations.length
+    )
+      throw new Error("Missing model signature");
+  } catch (error) {
+    throw classify(error, "serving-proof");
+  }
   return result;
 }
 

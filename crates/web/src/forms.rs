@@ -13,6 +13,32 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlElement, HtmlFormElement};
 
+pub(crate) fn append_explained_text<'a>(
+    parent: &Element,
+    parts: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) {
+    for (text, help) in parts {
+        if let Some(help) = help {
+            let term = append(parent, "abbr", text);
+            term.set_class_name("explained-term");
+            term.set_attribute("title", help).unwrap();
+        } else {
+            append(parent, "span", text);
+        }
+    }
+}
+
+pub(crate) fn set_picker_trailing(
+    option: &Element,
+    parts: &[(&str, Option<&str>)],
+    (light, dark): crate::appearance::Tone,
+) {
+    let style = format!("color: light-dark(#{light:06x}, #{dark:06x})");
+    option
+        .set_attribute("data-picker-trailing", &json!([style, parts]).to_string())
+        .unwrap();
+}
+
 pub(crate) fn element(id: &str) -> Element {
     panel().query_selector(&format!("#{id}")).unwrap().unwrap()
 }
@@ -325,13 +351,19 @@ impl Form {
     }
 
     pub(crate) fn picker_terms(self, name: &str, terms: impl Fn(&Value) -> &str) -> Self {
+        self.picker_options(name, |option, value| {
+            let _ = option.set_attribute("data-picker-terms", terms(value));
+        })
+    }
+
+    pub(crate) fn picker_options(self, name: &str, decorate: impl Fn(&Element, &Value)) -> Self {
         if self.controls.has_attribute("data-command-picker")
             && let Some((_, _, values)) = self.fields.iter().find(|field| field.0 == name)
         {
             let select: web_sys::HtmlSelectElement = self.control(name);
             for (index, value) in values.iter().enumerate() {
                 if let Some(option) = select.item(index as u32) {
-                    let _ = option.set_attribute("data-picker-terms", terms(value));
+                    decorate(&option, value);
                 }
             }
         }

@@ -355,13 +355,18 @@ test("NEAR prefers post-quantum E2EE and requires a verified model response", as
   assert.deepEqual(algorithms.splice(0), ["ml-dsa-65", "ed25519"]);
   assert.equal(sends, 4);
 
+  unavailable = new VerificationError({ code: "quote.collateral_unavailable", retryable: true });
+  assert.equal((await nearAI("fixture", body, Fixture)).id, "test-result");
+  assert.deepEqual(algorithms.splice(0), ["ml-dsa-65", "ed25519"]);
+  assert.equal(sends, 5);
+
   unavailable = new VerificationError({ code: "signature.signer_mismatch" });
   await assert.rejects(
     nearAI("fixture", body, Fixture),
     (error) => error === unavailable,
   );
   assert.deepEqual(algorithms, ["ml-dsa-65"]);
-  assert.equal(sends, 4);
+  assert.equal(sends, 5);
 });
 
 test("NEAR sends live thinking and waits for the model receipt before returning", async () => {

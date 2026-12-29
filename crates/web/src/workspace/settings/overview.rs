@@ -37,7 +37,7 @@ pub(in crate::workspace) fn connection_row(
     title: &str,
     detail: &str,
     open: impl Fn() + 'static,
-) {
+) -> Element {
     let item = append(list, "article", "");
     item.set_class_name("connection-row");
     let header = append(&item, "header", "");
@@ -46,10 +46,13 @@ pub(in crate::workspace) fn connection_row(
     if !detail.is_empty() {
         append(&name, "small", detail);
     }
-    let button = menu::button(&header, "", open);
+    let actions = append(&header, "div", "");
+    actions.set_class_name("connection-row-actions");
+    let button = menu::button(&actions, "", open);
     let _ = button.set_attribute("data-variant", "quiet");
     let edit = tr("Bearbeiten");
     form_icon(&button, Glyph::Pencil, edit, &format!("{edit}, {title}"));
+    actions
 }
 
 fn row(parent: &Element) -> Element {
