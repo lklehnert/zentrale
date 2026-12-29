@@ -204,8 +204,11 @@ pub struct Frame {
 
 impl Conversation {
     pub fn can_continue(&self) -> bool {
-        self.imported
-            && !self.archived
+        self.imported && self.can_edit_metadata()
+    }
+
+    pub fn can_edit_metadata(&self) -> bool {
+        !self.archived
             && self.permission == "owner"
             && self
                 .agent

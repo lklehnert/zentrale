@@ -299,6 +299,8 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
                         |d| d.child(div().text_sm().child(caption)),
                     )
                     .child(control)
+            } else if caption.is_empty() {
+                return None;
             } else {
                 div().text_sm().child(caption)
             }
@@ -710,7 +712,23 @@ fn options(node: Element, window: &mut Window, cx: &mut App) -> AnyElement {
     {
         scroll.scroll_to_item(selected);
     }
+    let paging = scroll.clone();
     div()
+        .when(node.has_attribute(super::PICKER_HAS_MORE), |list| {
+            list.on_children_prepainted(move |_, _, _| {
+                if paging.max_offset().y + paging.offset().y <= px(40.)
+                    && node.has_attribute(super::PICKER_HAS_MORE)
+                {
+                    let _ = node.remove_attribute(super::PICKER_HAS_MORE);
+                    let node = node.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        if node.is_connected() {
+                            let _ = node.dispatch_event(&Event::new(super::PICKER_MORE).unwrap());
+                        }
+                    });
+                }
+            })
+        })
         .id(("form-options", key))
         .w_full()
         .max_h(px(190.))

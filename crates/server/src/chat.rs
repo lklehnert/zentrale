@@ -69,6 +69,15 @@ pub fn input_chat(db: &Connection, user: &str, agent: &str) -> Result<Value> {
     Ok(lifecycle::imported::continued(db, user, &a)?.unwrap_or(a))
 }
 
+fn activate_chat(db: &Connection, user: &Value, id: &str, runner: &turns::Runner) -> Result<Value> {
+    let chat = input_chat(db, text(user, "id"), id)?;
+    if lifecycle::imported(&chat) {
+        lifecycle::imported::activate(db, user, &chat, runner)
+    } else {
+        Ok(chat)
+    }
+}
+
 static PAGE: LazyLock<String> = LazyLock::new(|| storage::transcript(include_str!("message.sql")));
 pub fn messages(db: &Connection, agent: &str, before: &str, prompts: bool) -> Result<Vec<Value>> {
     Ok(db.prepare(&PAGE)?.query_map(named_params!{":agent":agent,":before":before,":prompts":prompts,":limit":100},|row|{
@@ -404,6 +413,12 @@ pub fn write(
             json!({"packages":workspace::python::save(db, &args["packages"])?})
         }
         "createConversation" => json!({"id":lifecycle::create(db, user, &args, runner)?}),
+        "continueConversation" => {
+            let tx = db.unchecked_transaction()?;
+            let chat = activate_chat(&tx, user, get("id"), runner)?;
+            tx.commit()?;
+            json!({"id":chat["id"]})
+        }
         "setConversationShare" => {
             let recipient: String = db
                 .query_row(
@@ -430,10 +445,7 @@ pub fn write(
             let tx = store
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let mut a = input_chat(&tx, caller, source)?;
-            if lifecycle::imported(&a) {
-                a = lifecycle::imported::activate(&tx, user, &a, runner)?;
-            }
+            let a = activate_chat(&tx, user, source, runner)?;
             let agent = text(&a, "id");
             let input = json!({"agentId":agent,"id":get("id"),"projectId":text(&a,"projectId"),"text":get("text"),"mode":get("mode"),"attachmentIds":args["attachmentIds"],
                 "deliveredAt":ZERO,"userId":caller});
@@ -476,9 +488,27 @@ pub fn write(
             }
             json!(true)
         }
-        "renameAgent"
-        | "setConversationVPN"
-        | "setConversationPinned"
+        "renameAgent" | "setConversationPinned" => {
+            let id = args["agentId"].as_str().unwrap_or_else(|| get("id"));
+            let a = input_chat(db, caller, id)?;
+            let patch = if query == "renameAgent" {
+                let name = config::display_name(get("name")).ok_or("Ungültiger Name")?;
+                json!({"name":name,"chatNamed":true})
+            } else {
+                let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;
+                if pin {
+                    json!({"chatPinned":true})
+                } else {
+                    json!({"chatPinned":false,"chatUnpinnedAt":iso(&timestamp(db)?)})
+                }
+            };
+            db.execute(
+                "UPDATE conversations SET data=json_patch(data,?2) WHERE kind='agent' AND id=?1",
+                params![text(&a, "id"), patch],
+            )?;
+            json!(true)
+        }
+        "setConversationVPN"
         | "setConversationModel"
         | "setConversationThinking"
         | "setConversationRepository"
@@ -519,12 +549,6 @@ pub fn write(
                         }
                     }
                 }
-                "renameAgent" => {
-                    a["name"] = config::display_name(get("name"))
-                        .ok_or("Ungültiger Name")?
-                        .into();
-                    a["chatNamed"] = true.into()
-                }
                 "setConversationVPN" => {
                     if lifecycle::busy(db, agent)? {
                         return Err("Die Unterhaltung läuft noch.".into());
@@ -546,13 +570,6 @@ pub fn write(
                     network.apply(&mut a);
                     if remote {
                         workspace::Grant::resolve(db, &a)?;
-                    }
-                }
-                "setConversationPinned" => {
-                    let pin = args["pinned"].as_bool().ok_or("Ungültige Einstellung")?;
-                    a["chatPinned"] = pin.into();
-                    if !pin {
-                        a["chatUnpinnedAt"] = iso(&timestamp(db)?).into()
                     }
                 }
                 _ => {

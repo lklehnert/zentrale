@@ -77,6 +77,7 @@ struct Workspace {
     visit: Option<goals::Visit>,
     side: Option<side::SideChat>,
     side_source: Option<(String, String)>,
+    command_after_continue: Option<(String, String, String)>,
     side_scroll: ScrollHandle,
     private: Option<private_chat::PrivateChat>,
     private_draft: Option<private_chat::Draft>,
@@ -294,6 +295,11 @@ impl Workspace {
                     .send(json!({"type":"unsubscribe","requestId":self.generation.to_string()}));
                 self.generation += 1;
                 self.route = route;
+                if self.command_after_continue.as_ref().is_some_and(
+                    |(id, _, _)| !matches!(&self.route, Route::Chat(active) if active == id),
+                ) {
+                    self.command_after_continue = None;
+                }
                 if self.side_source.as_ref().is_some_and(
                     |(id, _)| !matches!(&self.route, Route::Chat(active) if active == id),
                 ) {
@@ -381,7 +387,11 @@ impl Workspace {
                             if let Route::Chat(source) = &self.route {
                                 self.outbox.acknowledge(source, receipts());
                                 let (owner, draft) = self.web.draft();
-                                if self.pending.is_none() && owner == source {
+                                let moving_draft = self
+                                    .pending
+                                    .as_ref()
+                                    .is_none_or(|pending| pending["afterContinue"].is_string());
+                                if moving_draft && owner == source {
                                     self.web.move_draft(source, &agent.id, &draft);
                                     if let Some(files) = self.uploads.remove(source) {
                                         self.uploads
@@ -421,6 +431,7 @@ impl Workspace {
                         {
                             self.open_side(initial);
                         }
+                        self.run_continued_command();
                     }
                     "response" | "response_preview" => {
                         if let Some(data) = event["data"].as_str() {
@@ -568,6 +579,23 @@ impl Workspace {
                         navigate(&Route::Chat(id.into()).path());
                     }
                     self.send_draft(id.to_owned(), text.to_owned(), "steer")?;
+                } else if let (Some(id), Some(command), Some(source)) = (
+                    result["continueConversation"]["id"]
+                        .as_str()
+                        .filter(|id| valid_id(id)),
+                    args["afterContinue"].as_str(),
+                    args["id"].as_str(),
+                ) && matches!(&self.route, Route::Chat(active) if active == source || active == id)
+                    && self.private.is_none()
+                    && self.private_draft.is_none()
+                    && self.settings_route.is_none()
+                {
+                    self.command_after_continue = Some((
+                        id.to_owned(),
+                        command.to_owned(),
+                        forms::text(&args, "sideQuestion").to_owned(),
+                    ));
+                    self.run_continued_command();
                 } else if result["answerQuestion"] == true
                     && let Some(id) = args["id"].as_str()
                 {
@@ -1094,6 +1122,13 @@ impl Render for Workspace {
                 .any(|m| m.streaming && !m.content.is_empty());
         let progress = match phase {
             _ if reviewer => None,
+            _ if self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending["afterContinue"].is_string()) =>
+            {
+                Some(tr("Unterhaltung wird fortgesetzt …"))
+            }
             _ if starting_vm => Some(tr("MicroVM wird gestartet …")),
             Some("starting_vm") => Some(tr("MicroVM wird gestartet …")),
             _ if retrying => Some(tr("Wird erneut versucht …")),

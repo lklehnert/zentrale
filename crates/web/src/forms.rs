@@ -14,6 +14,9 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, Event, FormData, HtmlButtonElement, HtmlElement, HtmlFormElement};
 
+pub(crate) const PICKER_MORE: &str = "zentrale-picker-more";
+pub(crate) const PICKER_HAS_MORE: &str = "data-picker-has-more";
+
 pub(crate) fn append_explained_text<'a>(
     parent: &Element,
     parts: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,

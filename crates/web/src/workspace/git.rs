@@ -22,10 +22,14 @@ impl Catalog for Repositories {
         )
     }
 
-    fn page(&self, data: &Value, _: u64) -> (Vec<Row>, Option<u64>) {
+    fn page(&self, data: &Value, offset: u64) -> (Vec<Row>, Option<u64>) {
         let page = &data[LIST];
-        self.pages.replace(page["pages"].clone());
-        repository_page(page)
+        let previous = self.pages.replace(page["pages"].clone());
+        let (choices, next) = repository_page(page);
+        (
+            choices,
+            next.filter(|_| offset == 0 || previous != page["pages"]),
+        )
     }
 
     fn feedback(&self, data: &Value, empty: bool) -> Option<&'static str> {
@@ -36,18 +40,23 @@ impl Catalog for Repositories {
             Some(tr(
                 "Kein verbundenes Konto. Unter Einstellungen → Verbindungen kannst du ein Konto verbinden.",
             ))
-        } else if empty && page["hasMore"] == true {
-            Some(tr("Keine Treffer auf den geladenen Seiten."))
         } else {
             empty.then(|| tr("Keine Treffer"))
         }
     }
 
-    fn actions(&self, form: Form) -> Form {
-        let target = Target(self.chat.clone());
-        form.secondary(tr("Adresse manuell eingeben"), move || {
-            target.clone().manual()
+    fn direct(&self, search: &str) -> Option<Row> {
+        let url = search.trim();
+        zentrale_engine::access::Repository::parse(url)?;
+        Some(Row {
+            label: url.to_owned(),
+            value: json!({"manualUrl":url}),
+            selected: false,
         })
+    }
+
+    fn scroll_pages(&self) -> bool {
+        true
     }
 }
 
@@ -160,25 +169,6 @@ impl Target {
             });
     }
 
-    fn manual(self) {
-        Form::new(
-            tr("Git-Quelle verbinden"),
-            tr("Verbinden"),
-            SAVE,
-            json!({"id":self.0}),
-        )
-        .field(
-            "url",
-            tr("SSH-Adresse oder öffentliche HTTPS-Adresse"),
-            "text",
-            "",
-        )
-        .note(tr(
-            "Die Zugriffsrechte für diese Adresse werden beim Git-Anbieter vergeben.",
-        ))
-        .save();
-    }
-
     fn attach(self) {
         let search = tr("Repositories suchen");
         let title = tr("Git-Quelle verbinden");
@@ -187,7 +177,16 @@ impl Target {
             chat: self.0.clone(),
             pages: RefCell::default(),
         }
-        .present(form, search, tr("Repositories"), move |repo| {
+        .present(form, search, "", move |repo| {
+            if let Some(url) = repo["manualUrl"].as_str() {
+                Form::new(title, tr("Verbinden"), SAVE, json!({"id":self.0,"url":url}))
+                    .note(url)
+                    .note(tr(
+                        "Die Zugriffsrechte für diese Adresse werden beim Git-Anbieter vergeben.",
+                    ))
+                    .save();
+                return;
+            }
             let url = text(&repo, "sshUrl");
             let mut form = Form::new(
                 title,

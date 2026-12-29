@@ -7,7 +7,7 @@ fn directory(sidebar: bool) -> String {
     let (filter, rank, page) = if sidebar {
         (
             " AND role='main'",
-            ",row_number() OVER (PARTITION BY pinned ORDER BY touched DESC,id DESC) AS position",
+            ",row_number() OVER (PARTITION BY coalesce(data->>'chatPinned',0) ORDER BY touched DESC,id DESC) AS position",
             " WHERE position<=100",
         )
     } else {
@@ -15,7 +15,7 @@ fn directory(sidebar: bool) -> String {
     };
     format!("WITH allowed AS MATERIALIZED (
         SELECT id,title,parent_id,coalesce(workspace->>'name','') AS project_name,
-               touched,state,role,pinned,named{rank}
+               touched,state,role,coalesce(data->>'chatPinned',0) AS pinned,named{rank}
         FROM authorized_conversations WHERE user_id=?1 AND data->>'continuedBy' IS NOT ?1{filter})
         SELECT json_object('id',id,'name',coalesce(title,''),'projectId',parent_id,'projectName',project_name,
             'role',coalesce(role,''),'status',coalesce(state,''),'chatNamed',json(iif(named=1,'true','false')),

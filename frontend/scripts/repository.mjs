@@ -148,13 +148,12 @@ try {
   await expect(page.locator("#feedback")).toContainText(
     "Kein verbundenes Konto.",
   );
-  await picker
-    .locator("button")
-    .filter({ hasText: "Adresse manuell eingeben" })
-    .evaluate((button) => button.click());
-  await expect(
-    page.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),
-  ).toBeVisible();
+  const address = "git@example.org:group/fixture.git";
+  await page.keyboard.press("Control+a");
+  await page.keyboard.insertText(address);
+  await expect(active).toHaveText(address);
+  await page.keyboard.press("Enter");
+  await expect(picker.getByText(address, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   const history = (await api("conversation", { id: chat })).conversation
     .messages;

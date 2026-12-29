@@ -36,6 +36,7 @@ execFileSync("python3", [
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("tool_activity","a","imported",sys.argv[5]))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("project","shared","",sys.argv[6]))',
     'for key in ["one","two"]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("agent",key,"shared",sys.argv[7].replace("KEY",key)))',
+    'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("message","project-history","two",__import__("json").dumps(dict(id="project-history",agentId="two",role="user",content="Aus dem früheren Projekt"))))',
     'db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("inference_trace","trace","imported",sys.argv[8]))',
     'for key, attrs in [("personal",{"ownerId":"initial-admin"}),("shared",{}),("jump",{"jumpHostOnly":True})]:db.execute("INSERT INTO resources(kind,id,parent_id,data) VALUES (?,?,?,?)",("machine",key,"",__import__("json").dumps(dict(attrs,id=key,name=key))))',
     "db.commit()",
@@ -995,6 +996,19 @@ try {
     provider: "forgejo-fixture",
     providerName: "Forgejo",
   };
+  const firstRepositoryPage = [
+    githubRepo,
+    gitlabRepo,
+    ...Array.from({ length: 8 }, (_, index) => {
+      const name = `example/source-${index}`;
+      return {
+        ...githubRepo,
+        id: name,
+        fullName: name,
+        sshUrl: `git@github.com:${name}.git`,
+      };
+    }),
+  ];
   const catalogQueries = [];
   const attachments = [];
   const gitCatalog = async (route) => {
@@ -1002,11 +1016,11 @@ try {
     if (query === "gitRepositories") {
       catalogQueries.push(variables);
       const later = variables.offset > 0;
-      const more = !later && !variables.search;
+      const more = !later;
       await route.fulfill({
         json: {
           gitRepositories: {
-            items: (later ? [forgejoRepo] : [githubRepo, gitlabRepo]).filter(
+            items: (later ? [forgejoRepo] : firstRepositoryPage).filter(
               (repo) => repo.fullName.includes(variables.search),
             ),
             pages: more ? { "forgejo-fixture": 0 } : {},
@@ -1039,26 +1053,26 @@ try {
   );
   await expect(page.locator("#apply")).toBeHidden();
   await expect(page.locator("html")).not.toHaveAttribute("data-kit-dialog", "");
-  await expect(repoPicker.locator('[role="option"]')).toHaveText([
-    "example/keyboard, GitHub, privat",
-    "people/keyboard, GitLab, öffentlich",
-  ]);
+  await expect(repoPicker.locator("#catalog-more")).toHaveCount(0);
+  await expect(
+    repoPicker.getByText("Repositories", { exact: true }),
+  ).toHaveCount(0);
+  const repositoryOptions = repoPicker.locator('[role="option"]');
+  await expect(repositoryOptions).toHaveCount(firstRepositoryPage.length);
+  for (let index = 1; index < firstRepositoryPage.length; index++) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(repositoryOptions.last()).toHaveText(
+    "docs/handbook, Forgejo, öffentlich",
+  );
   expect(catalogQueries[0]).toMatchObject({ chat: id, offset: 0, search: "" });
   expect(catalogQueries[0]).not.toHaveProperty("id");
-  await expect(repoPicker).toContainText(
-    "Einige Git-Anbieter sind gerade nicht erreichbar.",
-  );
-  await repoPicker
-    .locator("#catalog-more")
-    .evaluate((button) => button.click());
-  await expect(repoPicker.locator('[role="option"]')).toHaveCount(3);
-  await expect(repoPicker.locator('[role="option"]').last()).toContainText(
-    "Forgejo",
-  );
   expect(catalogQueries[1]).toMatchObject({
     offset: 1,
     pages: { "forgejo-fixture": 0 },
   });
+  await searchNativePicker(page, "handbook");
+  await expect(activeOption).toContainText("docs/handbook");
   await searchNativePicker(page, "keyboard");
   await expect(repoPicker.locator('[role="option"]')).toHaveCount(2);
   await expect(activeOption).toContainText("example/keyboard");
@@ -1077,15 +1091,20 @@ try {
       }),
     ]);
   await expect(repoPicker).toBeHidden();
-  await command("/attach-repo");
-  await repoPicker
-    .locator("button")
-    .filter({ hasText: "Adresse manuell eingeben" })
-    .evaluate((button) => button.click());
-  await expect(
-    repoPicker.getByLabel("SSH-Adresse oder öffentliche HTTPS-Adresse"),
-  ).toBeFocused();
-  await page.keyboard.press("Escape");
+  for (const url of [ssh, "ssh://git@example.org:2222/org/code.git", https]) {
+    await command("/attach-repo");
+    await expect(repoPicker.getByText("Adresse manuell eingeben")).toHaveCount(
+      0,
+    );
+    await searchNativePicker(page, url);
+    await expect(activeOption).toHaveText(url);
+    await page.keyboard.press("Enter");
+    await expect(repoPicker.getByText(url, { exact: true })).toBeVisible();
+    await repoPicker.getByRole("button", { name: "Verbinden" }).click();
+    await expect.poll(sources).toEqual([{ url, readOnly: true }]);
+    await expect(repoPicker).toBeHidden();
+    await repo(url, { remove: true });
+  }
   await page.unroute("**/api", gitCatalog);
   expect(await sources()).toEqual([]);
   const primary = await keys(id);
@@ -1324,8 +1343,14 @@ try {
   expect(
     (await call("submitInput", { ...input, text: "collision" })).status(),
   ).toBe(400);
-  await api("setConversationPinned", { id, pinned: true });
-  await api("renameAgent", { agentId: id, name: "Testlauf" });
+  await command("/pin");
+  await expect.poll(async () => (await chat()).agent.chatPinned).toBe(true);
+  await command("/rename");
+  const rename = page.getByRole("region", { name: "Unterhaltung umbenennen" });
+  await rename.getByRole("textbox", { name: "Name" }).fill("Testlauf");
+  await rename.getByRole("button", { name: "Speichern" }).click();
+  await expect.poll(async () => (await chat()).agent.name).toBe("Testlauf");
+  await expect(rename).toBeHidden();
   expect(
     (await call("setConversationVPN", { id, required: true })).status(),
   ).toBe(400);
@@ -1333,6 +1358,15 @@ try {
   expect(requests).toHaveLength(2);
   await api("submitInput", { ...input, id: "long", text: "warten" });
   await expect.poll(() => requests.length).toBe(3);
+  const blockedRepository = await call("attachGitRepository", {
+    id,
+    provider: githubRepo.provider,
+    repo: githubRepo.id,
+  });
+  expect(blockedRepository.status()).toBe(400);
+  expect(await blockedRepository.json()).toMatchObject({
+    message: "Halte den Chat an, bevor du eine Git-Quelle verbindest.",
+  });
   await api("submitInput", {
     ...input,
     id: "queue",
@@ -2464,6 +2498,52 @@ try {
     "machine:shared",
     "machine:vm-fixture",
   ]);
+  await page.goto("/#/chats/two");
+  const importedProject = async () =>
+    (await api("conversation", { id: "two" })).conversation;
+  expect(await importedProject()).toMatchObject({
+    imported: true,
+    agent: { id: "two", projectId: "shared" },
+  });
+  await command("/pin");
+  await expect
+    .poll(async () => (await importedProject()).agent.chatPinned)
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      (await api("sidebar")).chats.find((row) => row.id === "two"),
+    )
+    .toMatchObject({ chatPinned: true });
+  await command("/rename");
+  await rename.getByRole("textbox", { name: "Name" }).fill("Altes Projekt");
+  await rename.getByRole("button", { name: "Speichern" }).click();
+  await expect.poll(importedProject).toMatchObject({
+    imported: true,
+    agent: { id: "two", name: "Altes Projekt" },
+  });
+  await expect(rename).toBeHidden();
+  await command("/pin");
+  await expect
+    .poll(async () => (await importedProject()).agent.chatPinned)
+    .toBe(false);
+  const beforeImportCommand = requests.length;
+  await command("/attach-repo");
+  await expect(page).not.toHaveURL(/chats\/two$/);
+  await expect(repoPicker).toBeVisible();
+  await searchNativePicker(page, ssh);
+  await expect(activeOption).toHaveText(ssh);
+  await page.keyboard.press("Escape");
+  const activated = await importedProject();
+  expect(activated).toMatchObject({
+    imported: false,
+    messages: [{ role: "user", content: "Aus dem früheren Projekt" }],
+    agent: { name: "Altes Projekt" },
+  });
+  expect(activated.agent.id).not.toBe("two");
+  expect(requests).toHaveLength(beforeImportCommand);
+  expect(
+    (await api("continueConversation", { id: "two" })).continueConversation.id,
+  ).toBe(activated.agent.id);
   await api("setConversationShare", {
     id: "one",
     username: "bob",
@@ -2703,6 +2783,7 @@ try {
       ).ok(),
     ).toBe(false);
   }
+  expect((await call("continueConversation", { id: "one" })).ok()).toBe(false);
   expect((await call("conversation", { id: resumed })).ok()).toBe(false);
   expect((await call("conversation", { id: projectContinuation })).ok()).toBe(
     false,
@@ -2725,6 +2806,14 @@ try {
     },
   );
   expect((await call("conversation", { id: "two" })).ok()).toBe(false);
+  expect(
+    (await call("setConversationPinned", { id: "one", pinned: true })).ok(),
+  ).toBe(false);
+  expect(
+    (
+      await call("renameAgent", { agentId: "one", name: "Ohne Schreibrecht" })
+    ).ok(),
+  ).toBe(false);
   expect((await context.request.get(download)).ok()).toBe(false);
   expect((await context.request.get(archive)).ok()).toBe(false);
   expect((await upload(payload, other.saveUser.id)).ok()).toBe(false);

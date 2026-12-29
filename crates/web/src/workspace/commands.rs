@@ -8,7 +8,28 @@ use gpui_kit::{
 };
 use wasm_bindgen_futures::spawn_local;
 
+#[derive(Clone, Copy)]
 struct Command(&'static str, &'static str, fn(&mut Workspace));
+
+impl Command {
+    fn needs_native_chat(self) -> bool {
+        matches!(
+            self.0,
+            "/model"
+                | "/thinking"
+                | "/vpn"
+                | "/tor"
+                | "/machine"
+                | "/ssh"
+                | "/terminal"
+                | "/repos"
+                | "/attach-repo"
+                | "/detach-repo"
+                | "/approver"
+                | "/side"
+        )
+    }
+}
 
 fn network_commands() -> [Command; 2] {
     [
@@ -64,6 +85,7 @@ impl Workspace {
         let mut commands = Vec::new();
         let private = self.private.as_ref().map(|p| &p.session);
         let agent = self.chat.agent.as_ref();
+        let continuing = self.chat.can_continue();
         if let Some(session) = private {
             commands.push(Command(
                 "privacy",
@@ -113,7 +135,24 @@ impl Workspace {
                     w.open_side(String::new())
                 }));
             }
-            if self.chat.imported {
+            if self.route != Route::Home
+                && self.chat.can_edit_metadata()
+                && let Some(agent) = agent
+            {
+                commands.extend([
+                    Command("/rename", tr("Unterhaltung umbenennen"), Self::rename),
+                    Command(
+                        "/pin",
+                        if agent.chat_pinned {
+                            tr("Loslösen")
+                        } else {
+                            tr("Anheften")
+                        },
+                        Self::pin,
+                    ),
+                ]);
+            }
+            if self.chat.imported && !continuing {
                 commands.push(Command(
                     "/export",
                     tr("Verlauf als HTML speichern"),
@@ -121,7 +160,7 @@ impl Workspace {
                 ));
                 return commands;
             }
-            if !self.chat.can_write()
+            if !(self.chat.can_write() || continuing)
                 || agent.is_none_or(|a| a.role != "main")
                 || self.replying.is_some()
             {
@@ -137,7 +176,7 @@ impl Workspace {
                 Self::identity_key,
             ),
         ]);
-        if private.is_none() && agent.is_some_and(|a| a.project_id.is_empty()) {
+        if private.is_none() && (continuing || agent.is_some_and(|a| a.project_id.is_empty())) {
             commands.extend([
                 Command(
                     "/repos",
@@ -169,7 +208,7 @@ impl Workspace {
             }
             return commands;
         }
-        if self.can_open_side() {
+        if self.can_open_side() || continuing {
             commands.push(Command("/side", tr("Nebenfrage zum Verlauf"), |w| {
                 w.open_side(String::new())
             }));
@@ -178,7 +217,6 @@ impl Workspace {
             Command("/approver", tr("Automatische Prüfung"), |w| {
                 w.model("approver")
             }),
-            Command("/rename", tr("Unterhaltung umbenennen"), Self::rename),
             Command("/export", tr("Verlauf als HTML speichern"), Self::export),
             Command("/terminal", tr("VM-Terminal öffnen"), Self::terminal),
             Command("/usage", tr("Verbrauch und Diagnose"), Self::usage),
@@ -187,24 +225,13 @@ impl Workspace {
         if agent.is_some_and(|a| !a.project_id.is_empty()) && self.chat.permission == "owner" {
             commands.push(Command("/share", tr("Freigaben verwalten"), Self::share));
         }
-        if let Some(agent) = agent.filter(|a| a.project_id.is_empty()) {
+        if continuing || agent.is_some_and(|a| a.project_id.is_empty()) {
             commands.extend(network_commands());
-            commands.extend([
-                Command(
-                    "/machine",
-                    tr("Maschine oder Pool wählen"),
-                    Self::machine_choice,
-                ),
-                Command(
-                    "/pin",
-                    if agent.chat_pinned {
-                        tr("Loslösen")
-                    } else {
-                        tr("Anheften")
-                    },
-                    Self::pin,
-                ),
-            ]);
+            commands.push(Command(
+                "/machine",
+                tr("Maschine oder Pool wählen"),
+                Self::machine_choice,
+            ));
         }
         commands
     }
@@ -391,14 +418,10 @@ impl Workspace {
         }
         // Re-evaluate the live permissions. Unlike slash completion, a
         // shortcut must not clear an unrelated draft.
-        if let Some(Command(_, _, run)) = self.quick_actions().into_iter().find(|c| c.0 == key) {
+        if let Some(command) = self.quick_actions().into_iter().find(|c| c.0 == key) {
             self.menu = false;
             self.error = None;
-            if key.starts_with('/') {
-                forms::command(|| run(self));
-            } else {
-                run(self);
-            }
+            self.dispatch_command(command);
         }
     }
 
@@ -514,14 +537,21 @@ impl Workspace {
             return false;
         }
         let (owner, draft) = self.web.draft();
+        let continuing =
+            self.private.is_none() && self.private_draft.is_none() && self.chat.can_continue();
         if let Some(question) = crate::composer::side_question(&draft)
-            && (self.can_open_side() && self.chat.agent.as_ref().is_some_and(|a| a.id == owner)
+            && ((self.can_open_side() || continuing)
+                && self.chat.agent.as_ref().is_some_and(|a| a.id == owner)
                 || self.private.is_none() && self.route == Route::Home && owner == HOME_DRAFT)
         {
             let owner = owner.to_owned();
             self.web.clear(&owner, &draft);
             self.command.clear();
-            forms::command(|| self.open_side(question.to_owned()));
+            if continuing {
+                self.continue_for("/side", question);
+            } else {
+                forms::command(|| self.open_side(question.to_owned()));
+            }
             return true;
         }
         if self.command.prefix.is_empty() {
@@ -532,22 +562,21 @@ impl Workspace {
             return false;
         }
         let choices = self.matches();
-        let Some(Command(_, _, run)) = choices.get(self.command.index(&choices)) else {
+        let Some(command) = choices.get(self.command.index(&choices)) else {
             self.error = Some(tr("Befehl auswählen oder eine Nachricht schreiben.").into());
             return true;
         };
-        self.execute_command_action(*run);
+        self.execute_command_action(*command);
         true
     }
 
     fn execute_command(&mut self, key: &str) {
-        if let Some(Command(_, _, run)) = self.matches().into_iter().find(|choice| choice.0 == key)
-        {
-            self.execute_command_action(run);
+        if let Some(command) = self.matches().into_iter().find(|choice| choice.0 == key) {
+            self.execute_command_action(command);
         }
     }
 
-    fn execute_command_action(&mut self, run: fn(&mut Workspace)) {
+    fn execute_command_action(&mut self, command: Command) {
         let (owner, text) = self.web.draft();
         if text != self.command.prefix {
             return;
@@ -556,7 +585,57 @@ impl Workspace {
         self.web.clear(&target, &text);
         self.command.clear();
         self.error = None;
-        forms::command(|| run(self));
+        self.dispatch_command(command);
+    }
+
+    fn dispatch_command(&mut self, command: Command) {
+        let Command(key, _, run) = command;
+        if self.private.is_none()
+            && self.private_draft.is_none()
+            && self.chat.can_continue()
+            && command.needs_native_chat()
+        {
+            self.continue_for(key, "");
+        } else if key.starts_with('/') {
+            forms::command(|| run(self));
+        } else {
+            run(self);
+        }
+    }
+
+    fn continue_for(&mut self, key: &str, question: &str) {
+        if let Some(agent) = &self.chat.agent {
+            self.request(
+                "continueConversation",
+                json!({"id":agent.id,"afterContinue":key,"sideQuestion":question}),
+            );
+        }
+    }
+
+    pub(super) fn run_continued_command(&mut self) {
+        if self.private.is_none()
+            && self.private_draft.is_none()
+            && self.settings_route.is_none()
+            && self.chat.can_write()
+            && self
+                .command_after_continue
+                .as_ref()
+                .is_some_and(|(id, _, _)| {
+                    self.route == Route::Chat(id.clone())
+                        && self
+                            .chat
+                            .agent
+                            .as_ref()
+                            .is_some_and(|agent| &agent.id == id)
+                })
+            && let Some((_, key, question)) = self.command_after_continue.take()
+        {
+            if key == "/side" {
+                forms::command(|| self.open_side(question));
+            } else {
+                self.quick_action(&key);
+            }
+        }
     }
 
     fn machine_choice(&mut self) {

@@ -481,7 +481,7 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
         let owner = text(&user, "id");
         let chat = chat::editable(&store.db, owner, agent)?;
         if lifecycle::busy(&store.db, agent)? {
-            return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
+            return Err("Halte den Chat an, bevor du eine Git-Quelle verbindest.".into());
         }
         let account = Account::load(&mut store, &user, provider)?;
         (
@@ -509,13 +509,17 @@ pub async fn attach(app: &App, headers: &HeaderMap, input: &Value) -> Result<Val
         let mut store = app.store()?;
         app.require(&store.db, headers)?;
         let a = chat::editable(&store.db, &owner, agent)?;
-        if Network::read(&a, "requireVpn")? != network
-            || lifecycle::busy(&store.db, agent)?
-            || a["repositories"]
-                .as_array()
-                .is_some_and(|r| r.len() >= 16 && !r.iter().any(|e| e["url"] == url))
+        if Network::read(&a, "requireVpn")? != network {
+            return Err("Die Verbindung des Chats wurde geändert. Bitte erneut versuchen.".into());
+        }
+        if lifecycle::busy(&store.db, agent)? {
+            return Err("Halte den Chat an, bevor du eine Git-Quelle verbindest.".into());
+        }
+        if a["repositories"]
+            .as_array()
+            .is_some_and(|r| r.len() >= 16 && !r.iter().any(|e| e["url"] == url))
         {
-            return Err("Diese Unterhaltung kann gerade keine Git-Quelle verbinden.".into());
+            return Err("Maximal 16 Git-Quellen pro Chat.".into());
         }
         let existing: Option<Value> = store
             .db

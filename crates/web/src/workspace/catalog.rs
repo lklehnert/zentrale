@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     browser::{label as tr, post},
-    forms::{Submitted, append, element},
+    forms::{PICKER_HAS_MORE, PICKER_MORE, Submitted, append, element},
 };
 use std::cell::{Cell, RefCell};
 use wasm_bindgen_futures::spawn_local;
@@ -23,8 +23,12 @@ pub trait Catalog: Sized + 'static {
         empty.then(|| tr("Keine Treffer"))
     }
 
-    fn actions(&self, form: Form) -> Form {
-        form
+    fn direct(&self, _: &str) -> Option<Row> {
+        None
+    }
+
+    fn scroll_pages(&self) -> bool {
+        false
     }
 
     fn decorate(&self, _: &web_sys::Element, _: &Value) {}
@@ -51,11 +55,13 @@ pub trait Catalog: Sized + 'static {
             request: Cell::new(0),
             offset: Cell::new(0),
         });
-        let next = catalog.clone();
-        Form::button(&form.controls, tr("Mehr anzeigen"), move || {
-            next.fetch(true, false)
-        })
-        .set_id("catalog-more");
+        if !catalog.source.scroll_pages() {
+            let next = catalog.clone();
+            Form::button(&form.controls, tr("Mehr anzeigen"), move || {
+                next.fetch(true, false)
+            })
+            .set_id("catalog-more");
+        }
         let state = catalog.clone();
         let refresh = Closure::<dyn Fn()>::new(move || state.fetch(false, true)).into_js_value();
         if let Ok(Some(source)) = form.controls.query_selector("#catalog-source") {
@@ -66,6 +72,18 @@ pub trait Catalog: Sized + 'static {
         search.set_oninput(Some(refresh.unchecked_ref()));
         if forms::inline() {
             forms::attach_picker(&list, Some(search));
+            let options = element("picker-selection");
+            if caption.is_empty() {
+                options.set_attribute("aria-label", search_label).unwrap();
+            }
+            if catalog.source.scroll_pages() {
+                let next = catalog.clone();
+                let more = Closure::<dyn Fn()>::new(move || next.fetch(true, false));
+                let _ = options.add_event_listener_with_callback(
+                    PICKER_MORE,
+                    more.into_js_value().unchecked_ref(),
+                );
+            }
         } else {
             let down = Closure::<dyn Fn(KeyboardEvent)>::new(move |event: KeyboardEvent| {
                 if event.key() == "ArrowDown" {
@@ -75,7 +93,6 @@ pub trait Catalog: Sized + 'static {
             });
             search.set_onkeydown(Some(down.into_js_value().unchecked_ref()));
         }
-        let form = catalog.source.actions(form);
         catalog.fetch(false, false);
 
         form.execute(
@@ -104,7 +121,33 @@ pub fn select(id: &str) -> HtmlSelectElement {
 }
 
 impl<C: Catalog> Picker<C> {
+    fn append(&self, list: &HtmlSelectElement, rows: impl IntoIterator<Item = Row>, more: bool) {
+        let mut items = self.items.borrow_mut();
+        for row in rows {
+            let index = items.len();
+            let option = append(list, "option", &row.label);
+            option.set_attribute("value", &index.to_string()).unwrap();
+            if forms::inline() {
+                self.source.decorate(&option, &row.value);
+            }
+            if row.selected {
+                option.set_attribute("data-current", "").unwrap();
+            }
+            if index == 0 || (!more && row.selected) {
+                list.set_selected_index(index as i32);
+            }
+            items.push(row.value);
+        }
+        forms::refresh_picker(list);
+    }
+
     fn fetch(self: &Rc<Self>, more: bool, debounce: bool) {
+        let mut offset = self.offset.get();
+        if !more {
+            offset = 0;
+        } else if offset == 0 && self.source.scroll_pages() {
+            return;
+        }
         let generation = forms::generation();
         let token = self.request.get() + 1;
         self.request.set(token);
@@ -112,16 +155,32 @@ impl<C: Catalog> Picker<C> {
             .unchecked_into::<HtmlInputElement>()
             .value();
         let list = select("catalog-results");
-        let button: HtmlButtonElement = element("catalog-more").unchecked_into();
-        button.set_hidden(true);
+        let button = forms::panel()
+            .query_selector("#catalog-more")
+            .ok()
+            .flatten()
+            .map(|node| node.unchecked_into::<HtmlButtonElement>());
+        if let Some(button) = &button {
+            button.set_hidden(true);
+        }
+        let options = forms::panel()
+            .query_selector("#picker-selection")
+            .ok()
+            .flatten();
+        if let Some(options) = &options {
+            let _ = options.remove_attribute(PICKER_HAS_MORE);
+        }
         forms::clear_feedback();
         if !more {
             self.items.borrow_mut().clear();
             self.offset.set(0);
             list.set_text_content(None);
+            if let Some(row) = self.source.direct(&search) {
+                self.append(&list, [row], false);
+                return;
+            }
             forms::refresh_picker(&list);
         }
-        let offset = self.offset.get();
         let (query, args) = self.source.query(&search, offset);
         element("feedback").set_text_content(Some(tr("Suche …")));
         let catalog = self.clone();
@@ -139,39 +198,31 @@ impl<C: Catalog> Picker<C> {
                     Ok(data) => data,
                     Err(error) => {
                         element("problem").set_text_content(Some(&error));
-                        button.set_text_content(Some(crate::appearance::variant(
-                            "Erneut versuchen",
-                            "Retry",
-                        )));
-                        button.set_hidden(false);
+                        if let Some(button) = &button {
+                            button.set_text_content(Some(crate::appearance::variant(
+                                "Erneut versuchen",
+                                "Retry",
+                            )));
+                            button.set_hidden(false);
+                        }
                         return;
                     }
                 };
 
                 let (rows, next) = catalog.source.page(&data, offset);
-                let mut items = catalog.items.borrow_mut();
-                for row in rows {
-                    let index = items.len();
-                    let option = append(&list, "option", &row.label);
-                    option.set_attribute("value", &index.to_string()).unwrap();
-                    if forms::inline() {
-                        catalog.source.decorate(&option, &row.value);
-                    }
-                    if row.selected {
-                        option.set_attribute("data-current", "").unwrap();
-                    }
-                    if index == 0 || (!more && row.selected) {
-                        list.set_selected_index(index as i32);
-                    }
-                    items.push(row.value);
-                }
-                forms::refresh_picker(&list);
-                element("feedback")
-                    .set_text_content(catalog.source.feedback(&data, items.is_empty()));
-                button.set_text_content(Some(tr("Mehr anzeigen")));
+                catalog.append(&list, rows, more);
+                let empty = catalog.items.borrow().is_empty();
+                element("feedback").set_text_content(catalog.source.feedback(&data, empty));
                 let next = next.filter(|n| *n > offset);
-                button.set_hidden(next.is_none());
                 catalog.offset.set(next.unwrap_or_default());
+                if let Some(button) = &button {
+                    button.set_text_content(Some(tr("Mehr anzeigen")));
+                    button.set_hidden(next.is_none());
+                } else if next.is_some()
+                    && let Some(options) = &options
+                {
+                    options.set_attribute(PICKER_HAS_MORE, "").unwrap();
+                }
             })
         };
         if debounce {
