@@ -113,6 +113,7 @@ const requests = [];
 const routes = [];
 const longToolPrompt =
   "Dateifreigabe mit mehr als acht Werkzeugaufrufen testen";
+const clockPrompt = "Wann läuft die nächste Folge?";
 const toolProbeCalls = 12;
 let catalogOffline = false;
 let holdToolReply = true;
@@ -294,8 +295,18 @@ const provider = createServer(async (req, res) => {
   if (last.content === "Recover interrupted tool") {
     return func("run_shell", uncertain);
   }
+  if (last.content === clockPrompt) {
+    return func("run_shell", { command: "date -u; date" });
+  }
   if (last.tool_call_id === "call-run_shell") {
     const output = JSON.parse(last.content);
+    if (output.currentTimeUtc) {
+      res.end(
+        delta("Uhrzeit für die Websuche vorhanden", "stop") +
+          "data: [DONE]\n\n",
+      );
+      return;
+    }
     if (
       output.error?.includes("before the connection closed") ||
       output.error?.includes("before the command result could be confirmed")
@@ -3144,6 +3155,28 @@ try {
       return id;
     };
     const view = async (id) => (await api("conversation", { id })).conversation;
+    const clockChat = await newWorkerChat();
+    const workersBeforeClock = workerPids();
+    const callsBeforeClock = requests.length;
+    await api("submitInput", {
+      ...send,
+      agentId: clockChat,
+      id: "clock-for-research",
+      text: clockPrompt,
+    });
+    await expect
+      .poll(async () => (await view(clockChat)).messages[0]?.content)
+      .toBe("Uhrzeit für die Websuche vorhanden");
+    const [clockRequest, clockReply] = requests.slice(callsBeforeClock);
+    const { currentTimeUtc } = JSON.parse(clockReply.messages.at(-1).content);
+    expect(Date.parse(currentTimeUtc)).toBeGreaterThan(0);
+    const clockSystem = clockRequest.messages
+      .filter((message) => message.role === "system")
+      .map((message) => message.content)
+      .join("\n");
+    expect(clockSystem).toContain(currentTimeUtc);
+    expect(clockSystem).toContain("web_search and set fetch");
+    expect(workerPids()).toEqual(workersBeforeClock);
     const toolReceipts = (id) => {
       const db = new DatabaseSync(configured, { readOnly: true });
       const records = db

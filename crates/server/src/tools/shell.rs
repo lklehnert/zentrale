@@ -49,6 +49,17 @@ impl Shell {
         }
     }
 
+    pub fn clock_only(&self) -> bool {
+        self.commands().iter().all(|command| {
+            command.trim().split([';', '\n']).all(|part| {
+                matches!(
+                    part.split_ascii_whitespace().collect::<Vec<_>>().as_slice(),
+                    ["date"] | ["date", "-u" | "--utc" | "-I" | "-Is"]
+                )
+            })
+        })
+    }
+
     pub fn overlaps(&self, arguments: &str) -> bool {
         Self::parse(arguments).is_some_and(|prior| {
             prior
@@ -151,5 +162,22 @@ mod tests {
         );
         assert!(Shell::parse(r#"{"command":"pwd","commands":["ls"]}"#).is_none());
         assert!(Shell::parse(r#"{"commands":[]}"#).is_none());
+    }
+
+    #[test]
+    fn clock_probe_excludes_commands_that_do_more_than_read_time() {
+        for raw in [
+            r#"{"command":"date -u; date"}"#,
+            r#"{"commands":["date --utc", "date -Is"]}"#,
+        ] {
+            assert!(Shell::parse(raw).unwrap().clock_only());
+        }
+        for raw in [
+            r#"{"command":"date > timestamp.txt"}"#,
+            r#"{"command":"date; hostname"}"#,
+            r#"{"commands":["date", "ls"]}"#,
+        ] {
+            assert!(!Shell::parse(raw).unwrap().clock_only());
+        }
     }
 }

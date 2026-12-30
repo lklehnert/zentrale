@@ -474,7 +474,7 @@ impl Session {
             request.inputs = inputs;
             request.enable_tools(humanizer);
             if self.search {
-                request.enable_web();
+                request.enable_web(db)?;
             }
         }
         Ok(request)
