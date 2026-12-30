@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(format_duration(999), "<1s");
         assert_eq!(format_duration(9500), "9s");
         assert_eq!(format_duration(711_000), "11m 51s");
-        assert_eq!(format_duration(3661_000), "1h 1m 1s");
+        assert_eq!(format_duration(3_661_000), "1h 1m 1s");
     }
 
     #[test]
