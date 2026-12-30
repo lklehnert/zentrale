@@ -8,6 +8,7 @@ pub struct Question {
     pub answer: String,
     pub model_name: String,
     pub provider_brand: String,
+    pub duration_millis: Option<u64>,
     pub formatted: std::cell::OnceCell<Vec<crate::markdown::Block>>,
 }
 #[derive(Default)]
@@ -109,6 +110,9 @@ impl History {
         q.formatted.take();
         q.answer.push_str(text);
         self.busy = kind != "done";
+        if !self.busy {
+            q.duration_millis = frame["durationMillis"].as_u64();
+        }
     }
 
     pub fn invalid(&mut self) {
@@ -161,7 +165,7 @@ mod tests {
         h.receive(json!({"type":"reset","id":id,"text":""}));
         assert!(h.entries[0].answer.is_empty());
         assert!(h.entries[0].formatted.get().is_none());
-        h.receive(json!({"type":"done","id":id,"text":"confirmed"}));
+        h.receive(json!({"type":"done","id":id,"text":"confirmed","durationMillis":2700}));
         h.receive(json!({"type":"delta","id":id,"text":"late"}));
         assert!(h.ask("next", |_| true));
         let id = h.entries[1].id.clone();
@@ -172,6 +176,8 @@ mod tests {
         assert_eq!(h.entries[0].answer, "confirmed");
         assert_eq!(h.entries[0].model_name, "Side model");
         assert_eq!(h.entries[0].provider_brand, "openai");
+        assert_eq!(h.entries[0].duration_millis, Some(2700));
         assert!(h.entries[1].answer.is_empty());
+        assert_eq!(h.entries[1].duration_millis, None);
     }
 }

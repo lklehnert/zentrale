@@ -12,6 +12,8 @@ json_object(
         WHERE u.kind='usage' AND u.id=r.id AND u.parent_id=r.parent_id AND u.data->>'purpose'='chat'
     )) END,
     'createdAt', coalesce(data->>'createdAt', r.created_at),
+    'durationMillis', CASE WHEN r.role='assistant' AND json_type(data,'$.durationMillis')='integer'
+                            AND data->>'durationMillis'>=0 THEN data->>'durationMillis' END,
     'callId', data->>'callId', 'toolName', data->>'toolName',
     'toolCommand', coalesce(data->>'toolCommand', @command@), 'attachments', data->'attachments',
     'activities', json(coalesce((

@@ -137,12 +137,16 @@ class ChatImageTests(unittest.TestCase):
             json.dumps({"name": "run_shell", "arguments": json.dumps({"command": text})})
             for text in commands
         ]
+        operations.append(json.dumps({"name": "run_shell", "arguments": json.dumps({"commands": [
+            "for _ in $(seq 1 50); do test -f .batch-ready && break; sleep .1; done; test -f .batch-ready && printf first",
+            "touch .batch-ready; printf second; exit 4",
+        ]})}))
         reply = subprocess.check_output(
             [*command, "serve", os.urandom(32).hex(), mode],
-            input=("{}\n" + "\n".join(operations) + "\n").encode(),
+            input=('{"shell_batches":true}\n' + "\n".join(operations) + "\n").encode(),
             timeout=300,
         )
-        ack = b"zentrale-vm-v2\n" * 2
+        ack = b"zentrale-vm-v2\nzentrale-vm-b2\n"
         self.assertTrue(reply.startswith(ack))
         rest = reply[len(ack):]
         for expected in ("XLSX OK", "colorama", "tree v"):
@@ -151,7 +155,11 @@ class ChatImageTests(unittest.TestCase):
             self.assertEqual(result["exitCode"], 0, result)
             self.assertIn(expected, result["output"])
             rest = rest[end:]
-        self.assertFalse(rest)
+        end = 4 + int.from_bytes(rest[:4], "big")
+        batch = json.loads(rest[4:end])["results"]
+        self.assertEqual([(item["output"], item["exitCode"]) for item in batch],
+                         [("first", 0), ("second", 4)])
+        self.assertFalse(rest[end:])
 
 
 if __name__ == "__main__":

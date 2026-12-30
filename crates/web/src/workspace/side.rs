@@ -258,6 +258,7 @@ impl Workspace {
                     q.formatted
                         .get_or_init(|| crate::markdown::parse_answer(&q.answer)),
                     done.then_some(q.answer.as_str()),
+                    q.duration_millis,
                 ));
             }
             history = history.child(turn);

@@ -5,7 +5,26 @@ impl View {
         let name = tool_key(name);
         match name {
             "github" => self.github(out, v),
+            "share_read" | "run_shell"
+                if let (Some(count), Some(requested)) =
+                    (v["count"].as_u64(), v["requested"].as_u64()) =>
+            {
+                let label = if name == "share_read" {
+                    self.label("Dateien gelesen", "files read")
+                } else {
+                    self.label("Befehle erfolgreich", "commands succeeded")
+                };
+                out.push(Note(format!("{count}/{requested} {label}")));
+            }
             "web_fetch" if v.is_object() && !failed => {
+                if let (Some(count), Some(requested)) =
+                    (v["count"].as_u64(), v["requested"].as_u64())
+                {
+                    out.push(Note(format!(
+                        "{count}/{requested} {}",
+                        self.label("Seiten abgerufen", "pages retrieved")
+                    )));
+                }
                 let title = string(&v["title"]);
                 if !title.is_empty() {
                     out.push(Note(title.into()));
@@ -38,6 +57,12 @@ impl View {
                     .join(", ");
                 if !summary.is_empty() {
                     out.push(Note(summary));
+                }
+                if let Some(count) = v["prefetched"].as_u64().filter(|&count| count > 0) {
+                    out.push(Note(format!(
+                        "{count} {}",
+                        self.label("vorab abgerufen", "prefetched")
+                    )));
                 }
                 if self.diagnostics {
                     self.fields(out, v, &["provider", "count", "results"], 0);

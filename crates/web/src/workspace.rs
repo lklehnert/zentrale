@@ -115,7 +115,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let mut tool_rows = Vec::new();
-        for m in messages.iter().rev() {
+        for (m, duration) in crate::conversation::timed_messages(messages) {
             let mut files = self.message_attachments(id, m, cx);
             let mut row = div()
                 .id(SharedString::from(m.id.clone()))
@@ -175,6 +175,7 @@ impl Workspace {
                         &m.provider_brand,
                         blocks,
                         (!m.streaming).then_some(m.content.as_str()),
+                        duration,
                     ))
                 }
                 "goal" => {
@@ -1275,6 +1276,7 @@ impl Render for Workspace {
                 &frame.model_name,
                 &frame.provider_brand,
                 &crate::markdown::parse_answer(&frame.text),
+                None,
                 None,
             )));
         }

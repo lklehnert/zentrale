@@ -26,11 +26,21 @@ impl View {
         let why = string(&meta["justification"]);
         let network = &meta["network"];
         match tool_key(name) {
+            "web_search" | "share_search" if v["queries"].is_array() => {
+                self.target(out, v, meta, "queries", Text);
+            }
             "web_search" | "websearch" | "web.run" | "share_search" => {
                 self.target(out, v, meta, "query", Text);
             }
+            "web_fetch" if v["urls"].is_array() => self.target(out, v, meta, "urls", Text),
             "web_fetch" => self.target(out, v, meta, "url", Text),
+            "share_read" if v["paths"].is_array() => self.target(out, v, meta, "paths", Path),
             "share_directory" | "share_read" => self.target(out, v, meta, "path", Path),
+            "run_shell" if v["commands"].is_array() => {
+                for command in list(&v["commands"]).iter().filter_map(Value::as_str) {
+                    out.push(code(command, self.label("Befehl", "Command"), "sh"));
+                }
+            }
             "share_download" => self.target(out, v, meta, "name", Path),
             "share_list" => {
                 if self.diagnostics && network.is_boolean() {
@@ -179,6 +189,9 @@ impl View {
         part: fn(String) -> Part,
     ) {
         if let Some(value) = input[field].as_str().filter(|s| !s.is_empty()) {
+            out.push(part(value.into()));
+        }
+        for value in list(&input[field]).iter().filter_map(Value::as_str) {
             out.push(part(value.into()));
         }
         if self.diagnostics {

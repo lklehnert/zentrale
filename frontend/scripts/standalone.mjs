@@ -1270,6 +1270,7 @@ try {
   expect(updatedChat.messages[0]).toMatchObject({
     content: "Erster Teil und zweiter Teil",
     modelName: secondModel.modelId,
+    durationMillis: expect.any(Number),
   });
   await api(
     "setConversationModel",
@@ -1510,6 +1511,7 @@ try {
   expect(side.data[4]).toMatchObject({
     text: "Erster Teil und zweiter Teil",
     id: "q1",
+    durationMillis: expect.any(Number),
   });
   expect(requests.at(-1).messages).toContainEqual({
     role: "user",

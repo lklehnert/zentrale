@@ -438,16 +438,29 @@ Regular chats can use `web_search`. The administrator selects a service in
 and Tinfoil require an API key. SearXNG requires the HTTPS search URL and
 JSON enabled on the instance. Switching providers replaces the active key.
 
-The model sends one query and receives up to eight titles, links and snippets.
+`web_search` accepts `query` or up to five `queries`, with up to five hits per
+query. The optional `fetch` count preloads up to 15 top hits in parallel and
+returns their URLs, titles and short excerpts. `web_fetch` accepts `url` or up
+to 15 `urls` and reuses pages prefetched during the current turn. Batch fetches
+share a text budget, and each URL or query has its own result.
 Zentrale uses Parallel's EU endpoint. The Tinfoil adapter verifies the web
 search enclave and requires the provider's PII and prompt-injection checks.
 Tinfoil sends filtered search terms to its search provider.
 Web search uses the chat's network route. The Tinfoil adapter verifies
 attestation over the selected route. Private chats can enable search with `/web`.
 
+For DomainShare, `share_search` accepts up to five queries for one share and
+returns a separate `nextCursor` for each query. `share_read` can return
+excerpts for up to 15 paths in one call. Each file keeps its own result and
+continuation offset.
+
 ## Remote workers
 
 Text replies, web search and Humanizer requests do not start a microVM.
+With an updated MicroVM worker, `run_shell` accepts up to five independent
+`commands` to execute in parallel in the same workspace. The response has
+one result per command in input order. Commands with dependencies belong in
+a single sequenced `command`.
 Shell commands, file delivery and a VM terminal start one on demand. Use `/machine` to choose a machine or pool when a workspace is
 needed. The server offers local placement when `ZENTRALE_VM_DATA` points
 to a writable VM cache and the server has the KVM and QEMU prerequisites.

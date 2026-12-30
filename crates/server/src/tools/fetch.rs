@@ -4,33 +4,68 @@ use encoding_rs::{Encoding, UTF_8};
 use html5ever::{ParseOpts, parse_document, tendril::TendrilSink, tree_builder::TreeBuilderOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, io::ErrorKind, process::Stdio, time::Duration};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use serde_json::{Value, json};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, VecDeque},
+    io::ErrorKind,
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    task::JoinSet,
+    time::Instant,
+};
 use url::Url;
 
 pub(super) const TOOL: &str = "web_fetch";
 pub(super) const MAX_URL: usize = 4096;
+pub(super) const MAX_URLS: usize = 15;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_HEADERS: usize = 64 * 1024;
 const MAX_TEXT: usize = 32 * 1024;
+const MAX_EXCERPT: usize = 1024;
+const MAX_CONCURRENT: usize = 5;
 const UNAVAILABLE: &str = "Die Webseite ist über die gewählte Verbindung nicht erreichbar.";
 const BLOCKED: &str = "Webseitenabruf ist nur für öffentliche HTTP- und HTTPS-Adressen möglich.";
+const TIMED_OUT: &str = "Der Webseitenabruf hat zu lange gedauert.";
 const TOO_MANY_REDIRECTS: &str = "Die Webseite leitet zu oft weiter.";
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Fetch {
-    url: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Fetch {
+    Single { url: String },
+    Batch { urls: Vec<String> },
 }
 
 impl Fetch {
     pub(super) fn parse(raw: &str) -> Option<Self> {
         let call: Self = serde_json::from_str(raw).ok()?;
-        (call.url.len() <= MAX_URL && !call.url.trim().is_empty()).then_some(call)
+        ((1..=MAX_URLS).contains(&call.urls().len())
+            && call
+                .urls()
+                .iter()
+                .all(|url| url.len() <= MAX_URL && !url.trim().is_empty()))
+        .then_some(call)
     }
 
-    pub(super) fn display_url(&self) -> Option<String> {
-        target(&self.url, None).ok().map(|url| display_url(&url))
+    fn urls(&self) -> &[String] {
+        match self {
+            Self::Single { url } => std::slice::from_ref(url),
+            Self::Batch { urls } => urls,
+        }
+    }
+
+    pub(super) fn arguments(&self) -> Value {
+        let public_url = |raw: &str| target(raw, None).ok().map(|url| display_url(&url));
+        match self {
+            Self::Single { url } => json!({"url":public_url(url)}),
+            Self::Batch { urls } => {
+                let urls: Vec<_> = urls.iter().filter_map(|url| public_url(url)).collect();
+                json!({"urls":urls})
+            }
+        }
     }
 }
 
@@ -102,12 +137,161 @@ fn display_url(url: &Url) -> String {
     url.to_string()
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct Page {
     pub url: String,
     pub title: String,
     pub content: String,
     pub truncated: bool,
+}
+
+impl Page {
+    fn excerpt(&self, limit: usize) -> &str {
+        &self.content[..self.content.floor_char_boundary(limit)]
+    }
+
+    fn shorten(&mut self, limit: usize) {
+        if self.content.len() > limit {
+            self.content
+                .truncate(self.content.floor_char_boundary(limit));
+            self.truncated = true;
+        }
+    }
+}
+
+pub(crate) type PageResult = std::result::Result<Page, Cow<'static, str>>;
+
+/// A turn can read its own prefetched pages through either the search URL or
+/// the final URL after redirects. Nothing is shared across turns or accounts.
+#[derive(Default)]
+pub(crate) struct Cache(VecDeque<(Url, Page)>);
+
+impl Cache {
+    fn get(&self, url: &Url) -> Option<&Page> {
+        self.0
+            .iter()
+            .find(|(requested, _)| requested == url)
+            .or_else(|| self.0.iter().find(|(_, page)| page.url == url.as_str()))
+            .map(|(_, page)| page)
+    }
+
+    async fn load(
+        &self,
+        app: &App,
+        network: Network,
+        urls: Vec<Url>,
+        timeout: u64,
+    ) -> HashMap<Url, PageResult> {
+        let mut pages = HashMap::new();
+        let mut seen = HashSet::new();
+        let mut remaining = Vec::new();
+        for url in urls {
+            if seen.insert(url.clone()) {
+                if let Some(page) = self.get(&url) {
+                    pages.insert(url, Ok(page.clone()));
+                } else {
+                    remaining.push(url);
+                }
+            }
+        }
+        if remaining.is_empty() {
+            return pages;
+        }
+        let deadline = Instant::now() + Duration::from_secs(timeout);
+        let mut pending = JoinSet::new();
+        let mut remaining = remaining.into_iter();
+        loop {
+            for url in remaining.by_ref().take(MAX_CONCURRENT - pending.len()) {
+                let app = app.clone();
+                pending.spawn(async move {
+                    let result =
+                        tokio::time::timeout_at(deadline, fetch(&app, network, url.clone()))
+                            .await
+                            .map_or_else(
+                                |_| Err(TIMED_OUT.into()),
+                                |result| result.map_err(|error| error.message()),
+                            );
+                    (url, result)
+                });
+            }
+            let Some(done) = pending.join_next().await else {
+                break;
+            };
+            if let Ok((url, result)) = done {
+                pages.insert(url, result);
+            }
+        }
+        pages
+    }
+
+    pub(super) async fn prefetch(
+        &mut self,
+        app: &App,
+        network: Network,
+        urls: Vec<String>,
+        count: usize,
+    ) -> Vec<Value> {
+        let mut seen = HashSet::new();
+        let targets: Vec<_> = urls
+            .into_iter()
+            .filter_map(|url| target(&url, None).ok())
+            .filter(|url| seen.insert(url.clone()))
+            .take(count)
+            .collect();
+        // A slow source should not stall all of the search results.
+        let timeout = if network == Network::Tor { 15 } else { 6 };
+        let mut pages = self.load(app, network, targets.clone(), timeout).await;
+        targets.into_iter().filter_map(|url| {
+            let page = pages.remove(&url)?.ok()?;
+            let excerpt = page.excerpt(MAX_EXCERPT);
+            let summary = json!({"url":url.as_str(),"finalUrl":page.url,"title":page.title,
+                "excerpt":excerpt,"truncated":page.truncated || excerpt.len() < page.content.len()});
+            if self.get(&url).is_none() {
+                if self.0.len() == MAX_URLS {
+                    self.0.pop_front();
+                }
+                self.0.push_back((url, page));
+            }
+            Some(summary)
+        }).collect()
+    }
+
+    pub(crate) async fn execute(
+        &self,
+        app: &App,
+        network: Network,
+        call: &Fetch,
+    ) -> Vec<PageResult> {
+        let targets: Vec<_> = call.urls().iter().map(|url| target(url, None)).collect();
+        let timeout = if network == Network::Tor { 120 } else { 30 };
+        let pages = self
+            .load(
+                app,
+                network,
+                targets
+                    .iter()
+                    .filter_map(|url| url.as_ref().ok())
+                    .cloned()
+                    .collect(),
+                timeout,
+            )
+            .await;
+        let limit = MAX_TEXT / targets.len();
+        targets
+            .into_iter()
+            .map(|url| {
+                let url = url.map_err(|error| Cow::Borrowed(error.message()))?;
+                let result = pages
+                    .get(&url)
+                    .cloned()
+                    .unwrap_or_else(|| Err(UNAVAILABLE.into()));
+                result.map(|mut page| {
+                    page.shorten(limit);
+                    page
+                })
+            })
+            .collect()
+    }
 }
 
 pub(crate) enum Failure {
@@ -132,19 +316,7 @@ impl Failure {
     }
 }
 
-pub(crate) async fn execute(
-    app: &App,
-    network: Network,
-    call: &Fetch,
-) -> std::result::Result<Page, Failure> {
-    let limit = if network == Network::Tor { 120 } else { 30 };
-    tokio::time::timeout(Duration::from_secs(limit), fetch(app, network, &call.url))
-        .await
-        .map_err(|_| Error::Invalid("Der Webseitenabruf hat zu lange gedauert."))?
-}
-
-async fn fetch(app: &App, network: Network, input: &str) -> std::result::Result<Page, Failure> {
-    let mut url = target(input, None)?;
+async fn fetch(app: &App, network: Network, mut url: Url) -> std::result::Result<Page, Failure> {
     for _ in 0..=4 {
         let (raw, truncated) = download(app, network, &url).await?;
         let response = response(&raw)?;
@@ -453,6 +625,42 @@ fn visible_text(root: Handle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounds_url_batches_and_reuses_prefetched_redirects() {
+        assert!(
+            Fetch::parse(&json!({"urls":vec!["https://example.com/"; MAX_URLS]}).to_string())
+                .is_some()
+        );
+        assert!(
+            Fetch::parse(&json!({"urls":vec!["https://example.com/"; MAX_URLS + 1]}).to_string())
+                .is_none()
+        );
+        assert!(
+            Fetch::parse(r#"{"url":"https://example.com/","urls":["https://example.com/"]}"#)
+                .is_none()
+        );
+        assert!(Fetch::parse(r#"{"urls":[]}"#).is_none());
+        let source = target("https://example.com/old?version=1", None).unwrap();
+        let destination = target("https://example.com/new", None).unwrap();
+        let page = Page {
+            url: destination.to_string(),
+            title: "Example".into(),
+            content: "Grüße aus der ganzen Seite".into(),
+            truncated: false,
+        };
+        let cache = Cache(VecDeque::from([(source.clone(), page)]));
+        assert_eq!(cache.get(&source).unwrap().excerpt(3), "Gr");
+        assert_eq!(
+            cache.get(&destination).unwrap().content,
+            "Grüße aus der ganzen Seite"
+        );
+        assert!(
+            cache
+                .get(&target("https://example.com/old?version=2", None).unwrap())
+                .is_none()
+        );
+    }
 
     #[test]
     fn restricts_redirects_and_preserves_a_public_url() {

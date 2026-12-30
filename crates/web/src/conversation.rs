@@ -177,6 +177,7 @@ pub struct Message {
     pub model_name: String,
     pub provider_brand: String,
     pub created_at: String,
+    pub duration_millis: Option<u64>,
     pub call_id: String,
     pub tool_name: Option<String>,
     pub tool_command: Option<String>,
@@ -184,6 +185,45 @@ pub struct Message {
     pub changes: Vec<serde_json::Value>,
     pub change: Option<serde_json::Value>,
     pub attachments: Vec<Attachment>,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn timed_messages(messages: &[Message]) -> impl Iterator<Item = (&Message, Option<u64>)> {
+    use web_sys::js_sys::Date;
+
+    let mut first_prompt = None;
+    messages.iter().rev().map(move |message| {
+        let duration = match message.role.as_str() {
+            "user" => {
+                first_prompt.get_or_insert(message.created_at.as_str());
+                None
+            }
+            "assistant" if !message.streaming && !message.content.is_empty() => {
+                let prompt = first_prompt.take();
+                message.duration_millis.or_else(|| {
+                    // Older transcripts only have the prompt and answer timestamps.
+                    let start = prompt?;
+                    if start.starts_with("0001-") || message.created_at.starts_with("0001-") {
+                        return None;
+                    }
+                    let elapsed = Date::parse(&message.created_at) - Date::parse(start);
+                    (elapsed.is_finite() && elapsed > 0.).then_some(elapsed as u64)
+                })
+            }
+            _ => None,
+        };
+        (message, duration)
+    })
+}
+
+pub fn format_duration(millis: u64) -> String {
+    let seconds = millis / 1000;
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, 0) => "<1s".into(),
+        (0, 0, seconds) => format!("{seconds}s"),
+        (0, minutes, seconds) => format!("{minutes}m {seconds}s"),
+        (hours, minutes, seconds) => format!("{hours}h {minutes}m {seconds}s"),
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -290,6 +330,14 @@ impl Streams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn durations_fit_beside_message_actions() {
+        assert_eq!(format_duration(999), "<1s");
+        assert_eq!(format_duration(9500), "9s");
+        assert_eq!(format_duration(711_000), "11m 51s");
+        assert_eq!(format_duration(3661_000), "1h 1m 1s");
+    }
 
     #[test]
     fn both_conversation_types_use_the_same_transcript() {

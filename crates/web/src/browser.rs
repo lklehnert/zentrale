@@ -577,7 +577,7 @@ impl Browser {
             .unwrap()
             .unchecked_into();
         let mut next = list.first_element_child();
-        for message in messages.iter().rev() {
+        for (message, duration) in crate::conversation::timed_messages(messages) {
             let author = match message.role.as_str() {
                 "user" => label("Du"),
                 "assistant" if !message.streaming && message.model_name.is_empty() => {
@@ -604,7 +604,13 @@ impl Browser {
             } else {
                 std::borrow::Cow::Borrowed(message.content.as_str())
             };
-            let text = format!("{author}. {content}");
+            let text = match duration {
+                Some(duration) => format!(
+                    "{author}. {content} ({})",
+                    crate::conversation::format_duration(duration)
+                ),
+                None => format!("{author}. {content}"),
+            };
             if entry.text_content().as_deref() != Some(&text) {
                 entry.set_text_content(Some(&text));
             }

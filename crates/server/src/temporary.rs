@@ -311,6 +311,7 @@ struct Session {
     search: bool,
     seen: HashSet<String>,
     active: String,
+    started: Option<Instant>,
     pending: usize,
     files: Vec<(usize, files::Input)>,
     bytes: i64,
@@ -345,6 +346,7 @@ impl Session {
             search: false,
             seen: HashSet::new(),
             active: String::new(),
+            started: None,
             pending: 0,
             files: Vec::new(),
             bytes: 0,
@@ -425,6 +427,7 @@ impl Session {
         }
         self.history.push(json!({"role":"user","content":body}));
         self.active = id.into();
+        self.started.get_or_insert_with(Instant::now);
         self.pending += 1;
         Ok(Action::Run)
     }
@@ -480,6 +483,10 @@ impl Session {
         self.files.clear();
         self.bytes = 0;
         let id = std::mem::take(&mut self.active);
+        let duration = self
+            .started
+            .take()
+            .map(|start| start.elapsed().as_millis() as u64);
         let valid = reply.filter(|s| s.len() <= if self.private { 1_000_000 } else { 48_000 });
         if let Some(answer) = valid {
             self.history
@@ -501,8 +508,10 @@ impl Session {
         }
         self.pending = 0;
         match (self.private, valid) {
-            (true, Some(text)) => json!({"type":"done","text":text}),
-            (false, Some(text)) => json!({"type":"done","id":id,"text":text}),
+            (true, Some(text)) => json!({"type":"done","text":text,"durationMillis":duration}),
+            (false, Some(text)) => {
+                json!({"type":"done","id":id,"text":text,"durationMillis":duration})
+            }
             (true, None) => json!({"type":"error"}),
             (false, None) => json!({"type":"error","id":id,"error":"Keine vollständige Antwort."}),
         }
@@ -790,7 +799,10 @@ mod tests {
             chat.active_instructions().collect::<Vec<_>>(),
             ["two", "one"]
         );
-        assert_eq!(chat.finish(Some("done"))["text"], "done");
+        let done = chat.finish(Some("done"));
+        assert_eq!(done["text"], "done");
+        assert!(done["durationMillis"].is_u64());
+        assert!(chat.started.is_none());
         assert_eq!(chat.active_instructions().count(), 0);
         assert_eq!(chat.history.len(), 3);
         assert!(

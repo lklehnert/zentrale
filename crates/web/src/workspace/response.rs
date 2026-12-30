@@ -623,6 +623,7 @@ pub(super) fn answer(
     provider_brand: &str,
     blocks: &[Block],
     source: Option<&str>,
+    duration_millis: Option<u64>,
 ) -> impl IntoElement {
     let model_name = zentrale_transcript::model_title(model_name);
     KitMessage::new()
@@ -646,6 +647,10 @@ pub(super) fn answer(
         })
         .content(MessageContent::new().child(prose(blocks, source.is_some()).px_0()))
         .when_some(source, |message, text| {
-            message.footer(message_actions(text))
+            message.footer(
+                message_actions(text).when_some(duration_millis, |footer, duration| {
+                    footer.child(crate::conversation::format_duration(duration))
+                }),
+            )
         })
 }

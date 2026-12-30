@@ -1,13 +1,15 @@
-//! A single search call sends only the query to the configured provider.
+//! Send search terms to the configured provider and optionally preload results.
 //! DuckDuckGo is used when the administrator has not selected a service.
+use super::fetch;
 use crate::{App, Error, Network, Result, Store, endpoint, text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, process::Stdio, time::Duration};
+use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
+    task::JoinSet,
 };
 use zeroize::Zeroizing;
 
@@ -19,8 +21,10 @@ const PARALLEL_EU: &str = "https://eu.parallel.ai/v1/search";
 const DUCKDUCKGO: &str = "https://html.duckduckgo.com/html/";
 const INVALID: &str = "Ungültige Einstellungen für die Websuche.";
 const FAILED: &str = "Der Suchanbieter konnte die Anfrage nicht beantworten.";
+pub(super) const UNAVAILABLE: &str = "Web search is unavailable.";
 const MAX_RESULTS: usize = 5;
 const MAX_SNIPPET_CHARS: usize = 600;
+pub(super) const MAX_QUERIES: usize = 5;
 
 pub(super) const TOOL: &str = "web_search";
 
@@ -29,23 +33,62 @@ mod tinfoil;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Arguments {
+    query: Option<String>,
+    queries: Option<Vec<String>>,
+    #[serde(default)]
+    fetch: usize,
+}
+
 pub struct Query {
-    query: String,
+    terms: Vec<String>,
+    batch: bool,
+    fetch: usize,
 }
 
 impl Query {
     pub(super) fn parse(raw: &str) -> Option<Self> {
-        let mut query: Self = serde_json::from_str(raw).ok()?;
-        query.query = query.query.trim().to_owned();
-        (!query.query.is_empty()
-            && query.query.len() <= 400
-            && query.query.split_whitespace().count() <= 75
-            && !query.query.chars().any(char::is_control))
-        .then_some(query)
+        let Arguments {
+            query,
+            queries,
+            fetch,
+        } = serde_json::from_str(raw).ok()?;
+        let batch = queries.is_some();
+        let mut terms = match (query, queries) {
+            (Some(query), None) => vec![query],
+            (None, Some(queries)) => queries,
+            _ => return None,
+        };
+        if !(1..=MAX_QUERIES).contains(&terms.len()) || fetch > fetch::MAX_URLS {
+            return None;
+        }
+        for term in &mut terms {
+            *term = term.trim().to_owned();
+            if term.is_empty()
+                || term.len() > 400
+                || term.split_whitespace().count() > 75
+                || term.chars().any(char::is_control)
+            {
+                return None;
+            }
+        }
+        Some(Self {
+            terms,
+            batch,
+            fetch,
+        })
     }
 
-    pub(super) fn text(&self) -> &str {
-        &self.query
+    pub(super) fn arguments(&self) -> Value {
+        let mut args = if self.batch {
+            json!({"queries":self.terms})
+        } else {
+            json!({"query":self.terms[0]})
+        };
+        if self.fetch > 0 {
+            args["fetch"] = self.fetch.into();
+        }
+        args
     }
 }
 
@@ -241,31 +284,60 @@ fn write_profile(store: &mut Store, state: Settings, name: &str, key: Option<&[u
         .map_err(|_| Error::Internal)
 }
 
-pub async fn execute(app: &App, network: Network, query: &Query) -> Result<Value> {
+pub(crate) async fn execute(
+    app: &App,
+    network: Network,
+    query: &Query,
+    pages: &mut fetch::Cache,
+) -> Result<Value> {
     let search = {
         let mut store = app.store()?;
         Search::load(&mut store)?
     };
-    if search.provider == "tinfoil" {
-        let key = search.key()?.ok_or(INVALID)?;
-        let result = tokio::time::timeout(
-            Duration::from_secs(40),
-            tinfoil::call(&app.turns.routes, network, key, query.text()),
-        )
-        .await
-        .ok()
-        .and_then(std::result::Result::ok)
-        .ok_or("Die geprüfte Tinfoil-Verbindung oder Suche ist fehlgeschlagen.")?;
-        return search.output(&result);
+    let provider = search.provider.clone();
+    let mut output = if !query.batch {
+        json!({"provider":provider,"results":search.request(app, network, &query.terms[0]).await?})
+    } else {
+        let search = Arc::new(search);
+        let mut pending = JoinSet::new();
+        for (index, term) in query.terms.iter().cloned().enumerate() {
+            let (app, search) = (app.clone(), search.clone());
+            pending.spawn(async move {
+                let result = match search.request(&app, network, &term).await {
+                    Ok(results) => json!({"query":term,"results":results}),
+                    Err(_) => json!({"query":term,"error":UNAVAILABLE}),
+                };
+                (index, result)
+            });
+        }
+        let mut groups = vec![Value::Null; query.terms.len()];
+        while let Some(done) = pending.join_next().await {
+            let (index, result) = done.map_err(|_| Error::Internal)?;
+            groups[index] = result;
+        }
+        json!({"provider":provider,"queries":groups})
+    };
+    if query.fetch > 0 {
+        let groups: Vec<_> = match output["queries"].as_array() {
+            Some(groups) => groups
+                .iter()
+                .filter_map(|group| group["results"].as_array())
+                .collect(),
+            None => output["results"].as_array().into_iter().collect(),
+        };
+        // Take the top hit from each query before taking lower-ranked hits.
+        let urls = (0..MAX_RESULTS)
+            .flat_map(|rank| {
+                groups
+                    .iter()
+                    .filter_map(move |group| group.get(rank)?.get("url")?.as_str())
+            })
+            .map(str::to_owned)
+            .collect();
+        let prefetched = pages.prefetch(app, network, urls, query.fetch).await;
+        output["pages"] = Value::Array(prefetched);
     }
-    let mut cmd = search.command()?;
-    let _tunnel = app
-        .turns
-        .routes
-        .bind(network, &mut cmd)
-        .await
-        .map_err(|_| "Die Websuche hat keine verfügbare Netzwerkroute.")?;
-    search.run(cmd, query).await
+    Ok(output)
 }
 
 struct Search {
@@ -316,8 +388,27 @@ impl Search {
             .map_err(|_| Error::Internal)
     }
 
-    fn output(&self, value: &Value) -> Result<Value> {
-        Ok(json!({"provider":self.provider, "results":results(&self.provider, value)?}))
+    async fn request(&self, app: &App, network: Network, term: &str) -> Result<Vec<Value>> {
+        if self.provider == "tinfoil" {
+            let key = self.key()?.ok_or(INVALID)?;
+            let result = tokio::time::timeout(
+                Duration::from_secs(40),
+                tinfoil::call(&app.turns.routes, network, key, term),
+            )
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+            .ok_or("Die geprüfte Tinfoil-Verbindung oder Suche ist fehlgeschlagen.")?;
+            return results(&self.provider, &result);
+        }
+        let mut cmd = self.command()?;
+        let _tunnel = app
+            .turns
+            .routes
+            .bind(network, &mut cmd)
+            .await
+            .map_err(|_| "Die Websuche hat keine verfügbare Netzwerkroute.")?;
+        self.run(cmd, term).await
     }
 
     fn command(&self) -> Result<Command> {
@@ -357,16 +448,16 @@ impl Search {
         Ok(cmd)
     }
 
-    async fn run(&self, mut cmd: Command, query: &Query) -> Result<Value> {
+    async fn run(&self, mut cmd: Command, term: &str) -> Result<Vec<Value>> {
         let mut child = cmd.spawn().map_err(|_| FAILED)?;
         let body = if self.provider == "parallel" {
             let mode = if self.fast { "fast" } else { "basic" };
-            serde_json::to_vec(&json!({"search_queries":[query.query],"mode":mode,
+            serde_json::to_vec(&json!({"search_queries":[term],"mode":mode,
                 "advanced_settings":{"max_results":MAX_RESULTS},
                 "max_chars_total":MAX_RESULTS * MAX_SNIPPET_CHARS}))
             .map_err(|_| Error::Internal)?
         } else {
-            query.query.as_bytes().to_vec()
+            term.as_bytes().to_vec()
         };
         child
             .stdin
@@ -388,11 +479,10 @@ impl Search {
             return Err(FAILED.into());
         }
         if self.provider == "duckduckgo" {
-            let results = duckduckgo::parse(std::str::from_utf8(&bytes).map_err(|_| FAILED)?)?;
-            return Ok(json!({"provider":self.provider, "results":results}));
+            return duckduckgo::parse(std::str::from_utf8(&bytes).map_err(|_| FAILED)?);
         }
         let value: Value = serde_json::from_slice(&bytes).map_err(|_| FAILED)?;
-        self.output(&value)
+        results(&self.provider, &value)
     }
 }
 
@@ -435,6 +525,30 @@ fn result(title: &str, link: &str, snippet: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_bounded_query_batches_and_prefetch_counts() {
+        let query = Query::parse(r#"{"queries":["  first  ","second"],"fetch":3}"#).unwrap();
+        assert_eq!(
+            query.arguments(),
+            json!({"queries":["first","second"],"fetch":3})
+        );
+        assert!(
+            Query::parse(
+                &json!({"queries":vec!["search"; MAX_QUERIES],"fetch":fetch::MAX_URLS}).to_string()
+            )
+            .is_some()
+        );
+        assert!(
+            Query::parse(&json!({"queries":vec!["search"; MAX_QUERIES + 1]}).to_string()).is_none()
+        );
+        assert!(
+            Query::parse(&json!({"query":"search","fetch":fetch::MAX_URLS + 1}).to_string())
+                .is_none()
+        );
+        assert!(Query::parse(r#"{"query":"one","queries":["two"]}"#).is_none());
+        assert!(Query::parse(r#"{"queries":["valid"," "]}"#).is_none());
+    }
 
     #[test]
     fn switching_providers_preserves_legacy_and_new_credentials() {

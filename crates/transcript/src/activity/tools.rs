@@ -134,6 +134,12 @@ impl View {
                     });
             }
             "machine_select" | "machine_properties" => &["name", "machine", "target", "host"],
+            "web_search" | "share_search" if args["queries"].is_array() => {
+                return item_summary(&args["queries"]);
+            }
+            "web_fetch" if args["urls"].is_array() => return item_summary(&args["urls"]),
+            "share_read" if args["paths"].is_array() => return item_summary(&args["paths"]),
+            "run_shell" if args["commands"].is_array() => return item_summary(&args["commands"]),
             _ => &[],
         };
         fields

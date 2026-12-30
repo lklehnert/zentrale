@@ -661,6 +661,18 @@ fn record(
             message["content"] = text.into();
             message["modelName"] = model_name.into();
             message["providerBrand"] = brand.into();
+            // Steering can restart inference without ending the active turn.
+            let duration: Option<i64> = tx.query_row(
+                "SELECT CAST(round(1000 * (unixepoch(?2,'subsec') -
+                    min(unixepoch(data->>'deliveredAt','subsec')))) AS INTEGER)
+                 FROM work_queue WHERE parent_id=?1 AND kind='agent_input'
+                    AND state='active' AND data->>'deliveredAt'<>?3",
+                (agent, &at, chat::ZERO),
+                |row| row.get(0),
+            )?;
+            if let Some(duration) = duration.filter(|&millis| millis >= 0) {
+                message["durationMillis"] = duration.into();
+            }
             status(&tx, agent, "idle", "")?;
             recovery::clear_completed(&tx, agent)?;
             tx.execute(
@@ -723,6 +735,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
     let mut goose = None;
     let mut worker: Option<vm_worker::Session> = None;
     let mut pending = VecDeque::new();
+    let mut web_pages = tools::fetch::Cache::default();
     match request.checkpoint.take() {
         Some(recovery::ModelStep::Answer(text)) => return Ok(Some(text)),
         Some(recovery::ModelStep::Calls(functions)) if !functions.is_empty() => {
@@ -816,7 +829,9 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
             previous.name == f.name
                 && (previous.arguments == f.arguments
                     || serde_json::from_str::<Value>(&previous.arguments).ok()
-                        == serde_json::from_str::<Value>(&f.arguments).ok())
+                        == serde_json::from_str::<Value>(&f.arguments).ok()
+                    || matches!(&call.job, tools::Job::Shell(command) if
+                        command.overlaps(&previous.arguments)))
         });
         let mut unavailable =
             dispatch_error.or(replay.then_some(Error::ActionRequired(recovery::UNCERTAIN)));
@@ -878,7 +893,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                     let output = match worker
                         .as_mut()
                         .ok_or(Error::Internal)?
-                        .execute(&f.arguments)
+                        .execute(&command, &f.arguments)
                         .await
                     {
                         Ok(output) => output,
@@ -892,12 +907,13 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                     tools::Activity::shell(&command, output)
                 }
                 tools::Job::Search(query) => {
-                    let found = tools::search::execute(app, request.network, &query).await;
+                    let found =
+                        tools::search::execute(app, request.network, &query, &mut web_pages).await;
                     tools::Activity::searched(&query, found)
                 }
                 tools::Job::Fetch(call) => {
-                    let page = tools::fetch::execute(app, request.network, &call).await;
-                    tools::Activity::fetched(&call, page)
+                    let pages = web_pages.execute(app, request.network, &call).await;
+                    tools::Activity::fetched(&call, pages)
                 }
                 tools::Job::Share(call) => {
                     call.execute(app, request.share_agent.as_deref(), request.network)

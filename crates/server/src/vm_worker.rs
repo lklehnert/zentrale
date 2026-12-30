@@ -19,10 +19,12 @@ const LIMIT: usize = 8 * 1024 * 1024;
 const FILE_CHUNK: usize = 256 * 1024;
 const NO_FILE: u32 = u32::MAX;
 const READY: &[u8] = b"zentrale-vm-v2\n";
+const BATCH_READY: &[u8] = b"zentrale-vm-b2\n";
 pub const VERSION: &str = "Zentrale MicroVM worker v2";
 
 pub struct Session {
     worker: Group,
+    shell_batches: bool,
 }
 
 pub struct Remote {
@@ -32,6 +34,7 @@ pub struct Remote {
 
 #[derive(serde::Serialize)]
 struct Start<'a> {
+    shell_batches: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     identity: Option<Identity<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -60,7 +63,7 @@ impl Session {
         }: Remote,
         inputs: &files::Inputs,
     ) -> Result<Self> {
-        tokio::time::timeout(workspace::VM_START, ack(&mut worker))
+        tokio::time::timeout(workspace::VM_START, ack(&mut worker, false))
             .await
             .map_err(|_| OFFLINE)??;
         worker.authenticated();
@@ -82,19 +85,30 @@ impl Session {
             .transpose()?;
         let files: Vec<_> = inputs.iter().map(|(entry, _)| entry).collect();
         let timeout = Duration::from_secs(if files.is_empty() { 45 } else { 180 });
-        tokio::time::timeout(timeout, async {
-            write_frame(&mut worker, Start { identity, files }).await?;
+        let shell_batches = tokio::time::timeout(timeout, async {
+            write_frame(
+                &mut worker,
+                Start {
+                    shell_batches: true,
+                    identity,
+                    files,
+                },
+            )
+            .await?;
             for (_, file) in inputs.iter() {
                 for bytes in file.bytes().chunks(FILE_CHUNK) {
                     let chunk = Zeroizing::new(Base64::encode_string(bytes));
                     write_frame(&mut worker, chunk.as_str()).await?;
                 }
             }
-            ack(&mut worker).await
+            ack(&mut worker, true).await
         })
         .await
         .map_err(|_| OFFLINE)??;
-        Ok(Self { worker })
+        Ok(Self {
+            worker,
+            shell_batches,
+        })
     }
 
     pub async fn closed(&mut self) {
@@ -109,12 +123,29 @@ impl Session {
         let _ = tokio::time::timeout(Duration::from_secs(10), self.worker.0.wait()).await;
     }
 
-    pub async fn execute(&mut self, arguments: &str) -> Result<Value> {
+    pub async fn execute(
+        &mut self,
+        command: &tools::shell::Shell,
+        arguments: &str,
+    ) -> Result<Value> {
+        if matches!(command, tools::shell::Shell::Batch { .. }) && !self.shell_batches {
+            return Ok(
+                json!({"error":"Die parallele Befehlsausführung erfordert einen aktuellen MicroVM-Worker."}),
+            );
+        }
         let bytes = self
             .report(tools::shell::TOOL, arguments, tools::shell::FRAME_LIMIT)
             .await?
             .ok_or(INVALID)?;
-        serde_json::from_slice(&bytes).map_err(|_| INVALID.into())
+        let output: Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        if let tools::shell::Shell::Batch { commands } = command
+            && !output["results"]
+                .as_array()
+                .is_some_and(|results| results.len() == commands.len())
+        {
+            return Err(INVALID.into());
+        }
+        Ok(output)
     }
 
     pub async fn file(&mut self, arguments: &str) -> Result<Option<Vec<u8>>> {
@@ -166,7 +197,7 @@ async fn write_frame(ssh: &mut Group, frame: impl serde::Serialize) -> Result<()
         .map_err(|_| OFFLINE.into())
 }
 
-async fn ack(ssh: &mut Group) -> Result<()> {
+async fn ack(ssh: &mut Group, accept_batches: bool) -> Result<bool> {
     let mut ack = [0; READY.len()];
     ssh.0
         .stdout
@@ -175,18 +206,19 @@ async fn ack(ssh: &mut Group) -> Result<()> {
         .read_exact(&mut ack)
         .await
         .map_err(|_| OFFLINE)?;
-    if ack != READY {
-        return Err(OFFLINE.into());
+    match ack.as_slice() {
+        READY => Ok(false),
+        BATCH_READY if accept_batches => Ok(true),
+        _ => Err(OFFLINE.into()),
     }
-    Ok(())
 }
 
 // The dedicated worker never opens the installation database or a public
 // listener. The SSH stream is its lease. EOF cancels any outstanding turn.
-fn ready() -> Result<()> {
+fn ready(shell_batches: bool) -> Result<()> {
     std::io::stdout()
         .lock()
-        .write_all(READY)
+        .write_all(if shell_batches { BATCH_READY } else { READY })
         .map_err(|_| FAILED.into())
 }
 
@@ -205,6 +237,8 @@ struct Bootstrap {
     identity: Option<goose::Wire>,
     #[serde(default)]
     files: Vec<files::Entry>,
+    #[serde(default)]
+    shell_batches: bool,
 }
 
 // Each worker has its own RAM directory. Numbered entries distinguish
@@ -288,7 +322,7 @@ pub async fn serve() -> Result<()> {
             }
         }
     });
-    ready()?;
+    ready(false)?;
     let first: Bootstrap = read_frame(&mut input).await?;
     let files = StagedFiles::receive(&first.files, &mut input).await?;
     let signer = if let Some(identity) = first.identity {
@@ -296,7 +330,7 @@ pub async fn serve() -> Result<()> {
     } else {
         None
     };
-    ready()?;
+    ready(first.shell_batches)?;
     loop {
         let Some(frame) = tokio::time::timeout(Duration::from_secs(3600), input.recv())
             .await
@@ -309,6 +343,9 @@ pub async fn serve() -> Result<()> {
         let bytes = match name.as_str() {
             tools::shell::TOOL => {
                 let shell = tools::shell::Shell::parse(&arguments).ok_or(INVALID)?;
+                if matches!(shell, tools::shell::Shell::Batch { .. }) && !first.shell_batches {
+                    return Err(INVALID.into());
+                }
                 let result = tools::shell::execute(
                     shell,
                     signer.as_ref(),

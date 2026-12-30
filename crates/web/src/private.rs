@@ -87,6 +87,8 @@ pub enum Update {
         text: String,
         #[serde(default)]
         more: bool,
+        #[serde(rename = "durationMillis")]
+        duration_millis: Option<u64>,
     },
     Retry,
     Resuming,
@@ -323,7 +325,11 @@ impl Session {
                 });
             }
             Update::Resuming => self.chat.agent_run_state = None,
-            Update::Done { more, text } => {
+            Update::Done {
+                more,
+                text,
+                duration_millis,
+            } => {
                 // Older servers only attached the verified answer to "done".
                 // A tool or a subsequent input may already precede it in the list.
                 if !text.is_empty() {
@@ -338,8 +344,11 @@ impl Session {
                             row.streaming = false;
                             row.formatted.take();
                             row.content = text;
+                            row.duration_millis = duration_millis;
                         }
-                        Some(row) if row.content == text => {}
+                        Some(row) if row.content == text => {
+                            row.duration_millis = duration_millis;
+                        }
                         _ => {
                             self.chat.messages.insert(
                                 0,
@@ -349,6 +358,7 @@ impl Session {
                                     model_name: self.model_name.clone(),
                                     provider_brand: self.provider_brand.clone(),
                                     content: text,
+                                    duration_millis,
                                     ..Default::default()
                                 },
                             );
@@ -431,10 +441,12 @@ mod tests {
         s.receive(Update::Done {
             text: "confirmed".into(),
             more: false,
+            duration_millis: Some(711_000),
         })
         .unwrap();
         assert_eq!(s.chat.messages.len(), 1);
         assert_eq!(s.chat.messages[0].content, "confirmed");
+        assert_eq!(s.chat.messages[0].duration_millis, Some(711_000));
     }
     #[test]
     fn failed_preview_cannot_replace_a_prior_turn_or_leave_a_tool_running() {
@@ -462,6 +474,7 @@ mod tests {
         s.receive(Update::Done {
             more: false,
             text: "confirmed".into(),
+            duration_millis: None,
         })
         .unwrap();
         assert_eq!(s.chat.messages.len(), 4);
