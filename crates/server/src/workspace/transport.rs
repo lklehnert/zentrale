@@ -14,8 +14,6 @@ use tokio::{
 use zentrale_engine::access::Repository;
 
 const BAD: &str = "Ungültige Git-Adresse oder SSH-Verbindung.";
-const TRUST: &str =
-    "SSH-Hostschlüssel fehlt. Bitte unter SSH-Schlüssel den Host prüfen und hinzufügen.";
 pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +128,10 @@ impl Scratch {
         let alias = host.alias();
         let mut known = String::new();
         if let Some(path) = env::var_os("ZENTRALE_KNOWN_HOSTS") {
-            for line in fs::read_to_string(path).map_err(|_| TRUST)?.lines() {
+            for line in fs::read_to_string(path)
+                .map_err(|_| "Die konfigurierte Datei für SSH-Hostschlüssel ist nicht lesbar.")?
+                .lines()
+            {
                 if line
                     .split_whitespace()
                     .next()
@@ -147,7 +148,7 @@ impl Scratch {
             known.push('\n');
         }
         if known.is_empty() {
-            return Err(TRUST.into());
+            return Err(Error::MissingSshHostKey(alias));
         }
         Ok(known)
     }

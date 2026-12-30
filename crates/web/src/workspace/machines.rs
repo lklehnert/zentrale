@@ -75,6 +75,10 @@ pub(super) fn probe(id: &str, owner: String) {
 }
 
 fn result(id: String, owner: String, check: &Value) {
+    if let Some(host) = check["missingHostKey"].as_str() {
+        keys::trust(!owner.is_empty(), Some(host)).show(move |_| probe(&id, owner.clone()));
+        return;
+    }
     let k = &check["hostKey"];
     if !text(k, "publicKey").is_empty() && text(k, "ownerId") == owner {
         confirm_host(k, move |_| probe(&id, owner.clone()));

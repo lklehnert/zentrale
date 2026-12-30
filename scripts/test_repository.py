@@ -282,10 +282,13 @@ esac
             model.repository_url = url
             self.assertEqual(self.api("agentWorkspaces")["agentWorkspaces"], [])
             self.assertEqual(self.api("repositories", id=chat)["agent"]["repositories"][0]["url"], url)
-            self.api("trustHostKey", personal=True, publicKey=line, trust="trust")
             machine = dict(ownerId="initial-admin", id="worker", user=user, name="Worker",
                            host=HOST, port=endpoint, keyId=key["id"], sandbox="auto", properties=["GPU"], workspaceRoot="~/work")
             self.api("saveMachine", input=machine)
+            unchecked = self.api("testMachine", id="worker")["testMachine"]
+            self.assertFalse(unchecked["connected"])
+            self.assertEqual(unchecked["missingHostKey"], f"[{HOST}]:{endpoint}")
+            self.api("trustHostKey", personal=True, publicKey=line, trust="trust")
             self.assertFalse(self.api("testMachine", id="worker")["testMachine"]["connected"])
             # A forced SSH command stands in for the installed worker path.
             worker = root / "machine"
